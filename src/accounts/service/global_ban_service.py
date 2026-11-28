@@ -113,7 +113,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
 
     _deactivate_apps_owned_by(user)
 
-    logger.warning("user_deactivated_for_ban", user_id=str(user.id), reason=reason)
+    logger.warning("user_deactivated_for_ban", user_id=str(user.id))  # the reason is free text: not logged
 
 
 def deactivate_restored_account_if_banned(user_id: str, mark: datetime) -> bool:

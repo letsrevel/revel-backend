@@ -606,7 +606,8 @@ class TestProcessDomainBanTask:
 
         result = process_domain_ban_task(str(ban.id))
 
-        assert result["domain"] == "badco.com"
+        assert result["ban_id"] == str(ban.id)
+        assert "domain" not in result
         assert result["deactivated_count"] == 1
         mock_deactivate.assert_called_once()
 
@@ -917,7 +918,8 @@ class TestBanWithoutAnAccountLogsNoValue:
         with capture_logs() as logs:
             process_email_ban(email_ban)
 
-        entry = next(e for e in logs if e["event"] == "email_ban_no_user_found")
+        entry = next((e for e in logs if e["event"] == "email_ban_no_user_found"), None)
+        assert entry is not None, "email_ban_no_user_found was not logged"
         assert entry["ban_id"] == str(email_ban.id)
         assert "value" not in entry
         assert all(email_ban.value not in str(v) for v in entry.values())
@@ -929,7 +931,19 @@ class TestBanWithoutAnAccountLogsNoValue:
         with capture_logs() as logs:
             process_telegram_ban(ban)
 
-        entry = next(e for e in logs if e["event"] == "telegram_ban_no_user_found")
+        entry = next((e for e in logs if e["event"] == "telegram_ban_no_user_found"), None)
+        assert entry is not None, "telegram_ban_no_user_found was not logged"
         assert entry["ban_id"] == str(ban.id)
         assert "value" not in entry
         assert all("banned_handle" not in str(v) for v in entry.values())
+
+
+def test_a_deactivation_for_a_ban_does_not_log_the_free_text_reason(target_user: RevelUser) -> None:
+    with capture_logs() as logs:
+        deactivate_user_for_ban(target_user, reason="repeat offender @spammer_handle")
+
+    entry = next((e for e in logs if e["event"] == "user_deactivated_for_ban"), None)
+    assert entry is not None, "user_deactivated_for_ban was not logged"
+    assert entry["user_id"] == str(target_user.id)
+    assert "reason" not in entry
+    assert all("spammer_handle" not in str(v) for v in entry.values())

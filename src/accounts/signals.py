@@ -134,7 +134,7 @@ def handle_global_ban_created(sender: type[GlobalBan], instance: GlobalBan, crea
         from accounts.tasks import process_domain_ban_task
 
         transaction.on_commit(lambda: process_domain_ban_task.delay(str(instance.id)))
-        logger.info("domain_ban_task_dispatched", ban_id=str(instance.id), domain=instance.value)
+        logger.info("domain_ban_task_dispatched", ban_id=str(instance.id))
     elif instance.ban_type == GlobalBan.BanType.EMAIL:
         process_email_ban(instance)
     elif instance.ban_type == GlobalBan.BanType.TELEGRAM:
