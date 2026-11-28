@@ -11,6 +11,7 @@ from common.fields import MarkdownField, ProtectedFileField
 from common.models import TimeStampedModel
 from events.utils.coverage_lock import lock_row
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
+from events.utils.series_pass_coverage import event_coverage_error
 
 from .event_series import EventSeries
 from .mixins import VisibilityMixin
@@ -185,10 +186,19 @@ class SeriesPassTierLink(TimeStampedModel):
                 # A pass has one fixed price; PWYC per-ticket price semantics don't
                 # compose with materialized pass tickets (nothing is paid per ticket).
                 raise DjangoValidationError({"tier": _("Pay What You Can tiers cannot back a series pass.")})
-            # Only new links or a changed tier/pass: a link that predates #1332 must stay re-saveable (admin inlines
-            # re-clean every row), so existing mismatched links are left as they are.
-            stored = SeriesPassTierLink.objects.filter(pk=self.pk).values_list("tier_id", "series_pass_id").first()
-            link_changed = self._state.adding or (stored is not None and stored != (self.tier_id, self.series_pass_id))
+            # Only new links or a changed tier/pass/event: a link that predates #1332 or #1617 must stay re-saveable
+            # (admin inlines re-clean every row), so existing mismatched links are left as they are.
+            stored = (
+                SeriesPassTierLink.objects.filter(pk=self.pk)
+                .values_list("tier_id", "series_pass_id", "event_id")
+                .first()
+            )
+            link_changed = self._state.adding or (
+                stored is not None and stored != (self.tier_id, self.series_pass_id, self.event_id)
+            )
+            # The coverage gate of the API (``validate_events_coverable``), also for the Django admin (#1617).
+            if link_changed and (error := event_coverage_error(self.series_pass.event_series, self.event)):
+                raise DjangoValidationError({"event": error})
             if link_changed and tier_rule_stricter_than_pass(
                 self.tier.purchasable_by,
                 self.series_pass.purchasable_by,

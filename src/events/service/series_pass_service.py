@@ -51,6 +51,7 @@ from events.service.event_manager import Reasons
 from events.service.vat_service import distribute_amount_across_items
 from events.tasks import build_attendee_visibility_flags, materialize_series_pass_holders
 from events.utils.membership_access import visible_memberships
+from events.utils.series_pass_coverage import event_coverage_error, series_coverage_error
 from notifications.signals.series_pass import send_series_pass_cancelled, send_series_pass_purchased
 
 logger = structlog.get_logger(__name__)
@@ -211,23 +212,11 @@ def validate_events_coverable(series: EventSeries, events: t.Sequence[Event]) ->
         SeriesPassCoverageError: If the series is recurring, or any event
             fails the coverage gate.
     """
-    if series.recurrence_rule_id is not None:
-        raise SeriesPassCoverageError(str(_("Series passes are not supported on recurring series.")))
+    if error := series_coverage_error(series):
+        raise SeriesPassCoverageError(error)
     for event in events:
-        if event.event_series_id != series.id:
-            # Generic on purpose: ``events`` may be resolved globally, so a foreign event's name must not leak.
-            raise SeriesPassCoverageError(str(_("Event does not belong to this series.")))
-        if event.status != Event.EventStatus.OPEN:
-            raise SeriesPassCoverageError(str(_("Event '%s' is not open.") % event.name))
-        if not event.requires_ticket:
-            raise SeriesPassCoverageError(str(_("Event '%s' does not require a ticket.") % event.name))
-        if event.event_type != Event.EventType.PUBLIC:
-            raise SeriesPassCoverageError(
-                str(
-                    _("Event '%s' is invitation-only or members-only and cannot be covered by a series pass.")
-                    % event.name
-                )
-            )
+        if error := event_coverage_error(series, event):
+            raise SeriesPassCoverageError(error)
 
 
 def lock_for_tier_links(

@@ -334,6 +334,7 @@ class TestCleanupTicketFileCache:
             end=now + timedelta(days=7, hours=3),
             requires_ticket=True,
             status=Event.EventStatus.OPEN,
+            event_type=Event.EventType.PUBLIC,
         )
 
     @pytest.fixture
@@ -533,6 +534,7 @@ class TestCleanupSeriesPassFileCacheSweep:
             end=end,
             requires_ticket=True,
             status=Event.EventStatus.OPEN,
+            event_type=Event.EventType.PUBLIC,
         )
         tier = TicketTier.objects.create(event=event, name=f"Cache Tier {suffix}", price=0, currency="EUR")
         SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=tier)
