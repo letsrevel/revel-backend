@@ -10,6 +10,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import pytest
+from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
 from django.http import QueryDict
@@ -321,3 +322,45 @@ def test_the_stored_links_are_read_after_the_pass_lock(
     sqls = [q["sql"] for q in ctx.captured_queries]
     first_link_read = next(i for i, sql in enumerate(sqls) if 'FROM "events_seriespasstierlink"' in sql)
     assert _first(sqls, "events_seriespass") < first_link_read
+
+
+@pytest.mark.django_db
+def test_a_save_as_new_link_of_an_add_only_user_is_locked(
+    client: Client, revel_user_factory: t.Any, series_pass: SeriesPass
+) -> None:
+    """Django makes a ``_saveasnew`` POST an add, so the add permission decides and the posted rows are locked."""
+    cover(series_pass, "save-as-old", days=4)
+    link = SeriesPassTierLink.objects.get(series_pass=series_pass)
+    event, tier = _coverable(series_pass.event_series, "save-as-new")
+    staff = revel_user_factory(is_staff=True)
+    staff.user_permissions.add(Permission.objects.get(codename="add_seriespasstierlink"))
+    client.force_login(staff)
+
+    with CaptureQueriesContext(connection) as ctx:
+        client.post(
+            reverse("admin:events_seriespasstierlink_change", args=[link.pk]),
+            {"series_pass": str(series_pass.pk), "event": str(event.pk), "tier": str(tier.pk), "_saveasnew": "1"},
+        )
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert _first(sqls, "events_seriespass") < _first(sqls, "events_tickettier") < _first(sqls, "events_event")
+    assert _hex(str(tier.pk)) in _hex(sqls[_first(sqls, "events_tickettier")])
+    assert _hex(str(event.pk)) in _hex(sqls[_first(sqls, "events_event")])
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_a_save_as_new_pass_locks_the_tier_and_event_of_every_copied_row(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    """The copied rows post their old ``id`` but become new links, so they are not skipped as unchanged."""
+    event, tier = cover(series_pass, "copied", days=4)
+    client.force_login(superuser)
+    data = {**_pass_change_data(client, series_pass), "_saveasnew": "1"}
+
+    with CaptureQueriesContext(connection) as ctx:
+        client.post(reverse("admin:events_seriespass_change", args=[series_pass.pk]), data)
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert _hex(str(tier.pk)) in _hex(sqls[_first(sqls, "events_tickettier")])
+    assert _hex(str(event.pk)) in _hex(sqls[_first(sqls, "events_event")])

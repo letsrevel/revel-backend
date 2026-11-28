@@ -59,6 +59,8 @@ class TierLinkLockMixin:
     ) -> t.Any:
         if request.method != "POST":
             return super().changeform_view(request, object_id, form_url, extra_context)  # type: ignore[misc]
+        if "_saveasnew" in request.POST:
+            object_id = None  # Django makes this POST an add (``_changeform_view``); lock and check it as one
         with transaction.atomic():
             obj = self.get_object(request, unquote(object_id)) if object_id else None  # type: ignore[attr-defined]
             if object_id is None:
