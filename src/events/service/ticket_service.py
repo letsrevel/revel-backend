@@ -443,7 +443,7 @@ def reorder_ticket_tiers(event: Event, tier_ids: list[UUID]) -> None:
 
 
 def _assert_online_minimum(tier: TicketTier) -> None:
-    """Refuse an ONLINE tier with a price below the online minimum, after a PATCH touched price or method (#1629).
+    """Refuse an ONLINE tier below the online minimum when a PATCH touches price or method, or resumes sales (#1629).
 
     The price may still be the JSON string of the payload here, so it goes through ``Decimal``.
 
@@ -475,6 +475,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
             but the org has no Stripe Connect.
         BillingInfoRequiredError: When transitioning to online payment, or resuming a paused online tier,
             with platform fees but the org has incomplete billing info.
+        django.core.exceptions.ValidationError: If the update leaves an ONLINE tier below the online minimum (400).
         HttpError 404: If any provided membership tier ID is invalid or belongs to another org.
 
     Note:

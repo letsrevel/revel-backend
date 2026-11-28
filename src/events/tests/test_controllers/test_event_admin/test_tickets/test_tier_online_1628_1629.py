@@ -118,5 +118,6 @@ def test_resuming_a_paused_online_tier_below_the_minimum_is_refused(
     response = _put(organization_owner_client, tier, {"sales_paused": False})
 
     assert response.status_code == 400, response.content
+    assert "Minimum price for ONLINE payments" in response.content.decode()
     tier.refresh_from_db()
     assert tier.sales_paused is True
