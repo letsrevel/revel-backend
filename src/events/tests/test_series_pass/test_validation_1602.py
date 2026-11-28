@@ -278,3 +278,21 @@ def test_update_free_series_pass_with_a_null_price_returns_400(
     response = _patch_json(organization_owner_client, _series_url("update_series_pass", series_pass), {"price": None})
 
     assert response.status_code == 400
+
+
+def test_update_series_pass_to_online_with_fees_and_no_billing_info_returns_422(
+    organization_owner_client: Client, offline_series_pass: SeriesPass, organization: Organization
+) -> None:
+    """A real change to ONLINE runs the billing-info gate too: platform fees with no billing info is a 422."""
+    _connect_stripe(organization)
+    Organization.objects.filter(pk=organization.pk).update(
+        platform_fee_percent=Decimal("5.00"), vat_country_code="", billing_address="", billing_name=""
+    )
+
+    response = _patch_json(
+        organization_owner_client, _series_url("update_series_pass", offline_series_pass), {"payment_method": "online"}
+    )
+
+    assert response.status_code == 422
+    offline_series_pass.refresh_from_db()
+    assert offline_series_pass.payment_method == TicketTier.PaymentMethod.OFFLINE
