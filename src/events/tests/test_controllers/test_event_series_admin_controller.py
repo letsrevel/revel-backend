@@ -99,7 +99,7 @@ def test_delete_event_series_with_series_pass_holder_returns_409(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Season Ticket",
-        price=Decimal("36.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("6.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

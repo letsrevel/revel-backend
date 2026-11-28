@@ -94,7 +94,7 @@ def purchasable_free_pass(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Free Season Pass",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -161,7 +161,7 @@ def under_min_pass(organization: Organization, event_series: EventSeries) -> Ser
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Under Min Pass",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -173,6 +173,25 @@ def under_min_pass(organization: Organization, event_series: EventSeries) -> Ser
 
 
 class TestFreePathPurchase:
+    def test_legacy_free_pass_with_a_stored_price_is_free(
+        self, purchasable_free_pass: SeriesPass, revel_user: RevelUser, future_events: list[Event]
+    ) -> None:
+        """A FREE pass that kept a price from before #1602 still grants ACTIVE tickets at 0."""
+        SeriesPass.objects.filter(pk=purchasable_free_pass.pk).update(
+            price=Decimal("30.00"), pro_rata_discount=Decimal("5.00")
+        )
+        purchasable_free_pass.refresh_from_db()
+
+        held_pass = SeriesPassPurchaseService(purchasable_free_pass, revel_user).purchase()
+
+        assert isinstance(held_pass, HeldSeriesPass)
+        held_pass.refresh_from_db()
+        assert held_pass.status == HeldSeriesPass.HeldSeriesPassStatus.ACTIVE
+        tickets = list(Ticket.objects.filter(held_pass=held_pass))
+        assert len(tickets) == len(future_events)
+        assert all(ticket.status == Ticket.TicketStatus.ACTIVE for ticket in tickets)
+        assert all(ticket.price_paid == Decimal("0.00") for ticket in tickets)
+
     def test_creates_active_pass_and_tickets_for_future_events_only(
         self, purchasable_free_pass: SeriesPass, revel_user: RevelUser, future_events: list[Event], past_event: Event
     ) -> None:

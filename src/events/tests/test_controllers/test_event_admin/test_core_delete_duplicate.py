@@ -351,3 +351,25 @@ def test_delete_event_releases_pending_discount_uses(
     assert response.status_code == 204
     code.refresh_from_db()
     assert code.times_used == 2  # only the target event's PENDING ticket is released
+
+
+def test_duplicate_event_copies_a_legacy_free_tier_with_a_price_as_price_zero(
+    organization_owner_client: Client, event: Event
+) -> None:
+    """A FREE tier with a stored price (legacy) must not make the copy fail the FREE-price rule (#1602)."""
+    from datetime import timedelta
+    from decimal import Decimal
+
+    tier = TicketTier.objects.create(
+        event=event, name="Legacy Free", price=Decimal("0.00"), payment_method=TicketTier.PaymentMethod.FREE
+    )
+    TicketTier.objects.filter(pk=tier.pk).update(price=Decimal("36.00"))
+    url = reverse("api:duplicate_event", kwargs={"event_id": event.pk})
+    payload = {"name": "Copy", "start": (event.start + timedelta(days=7)).isoformat()}
+
+    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+
+    assert response.status_code == 200, response.content
+    copied = TicketTier.objects.get(event_id=response.json()["id"], name="Legacy Free")
+    assert copied.price == Decimal("0.00")
+    assert copied.payment_method == TicketTier.PaymentMethod.FREE

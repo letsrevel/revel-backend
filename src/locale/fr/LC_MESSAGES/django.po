@@ -9101,3 +9101,12 @@ msgstr "Cette valeur a changé depuis l'ouverture de la page. Recharge la page e
 
 msgid "Another change to the same item happened at the same time. Please try again."
 msgstr "Une autre modification du même élément a eu lieu au même moment. Réessaie."
+
+msgid "Pass sales end time must be after the sales start time."
+msgstr "La fin de vente du pass de série doit être postérieure au début de vente."
+
+msgid "A free pass cannot have a price."
+msgstr "Un pass de série gratuit ne peut pas avoir de prix."
+
+msgid "A free tier cannot have a price."
+msgstr "Une catégorie de tickets gratuite ne peut pas avoir de prix."

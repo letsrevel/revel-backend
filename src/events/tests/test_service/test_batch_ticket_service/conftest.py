@@ -165,7 +165,7 @@ def make_category_tier(
     return TicketTier.objects.create(
         event=event,
         name=f"Stalls {method}",
-        price=flat,
+        price=Decimal("0.00") if method == TicketTier.PaymentMethod.FREE else flat,
         currency="EUR",
         payment_method=method,
         total_quantity=50,

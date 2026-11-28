@@ -138,7 +138,7 @@ def _tier(zoned: ZonedVenue, sector: VenueSector, categories: list[PriceCategory
     return TicketTier.objects.create(
         event=zoned.event,
         name=f"BA {sector.name}",
-        price=Decimal("10.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
         sector=sector,
         seat_assignment_mode=TicketTier.SeatAssignmentMode.BEST_AVAILABLE,

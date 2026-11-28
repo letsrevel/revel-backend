@@ -91,7 +91,7 @@ def _make_pass(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name=f"Backfill Pass {slug_prefix}",
-        price=Decimal("20.00"),
+        price=Decimal("0.00") if payment_method == TicketTier.PaymentMethod.FREE else Decimal("20.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=payment_method,

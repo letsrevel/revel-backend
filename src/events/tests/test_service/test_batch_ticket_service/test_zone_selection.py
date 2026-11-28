@@ -64,7 +64,7 @@ def _ba_tier(
     return TicketTier.objects.create(
         event=event,
         name=f"Zoned {method}",
-        price=FLAT,
+        price=Decimal("0.00") if method == TicketTier.PaymentMethod.FREE else FLAT,
         currency="EUR",
         payment_method=method,
         total_quantity=50,

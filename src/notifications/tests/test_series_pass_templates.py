@@ -86,7 +86,7 @@ def _make_future_event_and_tier(
     tier = TicketTier.objects.create(
         event=event,
         name=f"Tier for {name}",
-        price=Decimal("10.00"),
+        price=Decimal("0.00") if payment_method == TicketTier.PaymentMethod.FREE else Decimal("10.00"),
         currency="EUR",
         payment_method=payment_method,
     )

@@ -161,7 +161,7 @@ def purchasable_free_pass(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Free Season Pass",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -207,7 +207,7 @@ def under_min_pass(organization: Organization, event_series: EventSeries) -> Ser
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Under Min Pass",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -317,9 +317,9 @@ class TestVisibility:
 # ---- Quote math ----
 
 
-def test_quote_reflects_passed_and_remaining_events(purchasable_free_pass: SeriesPass) -> None:
+def test_quote_reflects_passed_and_remaining_events(purchasable_online_pass: SeriesPass) -> None:
     client = Client()
-    url = reverse("api:get_series_pass_quote", kwargs={"pass_id": purchasable_free_pass.id})
+    url = reverse("api:get_series_pass_quote", kwargs={"pass_id": purchasable_online_pass.id})
     response = client.get(url)
 
     assert response.status_code == 200
@@ -433,7 +433,7 @@ class TestMyPasses:
             pass_ = SeriesPass.objects.create(
                 event_series=event_series,
                 name=f"Pass {suffix}",
-                price=Decimal("30.00"),
+                price=Decimal("0.00"),
                 pro_rata_discount=Decimal("5.00"),
                 currency="EUR",
                 payment_method=TicketTier.PaymentMethod.FREE,

@@ -16,7 +16,7 @@ from common.controllers import UserAwareController
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
-from events.service import series_pass_service, update_db_instance
+from events.service import series_pass_admin_service, series_pass_service
 from oauth.permissions import RequireScope
 
 from .permissions import EventSeriesPermission
@@ -93,7 +93,13 @@ class SeriesPassAdminController(UserAwareController):
     @route.post(
         "/",
         url_name="create_series_pass",
-        response={200: schema.SeriesPassAdminSchema, 400: ValidationErrorResponse | ErrorDetail},
+        # ONLINE passes need Stripe Connect: 400 ``{detail}`` when the organization has none, 422 ``{detail}``
+        # when platform fees apply but its billing info is incomplete.
+        response={
+            200: schema.SeriesPassAdminSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            422: ErrorDetail,
+        },
     )
     def create_series_pass(self, series_id: UUID, payload: schema.SeriesPassCreateSchema) -> models.SeriesPass:
         """Create a series pass and its initial coverage (admin only).
@@ -101,9 +107,10 @@ class SeriesPassAdminController(UserAwareController):
         Every event named in ``tier_links`` must pass the enable-time coverage gate
         (open, ticketed, PUBLIC — neither invitation-only nor members-only — event on a
         non-recurring series) — 400 otherwise. Admission questionnaires do not block coverage;
-        pass purchase requires them.
-        Requires 'edit_event_series'
-        permission.
+        pass purchase requires them. An ONLINE pass needs Stripe Connect on the organization — 400
+        otherwise, or 422 when platform fees apply and the billing info is incomplete. A sales end at
+        or before the sales start, and a FREE pass with a price above 0, are also 400.
+        Requires 'edit_event_series' permission.
         """
         series = self.get_one(series_id)
         created = series_pass_service.create_series_pass(series, payload)
@@ -112,7 +119,12 @@ class SeriesPassAdminController(UserAwareController):
     @route.patch(
         "/{pass_id}",
         url_name="update_series_pass",
-        response={200: schema.SeriesPassAdminSchema, 400: ValidationErrorResponse},
+        # Same Stripe gates as create, only when the update sets the payment method to ONLINE.
+        response={
+            200: schema.SeriesPassAdminSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            422: ErrorDetail,
+        },
     )
     def update_series_pass(
         self, series_id: UUID, pass_id: UUID, payload: schema.SeriesPassUpdateSchema
@@ -121,11 +133,12 @@ class SeriesPassAdminController(UserAwareController):
 
         Only unset fields are left untouched (``exclude_unset``). Price/discount changes
         affect future quotes only — already-issued held passes keep their locked-in
-        ``price_paid``. Requires 'edit_event_series' permission.
+        ``price_paid``. Setting the payment method to ONLINE needs Stripe Connect on the organization
+        (400 otherwise, 422 when billing info is incomplete). Requires 'edit_event_series' permission.
         """
         series = self.get_one(series_id)
         series_pass = self.get_pass(series, pass_id)
-        update_db_instance(series_pass, payload)
+        series_pass_admin_service.update_series_pass(series_pass, payload)
         return self.get_passes_queryset(series).get(pk=pass_id)
 
     @route.delete("/{pass_id}", url_name="delete_series_pass", response={204: None})

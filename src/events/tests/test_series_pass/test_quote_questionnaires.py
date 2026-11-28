@@ -58,7 +58,7 @@ def free_pass(organization: Organization, event_series: EventSeries, covered_eve
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Gated Pass",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -66,7 +66,7 @@ def free_pass(organization: Organization, event_series: EventSeries, covered_eve
     )
     for event in covered_events:
         tier = TicketTier.objects.create(
-            event=event, name=f"Tier {event.slug}", price=Decimal("10.00"), currency="EUR",
+            event=event, name=f"Tier {event.slug}", price=Decimal("0.00"), currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )  # fmt: skip
         SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=tier)
@@ -283,7 +283,7 @@ def test_query_count_is_size_independent(
         _submit(other, questionnaire)
         event = _event(organization, free_pass.event_series, f"extra{i}", 10 + i)
         tier = TicketTier.objects.create(
-            event=event, name=f"Tier {event.slug}", price=Decimal("10.00"), currency="EUR",
+            event=event, name=f"Tier {event.slug}", price=Decimal("0.00"), currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )  # fmt: skip
         SeriesPassTierLink.objects.create(series_pass=free_pass, event=event, tier=tier)

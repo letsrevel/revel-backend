@@ -23,7 +23,7 @@ def series_pass_payload(event: Event, ticket_tier: TicketTier) -> SeriesPassCrea
         name="Season Ticket",
         price=Decimal("36.00"),
         pro_rata_discount=Decimal("6.00"),
-        payment_method=TicketTier.PaymentMethod.FREE,
+        payment_method=TicketTier.PaymentMethod.OFFLINE,
         tier_links=[SeriesPassTierLinkInputSchema(event_id=event.id, tier_id=ticket_tier.id)],
     )
 

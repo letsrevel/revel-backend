@@ -48,7 +48,7 @@ def _tier(
     return TicketTier.objects.create(
         event=event,
         name=name,
-        price=Decimal("50.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
         sector=sector,
         category_prices={str(c.id): p for c, p in prices.items()},
@@ -381,7 +381,7 @@ def test_checkout_rejects_a_zone_on_a_general_admission_tier(seated_event: Seate
     tier = TicketTier.objects.create(
         event=event,
         name="GA",
-        price=Decimal("10.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
         seat_assignment_mode=TicketTier.SeatAssignmentMode.NONE,
     )

@@ -345,7 +345,10 @@ def create_series_pass(series: EventSeries, payload: SeriesPassCreateSchema) -> 
             event fails the coverage gate.
         django.core.exceptions.ValidationError: If the pass or a tier link
             fails model validation.
+        StripeNotConnectedError: If the pass is ONLINE and the organization has no Stripe Connect.
+        BillingInfoRequiredError: If the pass is ONLINE, platform fees apply and billing info is incomplete.
     """
+    ticket_service.check_online_tier_prerequisites(series.organization, payload.payment_method)
     with transaction.atomic():
         series_pass = SeriesPass(event_series=series, **payload.model_dump(exclude={"tier_links"}))
         series_pass.save()  # TimeStampedModel.save() already full_cleans.

@@ -85,7 +85,7 @@ def user_choice_tier(
     tier = TicketTier.objects.create(
         event=guest_event_with_tickets,
         name="Reserved Seating",
-        price=Decimal("25.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,  # Free for easier testing
         price_type=TicketTier.PriceType.FIXED,
         venue=venue,
@@ -111,7 +111,7 @@ def best_available_tier(
     return TicketTier.objects.create(
         event=guest_event_with_tickets,
         name="Auto Seating",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,  # Free for easier testing
         price_type=TicketTier.PriceType.FIXED,
         venue=venue,

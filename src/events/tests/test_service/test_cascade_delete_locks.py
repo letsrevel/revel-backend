@@ -94,7 +94,7 @@ def _season_pass(series: EventSeries) -> SeriesPass:
     return SeriesPass.objects.create(
         event_series=series,
         name="Season",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

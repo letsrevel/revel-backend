@@ -49,7 +49,7 @@ def _uncovered(series_pass: SeriesPass) -> tuple[Event, TicketTier]:
     tier = TicketTier.objects.create(
         event=event,
         name="Race tier",
-        price=Decimal("10.00"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )

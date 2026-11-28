@@ -47,7 +47,7 @@ class TestResolveSeatsModeNone:
         return TicketTier.objects.create(
             event=event,
             name="Test Tier",
-            price=Decimal("25.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
             seat_assignment_mode=TicketTier.SeatAssignmentMode.NONE,
@@ -125,7 +125,7 @@ class TestResolveSeatsUserChoiceMode:
         return TicketTier.objects.create(
             event=event,
             name="Pick Your Seat",
-            price=Decimal("75.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
             seat_assignment_mode=TicketTier.SeatAssignmentMode.USER_CHOICE,

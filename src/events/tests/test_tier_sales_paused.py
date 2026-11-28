@@ -110,7 +110,12 @@ def _make_stripe_connected(org: Organization) -> None:
 
 def _paused_tier(event: Event, payment_method: TicketTier.PaymentMethod) -> TicketTier:
     return TicketTier.objects.create(
-        event=event, name="Paused", price=10, total_quantity=100, payment_method=payment_method, sales_paused=True
+        event=event,
+        name="Paused",
+        price=0 if payment_method == TicketTier.PaymentMethod.FREE else 10,
+        total_quantity=100,
+        payment_method=payment_method,
+        sales_paused=True,
     )
 
 

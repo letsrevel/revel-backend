@@ -54,7 +54,7 @@ def series_pass(organization: Organization, event_series: EventSeries, covered_e
     sp = SeriesPass.objects.create(
         event_series=event_series,
         name="Gated Pass",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -62,7 +62,7 @@ def series_pass(organization: Organization, event_series: EventSeries, covered_e
     )
     for event in covered_events:
         tier = TicketTier.objects.create(
-            event=event, name=f"Tier {event.slug}", price=Decimal("10.00"), currency="EUR",
+            event=event, name=f"Tier {event.slug}", price=Decimal("0.00"), currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )  # fmt: skip
         SeriesPassTierLink.objects.create(series_pass=sp, event=event, tier=tier)
@@ -261,7 +261,7 @@ def test_query_count_scales_with_neither_events_nor_submissions(
         for n in range(count):
             event = _event(organization, event_series, f"grown{offset + n}", 10 + offset + n)
             tier = TicketTier.objects.create(
-                event=event, name=f"Tier {event.slug}", price=Decimal("10.00"), currency="EUR",
+                event=event, name=f"Tier {event.slug}", price=Decimal("0.00"), currency="EUR",
                 payment_method=TicketTier.PaymentMethod.FREE,
             )  # fmt: skip
             SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=tier)
@@ -315,7 +315,7 @@ def test_members_exempt_questionnaire_query_count_is_constant_in_event_count(
         for n in range(count):
             event = _event(organization, event_series, f"exempt{offset + n}", 10 + offset + n)
             tier = TicketTier.objects.create(
-                event=event, name=f"Tier {event.slug}", price=Decimal("10.00"), currency="EUR",
+                event=event, name=f"Tier {event.slug}", price=Decimal("0.00"), currency="EUR",
                 payment_method=TicketTier.PaymentMethod.FREE,
             )  # fmt: skip
             SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=tier)

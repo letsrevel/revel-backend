@@ -29,7 +29,7 @@ def cover(series_pass: SeriesPass, slug: str, days: int, status: Event.EventStat
     tier = TicketTier.objects.create(
         event=event,
         name=f"Tier {slug}",
-        price=Decimal("10.00"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )

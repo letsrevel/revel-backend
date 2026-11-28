@@ -258,7 +258,7 @@ class TestEventSeriesDelete:
         series_pass = SeriesPass.objects.create(
             event_series=event_series,
             name="Season",
-            price=Decimal("30.00"),
+            price=Decimal("0.00"),
             pro_rata_discount=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,

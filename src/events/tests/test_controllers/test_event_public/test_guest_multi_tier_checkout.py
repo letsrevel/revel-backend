@@ -372,7 +372,7 @@ class TestGuestAccessDisabled:
         with this email already exists" into an account-existence oracle answered
         *before* the login-required 400.
         """
-        tier = _tier(login_required_event, "Tier A", price=Decimal("10.00"))
+        tier = _tier(login_required_event, "Tier A", method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("10.00"))
         existing_email = "already-has-an-account@example.com"
         RevelUser.objects.create_user(username=existing_email, email=existing_email, guest=False)
         payload = {

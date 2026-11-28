@@ -460,7 +460,7 @@ class TestCreateBatchWithVenue:
         return TicketTier.objects.create(
             event=event,
             name="Seated",
-            price=Decimal("50.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
             venue=venue,

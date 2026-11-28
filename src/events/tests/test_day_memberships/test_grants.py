@@ -189,7 +189,7 @@ def test_box_office_sale_and_comp_grant(
     tier = TicketTier.objects.create(
         event=event,
         name="Door",
-        price=Decimal("5.00"),
+        price=Decimal("0.00") if method == TicketTier.PaymentMethod.FREE else Decimal("5.00"),
         currency="EUR",
         payment_method=method,
         grants_membership_tier=day_member_tier,
@@ -223,7 +223,7 @@ def test_box_office_record_snapshots_staff_supplied_name_not_account_name(
     tier = TicketTier.objects.create(
         event=event,
         name="Door",
-        price=Decimal("5.00"),
+        price=Decimal("0.00") if method == TicketTier.PaymentMethod.FREE else Decimal("5.00"),
         currency="EUR",
         payment_method=method,
         grants_membership_tier=day_member_tier,

@@ -48,7 +48,7 @@ def tier_a(event: Event) -> TicketTier:
     return TicketTier.objects.create(
         event=event,
         name="Tier A",
-        price=Decimal("25.00"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )
@@ -60,7 +60,7 @@ def tier_b(event: Event) -> TicketTier:
     return TicketTier.objects.create(
         event=event,
         name="Tier B",
-        price=Decimal("25.00"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )

@@ -58,7 +58,7 @@ def fs_series_pass(series: EventSeries) -> SeriesPass:
     return SeriesPass.objects.create(
         event_series=series,
         name="FS Season Pass",
-        price=Decimal("50.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("10.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -100,14 +100,22 @@ def covered_event_2(org: Organization, series: EventSeries) -> Event:
 @pytest.fixture
 def tier_1(covered_event_1: Event) -> TicketTier:
     return TicketTier.objects.create(
-        event=covered_event_1, name="FS Tier 1", price=10, currency="EUR", payment_method=TicketTier.PaymentMethod.FREE
+        event=covered_event_1,
+        name="FS Tier 1",
+        price=Decimal("0.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.FREE,
     )
 
 
 @pytest.fixture
 def tier_2(covered_event_2: Event) -> TicketTier:
     return TicketTier.objects.create(
-        event=covered_event_2, name="FS Tier 2", price=10, currency="EUR", payment_method=TicketTier.PaymentMethod.FREE
+        event=covered_event_2,
+        name="FS Tier 2",
+        price=Decimal("0.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.FREE,
     )
 
 
@@ -231,7 +239,11 @@ class TestComputeContentHash:
             status=Event.EventStatus.OPEN,
         )
         new_tier = TicketTier.objects.create(
-            event=new_event, name="FS New Tier", price=10, currency="EUR", payment_method=TicketTier.PaymentMethod.FREE
+            event=new_event,
+            name="FS New Tier",
+            price=Decimal("0.00"),
+            currency="EUR",
+            payment_method=TicketTier.PaymentMethod.FREE,
         )
         SeriesPassTierLink.objects.create(series_pass=fs_series_pass, event=new_event, tier=new_tier)
 
@@ -406,7 +418,7 @@ class TestGetOrGeneratePassPdf:
         new_tier = TicketTier.objects.create(
             event=new_event,
             name="FS Extended Tier",
-            price=10,
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )

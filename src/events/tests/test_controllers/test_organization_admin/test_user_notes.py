@@ -274,7 +274,7 @@ class TestRelationshipRestriction:
             event_series=event_series,
             name="Season",
             pro_rata_discount=Decimal("0"),
-            price=Decimal("10.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )

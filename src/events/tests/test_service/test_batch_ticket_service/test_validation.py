@@ -44,7 +44,7 @@ class TestAssertPerUserLimits:
         return TicketTier.objects.create(
             event=event,
             name="Test Tier",
-            price=Decimal("25.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )

@@ -57,6 +57,7 @@ def series_pass_with_6_events(
     series_pass.price = Decimal("36.00")
     series_pass.pro_rata_discount = Decimal("6.00")
     series_pass.currency = "GBP"
+    series_pass.payment_method = TicketTier.PaymentMethod.OFFLINE  # a FREE pass cannot have a price
     series_pass.save()
 
     for event, tier in zip(events_6_with_times, tiers_for_events):
@@ -130,6 +131,7 @@ def test_quote_price_clamped_to_zero(
     series_pass.price = Decimal("10.00")
     series_pass.pro_rata_discount = Decimal("6.00")
     series_pass.currency = "GBP"
+    series_pass.payment_method = TicketTier.PaymentMethod.OFFLINE  # a FREE pass cannot have a price
     series_pass.save()
 
     for event, tier in zip(events_6_with_times, tiers_for_events):

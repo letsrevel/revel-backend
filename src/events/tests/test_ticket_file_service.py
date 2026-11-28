@@ -6,6 +6,7 @@ with caching, and the low-level persist logic.
 """
 
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -57,7 +58,7 @@ def tier(future_event: Event) -> TicketTier:
     return TicketTier.objects.create(
         event=future_event,
         name="FS Tier",
-        price=10,
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
     )
 

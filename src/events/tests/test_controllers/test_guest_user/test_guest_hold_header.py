@@ -47,7 +47,7 @@ def seated_tier(organization: Organization, guest_event_with_tickets: Event) -> 
     tier = TicketTier.objects.create(
         event=guest_event_with_tickets,
         name="Reserved",
-        price=Decimal("25.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
         price_type=TicketTier.PriceType.FIXED,
         venue=venue,

@@ -272,7 +272,7 @@ class TestSeriesPass:
         series_pass = SeriesPass.objects.create(
             event_series=event_series,
             name="Non-member Pass",
-            price=Decimal("20.00"),
+            price=Decimal("0.00"),
             pro_rata_discount=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
@@ -281,7 +281,7 @@ class TestSeriesPass:
         )
         for covered in (event, second):
             tier = TicketTier.objects.create(
-                event=covered, name=f"Pass tier {covered.slug}", price=Decimal("10.00"), currency="EUR",
+                event=covered, name=f"Pass tier {covered.slug}", price=Decimal("0.00"), currency="EUR",
                 payment_method=TicketTier.PaymentMethod.FREE,
             )  # fmt: skip
             SeriesPassTierLink.objects.create(series_pass=series_pass, event=covered, tier=tier)
@@ -486,7 +486,7 @@ def test_paused_member_can_buy_non_member_pass(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="NM",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -497,7 +497,7 @@ def test_paused_member_can_buy_non_member_pass(
         tier = TicketTier.objects.create(
             event=covered,
             name=f"PT {covered.slug}",
-            price=Decimal("10.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )
@@ -509,7 +509,7 @@ def test_series_pass_non_members_rejects_members_only_visibility(event_series: E
     series_pass = SeriesPass(
         event_series=event_series,
         name="Bad",
-        price=Decimal("1"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
         visibility=SeriesPass.Visibility.MEMBERS_ONLY,
