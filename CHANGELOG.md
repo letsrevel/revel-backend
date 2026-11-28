@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The admin shows the error on the event field. An existing link stays saveable for other edits.
   - A link saved in the admin and a change of its event, tier or pass at the same moment no longer both pass. The second one waits, and is then checked against the committed state. It is refused only when it breaks the rule.
 - Series passes: an event that a series pass covers must keep requiring a ticket. A change to RSVP-only is refused while a pass covers the event.
+- Ticket tiers and series passes: an ONLINE price below 1 is refused.
+  - A tier edit that sends the unchanged ONLINE method no longer fails when the organization has no Stripe. The Stripe check runs only when the method changes or the edit resumes sales.
+  - A tier edit can no longer set an ONLINE price below 1.
+  - A series pass refuses ONLINE with a price below 1, when it is created or when its price or method changes.
+  - A pro-rata quote of an ONLINE pass that falls below 1 is raised to 1. A quote of 0 stays free.
+  - Existing rows below 1 stay editable for other fields.
 
 ### Security
 

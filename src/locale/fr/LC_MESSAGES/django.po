@@ -9113,3 +9113,6 @@ msgstr "Une catégorie de tickets gratuite ne peut pas avoir de prix."
 
 msgid "A series pass covers this event, so it must keep requiring a ticket."
 msgstr "Un pass de série couvre cet événement, il doit donc toujours exiger un billet."
+
+msgid "Minimum price for ONLINE payments is {}."
+msgstr "Le prix minimum pour les paiements ONLINE est de {}."
