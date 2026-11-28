@@ -1,4 +1,7 @@
-"""Series pass admin writes that need no coverage lock (kept apart so ``series_pass_service`` stays under the cap)."""
+"""Series pass admin update, kept apart so that ``series_pass_service`` stays under the 1000-line cap (#1642).
+
+The coverage locks (#1618) still apply: ``SeriesPass.clean``, run by ``full_clean`` on save, takes them.
+"""
 
 from common.utils import update_db_instance
 from events.models import SeriesPass, TicketTier
