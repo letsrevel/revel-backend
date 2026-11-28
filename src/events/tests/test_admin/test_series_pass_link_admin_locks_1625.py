@@ -165,13 +165,59 @@ def test_an_inline_link_submit_locks_pass_then_tiers_then_events_before_its_firs
     sqls = [q["sql"] for q in ctx.captured_queries]
     assert _first(sqls, "events_seriespass") < _first(sqls, "events_tickettier") < _first(sqls, "events_event")
     assert not any(sql.startswith(("UPDATE", "INSERT")) for sql in sqls[: _first(sqls, "events_seriespass")])
-    tier_lock = sqls[_first(sqls, "events_tickettier")]
-    event_lock = sqls[_first(sqls, "events_event")]
-    # The stored and the posted rows are both locked, in one statement each.
-    for pk in (covered_tier.pk, new_tier.pk):
-        assert str(pk).replace("-", "") in tier_lock.replace("-", "")
-    for pk in (covered.pk, new_event.pk):
-        assert str(pk).replace("-", "") in event_lock.replace("-", "")
+    tier_lock = _hex(sqls[_first(sqls, "events_tickettier")])
+    event_lock = _hex(sqls[_first(sqls, "events_event")])
+    # Only the new link is checked, so only its tier and event are locked; the unchanged row is not.
+    assert _hex(str(new_tier.pk)) in tier_lock and _hex(str(covered_tier.pk)) not in tier_lock
+    assert _hex(str(new_event.pk)) in event_lock and _hex(str(covered.pk)) not in event_lock
+
+
+def _hex(text: str) -> str:
+    return text.replace("-", "")
+
+
+def _locks_of(sqls: list[str], table: str) -> list[str]:
+    return [sql for sql in sqls if "FOR NO KEY UPDATE" in sql and f'FROM "{table}"' in sql]
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_a_pass_edit_without_a_link_change_locks_only_the_pass(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    """A name-only edit takes no tier or event lock, so checkouts on the covered tiers do not wait for it."""
+    cover(series_pass, "name-only", days=4)
+    client.force_login(superuser)
+    data = {**_pass_change_data(client, series_pass), "name": "Renamed season"}
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post(reverse("admin:events_seriespass_change", args=[series_pass.pk]), data)
+
+    assert response.status_code == 302
+    assert SeriesPass.objects.get(pk=series_pass.pk).name == "Renamed season"
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert _locks_of(sqls, "events_seriespass")
+    assert not _locks_of(sqls, "events_tickettier")
+    assert not _locks_of(sqls, "events_event")
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_a_deleted_inline_link_takes_no_tier_or_event_lock(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    event, _tier = cover(series_pass, "deleted", days=4)
+    client.force_login(superuser)
+    data = {**_pass_change_data(client, series_pass), "tier_links-0-DELETE": "on"}
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post(reverse("admin:events_seriespass_change", args=[series_pass.pk]), data)
+
+    assert response.status_code == 302
+    assert not SeriesPassTierLink.objects.filter(event=event).exists()
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert not _locks_of(sqls, "events_tickettier")
+    assert not _locks_of(sqls, "events_event")
 
 
 @pytest.mark.django_db

@@ -92,20 +92,39 @@ class SeriesPassAdmin(TierLinkLockMixin, SaveEditedFieldsMixin, CreateOnlyFields
     autocomplete_fields = ["event_series"]
     inlines = [SeriesPassTierLinkInline]
 
-    _inline_key = re.compile(r"tier_links-\d+-(?P<field>tier|event)")
+    _inline_key = re.compile(r"tier_links-(?P<index>\d+)-(?P<field>id|tier|event|DELETE)")
 
     def tier_link_lock_ids(
         self, post: QueryDict, obj: models.SeriesPass | None
     ) -> tuple[set[UUID], set[UUID], set[UUID]]:
-        """The pass, and the tiers and events of its stored and posted links."""
-        posted = _posted_ids(post, self._inline_key)
-        tiers, events = posted["tier"], posted["event"]
-        if obj is None:
-            return set(), tiers, events
-        for tier_id, event_id in obj.tier_links.values_list("tier_id", "event_id"):
-            tiers.add(tier_id)
-            events.add(event_id)
-        return {obj.pk}, tiers, events
+        """The pass, and the tier and event of each new or changed inline link.
+
+        ``SeriesPassTierLink.clean`` reads the tier and the event only for a new or changed link, so an unchanged or
+        deleted row needs no lock. A name-only edit locks only the pass, which a pass rule change also locks.
+        """
+        forms: dict[str, dict[str, str]] = {}
+        for key in post:
+            if match := self._inline_key.fullmatch(key):
+                forms.setdefault(match["index"], {})[match["field"]] = post.get(key, "")
+        stored = (
+            {
+                str(pk): (str(tier_id), str(event_id))
+                for pk, tier_id, event_id in obj.tier_links.values_list("pk", "tier_id", "event_id")
+            }
+            if obj is not None
+            else {}
+        )
+        tiers: set[UUID] = set()
+        events: set[UUID] = set()
+        for form in forms.values():
+            if form.get("DELETE") or stored.get(form.get("id", "")) == (form.get("tier"), form.get("event")):
+                continue
+            for value, ids in ((form.get("tier"), tiers), (form.get("event"), events)):
+                try:
+                    ids.add(UUID(value or ""))
+                except ValueError:
+                    continue  # the form reports a bad value; there is no row to lock
+        return ({obj.pk} if obj is not None else set()), tiers, events
 
 
 @admin.register(models.SeriesPassTierLink)
