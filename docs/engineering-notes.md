@@ -266,9 +266,9 @@ same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the commit
 - `series_pass_service.add_tier_links` calls `lock_for_tier_links`: the pass, then the tiers (pk order), then the
   events (pk order). It reads the pass rule again after the lock, and runs the coverage gate on the locked events.
 - A change locks its own row when the change is found, before it reads the links (`events.utils.coverage_lock`):
-  the event for `event_type` or `event_series` (#1598), and the pass for a changed purchase rule (#1332) or
-  currency. A stricter tier rule (#1341) locks the passes that cover the tier and then the tier, so it also
-  serializes with a looser rule of such a pass. Outside an atomic block the helper does nothing.
+  the event for `event_type`, `event_series` or `requires_ticket` (#1598, #1600), and the pass for a changed
+  purchase rule (#1332) or currency. A stricter tier rule (#1341) locks the passes that cover the tier and then the
+  tier, so it also serializes with a looser rule of such a pass. Outside an atomic block the helper does nothing.
 - One exception to the order: a pass that a new link adds while a tier change waits for the tier lock. The tier
   change reads the links again after the tier lock and locks that pass then, after the tier. Postgres stops a
   deadlock with it; the rule check stays correct. The event admin change view has the same case. The API answers a
