@@ -167,8 +167,8 @@ def test_a_save_that_does_not_change_the_fields_reads_no_links(series_pass: Seri
 
 
 # The check's own read: ``values()`` of only the checked columns (other code on save, e.g. signals, reads whole rows).
-_COLUMN = r'"events_event"\."(event_type|event_series_id)"( AS "\w+")?'
-_CHECK_READ = re.compile(rf'^SELECT {_COLUMN}(, {_COLUMN})? FROM "events_event"')
+_COLUMN = r'"events_event"\."(event_type|event_series_id|requires_ticket)"( AS "\w+")?'
+_CHECK_READ = re.compile(rf'^SELECT {_COLUMN}(, {_COLUMN}){{0,2}} FROM "events_event"')
 
 
 def _reads_the_checked_fields(queries: CaptureQueriesContext) -> list[str]:
@@ -189,9 +189,9 @@ def test_a_save_that_does_not_write_the_fields_makes_no_extra_query(series_pass:
 
 
 def test_a_save_of_a_partly_loaded_event_does_not_load_the_fields(series_pass: SeriesPass) -> None:
-    """A deferred ``event_type`` or ``event_series`` is not loaded to check it: the save does not write it."""
+    """A deferred checked field is not loaded to check it: the save does not write it."""
     event, _ = cover(series_pass, "covered", days=3)
-    partial = Event.objects.defer("event_type", "event_series").get(pk=event.pk)
+    partial = Event.objects.defer("event_type", "event_series", "requires_ticket").get(pk=event.pk)
     partial.name = "Renamed"
 
     with CaptureQueriesContext(connection) as queries:
