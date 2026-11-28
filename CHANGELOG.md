@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calendar: a request for week 53 in a year that has only 52 ISO weeks now answers 422. Before, it returned the first week of the next year (#1556).
 - Series passes: two changes at the same moment can no longer together break the coverage rule of a series pass. The second change waits for the first, and is then checked against the committed state. It is refused only when it breaks the rule.
   - This applies to a new link through the API, and to a change of the event, the tier, or the pass rule or currency.
   - It also applies to a stricter tier rule and a looser pass rule on the same link.
