@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytest
 from django.core.exceptions import ValidationError
-from django.db import connection, transaction
+from django.db import connection, connections, transaction
 from django.http import QueryDict
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -78,15 +78,20 @@ def _make_members_only(event_id: t.Any) -> None:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("no_manifest_storage")
+@pytest.mark.parametrize("atomic_requests", [True, False], ids=["atomic-requests", "no-atomic-requests"])
 def test_an_event_change_waits_for_an_admin_link_until_it_commits(
-    superuser: RevelUser, series_pass: SeriesPass
+    superuser: RevelUser, series_pass: SeriesPass, monkeypatch: pytest.MonkeyPatch, atomic_requests: bool
 ) -> None:
     """Real threads and connections (``transaction=True``): the lock must hold across the commit of the link.
 
     The admin submit pauses at its link INSERT, so after its lock and before its commit. The event change must
     then wait on that lock. Without the early lock (or with a lock outside the view transaction), the change does not
     wait, commits members-only, and the link commits too: the pass covers a members-only event.
+
+    Without ``ATOMIC_REQUESTS`` the admin's own transaction opens inside ``changeform_view``, so only the view's
+    own ``transaction.atomic`` keeps the early lock until the commit. The thread connections read this setting.
     """
+    monkeypatch.setitem(connections.settings["default"], "ATOMIC_REQUESTS", atomic_requests)
     event, tier = _coverable(series_pass.event_series, "race")
     client = Client()
     client.force_login(superuser)
