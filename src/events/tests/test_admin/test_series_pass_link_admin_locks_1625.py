@@ -32,8 +32,8 @@ def series_pass(event_series: EventSeries) -> SeriesPass:
     return SeriesPass.objects.create(
         event_series=event_series,
         name="Season",
-        price=Decimal("30.00"),
-        pro_rata_discount=Decimal("5.00"),
+        price=Decimal("0.00"),
+        pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )
@@ -61,7 +61,7 @@ def _coverable(series: EventSeries, slug: str) -> tuple[Event, TicketTier]:
         requires_ticket=True,
     )
     tier = TicketTier.objects.create(
-        event=event, name=f"Tier {slug}", price=Decimal("10.00"), payment_method=TicketTier.PaymentMethod.FREE
+        event=event, name=f"Tier {slug}", price=Decimal("0.00"), payment_method=TicketTier.PaymentMethod.FREE
     )
     return event, tier
 

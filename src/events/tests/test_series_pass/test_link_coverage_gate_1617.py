@@ -37,7 +37,7 @@ def _event_and_tier(series: EventSeries, slug: str, **fields: t.Any) -> tuple[Ev
         Event.objects.filter(pk=event.pk).update(**fields)
         event.refresh_from_db()
     tier = TicketTier.objects.create(
-        event=event, name=f"Tier {slug}", price=Decimal("10.00"), payment_method=TicketTier.PaymentMethod.FREE
+        event=event, name=f"Tier {slug}", price=Decimal("0.00"), payment_method=TicketTier.PaymentMethod.FREE
     )
     return event, tier
 
@@ -74,7 +74,7 @@ def test_a_pass_of_a_recurring_series_cannot_link(recurring_series: EventSeries)
     series_pass = SeriesPass.objects.create(
         event_series=recurring_series,
         name="Recurring pass",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
     )
