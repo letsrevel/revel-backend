@@ -281,13 +281,14 @@ same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the commit
   event before it validates a submit, because the submit writes the event and then its tier inlines.
 - The Django admin link forms (`SeriesPassAdmin` with its inline, and `SeriesPassTierLinkAdmin`) do the same
   (`TierLinkLockMixin` in `events/admin/series_pass.py`, #1625). The pass admin locks the pass first, then reads the
-  stored links (every link writer locks the pass, so they cannot change any more), and then locks the tier and the
-  event of each new or changed inline row. An unchanged row needs no lock, so a name-only edit locks only the pass;
-  the `DELETE` value is not trusted, because Django decides it. The link admin locks the posted and the stored pass, tier and event. Only UUID values count,
-  and only with add or change permission. The lock wraps the
-  whole `changeform_view`, so it holds to the commit also without `ATOMIC_REQUESTS`: the admin opens its own
-  transaction inside `changeform_view`, after a lock taken before it. `SeriesPassTierLink.clean` runs the coverage
-  gate for a new or changed link (#1617), so the admin forms apply it too.
+  stored links, and then locks the tier and the event of each new or changed inline row. Every writer that creates
+  or repoints a link locks the pass, so no link of the pass moves meanwhile; a delete can still remove one, and the
+  formset then reports it. An unchanged row needs no lock, so a name-only edit locks only the pass. The `DELETE`
+  value is not trusted, because Django decides it. The link admin locks the posted and the stored pass, tier and
+  event. Only UUID values count, and only with add or change permission. The lock wraps the whole `changeform_view`,
+  so it holds to the commit also without `ATOMIC_REQUESTS`: the admin opens its own transaction inside
+  `changeform_view`, after a lock taken before it. `SeriesPassTierLink.clean` runs the coverage gate for a new or
+  changed link (#1617), so the admin forms apply it too.
 - `update_event` saves the event (which locks the event row) before it creates the new links, so it calls
   `lock_for_tier_links` for the passes and tiers of `series_pass_links` before the save.
 - The threaded tests are in `events/tests/test_series_pass/test_coverage_lock_race_1618.py`.

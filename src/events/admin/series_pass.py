@@ -51,7 +51,7 @@ class TierLinkLockMixin:
         raise NotImplementedError
 
     def tier_link_row_ids(self, post: QueryDict, obj: t.Any) -> tuple[set[UUID], set[UUID]]:
-        """Return the tier and event ids to lock. Called after the pass lock, so the stored links are current."""
+        """Return the tier and event ids to lock. Called after the pass lock (see ``changeform_view``)."""
         raise NotImplementedError
 
     def changeform_view(
@@ -66,7 +66,8 @@ class TierLinkLockMixin:
             else:
                 allowed = obj is not None and self.has_change_permission(request, obj)  # type: ignore[attr-defined]
             if allowed:
-                # The pass first: every link writer locks it, so the stored links read next cannot change any more.
+                # The pass first: every writer that creates or repoints a link locks it, so the pass admin reads its
+                # stored links after this point and no link of the pass can be moved meanwhile (a delete can still run).
                 series_pass_service.lock_for_tier_links(self.tier_link_pass_ids(request.POST, obj), (), ())
                 series_pass_service.lock_for_tier_links((), *self.tier_link_row_ids(request.POST, obj))
             return super().changeform_view(request, object_id, form_url, extra_context)  # type: ignore[misc]
@@ -156,7 +157,10 @@ class SeriesPassTierLinkAdmin(TierLinkLockMixin, ModelAdmin, EventLinkMixin):  #
         return ids
 
     def tier_link_row_ids(self, post: QueryDict, obj: models.SeriesPassTierLink | None) -> tuple[set[UUID], set[UUID]]:
-        """The posted tier and event, and the stored ones of a changed link."""
+        """The posted tier and event, and the stored ones of ``obj`` (read before the lock).
+
+        The posted ids are the ones ``SeriesPassTierLink.clean`` checks, so they are what the lock must cover.
+        """
         posted = _posted_ids(post, self._form_key)
         if obj is not None:
             posted["tier"].add(obj.tier_id)
