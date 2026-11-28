@@ -147,10 +147,10 @@ logger = structlog.get_logger(__name__)
 logger.info("ticket_purchased", user_id=user.id, event_id=event.id, tier=tier.name)
 
 # Automatic PII scrubbing
-logger.info("login_attempt", email=email, password=password)
-# Output: {"event": "login_attempt", "email": "user@example.com", "password": "[REDACTED]"}
-# Note: `email` fields are preserved for log correlation; only passwords/cards/SSNs are redacted.
-# Email patterns in non-email fields (e.g., a free-text "message" field) are replaced with [EMAIL].
+logger.info("login_attempt", user_id=str(user.id), password=password, note="sent to user@example.com")
+# Output: {"event": "login_attempt", "user_id": "...", "password": "[REDACTED]", "note": "sent to [EMAIL]"}
+# An email address in any field, at any depth, is replaced with [EMAIL]. Log the user id instead.
+# Passwords, cards and SSNs are redacted by key name.
 ```
 
 ---
@@ -316,7 +316,7 @@ every database trace of *the attempt* — so detection does two things at once:
 {service_name="web", level="error"} |= "stripe_session_paid_without_payments"
 ```
 
-The line carries `session_id`, `payment_intent_id`, `user_id`, `user_email`,
+The line carries `session_id`, `payment_intent_id`, `user_id`,
 `charged_minor_units` vs `recorded_minor_units`, and a `payments[]` breakdown of
 `ticket_id` / `event_id` / `tier_id` / `guest_name` / `amount`.
 

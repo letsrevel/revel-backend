@@ -98,6 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Logs no longer contain email addresses. Log lines name an account by its id. A log processor also masks an address that a log line still carries, in any field, in a nested value, and in an exception text.
+- The result of the task that deletes old unverified accounts no longer stores their email addresses.
 
 ## [3.2.1] - 2026-11-27
 

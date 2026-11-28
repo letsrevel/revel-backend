@@ -60,14 +60,14 @@ async def _check_broadcast_gates(message: Message, user: RevelUser, state: FSMCo
         # Do not interpret this message as a broadcast request.
         logger.debug(
             "superuser_broadcast_attempt_in_state",
-            username=user.username,
+            user_id=str(user.id),
             state=current_fsm_state,
         )
         return False
 
     # Superuser, not a command, and not in an active FSM state. Treat as potential broadcast.
     if not message.text or not message.text.strip():  # Ignore empty messages
-        logger.debug("superuser_empty_broadcast_message", username=user.username)
+        logger.debug("superuser_empty_broadcast_message", user_id=str(user.id))
         return False
 
     return True
@@ -110,7 +110,7 @@ async def cb_broadcast_confirm(
             await callback.answer(f"Broadcast task queued (ID: {task_info.id}).", show_alert=True)
             logger.info(
                 "superuser_confirmed_broadcast",
-                username=user.username,
+                user_id=str(user.id),
                 message_preview=message_text_to_broadcast[:100],
                 task_id=task_info.id,
             )
@@ -118,8 +118,8 @@ async def cb_broadcast_confirm(
             await callback.answer("Error: No message content found to broadcast.", show_alert=True)
             logger.error(
                 "broadcast_message_missing_from_fsm",
-                username=user.username,
+                user_id=str(user.id),
             )
     else:  # action == "no"
         await callback.answer("Broadcast cancelled.", show_alert=False)  # No need for alert if message edited
-        logger.info("superuser_cancelled_broadcast", username=user.username)
+        logger.info("superuser_cancelled_broadcast", user_id=str(user.id))

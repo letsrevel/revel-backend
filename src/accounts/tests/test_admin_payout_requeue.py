@@ -159,6 +159,8 @@ def test_requeue_logs_payout_requeued_with_actor(
     (entry,) = [line for line in logs if line["event"] == "payout_requeued"]
     assert entry["payout_id"] == str(failed_payout.id)
     assert entry["actor_id"] == str(superuser.id)
+    assert "actor_email" not in entry
+    assert superuser.email not in str(entry)
 
 
 def test_requeue_action_requires_change_permission(rf: t.Any, staff_user: RevelUser) -> None:

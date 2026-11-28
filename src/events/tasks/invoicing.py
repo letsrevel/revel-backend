@@ -289,7 +289,7 @@ def send_invoice_email_task(invoice_id: str) -> None:
 
     invoice.mark_email_sent()
 
-    logger.info("invoice_email_sent", invoice_number=invoice.invoice_number, to=recipients)
+    logger.info("invoice_email_sent", invoice_number=invoice.invoice_number, recipient_count=len(recipients))
 
 
 class VatRevalidationResult(t.TypedDict):

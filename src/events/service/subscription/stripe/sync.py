@@ -152,7 +152,6 @@ def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivat
             subscription_id=str(subscription.pk),
             organization_id=str(subscription.organization_id),
             user_id=str(subscription.user_id),
-            user_email=subscription.user.email,
             stripe_subscription_id=subscription.stripe_subscription_id or "",
         )
         return "blocked"

@@ -273,8 +273,8 @@ class TestDeactivateUserForBan:
         for event, user in users.items():
             (entry,) = [line for line in logs if line["event"] == event]
             assert entry["user_id"] == str(user.id)
-            assert user.email not in [str(value) for value in entry.values()]
-            assert "email" not in entry
+            assert all(user.email not in str(value) for value in entry.values())
+            assert not any("email" in key for key in entry)
 
     @patch("notifications.signals.notification_requested")
     def test_sends_notification_with_correct_context(self, mock_signal: MagicMock, target_user: RevelUser) -> None:

@@ -54,7 +54,6 @@ def handle_general_exception(request: HttpRequest, exc: Exception | t.Type[Excep
         traceback=formatted_tb,
         method=request.method,
         path=request.path,
-        user=str(request.user) if getattr(request, "user", None) else None,
         user_id=str(request.user.id) if getattr(request, "user", None) and hasattr(request.user, "id") else None,
         headers=obfuscate(dict(request.headers)),
         query_params=obfuscate(request.GET.dict()),

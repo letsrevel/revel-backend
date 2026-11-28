@@ -37,7 +37,7 @@ PROMETHEUS_EXPORT_MIGRATIONS = False  # Don't export migration metrics
 
 
 # Structlog configuration
-_EMAIL_PATTERN = re.compile(r"\b[\w\.-]+@[\w\.-]+\.\w+\b")
+_EMAIL_PATTERN = re.compile(r"(?<![\w.+'%-])[\w.+'%-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -72,11 +72,14 @@ def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> 
     def _scrub_value(value: t.Any) -> t.Any:
         # Mask email-shaped substrings in every string, whatever the key name.
         if isinstance(value, str):
-            return _EMAIL_PATTERN.sub("[EMAIL]", value)
+            return _EMAIL_PATTERN.sub("[EMAIL]", value) if "@" in value else value
         if isinstance(value, dict):
             return _scrub_dict(value)
         if isinstance(value, (list, tuple)):
-            return type(value)(_scrub_value(item) for item in value)
+            items = [_scrub_value(item) for item in value]
+            if isinstance(value, list):
+                return items
+            return type(value)(*items) if hasattr(value, "_fields") else tuple(items)
         return value
 
     # Recursively scrub nested dicts

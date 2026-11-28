@@ -232,11 +232,17 @@ def send_email(
         EmailLog.objects.bulk_create(email_logs)
 
         success = True
-        logger.info("email_sent", to=recipients, subject=subject)
+        logger.info("email_sent", recipient_count=len(recipients), subject=subject)
 
     except Exception as e:
         error_message = str(e)
-        logger.error("email_send_failed", to=to, subject=subject, error=error_message, exc_info=True)
+        logger.error(
+            "email_send_failed",
+            recipient_count=1 if isinstance(to, str) else len(to),
+            subject=subject,
+            error=error_message,
+            exc_info=True,
+        )
         raise  # Re-raise so Celery can retry if needed
 
     finally:

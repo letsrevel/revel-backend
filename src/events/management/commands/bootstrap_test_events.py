@@ -84,10 +84,10 @@ class Command(BaseCommand):
 
         logger.info("Eligibility test events bootstrap complete!")
         logger.info("\n=== Test Users Created ===")
-        logger.info(f"Random User (no org): {self.random_user.email} / password123")
-        logger.info(f"Admin User: {self.admin_user.email} / password123")
-        logger.info(f"Staff User: {self.staff_user.email} / password123")
-        logger.info(f"Member User: {self.member_user.email} / password123")
+        logger.info(f"Random User (no org): {self.random_user.id}")
+        logger.info(f"Admin User: {self.admin_user.id}")
+        logger.info(f"Staff User: {self.staff_user.id}")
+        logger.info(f"Member User: {self.member_user.id}")
         logger.info(
             "Tenant Owner: tenant.owner@example.com / password123 "
             "(orgs tenant-test-org, tenant-paid-org, tenant-revoke-org)"

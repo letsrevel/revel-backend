@@ -20,6 +20,7 @@ one-line settings edit:
 import json
 import logging
 import sys
+import time
 import typing as t
 
 import pytest
@@ -137,6 +138,34 @@ def test_scrub_pii_masks_nested_dict_and_sequences() -> None:
     assert result["ctx"] == {"email": "[EMAIL]", "deep": {"owner_email": "[EMAIL]"}}
     assert result["recipients"] == ["[EMAIL]", "[EMAIL]"]
     assert result["pair"] == ("[EMAIL]", 3)
+
+
+class _Contact(t.NamedTuple):
+    address: str
+    attempts: int
+
+
+def test_scrub_pii_masks_namedtuple_and_keeps_its_type() -> None:
+    result = scrub_pii(None, "info", {"event": "x", "contact": _Contact("jane@example.com", 2)})
+    assert result["contact"] == _Contact("[EMAIL]", 2)
+    assert isinstance(result["contact"], _Contact)
+
+
+@pytest.mark.parametrize("address", ["jane.doe+tag@x.com", "o'brien@x.com", "a%b@ex.com", "jane.doe@example.com"])
+def test_scrub_pii_masks_whole_local_part(address: str) -> None:
+    result = scrub_pii(None, "info", {"event": "x", "detail": f"sent to {address} now"})
+    assert result["detail"] == "sent to [EMAIL] now"
+
+
+def test_scrub_pii_leaves_text_without_at_sign_unchanged() -> None:
+    result = scrub_pii(None, "info", {"event": "x", "detail": "no address here.com"})
+    assert result["detail"] == "no address here.com"
+
+
+def test_scrub_pii_is_not_quadratic_on_long_dotted_runs() -> None:
+    start = time.perf_counter()
+    scrub_pii(None, "info", {"event": "x", "detail": "a." * 4096 + "@"})
+    assert time.perf_counter() - start < 0.05
 
 
 def test_scrub_pii_keeps_non_email_values_under_email_keys() -> None:

@@ -62,7 +62,7 @@ async def cb_handle_rsvp(callback: CallbackQuery, user: RevelUser, tg_user: Tele
     except UserIsIneligibleError as e:
         logger.warning(
             "user_ineligible_for_rsvp",
-            username=user.username,
+            user_id=str(user.id),
             event_id=str(event.id),
             reason=e.eligibility.reason,
             next_step=e.eligibility.next_step,
