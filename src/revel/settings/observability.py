@@ -40,7 +40,7 @@ PROMETHEUS_EXPORT_MIGRATIONS = False  # Don't export migration metrics
 # The local part may hold letters, digits and . + ' % -. The lookbehind lets a match start only at the start of such a
 # run, so the whole local part is masked and the scan stays linear. "%40" is the URL-encoded "@".
 # ponytail: a local part with a rarer RFC 5322 character (& ! # / { } ~ ...) keeps the part before that character.
-# Upgrade path: a small tokenizer that expands left and right from each "@" (see #1504 review).
+# Upgrade path: a small tokenizer that expands left and right from each "@" (#1632).
 _EMAIL_PATTERN = re.compile(r"(?<![\w.+'%-])[\w.+'%-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
 
 

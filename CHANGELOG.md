@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A link saved in the admin and a change of its event, tier or pass at the same moment no longer both pass. The second one waits, and is then checked against the committed state. It is refused only when it breaks the rule.
 - Series passes: an event that a series pass covers must keep requiring a ticket. A change to RSVP-only is refused while a pass covers the event.
 
+### Security
+
+- Logs no longer contain email addresses. Log lines name an account by its id. A log processor also masks an address that a log line still carries, in any field, in a nested value, and in an exception text.
+- The result of the task that deletes old unverified accounts no longer stores their email addresses.
+
 ## [3.3.0] - 2026-11-28
 
 ### Deployment notes
@@ -94,11 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Blacklist: a manual entry with the phone number or the Telegram handle of an existing entry now answers 400 with a clear message. Before, it answered 500. When the account already has an entry, or the linked entry of another (erased) account holds its email, quick mode and manual mode now refuse with "This user is already blacklisted.". When an unlinked entry holds the account's verified email, that entry is linked to the account and no second entry is created. A phone number or Telegram handle typed in manual mode is added to that entry. The response of a linked entry now shows its real creator.
 - Blacklist: a registration or a Telegram connect no longer fails when two entries of one organization match the person, or when the account already has a linked entry there. Each organization links at most one entry to the account, and the ban applies in every matched organization, also when the only match is the entry of an erased account. Verifying an email, converting a guest account or changing to a new verified email now also links the matching entries. A registration links an entry by email only when the email is verified and the account is not a guest.
 - Blacklist: an entry that matches several accounts of the organization now applies the consequences to each one. For example, an entry that links one account by its email and also holds the phone number of a staff member now removes that staff member too. The owner is never affected.
-
-### Security
-
-- Logs no longer contain email addresses. Log lines name an account by its id. A log processor also masks an address that a log line still carries, in any field, in a nested value, and in an exception text.
-- The result of the task that deletes old unverified accounts no longer stores their email addresses.
 
 ## [3.2.1] - 2026-11-27
 

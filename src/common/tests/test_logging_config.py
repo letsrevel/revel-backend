@@ -178,21 +178,28 @@ def test_scrub_pii_leaves_a_telegram_handle_unchanged() -> None:
 
 
 @pytest.mark.parametrize(
-    "joined",
+    ("joined", "expected"),
     [
-        "a@x.com|bob@y.com",
-        "a@x.com\\nbob@y.com",
-        "a@x.com#bob@y.com",
-        "a@x.com~bob@y.com~c@z.com",
-        "@bob@example.com",
-        "contact @bob@mastodon.social",
-        "a@b.c@bob@example.com",
+        ("a@x.com|bob@y.com", "[EMAIL]|[EMAIL]"),
+        ("a@x.com\\nbob@y.com", "[EMAIL]\\[EMAIL]"),
+        ("a@x.com#bob@y.com", "[EMAIL]#[EMAIL]"),
+        ("a@x.com~bob@y.com~c@z.com", "[EMAIL]~[EMAIL]~[EMAIL]"),
+        ("@bob@example.com", "@[EMAIL]"),
+        ("contact @bob@mastodon.social", "contact @[EMAIL]"),
+        ("a@b.c@bob@example.com", "[EMAIL]@[EMAIL]"),
     ],
 )
-def test_scrub_pii_masks_addresses_that_touch(joined: str) -> None:
-    result = scrub_pii(None, "info", {"event": "x", "detail": joined})
-    assert "bob" not in result["detail"]
-    assert "example.com" not in result["detail"] and "y.com" not in result["detail"]
+def test_scrub_pii_masks_addresses_that_touch(joined: str, expected: str) -> None:
+    assert scrub_pii(None, "info", {"event": "x", "detail": joined})["detail"] == expected
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [("a!b#c@x.com", "a!b#[EMAIL]"), ("a{b}c~d@x.com", "a{b}c~[EMAIL]"), ("john&jane@x.com", "john&[EMAIL]")],
+)
+def test_scrub_pii_keeps_only_the_part_before_a_rare_local_part_character(address: str, expected: str) -> None:
+    """Accepted ceiling (see the ponytail on _EMAIL_PATTERN): the domain and the rest of the local part are masked."""
+    assert scrub_pii(None, "info", {"event": "x", "detail": address})["detail"] == expected
 
 
 def test_scrub_pii_leaves_text_without_at_sign_unchanged() -> None:
