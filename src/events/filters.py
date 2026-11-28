@@ -37,7 +37,12 @@ from questionnaires.models import QuestionnaireEvaluation
 class CalendarParamsSchema(Schema):
     """Schema for calendar view query parameters with validation."""
 
-    week: int | None = Field(None, description="ISO week number (1-53)", ge=1, le=53)
+    week: int | None = Field(
+        None,
+        description="ISO week number (1-53). A week after the last ISO week of the year (52 or 53) answers 422.",
+        ge=1,
+        le=53,
+    )
     month: int | None = Field(None, description="Month number (1-12)", ge=1, le=12)
     year: int | None = Field(None, description="Year (e.g., 2025)", ge=2025, le=2100)
 
