@@ -553,16 +553,25 @@ class TestGlobalBanSignal:
     @pytest.mark.django_db(transaction=True)
     @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
     def test_domain_ban_dispatches_celery_task(self, mock_deactivate: MagicMock, admin_user: RevelUser) -> None:
-        """Creating a DOMAIN ban should dispatch a Celery task (runs eagerly in tests)."""
-        GlobalBan.objects.create(
-            ban_type=GlobalBan.BanType.DOMAIN,
-            value="test-domain-signal.com",
-            reason="Domain signal test",
-            created_by=admin_user,
-        )
+        """Creating a DOMAIN ban should dispatch a Celery task (runs eagerly in tests).
+
+        Both log lines carry the ban id and never the banned domain (#1504).
+        """
+        with capture_logs() as logs:
+            ban = GlobalBan.objects.create(
+                ban_type=GlobalBan.BanType.DOMAIN,
+                value="test-domain-signal.com",
+                reason="Domain signal test",
+                created_by=admin_user,
+            )
         # In eager mode, the task runs immediately via on_commit
         # No users match this domain, so deactivate is not called
         mock_deactivate.assert_not_called()
+        entries = [e for e in logs if e["event"] in {"domain_ban_task_dispatched", "domain_ban_task_completed"}]
+        assert {e["event"] for e in entries} == {"domain_ban_task_dispatched", "domain_ban_task_completed"}
+        for entry in entries:
+            assert entry["ban_id"] == str(ban.id)
+            assert all("test-domain-signal" not in str(v) for v in entry.values())
 
     @patch("accounts.service.global_ban_service.process_email_ban")
     def test_update_does_not_trigger_signal(self, mock_process: MagicMock, admin_user: RevelUser) -> None:
@@ -938,7 +947,10 @@ class TestBanWithoutAnAccountLogsNoValue:
         assert all("banned_handle" not in str(v) for v in entry.values())
 
 
-def test_a_deactivation_for_a_ban_does_not_log_the_free_text_reason(target_user: RevelUser) -> None:
+@patch("notifications.signals.notification_requested")
+def test_a_deactivation_for_a_ban_does_not_log_the_free_text_reason(
+    mock_notification: MagicMock, target_user: RevelUser
+) -> None:
     with capture_logs() as logs:
         deactivate_user_for_ban(target_user, reason="repeat offender @spammer_handle")
 
