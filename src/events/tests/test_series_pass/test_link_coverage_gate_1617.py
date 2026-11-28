@@ -87,7 +87,7 @@ def test_a_pass_of_a_recurring_series_cannot_link(recurring_series: EventSeries)
 
 
 def test_an_existing_link_stays_saveable_after_its_event_leaves_the_gate(series_pass: SeriesPass) -> None:
-    """A covered event can close or be cancelled (D1); a re-save of its link (admin inlines re-clean every row) works."""
+    """A covered event can close or be cancelled (D1); a re-save of its link (admin inlines re-clean rows) works."""
     event, _tier = cover(series_pass, "later-closed", days=5, status=Event.EventStatus.CLOSED)
     link = SeriesPassTierLink.objects.get(event=event)
 

@@ -2,9 +2,10 @@
 
 The coverage gate accepts only ticketed events. An RSVP-only event has no ticket for the pass to issue, so the change
 is refused, as the event type and series changes of #1598. The API sets ``requires_ticket`` only at create time
-(``EventCreateSchema``) and the Django admin only on add (#1295), so this rule guards the other model saves. A status change stays allowed
-(owner decision D1): a pass purchase already refuses a covered event that is not OPEN, and a cancel is the pro-rata
-path.
+(``EventCreateSchema``) and the Django admin only on add (#1295), so this rule guards the other model saves.
+
+A status change stays allowed (owner decision D1): a pass purchase already refuses a covered event that is not
+OPEN, and a cancel is the pro-rata path.
 """
 
 import pytest
