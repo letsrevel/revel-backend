@@ -908,3 +908,28 @@ class TestBanSelectedUsersAction:
             ).count()
             == 1
         )
+
+
+class TestBanWithoutAnAccountLogsNoValue:
+    """A ban that finds no account logs its id, never the banned address or Telegram username (#1504)."""
+
+    def test_email_ban_without_an_account(self, email_ban: GlobalBan) -> None:
+        with capture_logs() as logs:
+            process_email_ban(email_ban)
+
+        entry = next(e for e in logs if e["event"] == "email_ban_no_user_found")
+        assert entry["ban_id"] == str(email_ban.id)
+        assert "value" not in entry
+        assert all(email_ban.value not in str(v) for v in entry.values())
+
+    def test_telegram_ban_without_an_account(self, admin_user: RevelUser) -> None:
+        ban = GlobalBan(ban_type=GlobalBan.BanType.TELEGRAM, value="@banned_handle", reason="r", created_by=admin_user)
+        _save_ban_without_signal(ban)
+
+        with capture_logs() as logs:
+            process_telegram_ban(ban)
+
+        entry = next(e for e in logs if e["event"] == "telegram_ban_no_user_found")
+        assert entry["ban_id"] == str(ban.id)
+        assert "value" not in entry
+        assert all("banned_handle" not in str(v) for v in entry.values())

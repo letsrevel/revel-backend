@@ -206,7 +206,7 @@ def process_email_ban(ban: GlobalBan) -> None:
     # the normalization check in is_email_globally_banned() still blocks future logins.
     user = RevelUser.objects.filter(Q(email__iexact=ban.value) | Q(email__iexact=normalized)).first()
     if not user:
-        logger.info("email_ban_no_user_found", ban_id=str(ban.id), value=ban.value)
+        logger.info("email_ban_no_user_found", ban_id=str(ban.id))
         return
 
     GlobalBan.objects.filter(id=ban.id).update(user=user)
@@ -234,7 +234,7 @@ def process_telegram_ban(ban: GlobalBan) -> None:
     )
 
     if not tg_user or not tg_user.user:
-        logger.info("telegram_ban_no_user_found", ban_id=str(ban.id), value=ban.value)
+        logger.info("telegram_ban_no_user_found", ban_id=str(ban.id))
         return
 
     user = tg_user.user
