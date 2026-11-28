@@ -1,0 +1,31 @@
+"""Series pass admin writes that need no coverage lock (kept apart so ``series_pass_service`` stays under the cap)."""
+
+from common.utils import update_db_instance
+from events.models import SeriesPass, TicketTier
+from events.schema.series_pass import SeriesPassUpdateSchema
+from events.service import ticket_service
+
+
+def update_series_pass(series_pass: SeriesPass, payload: SeriesPassUpdateSchema) -> SeriesPass:
+    """Update a series pass from the sent fields.
+
+    Args:
+        series_pass: The pass to update.
+        payload: The update payload; only the fields that the client sent change.
+
+    Returns:
+        The updated pass.
+
+    Raises:
+        StripeNotConnectedError: If the update sets the payment method to ONLINE and the organization
+            has no Stripe Connect.
+        BillingInfoRequiredError: If the update sets ONLINE, platform fees apply and billing info is incomplete.
+    """
+    # An explicit null is left to full_clean (a 400 on the non-null field). A method that the pass already has is
+    # not checked, so a legacy ONLINE pass stays editable when the form sends the unchanged method back.
+    method = payload.model_dump(exclude_unset=True).get("payment_method")
+    if method is not None and method != series_pass.payment_method:
+        ticket_service.check_online_tier_prerequisites(
+            series_pass.event_series.organization, TicketTier.PaymentMethod(method)
+        )
+    return update_db_instance(series_pass, payload)

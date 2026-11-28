@@ -16,7 +16,7 @@ from common.controllers import UserAwareController
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
-from events.service import series_pass_service
+from events.service import series_pass_admin_service, series_pass_service
 from oauth.permissions import RequireScope
 
 from .permissions import EventSeriesPermission
@@ -138,7 +138,7 @@ class SeriesPassAdminController(UserAwareController):
         """
         series = self.get_one(series_id)
         series_pass = self.get_pass(series, pass_id)
-        series_pass_service.update_series_pass(series_pass, payload)
+        series_pass_admin_service.update_series_pass(series_pass, payload)
         return self.get_passes_queryset(series).get(pk=pass_id)
 
     @route.delete("/{pass_id}", url_name="delete_series_pass", response={204: None})
