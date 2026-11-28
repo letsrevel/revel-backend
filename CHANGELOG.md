@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Series passes and ticket tiers: the API now refuses some invalid pass and tier settings with 400.
   - A series pass refuses a sales end at or before the sales start.
-  - A series pass refuses the ONLINE payment method when the organization has no Stripe connection. A create or an update that sets ONLINE answers 400, or 422 when the billing information is incomplete.
+  - A series pass refuses the ONLINE payment method when the organization has no Stripe connection. A create, or an update that changes the method to ONLINE, answers 400, or 422 when the billing information is incomplete. An update that sends the unchanged ONLINE method is not checked, so an existing ONLINE pass stays editable.
   - A series pass or a tier refuses the FREE payment method with a price above 0.
   - A pass or a tier that already breaks one of these rules can still be saved for other edits.
   - Event duplication and recurring events copy a FREE tier with price 0.

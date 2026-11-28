@@ -266,6 +266,9 @@ def test_editing_an_online_pass_with_its_unchanged_method_without_stripe_succeed
     )
 
     assert response.status_code == 200
+    online.refresh_from_db()
+    assert online.name == "Renamed"
+    assert online.payment_method == TicketTier.PaymentMethod.ONLINE
 
 
 def test_update_free_series_pass_with_a_null_price_returns_400(
