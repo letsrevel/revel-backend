@@ -246,3 +246,78 @@ def test_bad_posted_ids_are_skipped() -> None:
     ids = _posted_ids(post, SeriesPassTierLinkAdmin._form_key)
 
     assert ids == {"series_pass": set(), "event": set(), "tier": {UUID(int=1)}}
+
+
+def _repoint_first_row(
+    client: Client, series_pass: SeriesPass, slug: str
+) -> tuple[dict[str, t.Any], Event, TicketTier]:
+    """The POST data of the change page, with the first inline link moved to a new coverable event and tier."""
+    new_event, new_tier = _coverable(series_pass.event_series, slug)
+    data = {
+        **_pass_change_data(client, series_pass),
+        "tier_links-0-event": new_event.pk,
+        "tier_links-0-tier": new_tier.pk,
+    }
+    return data, new_event, new_tier
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_a_repointed_inline_link_locks_its_new_tier_and_event(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    old_event, old_tier = cover(series_pass, "repoint-old", days=4)
+    client.force_login(superuser)
+    data, new_event, new_tier = _repoint_first_row(client, series_pass, "repoint-new")
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post(reverse("admin:events_seriespass_change", args=[series_pass.pk]), data)
+
+    assert response.status_code == 302
+    assert SeriesPassTierLink.objects.get(series_pass=series_pass).event_id == new_event.pk
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert _first(sqls, "events_seriespass") < _first(sqls, "events_tickettier") < _first(sqls, "events_event")
+    tier_lock = _hex(sqls[_first(sqls, "events_tickettier")])
+    event_lock = _hex(sqls[_first(sqls, "events_event")])
+    assert _hex(str(new_tier.pk)) in tier_lock and _hex(str(old_tier.pk)) not in tier_lock
+    assert _hex(str(new_event.pk)) in event_lock and _hex(str(old_event.pk)) not in event_lock
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_a_changed_row_is_locked_whatever_its_delete_value(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    """Django decides ``DELETE`` (a checkbox, ignored without delete permission), so the lock does not trust it."""
+    cover(series_pass, "delete-flag-old", days=4)
+    client.force_login(superuser)
+    data, new_event, new_tier = _repoint_first_row(client, series_pass, "delete-flag-new")
+    data["tier_links-0-DELETE"] = "false"  # CheckboxInput reads "false" as unticked: the row is saved, not deleted
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post(reverse("admin:events_seriespass_change", args=[series_pass.pk]), data)
+
+    assert response.status_code == 302
+    assert SeriesPassTierLink.objects.get(series_pass=series_pass).event_id == new_event.pk
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert _hex(str(new_tier.pk)) in _hex(sqls[_first(sqls, "events_tickettier")])
+    assert _hex(str(new_event.pk)) in _hex(sqls[_first(sqls, "events_event")])
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_the_stored_links_are_read_after_the_pass_lock(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    """Every link writer locks the pass, so links read after that lock cannot be moved by a concurrent writer."""
+    cover(series_pass, "read-order", days=4)
+    client.force_login(superuser)
+    data = _pass_change_data(client, series_pass)
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post(reverse("admin:events_seriespass_change", args=[series_pass.pk]), data)
+
+    assert response.status_code == 302
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    first_link_read = next(i for i, sql in enumerate(sqls) if 'FROM "events_seriespasstierlink"' in sql)
+    assert _first(sqls, "events_seriespass") < first_link_read

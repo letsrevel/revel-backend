@@ -46,8 +46,12 @@ class TierLinkLockMixin:
     it, so the locks hold to the end. Same pattern as ``EventAdmin.changeform_view``.
     """
 
-    def tier_link_lock_ids(self, post: QueryDict, obj: t.Any) -> tuple[set[UUID], set[UUID], set[UUID]]:
-        """Return the pass, tier and event ids to lock for this submit."""
+    def tier_link_pass_ids(self, post: QueryDict, obj: t.Any) -> set[UUID]:
+        """Return the pass ids to lock for this submit. They are locked first."""
+        raise NotImplementedError
+
+    def tier_link_row_ids(self, post: QueryDict, obj: t.Any) -> tuple[set[UUID], set[UUID]]:
+        """Return the tier and event ids to lock. Called after the pass lock, so the stored links are current."""
         raise NotImplementedError
 
     def changeform_view(
@@ -62,7 +66,9 @@ class TierLinkLockMixin:
             else:
                 allowed = obj is not None and self.has_change_permission(request, obj)  # type: ignore[attr-defined]
             if allowed:
-                series_pass_service.lock_for_tier_links(*self.tier_link_lock_ids(request.POST, obj))
+                # The pass first: every link writer locks it, so the stored links read next cannot change any more.
+                series_pass_service.lock_for_tier_links(self.tier_link_pass_ids(request.POST, obj), (), ())
+                series_pass_service.lock_for_tier_links((), *self.tier_link_row_ids(request.POST, obj))
             return super().changeform_view(request, object_id, form_url, extra_context)  # type: ignore[misc]
 
 
@@ -92,15 +98,19 @@ class SeriesPassAdmin(TierLinkLockMixin, SaveEditedFieldsMixin, CreateOnlyFields
     autocomplete_fields = ["event_series"]
     inlines = [SeriesPassTierLinkInline]
 
-    _inline_key = re.compile(r"tier_links-(?P<index>\d+)-(?P<field>id|tier|event|DELETE)")
+    _inline_key = re.compile(r"tier_links-(?P<index>\d+)-(?P<field>id|tier|event)")
 
-    def tier_link_lock_ids(
-        self, post: QueryDict, obj: models.SeriesPass | None
-    ) -> tuple[set[UUID], set[UUID], set[UUID]]:
-        """The pass, and the tier and event of each new or changed inline link.
+    def tier_link_pass_ids(self, post: QueryDict, obj: models.SeriesPass | None) -> set[UUID]:
+        """The pass itself; a new pass has no row to lock yet."""
+        return {obj.pk} if obj is not None else set()
 
-        ``SeriesPassTierLink.clean`` reads the tier and the event only for a new or changed link, so an unchanged or
-        deleted row needs no lock. A name-only edit locks only the pass, which a pass rule change also locks.
+    def tier_link_row_ids(self, post: QueryDict, obj: models.SeriesPass | None) -> tuple[set[UUID], set[UUID]]:
+        """The tier and the event of each posted inline row that differs from its stored link, or is new.
+
+        The race-sensitive checks of ``SeriesPassTierLink.clean`` (the coverage gate and the stricter-tier rule) run
+        only for a new or changed link, so an unchanged row needs no lock; the other checks read the tier and the
+        event of every re-cleaned row without a lock. A name-only edit locks only the pass. The ``DELETE`` value is
+        not read: Django decides it (and ignores it without delete permission), so a changed row is locked anyway.
         """
         forms: dict[str, dict[str, str]] = {}
         for key in post:
@@ -117,14 +127,14 @@ class SeriesPassAdmin(TierLinkLockMixin, SaveEditedFieldsMixin, CreateOnlyFields
         tiers: set[UUID] = set()
         events: set[UUID] = set()
         for form in forms.values():
-            if form.get("DELETE") or stored.get(form.get("id", "")) == (form.get("tier"), form.get("event")):
+            if stored.get(form.get("id", "")) == (form.get("tier"), form.get("event")):
                 continue
             for value, ids in ((form.get("tier"), tiers), (form.get("event"), events)):
                 try:
                     ids.add(UUID(value or ""))
                 except ValueError:
                     continue  # the form reports a bad value; there is no row to lock
-        return ({obj.pk} if obj is not None else set()), tiers, events
+        return tiers, events
 
 
 @admin.register(models.SeriesPassTierLink)
@@ -138,16 +148,20 @@ class SeriesPassTierLinkAdmin(TierLinkLockMixin, ModelAdmin, EventLinkMixin):  #
 
     _form_key = re.compile(r"(?P<field>series_pass|tier|event)")
 
-    def tier_link_lock_ids(
-        self, post: QueryDict, obj: models.SeriesPassTierLink | None
-    ) -> tuple[set[UUID], set[UUID], set[UUID]]:
-        """The posted pass, tier and event, and the stored ones of a changed link."""
+    def tier_link_pass_ids(self, post: QueryDict, obj: models.SeriesPassTierLink | None) -> set[UUID]:
+        """The posted pass, and the stored one of a changed link."""
+        ids = _posted_ids(post, self._form_key)["series_pass"]
+        if obj is not None:
+            ids.add(obj.series_pass_id)
+        return ids
+
+    def tier_link_row_ids(self, post: QueryDict, obj: models.SeriesPassTierLink | None) -> tuple[set[UUID], set[UUID]]:
+        """The posted tier and event, and the stored ones of a changed link."""
         posted = _posted_ids(post, self._form_key)
         if obj is not None:
-            posted["series_pass"].add(obj.series_pass_id)
             posted["tier"].add(obj.tier_id)
             posted["event"].add(obj.event_id)
-        return posted["series_pass"], posted["tier"], posted["event"]
+        return posted["tier"], posted["event"]
 
 
 @admin.register(models.HeldSeriesPass)
