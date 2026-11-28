@@ -119,3 +119,17 @@ def test_the_admin_link_add_form_refuses_an_event_outside_the_gate(
     assert not form.is_valid()
     assert "event" in form.errors
     assert not SeriesPassTierLink.objects.filter(event=event).exists()
+
+
+def test_a_loaded_link_whose_row_was_deleted_is_checked_as_new(series_pass: SeriesPass) -> None:
+    """A save of a loaded link whose row is gone INSERTs it again, so the gate applies."""
+    event, _tier = cover(series_pass, "deleted-row", days=5)
+    link = SeriesPassTierLink.objects.get(event=event)
+    SeriesPassTierLink.objects.filter(pk=link.pk).delete()
+    Event.objects.filter(pk=event.pk).update(status=Event.EventStatus.CLOSED)
+    link.event.refresh_from_db()
+
+    with pytest.raises(ValidationError) as exc:
+        link.full_clean()
+
+    assert "is not open" in str(exc.value.message_dict["event"])

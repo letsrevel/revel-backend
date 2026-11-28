@@ -193,9 +193,8 @@ class SeriesPassTierLink(TimeStampedModel):
                 .values_list("tier_id", "series_pass_id", "event_id")
                 .first()
             )
-            link_changed = self._state.adding or (
-                stored is not None and stored != (self.tier_id, self.series_pass_id, self.event_id)
-            )
+            # A stored row that is gone (deleted meanwhile) counts as new: a save then INSERTs the link again.
+            link_changed = self._state.adding or stored != (self.tier_id, self.series_pass_id, self.event_id)
             # The coverage gate of the API (``validate_events_coverable``), also for the Django admin (#1617).
             if link_changed and (error := event_coverage_error(self.series_pass.event_series, self.event)):
                 raise DjangoValidationError({"event": error})
