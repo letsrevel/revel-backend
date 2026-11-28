@@ -280,9 +280,10 @@ same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the commit
 - The Django admin event change view (`EventAdmin.changeform_view`) locks the event's passes, its tiers and the
   event before it validates a submit, because the submit writes the event and then its tier inlines.
 - The Django admin link forms (`SeriesPassAdmin` with its inline, and `SeriesPassTierLinkAdmin`) do the same
-  (`TierLinkLockMixin` in `events/admin/series_pass.py`, #1625). The pass admin locks the pass, and the tier and the
-  event of each new or changed inline link (an unchanged or deleted row needs no lock, so a name-only edit locks
-  only the pass). The link admin locks the posted and the stored pass, tier and event. Only UUID values count,
+  (`TierLinkLockMixin` in `events/admin/series_pass.py`, #1625). The pass admin locks the pass first, then reads the
+  stored links (every link writer locks the pass, so they cannot change any more), and then locks the tier and the
+  event of each new or changed inline row. An unchanged row needs no lock, so a name-only edit locks only the pass;
+  the `DELETE` value is not trusted, because Django decides it. The link admin locks the posted and the stored pass, tier and event. Only UUID values count,
   and only with add or change permission. The lock wraps the
   whole `changeform_view`, so it holds to the commit also without `ATOMIC_REQUESTS`: the admin opens its own
   transaction inside `changeform_view`, after a lock taken before it. `SeriesPassTierLink.clean` runs the coverage
