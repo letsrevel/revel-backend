@@ -5,6 +5,7 @@ The coverage locks (#1618) still apply: ``SeriesPass.clean``, run by ``full_clea
 
 from django.db import transaction
 
+from common.utils import update_db_instance
 from events.models import SeriesPass, TicketTier
 from events.schema.series_pass import SeriesPassUpdateSchema
 from events.service import ticket_service
@@ -36,8 +37,5 @@ def update_series_pass(series_pass: SeriesPass, payload: SeriesPassUpdateSchema)
             ticket_service.check_online_tier_prerequisites(
                 locked_pass.event_series.organization, TicketTier.PaymentMethod(method)
             )
-        # The same as update_db_instance, without its second fetch of the row that is already locked here.
-        for field, value in payload.model_dump(exclude_unset=True).items():
-            setattr(locked_pass, field, value)
-        locked_pass.save()
-        return locked_pass
+        # update_db_instance locks the same row again, which does nothing inside this transaction.
+        return update_db_instance(locked_pass, payload)
