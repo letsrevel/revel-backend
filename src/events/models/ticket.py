@@ -543,7 +543,7 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
             stored = TicketTier.objects.filter(pk=self.pk).values("price", "payment_method").first()
             if stored is not None and stored["price"] == self.price and stored["payment_method"] == self.payment_method:
                 return
-        if self.payment_method == self.PaymentMethod.FREE and self.price > 0:
+        if self.payment_method == self.PaymentMethod.FREE and self.price is not None and self.price > 0:
             raise DjangoValidationError({"price": _("A free tier cannot have a price.")})
 
     def _validate_series_pass_rules(self) -> None:

@@ -2,6 +2,7 @@
 
 import typing as t
 from datetime import datetime
+from decimal import Decimal
 
 from django.db import transaction
 
@@ -216,6 +217,9 @@ def _duplicate_ticket_tiers(
         copy_kwargs["sales_end_at"] = shift_date(tier.sales_end_at)
         # A pause answers the source event's sales situation; the copy starts fresh, like quantity_sold.
         copy_kwargs["sales_paused"] = False
+        # A FREE tier never charges, so the copy gets price 0 even when the source kept a legacy price (#1602).
+        if tier.payment_method == TicketTier.PaymentMethod.FREE:
+            copy_kwargs["price"] = Decimal("0.00")
 
         new_tier = TicketTier.objects.create(**copy_kwargs)
         new_tier.restricted_to_membership_tiers.set(tier.restricted_to_membership_tiers.all())

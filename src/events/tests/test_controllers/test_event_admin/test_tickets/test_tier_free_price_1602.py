@@ -104,3 +104,12 @@ def test_update_api_edits_another_field_of_a_stored_free_tier_with_a_price(
     assert response.status_code == 200
     tier.refresh_from_db()
     assert tier.name == "Renamed"
+
+
+def test_model_full_clean_of_a_free_tier_with_a_null_price_raises_validation_error(event: Event) -> None:
+    """A null price is a field error; clean() must not raise a TypeError comparing None > 0."""
+    tier = TicketTier(event=event, name="Null", payment_method=TicketTier.PaymentMethod.FREE)
+    tier.price = None  # type: ignore[assignment]
+
+    with pytest.raises(ValidationError):
+        tier.full_clean()

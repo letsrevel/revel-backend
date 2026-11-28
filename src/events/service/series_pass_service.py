@@ -372,8 +372,10 @@ def update_series_pass(series_pass: SeriesPass, payload: SeriesPassUpdateSchema)
             has no Stripe Connect.
         BillingInfoRequiredError: If the update sets ONLINE, platform fees apply and billing info is incomplete.
     """
-    # An explicit null is left to full_clean (a 400 on the non-null field), so only a sent method is checked.
-    if (method := payload.model_dump(exclude_unset=True).get("payment_method")) is not None:
+    # An explicit null is left to full_clean (a 400 on the non-null field). A method that the pass already has is
+    # not checked, so a legacy ONLINE pass stays editable when the form sends the unchanged method back.
+    method = payload.model_dump(exclude_unset=True).get("payment_method")
+    if method is not None and method != series_pass.payment_method:
         ticket_service.check_online_tier_prerequisites(
             series_pass.event_series.organization, TicketTier.PaymentMethod(method)
         )

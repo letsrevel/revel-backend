@@ -79,7 +79,7 @@ class SeriesPass(TimeStampedModel, VisibilityMixin):
         """Refuse a FREE pass with a price; only for a new row or a changed price or payment method."""
         if old is not None and self.price == old["price"] and self.payment_method == old["payment_method"]:
             return
-        if self.payment_method == TicketTier.PaymentMethod.FREE and self.price > 0:
+        if self.payment_method == TicketTier.PaymentMethod.FREE and self.price is not None and self.price > 0:
             raise DjangoValidationError({"price": _("A free pass cannot have a price.")})
 
     def clean(self) -> None:

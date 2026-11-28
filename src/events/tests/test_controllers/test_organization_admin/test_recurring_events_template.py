@@ -441,3 +441,29 @@ class TestUpdateTemplate:
         series.refresh_from_db()
         assert series.template_event is not None
         assert series.template_event.status == original_status
+
+
+def test_generate_series_events_copies_a_legacy_free_template_tier_as_price_zero(organization: Organization) -> None:
+    """A FREE template tier with a stored price (legacy) must not break occurrence generation (#1602)."""
+    from decimal import Decimal
+
+    from events.models import TicketTier
+    from events.service import recurrence_service
+
+    series = _make_series_with_future_dtstart(organization)
+    assert series.template_event is not None
+    tier = TicketTier.objects.create(
+        event=series.template_event,
+        name="Legacy Free",
+        price=Decimal("0.00"),
+        payment_method=TicketTier.PaymentMethod.FREE,
+    )
+    TicketTier.objects.filter(pk=tier.pk).update(price=Decimal("36.00"))
+
+    with patch("notifications.service.notification_helpers.notify_series_events_generated"):
+        created = recurrence_service.generate_series_events(series)
+
+    assert created
+    copies = TicketTier.objects.filter(event__in=created, name="Legacy Free")
+    assert copies.count() == len(created)
+    assert all(c.price == Decimal("0.00") and c.payment_method == TicketTier.PaymentMethod.FREE for c in copies)

@@ -244,3 +244,34 @@ def test_update_series_pass_with_a_null_payment_method_returns_400(
     assert response.status_code == 400
     offline_series_pass.refresh_from_db()
     assert offline_series_pass.payment_method == TicketTier.PaymentMethod.OFFLINE
+
+
+def test_editing_an_online_pass_with_its_unchanged_method_without_stripe_succeeds(
+    organization_owner_client: Client, event_series: EventSeries
+) -> None:
+    """The edit form always sends the method; an unchanged ONLINE method must not run the Stripe check."""
+    online = SeriesPass.objects.create(
+        event_series=event_series,
+        name="Legacy Online",
+        pro_rata_discount=Decimal("0.00"),
+        price=Decimal("20.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.ONLINE,
+    )
+
+    response = _patch_json(
+        organization_owner_client,
+        _series_url("update_series_pass", online),
+        {"name": "Renamed", "payment_method": "online"},
+    )
+
+    assert response.status_code == 200
+
+
+def test_update_free_series_pass_with_a_null_price_returns_400(
+    organization_owner_client: Client, series_pass: SeriesPass
+) -> None:
+    """clean() runs after clean_fields records the null error; it must not crash comparing None > 0."""
+    response = _patch_json(organization_owner_client, _series_url("update_series_pass", series_pass), {"price": None})
+
+    assert response.status_code == 400
