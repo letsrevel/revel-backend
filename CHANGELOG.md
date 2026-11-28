@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A tier edit can no longer set an ONLINE price below 1.
   - A series pass refuses ONLINE with a price below 1, when it is created or when its price or method changes.
   - A pro-rata quote of an ONLINE pass that falls below 1 is raised to 1. A quote of 0 stays free.
-  - Existing rows below 1 stay editable for other fields.
+  - Existing rows below 1 stay editable for other fields. A tier below 1 cannot resume sales until its price is 1 or more.
 
 ### Security
 
