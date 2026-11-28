@@ -148,6 +148,55 @@ def release_capacity_of_account(user: "RevelUser") -> None:
     _expire_open_sessions_after_commit(user, ticket_ids, [held.pk for held in locked_passes])
 
 
+def release_capacity_of_force_deleted_holdings(user: "RevelUser") -> None:
+    """Give back the places of the issued holdings that a force full delete removes with ``user`` (#1631).
+
+    A normal deletion keeps the ACTIVE and CHECKED_IN tickets and the ACTIVE held passes of the account, so
+    their places stay taken. The superuser "Force full delete" deletes the row anyway, and the cascade removes
+    those holdings. Their places on ``TicketTier.quantity_sold`` and ``SeriesPass.quantity_sold`` must go back,
+    or the capacity stays lost for ever. A materialized pass ticket holds its own tier place and the pass holds
+    a pass place: each is given back by the status of its own row, so nothing is counted twice.
+
+    Call it inside the deletion transaction, after :func:`release_capacity_of_account` (it gives back the
+    PENDING rows, a CANCELLED ticket gave its place back when it was cancelled) and before ``user.delete()``,
+    and only for a force full delete. Discount uses stay: a confirmed ticket keeps its use.
+
+    It takes the same locks as :func:`release_capacity_of_account`, in the same order. In the deletion
+    transaction these rows are already locked, so it adds no new lock order. Alone, it is safe too, and it
+    reads the statuses under the locks. Decrements are floored at zero, and the freed events get waitlist
+    processing.
+    """
+    # ponytail: a pass extension or backfill that commits a ticket for this account between the unlocked
+    # snapshot below and the locks would lock its tier out of order in that window. Postgres resolves the
+    # deadlock; closing it needs the account row lock in the materialization path.
+    ticket_ids = list(Ticket.objects.filter(user=user).values_list("pk", flat=True))
+    held_ids = list(HeldSeriesPass.objects.filter(user=user).values_list("pk", flat=True))
+    locked_passes = list(
+        HeldSeriesPass.objects.select_for_update(of=("self",)).filter(pk__in=held_ids, user=user).order_by("pk")
+    )
+    list(
+        SeriesPass.objects.select_for_update(of=("self",))
+        .filter(pk__in=sorted({held.series_pass_id for held in locked_passes}))
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    issued = [
+        ticket
+        for ticket in lock_tier_then_ticket(Ticket.objects.filter(pk__in=ticket_ids, user=user))
+        if ticket.status in Ticket.ATTENDING_STATUSES
+    ]
+
+    for tier_id, count in sorted(Counter(ticket.tier_id for ticket in issued).items()):
+        TicketTier.objects.filter(pk=tier_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
+
+    active_passes = (held for held in locked_passes if held.status == HeldSeriesPass.HeldSeriesPassStatus.ACTIVE)
+    for pass_id, count in sorted(Counter(held.series_pass_id for held in active_passes).items()):
+        SeriesPass.objects.filter(pk=pass_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
+
+    for event_id in sorted({ticket.event_id for ticket in issued}):
+        enqueue_waitlist_processing(event_id)
+
+
 def _expire_open_sessions_after_commit(user: "RevelUser", ticket_ids: list[t.Any], held_ids: list[t.Any]) -> None:
     """After commit, expire the Stripe Checkout sessions of the PENDING payments and passes that cascade away.
 
