@@ -66,6 +66,22 @@ class SeriesPass(TimeStampedModel, VisibilityMixin):
     def __str__(self) -> str:
         return f"{self.name} for series {self.event_series.name}"
 
+    def _validate_sales_window(self, old: t.Mapping[str, t.Any] | None) -> None:
+        """Refuse a sales end at or before the sales start; only for a new row or a changed window field."""
+        if old is not None and (
+            self.sales_start_at == old["sales_start_at"] and self.sales_end_at == old["sales_end_at"]
+        ):
+            return
+        if self.sales_start_at and self.sales_end_at and self.sales_end_at <= self.sales_start_at:
+            raise DjangoValidationError({"sales_end_at": _("Pass sales end time must be after the sales start time.")})
+
+    def _validate_free_price(self, old: t.Mapping[str, t.Any] | None) -> None:
+        """Refuse a FREE pass with a price; only for a new row or a changed price or payment method."""
+        if old is not None and self.price == old["price"] and self.payment_method == old["payment_method"]:
+            return
+        if self.payment_method == TicketTier.PaymentMethod.FREE and self.price > 0:
+            raise DjangoValidationError({"price": _("A free pass cannot have a price.")})
+
     def clean(self) -> None:
         """Reject unsupported payment methods, inconsistent purchasable_by values, and unsafe field changes."""
         super().clean()
@@ -85,10 +101,16 @@ class SeriesPass(TimeStampedModel, VisibilityMixin):
             raise DjangoValidationError(
                 {"purchasable_by": _("A pass for non-members only cannot be visible to members only.")}
             )
-        if self.pk:
-            old = SeriesPass.objects.filter(pk=self.pk).values("currency", "payment_method", "purchasable_by").first()
-            if old is None:
-                return
+        old = (
+            None
+            if self._state.adding
+            else SeriesPass.objects.filter(pk=self.pk)
+            .values("currency", "payment_method", "purchasable_by", "price", "sales_start_at", "sales_end_at")
+            .first()
+        )
+        self._validate_sales_window(old)
+        self._validate_free_price(old)
+        if old is not None:
             if self.currency != old["currency"]:
                 self._assert_currency_change_allowed()
             # Only when the rule changes, so existing mismatched links do not block unrelated edits.

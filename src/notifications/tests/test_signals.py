@@ -451,7 +451,7 @@ class TestPendingTicketAttachmentFlags:
         return TicketTier.objects.create(
             event=public_event,
             name=name,
-            price=Decimal("10.00"),
+            price=Decimal("0.00") if payment_method == TicketTier.PaymentMethod.FREE else Decimal("10.00"),
             currency="EUR",
             payment_method=payment_method,
         )

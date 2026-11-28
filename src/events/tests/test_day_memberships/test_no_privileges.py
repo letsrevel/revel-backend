@@ -91,14 +91,14 @@ def test_members_tier_not_purchasable_or_visible_to_day_member(
     purchasable = TicketTier.objects.create(
         event=public_event,
         name="Members buy",
-        price=Decimal("5.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
         purchasable_by=TicketTier.PurchasableBy.MEMBERS,
     )
     visible = TicketTier.objects.create(
         event=public_event,
         name="Members see",
-        price=Decimal("5.00"),
+        price=Decimal("0.00"),
         payment_method=TicketTier.PaymentMethod.FREE,
         visibility=TicketTier.Visibility.MEMBERS_ONLY,
     )

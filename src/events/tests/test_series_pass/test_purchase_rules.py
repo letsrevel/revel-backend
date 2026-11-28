@@ -122,7 +122,7 @@ class TestExistingLinksUntouched:
         public_pass = SeriesPass.objects.create(
             event_series=series_pass.event_series,
             name="Public pass",
-            price=Decimal("36.00"),
+            price=Decimal("0.00"),
             pro_rata_discount=Decimal("6.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,

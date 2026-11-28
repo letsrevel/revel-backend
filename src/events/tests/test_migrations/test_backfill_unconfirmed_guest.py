@@ -31,7 +31,10 @@ def _ticket(
     status: str = Ticket.TicketStatus.PENDING,
 ) -> Ticket:
     tier = TicketTier.objects.create(
-        event=event, name=f"T{Ticket.objects.count()}", price=Decimal("10"), payment_method=method
+        event=event,
+        name=f"T{Ticket.objects.count()}",
+        price=Decimal("0") if method == TicketTier.PaymentMethod.FREE else Decimal("10"),
+        payment_method=method,
     )
     ticket = Ticket.objects.create(event=event, user=user, tier=tier, status=status, guest_name="X")
     Ticket.objects.filter(pk=ticket.pk).update(sale_source=source)

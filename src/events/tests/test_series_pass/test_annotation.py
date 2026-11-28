@@ -155,7 +155,7 @@ def test_my_tickets_query_count_does_not_grow_with_pass_tickets(
     second_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Second Season Ticket",
-        price=Decimal("36.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("6.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

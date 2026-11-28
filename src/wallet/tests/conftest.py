@@ -509,7 +509,7 @@ def series_pass(event_series: t.Any) -> t.Any:
     return SeriesPass.objects.create(
         event_series=event_series,
         name="Wallet Season Pass",
-        price=Decimal("60.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("10.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -541,7 +541,7 @@ def make_covered_event(
         status=Event.EventStatus.OPEN,
     )
     tier = TicketTier.objects.create(
-        event=covered, name=f"{name} Tier", price=10, currency="EUR", payment_method=TicketTier.PaymentMethod.FREE
+        event=covered, name=f"{name} Tier", price=0, currency="EUR", payment_method=TicketTier.PaymentMethod.FREE
     )
     SeriesPassTierLink.objects.create(series_pass=series_pass, event=covered, tier=tier)
     return covered

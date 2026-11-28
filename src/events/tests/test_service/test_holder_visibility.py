@@ -85,7 +85,7 @@ def _held_pass(event: Event, user: RevelUser) -> HeldSeriesPass:
     series_pass = SeriesPass.objects.create(
         event_series=series,
         name="Season",
-        price=Decimal("10.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

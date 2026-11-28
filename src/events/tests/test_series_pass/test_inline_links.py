@@ -39,7 +39,7 @@ def foreign_series_pass(foreign_series: EventSeries) -> SeriesPass:
     return SeriesPass.objects.create(
         event_series=foreign_series,
         name="Foreign Pass",
-        price=Decimal("36.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("6.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

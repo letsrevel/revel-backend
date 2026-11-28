@@ -94,7 +94,7 @@ def purchasable_free_pass(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Free Season Pass",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -161,7 +161,7 @@ def under_min_pass(organization: Organization, event_series: EventSeries) -> Ser
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Under Min Pass",
-        price=Decimal("30.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

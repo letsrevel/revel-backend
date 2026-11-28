@@ -535,6 +535,16 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         validate_category_prices(self)
         self._validate_invitation_restrictions()
         self._validate_series_pass_rules()
+        self._validate_free_price()
+
+    def _validate_free_price(self) -> None:
+        """Refuse a FREE tier with a price; only for a new row or a changed price or payment method."""
+        if not self._state.adding:
+            stored = TicketTier.objects.filter(pk=self.pk).values("price", "payment_method").first()
+            if stored is not None and stored["price"] == self.price and stored["payment_method"] == self.payment_method:
+                return
+        if self.payment_method == self.PaymentMethod.FREE and self.price > 0:
+            raise DjangoValidationError({"price": _("A free tier cannot have a price.")})
 
     def _validate_series_pass_rules(self) -> None:
         """A changed purchase rule must still admit every buyer of a series pass that covers this tier (#1341).

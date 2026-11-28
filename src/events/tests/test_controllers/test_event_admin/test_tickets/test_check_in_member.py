@@ -196,7 +196,7 @@ def test_check_in_series_pass_regression(
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Season Ticket",
-        price=Decimal("36.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("6.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

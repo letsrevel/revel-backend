@@ -34,7 +34,7 @@ def other_org_pass(organization: Organization, revel_user: RevelUser) -> HeldSer
     other_pass = SeriesPass.objects.create(
         event_series=other_series,
         name="Other Pass",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("2.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

@@ -80,7 +80,7 @@ def _make_pass(
     series_pass = SeriesPass.objects.create(
         event_series=series,
         name="Season",
-        price=Decimal("20.00"),
+        price=Decimal("0.00") if method == TicketTier.PaymentMethod.FREE else Decimal("20.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=method,
@@ -232,7 +232,7 @@ def test_materialize_grant_writes_are_constant_per_buyer_for_one_and_four_events
 
     def issue(count: int, slug: str) -> int:
         series_pass = SeriesPass.objects.create(
-            event_series=event_series, name=slug, price=Decimal("20.00"), currency="EUR",
+            event_series=event_series, name=slug, price=Decimal("0.00"), currency="EUR",
             pro_rata_discount=Decimal("0.00"), payment_method=TicketTier.PaymentMethod.FREE,
         )  # fmt: skip
         links = [

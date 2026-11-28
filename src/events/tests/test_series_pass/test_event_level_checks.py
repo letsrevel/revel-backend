@@ -61,7 +61,7 @@ def _covered(
     tier = TicketTier.objects.create(
         event=event,
         name=f"Tier {slug}",
-        price=Decimal("10.00"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )
@@ -74,7 +74,7 @@ def free_pass(organization: Organization, event_series: EventSeries) -> SeriesPa
     return SeriesPass.objects.create(
         event_series=event_series,
         name="Season",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

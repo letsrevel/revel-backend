@@ -58,7 +58,7 @@ def _event(organization: Organization, series: EventSeries, slug: str, days: int
 
 def _cover(series_pass: SeriesPass, event: Event) -> None:
     tier = TicketTier.objects.create(
-        event=event, name=f"Tier {event.slug}", price=Decimal("10.00"), currency="EUR",
+        event=event, name=f"Tier {event.slug}", price=Decimal("0.00"), currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )  # fmt: skip
     SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=tier)
@@ -77,7 +77,7 @@ def free_pass(organization: Organization, event_series: EventSeries, covered: li
     series_pass = SeriesPass.objects.create(
         event_series=event_series,
         name="Pass",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,

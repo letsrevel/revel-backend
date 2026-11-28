@@ -70,7 +70,7 @@ def _uc_tier(event: Event, venue: Venue, sector: VenueSector, name: str) -> Tick
     return TicketTier.objects.create(
         event=event,
         name=name,
-        price=Decimal("50.00"),
+        price=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
         seat_assignment_mode=TicketTier.SeatAssignmentMode.USER_CHOICE,
@@ -294,7 +294,7 @@ class TestBestAvailablePlusNone:
         return TicketTier.objects.create(
             event=cart_event,
             name="BA Tier",
-            price=Decimal("40.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
             seat_assignment_mode=TicketTier.SeatAssignmentMode.BEST_AVAILABLE,
@@ -308,7 +308,7 @@ class TestBestAvailablePlusNone:
         return TicketTier.objects.create(
             event=cart_event,
             name="GA Tier",
-            price=Decimal("20.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
             seat_assignment_mode=TicketTier.SeatAssignmentMode.NONE,
@@ -403,7 +403,7 @@ class TestSharedPoolCrossGroupExclusion:
         return TicketTier.objects.create(
             event=event,
             name=name,
-            price=Decimal("40.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
             seat_assignment_mode=TicketTier.SeatAssignmentMode.BEST_AVAILABLE,

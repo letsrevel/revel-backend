@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
-from common.utils import on_commit_independent
+from common.utils import on_commit_independent, update_db_instance
 from events.compliance import PaymentChannelCapability
 from events.compliance.enforcement import series_pass_online_payment
 from events.exceptions import SeriesPassCoverageError, SeriesPassHasHoldersError
@@ -39,7 +39,7 @@ from events.models import (
     TicketTier,
 )
 from events.models.ticket import CancellationSource
-from events.schema.series_pass import SeriesPassCreateSchema
+from events.schema.series_pass import SeriesPassCreateSchema, SeriesPassUpdateSchema
 from events.service import (
     day_membership_service,
     refund_service,
@@ -345,13 +345,39 @@ def create_series_pass(series: EventSeries, payload: SeriesPassCreateSchema) -> 
             event fails the coverage gate.
         django.core.exceptions.ValidationError: If the pass or a tier link
             fails model validation.
+        StripeNotConnectedError: If the pass is ONLINE and the organization has no Stripe Connect.
+        BillingInfoRequiredError: If the pass is ONLINE, platform fees apply and billing info is incomplete.
     """
+    ticket_service.check_online_tier_prerequisites(series.organization, payload.payment_method)
     with transaction.atomic():
         series_pass = SeriesPass(event_series=series, **payload.model_dump(exclude={"tier_links"}))
         series_pass.save()  # TimeStampedModel.save() already full_cleans.
         # materialize=False: no holders can exist yet for a pass that is only just being created.
         add_tier_links(series_pass, payload.tier_links_as_inputs, materialize=False)
     return series_pass
+
+
+def update_series_pass(series_pass: SeriesPass, payload: SeriesPassUpdateSchema) -> SeriesPass:
+    """Update a series pass from the sent fields.
+
+    Args:
+        series_pass: The pass to update.
+        payload: The update payload; only the fields that the client sent change.
+
+    Returns:
+        The updated pass.
+
+    Raises:
+        StripeNotConnectedError: If the update sets the payment method to ONLINE and the organization
+            has no Stripe Connect.
+        BillingInfoRequiredError: If the update sets ONLINE, platform fees apply and billing info is incomplete.
+    """
+    sent = payload.model_dump(exclude_unset=True)
+    if "payment_method" in sent:
+        ticket_service.check_online_tier_prerequisites(
+            series_pass.event_series.organization, TicketTier.PaymentMethod(sent["payment_method"])
+        )
+    return update_db_instance(series_pass, payload)
 
 
 def materialize_tickets(

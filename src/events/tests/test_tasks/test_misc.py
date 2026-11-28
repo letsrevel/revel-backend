@@ -544,7 +544,7 @@ class TestCleanupSeriesPassFileCacheSweep:
         series_pass = SeriesPass.objects.create(
             event_series=event_series,
             name="Past Pass",
-            price=Decimal("10.00"),
+            price=Decimal("0.00"),
             pro_rata_discount=Decimal("1.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
@@ -561,7 +561,7 @@ class TestCleanupSeriesPassFileCacheSweep:
         series_pass = SeriesPass.objects.create(
             event_series=event_series,
             name="Ongoing Pass",
-            price=Decimal("20.00"),
+            price=Decimal("0.00"),
             pro_rata_discount=Decimal("2.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,

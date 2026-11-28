@@ -92,7 +92,7 @@ def _create_payload(**overrides: t.Any) -> dict[str, t.Any]:
         "name": "Season Ticket",
         "price": "100.00",
         "pro_rata_discount": "10.00",
-        "payment_method": "online",
+        "payment_method": "offline",
         "purchasable_by": "public",
         "tier_links": [],
     }
@@ -277,7 +277,7 @@ def test_list_series_passes_query_count_does_not_grow_with_passes_or_coverage(
     second_pass = SeriesPass.objects.create(
         event_series=series_pass.event_series,
         name="Second Season Ticket",
-        price=Decimal("20.00"),
+        price=Decimal("0.00"),
         pro_rata_discount=Decimal("2.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
@@ -337,8 +337,9 @@ def test_create_and_update_series_pass_respond_with_admin_schema(
 
 
 def test_update_series_pass_updates_price_exclude_unset_honored(
-    organization_owner_client: Client, series_pass: SeriesPass
+    organization_owner_client: Client, offline_series_pass: SeriesPass
 ) -> None:
+    series_pass = offline_series_pass
     url = reverse(
         "api:update_series_pass", kwargs={"series_id": series_pass.event_series_id, "pass_id": series_pass.pk}
     )
@@ -348,8 +349,8 @@ def test_update_series_pass_updates_price_exclude_unset_honored(
     series_pass.refresh_from_db()
     assert series_pass.price == Decimal("42.00")
     # Untouched fields keep their original values (exclude_unset, not a null-out).
-    assert series_pass.pro_rata_discount == Decimal("6.00")
-    assert series_pass.name == "Season Ticket"
+    assert series_pass.pro_rata_discount == Decimal("5.00")
+    assert series_pass.name == "Offline Season Ticket"
 
 
 def _update_url(series_pass: SeriesPass) -> str:
@@ -418,12 +419,13 @@ def test_update_series_pass_payment_method_change_with_only_cancelled_holder_suc
 
 def test_update_series_pass_price_change_with_links_and_holders_succeeds(
     organization_owner_client: Client,
-    series_pass: SeriesPass,
+    offline_series_pass: SeriesPass,
     event: Event,
     ticket_tier: TicketTier,
     revel_user: RevelUser,
 ) -> None:
     """Price/discount stay mutable — held passes keep their locked-in price_paid."""
+    series_pass = offline_series_pass
     SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=ticket_tier)
     HeldSeriesPass.objects.create(
         series_pass=series_pass,

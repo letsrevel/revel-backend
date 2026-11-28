@@ -207,7 +207,7 @@ def _make_pass(event_series: EventSeries, name: str, payment_method: str) -> Ser
     return SeriesPass.objects.create(
         event_series=event_series,
         name=name,
-        price=Decimal("30.00"),
+        price=Decimal("0.00") if payment_method == TicketTier.PaymentMethod.FREE else Decimal("30.00"),
         pro_rata_discount=Decimal("5.00"),
         currency="EUR",
         payment_method=payment_method,

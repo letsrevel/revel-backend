@@ -41,7 +41,7 @@ class TestGetUserTicketCount:
         return TicketTier.objects.create(
             event=event,
             name="Test Tier",
-            price=Decimal("25.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )
@@ -134,7 +134,7 @@ class TestGetUserTicketCount:
         other_tier = TicketTier.objects.create(
             event=event,
             name="VIP",
-            price=Decimal("100.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )
@@ -172,7 +172,7 @@ class TestGetRemainingTickets:
         return TicketTier.objects.create(
             event=event,
             name="Test Tier",
-            price=Decimal("25.00"),
+            price=Decimal("0.00"),
             currency="EUR",
             payment_method=TicketTier.PaymentMethod.FREE,
         )

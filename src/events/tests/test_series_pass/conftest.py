@@ -90,14 +90,19 @@ def no_ticket_event(organization: Organization, event_series: EventSeries) -> Ev
 
 @pytest.fixture
 def series_pass(event_series: EventSeries) -> SeriesPass:
-    return SeriesPass.objects.create(
+    created = SeriesPass.objects.create(
         event_series=event_series,
         name="Season Ticket",
-        price=Decimal("36.00"),
-        pro_rata_discount=Decimal("6.00"),
+        price=Decimal("0.00"),
+        pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )
+    # A legacy row: a FREE pass with a price, saved before the model refused it. The quote and purchase tests use
+    # the price. ``update()`` skips ``clean()``, as the rule only runs on a new row or a changed price or method.
+    SeriesPass.objects.filter(pk=created.pk).update(price=Decimal("36.00"), pro_rata_discount=Decimal("6.00"))
+    created.refresh_from_db()
+    return created
 
 
 @pytest.fixture
