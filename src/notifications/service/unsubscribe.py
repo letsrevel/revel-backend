@@ -123,7 +123,7 @@ def confirm_unsubscribe(token: str, preferences: UpdateNotificationPreferenceSch
     user = get_object_or_404(RevelUser, id=payload.user_id)
     _reject_if_email_changed(payload, user)
 
-    logger.info("unsubscribe_confirmed", user_id=str(user.id), email=user.email)
+    logger.info("unsubscribe_confirmed", user_id=str(user.id))
 
     # Get or create notification preferences
     prefs, _ = create_default_preferences(user)
@@ -142,7 +142,6 @@ def confirm_unsubscribe(token: str, preferences: UpdateNotificationPreferenceSch
     logger.info(
         "unsubscribe_preferences_updated",
         user_id=str(user.id),
-        email=user.email,
         updated_fields=list(update_data.keys()),
     )
 

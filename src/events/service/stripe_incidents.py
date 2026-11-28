@@ -134,7 +134,6 @@ def record_session_total_mismatch(
         currency=currency,
         payment_ids=[str(p.id) for p in payments],
         user_id=str(buyer.id) if buyer else None,
-        user_email=buyer.email if buyer else None,
         reservation_id=str(payments[0].reservation_id) if payments and payments[0].reservation_id else None,
         payments=_evidence(payments),
     )
@@ -339,7 +338,6 @@ def record_subscription_paid_while_blacklisted(
         subscription_id=subscription_id,
         organization_id=organization_id,
         user_id=user_id,
-        user_email=user_email,
         stripe_subscription_id=stripe_subscription_id,
     )
 

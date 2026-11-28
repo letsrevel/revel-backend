@@ -22,7 +22,10 @@ import logging
 import sys
 import typing as t
 
+import pytest
 from django.conf import settings
+
+from revel.settings.observability import FOREIGN_PRE_CHAIN, STRUCTLOG_PROCESSORS, scrub_pii
 
 
 def _build_json_formatter() -> logging.Formatter:
@@ -106,3 +109,89 @@ def test_django_request_4xx_warning_is_filtered_out() -> None:
     assert logger.getEffectiveLevel() == logging.ERROR
     assert not logger.isEnabledFor(logging.WARNING)
     assert logger.isEnabledFor(logging.ERROR)
+
+
+@pytest.mark.parametrize("key", ["email", "new_email", "admin_email", "user_email"])
+def test_scrub_pii_masks_email_in_any_key(key: str) -> None:
+    """An email-shaped value is masked whatever the key name is (#1504)."""
+    result = scrub_pii(None, "info", {"event": "x", key: "jane.doe@example.com"})
+    assert result[key] == "[EMAIL]"
+
+
+def test_scrub_pii_masks_email_inside_text() -> None:
+    result = scrub_pii(None, "info", {"event": "x", "detail": "sent to jane@example.com now"})
+    assert result["detail"] == "sent to [EMAIL] now"
+
+
+def test_scrub_pii_masks_nested_dict_and_sequences() -> None:
+    result = scrub_pii(
+        None,
+        "info",
+        {
+            "event": "x",
+            "ctx": {"email": "a@example.com", "deep": {"owner_email": "b@example.com"}},
+            "recipients": ["c@example.com", "d@example.com"],
+            "pair": ("e@example.com", 3),
+        },
+    )
+    assert result["ctx"] == {"email": "[EMAIL]", "deep": {"owner_email": "[EMAIL]"}}
+    assert result["recipients"] == ["[EMAIL]", "[EMAIL]"]
+    assert result["pair"] == ("[EMAIL]", 3)
+
+
+def test_scrub_pii_keeps_non_email_values_under_email_keys() -> None:
+    result = scrub_pii(
+        None, "info", {"event": "x", "email_type": "verification", "email_log_id": "abc-123", "count": 2}
+    )
+    assert result["email_type"] == "verification"
+    assert result["email_log_id"] == "abc-123"
+    assert result["count"] == 2
+
+
+def test_scrub_pii_still_redacts_sensitive_keys() -> None:
+    result = scrub_pii(None, "info", {"event": "x", "password": "hunter2", "ctx": {"api_key": "k"}})
+    assert result["password"] == "[REDACTED]"
+    assert result["ctx"] == {"api_key": "[REDACTED]"}
+
+
+def test_scrub_pii_runs_after_format_exc_info_in_both_chains() -> None:
+    """The exception text is rendered first, so scrub_pii sees (and masks) it."""
+    for chain in (STRUCTLOG_PROCESSORS, FOREIGN_PRE_CHAIN):
+        names = [getattr(p, "__name__", type(p).__name__) for p in chain]
+        assert names.index("ExceptionRenderer") < names.index("scrub_pii")
+
+
+def test_exception_text_with_email_is_masked_in_rendered_line() -> None:
+    """An address inside an exception message does not reach the JSON line (#1504)."""
+    formatter = _build_json_formatter()
+    try:
+        raise ValueError("cannot send to jane.doe@example.com")
+    except ValueError:
+        record = logging.LogRecord(
+            name="app",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="failed",
+            args=(),
+            exc_info=sys.exc_info(),
+        )
+    payload = json.loads(formatter.format(record))
+    assert "[EMAIL]" in payload["exception"]
+    assert "jane.doe@example.com" not in payload["exception"]
+
+
+def test_event_message_with_email_is_masked_in_rendered_line() -> None:
+    """An address in the event message string itself (an f-string log) is masked."""
+    formatter = _build_json_formatter()
+    record = logging.LogRecord(
+        name="app",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="sent to jane.doe@example.com",
+        args=(),
+        exc_info=None,
+    )
+    payload = json.loads(formatter.format(record))
+    assert payload["event"] == "sent to [EMAIL]"

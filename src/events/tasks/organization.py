@@ -56,7 +56,6 @@ def send_organization_contact_email_verification(
     """
     logger.info(
         "organization_contact_email_verification_sending",
-        email=email,
         organization_name=organization_name,
     )
     subject = _("Verify contact email for %(organization_name)s") % {"organization_name": organization_name}
@@ -81,7 +80,7 @@ def send_organization_contact_email_verification(
         },
     )
     send_email(to=email, subject=subject, body=body, html_body=html_body)
-    logger.info("organization_contact_email_verification_sent", email=email)
+    logger.info("organization_contact_email_verification_sent", organization_slug=organization_slug)
 
 
 @shared_task(name="events.tasks.send_organization_contact_message_email")

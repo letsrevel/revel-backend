@@ -9,6 +9,7 @@ from django.db.models.signals import post_save
 from django.test.client import Client
 from django.utils import timezone
 from ninja.errors import HttpError
+from structlog.testing import capture_logs
 
 from accounts import schema
 from accounts.jwt import blacklist_user_tokens
@@ -246,6 +247,34 @@ class TestDeactivateUserForBan:
 
         deactivate_user_for_ban(target_user, reason="Already inactive")
         mock_signal.send.assert_not_called()
+
+    @patch("notifications.signals.notification_requested")
+    def test_ban_logs_carry_user_id_and_no_email(
+        self, mock_signal: MagicMock, django_user_model: t.Type[RevelUser], target_user: RevelUser
+    ) -> None:
+        """Every log line of a global ban names the account by id and holds no address (#1504)."""
+        staff = django_user_model.objects.create_user(
+            username="staffban@example.com", email="staffban@example.com", password="x-strong-123!", is_staff=True
+        )
+        inactive = django_user_model.objects.create_user(
+            username="inactiveban@example.com",
+            email="inactiveban@example.com",
+            password="x-strong-123!",
+            is_active=False,
+        )
+        users = {"ban_skipped_privileged_user": staff, "user_already_inactive": inactive}
+
+        with capture_logs() as logs:
+            deactivate_user_for_ban(staff, reason="r")
+            deactivate_user_for_ban(inactive, reason="r")
+            deactivate_user_for_ban(target_user, reason="r")
+        users["user_deactivated_for_ban"] = target_user
+
+        for event, user in users.items():
+            (entry,) = [line for line in logs if line["event"] == event]
+            assert entry["user_id"] == str(user.id)
+            assert user.email not in [str(value) for value in entry.values()]
+            assert "email" not in entry
 
     @patch("notifications.signals.notification_requested")
     def test_sends_notification_with_correct_context(self, mock_signal: MagicMock, target_user: RevelUser) -> None:

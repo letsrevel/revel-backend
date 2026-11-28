@@ -302,7 +302,7 @@ class TestMismatchIsImpossibleToMiss:
         assert entry["payment_intent_id"] == "pi_alert"
         assert entry["charged_minor_units"] == 10000
         assert entry["recorded_minor_units"] == 8000
-        assert entry["user_email"] == organization_owner_user.email
+        assert entry["user_id"] == str(organization_owner_user.id)
         assert {row["guest_name"]: row["amount"] for row in entry["payments"]} == {"A": "50.00", "B": "30.00"}
         assert {row["event_id"] for row in entry["payments"]} == {str(event.id)}
 

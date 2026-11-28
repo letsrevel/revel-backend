@@ -29,7 +29,7 @@ def get_temporary_otp_jwt(user: RevelUser) -> str:
 
     This will need to be used by a user in combination with their OTP code to obtain a valid JWT.
     """
-    logger.info("otp_jwt_generated", user_id=str(user.id), email=user.email)
+    logger.info("otp_jwt_generated", user_id=str(user.id))
     payload = TOTPJWTPayload(
         sub=str(user.id),
         aud=settings.JWT_AUDIENCE,
@@ -103,7 +103,7 @@ def get_token_pair_for_user(user: RevelUser, *, tenant_host: str | None = None) 
     user.last_login = timezone.now()
     user.save(update_fields=["last_login"])
 
-    logger.info("token_pair_generated", user_id=str(user.id), email=user.email)
+    logger.info("token_pair_generated", user_id=str(user.id))
     token = RefreshToken.for_user(user)
     token.payload.update(schema.RevelUserSchema.from_orm(user).model_dump(mode="json"))
     token.payload.update(

@@ -104,7 +104,7 @@ Revel uses **structlog** with JSON output, optimized for Loki ingestion.
 ### Key Features
 
 - **JSON output**: Machine-parseable log events for Loki
-- **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email addresses in non-email fields are replaced with `[EMAIL]`, but fields named `email` are intentionally preserved for log correlation.
+- **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email addresses are replaced with `[EMAIL]` in every string value (any field name, nested dicts and lists, event text and exception text). Log lines name an account by id (`user_id`), never by email address.
 - **Async logging**: `QueueHandler` for non-blocking log emission (~50-100x faster than synchronous)
 - **Automatic context enrichment**: Every log event includes contextual fields from middleware
 

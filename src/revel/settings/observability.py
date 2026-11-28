@@ -37,10 +37,14 @@ PROMETHEUS_EXPORT_MIGRATIONS = False  # Don't export migration metrics
 
 
 # Structlog configuration
+_EMAIL_PATTERN = re.compile(r"\b[\w\.-]+@[\w\.-]+\.\w+\b")
+
+
 def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> dict[str, t.Any]:
     """Scrub PII from log events.
 
-    Redacts sensitive fields like passwords, card numbers, SSN, etc.
+    Redacts sensitive fields like passwords, card numbers, SSN, etc. Masks email-shaped
+    text in every string value (also inside nested dicts, lists and tuples), whatever the key.
     """
     # Fields to completely redact
     sensitive_keys = [
@@ -65,25 +69,24 @@ def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> 
         "cookie",
     ]
 
+    def _scrub_value(value: t.Any) -> t.Any:
+        # Mask email-shaped substrings in every string, whatever the key name.
+        if isinstance(value, str):
+            return _EMAIL_PATTERN.sub("[EMAIL]", value)
+        if isinstance(value, dict):
+            return _scrub_dict(value)
+        if isinstance(value, (list, tuple)):
+            return type(value)(_scrub_value(item) for item in value)
+        return value
+
     # Recursively scrub nested dicts
-    def _scrub_dict(d: t.Any) -> dict[str, t.Any]:
-        if not isinstance(d, dict):
-            return t.cast(dict[str, t.Any], d)
-
+    def _scrub_dict(d: dict[str, t.Any]) -> dict[str, t.Any]:
         for key in list(d.keys()):
-            # Check if key matches sensitive pattern
-            if any(sensitive in key.lower() for sensitive in sensitive_keys):
+            if any(sensitive in str(key).lower() for sensitive in sensitive_keys):
                 d[key] = "[REDACTED]"
-            # Recursively scrub nested dicts
-            elif isinstance(d[key], dict):
-                d[key] = _scrub_dict(d[key])
-            # Scrub email patterns from string values
-            elif isinstance(d[key], str):
-                # Only scrub emails from non-email fields
-                if "email" not in key.lower():
-                    d[key] = re.sub(r"\b[\w\.-]+@[\w\.-]+\.\w+\b", "[EMAIL]", d[key])
-
-        return t.cast(dict[str, t.Any], d)
+            else:
+                d[key] = _scrub_value(d[key])
+        return d
 
     return _scrub_dict(event_dict)
 

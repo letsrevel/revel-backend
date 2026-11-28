@@ -72,7 +72,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
         reason: Reason for the ban (included in notification).
     """
     if user.is_staff or user.is_superuser:
-        logger.warning("ban_skipped_privileged_user", user_id=str(user.id), email=user.email)
+        logger.warning("ban_skipped_privileged_user", user_id=str(user.id))
         return
 
     if not user.is_active:
@@ -85,7 +85,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
         _queue_deletion_of_pending_account(user, pending)
         blacklist_user_tokens(user)
         _deactivate_apps_owned_by(user)
-        logger.info("user_already_inactive", user_id=str(user.id), email=user.email)
+        logger.info("user_already_inactive", user_id=str(user.id))
         return
 
     # Send notification before deactivation to ensure delivery channels can reach the user
@@ -113,7 +113,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
 
     _deactivate_apps_owned_by(user)
 
-    logger.warning("user_deactivated_for_ban", user_id=str(user.id), email=user.email, reason=reason)
+    logger.warning("user_deactivated_for_ban", user_id=str(user.id), reason=reason)
 
 
 def deactivate_restored_account_if_banned(user_id: str, mark: datetime) -> bool:

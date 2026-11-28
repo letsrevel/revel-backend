@@ -91,7 +91,7 @@ def _send_activation_email_for_guest(user: RevelUser, *, return_host: str | None
         token=token,
         **_email_context_kwargs(return_host, language=user.language),
     )
-    logger.info("account_activation_email_sent", user_id=str(user.id), email=user.email)
+    logger.info("account_activation_email_sent", user_id=str(user.id))
 
 
 def reset_unverified_credentials(user: RevelUser, *, password: str | None) -> None:
@@ -186,7 +186,7 @@ def _contest_unverified_signup(
     The returned user is built from the submitted payload only, so the answer reveals nothing stored.
     An account with a pending or finished deletion gets neither the mark nor the link; the answer is the same.
     """
-    logger.info("user_registration_contested_unverified", user_id=str(user.id), email=payload.email)
+    logger.info("user_registration_contested_unverified", user_id=str(user.id))
     if user.erased_at is None and user.deletion_requested_at is None:
         user.signup_contested_at = timezone.now()
         user.save(update_fields=["signup_contested_at"])
@@ -227,7 +227,7 @@ def register_user(payload: schema.RegisterUserSchema, *, return_host: str | None
     """
     from accounts.service.global_ban_service import BAN_ERROR_MESSAGE, is_email_globally_banned
 
-    logger.info("user_registration_started", email=payload.email)
+    logger.info("user_registration_started")
     if is_email_globally_banned(payload.email):
         raise HttpError(403, str(BAN_ERROR_MESSAGE))
     existing_user = RevelUser.objects.select_for_update().filter(username=payload.email).first()
@@ -235,7 +235,7 @@ def register_user(payload: schema.RegisterUserSchema, *, return_host: str | None
         # A guest whose deletion is pending or done gets no link (``reset_password`` would refuse it); same answer.
         if existing_user.guest and existing_user.erased_at is None and existing_user.deletion_requested_at is None:
             _send_activation_email_for_guest(existing_user, return_host=return_host)
-        logger.warning("user_registration_duplicate", email=payload.email)
+        logger.warning("user_registration_duplicate", user_id=str(existing_user.id))
         raise HttpError(400, str(_("A user with this email already exists.")))
 
     # Validate referral code after existing-user check but before creating or changing the user
@@ -259,7 +259,7 @@ def register_user(payload: schema.RegisterUserSchema, *, return_host: str | None
 
     _apply_referral_code(new_user, referral_code_obj)
 
-    logger.info("user_registration_completed", user_id=str(new_user.id), email=new_user.email)
+    logger.info("user_registration_completed", user_id=str(new_user.id))
     return send_verification_email_for_user(new_user, return_url=payload.return_url, return_host=return_host)
 
 
@@ -275,7 +275,7 @@ def send_verification_email_for_user(
             carried in the verification link as ``returnUrl``.
         return_host: Optional tenant hostname hint carried in the link as ``return_host``.
     """
-    logger.info("verification_email_requested", user_id=str(user.id), email=user.email)
+    logger.info("verification_email_requested", user_id=str(user.id))
     token = create_verification_token(user, return_host=return_host)
     deletion_token = create_deletion_token(user)
 
@@ -325,7 +325,7 @@ def verify_email(token: str, *, return_host: str | None = None) -> RevelUser:
     if user := RevelUser.objects.select_for_update().filter(id=payload.user_id, **_NOT_BEING_DELETED).first():
         # Guest users must not be verified through this flow — they were never registered
         if user.guest:
-            logger.warning("email_verification_blocked_guest_user", user_id=str(user.id), email=user.email)
+            logger.warning("email_verification_blocked_guest_user", user_id=str(user.id))
             raise HttpError(400, str(_("Invalid verification token.")))
         if is_email_globally_banned(user.email):
             blacklist_token(token)
@@ -348,7 +348,7 @@ def verify_email(token: str, *, return_host: str | None = None) -> RevelUser:
         else:
             _mark_email_verified(user)
 
-        logger.info("email_verified", user_id=str(user.id), email=user.email, was_reactivated=was_inactive)
+        logger.info("email_verified", user_id=str(user.id), was_reactivated=was_inactive)
         return user
     logger.warning("email_verification_failed_user_not_found", user_id=str(payload.user_id))
     raise HttpError(400, str(_("A user with this email no longer exists.")))
@@ -368,26 +368,26 @@ def resend_verification_email(email: str, *, return_url: str | None = None, retu
             carried in the verification link as ``returnUrl``.
         return_host: Optional tenant hostname hint carried in the link as ``return_host``.
     """
-    logger.info("verification_email_resend_requested", email=email)
+    logger.info("verification_email_resend_requested")
     try:
         user = RevelUser.objects.get(username=email, **_NOT_BEING_DELETED)  # its link would be refused
     except RevelUser.DoesNotExist:
-        logger.info("verification_email_resend_user_not_found", email=email)
+        logger.info("verification_email_resend_user_not_found")
         return None
 
     # Guest users must not receive verification emails — they were never registered
     if user.guest:
-        logger.warning("verification_email_resend_blocked_guest_user", user_id=str(user.id), email=email)
+        logger.warning("verification_email_resend_blocked_guest_user", user_id=str(user.id))
         return None
 
     if user.email_verified:
-        logger.info("verification_email_resend_already_verified", user_id=str(user.id), email=email)
+        logger.info("verification_email_resend_already_verified", user_id=str(user.id))
         return None
 
     from accounts.service.global_ban_service import is_email_globally_banned
 
     if is_email_globally_banned(user.email):
-        logger.info("verification_email_resend_blocked_banned_user", user_id=str(user.id), email=email)
+        logger.info("verification_email_resend_blocked_banned_user", user_id=str(user.id))
         return None
 
     send_verification_email_for_user(user, return_url=return_url, return_host=return_host)
@@ -404,11 +404,11 @@ def request_password_reset(email: str, *, return_host: str | None = None) -> str
     Returns:
         None
     """
-    logger.info("password_reset_requested", email=email)
+    logger.info("password_reset_requested")
     try:
         user = RevelUser.objects.get(username=email, **_NOT_BEING_DELETED)  # its link would be refused
     except RevelUser.DoesNotExist:
-        logger.info("password_reset_user_not_found", email=email)
+        logger.info("password_reset_user_not_found")
         return None
 
     from accounts.service.global_ban_service import is_email_globally_banned
@@ -416,7 +416,7 @@ def request_password_reset(email: str, *, return_host: str | None = None) -> str
     # Silently no-op for a banned address (mirrors resend_verification_email) so a
     # banned guest cannot use the reset link to convert into a full account.
     if is_email_globally_banned(user.email):
-        logger.info("password_reset_blocked_banned_user", user_id=str(user.id), email=email)
+        logger.info("password_reset_blocked_banned_user", user_id=str(user.id))
         return None
     token = create_password_reset_token(user)
     transaction.on_commit(
@@ -427,7 +427,7 @@ def request_password_reset(email: str, *, return_host: str | None = None) -> str
             **_email_context_kwargs(return_host, language=user.language),
         )
     )
-    logger.info("password_reset_email_sent", user_id=str(user.id), email=email)
+    logger.info("password_reset_email_sent", user_id=str(user.id))
     return token
 
 
@@ -441,7 +441,7 @@ def request_account_deletion(user: RevelUser, *, return_host: str | None = None)
     Returns:
         str: The token.
     """
-    logger.info("account_deletion_requested", user_id=str(user.id), email=user.email)
+    logger.info("account_deletion_requested", user_id=str(user.id))
     token = create_deletion_token(user)
     transaction.on_commit(
         lambda: tasks.send_account_email.delay(
@@ -475,7 +475,7 @@ def reset_password(token: str, new_password: str) -> RevelUser:
     # along with the savepoint, leaving the token redeemable once the ban is lifted.
     if is_email_globally_banned(user.email):
         blacklist_token(token)
-        logger.warning("password_reset_blocked_banned_user", user_id=str(user.id), email=user.email)
+        logger.warning("password_reset_blocked_banned_user", user_id=str(user.id))
         raise HttpError(403, str(BAN_ERROR_MESSAGE))
     return _apply_password_reset(user, token, new_password)
 
@@ -527,7 +527,7 @@ def convert_guest(user: RevelUser, *, reactivate: bool = False) -> bool:
         user.is_active = True
         update_fields.append("is_active")
     user.save(update_fields=update_fields)
-    logger.info("guest_user_converted_to_full_user", user_id=str(user.id), email=user.email)
+    logger.info("guest_user_converted_to_full_user", user_id=str(user.id))
     referral_application_service.try_enroll_invitee(user)
     guest_converted.send(sender=RevelUser, user=user)
     return True
@@ -553,7 +553,7 @@ def _apply_password_reset(user: RevelUser, token: str, new_password: str) -> Rev
     blacklist_token(token)
     # Reset is the account-recovery path — sign out everywhere, apps included (#1020).
     blacklist_user_tokens(user)
-    logger.info("password_reset_completed", user_id=str(user.id), email=user.email)
+    logger.info("password_reset_completed", user_id=str(user.id))
     return user
 
 
@@ -586,7 +586,7 @@ def request_email_change(user: RevelUser, new_email: str, password: str, *, retu
     """
     from accounts.service.global_ban_service import is_email_globally_banned
 
-    logger.info("email_change_requested", user_id=str(user.id), new_email=new_email)
+    logger.info("email_change_requested", user_id=str(user.id))
 
     # Identity-only accounts (OIDC-created, or legacy SSO users with password == "") have no
     # password to check; tell them to set one instead of a misleading "Incorrect password".
@@ -624,7 +624,7 @@ def request_email_change(user: RevelUser, new_email: str, password: str, *, retu
             context={"masked_new_email": _mask_email(new_email), "language": user.language},
         )
     )
-    logger.info("email_change_email_sent", user_id=str(user.id), new_email=new_email)
+    logger.info("email_change_email_sent", user_id=str(user.id))
     return token
 
 
@@ -672,7 +672,7 @@ def confirm_email_change(token: str) -> RevelUser:
 
     if RevelUser.objects.filter(username__iexact=new_email).exclude(pk=user.pk).exists():
         blacklist_token(token)
-        logger.warning("email_change_confirm_email_taken", user_id=str(user.id), new_email=new_email)
+        logger.warning("email_change_confirm_email_taken", user_id=str(user.id))
         raise EmailChangeError(EmailChangeErrorCode.EMAIL_TAKEN, str(_("This email is already in use.")))
 
     old_email = user.email
@@ -696,7 +696,7 @@ def confirm_email_change(token: str) -> RevelUser:
         # Another confirmation took the address between the pre-check and the save.
         # Blacklist outside the rolled-back transaction so the token cannot be retried.
         blacklist_token(token)
-        logger.warning("email_change_confirm_race_loss", user_id=str(user.id), new_email=new_email)
+        logger.warning("email_change_confirm_race_loss", user_id=str(user.id))
         raise EmailChangeError(EmailChangeErrorCode.EMAIL_TAKEN, str(_("This email is already in use.")))
     if superseded:
         blacklist_token(token)
@@ -720,8 +720,6 @@ def confirm_email_change(token: str) -> RevelUser:
     logger.info(
         "email_change_confirmed",
         user_id=str(user.id),
-        old_email=old_email,
-        new_email=new_email,
     )
     return user
 
@@ -752,9 +750,7 @@ def confirm_account_deletion(token: str, force: bool = False) -> None:
     # Check if user owns any organizations - this would block deletion
     if user.owned_organizations.exists():
         org_count = user.owned_organizations.count()
-        logger.warning(
-            "account_deletion_blocked_owns_organizations", user_id=str(user.id), email=user.email, org_count=org_count
-        )
+        logger.warning("account_deletion_blocked_owns_organizations", user_id=str(user.id), org_count=org_count)
         raise HttpError(
             400,
             str(
@@ -779,7 +775,7 @@ def confirm_account_deletion(token: str, force: bool = False) -> None:
             )
             raise ReferralForfeitureConfirmationRequiredError(forfeiture)
 
-    logger.info("account_deletion_confirmed", user_id=str(user.id), email=user.email, force=force)
+    logger.info("account_deletion_confirmed", user_id=str(user.id), force=force)
     blacklist_token(token)
     # Sign-in stops now, in this transaction, not only when the background task has run. Only an account
     # that was active gets the mark: a failed deletion must not give access back to an account that an

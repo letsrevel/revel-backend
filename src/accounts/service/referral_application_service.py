@@ -88,10 +88,10 @@ def submit_application(*, email: str, code: str, note: str) -> ReferralApplicati
     if ReferralApplication.objects.filter(
         normalized_email=normalized, status=ReferralApplication.Status.BLOCKED
     ).exists():
-        logger.info("referral_application_blocked", email=email)
+        logger.info("referral_application_blocked")
         return None
     if _is_enrolled(email):
-        logger.info("referral_application_already_enrolled", email=email)
+        logger.info("referral_application_already_enrolled")
         return None
 
     application, created = get_or_create_with_race_protection(
@@ -113,7 +113,7 @@ def submit_application(*, email: str, code: str, note: str) -> ReferralApplicati
         tasks.notify_admin_new_referral_application.delay(application_id=application_id)
 
     transaction.on_commit(_dispatch)
-    logger.info("referral_application_submitted", application_id=application_id, email=email)
+    logger.info("referral_application_submitted", application_id=application_id)
     return application
 
 
@@ -211,7 +211,7 @@ def approve(application: ReferralApplication, *, actor: RevelUser) -> ReferralAp
             tasks.AccountEmail.REFERRAL_INVITE, application.email, token=application_id, context=context
         )
     )
-    logger.info("referral_invite_sent", application_id=application_id, email=application.email)
+    logger.info("referral_invite_sent", application_id=application_id)
     return application
 
 
@@ -324,5 +324,5 @@ def try_enroll_invitee(user: RevelUser) -> ReferralCode | None:
         with transaction.atomic():
             return enroll_on_signup(user)
     except ReferralApplicationError, ValidationError, IntegrityError:
-        logger.exception("referral_enrollment_failed", user_id=str(user.id), email=user.email)
+        logger.exception("referral_enrollment_failed", user_id=str(user.id))
         return None
