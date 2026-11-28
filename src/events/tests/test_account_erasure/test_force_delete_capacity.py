@@ -112,6 +112,14 @@ class TestForceFullDeleteReleasesPlaces:
 
         assert _sold(TicketTier, ticket.tier_id) == 0
 
+    def test_the_pass_decrement_is_floored_at_zero(self, holder: RevelUser, ended_event_factory: Factory) -> None:
+        series_pass, _held = _held_pass(holder, ended_event_factory(-timedelta(days=7)), "active")
+        SeriesPass.objects.filter(pk=series_pass.pk).update(quantity_sold=0)
+
+        _erase_then_force_delete(holder)
+
+        assert _sold(SeriesPass, series_pass.pk) == 0
+
     def test_a_pending_and_an_active_ticket_of_one_tier_give_back_exactly_two_places(
         self, holder: RevelUser, ended_event_factory: Factory
     ) -> None:

@@ -161,14 +161,17 @@ def release_capacity_of_force_deleted_holdings(user: "RevelUser") -> None:
     PENDING rows, a CANCELLED ticket gave its place back when it was cancelled) and before ``user.delete()``,
     and only for a force full delete. Discount uses stay: a confirmed ticket keeps its use.
 
-    It takes the same locks as :func:`release_capacity_of_account`, in the same order. In the deletion
-    transaction these rows are already locked, so it adds no new lock order. Alone, it is safe too, and it
-    reads the statuses under the locks. Decrements are floored at zero, and the freed events get waitlist
+    It locks HeldSeriesPass -> SeriesPass -> TicketTier -> Ticket, each in pk order: a subsequence of the
+    canonical order of :func:`release_capacity_of_account`, without the Payment and DiscountCode rows, which it
+    does not change. In the deletion transaction these rows are already locked, so it adds no new lock order,
+    and it reads the statuses under the locks. Decrements are floored at zero, and the freed events get waitlist
     processing.
     """
-    # ponytail: a pass extension or backfill that commits a ticket for this account between the unlocked
-    # snapshot below and the locks would lock its tier out of order in that window. Postgres resolves the
-    # deadlock; closing it needs the account row lock in the materialization path.
+    # ponytail: in the deletion transaction, release_capacity_of_account already holds the held pass locks, so a
+    # pass extension or backfill cannot add a ticket after the snapshot below. The open window is the one before
+    # that function's own pass lock: such a ticket's tier is then locked here after the Ticket locks. Postgres
+    # resolves the deadlock (the deletion rolls back and is queued again); closing it needs the account row lock
+    # in the materialization path.
     ticket_ids = list(Ticket.objects.filter(user=user).values_list("pk", flat=True))
     held_ids = list(HeldSeriesPass.objects.filter(user=user).values_list("pk", flat=True))
     locked_passes = list(

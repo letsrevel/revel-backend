@@ -167,3 +167,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: the Django admin tier form and the tier inline on the event page save through the model only. They do not run the ONLINE price minimum (#1629) or the Stripe prerequisite check, which live in the API services. Only trusted platform staff use the admin. The minimum is not in `TicketTier.clean` on purpose: event duplication and recurring events copy tiers as new rows, and a model rule would refuse the copy of a legacy row.
 - boundary: an API, service or non-staff path that skips the minimum or the Stripe check is a valid finding.
 - reference: review of #1602 and #1628/#1629 (2026-11-28); owner may veto.
+
+## A deleted confirmed ticket keeps its discount use
+- behaviour: when a confirmed (ACTIVE or CHECKED_IN) ticket goes away, its discount code use stays counted. This holds for a cancel, a refund, an admin ticket delete and a force full delete of an account (#1631). Only a PENDING checkout that ends unpaid gives its use back (`release_discount_uses`). A code with `max_uses` therefore counts every confirmed purchase, also one whose ticket no longer exists.
+- boundary: a path that gives back the use of a PENDING ticket twice, or that keeps the use of an unpaid checkout that ended, is a valid finding.
+- reference: owner decision 2026-11-28 (#1631 plan).
