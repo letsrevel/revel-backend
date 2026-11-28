@@ -104,7 +104,7 @@ Revel uses **structlog** with JSON output, optimized for Loki ingestion.
 ### Key Features
 
 - **JSON output**: Machine-parseable log events for Loki
-- **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email addresses are replaced with `[EMAIL]` in every string value (any field name, nested dicts and lists, event text and exception text). Log lines name an account by id (`user_id`), never by email address.
+- **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email-shaped text is replaced with `[EMAIL]` in every string value (any field name, nested dicts and lists, event text and exception text), also when the "@" is URL-encoded (`%40`). This is a safety net with known limits: a local part with a rarer character (`& ! # / { } ~`) keeps the part before it, and encoded dots, double encoding, dotless domains and full-width at signs are not masked (#1632). Do not put addresses into log calls: log lines name an account by id (`user_id`).
 - **Async logging**: `QueueHandler` for non-blocking log emission (~50-100x faster than synchronous)
 - **Automatic context enrichment**: Every log event includes contextual fields from middleware
 
@@ -149,7 +149,8 @@ logger.info("ticket_purchased", user_id=user.id, event_id=event.id, tier=tier.na
 # Automatic PII scrubbing
 logger.info("login_attempt", user_id=str(user.id), password=password, note="sent to user@example.com")
 # Output: {"event": "login_attempt", "user_id": "...", "password": "[REDACTED]", "note": "sent to [EMAIL]"}
-# An email address in any field, at any depth, is replaced with [EMAIL]. Log the user id instead.
+# Email-shaped text in any field, at any depth, is replaced with [EMAIL] (known limits: see above). Log the user id
+# instead of an address; the scrubber is a safety net, not a licence to log addresses.
 # Passwords, cards and SSNs are redacted by key name.
 ```
 
