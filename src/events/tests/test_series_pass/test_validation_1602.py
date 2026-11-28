@@ -231,3 +231,16 @@ def test_editing_another_field_of_an_online_pass_without_stripe_succeeds(
     response = _patch_json(organization_owner_client, _series_url("update_series_pass", online), {"name": "Renamed"})
 
     assert response.status_code == 200
+
+
+def test_update_series_pass_with_a_null_payment_method_returns_400(
+    organization_owner_client: Client, offline_series_pass: SeriesPass
+) -> None:
+    """An explicit null method is a validation error (400), not a crash in the Stripe check."""
+    response = _patch_json(
+        organization_owner_client, _series_url("update_series_pass", offline_series_pass), {"payment_method": None}
+    )
+
+    assert response.status_code == 400
+    offline_series_pass.refresh_from_db()
+    assert offline_series_pass.payment_method == TicketTier.PaymentMethod.OFFLINE
