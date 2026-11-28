@@ -514,8 +514,8 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     # ``payload.payment_method`` defaults to OFFLINE on the schema, so only ``payload_dict`` (built
     # with ``exclude_unset``) can tell a sent value from the default; fall back to the stored one.
     resuming = payload.sales_paused is False and tier.sales_paused
-    # A sent method that equals the stored one is no change: the edit form always sends it, and an organization
-    # that lost Stripe must still be able to save an ONLINE tier (#1628).
+    # A sent method that equals the stored one is no change: a client may send it back with every edit, and an
+    # organization that lost Stripe must still be able to save an ONLINE tier (#1628).
     method_changed = "payment_method" in payload_dict and payload_dict["payment_method"] != tier.payment_method
     if method_changed or resuming:
         effective_method = TicketTier.PaymentMethod(payload_dict.get("payment_method", tier.payment_method))
@@ -535,7 +535,8 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     if payload_dict.keys() & ZERO_RATE_RULE_FIELDS or resuming:
         _assert_zero_rate_has_exemption_reason(tier, tier.event.organization)
 
-    if payload_dict.keys() & {"price", "payment_method"}:
+    # Resuming puts the tier back on sale, so it gets the minimum too, like the Stripe and zero-rate checks above.
+    if payload_dict.keys() & {"price", "payment_method"} or resuming:
         _assert_online_minimum(tier)
 
     # Membership-tier links go BEFORE the save so its full_clean() sees them: one PATCH may switch

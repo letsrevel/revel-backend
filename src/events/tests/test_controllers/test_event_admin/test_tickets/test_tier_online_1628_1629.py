@@ -106,3 +106,17 @@ def test_a_legacy_online_tier_below_the_minimum_stays_editable_for_other_fields(
     assert response.status_code == 200, response.content
     tier.refresh_from_db()
     assert (tier.name, tier.price) == ("Renamed", Decimal("0.50"))
+
+
+def test_resuming_a_paused_online_tier_below_the_minimum_is_refused(
+    organization_owner_client: Client, event: Event
+) -> None:
+    """Resuming is the put-on-sale gate (#945): a paused ONLINE tier below 1 (an Eventbrite import) stays off sale."""
+    _connect_stripe(event.organization)
+    tier = _online_tier(event, price="0.50", sales_paused=True)
+
+    response = _put(organization_owner_client, tier, {"sales_paused": False})
+
+    assert response.status_code == 400, response.content
+    tier.refresh_from_db()
+    assert tier.sales_paused is True
