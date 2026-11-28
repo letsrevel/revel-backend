@@ -3,6 +3,8 @@
 The coverage locks (#1618) still apply: ``SeriesPass.clean``, run by ``full_clean`` on save, takes them.
 """
 
+from django.db import transaction
+
 from common.utils import update_db_instance
 from events.models import SeriesPass, TicketTier
 from events.schema.series_pass import SeriesPassUpdateSchema
@@ -26,9 +28,13 @@ def update_series_pass(series_pass: SeriesPass, payload: SeriesPassUpdateSchema)
     """
     # An explicit null is left to full_clean (a 400 on the non-null field). A method that the pass already has is
     # not checked, so a legacy ONLINE pass stays editable when the form sends the unchanged method back.
+    # The comparison reads the row under the lock that the save holds: a stale instance could skip the check (#1643).
     method = payload.model_dump(exclude_unset=True).get("payment_method")
-    if method is not None and method != series_pass.payment_method:
-        ticket_service.check_online_tier_prerequisites(
-            series_pass.event_series.organization, TicketTier.PaymentMethod(method)
-        )
-    return update_db_instance(series_pass, payload)
+    with transaction.atomic():
+        locked = SeriesPass.objects.select_related("event_series__organization").select_for_update(of=("self",))
+        locked_pass = locked.get(pk=series_pass.pk)
+        if method is not None and method != locked_pass.payment_method:
+            ticket_service.check_online_tier_prerequisites(
+                locked_pass.event_series.organization, TicketTier.PaymentMethod(method)
+            )
+        return update_db_instance(locked_pass, payload)

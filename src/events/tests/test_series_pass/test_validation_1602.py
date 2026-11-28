@@ -15,7 +15,10 @@ from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
+from events.exceptions import StripeNotConnectedError
 from events.models import EventSeries, Organization, SeriesPass, TicketTier
+from events.schema.series_pass import SeriesPassUpdateSchema
+from events.service.series_pass_admin_service import update_series_pass
 
 pytestmark = pytest.mark.django_db
 
@@ -296,3 +299,26 @@ def test_update_series_pass_to_online_with_fees_and_no_billing_info_returns_422(
     assert response.status_code == 422
     offline_series_pass.refresh_from_db()
     assert offline_series_pass.payment_method == TicketTier.PaymentMethod.OFFLINE
+
+
+def test_update_series_pass_compares_the_method_with_the_locked_row_not_a_stale_instance(
+    event_series: EventSeries,
+) -> None:
+    """A stale ONLINE instance must not skip the Stripe check when the stored pass is OFFLINE now (#1643 review)."""
+    created = SeriesPass.objects.create(
+        event_series=event_series,
+        name="Stale Online",
+        price=Decimal("20.00"),
+        pro_rata_discount=Decimal("0.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.ONLINE,
+    )
+    stale = SeriesPass.objects.get(pk=created.pk)
+    # Another request changes the pass to OFFLINE after this instance was loaded.
+    SeriesPass.objects.filter(pk=created.pk).update(payment_method=TicketTier.PaymentMethod.OFFLINE)
+
+    with pytest.raises(StripeNotConnectedError):
+        update_series_pass(stale, SeriesPassUpdateSchema.model_validate({"payment_method": "online"}))
+
+    created.refresh_from_db()
+    assert created.payment_method == TicketTier.PaymentMethod.OFFLINE
