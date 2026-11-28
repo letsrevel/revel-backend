@@ -37,7 +37,12 @@ PROMETHEUS_EXPORT_MIGRATIONS = False  # Don't export migration metrics
 
 
 # Structlog configuration
-_EMAIL_PATTERN = re.compile(r"(?<![\w.+'%-])[\w.+'%-]+@[\w-]+(?:\.[\w-]+)+")
+# The local part is any run without whitespace, the delimiters around an address, or the URL delimiters / ? = & (so a
+# URL keeps its host, path and parameter names). The lookbehind lets a match start only at the start of such a run, so
+# the scan stays linear. "%40" is the URL-encoded "@".
+_EMAIL_PATTERN = re.compile(
+    r"(?<![^\s@<>()\[\]\",;:/?=&])[^\s@<>()\[\]\",;:/?=&]+(?:@|%40)[\w-]+(?:\.[\w-]+)+", re.IGNORECASE
+)
 
 
 def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -72,7 +77,8 @@ def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> 
     def _scrub_value(value: t.Any) -> t.Any:
         # Mask email-shaped substrings in every string, whatever the key name.
         if isinstance(value, str):
-            return _EMAIL_PATTERN.sub("[EMAIL]", value) if "@" in value else value
+            has_separator = "@" in value or "%40" in value.lower()
+            return _EMAIL_PATTERN.sub("[EMAIL]", value) if has_separator else value
         if isinstance(value, dict):
             return _scrub_dict(value)
         if isinstance(value, (list, tuple)):

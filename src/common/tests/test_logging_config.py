@@ -151,10 +151,33 @@ def test_scrub_pii_masks_namedtuple_and_keeps_its_type() -> None:
     assert isinstance(result["contact"], _Contact)
 
 
-@pytest.mark.parametrize("address", ["jane.doe+tag@x.com", "o'brien@x.com", "a%b@ex.com", "jane.doe@example.com"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "jane.doe+tag@x.com",
+        "o'brien@x.com",
+        "a%b@ex.com",
+        "jane.doe@example.com",
+        "a!b#c@x.com",
+        "a{b}c~d@x.com",
+        "a*b|c^d$e@x.com",
+        "Jane.Doe@Example.COM",
+    ],
+)
 def test_scrub_pii_masks_whole_local_part(address: str) -> None:
     result = scrub_pii(None, "info", {"event": "x", "detail": f"sent to {address} now"})
     assert result["detail"] == "sent to [EMAIL] now"
+
+
+@pytest.mark.parametrize("encoded", ["jane%40example.com", "JANE%40Example.COM"])
+def test_scrub_pii_masks_a_url_encoded_address(encoded: str) -> None:
+    result = scrub_pii(None, "info", {"event": "x", "url": f"https://app.example/tickets?search={encoded}"})
+    assert result["url"] == "https://app.example/tickets?search=[EMAIL]"
+
+
+def test_scrub_pii_leaves_a_telegram_handle_unchanged() -> None:
+    result = scrub_pii(None, "info", {"event": "x", "detail": "contact @revel_bot"})
+    assert result["detail"] == "contact @revel_bot"
 
 
 def test_scrub_pii_leaves_text_without_at_sign_unchanged() -> None:

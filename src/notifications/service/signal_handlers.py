@@ -76,7 +76,7 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
             notification_type=kwargs.get("notification_type"),
             user_id=str(user.id) if user else None,
             sender=sender.__name__ if hasattr(sender, "__name__") else str(sender),
-            context=kwargs.get("context", {}),
+            context_keys=sorted(kwargs.get("context", {})),
             error=str(e),
             error_type=type(e).__name__,
             exc_info=True,
