@@ -8777,3 +8777,12 @@ msgstr "Este valor mudou desde que abriste a página. Recarrega a página e faz 
 
 msgid "Another change to the same item happened at the same time. Please try again."
 msgstr "Outra alteração ao mesmo item ocorreu ao mesmo tempo. Tenta novamente."
+
+msgid "Pass sales end time must be after the sales start time."
+msgstr "O fim da venda do passe de série tem de ser posterior ao início da venda."
+
+msgid "A free pass cannot have a price."
+msgstr "Um passe de série gratuito não pode ter preço."
+
+msgid "A free tier cannot have a price."
+msgstr "Um tipo de bilhete gratuito não pode ter preço."

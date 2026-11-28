@@ -9061,3 +9061,12 @@ msgstr "Questo valore è cambiato da quando hai aperto la pagina. Ricarica la pa
 
 msgid "Another change to the same item happened at the same time. Please try again."
 msgstr "Un'altra modifica allo stesso elemento è avvenuta nello stesso momento. Riprova."
+
+msgid "Pass sales end time must be after the sales start time."
+msgstr "La fine della vendita del pass stagionale deve essere successiva all'inizio della vendita."
+
+msgid "A free pass cannot have a price."
+msgstr "Un pass stagionale gratuito non può avere un prezzo."
+
+msgid "A free tier cannot have a price."
+msgstr "Un livello di biglietto gratuito non può avere un prezzo."
