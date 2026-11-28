@@ -1,8 +1,14 @@
 # src/events/admin/series_pass.py
 """Admin classes for SeriesPass, SeriesPassTierLink, and HeldSeriesPass models."""
 
+import re
+import typing as t
+from uuid import UUID
+
 from django.contrib import admin
-from django.http import HttpRequest
+from django.contrib.admin.utils import unquote
+from django.db import transaction
+from django.http import HttpRequest, QueryDict
 from unfold.admin import ModelAdmin
 
 from events import models
@@ -15,10 +21,53 @@ from events.admin.base import (
     UserLinkMixin,
 )
 from events.admin.subscription import NoOwnDeleteMixin
+from events.service import series_pass_service
+
+
+def _posted_ids(post: QueryDict, pattern: re.Pattern[str]) -> dict[str, set[UUID]]:
+    """The UUID values of the POST keys that match ``pattern``, grouped by its ``field`` group. Others are skipped."""
+    ids: dict[str, set[UUID]] = {"series_pass": set(), "tier": set(), "event": set()}
+    for key in post:
+        if match := pattern.fullmatch(key):
+            for value in post.getlist(key):
+                try:
+                    ids[match["field"]].add(UUID(value))
+                except ValueError:
+                    continue  # the form reports a bad value; there is no row to lock
+    return ids
+
+
+class TierLinkLockMixin:
+    """Lock the rows of a series pass link submit, in the global order, before the form is validated (#1625).
+
+    ``SeriesPassTierLink.clean`` reads the pass, the tier and the event. A concurrent change of one of them locks
+    that row first (``events.utils.coverage_lock``), so this lock makes the two run one after the other, and the
+    second one sees the committed state of the first. Django runs the view in one transaction; this block wraps
+    it, so the locks hold to the end. Same pattern as ``EventAdmin.changeform_view``.
+    """
+
+    def tier_link_lock_ids(self, post: QueryDict, obj: t.Any) -> tuple[set[UUID], set[UUID], set[UUID]]:
+        """Return the pass, tier and event ids to lock for this submit."""
+        raise NotImplementedError
+
+    def changeform_view(
+        self, request: HttpRequest, object_id: str | None = None, form_url: str = "", extra_context: t.Any = None
+    ) -> t.Any:
+        if request.method != "POST":
+            return super().changeform_view(request, object_id, form_url, extra_context)  # type: ignore[misc]
+        with transaction.atomic():
+            obj = self.get_object(request, unquote(object_id)) if object_id else None  # type: ignore[attr-defined]
+            if object_id is None:
+                allowed = self.has_add_permission(request)  # type: ignore[attr-defined]
+            else:
+                allowed = obj is not None and self.has_change_permission(request, obj)  # type: ignore[attr-defined]
+            if allowed:
+                series_pass_service.lock_for_tier_links(*self.tier_link_lock_ids(request.POST, obj))
+            return super().changeform_view(request, object_id, form_url, extra_context)  # type: ignore[misc]
 
 
 @admin.register(models.SeriesPass)
-class SeriesPassAdmin(SaveEditedFieldsMixin, CreateOnlyFieldsMixin, ModelAdmin):  # type: ignore[misc]
+class SeriesPassAdmin(TierLinkLockMixin, SaveEditedFieldsMixin, CreateOnlyFieldsMixin, ModelAdmin):  # type: ignore[misc]
     """Admin view for SeriesPass (season-ticket product on an EventSeries)."""
 
     form = EditGuardForm
@@ -43,15 +92,43 @@ class SeriesPassAdmin(SaveEditedFieldsMixin, CreateOnlyFieldsMixin, ModelAdmin):
     autocomplete_fields = ["event_series"]
     inlines = [SeriesPassTierLinkInline]
 
+    _inline_key = re.compile(r"tier_links-\d+-(?P<field>tier|event)")
+
+    def tier_link_lock_ids(
+        self, post: QueryDict, obj: models.SeriesPass | None
+    ) -> tuple[set[UUID], set[UUID], set[UUID]]:
+        """The pass, and the tiers and events of its stored and posted links."""
+        posted = _posted_ids(post, self._inline_key)
+        tiers, events = posted["tier"], posted["event"]
+        if obj is None:
+            return set(), tiers, events
+        for tier_id, event_id in obj.tier_links.values_list("tier_id", "event_id"):
+            tiers.add(tier_id)
+            events.add(event_id)
+        return {obj.pk}, tiers, events
+
 
 @admin.register(models.SeriesPassTierLink)
-class SeriesPassTierLinkAdmin(ModelAdmin, EventLinkMixin):  # type: ignore[misc]
+class SeriesPassTierLinkAdmin(TierLinkLockMixin, ModelAdmin, EventLinkMixin):  # type: ignore[misc]
     """Standalone admin for the SeriesPass<->tier mapping, also managed inline on SeriesPass."""
 
     list_display = ["series_pass", "event_link", "tier"]
     list_select_related = ["series_pass", "event", "tier"]
     search_fields = ["series_pass__name", "event__name", "tier__name"]
     autocomplete_fields = ["series_pass", "event", "tier"]
+
+    _form_key = re.compile(r"(?P<field>series_pass|tier|event)")
+
+    def tier_link_lock_ids(
+        self, post: QueryDict, obj: models.SeriesPassTierLink | None
+    ) -> tuple[set[UUID], set[UUID], set[UUID]]:
+        """The posted pass, tier and event, and the stored ones of a changed link."""
+        posted = _posted_ids(post, self._form_key)
+        if obj is not None:
+            posted["series_pass"].add(obj.series_pass_id)
+            posted["tier"].add(obj.tier_id)
+            posted["event"].add(obj.event_id)
+        return posted["series_pass"], posted["tier"], posted["event"]
 
 
 @admin.register(models.HeldSeriesPass)
