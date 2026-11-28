@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - This applies to a new link through the API, and to a change of the event, the tier, or the pass rule or currency.
   - It also applies to a stricter tier rule and a looser pass rule on the same link.
 - API: a request that the database stops because of a deadlock now answers 409 with the code `concurrent_change`, not 500. Nothing of the request is saved, so the client can send it again.
+- Django admin: a series pass link that is added or changed in the admin now follows the same coverage rules as the API. The event must be public, open and ticketed, and its series must not repeat.
+  - The admin shows the error on the event field. An existing link stays saveable for other edits.
+  - A link saved in the admin and a change of its event, tier or pass at the same moment no longer both pass. The second one waits, and is then refused.
+- Series passes: an event that a series pass covers must keep requiring a ticket. A change to RSVP-only is refused while a pass covers the event.
 
 ## [3.3.0] - 2026-11-28
 

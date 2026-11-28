@@ -2,7 +2,7 @@
 
 The coverage gate accepts only ticketed events. An RSVP-only event has no ticket for the pass to issue, so the change
 is refused, as the event type and series changes of #1598. The API sets ``requires_ticket`` only at create time
-(``EventCreateSchema``), so the writers are the Django admin and other model saves. A status change stays allowed
+(``EventCreateSchema``) and the Django admin only on add (#1295), so this rule guards the other model saves. A status change stays allowed
 (owner decision D1): a pass purchase already refuses a covered event that is not OPEN, and a cancel is the pro-rata
 path.
 """
@@ -27,7 +27,8 @@ def test_a_model_save_refuses_rsvp_only_on_a_covered_event(series_pass: SeriesPa
     assert set(exc.value.message_dict) == {"requires_ticket"}
 
 
-def test_an_admin_form_gets_the_error_on_requires_ticket(series_pass: SeriesPass) -> None:
+def test_a_model_form_gets_the_error_on_requires_ticket(series_pass: SeriesPass) -> None:
+    """The Django admin shows ``requires_ticket`` read-only on change (#1295); another model form gets the error."""
     event, _ = cover(series_pass, "covered", days=3)
     form_class = modelform_factory(Event, fields=["requires_ticket"])
 

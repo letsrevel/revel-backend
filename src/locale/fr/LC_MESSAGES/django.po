@@ -9110,3 +9110,6 @@ msgstr "Un pass de série gratuit ne peut pas avoir de prix."
 
 msgid "A free tier cannot have a price."
 msgstr "Une catégorie de tickets gratuite ne peut pas avoir de prix."
+
+msgid "A series pass covers this event, so it must keep requiring a ticket."
+msgstr "Un pass de série couvre cet événement, il doit donc toujours exiger un billet."

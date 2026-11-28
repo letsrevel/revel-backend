@@ -152,3 +152,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: `TimeStampedModel.save()` with `update_fields` validates only the written fields with `clean_fields`, but `clean()`, the unique checks and the constraints run on the whole row. So when an earlier edit left a cross-field rule broken (for example `waitlist_cutoff_date` after `start`), every save of that row fails, a status change and a cancel too, until someone fixes the field. The API 400 and the admin message name the field.
 - boundary: a save that fails because of an unrelated single field (a `clean_fields` check of a field that it does not write, or a stored image file) is a valid finding. So is an error that does not name the field.
 - reference: owner decision 2026-11-26 (#1563, options B + A + D).
+
+## Series pass coverage: event visibility and status are not checked after the link
+- behaviour: the coverage gate and the covered-event check (`assert_event_change_keeps_coverage`) refuse an `event_type` stricter than PUBLIC, a series change and `requires_ticket` True → False. They do not check `visibility`, and they do not refuse a status change of a covered event (close, draft, cancel). `event_type` controls who may get a ticket; `visibility` controls only listing. A pass purchase refuses a covered event that is not OPEN (`get_quote`, `SeriesPassPurchaseService`), and a cancel is the pro-rata path.
+- boundary: a path that issues a pass ticket for a covered event that is not OPEN or CANCELLED-with-pro-rata, or for an event that is not PUBLIC, is a valid finding.
+- reference: owner decisions D1 and D2, 2026-11-28 (#1600).
