@@ -29,3 +29,21 @@ def test_a_failed_request_logs_only_the_context_keys(django_user_model: type[Rev
     assert "context" not in entry
     assert entry["context_keys"] == ["n", "resolve_url"]
     assert "buyer" not in str(entry)
+
+
+@pytest.mark.parametrize("context", [None, "not-a-dict"])
+def test_a_failed_request_with_an_odd_context_does_not_raise(
+    context: t.Any, django_user_model: type[RevelUser]
+) -> None:
+    user = django_user_model.objects.create_user(username="ctx_odd", email="ctx-odd@example.com")
+
+    with (
+        patch("notifications.service.signal_handlers.create_notification", side_effect=RuntimeError("boom")),
+        capture_logs() as logs,
+    ):
+        handle_notification_request(
+            sender=object, user=user, notification_type=next(iter(NotificationType)), context=context
+        )
+
+    entry = next(e for e in logs if e["event"] == "notification_request_failed")
+    assert entry["context_keys"] is None

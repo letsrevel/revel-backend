@@ -37,29 +37,11 @@ PROMETHEUS_EXPORT_MIGRATIONS = False  # Don't export migration metrics
 
 
 # Structlog configuration
-# The local part is any run without whitespace, the delimiters around an address, or the URL delimiters / ? = &
-# (so a URL keeps its host, path and parameter names). The lookbehind lets a match start only at the start of such
-# a run, never right after an "@", so a match cannot start inside an address and the scan stays linear. "%40" is the
-# URL-encoded "@". Addresses that touch (for example "a@x.com|b@y.com") are masked by further passes, see
-# _mask_addresses.
-_EMAIL_PATTERN = re.compile(r"(?<![^\s<>()\[\]\",;:/?=&])[^\s@<>()\[\]\",;:/?=&]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
-# ponytail: more than this many addresses that touch without a delimiter keep the rest unmasked; joined lists in logs
-# use ", " (a delimiter), so this is not reached in practice. Upgrade path: a single-pass tokenizer.
-_MAX_MASK_PASSES = 64
-
-
-def _mask_addresses(value: str) -> str:
-    """Mask every address in ``value``, also an address that directly follows a masked one.
-
-    Each pass is linear. A pass masks the first address of each run, so a run of touching addresses needs one pass per
-    address; the loop stops when nothing changes (at most ``_MAX_MASK_PASSES`` passes).
-    """
-    for _ in range(_MAX_MASK_PASSES):
-        masked = _EMAIL_PATTERN.sub("[EMAIL]", value)
-        if masked == value:
-            break
-        value = masked
-    return value
+# The local part may hold letters, digits and . + ' % -. The lookbehind lets a match start only at the start of such a
+# run, so the whole local part is masked and the scan stays linear. "%40" is the URL-encoded "@".
+# ponytail: a local part with a rarer RFC 5322 character (& ! # / { } ~ ...) keeps the part before that character.
+# Upgrade path: a small tokenizer that expands left and right from each "@" (see #1504 review).
+_EMAIL_PATTERN = re.compile(r"(?<![\w.+'%-])[\w.+'%-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
 
 
 def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -94,7 +76,7 @@ def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> 
     def _scrub_value(value: t.Any) -> t.Any:
         # Mask email-shaped substrings in every string, whatever the key name.
         if isinstance(value, str):
-            return _mask_addresses(value) if "@" in value or "%40" in value else value
+            return _EMAIL_PATTERN.sub("[EMAIL]", value) if "@" in value or "%40" in value else value
         if isinstance(value, dict):
             return _scrub_dict(value)
         if isinstance(value, (list, tuple)):
