@@ -169,7 +169,7 @@ def test_scrub_pii_masks_whole_local_part(address: str) -> None:
     assert result["detail"] == "sent to [EMAIL] now"
 
 
-@pytest.mark.parametrize("encoded", ["jane%40example.com", "JANE%40Example.COM"])
+@pytest.mark.parametrize("encoded", ["jane%40example.com", "Jane.Doe%40Example.COM"])
 def test_scrub_pii_masks_a_url_encoded_address(encoded: str) -> None:
     result = scrub_pii(None, "info", {"event": "x", "url": f"https://app.example/tickets?search={encoded}"})
     assert result["url"] == "https://app.example/tickets?search=[EMAIL]"
@@ -178,6 +178,15 @@ def test_scrub_pii_masks_a_url_encoded_address(encoded: str) -> None:
 def test_scrub_pii_leaves_a_telegram_handle_unchanged() -> None:
     result = scrub_pii(None, "info", {"event": "x", "detail": "contact @revel_bot"})
     assert result["detail"] == "contact @revel_bot"
+
+
+@pytest.mark.parametrize(
+    "joined", ["a@x.com|bob@y.com", "a@x.com\\nbob@y.com", "a@x.com#bob@y.com", "a@x.com~b@y.com~c@z.com"]
+)
+def test_scrub_pii_masks_addresses_that_touch(joined: str) -> None:
+    result = scrub_pii(None, "info", {"event": "x", "detail": joined})
+    assert "bob" not in result["detail"]
+    assert "@" not in result["detail"]
 
 
 def test_scrub_pii_leaves_text_without_at_sign_unchanged() -> None:

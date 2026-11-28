@@ -40,9 +40,9 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
             logger.error(
                 "invalid_notification_request",
                 notification_type=notification_type,
-                user=user,
-                sender=sender,
-                kwargs=kwargs,
+                user_id=str(user.id) if user else None,
+                sender=sender.__name__ if hasattr(sender, "__name__") else str(sender),
+                context_keys=sorted(map(str, context)) if isinstance(context, dict) else None,
             )
             return
 
@@ -76,7 +76,7 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
             notification_type=kwargs.get("notification_type"),
             user_id=str(user.id) if user else None,
             sender=sender.__name__ if hasattr(sender, "__name__") else str(sender),
-            context_keys=sorted(kwargs.get("context", {})),
+            context_keys=sorted(map(str, ctx)) if isinstance(ctx := kwargs.get("context"), dict) else None,
             error=str(e),
             error_type=type(e).__name__,
             exc_info=True,
