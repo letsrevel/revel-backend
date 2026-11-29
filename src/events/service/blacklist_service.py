@@ -20,7 +20,7 @@ from accounts.validators import normalize_phone_number
 from events.models import Blacklist, Organization, OrganizationMember, OrganizationStaff
 from events.service import day_membership_service
 from events.service.holder_visibility import is_known_holder
-from events.utils.blacklist import users_matching_entries
+from events.utils.blacklist import telegram_username_match, users_matching_entries
 
 logger = structlog.get_logger(__name__)
 
@@ -661,9 +661,8 @@ def check_user_hard_blacklisted(user: RevelUser, organization: Organization) -> 
     if user.phone_number:
         q |= Q(phone_number=user.phone_number)
 
-    # Telegram match
-    if telegram_usernames := list(user.telegram_users.values_list("telegram_username", flat=True)):
-        q |= Q(telegram_username__in=[u.lower() for u in telegram_usernames if u])
+    # Telegram match, ignoring case
+    q |= telegram_username_match(user)
 
     return Blacklist.objects.filter(organization=organization).filter(q).exists()
 
@@ -840,8 +839,9 @@ def link_blacklist_entries_for_user(user: RevelUser) -> int:
     Called after user registration and email verification to link
     the existing blacklist entries that match the user's identifiers.
     The email matches only when the account is verified and is not a guest. An unverified email is only the
-    account's claim. The receiver for a verified email links the email entries later. Phone and Telegram
-    always match. Telegram connect uses :func:`link_blacklist_entries_by_telegram` instead.
+    account's claim. The receiver for a verified email links the email entries later. Telegram always
+    matches (Telegram vouches for the handle). A phone number never links, because nothing verifies it.
+    Telegram connect uses :func:`link_blacklist_entries_by_telegram` instead.
     At most one entry per organization is linked (see :func:`_link_matching_entries`).
     Also applies blacklist consequences (removes from staff, sets membership to BANNED).
 
@@ -857,13 +857,9 @@ def link_blacklist_entries_for_user(user: RevelUser) -> int:
     if user.email and user.email_verified and not user.guest:
         q |= Q(email__iexact=user.email)
 
-    # Phone match
-    if user.phone_number:
-        q |= Q(phone_number=user.phone_number)
-
-    # Telegram match
-    if telegram_usernames := list(user.telegram_users.values_list("telegram_username", flat=True)):
-        q |= Q(telegram_username__in=[u.lower() for u in telegram_usernames if u])
+    # Telegram match, ignoring case. A phone number never links: nothing verifies it (#1605). The hard-ban
+    # check still matches the phone, so enforcement does not change.
+    q |= telegram_username_match(user)
 
     if not q:
         return 0

@@ -19,6 +19,20 @@ if t.TYPE_CHECKING:
     from events.models import Blacklist
 
 
+def telegram_username_match(user: "RevelUser") -> Q:
+    """A ``Q`` on ``Blacklist.telegram_username`` that matches any of the user's Telegram handles, ignoring case.
+
+    ``Blacklist.save`` stores the handle in lowercase, but a write that skips ``save`` (a queryset update, a
+    data migration) can store mixed case. ``__in`` with lowercased values is case-sensitive on the column, so
+    each handle is an ``iexact`` term (#1606). An empty ``Q`` when the user has no handle.
+    """
+    q = Q()
+    for handle in user.telegram_users.values_list("telegram_username", flat=True):
+        if handle:
+            q |= Q(telegram_username__iexact=handle)
+    return q
+
+
 def get_hard_blacklisted_org_ids(user: "RevelUser") -> "QuerySet[Blacklist, UUID]":
     """Get organization IDs where user is hard-blacklisted.
 
@@ -41,8 +55,7 @@ def get_hard_blacklisted_org_ids(user: "RevelUser") -> "QuerySet[Blacklist, UUID
     if user.phone_number:
         q |= Q(phone_number=user.phone_number)
 
-    if telegram_usernames := list(user.telegram_users.values_list("telegram_username", flat=True)):
-        q |= Q(telegram_username__in=[u.lower() for u in telegram_usernames if u])
+    q |= telegram_username_match(user)
 
     return Blacklist.objects.filter(q).values_list("organization_id", flat=True)
 
@@ -70,7 +83,7 @@ def users_matching_entries(entries: "QuerySet[Blacklist]") -> "QuerySet[RevelUse
             & ~Q(phone_number="")
             & Exists(entries.filter(phone_number=OuterRef("phone_number")))
         )
-        | Exists(telegram.filter(Exists(entries.filter(telegram_username=OuterRef("handle")))))
+        | Exists(telegram.filter(Exists(entries.filter(telegram_username__iexact=OuterRef("handle")))))
     )
 
 

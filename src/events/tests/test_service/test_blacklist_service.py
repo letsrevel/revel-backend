@@ -649,13 +649,13 @@ class TestAutomaticLinking:
         entry.refresh_from_db()
         assert entry.user == target_user
 
-    def test_link_blacklist_entries_for_user_by_phone(
+    def test_link_blacklist_entries_for_user_does_not_link_by_phone(
         self,
         blacklist_org: Organization,
         blacklist_admin: RevelUser,
         target_user: RevelUser,
     ) -> None:
-        """Should link unlinked entries when user's phone matches."""
+        """A matching phone does not link: nothing verifies it (#1605). The phone still blocks the account."""
         # Create unlinked entry that matches target_user's phone
         entry = Blacklist.objects.create(
             organization=blacklist_org,
@@ -667,9 +667,10 @@ class TestAutomaticLinking:
         # Manually call link
         linked_count = blacklist_service.link_blacklist_entries_for_user(target_user)
 
-        assert linked_count == 1
+        assert linked_count == 0
         entry.refresh_from_db()
-        assert entry.user == target_user
+        assert entry.user is None
+        assert blacklist_service.check_user_hard_blacklisted(target_user, blacklist_org)
 
     def test_link_blacklist_entries_by_telegram(
         self,
