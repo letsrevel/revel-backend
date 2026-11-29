@@ -338,6 +338,41 @@ def _link_candidate_entry(
     return entry
 
 
+def lock_open_account(user_id: UUID) -> bool:
+    """Lock the account row and tell whether it is still open (not erased, no deletion requested).
+
+    Lock order: this account lock comes before ``lock_organization_for_staff_changes``. It is ``FOR NO KEY
+    UPDATE``, so it does not conflict with the ``FOR KEY SHARE`` that a deferred foreign-key check takes.
+    Call it inside a transaction.
+
+    Args:
+        user_id: The primary key of the account.
+
+    Returns:
+        False when the row is gone, erased or has a deletion request; True otherwise.
+    """
+    state = (
+        RevelUser.objects.select_for_update(no_key=True)
+        .filter(pk=user_id)
+        .values_list("erased_at", "deletion_requested_at")
+        .first()
+    )
+    return state is not None and not any(state)
+
+
+def _lock_account_to_link(user: RevelUser | None, *, manual_mode: bool) -> RevelUser | None:
+    """Lock the account that an add links, or drop it when it is closing (see :func:`lock_open_account`).
+
+    Quick mode refuses (400) an account that is closing. Manual mode links no account then: the entry stays
+    unlinked with the typed identifiers, as if no verified-email match existed.
+    """
+    if user is None or lock_open_account(user.pk):
+        return user
+    if not manual_mode:
+        raise HttpError(400, str(_("This account is being deleted.")))
+    return None
+
+
 @transaction.atomic
 def add_to_blacklist(
     organization: Organization,
@@ -402,23 +437,8 @@ def add_to_blacklist(
         HttpError: If no identifiers provided or the user or an identifier is already blacklisted (400), or
             if the entry matches a current staff member and ``created_by`` is not the organization owner (403)
     """
-    lock_organization_for_staff_changes(organization)
-
     manual_mode = user is None
-    if user:
-        # Quick mode - populate from user. The profile is copied only for an account that acted toward the
-        # organization; a stranger's entry keeps the email alone (ADR-0020).
-        email = user.email
-        if is_known_holder(organization, user):
-            phone_number = user.phone_number
-            first_name = user.first_name
-            last_name = user.last_name
-            preferred_name = user.preferred_name
-
-            # Get telegram username if connected
-            if tg_user := user.telegram_users.first():
-                telegram_username = tg_user.telegram_username
-    else:
+    if manual_mode:
         # Manual mode - validate we have at least one identifier or name
         has_hard_id = any([email, telegram_username, phone_number])
         has_name = any([first_name, last_name, preferred_name])
@@ -431,6 +451,26 @@ def add_to_blacklist(
 
         # Link an account only on an exact verified-email match.
         user = find_user_by_verified_email(email)
+
+    # Account row first (lock order: RevelUser -> Organization -> Blacklist), so a concurrent account deletion
+    # cannot leave an entry linked to an erased account.
+    user = _lock_account_to_link(user, manual_mode=manual_mode)
+
+    lock_organization_for_staff_changes(organization)
+
+    if user is not None and not manual_mode:
+        # Quick mode - populate from user. The profile is copied only for an account that acted toward the
+        # organization; a stranger's entry keeps the email alone (ADR-0020).
+        email = user.email
+        if is_known_holder(organization, user):
+            phone_number = user.phone_number
+            first_name = user.first_name
+            last_name = user.last_name
+            preferred_name = user.preferred_name
+
+            # Get telegram username if connected
+            if tg_user := user.telegram_users.first():
+                telegram_username = tg_user.telegram_username
 
     # Normalize identifiers
     email = _normalize_email(email)

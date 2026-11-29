@@ -22,6 +22,7 @@ from events.admin.base import (
 )
 
 _VANISHED_ATTR = "_blacklist_entry_vanished"
+_ACCOUNT_CLOSING_ATTR = "_blacklist_account_closing"
 
 
 def _flatten(fields: t.Iterable[t.Any]) -> t.Iterator[str]:
@@ -85,8 +86,13 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
         then re-read under lock and only ``reason`` is written, so a concurrent account deletion (which can move
         identifiers, clear names or delete the row) is never overwritten with the values loaded before the lock.
         """
-        from events.service.blacklist_service import lock_organization_for_staff_changes
+        from events.service.blacklist_service import lock_open_account, lock_organization_for_staff_changes
 
+        # Account row first (lock order: RevelUser -> Organization -> Blacklist). An entry is never linked to an
+        # account that is gone, erased or being deleted.
+        if not change and obj.user_id and not lock_open_account(obj.user_id):
+            setattr(request, _ACCOUNT_CLOSING_ATTR, True)
+            return
         lock_organization_for_staff_changes(obj.organization)
         if not change:
             super().save_model(request, obj, form, change)
@@ -97,6 +103,21 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
             return
         locked.reason = obj.reason
         locked.save(update_fields=["reason", "updated_at"])
+
+    def log_addition(self, request: HttpRequest, obj: models.Blacklist, message: t.Any) -> t.Any:
+        """Write no history entry for an add that was refused because the account is being deleted."""
+        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            return None
+        return super().log_addition(request, obj, message)
+
+    def response_add(
+        self, request: HttpRequest, obj: models.Blacklist, post_url_continue: str | None = None
+    ) -> HttpResponse:
+        """Tell the admin that the account is being deleted, and go to the changelist."""
+        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            self.message_user(request, str(_("This account is being deleted.")), messages.ERROR)
+            return HttpResponseRedirect(reverse("admin:events_blacklist_changelist"))
+        return t.cast(HttpResponse, super().response_add(request, obj, post_url_continue))
 
     def log_change(self, request: HttpRequest, obj: models.Blacklist, message: t.Any) -> t.Any:
         """Write no history entry for a change that found the entry gone."""

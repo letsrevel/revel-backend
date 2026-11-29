@@ -1,12 +1,19 @@
 # src/telegram/admin.py
 
-from django.contrib import admin
+import typing as t
+
+from django.contrib import admin, messages
+from django.db import transaction
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin
 
 from . import models
+
+_ACCOUNT_CLOSING_ATTR = "_telegram_account_closing"
 
 
 @admin.register(models.TelegramUser)
@@ -35,6 +42,55 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
     ordering = ["-created_at"]
     autocomplete_fields = ["user"]
     date_hierarchy = "created_at"
+
+    def save_model(self, request: HttpRequest, obj: models.TelegramUser, form: t.Any, change: bool) -> None:
+        """Link the blacklist entries of the handle when an account and a handle are attached.
+
+        Same order as ``connect_accounts``: the account row is locked first (lock order: RevelUser ->
+        Organization -> Blacklist), then the row is saved, then the entries are linked. An account that is gone,
+        erased or being deleted is refused: nothing is saved.
+        """
+        user, handle = obj.user, obj.telegram_username
+        if not (user and handle and (not change or {"user", "telegram_username"} & set(form.changed_data))):
+            super().save_model(request, obj, form, change)
+            return
+
+        from events.service.blacklist_service import link_blacklist_entries_by_telegram, lock_open_account
+
+        with transaction.atomic():
+            if not lock_open_account(user.pk):
+                setattr(request, _ACCOUNT_CLOSING_ATTR, True)
+                return
+            super().save_model(request, obj, form, change)
+            link_blacklist_entries_by_telegram(user, handle)
+
+    def log_addition(self, request: HttpRequest, obj: models.TelegramUser, message: t.Any) -> t.Any:
+        """Write no history entry for a save that was refused."""
+        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            return None
+        return super().log_addition(request, obj, message)
+
+    def log_change(self, request: HttpRequest, obj: models.TelegramUser, message: t.Any) -> t.Any:
+        """Write no history entry for a save that was refused."""
+        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            return None
+        return super().log_change(request, obj, message)
+
+    def _refused(self, request: HttpRequest) -> HttpResponse | None:
+        if not getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            return None
+        self.message_user(request, str(_("This account is being deleted.")), messages.ERROR)
+        return HttpResponseRedirect(reverse("admin:telegram_telegramuser_changelist"))
+
+    def response_add(
+        self, request: HttpRequest, obj: models.TelegramUser, post_url_continue: str | None = None
+    ) -> HttpResponse:
+        """Go to the changelist with a message when the account is being deleted."""
+        return self._refused(request) or t.cast(HttpResponse, super().response_add(request, obj, post_url_continue))
+
+    def response_change(self, request: HttpRequest, obj: models.TelegramUser) -> HttpResponse:
+        """Go to the changelist with a message when the account is being deleted."""
+        return self._refused(request) or t.cast(HttpResponse, super().response_change(request, obj))
 
     def user_link(self, obj: models.TelegramUser) -> str:
         if not obj.user:
