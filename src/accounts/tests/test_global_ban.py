@@ -9,6 +9,7 @@ from django.db.models.signals import post_save
 from django.test.client import Client
 from django.utils import timezone
 from ninja.errors import HttpError
+from structlog.testing import capture_logs
 
 from accounts import schema
 from accounts.jwt import blacklist_user_tokens
@@ -246,6 +247,34 @@ class TestDeactivateUserForBan:
 
         deactivate_user_for_ban(target_user, reason="Already inactive")
         mock_signal.send.assert_not_called()
+
+    @patch("notifications.signals.notification_requested")
+    def test_ban_logs_carry_user_id_and_no_email(
+        self, mock_signal: MagicMock, django_user_model: t.Type[RevelUser], target_user: RevelUser
+    ) -> None:
+        """Every log line of a global ban names the account by id and holds no address (#1504)."""
+        staff = django_user_model.objects.create_user(
+            username="staffban@example.com", email="staffban@example.com", password="x-strong-123!", is_staff=True
+        )
+        inactive = django_user_model.objects.create_user(
+            username="inactiveban@example.com",
+            email="inactiveban@example.com",
+            password="x-strong-123!",
+            is_active=False,
+        )
+        users = {"ban_skipped_privileged_user": staff, "user_already_inactive": inactive}
+
+        with capture_logs() as logs:
+            deactivate_user_for_ban(staff, reason="r")
+            deactivate_user_for_ban(inactive, reason="r")
+            deactivate_user_for_ban(target_user, reason="r")
+        users["user_deactivated_for_ban"] = target_user
+
+        for event, user in users.items():
+            (entry,) = [line for line in logs if line["event"] == event]
+            assert entry["user_id"] == str(user.id)
+            assert all(user.email not in str(value) for value in entry.values())
+            assert not any("email" in key for key in entry)
 
     @patch("notifications.signals.notification_requested")
     def test_sends_notification_with_correct_context(self, mock_signal: MagicMock, target_user: RevelUser) -> None:
@@ -524,16 +553,25 @@ class TestGlobalBanSignal:
     @pytest.mark.django_db(transaction=True)
     @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
     def test_domain_ban_dispatches_celery_task(self, mock_deactivate: MagicMock, admin_user: RevelUser) -> None:
-        """Creating a DOMAIN ban should dispatch a Celery task (runs eagerly in tests)."""
-        GlobalBan.objects.create(
-            ban_type=GlobalBan.BanType.DOMAIN,
-            value="test-domain-signal.com",
-            reason="Domain signal test",
-            created_by=admin_user,
-        )
+        """Creating a DOMAIN ban should dispatch a Celery task (runs eagerly in tests).
+
+        Both log lines carry the ban id and never the banned domain (#1504).
+        """
+        with capture_logs() as logs:
+            ban = GlobalBan.objects.create(
+                ban_type=GlobalBan.BanType.DOMAIN,
+                value="test-domain-signal.com",
+                reason="Domain signal test",
+                created_by=admin_user,
+            )
         # In eager mode, the task runs immediately via on_commit
         # No users match this domain, so deactivate is not called
         mock_deactivate.assert_not_called()
+        entries = [e for e in logs if e["event"] in {"domain_ban_task_dispatched", "domain_ban_task_completed"}]
+        assert {e["event"] for e in entries} == {"domain_ban_task_dispatched", "domain_ban_task_completed"}
+        for entry in entries:
+            assert entry["ban_id"] == str(ban.id)
+            assert all("test-domain-signal" not in str(v) for v in entry.values())
 
     @patch("accounts.service.global_ban_service.process_email_ban")
     def test_update_does_not_trigger_signal(self, mock_process: MagicMock, admin_user: RevelUser) -> None:
@@ -577,7 +615,8 @@ class TestProcessDomainBanTask:
 
         result = process_domain_ban_task(str(ban.id))
 
-        assert result["domain"] == "badco.com"
+        assert result["ban_id"] == str(ban.id)
+        assert "domain" not in result
         assert result["deactivated_count"] == 1
         mock_deactivate.assert_called_once()
 
@@ -879,3 +918,44 @@ class TestBanSelectedUsersAction:
             ).count()
             == 1
         )
+
+
+class TestBanWithoutAnAccountLogsNoValue:
+    """A ban that finds no account logs its id, never the banned address or Telegram username (#1504)."""
+
+    def test_email_ban_without_an_account(self, email_ban: GlobalBan) -> None:
+        with capture_logs() as logs:
+            process_email_ban(email_ban)
+
+        entry = next((e for e in logs if e["event"] == "email_ban_no_user_found"), None)
+        assert entry is not None, "email_ban_no_user_found was not logged"
+        assert entry["ban_id"] == str(email_ban.id)
+        assert "value" not in entry
+        assert all(email_ban.value not in str(v) for v in entry.values())
+
+    def test_telegram_ban_without_an_account(self, admin_user: RevelUser) -> None:
+        ban = GlobalBan(ban_type=GlobalBan.BanType.TELEGRAM, value="@banned_handle", reason="r", created_by=admin_user)
+        _save_ban_without_signal(ban)
+
+        with capture_logs() as logs:
+            process_telegram_ban(ban)
+
+        entry = next((e for e in logs if e["event"] == "telegram_ban_no_user_found"), None)
+        assert entry is not None, "telegram_ban_no_user_found was not logged"
+        assert entry["ban_id"] == str(ban.id)
+        assert "value" not in entry
+        assert all("banned_handle" not in str(v) for v in entry.values())
+
+
+@patch("notifications.signals.notification_requested")
+def test_a_deactivation_for_a_ban_does_not_log_the_free_text_reason(
+    mock_notification: MagicMock, target_user: RevelUser
+) -> None:
+    with capture_logs() as logs:
+        deactivate_user_for_ban(target_user, reason="repeat offender @spammer_handle")
+
+    entry = next((e for e in logs if e["event"] == "user_deactivated_for_ban"), None)
+    assert entry is not None, "user_deactivated_for_ban was not logged"
+    assert entry["user_id"] == str(target_user.id)
+    assert "reason" not in entry
+    assert all("spammer_handle" not in str(v) for v in entry.values())

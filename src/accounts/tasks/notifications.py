@@ -78,7 +78,6 @@ def notify_admin_new_user_joined(
         logger.info(
             "pushover_notification_sent",
             user_id=user_id,
-            user_email=user_email,
             is_guest=is_guest,
             response_status=response.status_code,
         )

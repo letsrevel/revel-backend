@@ -116,7 +116,7 @@ def _send_reminder_email(user: RevelUser, reminder_type: str) -> None:
     }
 
     send_email.delay(to=user.email, subject=subject, body=body, html_body=html_body, callback_data=callback_data)
-    logger.info("verification_reminder_queued", user_id=str(user.id), email=user.email, reminder_type=reminder_type)
+    logger.info("verification_reminder_queued", user_id=str(user.id), reminder_type=reminder_type)
 
 
 def _send_deactivation_email(user: RevelUser) -> None:
@@ -157,7 +157,7 @@ def _send_deactivation_email(user: RevelUser) -> None:
     }
 
     send_email.delay(to=user.email, subject=subject, body=body, html_body=html_body, callback_data=callback_data)
-    logger.info("deactivation_email_queued", user_id=str(user.id), email=user.email)
+    logger.info("deactivation_email_queued", user_id=str(user.id))
 
 
 def _process_reminder_batch(users: t.Any, reminder_age_cutoff: datetime) -> int:
@@ -255,7 +255,7 @@ def send_final_verification_warnings() -> dict[str, int]:
         if not tracking.final_warning_sent_at:
             _send_reminder_email(user, "final_warning")
             count += 1
-            logger.info("final_verification_warning_queued", user_id=str(user.id), email=user.email)
+            logger.info("final_verification_warning_queued", user_id=str(user.id))
 
     logger.info("final_verification_warnings_sent", count=count)
     return {"count": count}
@@ -294,7 +294,6 @@ def deactivate_unverified_accounts() -> dict[str, int]:
             logger.warning(
                 "account_deactivated_unverified",
                 user_id=str(user.id),
-                email=user.email,
                 account_age_days=(now - user.date_joined).days,
             )
 
@@ -327,7 +326,6 @@ def delete_old_inactive_accounts() -> dict[str, t.Any]:
         if not user.is_active and not user.email_verified:
             user_info = {
                 "user_id": str(user.id),
-                "email": user.email,
                 "date_joined": user.date_joined.isoformat(),
                 "deactivated_at": tracking.deactivation_email_sent_at.isoformat()
                 if tracking.deactivation_email_sent_at

@@ -323,7 +323,7 @@ def create_referral_payouts(state: BootstrapState) -> None:
         revenue_share_percent=settings.DEFAULT_REFERRAL_SHARE_PERCENT,
     )
 
-    logger.info("b2b_referrer_created", referrer=b2b_referrer.email, referred=org_alpha_owner.email)
+    logger.info("b2b_referrer_created", referrer_id=str(b2b_referrer.pk), referred_id=str(org_alpha_owner.pk))
 
     # --- Create B2C referrer (individual, no VAT ID) ---
     b2c_referrer = RevelUser.objects.create_user(
@@ -364,7 +364,7 @@ def create_referral_payouts(state: BootstrapState) -> None:
         revenue_share_percent=settings.DEFAULT_REFERRAL_SHARE_PERCENT,
     )
 
-    logger.info("b2c_referrer_created", referrer=b2c_referrer.email, referred=org_beta_owner.email)
+    logger.info("b2c_referrer_created", referrer_id=str(b2c_referrer.pk), referred_id=str(org_beta_owner.pk))
 
     # --- Create payments for org_beta in the previous month ---
     # (org_alpha already has payments from create_payments_and_invoice)

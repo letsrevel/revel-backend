@@ -169,7 +169,7 @@ def send_account_email(
             type is dispatched without its required context keys.
     """
     config = _CONFIGS[AccountEmail(email_type)]
-    logger.info("account_email_sending", email_type=email_type, to=to)
+    logger.info("account_email_sending", email_type=email_type)
 
     caller_context = context or {}
     missing_keys = [key for key in config.required_context_keys if key not in caller_context]
@@ -205,4 +205,4 @@ def send_account_email(
         html_body = render_to_string(f"accounts/emails/{config.template_base}_body.html", body_context)
     send_email(to=to, subject=subject, body=body, html_body=html_body)
 
-    logger.info("account_email_sent", email_type=email_type, to=to)
+    logger.info("account_email_sent", email_type=email_type)

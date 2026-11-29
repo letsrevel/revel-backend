@@ -21,7 +21,7 @@ def process_domain_ban_task(self: t.Any, ban_id: str) -> dict[str, t.Any]:
         ban_id: UUID of the GlobalBan instance.
 
     Returns:
-        Dict with domain and deactivated_count.
+        Dict with ban_id and deactivated_count.
     """
     from accounts.service.global_ban_service import process_domain_ban
 
@@ -29,8 +29,8 @@ def process_domain_ban_task(self: t.Any, ban_id: str) -> dict[str, t.Any]:
 
     try:
         count = process_domain_ban(ban)
-        logger.info("domain_ban_task_completed", ban_id=ban_id, domain=ban.value, deactivated_count=count)
-        return {"domain": ban.value, "deactivated_count": count}
+        logger.info("domain_ban_task_completed", ban_id=ban_id, deactivated_count=count)
+        return {"ban_id": ban_id, "deactivated_count": count}
     except Exception as exc:
         logger.error("domain_ban_task_failed", ban_id=ban_id, error=str(exc), retry=self.request.retries)
         raise self.retry(exc=exc, countdown=2**self.request.retries * 60)

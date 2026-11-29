@@ -275,9 +275,10 @@ def send_guest_rsvp_confirmation(email: str, token: str, event_name: str, organi
             organization is derived from the token's event, and the confirmation link and sender
             follow its custom domain when it has an active one (the platform otherwise)
     """
-    logger.info("guest_rsvp_confirmation_sending", email=email, event_name=event_name)
     site_settings = SiteSettings.get_solo()
     org = _confirmation_org(organization_id, token)
+    org_id = str(org.id) if org else None
+    logger.info("guest_rsvp_confirmation_sending", event_name=event_name, organization_id=org_id)
     confirmation_link = frontend_base_url_for(org) + f"/events/confirm-action?token={token}"
     ctx = {
         "confirmation_link": confirmation_link,
@@ -291,7 +292,7 @@ def send_guest_rsvp_confirmation(email: str, token: str, event_name: str, organi
     send_email(
         to=email, subject=subject, body=body, html_body=html_body, **_tenant_sender(org, "guest_rsvp_confirmation")
     )
-    logger.info("guest_rsvp_confirmation_sent", email=email)
+    logger.info("guest_rsvp_confirmation_sent", organization_id=org_id)
 
 
 @shared_task(name="events.tasks.send_guest_ticket_confirmation")
@@ -311,9 +312,10 @@ def send_guest_ticket_confirmation(
             organization is derived from the token's event, and the confirmation link and sender
             follow its custom domain when it has an active one (the platform otherwise)
     """
-    logger.info("guest_ticket_confirmation_sending", email=email, event_name=event_name, tier_name=tier_name)
     site_settings = SiteSettings.get_solo()
     org = _confirmation_org(organization_id, token)
+    org_id = str(org.id) if org else None
+    logger.info("guest_ticket_confirmation_sending", event_name=event_name, tier_name=tier_name, organization_id=org_id)
     confirmation_link = frontend_base_url_for(org) + f"/events/confirm-action?token={token}"
     ctx = {
         "confirmation_link": confirmation_link,
@@ -328,4 +330,4 @@ def send_guest_ticket_confirmation(
     send_email(
         to=email, subject=subject, body=body, html_body=html_body, **_tenant_sender(org, "guest_ticket_confirmation")
     )
-    logger.info("guest_ticket_confirmation_sent", email=email)
+    logger.info("guest_ticket_confirmation_sent", organization_id=org_id)

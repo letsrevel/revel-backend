@@ -72,7 +72,7 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
     # Reject globally-banned emails before minting a guest row — otherwise a ban could
     # be bypassed by creating a guest account (and later converting it via password reset).
     if is_email_globally_banned(email):
-        logger.warning("guest_user_creation_blocked_banned_email", email=email)
+        logger.warning("guest_user_creation_blocked_banned_email")
         raise HttpError(403, str(BAN_ERROR_MESSAGE))
 
     # Check if user exists (case-insensitive)
@@ -90,17 +90,17 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
             password=make_password(None),  # Unusable password
             language=_request_language(),
         )
-        logger.info("guest_user_created", email=email, user_id=str(user.id))
+        logger.info("guest_user_created", user_id=str(user.id))
         return user
 
     if not existing_user.guest:
         # Non-guest user exists, reject
-        logger.warning("guest_user_creation_blocked_existing_account", email=email)
+        logger.warning("guest_user_creation_blocked_existing_account", user_id=str(existing_user.id))
         raise GuestAccountExistsError()
 
     # A deactivated (e.g. banned) guest must not get a fresh confirmation link or a hold.
     if not existing_user.is_active:
-        logger.warning("guest_user_creation_blocked_inactive_account", email=email)
+        logger.warning("guest_user_creation_blocked_inactive_account", user_id=str(existing_user.id))
         raise HttpError(403, str(BAN_ERROR_MESSAGE))
 
     # Guest user already exists — keep existing names (and language) to prevent overwrite by

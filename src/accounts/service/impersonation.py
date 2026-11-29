@@ -88,9 +88,7 @@ def create_impersonation_request(
         logger.warning(
             "impersonation_denied",
             admin_id=str(admin.id),
-            admin_email=admin.email,
             target_id=str(target.id),
-            target_email=target.email,
             reason=error,
         )
         raise HttpError(403, error or str(_("Impersonation not allowed.")))
@@ -117,9 +115,7 @@ def create_impersonation_request(
     logger.info(
         "impersonation_request_created",
         admin_id=str(admin.id),
-        admin_email=admin.email,
         target_id=str(target.id),
-        target_email=target.email,
         log_id=str(log.id),
         ip_address=ip_address,
     )
@@ -202,9 +198,7 @@ def redeem_impersonation_token(token: str) -> ImpersonationResult:
         "impersonation_token_redeemed",
         log_id=str(log.id),
         admin_id=str(log.admin_user.id),
-        admin_email=log.admin_user.email,
         target_id=str(log.target_user.id),
-        target_email=log.target_user.email,
     )
 
     return ImpersonationResult(

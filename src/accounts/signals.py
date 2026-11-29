@@ -36,7 +36,6 @@ def _dispatch_user_joined_notifications(user: RevelUser, *, converted: bool = Fa
     logger.info(
         "user_joined_notification_dispatched",
         user_id=user_id,
-        user_email=user_email,
         is_guest=is_guest,
         converted=converted,
     )
@@ -64,7 +63,7 @@ def notify_admin_on_user_creation(
     site_settings = SiteSettings.get_solo()
     enabled = site_settings.notify_guest_user_joined if instance.guest else site_settings.notify_user_joined
     if not enabled:
-        logger.debug("user_joined_notification_disabled", user_id=str(instance.id), user_email=instance.email)
+        logger.debug("user_joined_notification_disabled", user_id=str(instance.id))
         return
     _dispatch_user_joined_notifications(instance)
 
@@ -135,7 +134,7 @@ def handle_global_ban_created(sender: type[GlobalBan], instance: GlobalBan, crea
         from accounts.tasks import process_domain_ban_task
 
         transaction.on_commit(lambda: process_domain_ban_task.delay(str(instance.id)))
-        logger.info("domain_ban_task_dispatched", ban_id=str(instance.id), domain=instance.value)
+        logger.info("domain_ban_task_dispatched", ban_id=str(instance.id))
     elif instance.ban_type == GlobalBan.BanType.EMAIL:
         process_email_ban(instance)
     elif instance.ban_type == GlobalBan.BanType.TELEGRAM:

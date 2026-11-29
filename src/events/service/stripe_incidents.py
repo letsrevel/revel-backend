@@ -134,7 +134,6 @@ def record_session_total_mismatch(
         currency=currency,
         payment_ids=[str(p.id) for p in payments],
         user_id=str(buyer.id) if buyer else None,
-        user_email=buyer.email if buyer else None,
         reservation_id=str(payments[0].reservation_id) if payments and payments[0].reservation_id else None,
         payments=_evidence(payments),
     )
@@ -313,7 +312,6 @@ def record_subscription_paid_while_blacklisted(
     subscription_id: str,
     organization_id: str,
     user_id: str,
-    user_email: str,
     stripe_subscription_id: str,
 ) -> None:
     """Emit the counter and ERROR line for an invoice paid by a hard-blacklisted user.
@@ -330,7 +328,6 @@ def record_subscription_paid_while_blacklisted(
         subscription_id: The local :class:`MembershipSubscription` pk.
         organization_id: The organization the user is blacklisted in.
         user_id: The blacklisted user.
-        user_email: The blacklisted user's email (to locate them in Stripe).
         stripe_subscription_id: The Stripe subscription still billing them.
     """
     SUBSCRIPTION_PAID_WHILE_BLACKLISTED.inc()
@@ -339,7 +336,6 @@ def record_subscription_paid_while_blacklisted(
         subscription_id=subscription_id,
         organization_id=organization_id,
         user_id=user_id,
-        user_email=user_email,
         stripe_subscription_id=stripe_subscription_id,
     )
 

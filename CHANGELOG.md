@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A link saved in the admin and a change of its event, tier or pass at the same moment no longer both pass. The second one waits, and is then checked against the committed state. It is refused only when it breaks the rule.
 - Series passes: an event that a series pass covers must keep requiring a ticket. A change to RSVP-only is refused while a pass covers the event.
 
+### Security
+
+- Log calls no longer pass email addresses, Telegram usernames, email or Telegram ban values, or ban reasons. They name an account by its Revel id. Two operational values stay: the Telegram bot logs the numeric Telegram id, and a processed domain ban logs the normalized banned domain.
+  - A log processor also masks email-shaped text that a log line still carries, in any field, in a nested value, and in an exception text, also when the "@" is URL-encoded.
+  - Known limits of that safety net: a rarer character in the local part, encoded dots, dotless domains and full-width at signs (#1632).
+- The result of the task that deletes old unverified accounts no longer stores their email addresses.
+- The result of the domain-ban task stores the ban id, not the banned domain.
+
 ## [3.3.0] - 2026-11-28
 
 ### Deployment notes

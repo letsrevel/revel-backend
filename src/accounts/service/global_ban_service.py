@@ -72,7 +72,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
         reason: Reason for the ban (included in notification).
     """
     if user.is_staff or user.is_superuser:
-        logger.warning("ban_skipped_privileged_user", user_id=str(user.id), email=user.email)
+        logger.warning("ban_skipped_privileged_user", user_id=str(user.id))
         return
 
     if not user.is_active:
@@ -85,7 +85,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
         _queue_deletion_of_pending_account(user, pending)
         blacklist_user_tokens(user)
         _deactivate_apps_owned_by(user)
-        logger.info("user_already_inactive", user_id=str(user.id), email=user.email)
+        logger.info("user_already_inactive", user_id=str(user.id))
         return
 
     # Send notification before deactivation to ensure delivery channels can reach the user
@@ -113,7 +113,7 @@ def deactivate_user_for_ban(user: RevelUser, reason: str) -> None:
 
     _deactivate_apps_owned_by(user)
 
-    logger.warning("user_deactivated_for_ban", user_id=str(user.id), email=user.email, reason=reason)
+    logger.warning("user_deactivated_for_ban", user_id=str(user.id))  # the reason is free text: not logged
 
 
 def deactivate_restored_account_if_banned(user_id: str, mark: datetime) -> bool:
@@ -206,7 +206,7 @@ def process_email_ban(ban: GlobalBan) -> None:
     # the normalization check in is_email_globally_banned() still blocks future logins.
     user = RevelUser.objects.filter(Q(email__iexact=ban.value) | Q(email__iexact=normalized)).first()
     if not user:
-        logger.info("email_ban_no_user_found", ban_id=str(ban.id), value=ban.value)
+        logger.info("email_ban_no_user_found", ban_id=str(ban.id))
         return
 
     GlobalBan.objects.filter(id=ban.id).update(user=user)
@@ -234,7 +234,7 @@ def process_telegram_ban(ban: GlobalBan) -> None:
     )
 
     if not tg_user or not tg_user.user:
-        logger.info("telegram_ban_no_user_found", ban_id=str(ban.id), value=ban.value)
+        logger.info("telegram_ban_no_user_found", ban_id=str(ban.id))
         return
 
     user = tg_user.user

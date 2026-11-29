@@ -88,7 +88,7 @@ def _send_in_savepoint(**email: t.Any) -> None:
 
 
 def _notify_data_export_failed(user: RevelUser, error: str) -> None:
-    logger.info("gdpr_export_notification_failed", user_id=str(user.id), email=user.email)
+    logger.info("gdpr_export_notification_failed", user_id=str(user.id))
     data_export, _ = UserDataExport.objects.get_or_create(user=user)
     data_export.status = UserDataExport.UserDataExportStatus.FAILED
     data_export.error_message = error
@@ -129,7 +129,6 @@ def _notify_user_data_export_ready(data_export: UserDataExport) -> None:
     logger.info(
         "gdpr_export_notification_ready",
         user_id=str(data_export.user.id),
-        email=data_export.user.email,
         export_id=str(data_export.id),
     )
     if not data_export.file.name:

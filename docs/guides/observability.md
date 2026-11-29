@@ -104,7 +104,7 @@ Revel uses **structlog** with JSON output, optimized for Loki ingestion.
 ### Key Features
 
 - **JSON output**: Machine-parseable log events for Loki
-- **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email addresses in non-email fields are replaced with `[EMAIL]`, but fields named `email` are intentionally preserved for log correlation.
+- **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email-shaped text is replaced with `[EMAIL]` in every string value (any field name, nested dicts and lists, event text and exception text), also when the "@" is URL-encoded (`%40`). This is a safety net with known limits: a local part with a rarer character (`& ! # / { } ~`) keeps the part before it, and encoded dots, double encoding, dotless domains and full-width at signs are not masked (#1632). Do not put addresses into log calls: log lines name an account by id (`user_id`).
 - **Async logging**: `QueueHandler` for non-blocking log emission (~50-100x faster than synchronous)
 - **Automatic context enrichment**: Every log event includes contextual fields from middleware
 
@@ -147,10 +147,11 @@ logger = structlog.get_logger(__name__)
 logger.info("ticket_purchased", user_id=user.id, event_id=event.id, tier=tier.name)
 
 # Automatic PII scrubbing
-logger.info("login_attempt", email=email, password=password)
-# Output: {"event": "login_attempt", "email": "user@example.com", "password": "[REDACTED]"}
-# Note: `email` fields are preserved for log correlation; only passwords/cards/SSNs are redacted.
-# Email patterns in non-email fields (e.g., a free-text "message" field) are replaced with [EMAIL].
+logger.info("login_attempt", user_id=str(user.id), password=password, note="sent to user@example.com")
+# Output: {"event": "login_attempt", "user_id": "...", "password": "[REDACTED]", "note": "sent to [EMAIL]"}
+# Email-shaped text in any field, at any depth, is replaced with [EMAIL] (known limits: see above). Log the user id
+# instead of an address; the scrubber is a safety net, not a licence to log addresses.
+# Passwords, cards and SSNs are redacted by key name.
 ```
 
 ---
@@ -316,7 +317,7 @@ every database trace of *the attempt* — so detection does two things at once:
 {service_name="web", level="error"} |= "stripe_session_paid_without_payments"
 ```
 
-The line carries `session_id`, `payment_intent_id`, `user_id`, `user_email`,
+The line carries `session_id`, `payment_intent_id`, `user_id`,
 `charged_minor_units` vs `recorded_minor_units`, and a `payments[]` breakdown of
 `ticket_id` / `event_id` / `tier_id` / `guest_name` / `amount`.
 

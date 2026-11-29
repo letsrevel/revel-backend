@@ -50,5 +50,5 @@ def requeue_failed_payouts(payouts: QuerySet[ReferralPayout], *, actor: RevelUse
             )
 
     for payout_id in requeued_ids:
-        logger.info("payout_requeued", payout_id=str(payout_id), actor_id=str(actor.id), actor_email=actor.email)
+        logger.info("payout_requeued", payout_id=str(payout_id), actor_id=str(actor.id))
     return requeued_ids
