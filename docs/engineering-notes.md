@@ -252,6 +252,12 @@ nothing. The data-export task takes the same lock for the whole export.
   needs `FOR KEY SHARE` on that row at commit. Linking inside their transaction could deadlock.
   Telegram connect saves only the `TelegramUser` row first. It does not hold the account row before it locks the
   `Organization` rows. A path that holds an `Organization` lock must not update a `RevelUser` row afterwards.
+- The blacklist paths follow `RevelUser` → `Organization` → `Blacklist` rows (#1616). They are: the deletion
+  retention (`detach_blacklist_entries_of_account`), `add_to_blacklist`, `update_blacklist_entry`,
+  `remove_from_blacklist`, the admin save and delete of a `Blacklist` entry, and the blacklist link at Telegram
+  connect (which locks the account row first, and skips the link when the account is erased or being deleted).
+  Each takes `lock_organization_for_staff_changes`, then re-reads the entry `FOR UPDATE`. An entry that is gone
+  answers 404 (API) or a message and a redirect (admin). The admin writes only `reason` of an existing entry.
 - The lock is on one account: two checkouts of the same buyer wait for each other, and so does the buyer's own
   token refresh. Checkouts of different buyers do not.
 - Not serialized: tickets that a kept series pass gets later (`series_pass_holder_service.materialize_tickets` from a

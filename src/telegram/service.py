@@ -3,6 +3,7 @@
 
 from html import escape
 
+import structlog
 from asgiref.sync import async_to_sync
 from django.core.cache import cache
 from django.db import transaction
@@ -20,6 +21,8 @@ from telegram.bot import get_bot
 from telegram.models import AccountOTP, TelegramUser
 from telegram.signals import telegram_account_linked, telegram_account_unlinked
 from telegram.tasks import send_message_task
+
+logger = structlog.get_logger(__name__)
 
 
 def connect_accounts(user: RevelUser, otp: str) -> None:
@@ -57,11 +60,21 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
     # Link accounts
     tg_user.user = user
     with transaction.atomic():
+        # Account row first (lock order: RevelUser -> Organization -> Blacklist). The link below locks organizations.
+        state = (
+            RevelUser.objects.select_for_update(no_key=True)
+            .filter(pk=user.pk)
+            .values_list("erased_at", "deletion_requested_at")
+            .first()
+        )
+        account_is_open = state is not None and not any(state)
         tg_user.save(update_fields=["user", "updated_at"])
         AccountOTP.objects.filter(otp=otp).update(used_at=timezone.now())
 
         # Link any existing blacklist entries that match this telegram username
-        if tg_user.telegram_username:
+        if not account_is_open:
+            logger.info("telegram_blacklist_link_skipped_account_closing", user_id=str(user.pk))
+        elif tg_user.telegram_username:
             from events.service.blacklist_service import link_blacklist_entries_by_telegram
 
             link_blacklist_entries_by_telegram(user, tg_user.telegram_username)

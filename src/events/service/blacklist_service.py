@@ -3,6 +3,12 @@
 This module provides functions for managing organization blacklists,
 including adding/removing entries, checking blacklist status, and
 performing fuzzy name matching.
+
+Lock order
+----------
+``RevelUser`` -> ``Organization`` (``lock_organization_for_staff_changes``) -> ``Blacklist`` rows. A path that holds
+an organization or blacklist lock must never lock a ``RevelUser`` afterwards. See "Lock order" in
+``docs/engineering-notes.md``.
 """
 
 from uuid import UUID
@@ -532,8 +538,15 @@ def remove_from_blacklist(entry: Blacklist) -> None:
 
     Args:
         entry: The Blacklist entry to remove
+
+    Raises:
+        HttpError: 404 if a concurrent change already removed the entry.
     """
     organization = entry.organization
+    lock_organization_for_staff_changes(organization)
+    if not (locked := Blacklist.objects.select_for_update().filter(pk=entry.pk).first()):
+        raise HttpError(404, str(_("This blacklist entry no longer exists.")))
+    entry = locked
     # The entry may have banned holders it matched before it was linked to an account (or while unlinked);
     # collect them before the entry is gone, together with its linked user.
     holders = {
@@ -613,29 +626,23 @@ def update_blacklist_entry(
 
     Returns:
         Updated Blacklist entry
+
+    Raises:
+        HttpError: 404 if a concurrent change already removed the entry.
     """
-    update_fields = []
+    with transaction.atomic():
+        lock_organization_for_staff_changes(entry.organization)
+        if not (locked := Blacklist.objects.select_for_update().filter(pk=entry.pk).first()):
+            raise HttpError(404, str(_("This blacklist entry no longer exists.")))
 
-    if reason is not None:
-        entry.reason = reason
-        update_fields.append("reason")
+        changes = {"reason": reason, "first_name": first_name, "last_name": last_name, "preferred_name": preferred_name}
+        update_fields = [field for field, value in changes.items() if value is not None]
+        for field in update_fields:
+            setattr(locked, field, changes[field])
+        if update_fields:
+            locked.save(update_fields=update_fields)
 
-    if first_name is not None:
-        entry.first_name = first_name
-        update_fields.append("first_name")
-
-    if last_name is not None:
-        entry.last_name = last_name
-        update_fields.append("last_name")
-
-    if preferred_name is not None:
-        entry.preferred_name = preferred_name
-        update_fields.append("preferred_name")
-
-    if update_fields:
-        entry.save(update_fields=update_fields)
-
-    return entry
+    return locked
 
 
 def check_user_hard_blacklisted(user: RevelUser, organization: Organization) -> bool:
