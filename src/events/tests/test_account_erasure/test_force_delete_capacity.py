@@ -39,8 +39,8 @@ def _held_pass(user: RevelUser, event: Event, status: str) -> tuple[SeriesPass, 
     series_pass = SeriesPass.objects.create(
         event_series=t.cast(EventSeries, event.event_series),
         name="Season",
-        price=Decimal("36.00"),
-        pro_rata_discount=Decimal("6.00"),
+        price=Decimal("0.00"),  # a FREE pass has no price; the tests check only the sold counts
+        pro_rata_discount=Decimal("0.00"),
         currency="EUR",
         payment_method=TicketTier.PaymentMethod.FREE,
     )
