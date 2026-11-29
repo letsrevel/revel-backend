@@ -343,7 +343,7 @@ class TestCalculateCalendarDateRange:
     def test_week_view_preserves_validated_year_across_rollover(self) -> None:
         """Keep the validated ISO year when the clock crosses into January."""
         with freeze_time("2026-12-31 23:59:59"):
-            params = CalendarParamsSchema(week=53)
+            params = CalendarParamsSchema.model_validate({"week": 53})
 
         with freeze_time("2027-01-01 00:00:00"):
             start, end = event_service.calculate_calendar_date_range(**params.model_dump())
