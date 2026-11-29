@@ -76,7 +76,8 @@ def _merge_into_unlinked(entry: Blacklist, holders: list[Blacklist]) -> bool:
             if not holder.reason:
                 updates.setdefault(holder, {})["reason"] = entry.reason
     # A Django admin save takes the same organization lock (BlacklistAdmin.save_model), so no new admin entry can
-    # appear between the holder read and these updates. An admin edit of an existing entry is last-write-wins (#1616).
+    # appear between the holder read and these updates. An admin edit of an existing entry takes the
+    # same organization lock and re-reads the row (#1616), so it cannot interleave with these updates.
     for holder, values in updates.items():
         Blacklist.objects.filter(pk=holder.pk).update(**values)
     if leftover:

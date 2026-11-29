@@ -115,7 +115,8 @@ def link_blacklist_entries_on_verified_email(
 ) -> None:
     """Link blacklist entries that match a user who just became verified (#1553).
 
-    The entries that match the account's identifiers (email, phone, Telegram) are linked, not only by email.
+    The entries that match the account's verified email or Telegram username are linked, not only by email.
+    A phone number never links (#1605).
     Creation is handled by ``handle_user_creation``. A manual entry made while the email was unverified
     stays unlinked until now. The link runs after commit (see the comment below).
     """
