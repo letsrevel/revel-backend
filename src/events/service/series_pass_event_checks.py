@@ -66,6 +66,11 @@ def is_blocked_by_blacklist(user: RevelUser, event: Event) -> bool:
     return EligibilityService(user, event).check_gates((BlacklistGate,)) is not None
 
 
+# A covered event in these statuses gives a holder no ticket (#1494, #1645). A DRAFT event gets the ticket from the
+# reconcile sweep once it is OPEN or CLOSED again. A CLOSED event keeps its holders' coverage.
+NO_HOLDER_TICKET_STATUSES = (Event.EventStatus.CANCELLED, Event.EventStatus.DRAFT)
+
+
 class LockedEvents(t.NamedTuple):
     """What the event row locks found: each event's status and start, the full events and the cancelled ones."""
 
@@ -73,6 +78,10 @@ class LockedEvents(t.NamedTuple):
     start: dict[UUID, datetime]
     full: set[UUID]
     cancelled: set[UUID]
+
+    def no_holder_ticket(self, now: datetime) -> set[UUID]:
+        """The locked events that give a holder no ticket: in ``NO_HOLDER_TICKET_STATUSES``, or started."""
+        return {pk for pk, status in self.status.items() if status in NO_HOLDER_TICKET_STATUSES or self.start[pk] < now}
 
 
 def lock_events_and_find_full(events: t.Iterable[Event], user: RevelUser) -> LockedEvents:

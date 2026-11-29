@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Django admin: membership payments and customer profiles are protected like membership subscriptions.
   - Membership payments cannot be added in the admin, and an existing payment is view-only.
   - Customer profiles cannot be added in the admin. The user and organization of an existing profile are read-only, and its own delete page is refused. A user or organization delete still removes the profile.
+- Series passes: a pass holder no longer gets a ticket for a covered event that is in draft. Before, only a cancelled event gave no ticket.
+  - This applies when a pass is extended to a new event, when a pending pass is activated, and in the sweep that issues missed tickets.
+  - The sweep issues the ticket when the event is open or closed again. An event that is un-cancelled to draft gives no ticket until then.
+  - A closed covered event still gives its holders a ticket.
 
 ### Fixed
 

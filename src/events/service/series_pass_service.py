@@ -447,7 +447,7 @@ def rebuild_attendee_visibility(event_ids: t.Iterable[UUID | str]) -> None:
 
 
 def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
-    """Grant tickets for covered future events the pass missed while PENDING (CANCELLED events skipped).
+    """Grant tickets for covered future events the pass missed while PENDING (CANCELLED and DRAFT events skipped).
 
     A pass extension (``materialize_series_pass_holders``) only processes ACTIVE
     holders, so a buyer mid-checkout misses any event linked to the pass between
@@ -480,7 +480,7 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     ticketed_event_ids = set(Ticket.objects.filter(held_pass=held_pass).values_list("event_id", flat=True))
     missing_links = list(
         SeriesPassTierLink.objects.filter(series_pass_id=held_pass.series_pass_id, event__start__gte=now)
-        .exclude(event__status=Event.EventStatus.CANCELLED)  # No ticket for a cancelled event (#1494).
+        .exclude(event__status__in=series_pass_event_checks.NO_HOLDER_TICKET_STATUSES)  # #1494, #1645
         .exclude(event_id__in=ticketed_event_ids)
         .select_related("event")
     )
@@ -524,10 +524,10 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     locked_events = series_pass_event_checks.lock_events_and_find_full(
         [link.event for link in grantable], held_pass.user
     )
-    # Cancelled or started after the links query: the row read under the event lock wins (#1496).
+    # Cancelled, in draft or started after the links query: the row read under the event lock wins (#1496, #1645).
     locked_now = timezone.now()
     deleted = {link.event_id for link in grantable if link.event_id not in locked_events.status}
-    gone = locked_events.cancelled | {eid for eid, start in locked_events.start.items() if start < locked_now} | deleted
+    gone = locked_events.no_holder_ticket(locked_now) | deleted
     for link in grantable:
         if link.event_id in gone:
             logger.info(
