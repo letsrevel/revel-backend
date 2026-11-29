@@ -93,6 +93,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
 
         **Time Parameters:**
         - `week`: ISO week number (1-53) - uses current year if year parameter not provided.
+          A week after the last ISO week of that year (52 or 53) answers 422.
         - `month`: Month number (1-12) - uses current year if year parameter not provided.
         - `year`: Year (e.g., 2025) - returns all events in that year if month/week not specified.
 
