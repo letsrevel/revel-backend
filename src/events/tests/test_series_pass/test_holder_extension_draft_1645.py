@@ -55,6 +55,16 @@ def _has_ticket(held: HeldSeriesPass, event: Event) -> bool:
     return Ticket.objects.filter(held_pass=held, event=event).exists()
 
 
+def _spy_on_the_event_lock() -> t.Any:
+    """Wrap the event lock helper, to see which events reach the under-lock re-check."""
+    real = series_pass_event_checks.lock_events_and_find_full
+    return patch.object(series_pass_event_checks, "lock_events_and_find_full", wraps=real)
+
+
+def _reached_the_lock(spy: t.Any, event: Event) -> bool:
+    return any(event.pk in {e.pk for e in call.args[0]} for call in spy.call_args_list)
+
+
 def _set_status_before_the_event_lock(event: Event, status: Event.EventStatus) -> t.Any:
     """Change ``event``'s status after the lock-free reads and before the event lock (#1496)."""
     real = series_pass_event_checks.lock_events_and_find_full
@@ -72,9 +82,12 @@ def test_the_extension_task(
 ) -> None:
     event, _ = cover(series_pass, "linked", days=10, status=status)
 
-    materialize_series_pass_holders(str(series_pass.id), [str(event.id)])
+    with _spy_on_the_event_lock() as spy:
+        materialize_series_pass_holders(str(series_pass.id), [str(event.id)])
 
     assert _has_ticket(held_pass, event) is issued
+    # The lock-free read leaves a draft event out, so it never reaches the locks.
+    assert _reached_the_lock(spy, event) is issued
 
 
 @pytest.mark.parametrize(("status", "issued"), [(DRAFT, False), (CLOSED, True)], ids=["draft", "closed"])
@@ -83,8 +96,11 @@ def test_the_reconcile_sweep(
 ) -> None:
     event, _ = cover(series_pass, "missed", days=10, status=status)
 
-    assert reconcile_series_pass_tickets() == int(issued)
+    with _spy_on_the_event_lock() as spy:
+        assert reconcile_series_pass_tickets() == int(issued)
+
     assert _has_ticket(held_pass, event) is issued
+    assert _reached_the_lock(spy, event) is issued
 
 
 @pytest.mark.parametrize("reopened_to", [OPEN, CLOSED])
@@ -106,9 +122,11 @@ def test_the_activation_backfill(
 ) -> None:
     event, _ = cover(series_pass, "late", days=10, status=status)
 
-    series_pass_service.confirm_held_pass_payment(pending_pass)
+    with _spy_on_the_event_lock() as spy:
+        series_pass_service.confirm_held_pass_payment(pending_pass)
 
     assert _has_ticket(pending_pass, event) is issued
+    assert _reached_the_lock(spy, event) is issued
 
 
 def test_the_extension_skips_an_event_set_to_draft_before_the_lock(
