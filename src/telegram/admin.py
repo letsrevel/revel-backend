@@ -13,7 +13,7 @@ from unfold.admin import ModelAdmin
 
 from . import models
 
-_ACCOUNT_CLOSING_ATTR = "_telegram_account_closing"
+_REFUSAL_ATTR = "_telegram_admin_refusal"
 
 
 @admin.register(models.TelegramUser)
@@ -48,38 +48,57 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
 
         Same order as ``connect_accounts``: the account row is locked first (lock order: RevelUser ->
         Organization -> Blacklist), then the row is saved, then the entries are linked. An account that is gone,
-        erased or being deleted is refused: nothing is saved.
+        erased or being deleted is refused: nothing is saved. The admin may set ``user`` only on a row that has no
+        user (a move is a detach, then an attach). The stored value is re-read under the row lock, because a form
+        can be stale. Without that rule, a move and an account deletion lock the account and the row in opposite
+        orders.
         """
         user, handle = obj.user, obj.telegram_username
-        if not (user and handle and (not change or {"user", "telegram_username"} & set(form.changed_data))):
+        changed = set(form.changed_data) if change else set()
+        # A change of the account is checked whatever the handle is: a move without a handle can still race a
+        # deletion that collected the row by pk.
+        needs_check = change and user is not None and "user" in changed
+        needs_link = bool(user and handle and (not change or {"user", "telegram_username"} & changed))
+        if not (needs_check or needs_link):
             super().save_model(request, obj, form, change)
             return
 
         from events.service.blacklist_service import link_blacklist_entries_by_telegram, lock_open_account
 
+        assert user is not None  # both branches above need an account
         with transaction.atomic():
             if not lock_open_account(user.pk):
-                setattr(request, _ACCOUNT_CLOSING_ATTR, True)
+                setattr(request, _REFUSAL_ATTR, str(_("This account is being deleted.")))
                 return
+            if change:
+                stored = list(
+                    models.TelegramUser.objects.select_for_update().filter(pk=obj.pk).values_list("user_id", flat=True)
+                )
+                if not stored or (stored[0] is not None and stored[0] != user.pk):
+                    message = _("This Telegram account is linked to another user. Detach it first, then attach it.")
+                    setattr(request, _REFUSAL_ATTR, str(message))
+                    return
             super().save_model(request, obj, form, change)
-            link_blacklist_entries_by_telegram(user, handle)
+            if needs_link and handle:
+                link_blacklist_entries_by_telegram(user, handle)
 
     def log_addition(self, request: HttpRequest, obj: models.TelegramUser, message: t.Any) -> t.Any:
         """Write no history entry for a save that was refused."""
-        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+        if getattr(request, _REFUSAL_ATTR, None):
             return None
         return super().log_addition(request, obj, message)
 
     def log_change(self, request: HttpRequest, obj: models.TelegramUser, message: t.Any) -> t.Any:
         """Write no history entry for a save that was refused."""
-        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+        if getattr(request, _REFUSAL_ATTR, None):
             return None
         return super().log_change(request, obj, message)
 
     def _refused(self, request: HttpRequest) -> HttpResponse | None:
-        if not getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+        message = getattr(request, _REFUSAL_ATTR, None)
+        if not message:
             return None
-        self.message_user(request, str(_("This account is being deleted.")), messages.ERROR)
+        self.message_user(request, message, messages.ERROR)
         return HttpResponseRedirect(reverse("admin:telegram_telegramuser_changelist"))
 
     def response_add(

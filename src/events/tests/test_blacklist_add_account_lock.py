@@ -1,6 +1,7 @@
 """An add that links an account locks the account row first (lock order: RevelUser -> Organization -> Blacklist)."""
 
 import typing as t
+from unittest.mock import patch
 
 import pytest
 from django.contrib.messages import get_messages
@@ -135,3 +136,31 @@ def test_admin_add_with_an_account_locks_the_account_before_the_organization(
     assert response.status_code == 302, response.content[:500]
     assert Blacklist.objects.filter(organization=org, user=target).exists()
     _assert_account_locked_before_org(ctx.captured_queries)
+
+
+def test_manual_add_does_not_link_an_account_whose_email_changed_after_the_match(
+    org: Organization, owner: RevelUser, target: RevelUser
+) -> None:
+    """The account was matched by email before the lock. A change that committed meanwhile must not be linked."""
+    stale = RevelUser.objects.get(pk=target.pk)
+    old_email = target.email
+    RevelUser.objects.filter(pk=target.pk).update(email="changed@example.com")
+
+    with patch.object(blacklist_service, "find_user_by_verified_email", return_value=stale):
+        entry = blacklist_service.add_to_blacklist(org, owner, email=old_email)
+
+    assert entry.user_id is None
+    assert entry.email == old_email
+
+
+def test_quick_add_stores_the_email_that_the_database_holds(
+    org: Organization, owner: RevelUser, target: RevelUser
+) -> None:
+    """The caller passed an instance read before the lock. The entry uses the committed email."""
+    stale = RevelUser.objects.get(pk=target.pk)
+    RevelUser.objects.filter(pk=target.pk).update(email="changed@example.com")
+
+    entry = blacklist_service.add_to_blacklist(org, owner, user=stale)
+
+    assert entry.user_id == target.pk
+    assert entry.email == "changed@example.com"

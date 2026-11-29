@@ -98,3 +98,68 @@ def test_a_change_of_another_field_does_not_link(admin_client: Client, target: R
     tg.refresh_from_db()
     assert tg.was_welcomed is True
     link.assert_not_called()
+
+
+_LINKED_ELSEWHERE = "linked to another user"
+
+
+@pytest.fixture
+def other(django_user_model: type[RevelUser]) -> RevelUser:
+    return django_user_model.objects.create_user(username="tg_other", email="tg_other@example.com", password="x")
+
+
+def test_moving_a_row_to_another_account_is_refused(
+    admin_client: Client, target: RevelUser, other: RevelUser, entry: Blacklist
+) -> None:
+    """A move locks the new account and the row in the opposite order to an account deletion (deadlock)."""
+    tg = TelegramUser.objects.create(telegram_id=424244, telegram_username="tghandle", user=other)
+
+    response = _post_change(admin_client, tg, user=str(target.pk))
+
+    assert response.status_code == 302
+    assert response["Location"] == reverse("admin:telegram_telegramuser_changelist")
+    tg.refresh_from_db()
+    assert tg.user_id == other.pk
+    entry.refresh_from_db()
+    assert entry.user_id is None
+    assert any(_LINKED_ELSEWHERE in str(m) for m in get_messages(response.wsgi_request))
+
+
+def test_a_stale_form_cannot_move_a_row_that_was_attached_meanwhile(
+    admin_client: Client, tg_row: TelegramUser, target: RevelUser, other: RevelUser, entry: Blacklist
+) -> None:
+    """The form showed a free row. Another account got it before the POST."""
+    TelegramUser.objects.filter(pk=tg_row.pk).update(user=other)
+
+    response = _post_change(admin_client, tg_row, user=str(target.pk))
+
+    assert response.status_code == 302
+    tg_row.refresh_from_db()
+    assert tg_row.user_id == other.pk
+    entry.refresh_from_db()
+    assert entry.user_id is None
+    assert any(_LINKED_ELSEWHERE in str(m) for m in get_messages(response.wsgi_request))
+
+
+def test_detaching_saves_and_links_nothing(admin_client: Client, target: RevelUser, entry: Blacklist) -> None:
+    tg = TelegramUser.objects.create(telegram_id=424245, telegram_username="tghandle", user=target)
+
+    with patch("events.service.blacklist_service.link_blacklist_entries_by_telegram") as link:
+        response = _post_change(admin_client, tg, user="")
+
+    assert response.status_code == 302, response.content[:500]
+    tg.refresh_from_db()
+    assert tg.user_id is None
+    link.assert_not_called()
+
+
+def test_moving_a_row_without_a_handle_is_refused(admin_client: Client, target: RevelUser, other: RevelUser) -> None:
+    """The no-move rule does not depend on the handle: a deletion of the old account collects the row by pk."""
+    tg = TelegramUser.objects.create(telegram_id=424246, telegram_username=None, user=other)
+
+    response = _post_change(admin_client, tg, user=str(target.pk))
+
+    assert response.status_code == 302
+    tg.refresh_from_db()
+    assert tg.user_id == other.pk
+    assert any(_LINKED_ELSEWHERE in str(m) for m in get_messages(response.wsgi_request))

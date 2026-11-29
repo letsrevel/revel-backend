@@ -360,17 +360,30 @@ def lock_open_account(user_id: UUID) -> bool:
     return state is not None and not any(state)
 
 
-def _lock_account_to_link(user: RevelUser | None, *, manual_mode: bool) -> RevelUser | None:
+def _lock_account_to_link(user: RevelUser | None, *, manual_mode: bool, email: str | None = None) -> RevelUser | None:
     """Lock the account that an add links, or drop it when it is closing (see :func:`lock_open_account`).
 
     Quick mode refuses (400) an account that is closing. Manual mode links no account then: the entry stays
-    unlinked with the typed identifiers, as if no verified-email match existed.
+    unlinked with the typed identifiers, as if no verified-email match existed. After the lock, quick mode
+    re-reads the fields that the add uses. Manual mode checks that ``email`` still matches the account (verified,
+    active, non-guest), and links no account when it does not.
     """
-    if user is None or lock_open_account(user.pk):
-        return user
+    if user is None:
+        return None
+    if not lock_open_account(user.pk):
+        if not manual_mode:
+            raise HttpError(400, str(_("This account is being deleted.")))
+        return None
+    # The account was read before the lock: re-read what the add uses, so a concurrent change is not lost.
     if not manual_mode:
-        raise HttpError(400, str(_("This account is being deleted.")))
-    return None
+        user.refresh_from_db(
+            fields=["email", "email_verified", "guest", "phone_number", "first_name", "last_name", "preferred_name"]
+        )
+        return user
+    still_matches = RevelUser.objects.filter(
+        pk=user.pk, email__iexact=email, email_verified=True, is_active=True, guest=False
+    ).exists()
+    return user if still_matches else None
 
 
 @transaction.atomic
@@ -454,7 +467,7 @@ def add_to_blacklist(
 
     # Account row first (lock order: RevelUser -> Organization -> Blacklist), so a concurrent account deletion
     # cannot leave an entry linked to an erased account.
-    user = _lock_account_to_link(user, manual_mode=manual_mode)
+    user = _lock_account_to_link(user, manual_mode=manual_mode, email=email)
 
     lock_organization_for_staff_changes(organization)
 

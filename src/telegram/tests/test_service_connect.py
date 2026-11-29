@@ -69,3 +69,20 @@ def test_connect_accounts_links_blacklist_entries_of_a_live_account() -> None:
 
     entry.refresh_from_db()
     assert entry.user_id == user.pk
+
+
+def test_connect_accounts_refuses_an_otp_whose_row_already_has_a_user() -> None:
+    """An admin attached the row while its OTP was live. Another account must not take it over (a move)."""
+    from ninja.errors import HttpError
+
+    first = RevelUser.objects.create_user(username="otp_first", email="otp_first@example.com", password="pw")
+    second = RevelUser.objects.create_user(username="otp_second", email="otp_second@example.com", password="pw")
+    tg_user = TelegramUser.objects.create(telegram_id=555000113, telegram_username="otp_tg", user=first)
+    otp = AccountOTP.objects.create(tg_user=tg_user)
+
+    with patch.object(service, "send_message_task"), pytest.raises(HttpError) as exc:
+        service.connect_accounts(second, otp.otp)
+
+    assert exc.value.status_code == 400
+    tg_user.refresh_from_db()
+    assert tg_user.user_id == first.pk

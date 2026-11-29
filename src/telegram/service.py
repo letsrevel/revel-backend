@@ -42,7 +42,10 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
     # Find TelegramUser with matching valid OTP
     tg_user = (
         TelegramUser.objects.filter(
-            account_otp__otp=otp, account_otp__expires_at__gt=timezone.now(), account_otp__used_at__isnull=True
+            account_otp__otp=otp,
+            account_otp__expires_at__gt=timezone.now(),
+            account_otp__used_at__isnull=True,
+            user__isnull=True,
         )
         .select_related("account_otp")
         .first()
@@ -68,6 +71,9 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
             .first()
         )
         account_is_open = state is not None and not any(state)
+        # An admin can attach the row between the lookup above and this lock; then the OTP is not valid any more.
+        if not TelegramUser.objects.select_for_update().filter(pk=tg_user.pk, user__isnull=True).exists():
+            raise HttpError(400, str(_("Invalid or expired OTP code.")))
         tg_user.save(update_fields=["user", "updated_at"])
         AccountOTP.objects.filter(otp=otp).update(used_at=timezone.now())
 
