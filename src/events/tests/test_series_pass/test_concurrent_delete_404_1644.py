@@ -6,6 +6,7 @@ reads makes the locked read find no row. The locked read raises ``Http404``, whi
 """
 
 import typing as t
+from decimal import Decimal
 from unittest.mock import patch
 
 import orjson
@@ -18,7 +19,8 @@ from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from common.utils import update_db_instance
-from events.models import EventSeries, SeriesPass
+from events.models import DiscountCode, Event, EventSeries, Organization, SeriesPass
+from events.service import discount_code_service, event_update_service
 
 pytestmark = pytest.mark.django_db
 
@@ -51,3 +53,23 @@ def test_the_shared_update_helper_raises_http404_for_a_deleted_row(series_pass: 
 
     with pytest.raises(Http404):
         update_db_instance(series_pass, name="Renamed")
+
+
+def test_a_status_change_of_a_deleted_event_raises_http404(event: Event) -> None:
+    Event.objects.filter(pk=event.pk).delete()
+
+    with pytest.raises(Http404):
+        event_update_service.update_status(event, Event.EventStatus.CLOSED)
+
+
+def test_a_delete_of_a_discount_code_deleted_meanwhile_raises_http404(organization: Organization) -> None:
+    code = DiscountCode.objects.create(
+        code="GONE",
+        organization=organization,
+        discount_type=DiscountCode.DiscountType.PERCENTAGE,
+        discount_value=Decimal("10.00"),
+    )
+    DiscountCode.objects.filter(pk=code.pk).delete()
+
+    with pytest.raises(Http404):
+        discount_code_service.delete_discount_code(code)
