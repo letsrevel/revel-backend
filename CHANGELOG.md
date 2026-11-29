@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-11-29
+
+### Deployment notes
+
+- Production runs 3.2.0, pinned with `REVEL_TAG=3.2.0`. The pin stays until a deploy names a new tag, so deploy with `./deploy.sh 3.3.1`. A deploy from 3.2.0 directly to 3.3.1 is safe, and 3.3.0 needs no separate step.
+- Migrations: only `events` 0159 (from 3.3.0). It changes only `on_delete` and emits no SQL. This release adds no migration.
+- Celery: this release adds no task and no beat row. 3.3.0 added the task `events.link_blacklist_entries_for_user`. During the rollout, an old 3.2.0 worker can reject this task. The ban still applies, because every check matches the entry identifiers.
+- After the deploy, check that:
+  - `/api/version` answers 3.3.1.
+  - `manage.py check_orphaned_beat_tasks` shows no orphaned beat rows.
+  - The web and Celery logs show no "unregistered task" errors.
+  - Loki shows `blacklist_entries_linked` after an email verification.
+  - The logs show no raw email addresses.
+- Staff: some Django admin fields are now read-only, and a save is refused when the row changed after the page opened. Tell staff to reload the admin pages that they opened before the deploy.
+- API: the changes are additive only (4 series pass link fields, `has_membership_plans`, and the 400/422 answers for series passes). Frontend 2.41.0 and 2.42.0 work with this release. The frontend release that contains frontend #1347 must deploy after backend 3.3.x.
+- A database deadlock now answers 409 `concurrent_change`. Before, it answered 500.
+- Rollback: `./deploy.sh 3.2.0`. No database step is necessary.
+
 ### Added
 
 - Organization admin API: the organization details now include `has_membership_plans` (true when the organization has an active membership plan).
