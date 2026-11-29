@@ -539,6 +539,7 @@ def make_covered_event(
         end=now + start_delta + timedelta(hours=2),
         requires_ticket=True,
         status=Event.EventStatus.OPEN,
+        event_type=Event.EventType.PUBLIC,
     )
     tier = TicketTier.objects.create(
         event=covered, name=f"{name} Tier", price=0, currency="EUR", payment_method=TicketTier.PaymentMethod.FREE

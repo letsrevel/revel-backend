@@ -9070,3 +9070,6 @@ msgstr "Un pass stagionale gratuito non può avere un prezzo."
 
 msgid "A free tier cannot have a price."
 msgstr "Un livello di biglietto gratuito non può avere un prezzo."
+
+msgid "A series pass covers this event, so it must keep requiring a ticket."
+msgstr "Un pass stagionale copre questo evento, quindi deve continuare a richiedere un biglietto."

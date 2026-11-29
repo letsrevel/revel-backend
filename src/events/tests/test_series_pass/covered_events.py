@@ -12,7 +12,11 @@ CANCELLED = Event.EventStatus.CANCELLED
 
 
 def cover(series_pass: SeriesPass, slug: str, days: int, status: Event.EventStatus = OPEN) -> tuple[Event, TicketTier]:
-    """Create a covered event and its FREE tier. The link is created directly, past the coverage gate."""
+    """Create a covered event and its FREE tier.
+
+    The link is made while the event is OPEN (the coverage gate refuses any other status, #1617), and the status is
+    set after it, as a later cancel or close would.
+    """
     series = series_pass.event_series
     event = Event.objects.create(
         organization=series.organization,
@@ -23,7 +27,7 @@ def cover(series_pass: SeriesPass, slug: str, days: int, status: Event.EventStat
         event_series=series,
         max_attendees=100,
         start=timezone.now() + timedelta(days=days),
-        status=status,
+        status=OPEN,
         requires_ticket=True,
     )
     tier = TicketTier.objects.create(
@@ -34,6 +38,9 @@ def cover(series_pass: SeriesPass, slug: str, days: int, status: Event.EventStat
         payment_method=TicketTier.PaymentMethod.FREE,
     )
     SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=tier)
+    if status != OPEN:
+        Event.objects.filter(pk=event.pk).update(status=status)
+        event.status = status
     return event, tier
 
 

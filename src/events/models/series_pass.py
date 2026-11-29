@@ -11,6 +11,7 @@ from common.fields import MarkdownField, ProtectedFileField
 from common.models import TimeStampedModel
 from events.utils.coverage_lock import lock_row
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
+from events.utils.series_pass_coverage import event_coverage_error
 
 from .event_series import EventSeries
 from .mixins import VisibilityMixin
@@ -185,10 +186,18 @@ class SeriesPassTierLink(TimeStampedModel):
                 # A pass has one fixed price; PWYC per-ticket price semantics don't
                 # compose with materialized pass tickets (nothing is paid per ticket).
                 raise DjangoValidationError({"tier": _("Pay What You Can tiers cannot back a series pass.")})
-            # Only new links or a changed tier/pass: a link that predates #1332 must stay re-saveable (admin inlines
-            # re-clean every row), so existing mismatched links are left as they are.
-            stored = SeriesPassTierLink.objects.filter(pk=self.pk).values_list("tier_id", "series_pass_id").first()
-            link_changed = self._state.adding or (stored is not None and stored != (self.tier_id, self.series_pass_id))
+            # Only new links or a changed tier/pass/event: a link that predates #1332 or #1617 must stay re-saveable
+            # (admin inlines re-clean every row), so existing mismatched links are left as they are.
+            stored = (
+                SeriesPassTierLink.objects.filter(pk=self.pk)
+                .values_list("tier_id", "series_pass_id", "event_id")
+                .first()
+            )
+            # A stored row that is gone (deleted meanwhile) counts as new: a save then INSERTs the link again.
+            link_changed = self._state.adding or stored != (self.tier_id, self.series_pass_id, self.event_id)
+            # The coverage gate of the API (``validate_events_coverable``), also for the Django admin (#1617).
+            if link_changed and (error := event_coverage_error(self.series_pass.event_series, self.event)):
+                raise DjangoValidationError({"event": error})
             if link_changed and tier_rule_stricter_than_pass(
                 self.tier.purchasable_by,
                 self.series_pass.purchasable_by,
@@ -262,12 +271,13 @@ class HeldSeriesPass(TimeStampedModel):
 
 
 def assert_event_change_keeps_coverage(event: "Event", exclude: t.Collection[str] = ()) -> None:
-    """Refuse a change that takes a covered event outside the series pass coverage gate (#1598).
+    """Refuse a change that takes a covered event outside the series pass coverage gate (#1598, #1600).
 
-    The gate (``validate_events_coverable``) accepts only PUBLIC events of the pass's series, so a covered event
-    may not later become private or members-only, or move out of its series. Any link counts, also of an inactive
-    pass. The check compares with the stored row: an event that already broke the rule before the check stays
-    saveable for other edits.
+    The gate (``validate_events_coverable``) accepts only PUBLIC, ticketed events of the pass's series, so a covered
+    event may not later become private or members-only, move out of its series, or stop requiring a ticket (#1600).
+    A status change is not refused: a pass purchase refuses a covered event that is not OPEN. Any link counts, also
+    of an inactive pass. The check compares with the stored row: an event that already broke the rule before the
+    check stays saveable for other edits.
 
     A field in ``exclude`` is not checked: a save that does not write it, a field that is not on the form, or a
     deferred field (``TimeStampedModel.save`` excludes those; ``clean_fields`` loads every other one first). The
@@ -276,7 +286,7 @@ def assert_event_change_keeps_coverage(event: "Event", exclude: t.Collection[str
     """
     if event._state.adding:
         return
-    pairs = (("event_type", "event_type"), ("event_series", "event_series_id"))
+    pairs = (("event_type", "event_type"), ("event_series", "event_series_id"), ("requires_ticket", "requires_ticket"))
     fields = [attname for name, attname in pairs if name not in exclude]
     stored = type(event)._base_manager.filter(pk=event.pk).values(*fields).first() if fields else None
     if stored is None:
@@ -287,6 +297,8 @@ def assert_event_change_keeps_coverage(event: "Event", exclude: t.Collection[str
         errors["event_type"] = _("A series pass covers this event, so it must stay public.")
     if "event_series_id" in stored and stored["event_series_id"] != event.event_series_id:
         errors["event_series"] = _("A series pass covers this event, so it must stay in its series.")
+    if "requires_ticket" in stored and stored["requires_ticket"] and not event.requires_ticket:
+        errors["requires_ticket"] = _("A series pass covers this event, so it must keep requiring a ticket.")
     if not errors:
         return
     lock_row(type(event), event.pk)  # a concurrent add_tier_links waits, or this waits for it and sees its link (#1618)

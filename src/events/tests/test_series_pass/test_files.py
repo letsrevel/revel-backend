@@ -78,6 +78,7 @@ def covered_event_1(org: Organization, series: EventSeries) -> Event:
         end=now + timedelta(days=7, hours=2),
         requires_ticket=True,
         status=Event.EventStatus.OPEN,
+        event_type=Event.EventType.PUBLIC,
     )
 
 
@@ -94,6 +95,7 @@ def covered_event_2(org: Organization, series: EventSeries) -> Event:
         end=now + timedelta(days=14, hours=2),
         requires_ticket=True,
         status=Event.EventStatus.OPEN,
+        event_type=Event.EventType.PUBLIC,
     )
 
 
@@ -237,6 +239,7 @@ class TestComputeContentHash:
             end=now + timedelta(days=21, hours=2),
             requires_ticket=True,
             status=Event.EventStatus.OPEN,
+            event_type=Event.EventType.PUBLIC,
         )
         new_tier = TicketTier.objects.create(
             event=new_event,
@@ -414,6 +417,7 @@ class TestGetOrGeneratePassPdf:
             end=now + timedelta(days=28, hours=2),
             requires_ticket=True,
             status=Event.EventStatus.OPEN,
+            event_type=Event.EventType.PUBLIC,
         )
         new_tier = TicketTier.objects.create(
             event=new_event,

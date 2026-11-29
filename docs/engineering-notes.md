@@ -266,9 +266,9 @@ same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the commit
 - `series_pass_service.add_tier_links` calls `lock_for_tier_links`: the pass, then the tiers (pk order), then the
   events (pk order). It reads the pass rule again after the lock, and runs the coverage gate on the locked events.
 - A change locks its own row when the change is found, before it reads the links (`events.utils.coverage_lock`):
-  the event for `event_type` or `event_series` (#1598), and the pass for a changed purchase rule (#1332) or
-  currency. A stricter tier rule (#1341) locks the passes that cover the tier and then the tier, so it also
-  serializes with a looser rule of such a pass. Outside an atomic block the helper does nothing.
+  the event for `event_type`, `event_series` or `requires_ticket` (#1598, #1600), and the pass for a changed
+  purchase rule (#1332) or currency. A stricter tier rule (#1341) locks the passes that cover the tier and then the
+  tier, so it also serializes with a looser rule of such a pass. Outside an atomic block the helper does nothing.
 - One exception to the order: a pass that a new link adds while a tier change waits for the tier lock. The tier
   change reads the links again after the tier lock and locks that pass then, after the tier. Postgres stops a
   deadlock with it; the rule check stays correct. The event admin change view has the same case. The API answers a
@@ -279,8 +279,16 @@ same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the commit
 - The event admin change view locks only for a user with change permission on the event.
 - The Django admin event change view (`EventAdmin.changeform_view`) locks the event's passes, its tiers and the
   event before it validates a submit, because the submit writes the event and then its tier inlines.
-- Not covered: the Django admin link forms (`SeriesPassTierLinkInline`, `SeriesPassTierLinkAdmin`) save a link
-  with no lock and without the coverage gate (#1625).
+- The Django admin link forms (`SeriesPassAdmin` with its inline, and `SeriesPassTierLinkAdmin`) do the same
+  (`TierLinkLockMixin` in `events/admin/series_pass.py`, #1625). The pass admin locks the pass first, then reads the
+  stored links, and then locks the tier and the event of each new or changed inline row. Every writer that creates
+  or repoints a link locks the pass, so no link of the pass moves meanwhile; a delete can still remove one, and the
+  formset then reports it. An unchanged row needs no lock, so a name-only edit locks only the pass. The `DELETE`
+  value is not trusted, because Django decides it. The link admin locks the posted and the stored pass, tier and
+  event. Only UUID values count, and only with add or change permission. The lock wraps the whole `changeform_view`,
+  so it holds to the commit also without `ATOMIC_REQUESTS`: the admin opens its own transaction inside
+  `changeform_view`, after a lock taken before it. `SeriesPassTierLink.clean` runs the coverage gate for a new or
+  changed link (#1617), so the admin forms apply it too.
 - `update_event` saves the event (which locks the event row) before it creates the new links, so it calls
   `lock_for_tier_links` for the passes and tiers of `series_pass_links` before the save.
 - The threaded tests are in `events/tests/test_series_pass/test_coverage_lock_race_1618.py`.
