@@ -293,3 +293,5 @@ Revel uses the IP2Location LITE database for [IP geolocation](https://lite.ip2lo
 - [revel-frontend](https://github.com/letsrevel/revel-frontend): the SvelteKit web app
 - [infra](https://github.com/letsrevel/infra): Docker Compose deployment and the `setup.sh` wizard
 - [.github](https://github.com/letsrevel/.github): the organization profile
+
+<!-- coderabbit draft probe, do not merge -->
