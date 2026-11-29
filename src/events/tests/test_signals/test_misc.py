@@ -526,7 +526,7 @@ class TestBlacklistLinkingOnUserCreation:
         )
 
         # Create user with matching phone
-        user = django_user_model.objects.create_user(
+        django_user_model.objects.create_user(
             username="phone_user",
             email="phone@example.com",
             password="pass",
@@ -536,7 +536,6 @@ class TestBlacklistLinkingOnUserCreation:
         # Nothing verifies the phone, so the entry stays unlinked
         entry.refresh_from_db()
         assert entry.user is None
-        assert user.pk is not None
 
     def test_links_multiple_blacklist_entries_on_registration(
         self, organization: t.Any, django_user_model: type[RevelUser]

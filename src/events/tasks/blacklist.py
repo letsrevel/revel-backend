@@ -67,6 +67,9 @@ def _recovery_candidate_ids(after: str | None, limit: int) -> list[str]:
     A candidate is a verified, active, non-guest account that is not erased and not waiting for deletion. An
     unlinked entry matches its email (ignoring case) in an organization where the account has no linked entry.
     """
+    # ponytail: this query scans the active verified users with a case-insensitive email match that no index
+    # serves. That is fine for a 15-minute background sweep. If the sweep shows up as slow, add a functional
+    # index on Upper(email), or start from the unlinked entries instead.
     linked_in_org = Blacklist.objects.filter(user=OuterRef(OuterRef("pk")), organization=OuterRef("organization"))
     unlinked_match = Blacklist.objects.filter(user__isnull=True, email__iexact=OuterRef("email")).filter(
         ~Exists(linked_in_org)

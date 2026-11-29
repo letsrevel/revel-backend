@@ -4,6 +4,7 @@
 import typing as t
 
 from django.contrib import admin, messages
+from django.db import transaction
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
@@ -121,11 +122,13 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
         """Lock the organizations of the entries in pk order, then delete."""
         from events.service.blacklist_service import lock_organization_for_staff_changes
 
-        for organization in models.Organization.objects.filter(
-            pk__in=queryset.values_list("organization_id", flat=True)
-        ).order_by("pk"):
-            lock_organization_for_staff_changes(organization)
-        queryset.delete()
+        # The locks need a transaction of their own: the admin action is not atomic by itself.
+        with transaction.atomic():
+            for organization in models.Organization.objects.filter(
+                pk__in=queryset.values_list("organization_id", flat=True)
+            ).order_by("pk"):
+                lock_organization_for_staff_changes(organization)
+            queryset.delete()
 
     @admin.display(description="User")
     def user_link(self, obj: models.Blacklist) -> str | None:

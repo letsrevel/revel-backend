@@ -44,6 +44,10 @@ def _entry(org: Organization, email: str, **kwargs: t.Any) -> Blacklist:
     return Blacklist.objects.create(organization=org, email=email, **kwargs)
 
 
+class _RunawaySweep(BaseException):
+    """Stops a sweep that does not end. It is not an Exception, so the sweep cannot catch it."""
+
+
 class TestRecoverBlacklistLinks:
     def test_links_a_missed_account_and_applies_the_consequences(
         self, revel_user_factory: RevelUserFactory, org: Organization
@@ -159,6 +163,39 @@ class TestRecoverBlacklistLinks:
 
         assert result == {"candidates": 3, "linked": 3, "failed": 0}
         assert Blacklist.objects.filter(user__isnull=True).count() == 0
+
+    def test_a_failed_account_is_attempted_once_across_chunks(
+        self, revel_user_factory: RevelUserFactory, org: Organization
+    ) -> None:
+        """A failed account stays a candidate. A broken keyset would read it again and again.
+
+        The chunk size is 2, not 1: with one account in a chunk, ``ids[0]`` and ``ids[-1]`` are the same id.
+        """
+        accounts = [_account(revel_user_factory, f"keyset{i}") for i in range(3)]
+        for account in accounts:
+            _entry(org, account.email)
+        bad = sorted(accounts, key=lambda a: str(a.pk))[1]  # the middle one, so a chunk follows it
+
+        from events.tasks.blacklist import link_after_verification as real
+
+        calls: dict[str, int] = {}
+
+        def wrapper(user_id: str) -> t.Any:
+            calls[str(user_id)] = calls.get(str(user_id), 0) + 1
+            if sum(calls.values()) > 10:
+                raise _RunawaySweep  # a BaseException: the sweep's `except Exception` must not swallow it
+            if str(user_id) == str(bad.pk):
+                raise RuntimeError("boom")
+            return real(user_id)
+
+        with (
+            patch("events.tasks.blacklist.RECOVERY_CHUNK_SIZE", 2),
+            patch("events.tasks.blacklist.link_after_verification", side_effect=wrapper),
+        ):
+            result = recover_blacklist_links()
+
+        assert result == {"candidates": 3, "linked": 2, "failed": 1}
+        assert calls == {str(a.pk): 1 for a in accounts}
 
 
 def test_the_beat_row_runs_the_registered_task_every_15_minutes() -> None:

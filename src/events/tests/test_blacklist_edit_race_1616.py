@@ -122,6 +122,37 @@ class TestAdminChange:
         delete = next(i for i, q in enumerate(sql) if q.startswith('DELETE FROM "events_blacklist"'))
         assert org < delete
 
+    def test_a_bulk_delete_locks_the_organizations_in_pk_order_before_the_delete(
+        self, admin_client: Client, superuser: RevelUser, organization: Organization
+    ) -> None:
+        # Heap order is creation order. Create organizations until the newest has the lower pk, so that a lock
+        # loop without ``order_by("pk")`` would lock them in the wrong order.
+        high = organization
+        for i in range(100):
+            low = Organization.objects.create(name=f"Bulk Org {i}", slug=f"bulk-org-{i}", owner=superuser)
+            if low.pk < high.pk:
+                break
+            high = low
+        assert low.pk < high.pk
+        first = Blacklist.objects.create(organization=high, email="bulk1@example.com")
+        second = Blacklist.objects.create(organization=low, email="bulk2@example.com")
+
+        with CaptureQueriesContext(connection) as ctx:
+            response = admin_client.post(
+                reverse("admin:events_blacklist_changelist"),
+                {"action": "delete_selected", "_selected_action": [first.pk, second.pk], "post": "yes"},
+            )
+
+        assert response.status_code == 302, response.content[:500]
+        assert not Blacklist.objects.filter(pk__in=[first.pk, second.pk]).exists()
+        sql = [q["sql"] for q in ctx.captured_queries]
+        locks = [i for i, q in enumerate(sql) if _org_lock(q)]
+        delete = next(i for i, q in enumerate(sql) if q.startswith('DELETE FROM "events_blacklist"'))
+        assert len(locks) == 2
+        assert max(locks) < delete
+        locked_pks = [pk for i in locks for pk in (low.pk, high.pk) if pk.hex in sql[i].replace("-", "")]
+        assert locked_pks == [low.pk, high.pk]
+
 
 @pytest.mark.django_db(transaction=True)
 def test_admin_change_of_an_entry_deleted_meanwhile_redirects_with_a_message(
@@ -148,16 +179,24 @@ def test_admin_change_of_an_entry_deleted_meanwhile_redirects_with_a_message(
 
 @pytest.mark.django_db(transaction=True)
 def test_admin_delete_of_an_entry_deleted_meanwhile_does_not_fail(entry: Blacklist, admin_client: Client) -> None:
+    """The row is gone when ``delete_model`` runs. The delete must still lock the organization and not raise.
+
+    The admin writes its log entry before ``delete_model``, so the log entry says nothing about this case.
+    """
     original = BlacklistAdmin.delete_model
 
     def delete_then_delete(self: BlacklistAdmin, request: t.Any, obj: Blacklist) -> None:
         _run_in_other_connection(lambda: Blacklist.objects.filter(pk=obj.pk).delete())
         original(self, request, obj)
 
-    with patch.object(BlacklistAdmin, "delete_model", delete_then_delete):
+    with (
+        patch.object(BlacklistAdmin, "delete_model", delete_then_delete),
+        CaptureQueriesContext(connection) as ctx,
+    ):
         response = admin_client.post(reverse("admin:events_blacklist_delete", args=[entry.pk]), {"post": "yes"})
 
     assert response.status_code == 302
+    assert any(_org_lock(q["sql"]) for q in ctx.captured_queries)
 
 
 # --- Service / API ------------------------------------------------------------------------------------------------
@@ -187,10 +226,13 @@ class TestServiceStaleEntry:
 
     def test_update_writes_to_the_locked_row_not_the_stale_one(self, entry: Blacklist) -> None:
         stale = Blacklist.objects.get(pk=entry.pk)
+        assert stale.first_name == "Ada"
         Blacklist.objects.filter(pk=entry.pk).update(first_name=None, last_name=None)
 
-        blacklist_service.update_blacklist_entry(stale, reason="new")
+        returned = blacklist_service.update_blacklist_entry(stale, reason="new")
 
+        # The returned object comes from the locked row, so it carries the database value, not the stale one.
+        assert (returned.reason, returned.first_name, returned.last_name) == ("new", None, None)
         entry.refresh_from_db()
         assert (entry.reason, entry.first_name, entry.last_name) == ("new", None, None)
 
@@ -243,9 +285,11 @@ def test_an_edit_and_an_account_deletion_on_one_entry_do_not_lose_an_identifier(
     runner.start("deletion", delete_account_blacklist, pause)
     assert pause.reached.wait(timeout=10), "the deletion never took the organization lock"
     edit = runner.start("edit", lambda: blacklist_service.update_blacklist_entry(stale, reason="edited"))
-    _assert_waits_on_lock(edit)
-    pause.release.set()
-    runner.join()
+    try:
+        _assert_waits_on_lock(edit)
+    finally:
+        pause.release.set()
+        runner.join()
 
     assert runner.outcome["deletion"][0] == "ok", runner.outcome["deletion"]
     assert runner.outcome["edit"][0] == "ok", runner.outcome["edit"]
