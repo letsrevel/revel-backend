@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
 
-from events.models import Event, HeldSeriesPass, SeriesPass, SeriesPassTierLink, Ticket, TicketTier
+from events.models import HeldSeriesPass, SeriesPass, SeriesPassTierLink, Ticket, TicketTier
 
 logger = structlog.get_logger(__name__)
 
@@ -35,14 +35,15 @@ def materialize_series_pass_holders(series_pass_id: str, event_ids: list[str]) -
         cursor cannot survive the per-holder commits below (see
         docs/engineering-notes.md, "Server-Side Cursors & Connection Pooling").
     """
-    from events.service import series_pass_service
+    from events.service import series_pass_event_checks, series_pass_service
 
     series_pass = SeriesPass.objects.select_related("event_series__organization").get(pk=UUID(series_pass_id))
     event_pks = [UUID(e) for e in event_ids]
-    # An event cancelled before this task runs gets no ticket (#1494).
+    # An event cancelled (#1494) or in draft (#1645) before this task runs gets no ticket. The sweep issues a draft
+    # event's ticket once the event is open or closed again.
     links = list(
         SeriesPassTierLink.objects.filter(series_pass=series_pass, event_id__in=event_pks)
-        .exclude(event__status=Event.EventStatus.CANCELLED)
+        .exclude(event__status__in=series_pass_event_checks.NO_HOLDER_TICKET_STATUSES)
         .select_related("event", "tier")
     )
     holder_ids = list(
@@ -76,7 +77,7 @@ def reconcile_series_pass_tickets() -> int:
 
     ``materialize_series_pass_holders`` is enqueued after commit by one ``.delay()``. If the enqueue
     fails, nothing runs it again. This sweep finds each ACTIVE held pass with no ticket row at all for
-    a covered event that is not cancelled and has not started, and runs the extension for it, with the
+    a covered event that is not cancelled or in draft and has not started, and runs the extension for it, with the
     same capacity and blacklist checks.
 
     A ticket row of any status counts: an organizer-cancelled ticket is never issued again. A holder
@@ -86,7 +87,7 @@ def reconcile_series_pass_tickets() -> int:
     Returns:
         The number of tickets created.
     """
-    from events.service import series_pass_service
+    from events.service import series_pass_event_checks, series_pass_service
 
     now = timezone.now()
     holder_without_ticket = HeldSeriesPass.objects.filter(
@@ -94,7 +95,7 @@ def reconcile_series_pass_tickets() -> int:
     ).exclude(Exists(Ticket.objects.filter(held_pass=OuterRef("pk"), event_id=OuterRef(OuterRef("event_id")))))
     links = list(
         SeriesPassTierLink.objects.filter(event__start__gte=now)
-        .exclude(event__status=Event.EventStatus.CANCELLED)
+        .exclude(event__status__in=series_pass_event_checks.NO_HOLDER_TICKET_STATUSES)
         .filter(Exists(holder_without_ticket))
         .select_related("event__organization")
     )
@@ -199,11 +200,11 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         locked_events = series_pass_event_checks.lock_events_and_find_full(
             [link.event for link in grantable], held_pass.user
         )
-        # Read under the lock, with a new ``now``: an event cancelled or started after the links snapshot
+        # Read under the lock, with a new ``now``: an event cancelled, in draft or started after the links snapshot
         # gets no ticket, and no skip report (#1496).
         now = timezone.now()
         deleted = {link.event_id for link in grantable if link.event_id not in locked_events.status}
-        gone = locked_events.cancelled | {eid for eid, start in locked_events.start.items() if start < now} | deleted
+        gone = locked_events.no_holder_ticket(now) | deleted
         for link in grantable:
             if link.event_id in gone:
                 logger.info(
