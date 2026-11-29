@@ -14,6 +14,7 @@ from decimal import Decimal
 
 import structlog
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -87,12 +88,11 @@ def _recompute_subscription_period(subscription: MembershipSubscription) -> None
 
 def _lock(payment: MembershipPayment) -> MembershipPayment:
     """Lock the subscription, then the payment (the project-wide order); return the fresh payment."""
-    subscription = (
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .select_related("plan")
-        .get(pk=payment.subscription_id)
+    subscription = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related("plan"),
+        pk=payment.subscription_id,
     )
-    locked = MembershipPayment.objects.select_for_update(of=("self",)).get(pk=payment.pk)
+    locked = get_object_or_404(MembershipPayment.objects.select_for_update(of=("self",)), pk=payment.pk)
     locked.subscription = subscription
     return locked
 

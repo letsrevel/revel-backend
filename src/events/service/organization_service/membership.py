@@ -548,7 +548,7 @@ def _lock_member_for_update(member: OrganizationMember) -> None:
     concurrent change.
     """
     lock_live_subscriptions(member.user_id, member.organization_id)
-    OrganizationMember.objects.select_for_update(of=("self",)).get(pk=member.pk)
+    get_object_or_404(OrganizationMember.objects.select_for_update(of=("self",)), pk=member.pk)
     member.refresh_from_db()
 
 

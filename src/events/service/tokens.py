@@ -6,6 +6,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import F, Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -253,7 +254,7 @@ def claim_invitation(user: RevelUser, token: str, greeting: str | None = None) -
         EventInvitation, Q(event=event_token.event, user=user), {**defaults, "event": event_token.event, "user": user}
     )
     if not created:  # another request created it after our lookup
-        locked = EventInvitation.objects.select_for_update().get(pk=invitation.pk)
+        locked = get_object_or_404(EventInvitation.objects.select_for_update(), pk=invitation.pk)
         return _merge_into_existing(locked, event_token, payload, token_tiers, used_up)
     EventToken.objects.filter(pk=event_token.pk).update(uses=F("uses") + 1)
     if token_tiers:

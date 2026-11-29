@@ -16,6 +16,7 @@ from decimal import Decimal
 import structlog
 from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -328,7 +329,7 @@ def record_payment(
     payment as the point event it is — ``period_end == period_start``. Only
     OFFLINE lifetime plans reach here; FREE ones are refused at the controller.
     """
-    subscription = MembershipSubscription.objects.select_for_update().get(pk=subscription.pk)
+    subscription = get_object_or_404(MembershipSubscription.objects.select_for_update(), pk=subscription.pk)
     prior_status = subscription.status
     if subscription.is_terminal:
         raise HttpError(

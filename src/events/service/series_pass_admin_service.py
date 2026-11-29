@@ -9,6 +9,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models.deletion import ProtectedError, RestrictedError
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 
 from common.utils import update_db_instance
@@ -255,7 +256,7 @@ def update_series_pass(series_pass: SeriesPass, payload: SeriesPassUpdateSchema)
     method = payload.model_dump(exclude_unset=True).get("payment_method")
     with transaction.atomic():
         locked = SeriesPass.objects.select_related("event_series__organization").select_for_update(of=("self",))
-        locked_pass = locked.get(pk=series_pass.pk)
+        locked_pass = get_object_or_404(locked, pk=series_pass.pk)
         if method is not None and method != locked_pass.payment_method:
             ticket_service.check_online_tier_prerequisites(
                 locked_pass.event_series.organization, TicketTier.PaymentMethod(method)

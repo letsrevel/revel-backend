@@ -41,6 +41,26 @@ that transaction. If a worker picks the task up before the request commits, any
   the `django_capture_on_commit_callbacks(execute=True)` fixture or be marked
   `@pytest.mark.django_db(transaction=True)` with a docstring explaining why.
 
+### Error responses and the request transaction (#1627, #1644)
+
+Ninja handles a view exception inside the view, so the `ATOMIC_REQUESTS` block sees a normal return and commits,
+unless an inner `@transaction.atomic` around the raise rolled its own savepoint back.
+
+- **An unhandled exception (the general 500) saves nothing.** `handle_general_exception` marks the request
+  transaction for rollback, so the earlier writes are undone and the request's `on_commit` callbacks do not run.
+  The deadlock 409 (`handle_operational_error`) does the same, and so does the 500 of another database error.
+- **A mapped handler commits.** An exception that an app maps to a status (`make_simple_handler`,
+  `make_static_handler`, a custom handler) is a decided answer, and the writes before it are kept. Some flows depend
+  on this: the refund audit writes a FAILED `Refund` row and then raises `StripeRefundFailed` (502), and the VIES
+  503 keeps the `vat_id`. When a mapped error must save nothing, raise it inside a `@transaction.atomic` block
+  (the Stripe webhook does this) or call `transaction.set_rollback(True)` in its handler.
+- **A locked re-read of a row the request loaded uses `get_object_or_404`.** A delete that commits between the load
+  and `select_for_update().get(...)` would otherwise raise `DoesNotExist`, which is an unhandled 500. Use
+  `get_object_or_404(Model.objects.select_for_update(), pk=...)`; the static `Http404` handler answers "Not found.".
+  There is deliberately no global `ObjectDoesNotExist` → 404 map: it would turn real bugs (a missing one-to-one row,
+  a bad internal lookup) into 404s that the 500 alerts do not see. A code path that only Celery runs keeps
+  `DoesNotExist`.
+
 ## Celery Task Names (always pin `name=`)
 
 A bare `@shared_task` registers under Celery's **default name**, derived from the task's

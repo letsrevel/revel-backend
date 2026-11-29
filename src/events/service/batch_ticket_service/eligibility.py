@@ -10,6 +10,7 @@ from functools import cached_property
 from uuid import UUID
 
 from django.db.models import Count
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -376,7 +377,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
         # carts; the event cap spans tiers a concurrent cart need not share, so this anchor
         # (the same one assert_event_capacity takes) is what serializes two carts by the
         # same buyer against the cap.
-        self.event = Event.objects.select_for_update().get(pk=self.event.pk)
+        self.event = get_object_or_404(Event.objects.select_for_update(), pk=self.event.pk)
         event_cap = self.event.max_tickets_per_user
         if event_cap is not None:
             existing = self.get_user_ticket_count()

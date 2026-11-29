@@ -19,6 +19,7 @@ from datetime import timedelta
 import stripe
 import structlog
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -234,10 +235,11 @@ def cancel_subscription(
     local state. Falls back to the OFFLINE path when no Stripe link exists.
     """
     # Reload up front so the dispatch check sees committed plan/Stripe data.
-    subscription = (
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .select_related("plan", "plan__tier", "organization")
-        .get(pk=subscription.pk)
+    subscription = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+            "plan", "plan__tier", "organization"
+        ),
+        pk=subscription.pk,
     )
     if subscription.is_terminal:
         return subscription
@@ -378,8 +380,8 @@ def pause_subscription(subscription: MembershipSubscription) -> MembershipSubscr
     keep generating on the Stripe side while we believe collection is
     halted.
     """
-    subscription = (
-        MembershipSubscription.objects.select_for_update(of=("self",)).select_related("plan").get(pk=subscription.pk)
+    subscription = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related("plan"), pk=subscription.pk
     )
     if subscription.is_terminal:
         raise HttpError(400, str(_("Cannot pause a terminal subscription.")))
@@ -413,10 +415,11 @@ def resume_subscription(subscription: MembershipSubscription) -> MembershipSubsc
     :func:`pause_subscription`: an ONLINE row without a Stripe link is
     refused outright rather than resumed locally.
     """
-    subscription = (
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .select_related("plan", "plan__tier", "organization")
-        .get(pk=subscription.pk)
+    subscription = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+            "plan", "plan__tier", "organization"
+        ),
+        pk=subscription.pk,
     )
     if subscription.status != MembershipSubscription.SubscriptionStatus.PAUSED:
         raise HttpError(400, str(_("Only paused subscriptions can be resumed.")))
@@ -517,10 +520,11 @@ def revive_subscription(
         (everyone — the revived sub re-occupies a slot)
     """
     with transaction.atomic():
-        subscription = (
-            MembershipSubscription.objects.select_for_update(of=("self",))
-            .select_related("plan", "plan__tier", "organization", "user")
-            .get(pk=subscription.pk)
+        subscription = get_object_or_404(
+            MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+                "plan", "plan__tier", "organization", "user"
+            ),
+            pk=subscription.pk,
         )
         # Same "is this the subscriber themself?" test the checkout-email
         # dispatch below uses — here it decides the voice of every refusal.
@@ -681,10 +685,11 @@ def change_plan(
     """
     if enforce_eligibility:
         ensure_tier_change_allowed(subscription, new_plan)
-    subscription = (
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .select_related("plan", "plan__tier", "organization", "user")
-        .get(pk=subscription.pk)
+    subscription = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+            "plan", "plan__tier", "organization", "user"
+        ),
+        pk=subscription.pk,
     )
     _validate_change_plan_target(subscription, new_plan, enforce_sales_status=enforce_sales_status)
 
@@ -751,10 +756,11 @@ def staff_change_plan(
     Raises:
         SubscriptionPlanChangeRefusedError: (409) see :class:`SubscriptionPlanChangeRefusalCode`.
     """
-    locked = (
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .select_related("plan", "plan__tier", "organization", "user")
-        .get(pk=subscription.pk)
+    locked = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+            "plan", "plan__tier", "organization", "user"
+        ),
+        pk=subscription.pk,
     )
     if (refusal := _plan_change_refusal(locked, new_plan)) is not None:
         raise refusal

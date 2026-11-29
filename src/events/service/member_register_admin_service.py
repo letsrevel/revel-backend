@@ -62,7 +62,9 @@ def _resolve_tier(organization: Organization, tier_id: UUID) -> MembershipTier:
 
 
 def _lock(record: MembershipRecord) -> MembershipRecord:
-    return MembershipRecord.objects.select_for_update(of=("self",)).select_related("tier").get(pk=record.pk)
+    return get_object_or_404(
+        MembershipRecord.objects.select_for_update(of=("self",)).select_related("tier"), pk=record.pk
+    )
 
 
 def _lock_after_member_check(record: MembershipRecord) -> MembershipRecord:

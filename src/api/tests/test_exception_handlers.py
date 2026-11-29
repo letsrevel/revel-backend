@@ -12,7 +12,7 @@ from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import OperationalError, transaction
 from django.test import RequestFactory
 
-from api.exception_handlers import handle_django_validation_error, handle_operational_error
+from api.exception_handlers import handle_django_validation_error, handle_general_exception, handle_operational_error
 
 
 def test_handle_django_validation_error_dict_form(rf: RequestFactory) -> None:
@@ -67,9 +67,25 @@ def test_a_deadlock_rolls_the_request_transaction_back(rf: RequestFactory) -> No
 
 
 @pytest.mark.django_db
-def test_another_database_error_does_not_mark_a_rollback(rf: RequestFactory) -> None:
+def test_another_database_error_is_a_500_that_rolls_back(rf: RequestFactory) -> None:
+    """It falls through to the general handler, which also saves nothing of the request (#1627)."""
     with transaction.atomic():
         response = handle_operational_error(rf.post("/anything"), _operational_error(psycopg.errors.AdminShutdown()))
-        assert transaction.get_rollback() is False
+        assert transaction.get_rollback() is True
 
     assert response.status_code == 500
+    assert "code" not in json.loads(response.content)
+
+
+@pytest.mark.django_db
+def test_an_unhandled_error_rolls_the_request_transaction_back(rf: RequestFactory) -> None:
+    with transaction.atomic():  # stands for the ATOMIC_REQUESTS block
+        response = handle_general_exception(rf.post("/anything"), RuntimeError("boom"))
+        assert transaction.get_rollback() is True
+
+    assert response.status_code == 500
+
+
+def test_an_unhandled_error_outside_a_transaction_still_answers_500(rf: RequestFactory) -> None:
+    """No atomic block (no database access at all): the handler must not try to mark a rollback."""
+    assert handle_general_exception(rf.post("/anything"), RuntimeError("boom")).status_code == 500

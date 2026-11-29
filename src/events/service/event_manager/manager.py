@@ -1,6 +1,7 @@
 """EventManager for handling RSVP and ticket operations."""
 
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from ninja.errors import HttpError
@@ -190,7 +191,7 @@ class EventManager:
 
         # Lock the Event row to serialize with process_waitlist_for_event and
         # other capacity-modifying flows (e.g. BatchTicketService).
-        self.event = models.Event.objects.select_for_update().get(pk=self.event.pk)
+        self.event = get_object_or_404(models.Event.objects.select_for_update(), pk=self.event.pk)
 
         if use_tickets:
             # Count all non-cancelled tickets (each ticket represents one attendee)

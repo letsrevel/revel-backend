@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F, QuerySet, Value
 from django.db.models.functions import Greatest
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -195,7 +196,7 @@ def delete_discount_code(dc: DiscountCode) -> t.Literal["deleted", "deactivated"
     Returns:
         ``"deleted"`` if the row was hard-deleted, ``"deactivated"`` otherwise.
     """
-    dc = DiscountCode.objects.select_for_update().get(pk=dc.pk)
+    dc = get_object_or_404(DiscountCode.objects.select_for_update(), pk=dc.pk)
     if dc.times_used == 0 and not dc.tickets.exists():
         dc.delete()
         return "deleted"
@@ -612,7 +613,7 @@ def apply_discount(discount_code: DiscountCode, user: RevelUser, batch_size: int
     Raises:
         HttpError: If usage limits are exceeded (rolls back the transaction).
     """
-    dc = DiscountCode.objects.select_for_update().get(pk=discount_code.pk)
+    dc = get_object_or_404(DiscountCode.objects.select_for_update(), pk=discount_code.pk)
 
     # Re-check global limit under lock
     if dc.max_uses is not None and dc.times_used + batch_size > dc.max_uses:
