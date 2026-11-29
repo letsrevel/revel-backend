@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A series pass refuses ONLINE with a price below 1, when it is created or when its price or method changes.
   - A pro-rata quote of an ONLINE pass that falls below 1 is raised to 1. A quote of 0 stays free.
   - Existing rows below 1 stay editable for other fields. An ONLINE tier below 1 cannot resume sales until its price is 1 or more.
+- A forced full delete of an erased account (a superuser admin action) gives back the places of the tickets and series passes that it deletes. A tier or series pass no longer stays too full.
 
 ### Security
 

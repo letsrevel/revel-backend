@@ -320,13 +320,17 @@ def account_deletion_dispatch(user_id: str, force_full_delete: bool = False) -> 
     return dispatch_account_erasure
 
 
-def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | None) -> None:
+def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | None) -> None:  # noqa: C901
     """The deletion itself: full delete, or erasure in place when the account keeps holdings.
 
     The account lookup is part of it, so a failed lookup also reaches the final-failure handling. ``mark`` is
     the mark that the run was queued for: see :func:`_mark_changed`.
     """
-    from events.service.account_deletion_service import kept_holdings, release_capacity_of_account
+    from events.service.account_deletion_service import (
+        kept_holdings,
+        release_capacity_of_account,
+        release_capacity_of_force_deleted_holdings,
+    )
 
     user = RevelUser.objects.filter(id=user_id).first()
     if user is None:  # already deleted, for example by an earlier queued run
@@ -375,6 +379,8 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         delete_data_export_file_after_commit(user)
         # Unfinished (PENDING) checkouts cascade with the account: give back their places and discount uses.
         release_capacity_of_account(user)
+        if force_full_delete:
+            release_capacity_of_force_deleted_holdings(user)
         # Read under the locks that the release holds, so no status changes in between.
         kept = None if force_full_delete else kept_holdings(user, timezone.now())
         if kept:
