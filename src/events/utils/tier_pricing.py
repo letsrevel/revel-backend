@@ -23,6 +23,18 @@ FIELD = "category_prices"
 ONLINE_MINIMUM = Decimal("1")
 
 
+def online_quote_floor(price: Decimal, payment_method: str) -> Decimal:
+    """Raise a paid ONLINE price below ``ONLINE_MINIMUM`` to the minimum (Stripe refuses a smaller charge, #1629).
+
+    A price of 0 stays 0 (a free sale). Other payment methods keep their price.
+    """
+    from events.models import TicketTier
+
+    if payment_method == TicketTier.PaymentMethod.ONLINE and 0 < price < ONLINE_MINIMUM:
+        return ONLINE_MINIMUM
+    return price
+
+
 def _fail(message: str) -> t.NoReturn:
     raise DjangoValidationError({FIELD: message})
 

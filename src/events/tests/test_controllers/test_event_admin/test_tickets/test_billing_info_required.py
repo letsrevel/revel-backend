@@ -219,6 +219,8 @@ class TestUpdateTierBillingRequired:
         event_ticket_tier: TicketTier,
     ) -> None:
         """Changing payment_method to online should be rejected without billing info."""
+        # An unchanged ONLINE method needs no check (#1628), so the tier must be on a different method.
+        TicketTier.objects.filter(pk=event_ticket_tier.pk).update(payment_method=TicketTier.PaymentMethod.OFFLINE)
         _make_stripe_connected(organization)
 
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
@@ -256,6 +258,8 @@ class TestUpdateTierBillingRequired:
         event_ticket_tier: TicketTier,
     ) -> None:
         """Changing to online should be rejected when billing_name is missing."""
+        # An unchanged ONLINE method needs no check (#1628), so the tier must be on a different method.
+        TicketTier.objects.filter(pk=event_ticket_tier.pk).update(payment_method=TicketTier.PaymentMethod.OFFLINE)
         _make_stripe_connected(organization)
         organization.vat_country_code = "IT"
         organization.billing_address = "Via Roma 1, 00100 Roma"

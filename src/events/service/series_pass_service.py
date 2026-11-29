@@ -52,6 +52,7 @@ from events.service.vat_service import distribute_amount_across_items
 from events.tasks import build_attendee_visibility_flags, materialize_series_pass_holders
 from events.utils.membership_access import visible_memberships
 from events.utils.series_pass_coverage import event_coverage_error, series_coverage_error
+from events.utils.tier_pricing import online_quote_floor
 from notifications.signals.series_pass import send_series_pass_cancelled, send_series_pass_purchased
 
 logger = structlog.get_logger(__name__)
@@ -98,6 +99,7 @@ def get_quote(
     passed = len(links) - len(upcoming)
     remaining = len(upcoming)
     price = max(series_pass.price - passed * series_pass.pro_rata_discount, _ZERO).quantize(Decimal("0.01"))
+    price = online_quote_floor(price, series_pass.payment_method)  # an ONLINE pass is never below the minimum (#1629)
 
     reason: str | None = None
     if not series_pass.is_active:

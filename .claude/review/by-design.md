@@ -157,3 +157,13 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: the coverage gate and the covered-event check (`assert_event_change_keeps_coverage`) refuse an `event_type` stricter than PUBLIC, a series change and `requires_ticket` True → False. They do not check `visibility`, and they do not refuse a status change of a covered event (close, draft, cancel). `event_type` controls who may get a ticket; `visibility` controls only listing. A pass purchase refuses a covered event that is not OPEN (`get_quote`, `SeriesPassPurchaseService`), and a cancel is the pro-rata path.
 - boundary: a new sale (a pass purchase) that accepts a covered event that is not OPEN is a valid finding. A holder extension (the link extension task, the activation backfill, an un-cancel and the reconcile sweep) skips CANCELLED and DRAFT events (`NO_HOLDER_TICKET_STATUSES`, #1645), so it issues a ticket for a covered event that is CLOSED; that is by design, not a finding. A holder path that issues a ticket for a DRAFT covered event is a valid finding. A path that links or issues a pass ticket for an event that is not PUBLIC is a valid finding.
 - reference: owner decisions D1 and D2, 2026-11-28 (#1600); owner decision on #1645 (skip DRAFT, keep CLOSED), 2026-11-28.
+
+## The Stripe prerequisite checks do not lock the Organization row
+- behaviour: `check_online_tier_prerequisites` (tier create and update) and the series pass checks read the Organization row without a lock. A Stripe disconnect that commits after the check can leave an ONLINE tier or pass on an organization without Stripe. This is intended: the checkout checks `is_stripe_connected` again and refuses the sale.
+- boundary: a checkout that sells an ONLINE tier or pass of an organization without Stripe is a valid finding.
+- reference: owner decision 2026-11-28 (#1628).
+
+## The Django admin does not run the API-only tier rules
+- behaviour: the Django admin tier form and the tier inline on the event page save through the model only. They do not run the ONLINE price minimum (#1629) or the Stripe prerequisite check, which live in the API services. Only trusted platform staff use the admin. The minimum is not in `TicketTier.clean` on purpose: event duplication and recurring events copy tiers as new rows, and a model rule would refuse the copy of a legacy row.
+- boundary: an API, service or non-staff path that skips the minimum or the Stripe check is a valid finding.
+- reference: review of #1602 and #1628/#1629 (2026-11-28); owner may veto.

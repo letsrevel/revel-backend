@@ -12,6 +12,7 @@ from common.models import TimeStampedModel
 from events.utils.coverage_lock import lock_row
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
 from events.utils.series_pass_coverage import event_coverage_error
+from events.utils.tier_pricing import ONLINE_MINIMUM
 
 from .event_series import EventSeries
 from .mixins import VisibilityMixin
@@ -83,6 +84,19 @@ class SeriesPass(TimeStampedModel, VisibilityMixin):
         if self.payment_method == TicketTier.PaymentMethod.FREE and self.price is not None and self.price > 0:
             raise DjangoValidationError({"price": _("A free pass cannot have a price.")})
 
+    def _validate_online_minimum(self, old: t.Mapping[str, t.Any] | None) -> None:
+        """Refuse an ONLINE pass below the online minimum; only for a new row or a changed price or method (#1629)."""
+        if old is not None and self.price == old["price"] and self.payment_method == old["payment_method"]:
+            return
+        if (
+            self.payment_method == TicketTier.PaymentMethod.ONLINE
+            and self.price is not None
+            and self.price < ONLINE_MINIMUM
+        ):
+            raise DjangoValidationError(
+                {"price": str(_("Minimum price for ONLINE payments is {}.")).format(ONLINE_MINIMUM)}
+            )
+
     def clean(self) -> None:
         """Reject unsupported payment methods, inconsistent purchasable_by values, and unsafe field changes."""
         super().clean()
@@ -111,6 +125,7 @@ class SeriesPass(TimeStampedModel, VisibilityMixin):
         )
         self._validate_sales_window(old)
         self._validate_free_price(old)
+        self._validate_online_minimum(old)
         if old is not None:
             if self.currency != old["currency"]:
                 self._assert_currency_change_allowed()

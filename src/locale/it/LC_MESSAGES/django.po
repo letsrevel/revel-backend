@@ -9073,3 +9073,6 @@ msgstr "Un livello di biglietto gratuito non può avere un prezzo."
 
 msgid "A series pass covers this event, so it must keep requiring a ticket."
 msgstr "Un pass stagionale copre questo evento, quindi deve continuare a richiedere un biglietto."
+
+msgid "Minimum price for ONLINE payments is {}."
+msgstr "Il prezzo minimo per i pagamenti ONLINE è {}."

@@ -7,9 +7,11 @@ from dataclasses import field as dataclass_field
 from decimal import Decimal
 from uuid import UUID
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, F, Max, Q, QuerySet, Value
 from django.db.models.functions import Greatest
+from django.http import Http404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -27,6 +29,7 @@ from events.models import (
     MembershipTier,
     Organization,
     Payment,
+    SeriesPass,
     Ticket,
     TicketTier,
 )
@@ -36,6 +39,8 @@ from events.service.attendee_vat_service import get_effective_vat_rate
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.coverage_lock import lock_rows
+from events.utils.tier_pricing import ONLINE_MINIMUM
 from events.utils.vat_category import ZERO_RATE_RULE_FIELDS, effective_vat_exemption_reason, is_paid_online
 
 if t.TYPE_CHECKING:
@@ -437,6 +442,23 @@ def reorder_ticket_tiers(event: Event, tier_ids: list[UUID]) -> None:
     TicketTier.objects.bulk_update(tiers_to_update, ["display_order"])
 
 
+def _assert_online_minimum(tier: TicketTier) -> None:
+    """Refuse an ONLINE tier below the online minimum when a PATCH touches price or method, or resumes sales (#1629).
+
+    The price may still be the JSON string of the payload here, so it goes through ``Decimal``.
+
+    ``TicketTierUpdateSchema`` cannot do it: its ``payment_method`` and ``price`` defaults hide the stored values.
+    The rule is not in ``TicketTier.clean`` so that a legacy row stays editable and can be duplicated.
+    """
+    if (
+        tier.payment_method == TicketTier.PaymentMethod.ONLINE
+        and tier.price is not None
+        and Decimal(tier.price) < ONLINE_MINIMUM
+    ):
+        message = str(_("Minimum price for ONLINE payments is {}.")).format(ONLINE_MINIMUM)
+        raise DjangoValidationError({"price": message})
+
+
 @transaction.atomic
 def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> TicketTier:
     """Update a ticket tier from a typed payload, validating online prerequisites and M2M restrictions.
@@ -453,6 +475,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
             but the org has no Stripe Connect.
         BillingInfoRequiredError: When transitioning to online payment, or resuming a paused online tier,
             with platform fees but the org has incomplete billing info.
+        django.core.exceptions.ValidationError: If the update leaves an ONLINE tier below the online minimum (400).
         HttpError 404: If any provided membership tier ID is invalid or belongs to another org.
 
     Note:
@@ -468,6 +491,19 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
 
         ``mode="json"`` see ``create_ticket_tier`` above.
     """
+    # Lock order SeriesPass -> TicketTier (docs/engineering-notes.md, "Lock order"). The caller's ``tier`` may be
+    # stale: the locked row below is the one that every check and write after it uses (#1628).
+    lock_rows(SeriesPass, set(tier.series_pass_links.values_list("series_pass_id", flat=True)))
+    locked = (
+        TicketTier.objects.select_for_update(no_key=True, of=("self",))
+        .select_related("event__organization")
+        .filter(pk=tier.pk)
+        .first()
+    )
+    if locked is None:
+        raise Http404
+    tier = locked
+
     payload_dict = payload.model_dump(exclude_unset=True, mode="json")
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
@@ -479,7 +515,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     # ``payload.payment_method`` defaults to OFFLINE on the schema, so only ``payload_dict`` (built
     # with ``exclude_unset``) can tell a sent value from the default; fall back to the stored one.
     resuming = payload.sales_paused is False and tier.sales_paused
-    if "payment_method" in payload_dict or resuming:
+    # A sent method that equals the stored one is no change: a client may send it back with every edit, and an
+    # organization that lost Stripe must still be able to save an ONLINE tier (#1628).
+    method_changed = "payment_method" in payload_dict and payload_dict["payment_method"] != tier.payment_method
+    if method_changed or resuming:
         effective_method = TicketTier.PaymentMethod(payload_dict.get("payment_method", tier.payment_method))
         check_online_tier_prerequisites(tier.event.organization, effective_method)
 
@@ -496,6 +535,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     # without a reason stays editable otherwise.
     if payload_dict.keys() & ZERO_RATE_RULE_FIELDS or resuming:
         _assert_zero_rate_has_exemption_reason(tier, tier.event.organization)
+
+    # Resuming puts the tier back on sale, so it gets the minimum too, like the Stripe and zero-rate checks above.
+    if payload_dict.keys() & {"price", "payment_method"} or resuming:
+        _assert_online_minimum(tier)
 
     # Membership-tier links go BEFORE the save so its full_clean() sees them: one PATCH may switch
     # MEMBERS + restricted[X] to NON_MEMBERS + restricted[] + excluded[X]. A ValidationError rolls

@@ -9090,3 +9090,6 @@ msgstr "Eine kostenlose Kategorie kann keinen Preis haben."
 
 msgid "A series pass covers this event, so it must keep requiring a ticket."
 msgstr "Ein Serienpass deckt dieses Event ab, daher muss es weiterhin ein Ticket erfordern."
+
+msgid "Minimum price for ONLINE payments is {}."
+msgstr "Der Mindestpreis für ONLINE-Zahlungen beträgt {}."
