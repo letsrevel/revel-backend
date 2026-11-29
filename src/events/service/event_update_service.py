@@ -279,7 +279,9 @@ def update_status(
         that covers the event, whatever the new status is (OPEN, CLOSED or
         DRAFT): a pass bought while the event was CANCELLED has no ticket for
         it (#1494). The task skips holders that already have one and checks
-        capacity. A transition between two other statuses does not dispatch.
+        capacity. It gives no ticket for a DRAFT event: the reconcile sweep
+        issues it once the event is OPEN or CLOSED (#1645). A transition
+        between two other statuses does not dispatch.
       * On transition to CANCELLED with ``refund_tickets=True``, ALWAYS
         dispatches the bulk cancel-and-refund sweep on commit —
         ``tickets_refund_started_at`` is stamped only the first time (a no-op
