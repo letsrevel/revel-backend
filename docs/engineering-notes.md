@@ -509,7 +509,8 @@ turn on a delayed method (for example SEPA debit) in the Stripe Dashboard. For s
 `checkout.session.completed` arrives with `payment_status=unpaid`: the handler logs
 `stripe_session_unresolved_payment` and changes nothing. The money arrives later in
 `checkout.session.async_payment_succeeded`, which goes to the same completion handler (same lock order,
-same orphan refund, same replay). `checkout.session.async_payment_failed` only logs
+same orphan refund, same replay). A membership subscription checkout skips the async success: its
+completion already ran the subscription handler, and `invoice.paid` activates it. `checkout.session.async_payment_failed` only logs
 `stripe_session_async_payment_failed`; the expiry sweep frees the places. A success that arrives after the
 sweep deleted the rows is refunded in full as an orphan (#1489). Real SEPA debit settles in days, which is
 longer than the payment hold, so today it is always refunded (#1662). Pix confirms within the hold and

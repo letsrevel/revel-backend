@@ -169,6 +169,27 @@ class TestTicketAsyncPayment:
         (line,) = [log for log in logs if log["event"] == "stripe_session_async_payment_failed"]
         assert line["session_id"] == "cs_pix"
 
+    @pytest.mark.parametrize(
+        ("mode", "metadata"),
+        [("subscription", {}), ("payment", {"membership_subscription_id": "00000000-0000-0000-0000-000000000001"})],
+    )
+    def test_async_success_skips_subscription_checkouts(
+        self, mode: str, metadata: dict[str, str], django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        """The completion already ran the subscription handler. The async success must not run it again."""
+        succeeded = _event(
+            "checkout.session.async_payment_succeeded", "cs_sub", paid=True, event_id="evt_s", metadata=metadata
+        )
+        succeeded.data.object["mode"] = mode
+        with patch(
+            "events.service.stripe_webhooks.StripeEventHandler.handle_subscription_checkout_completed"
+        ) as sub_handler:
+            _deliver(succeeded, django_capture_on_commit_callbacks)
+            _deliver(succeeded, django_capture_on_commit_callbacks)  # redelivery goes through replay()
+
+        sub_handler.assert_not_called()
+        assert StripeWebhookEvent.objects.get(event_id="evt_s").outcome == StripeWebhookEvent.Outcome.HANDLED
+
 
 class TestLateSuccessAfterSweep:
     def test_async_success_after_the_sweep_refunds_the_orphan(

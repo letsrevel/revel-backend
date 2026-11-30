@@ -146,7 +146,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             # Delayed payment methods (e.g. SEPA debit): the completion arrives "unpaid" and the money
             # arrives later in one of these two events (#1661). A success carries the same session as a
             # card completion, so it reuses the completion handler (and its lock order and orphan refund).
-            "checkout.session.async_payment_succeeded": self.handle_checkout_session_completed,
+            "checkout.session.async_payment_succeeded": self.handle_checkout_session_async_payment_succeeded,
             "checkout.session.async_payment_failed": self.handle_checkout_session_async_payment_failed,
             "account.updated": self.handle_account_updated,
             "charge.refunded": self.handle_charge_refunded,
@@ -193,7 +193,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         """
         replayers: dict[str, t.Callable[[stripe.Event], None]] = {
             "checkout.session.completed": self.replay_checkout_session_completed,
-            "checkout.session.async_payment_succeeded": self.replay_checkout_session_completed,
+            "checkout.session.async_payment_succeeded": self.replay_checkout_session_async_payment_succeeded,
             "charge.refunded": self.replay_charge_refunded,
             # Same credit-note retry: a refund that succeeded at refund.updated may have lost its enqueue (#1507).
             "refund.updated": self.replay_charge_refunded,
@@ -445,6 +445,31 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             total_amount=float(sum(p.amount for p in payments)),
             currency=payments[0].currency,
         )
+
+    @staticmethod
+    def _is_subscription_session(session: t.Any) -> bool:
+        """Return True for a membership subscription checkout (no Payment or Ticket rows)."""
+        return session.get("mode") == "subscription" or bool(
+            (session.get("metadata") or {}).get("membership_subscription_id")
+        )
+
+    def handle_checkout_session_async_payment_succeeded(self, event: stripe.Event) -> None:
+        """Confirm a ticket or series-pass checkout whose delayed payment succeeded (#1661).
+
+        A subscription checkout is skipped: its completion already linked the row, and ``invoice.paid``
+        activates it. Running the subscription handler again would report a terminal-row incident twice.
+        """
+        session = event.data.object
+        if self._is_subscription_session(session):
+            logger.info("stripe_subscription_async_payment_succeeded_skipped", session_id=session["id"])
+            return
+        self.handle_checkout_session_completed(event)
+
+    def replay_checkout_session_async_payment_succeeded(self, event: stripe.Event) -> None:
+        """Replay a redelivered delayed-payment success; subscription checkouts are skipped, as in the handler."""
+        if self._is_subscription_session(event.data.object):
+            return
+        self.replay_checkout_session_completed(event)
 
     def handle_checkout_session_async_payment_failed(self, event: stripe.Event) -> None:
         """Log a delayed payment that failed (#1661); change nothing.
