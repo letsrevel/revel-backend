@@ -9,7 +9,7 @@ FEATURE_LLM_EVALUATION: bool = config("FEATURE_LLM_EVALUATION", default=True, ca
 FEATURE_MALWARE_SCAN: bool = config("FEATURE_MALWARE_SCAN", default=True, cast=bool)
 FEATURE_TELEGRAM: bool = config("FEATURE_TELEGRAM", default=True, cast=bool)
 FEATURE_ORGANIZATION_CREATION: bool = config("FEATURE_ORGANIZATION_CREATION", default=True, cast=bool)
-# On by default since 3.4.1 (#1665): set it to False to opt out. `run_post_deploy` runs no task when it is False (#1508).
+# On by default since 3.4.1 (#1665): set it to False to opt out. `run_post_deploy` runs no task if False (#1508).
 FEATURE_POST_DEPLOY_TASKS: bool = config("FEATURE_POST_DEPLOY_TASKS", default=True, cast=bool)
 
 # Observability is a deployment capability, so it lives here under the FEATURE_ prefix.
