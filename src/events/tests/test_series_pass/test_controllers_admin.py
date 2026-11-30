@@ -519,7 +519,7 @@ def test_add_series_pass_tier_links_creates_and_dispatches_materialization(
     )
     payload = [{"event_id": str(event.id), "tier_id": str(ticket_tier.id)}]
 
-    with patch("events.service.series_pass_service.materialize_series_pass_holders.delay") as mock_delay:
+    with patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay:
         with django_capture_on_commit_callbacks(execute=True):
             response = _post_json(organization_owner_client, url, payload)
 

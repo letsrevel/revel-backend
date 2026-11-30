@@ -339,7 +339,7 @@ class TestAddTierLinksDispatch:
         series_pass_payload_links: list[TierLinkInput],
         django_capture_on_commit_callbacks: t.Any,
     ) -> None:
-        with patch("events.service.series_pass_service.materialize_series_pass_holders.delay") as mock_delay:
+        with patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay:
             with django_capture_on_commit_callbacks(execute=True):
                 series_pass_service.add_tier_links(series_pass, series_pass_payload_links, materialize=True)
 
@@ -353,7 +353,7 @@ class TestAddTierLinksDispatch:
     ) -> None:
         """The dispatch is robust: the reconcile sweep issues the tickets later (#1536)."""
         with patch(
-            "events.service.series_pass_service.materialize_series_pass_holders.delay",
+            "events.service.series_pass_admin_service.materialize_series_pass_holders.delay",
             side_effect=ConnectionError("broker down"),
         ) as mock_delay:
             with django_capture_on_commit_callbacks(execute=True):
@@ -369,7 +369,7 @@ class TestAddTierLinksDispatch:
         series_pass_payload_links: list[TierLinkInput],
         django_capture_on_commit_callbacks: t.Any,
     ) -> None:
-        with patch("events.service.series_pass_service.materialize_series_pass_holders.delay") as mock_delay:
+        with patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay:
             with django_capture_on_commit_callbacks(execute=True):
                 series_pass_service.add_tier_links(series_pass, series_pass_payload_links, materialize=False)
 
