@@ -504,6 +504,19 @@ failure is not a Prometheus metric (Celery exports none); it alerts through the 
 event. The replay path never refunds: a duplicate delivery can arrive after the rows of a confirmed sale
 were deleted with the account.
 
+**Delayed payment methods (#1661).** Checkout does not set `payment_method_types`, so an organizer can
+turn on a delayed method (for example SEPA debit) in the Stripe Dashboard. For such a method,
+`checkout.session.completed` arrives with `payment_status=unpaid`: the handler logs
+`stripe_session_unresolved_payment` and changes nothing. The money arrives later in
+`checkout.session.async_payment_succeeded`, which goes to the same completion handler (same lock order,
+same orphan refund, same replay). A membership subscription checkout skips the async success: its
+completion already ran the subscription handler, and `invoice.paid` activates it. `checkout.session.async_payment_failed` only logs
+`stripe_session_async_payment_failed`; the expiry sweep frees the places. A success that arrives after the
+sweep deleted the rows is refunded in full as an orphan (#1489). Real SEPA debit settles in days, which is
+longer than the payment hold, so today it is always refunded (#1662). Pix confirms within the hold and
+arrives as a `paid` completion. After a deploy that adds these event types, run
+`provision_stripe_webhooks --sync`.
+
 Organizations use Standard Connect accounts, so the Connect webhook also gets sessions that other
 software created on those accounts. A session counts as Revel's only when all of these are true:
 
