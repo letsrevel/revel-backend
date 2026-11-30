@@ -115,8 +115,9 @@ already-provisioned endpoints keep their old subscription list until they are sy
 
 The sync now runs automatically. A post-deploy task has an id derived from a hash of both
 lists (`events/post_deploy.py::webhook_sync_task_id`), so each edit to the lists runs the sync
-once on the next deploy. The infra `post_deploy` service runs it (letsrevel/infra#92), and
-self-hosted instances run it by default (`FEATURE_POST_DEPLOY_TASKS=True`). Check the result with
+once when the runner next runs. The runner is `manage.py run_post_deploy`. The infra deploy runs it
+after letsrevel/infra#92 ships; until then, run it by hand. Self-hosted instances have the flag on by
+default (`FEATURE_POST_DEPLOY_TASKS=True`). Check the result with
 `manage.py post_deploy_status`. The manual command below stays as a fallback. Run the command with `--sync`, which updates **both** the platform and the
 Connect endpoint at the URL (it requires exactly one of each):
 

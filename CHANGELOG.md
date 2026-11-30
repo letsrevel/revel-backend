@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Post-deploy tasks now run by default (`FEATURE_POST_DEPLOY_TASKS` defaults to `True`; set it to `False` to opt out). A new post-deploy task syncs the Stripe webhook endpoints whenever a release changes the event lists, so the manual `provision_stripe_webhooks --sync` step is no longer needed after a release.
+- Post-deploy tasks now run by default (`FEATURE_POST_DEPLOY_TASKS` defaults to `True`; set it to `False` to opt out). A new post-deploy task syncs the Stripe webhook endpoints whenever a release changes the event lists, so the manual `provision_stripe_webhooks --sync` step is no longer needed after a release once the deploy runs `manage.py run_post_deploy` (infra#92).
 
 ### Deployment
 

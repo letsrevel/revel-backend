@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed (2026-11-22). Issue #1508. This ADR covers a proof of concept (PoC) only. The PoC changes no
-production behaviour: the runner is behind `FEATURE_POST_DEPLOY_TASKS`, which is on by default since 3.4.1 (#1665).
+Proposed (2026-11-22). Issue #1508. The PoC shipped behind `FEATURE_POST_DEPLOY_TASKS`. Since 3.4.1 (#1665)
+the flag is on by default, and the runner runs the registered tasks when `run_post_deploy` is called.
 
 ## Context
 
@@ -47,7 +47,7 @@ Recommended: a one-shot compose service `post_deploy`.
 - For a plain `docker compose pull && docker compose up -d` with `latest`, the same service runs on `up`. It must run
   after `migrate`. Use `depends_on` with the condition that `web` is healthy. Alternatively, the command
   runs `migrate` first. `migrate` is idempotent.
-- The wiring is a follow-up. The PoC has the command only.
+- The wiring into the deploy is a follow-up (letsrevel/infra#92). Until it ships, call the command by hand.
 
 ### 3. Ordering
 
