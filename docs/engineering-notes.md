@@ -239,13 +239,6 @@ is gone. So the two never overlap: the checkout commits first and the deletion s
 checkout and keeps an issued ticket with its holder snapshot), or the deletion commits first and the checkout writes
 nothing. The data-export task takes the same lock for the whole export.
 
-**Organization ownership (#1669, #1668).** A user owns at most one organization, except a superuser. The service
-enforces it, not the database: `organization_service.lock_user_and_check_can_own(user)` locks the user's row
-`FOR NO KEY UPDATE` and then checks `owned_organizations`, so two concurrent creates cannot both pass.
-`create_organization` calls it, and the ownership transfer (#1668) must call it for the new owner before it locks
-the `Organization` row. `confirm_account_deletion` takes the same user-row lock before its owner check; it is the
-place to cancel the user's open transfers. The superuser admin can still assign any owner.
-
 - The mode is `FOR NO KEY UPDATE` on both sides, not `FOR UPDATE` plus `FOR KEY SHARE`. Django's foreign keys are
   deferred, so every transaction that inserts a row for the account takes `FOR KEY SHARE` on the account row at its
   commit, while it still holds its other locks. `FOR NO KEY UPDATE` does not conflict with that, so the deletion
@@ -266,6 +259,14 @@ place to cancel the user's open transfers. The superuser admin can still assign 
   an erased holder must still get these tickets. They take the holder snapshot from the pass. A materialization
   that overlaps the erasure itself can write a ticket without the snapshot; staff then see "Deleted user".
   The threaded tests are in `events/tests/test_account_erasure/test_serialization.py`.
+
+**Organization ownership (#1669, #1668).** A user owns at most one organization, except a superuser. The service
+enforces it, not the database: `organization_service.lock_user_and_check_can_own(user)` locks the user's row
+`FOR NO KEY UPDATE` and then checks `owned_organizations`, so two concurrent creates cannot both pass.
+`create_organization` calls it, and the ownership transfer (#1668) must call it for the new owner before it locks
+the `Organization` row: the user row comes first, as in the chain above (the chain does not list `Organization`).
+`confirm_account_deletion` takes the same user-row lock before its owner check; it is the place to cancel the
+user's open transfers. The superuser admin can still assign any owner.
 
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:

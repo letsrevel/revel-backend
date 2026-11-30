@@ -406,15 +406,16 @@ def test_owner_change_does_not_move_payouts(
     """After an ownership change the payout still goes to the referral pinned on the organization."""
     new_owner = django_user_model.objects.create_user(username="new@example.com", email="new@example.com", password="p")
     referrer2 = django_user_model.objects.create_user(username="r2@example.com", email="r2@example.com", password="p")
+    assert organization.referral_id == referral.pk
+    organization.owner = new_owner
+    organization.save()
+    # The new owner's referral is recorded after the transfer: its signal sees the organization but must not
+    # move the existing pin.
     referral2 = Referral.objects.create(
         referral_code=ReferralCode.objects.create(user=referrer2, code="REF300"),
         referred_user=new_owner,
         revenue_share_percent=Decimal("10.00"),
     )
-    # The second referral is saved after the organization exists: its signal must not move the pin.
-    assert organization.referral_id == referral.pk
-    organization.owner = new_owner
-    organization.save()
     organization.refresh_from_db()
     assert organization.referral_id == referral.pk
 
