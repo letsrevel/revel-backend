@@ -147,7 +147,7 @@ def test_offline_confirm_and_backfill_grant(
     # Extension while PENDING: the extension task skips the pending holder; the confirm backfills it.
     new_event, _ = _link(organization, event_series, series_pass, day_member_tier, "sp-late", timedelta(days=9))
 
-    with patch("events.service.series_pass_service.send_series_pass_purchased"):
+    with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
         series_pass_service.confirm_held_pass_payment(held_pass)
 
     _assert_window_records(held_pass, [*events, new_event], day_member_tier)
@@ -214,7 +214,7 @@ def test_online_pass_stripe_activation_and_backfill_grant(
     stripe_event.type = data["type"]
     stripe_event.data = MagicMock()
     stripe_event.data.object = session_obj
-    with patch("events.service.series_pass_service.send_series_pass_purchased"):
+    with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
         StripeEventHandler(stripe_event).handle_checkout_session_completed(stripe_event)
 
     _assert_window_records(held_pass, [*events, new_event], day_member_tier)
@@ -276,7 +276,7 @@ def test_confirm_grant_writes_are_constant_per_buyer_for_one_and_four_events(
         )  # fmt: skip
         series_pass_service.materialize_tickets(held_pass, links, Ticket.TicketStatus.PENDING)
         with (
-            patch("events.service.series_pass_service.send_series_pass_purchased"),
+            patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
             patch(_EVIDENCE, return_value=None),
             CaptureQueriesContext(connection) as ctx,
         ):

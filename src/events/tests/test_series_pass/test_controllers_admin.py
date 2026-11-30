@@ -750,7 +750,7 @@ def test_confirm_series_pass_payment_activates_pass_and_tickets_and_notifies_onc
         kwargs={"series_id": offline_series_pass.event_series_id, "held_pass_id": pending_offline_held_pass.pk},
     )
 
-    with patch("events.service.series_pass_service.send_series_pass_purchased") as mock_notify:
+    with patch("events.service.series_pass_holder_service.send_series_pass_purchased") as mock_notify:
         with django_capture_on_commit_callbacks(execute=True):
             response = organization_owner_client.post(url)
 

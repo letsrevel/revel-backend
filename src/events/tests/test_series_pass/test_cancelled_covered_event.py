@@ -145,7 +145,7 @@ def test_offline_confirm_backfill_skips_cancelled_event(
     late_open, _ = _cover(series_pass, "late-open", days=10)
     late_cancelled, _ = _cover(series_pass, "late-cancelled", days=11, status=CANCELLED)
 
-    with patch("events.service.series_pass_service.send_series_pass_purchased"):
+    with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
         series_pass_service.confirm_held_pass_payment(held_pass)
 
     ticketed = set(Ticket.objects.filter(held_pass=held_pass).values_list("event_id", flat=True))

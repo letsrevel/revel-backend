@@ -135,7 +135,7 @@ class TestMaterializeSeriesPassHolders:
     ) -> None:
         """bulk_create skips post_save: one rebuild per new event, not one per holder (#1309)."""
         with patch("notifications.signals.series_pass.send_series_pass_extended"):
-            with patch("events.service.series_pass_service.build_attendee_visibility_flags") as task:
+            with patch("events.service.series_pass_holder_service.build_attendee_visibility_flags") as task:
                 with django_capture_on_commit_callbacks(execute=True):
                     materialize_series_pass_holders(str(series_pass.id), new_event_ids)
 
@@ -167,7 +167,7 @@ class TestMaterializeSeriesPassHolders:
         with (
             patch("notifications.signals.series_pass.send_series_pass_extended"),
             patch.object(series_pass_service, "materialize_tickets", side_effect=fail_on_second_holder),
-            patch("events.service.series_pass_service.build_attendee_visibility_flags") as task,
+            patch("events.service.series_pass_holder_service.build_attendee_visibility_flags") as task,
             django_capture_on_commit_callbacks(execute=True),
             pytest.raises(RuntimeError),
         ):

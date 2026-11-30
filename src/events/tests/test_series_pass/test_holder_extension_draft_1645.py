@@ -28,7 +28,7 @@ OPEN = Event.EventStatus.OPEN
 def _no_emails() -> t.Iterator[None]:
     with (
         patch("notifications.signals.series_pass.send_series_pass_extended"),
-        patch("events.service.series_pass_service.send_series_pass_purchased"),
+        patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
     ):
         yield
 

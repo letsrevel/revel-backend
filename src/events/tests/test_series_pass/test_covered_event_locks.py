@@ -509,7 +509,7 @@ class TestStatusChangeBeforeTheEventLock:
 
         with (
             patch.object(series_pass_event_checks, "lock_events_and_find_full", side_effect=start_then_lock),
-            patch("events.service.series_pass_service.send_series_pass_purchased"),
+            patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
         ):
             series_pass_service.confirm_held_pass_payment(held_pass)
 
@@ -576,7 +576,7 @@ class TestStatusChangeBeforeTheEventLock:
 
         with (
             patch.object(series_pass_event_checks, name, side_effect=delete_then_continue),
-            patch("events.service.series_pass_service.send_series_pass_purchased"),
+            patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
         ):
             series_pass_service.confirm_held_pass_payment(held_pass)
 
@@ -594,7 +594,7 @@ class TestStatusChangeBeforeTheEventLock:
 
         with (
             _status_change_before_the_event_lock(late, CANCELLED),
-            patch("events.service.series_pass_service.send_series_pass_purchased"),
+            patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
         ):
             series_pass_service.confirm_held_pass_payment(held_pass)
 

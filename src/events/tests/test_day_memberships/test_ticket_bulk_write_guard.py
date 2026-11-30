@@ -28,10 +28,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("events/service/batch_ticket_service/tickets.py", "create_tickets"): (
         "bulk_create; calls day_membership_service.on_tickets_issued"
     ),
-    ("events/service/series_pass_service.py", "materialize_tickets"): (
+    ("events/service/series_pass_holder_service.py", "materialize_tickets"): (
         "bulk_create; calls day_membership_service.on_tickets_issued"
     ),
-    ("events/service/series_pass_service.py", "confirm_held_pass_payment"): (
+    ("events/service/series_pass_holder_service.py", "confirm_held_pass_payment"): (
         "PENDING->ACTIVE bulk_update; calls day_membership_service.on_tickets_issued with old_status=PENDING"
     ),
     ("events/tasks/refunds.py", "refund_one_cancelled_event_ticket"): (

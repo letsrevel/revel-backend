@@ -35,9 +35,9 @@ def test_a_lost_rebuild_after_an_offline_confirm_is_recovered(
     Ticket.objects.filter(held_pass=held_pass).update(updated_at=three_days_ago, created_at=three_days_ago)
 
     with (
-        patch("events.service.series_pass_service.send_series_pass_purchased"),
+        patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
         patch(
-            "events.service.series_pass_service.build_attendee_visibility_flags.delay",
+            "events.service.series_pass_holder_service.build_attendee_visibility_flags.delay",
             side_effect=ConnectionError("broker down"),  # the lost rebuild
         ) as lost,
         django_capture_on_commit_callbacks(execute=True),
