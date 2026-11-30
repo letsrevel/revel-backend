@@ -1,9 +1,12 @@
 """Tests for organization creation and contact-email verification in organization_service."""
 
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -185,6 +188,79 @@ class TestCreateOrganization:
             contact_email="contact@example.com",
         )
         assert org.pk is not None
+
+    @patch("events.tasks.send_organization_contact_email_verification.delay")
+    def test_create_organization_locks_owner_row(self, _mock_send_email: MagicMock, nonmember_user: RevelUser) -> None:
+        """The owner's user row is locked FOR NO KEY UPDATE before the one-organization check (#1669)."""
+        with CaptureQueriesContext(connection) as ctx:
+            organization_service.create_organization(
+                owner=nonmember_user, name="Locked Org", contact_email="contact@example.com"
+            )
+
+        assert any("accounts_reveluser" in q["sql"] and "FOR NO KEY UPDATE" in q["sql"] for q in ctx.captured_queries)
+
+    @patch("events.tasks.send_organization_contact_email_verification.delay")
+    def test_create_organization_second_for_same_owner_rejected(
+        self, _mock_send_email: MagicMock, nonmember_user: RevelUser
+    ) -> None:
+        """A second organization for the same owner raises the existing 400."""
+        organization_service.create_organization(owner=nonmember_user, name="First Org", contact_email="a@example.com")
+
+        with pytest.raises(HttpError) as exc_info:
+            organization_service.create_organization(
+                owner=nonmember_user, name="Second Org", contact_email="b@example.com"
+            )
+
+        assert exc_info.value.status_code == 400
+        assert Organization.objects.filter(owner=nonmember_user).count() == 1
+
+    @patch("events.tasks.send_organization_contact_email_verification.delay")
+    def test_superuser_may_own_a_second_organization(
+        self, _mock_send_email: MagicMock, nonmember_user: RevelUser
+    ) -> None:
+        """Superusers are exempt from the one-organization rule (#1669)."""
+        nonmember_user.is_superuser = True
+        nonmember_user.save(update_fields=["is_superuser"])
+        organization_service.create_organization(owner=nonmember_user, name="First Org", contact_email="a@example.com")
+
+        organization_service.create_organization(owner=nonmember_user, name="Second Org", contact_email="b@example.com")
+
+        assert Organization.objects.filter(owner=nonmember_user).count() == 2
+
+    def test_concurrent_create_waits_for_the_lock_and_is_refused(self, nonmember_user: RevelUser) -> None:
+        """A create that overlaps another create for the same owner waits on the user row, then gets 400 (#1669).
+
+        Without the lock, the second create cannot see the first, uncommitted organization and both succeed.
+        Needs ``transaction=True``: the two creates run on two connections.
+        """
+        errors: list[BaseException] = []
+
+        def second_create() -> None:
+            try:
+                with patch("events.tasks.send_organization_contact_email_verification.delay"):
+                    organization_service.create_organization(
+                        owner=nonmember_user, name="Second Org", contact_email="b@example.com"
+                    )
+            except BaseException as exc:  # handed to the main thread
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        worker = threading.Thread(target=second_create)
+        with transaction.atomic(), patch("events.tasks.send_organization_contact_email_verification.delay"):
+            organization_service.create_organization(
+                owner=nonmember_user, name="First Org", contact_email="a@example.com"
+            )
+            worker.start()
+            worker.join(timeout=1.0)
+            assert worker.is_alive(), "the second create must wait for the first create's user-row lock"
+        worker.join(timeout=10.0)
+
+        assert not worker.is_alive()
+        assert len(errors) == 1
+        assert isinstance(errors[0], HttpError)
+        assert errors[0].status_code == 400
+        assert Organization.objects.filter(owner=nonmember_user).count() == 1
 
 
 @pytest.mark.django_db(transaction=True)

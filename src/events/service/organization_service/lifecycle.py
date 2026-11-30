@@ -40,6 +40,31 @@ _MEMBERSHIP_POLICY_FIELDS = (
 )
 
 
+def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
+    """Lock the user's row and refuse when the user may not own one more organization.
+
+    A user owns at most one organization; superusers are exempt (#1669). The lock serializes every path that makes
+    the user an owner, so two concurrent calls cannot both pass the check. Call it inside a transaction, before any
+    ``Organization`` row lock: the lock order is the user row, then the organization. Organization creation and the
+    ownership transfer (#1668) both use it.
+
+    Args:
+        user: The user who is to become an owner.
+
+    Returns:
+        The locked user row, read fresh from the database.
+
+    Raises:
+        HttpError: 400 if the user is not a superuser and already owns an organization.
+    """
+    locked = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+    if not locked.is_superuser and Organization.objects.filter(owner=locked).exists():
+        raise HttpError(
+            400, str(_("You already own an organization. Only one organization per user as owner is allowed."))
+        )
+    return locked
+
+
 @transaction.atomic
 def create_organization(
     owner: RevelUser,
@@ -71,7 +96,7 @@ def create_organization(
         The created Organization instance
 
     Raises:
-        HttpError: If the user already owns an organization
+        HttpError: If the user already owns an organization and is not a superuser
     """
     if offending := find_reserved_token(name):
         raise HttpError(
@@ -79,13 +104,7 @@ def create_organization(
             str(_('The name contains a reserved word: "%(token)s". Please choose a different name.'))
             % {"token": offending},
         )
-    # Lock the owner's row first, so two concurrent creates cannot both pass the check below. Lock order for
-    # ownership changes (#1668): the user row, then the organization. The unique constraint on owner is the backstop.
-    RevelUser.objects.select_for_update().filter(pk=owner.pk).exists()
-    if Organization.objects.filter(owner=owner).exists():
-        raise HttpError(
-            400, str(_("You already own an organization. Only one organization per user as owner is allowed."))
-        )
+    lock_user_and_check_can_own(owner)
 
     # Check if contact email matches user email and is verified
     contact_email_verified = False

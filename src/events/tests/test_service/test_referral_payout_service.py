@@ -179,9 +179,9 @@ def test_no_referrals() -> None:
 
 
 def test_referral_no_org(referral: Referral) -> None:
-    """Test referral where referred user has no organizations is skipped."""
+    """Test a referral with no pinned organization is not iterated at all."""
     result = calculate_payouts_for_period(PERIOD_START, PERIOD_END)
-    assert result == {"created": 0, "skipped": 1}
+    assert result == {"created": 0, "skipped": 0}
 
 
 def test_referral_no_payments(referral: Referral, organization: Organization) -> None:
@@ -296,10 +296,22 @@ def test_zero_net_fees_skipped(referral: Referral, tier: TicketTier, buyer: Reve
     assert not ReferralPayout.objects.exists()
 
 
-def test_multiple_organizations_aggregated(referral: Referral, referred_user: RevelUser, buyer: RevelUser) -> None:
-    """Test that fees from multiple orgs owned by the referred user are aggregated."""
+def test_multiple_organizations_aggregated(
+    referral: Referral,
+    referred_user: RevelUser,
+    buyer: RevelUser,
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """Test that fees from several organizations pinned to one referral are aggregated.
+
+    An owner can own one organization only, so the first organization changes owner before the second is created.
+    """
+    other = django_user_model.objects.create_user(username="other@example.com", email="other@example.com", password="p")
     org1 = Organization.objects.create(name="Org One", owner=referred_user)
+    org1.owner = other
+    org1.save()
     org2 = Organization.objects.create(name="Org Two", owner=referred_user)
+    assert org1.referral_id == org2.referral_id == referral.pk
 
     now = timezone.now()
     event1 = Event.objects.create(organization=org1, name="Event 1", start=now, end=now + datetime.timedelta(hours=2))
@@ -365,7 +377,7 @@ def test_multiple_referrals(
         created_at=timezone.make_aware(datetime.datetime(2026, 2, 15, 12, 0)),
     )
 
-    # Second referral with no org (will be skipped)
+    # Second referral with no pinned org (not iterated)
     referrer2 = django_user_model.objects.create_user(
         username="referrer2@example.com", email="referrer2@example.com", password="pass"
     )
@@ -381,7 +393,102 @@ def test_multiple_referrals(
 
     result = calculate_payouts_for_period(PERIOD_START, PERIOD_END)
 
-    assert result == {"created": 1, "skipped": 1}
+    assert result == {"created": 1, "skipped": 0}
+
+
+def test_owner_change_does_not_move_payouts(
+    referral: Referral,
+    organization: Organization,
+    tier: TicketTier,
+    buyer: RevelUser,
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """After an ownership change the payout still goes to the referral pinned on the organization."""
+    new_owner = django_user_model.objects.create_user(username="new@example.com", email="new@example.com", password="p")
+    referrer2 = django_user_model.objects.create_user(username="r2@example.com", email="r2@example.com", password="p")
+    referral2 = Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=referrer2, code="REF300"),
+        referred_user=new_owner,
+        revenue_share_percent=Decimal("10.00"),
+    )
+    # The second referral is saved after the organization exists: its signal must not move the pin.
+    assert organization.referral_id == referral.pk
+    organization.owner = new_owner
+    organization.save()
+    organization.refresh_from_db()
+    assert organization.referral_id == referral.pk
+
+    _create_payment(
+        tier,
+        buyer,
+        platform_fee=Decimal("10.00"),
+        platform_fee_net=Decimal("10.00"),
+        created_at=timezone.make_aware(datetime.datetime(2026, 2, 15, 12, 0)),
+    )
+
+    result = calculate_payouts_for_period(PERIOD_START, PERIOD_END)
+
+    assert result == {"created": 1, "skipped": 0}
+    payout = ReferralPayout.objects.get(referral=referral)
+    assert payout.net_platform_fees == Decimal("10.00")
+    assert payout.payout_amount == Decimal("1.50")
+    assert not ReferralPayout.objects.filter(referral=referral2).exists()
+
+
+def test_owner_change_does_not_move_membership_fees(
+    referral: Referral,
+    organization: Organization,
+    subscription: MembershipSubscription,
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """Membership fees of a transferred organization still go to the pinned referral, not the new owner's."""
+    new_owner = django_user_model.objects.create_user(username="new@example.com", email="new@example.com", password="p")
+    referrer2 = django_user_model.objects.create_user(username="r2@example.com", email="r2@example.com", password="p")
+    referral2 = Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=referrer2, code="REF301"),
+        referred_user=new_owner,
+        revenue_share_percent=Decimal("10.00"),
+    )
+    organization.owner = new_owner
+    organization.save()
+    _create_membership_payment(
+        subscription,
+        platform_fee=Decimal("2.44"),
+        platform_fee_net=Decimal("2.00"),
+        created_at=timezone.make_aware(datetime.datetime(2026, 2, 5, 12, 0)),
+    )
+
+    result = calculate_payouts_for_period(PERIOD_START, PERIOD_END)
+
+    assert result == {"created": 1, "skipped": 0}
+    assert ReferralPayout.objects.get(referral=referral).net_platform_fees == Decimal("2.00")
+    assert not ReferralPayout.objects.filter(referral=referral2).exists()
+
+
+def test_payout_survives_referred_user_deletion(
+    referral: Referral,
+    organization: Organization,
+    tier: TicketTier,
+    buyer: RevelUser,
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """A null referred_user (account deleted, SET_NULL) does not stop the payout on a pinned organization."""
+    new_owner = django_user_model.objects.create_user(username="new@example.com", email="new@example.com", password="p")
+    organization.owner = new_owner
+    organization.save()
+    Referral.objects.filter(pk=referral.pk).update(referred_user=None)
+    _create_payment(
+        tier,
+        buyer,
+        platform_fee=Decimal("10.00"),
+        platform_fee_net=Decimal("10.00"),
+        created_at=timezone.make_aware(datetime.datetime(2026, 2, 15, 12, 0)),
+    )
+
+    result = calculate_payouts_for_period(PERIOD_START, PERIOD_END)
+
+    assert result == {"created": 1, "skipped": 0}
+    assert ReferralPayout.objects.get(referral=referral).payout_amount == Decimal("1.50")
 
 
 @patch("django.utils.timezone.now")

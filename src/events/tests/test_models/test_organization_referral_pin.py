@@ -1,0 +1,68 @@
+"""Tests for the referral pin on Organization (#1669)."""
+
+import typing as t
+from decimal import Decimal
+
+import pytest
+
+from accounts.models import Referral, ReferralCode, RevelUser
+from events.models import Organization
+
+pytestmark = pytest.mark.django_db
+
+
+def _user(model: t.Type[RevelUser], name: str) -> RevelUser:
+    return model.objects.create_user(username=f"{name}@example.com", email=f"{name}@example.com", password="pass")
+
+
+def _referral(model: t.Type[RevelUser], referred: RevelUser, code: str, percent: str = "10.00") -> Referral:
+    return Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=_user(model, f"referrer-{code}"), code=code),
+        referred_user=referred,
+        revenue_share_percent=Decimal(percent),
+    )
+
+
+def test_organization_created_by_referred_user_is_pinned(django_user_model: t.Type[RevelUser]) -> None:
+    """An organization created by a referred user is pinned to that user's referral."""
+    owner = _user(django_user_model, "owner")
+    referral = _referral(django_user_model, owner, "PIN1")
+
+    org = Organization.objects.create(name="Pinned Org", owner=owner)
+
+    assert org.referral_id == referral.pk
+    assert list(referral.pinned_organizations.all()) == [org]
+
+
+def test_organization_created_by_plain_user_has_no_referral(django_user_model: t.Type[RevelUser]) -> None:
+    """An organization created by a user without a referral stays unpinned."""
+    org = Organization.objects.create(name="Plain Org", owner=_user(django_user_model, "plain"))
+
+    assert org.referral_id is None
+
+
+def test_referral_created_after_organization_pins_it(django_user_model: t.Type[RevelUser]) -> None:
+    """A referral recorded after the organization exists pins it through the post_save signal."""
+    owner = _user(django_user_model, "late")
+    org = Organization.objects.create(name="Late Org", owner=owner)
+    assert org.referral_id is None
+
+    referral = _referral(django_user_model, owner, "PIN2")
+
+    org.refresh_from_db()
+    assert org.referral_id == referral.pk
+
+
+def test_later_referral_save_does_not_move_existing_pin(django_user_model: t.Type[RevelUser]) -> None:
+    """Saving another referral of the owner never moves an existing pin."""
+    owner = _user(django_user_model, "owner")
+    first = _referral(django_user_model, owner, "PIN3")
+    org = Organization.objects.create(name="Org", owner=owner)
+    assert org.referral_id == first.pk
+
+    Referral.objects.filter(pk=first.pk).update(referred_user=None)
+    second = _referral(django_user_model, owner, "PIN4", percent="20.00")
+    second.save()
+
+    org.refresh_from_db()
+    assert org.referral_id == first.pk

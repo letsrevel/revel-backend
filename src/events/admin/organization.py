@@ -263,7 +263,7 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
     search_fields = ["name", "slug", "owner__username"]
     autocomplete_fields = ["owner", "city", "staff_members", "members"]
     prepopulated_fields = {"slug": ("name",)}
-    readonly_fields = ["id", "view_on_revel", "attribution", "custom_domain"]
+    readonly_fields = ["id", "view_on_revel", "attribution", "custom_domain", "referral"]
     actions = ["bind_platform_stripe_account", "unbind_platform_stripe_account", "clear_stripe_connect_account"]
 
     tabs = [
@@ -283,6 +283,7 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
                     "name",
                     "slug",
                     "owner",
+                    "referral",
                     "description",
                     "city",
                     "visibility",

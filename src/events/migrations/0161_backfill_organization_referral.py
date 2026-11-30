@@ -26,7 +26,7 @@ def unpin_referral(apps: t.Any, schema_editor: t.Any) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("events", "0161_organization_referral_unique_owner"),
+        ("events", "0160_organization_referral"),
     ]
 
     operations = [

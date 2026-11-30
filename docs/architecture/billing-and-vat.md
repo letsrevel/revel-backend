@@ -776,6 +776,12 @@ are silent. The disputes events must be subscribed on both endpoints; see the
 
 ## Referral Payout Statements
 
+The monthly calculation (`events.calculate_referral_payouts`) credits a referral with the platform fees of the
+organizations **pinned** to it (`Organization.referral`), not of the organizations its referred user owns today
+(#1669). An organization is pinned to its creator's referral when it is created, or when a referral for its owner
+is recorded later. An ownership change never moves the pin, and the referral keeps earning after the referred user
+deletes their account.
+
 When referral payouts are disbursed, Revel generates a document for each payout. The document type depends on whether the referrer is a B2B entity (has a validated VAT ID) or a B2C individual.
 
 ### B2B vs B2C Decision

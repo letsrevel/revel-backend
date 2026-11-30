@@ -491,8 +491,6 @@ class Organization(
 
     class Meta:
         ordering = ["name"]
-        # A user owns at most one organization (#1669). The ownership transfer (#1668) relies on it.
-        constraints = [models.UniqueConstraint(fields=["owner"], name="organization_unique_owner")]
 
     def save(self, *args: t.Any, **kwargs: t.Any) -> None:
         """Pin the creator's referral on create, so referral payouts survive a later ownership change."""
