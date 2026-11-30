@@ -76,7 +76,7 @@ Line counts below are non-test, non-migration Python lines; keep each region und
 - risk: HIGH
 - tier: sonnet
 - security focus: series pass purchase and redemption (pass holders getting seats they should not, bulk paths skipping the visibility rebuild); waitlist offer expiry, ordering and claim races; recurrence generation limits (unbounded event creation); BOLA on series and pass ids.
-- debt focus: recurrence_service and series_pass_service size; duplicated eligibility between pass and single-ticket paths.
+- debt focus: recurrence_service size and the series_pass_* service modules (split in #1642); duplicated eligibility between pass and single-ticket paths.
 
 ## events-management-seeders
 - globs: `src/events/management/__init__.py`, `src/events/management/commands/__init__.py`, `src/events/management/commands/README.md`, `src/events/management/commands/README_TEST_EVENTS.md`, `src/events/management/commands/benchmark/**`, `src/events/management/commands/bootstrap_helpers/**`, `src/events/management/commands/demo_video_helpers/**`, `src/events/management/commands/seeder/**`, `src/events/management/commands/bootstrap_demo_video.py`, `src/events/management/commands/bootstrap_events.py`, `src/events/management/commands/bootstrap_perf_tests.py`, `src/events/management/commands/bootstrap_test_events.py`, `src/events/management/commands/enable_free_tier_cancellation.py`, `src/events/management/commands/org_nudges.py`, `src/events/management/commands/reset_events.py`, `src/events/management/commands/run_benchmark.py`, `src/events/management/commands/seed.py`, `src/events/management/commands/backfill_unconfirmed_guest.py`, `src/events/post_deploy.py`, `src/events/migrations/**`

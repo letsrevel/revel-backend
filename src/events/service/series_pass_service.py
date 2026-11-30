@@ -1,7 +1,8 @@
 """Series pass service: quotes and visibility.
 
 Purchase orchestration lives in ``series_pass_purchase``. The holder lifecycle, cancellation and admin writes
-live in their own modules (#1642) and are re-exported here, so callers keep using ``series_pass_service``.
+live in their own modules (#1642). The public names that this module had before the split are re-exported here,
+so existing callers keep working. ``update_series_pass`` was never here: import it from ``series_pass_admin_service``.
 """
 
 import dataclasses
