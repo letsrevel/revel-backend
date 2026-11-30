@@ -1,7 +1,7 @@
 """Series pass admin writes: coverage checks and locks (#1618), create, update, tier links, delete.
 
-The coverage locks (#1618) also apply to ``update_series_pass``: ``SeriesPass.clean``, run by ``full_clean`` on save,
-takes them.
+The coverage locks (#1618) also apply to ``update_series_pass`` when an update changes ``purchasable_by`` or
+``currency``: ``SeriesPass.clean``, run by ``full_clean`` on save, takes them.
 """
 
 import typing as t
