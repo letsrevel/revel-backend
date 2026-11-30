@@ -1,5 +1,6 @@
 """Post-deploy tasks owned by the events app (#1508)."""
 
+import hashlib
 import io
 
 from django.conf import settings
@@ -34,6 +35,18 @@ def _sync_webhooks_skip_reason() -> str | None:
     return None
 
 
+def webhook_sync_task_id() -> str:
+    """Return a task id derived from the canonical event lists.
+
+    The id is the first 10 hex digits of a SHA-256 over the sorted lists, so it ignores list order. Any
+    edit to ``PLATFORM_EVENTS`` or ``CONNECT_EVENTS`` gives a new id, and the runner syncs once per version.
+    """
+    from events.management.commands.provision_stripe_webhooks import CONNECT_EVENTS, PLATFORM_EVENTS
+
+    payload = ",".join(sorted(PLATFORM_EVENTS)) + "|" + ",".join(sorted(CONNECT_EVENTS))
+    return f"stripe-webhook-sync-{hashlib.sha256(payload.encode()).hexdigest()[:10]}"
+
+
 def register_post_deploy_tasks() -> None:
     """Register the events post-deploy tasks. Called from ``EventsConfig.ready``."""
     register(
@@ -41,6 +54,16 @@ def register_post_deploy_tasks() -> None:
             id="stripe-webhook-sync-1505",
             release="3.0.1",
             description="Sync Stripe webhook endpoints with the canonical event lists (refund.* events, #1505)",
+            run=_sync_webhooks,
+            skip_reason=_sync_webhooks_skip_reason,
+        )
+    )
+    # Never remove or rename the 1505 task above: its DB row would orphan. This one re-syncs whenever the lists change.
+    register(
+        PostDeployTask(
+            id=webhook_sync_task_id(),
+            release="3.4.1",
+            description="Sync Stripe webhook endpoints with the canonical event lists (once per list version, #1665)",
             run=_sync_webhooks,
             skip_reason=_sync_webhooks_skip_reason,
         )

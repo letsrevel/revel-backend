@@ -111,8 +111,13 @@ double-binding.
 When a release adds event types to `PLATFORM_EVENTS` / `CONNECT_EVENTS` (for
 example `charge.dispute.created`, `charge.dispute.updated` and
 `charge.dispute.closed`, which feed the organizer dispute records), the
-already-provisioned endpoints keep their old subscription list until you sync
-them. Run the command with `--sync`, which updates **both** the platform and the
+already-provisioned endpoints keep their old subscription list until they are synced.
+
+The sync now runs automatically. A post-deploy task has an id derived from a hash of both
+lists (`events/post_deploy.py::webhook_sync_task_id`), so each edit to the lists runs the sync
+once on the next deploy. The infra `post_deploy` service runs it (letsrevel/infra#92), and
+self-hosted instances run it by default (`FEATURE_POST_DEPLOY_TASKS=True`). Check the result with
+`manage.py post_deploy_status`. The manual command below stays as a fallback. Run the command with `--sync`, which updates **both** the platform and the
 Connect endpoint at the URL (it requires exactly one of each):
 
 ```bash

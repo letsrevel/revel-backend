@@ -3,7 +3,7 @@
 ## Status
 
 Proposed (2026-11-22). Issue #1508. This ADR covers a proof of concept (PoC) only. The PoC changes no
-production behaviour: the runner is behind `FEATURE_POST_DEPLOY_TASKS`, which is off by default.
+production behaviour: the runner is behind `FEATURE_POST_DEPLOY_TASKS`, which is on by default since 3.4.1 (#1665).
 
 ## Context
 
@@ -93,8 +93,7 @@ exits 1 when a task is `FAILED`, running or pending. Follow-ups:
 
 ### 7. Self-hosters
 
-- `FEATURE_POST_DEPLOY_TASKS` is `False` in the PoC. A follow-up flips the default after the infra
-  wiring ships. The flag is also the opt-out.
+- `FEATURE_POST_DEPLOY_TASKS` defaults to `True` since 3.4.1 (#1665). The flag is also the opt-out.
 - The release notes still list each task and its manual command.
 - The record is per task, not per release. After a jump over several versions, the runner runs every
   pending task, in release order and then by `id`.
