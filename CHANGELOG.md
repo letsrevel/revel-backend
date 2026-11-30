@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A user whose notification preference row is missing no longer breaks delivery. Every delivery path now creates the default row on first read (#1270).
 - Staff notifications for an RSVP (created, updated, cancelled) show the email, not the account name, when staff recorded the RSVP for a holder the organization does not know (#1469).
-- Delayed payment methods (for example SEPA debit) now confirm tickets and series passes when Stripe reports the payment later. Before, the buyer paid and got no ticket. A payment that arrives after the reservation expired is refunded in full (#1661).
+- A delayed payment method that Stripe reports as paid later now confirms the tickets and series passes, if the payment arrives while the reservation is held. Before, the buyer paid and got no ticket. A payment that arrives after the reservation expired is refunded in full. Real SEPA debit settles in days, so it is refunded for now (#1661, #1662).
 
 ### Deployment notes
 
