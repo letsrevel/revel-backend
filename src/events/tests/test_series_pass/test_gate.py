@@ -121,12 +121,17 @@ def test_create_series_pass_happy_path(event_series: EventSeries, series_pass_pa
 # ---- add_tier_links: idempotency (F3) ----
 
 
-def test_relink_same_tier_is_idempotent_noop(series_pass: SeriesPass, event: Event, ticket_tier: TicketTier) -> None:
+def test_relink_same_tier_is_idempotent_noop(
+    series_pass: SeriesPass, event: Event, ticket_tier: TicketTier, django_capture_on_commit_callbacks: t.Any
+) -> None:
     """Re-sending an already-linked (event, tier) pair is a silent no-op: no error,
     no new row, no materialization dispatch."""
     SeriesPassTierLink.objects.create(series_pass=series_pass, event=event, tier=ticket_tier)
 
-    with patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay:
+    with (
+        patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         created = series_pass_service.add_tier_links(series_pass, [{"event_id": event.id, "tier_id": ticket_tier.id}])
 
     assert created == []
