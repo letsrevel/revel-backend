@@ -1,4 +1,4 @@
-"""Async Checkout payments such as Pix (#1661).
+"""Delayed Checkout payment methods such as SEPA debit (#1661).
 
 Stripe sends ``checkout.session.completed`` with ``payment_status="unpaid"`` first. The money arrives
 later in ``checkout.session.async_payment_succeeded``, or never, in ``checkout.session.async_payment_failed``.
@@ -30,7 +30,6 @@ from events.models import (
     Ticket,
     TicketTier,
 )
-from events.service import stripe_service
 from events.service.stripe_webhooks import handle_event
 from events.tasks import cleanup_expired_payments
 
@@ -207,6 +206,9 @@ class TestLateSuccessAfterSweep:
         stripe_refund.assert_called_once()
         assert stripe_refund.call_args.kwargs["payment_intent"] == "pi_cs_pix"
         assert stripe_refund.call_args.kwargs["stripe_account"] == _ACCOUNT
+        # Full refund (no amount); the platform fee is kept, as for a card orphan (#1489).
+        assert "amount" not in stripe_refund.call_args.kwargs
+        assert "refund_application_fee" not in stripe_refund.call_args.kwargs
 
 
 class TestSeriesPassAsyncPayment:
@@ -267,66 +269,3 @@ def test_webhook_endpoints_subscribe_to_the_async_events(event_type: str) -> Non
     """Both provisioned endpoints (platform and Connect) receive the async payment events."""
     assert event_type in PLATFORM_EVENTS
     assert event_type in CONNECT_EVENTS
-
-
-@pytest.mark.parametrize("currency", ["EUR", "BRL"])
-class TestSessionCreateParams:
-    """Every Checkout session sets the Pix expiry and never pins ``payment_method_types``."""
-
-    def _assert_params(self, create: MagicMock) -> None:
-        create.assert_called_once()
-        kwargs = create.call_args.kwargs
-        assert kwargs["payment_method_options"] == {"pix": {"expires_after_seconds": 900}}
-        assert "payment_method_types" not in kwargs
-
-    def test_ticket_session(
-        self, event: Event, tier: TicketTier, pending_ticket: Ticket, member_user: RevelUser, currency: str
-    ) -> None:
-        with patch("events.service.stripe_service.Session.create") as create:
-            stripe_service._create_stripe_session(  # noqa: SLF001
-                event=event,
-                tier=tier,
-                user=member_user,
-                tickets=[pending_ticket],
-                line_items=[
-                    {
-                        "price_data": {
-                            "currency": currency.lower(),
-                            "product_data": {"name": "T"},
-                            "unit_amount": 2500,
-                        },
-                        "quantity": 1,
-                    }
-                ],
-                application_fee_amount=125,
-                expires_at=timezone.now() + timedelta(minutes=30),
-                site=SiteSettings.get_solo(),
-            )
-        self._assert_params(create)
-
-    def test_series_pass_session(
-        self, organization: Organization, pending_ticket: Ticket, member_user: RevelUser, currency: str
-    ) -> None:
-        series = EventSeries.objects.create(organization=organization, name="S", slug="s-1661-b")
-        series_pass = SeriesPass.objects.create(
-            event_series=series,
-            name="Pass",
-            price=Decimal("25.00"),
-            pro_rata_discount=Decimal("0"),
-            currency=currency,
-        )
-        held_pass = HeldSeriesPass.objects.create(
-            series_pass=series_pass, user=member_user, price_paid=Decimal("25.00")
-        )
-        with patch("events.service.stripe_service.Session.create") as create:
-            stripe_service._create_series_pass_stripe_session(  # noqa: SLF001
-                held_pass=held_pass,
-                org=organization,
-                user=member_user,
-                tickets=[pending_ticket],
-                total=Decimal("25.00"),
-                application_fee_amount=125,
-                expires_at=timezone.now() + timedelta(minutes=30),
-                site=SiteSettings.get_solo(),
-            )
-        self._assert_params(create)

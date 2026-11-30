@@ -45,6 +45,9 @@ from common.service.stripe_config import configure_stripe
 # delivers events you subscribe to.
 PLATFORM_EVENTS: tuple[str, ...] = (
     "checkout.session.completed",
+    # Delayed payment methods (e.g. SEPA debit) complete "unpaid"; the money arrives (or fails) later (#1661).
+    "checkout.session.async_payment_succeeded",
+    "checkout.session.async_payment_failed",
     # Abandoned membership checkouts: frees the PENDING row's cap slot.
     "checkout.session.expired",
     "charge.refunded",

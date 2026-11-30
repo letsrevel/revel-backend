@@ -143,6 +143,11 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         """Route the event to its handler. Returns True if the type is mapped."""
         handlers: dict[str, t.Callable[[stripe.Event], None]] = {
             "checkout.session.completed": self.handle_checkout_session_completed,
+            # Delayed payment methods (e.g. SEPA debit): the completion arrives "unpaid" and the money
+            # arrives later in one of these two events (#1661). A success carries the same session as a
+            # card completion, so it reuses the completion handler (and its lock order and orphan refund).
+            "checkout.session.async_payment_succeeded": self.handle_checkout_session_completed,
+            "checkout.session.async_payment_failed": self.handle_checkout_session_async_payment_failed,
             "account.updated": self.handle_account_updated,
             "charge.refunded": self.handle_charge_refunded,
             "payment_intent.canceled": self.handle_payment_intent_canceled,
@@ -188,6 +193,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         """
         replayers: dict[str, t.Callable[[stripe.Event], None]] = {
             "checkout.session.completed": self.replay_checkout_session_completed,
+            "checkout.session.async_payment_succeeded": self.replay_checkout_session_completed,
             "charge.refunded": self.replay_charge_refunded,
             # Same credit-note retry: a refund that succeeded at refund.updated may have lost its enqueue (#1507).
             "refund.updated": self.replay_charge_refunded,
@@ -439,6 +445,13 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             total_amount=float(sum(p.amount for p in payments)),
             currency=payments[0].currency,
         )
+
+    def handle_checkout_session_async_payment_failed(self, event: stripe.Event) -> None:
+        """Log a delayed payment that failed (#1661); change nothing.
+
+        The Payment rows stay PENDING, and the expiry sweep frees the held places as for an abandoned checkout.
+        """
+        logger.warning("stripe_session_async_payment_failed", session_id=event.data.object["id"])
 
     def _report_missing_payments(self, session: t.Any, session_id: str) -> None:
         """Grade a session that has no Payment rows to confirm (#750), and refund a charged Revel one (#1489).
