@@ -78,7 +78,8 @@ def create_default_preferences(user: RevelUser) -> tuple[NotificationPreference,
     return NotificationPreference.objects.get_or_create(
         user=user,
         defaults={
-            "enabled_channels": DEFAULT_ENABLED_CHANNELS,
+            # copy: callers append to the row's list (Telegram link); never alias the module constant
+            "enabled_channels": list(DEFAULT_ENABLED_CHANNELS),
             "notification_type_settings": notification_type_settings,
         },
     )

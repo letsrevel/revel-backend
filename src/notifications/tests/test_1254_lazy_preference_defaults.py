@@ -170,3 +170,28 @@ class TestReadPathsServeMissingRow:
         prefs = get_or_create_preferences(user)
         with django_assert_num_queries(0):
             assert get_or_create_preferences(user) is prefs
+
+
+class TestMoreReadPaths:
+    def test_telegram_link_signal(self, regular_user: RevelUser) -> None:
+        from notifications.signals.telegram import enable_telegram_channel
+
+        user = _drop_prefs(regular_user)
+        enable_telegram_channel(sender=RevelUser, user=user, telegram_user=t.cast(t.Any, None))
+        assert DeliveryChannel.TELEGRAM in NotificationPreference.objects.get(user=user).enabled_channels
+
+    def test_telegram_unlink_signal(self, regular_user: RevelUser) -> None:
+        from notifications.signals.telegram import disable_telegram_channel
+
+        user = _drop_prefs(regular_user)
+        disable_telegram_channel(sender=RevelUser, user=user, telegram_user=t.cast(t.Any, None))
+        _assert_regular_defaults(user)
+
+    def test_series_filter_applies_guest_defaults(self, guest_user: RevelUser) -> None:
+        from notifications.service.notification_helpers import _filter_by_series_digest_preferences
+
+        user = _drop_prefs(guest_user)
+        # SERIES_EVENTS_GENERATED is not a guest-disabled type, so the guest stays eligible,
+        # but the row now exists with the guest defaults.
+        assert _filter_by_series_digest_preferences({user.pk: user}) == [user]
+        _assert_guest_defaults(user)

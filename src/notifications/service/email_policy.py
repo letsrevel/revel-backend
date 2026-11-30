@@ -17,8 +17,8 @@ from notifications.service.preferences import get_or_create_preferences
 def may_email(user: RevelUser, notification_type: str) -> bool:
     """Whether the user's preferences allow emailing them this notification type.
 
-    Preferences only — no DB access beyond ``user.notification_preferences`` and no
-    suppression lookup (see :func:`suppression_for`).
+    Preferences only: the only DB access is reading the preferences row (``get_or_create_preferences``
+    creates it if it is missing). No suppression lookup (see :func:`suppression_for`).
 
     Args:
         user: Recipient.
