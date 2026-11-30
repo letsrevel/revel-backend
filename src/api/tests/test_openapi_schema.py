@@ -254,7 +254,10 @@ def test_event_admin_saves_that_run_full_clean_declare_field_errors_at_400() -> 
 
 
 def test_checkout_series_pass_declares_every_answerable_status() -> None:
-    """The route answers 403, 404, 409 and 429 as well as 200/400/422 (#1380)."""
+    """The route answers 403, 404, 409 and 429 as well as 200/400/422 (#1380).
+
+    The 403 comes from the API-wide defaults in ``api/openapi.py``; this guards that default too.
+    """
     declared = _declared_error_schemas(lambda s: s in {"403", "404", "409", "429"})
     path = "/api/series-passes/{pass_id}/checkout"
     for status in ("403", "404", "409", "429"):

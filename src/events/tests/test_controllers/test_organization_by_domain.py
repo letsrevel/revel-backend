@@ -78,6 +78,14 @@ def test_by_domain_resolves_active_domain_for_any_visibility(client: Client, ten
         assert key in body
 
 
+def test_by_domain_returns_the_real_visibility(client: Client, tenant_org: Organization) -> None:
+    """``visibility`` is read from the organization, not a default (#1571)."""
+    tenant_org.visibility = Organization.Visibility.PUBLIC
+    tenant_org.save(update_fields=["visibility"])
+
+    assert _by_domain(client, HOST).json()["visibility"] == Organization.Visibility.PUBLIC
+
+
 def test_by_domain_exposes_branding_and_derived_brand_theme(client: Client, tenant_org: Organization) -> None:
     """A tenant host gets the stored branding plus the derived light/dark theme to apply app-wide."""
     tenant_org.branding = {"primary_color": "#8C3CDD", "accent_color": "#E4251B"}

@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- OpenAPI contract (additive, no runtime change): the event status, slug and schedule routes now declare the field-error `400` body (`{"errors": ...}`) as well as `{"detail": ...}`. `POST /series-passes/{pass_id}/checkout` declares its `404`, `409` and `429` answers. The tenant organization (`GET /organizations/by-domain/{hostname}`) now returns `visibility`. The frontend must run `pnpm generate:api` (#1571, #1380).
+- OpenAPI contract (declarations only, no runtime change): the event status and slug routes now declare the field-error `400` body (`{"errors": ...}`) as well as `{"detail": ...}`, and the event schedule route declares it as its `400` body. `POST /series-passes/{pass_id}/checkout` declares its `404`, `409` and `429` answers. The frontend must run `pnpm generate:api` (#1571, #1380).
+- `GET /organizations/by-domain/{hostname}` now also returns the organization's `visibility` (new required field in the response schema; additive).
 
 ## [3.3.1] - 2026-11-29
 
