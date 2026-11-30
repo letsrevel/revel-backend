@@ -118,7 +118,8 @@ lists (`events/post_deploy.py::webhook_sync_task_id`), so each edit to the lists
 once when the runner next runs. The runner is `manage.py run_post_deploy`. The infra deploy runs it
 after letsrevel/infra#92 ships; until then, run it by hand. Self-hosted instances have the flag on by
 default (`FEATURE_POST_DEPLOY_TASKS=True`). Check the result with
-`manage.py post_deploy_status`. The manual command below stays as a fallback. Run the command with `--sync`, which updates **both** the platform and the
+`manage.py post_deploy_status`. If a release restores an earlier version of the lists, the sync does not
+run again for that version. Run the manual command below in that case. The manual command stays as a fallback. Run the command with `--sync`, which updates **both** the platform and the
 Connect endpoint at the URL (it requires exactly one of each):
 
 ```bash

@@ -40,6 +40,9 @@ def webhook_sync_task_id() -> str:
 
     The id is the first 10 hex digits of a SHA-256 over the sorted lists, so it ignores list order. Any
     edit to ``PLATFORM_EVENTS`` or ``CONNECT_EVENTS`` gives a new id, and the runner syncs once per version.
+
+    # ponytail: a list change that returns to an earlier version (A, then B, then A) reuses A's id, so the
+    # runner skips it. Upgrade path: record the last applied lists. Fallback: ``provision_stripe_webhooks --sync``.
     """
     from events.management.commands.provision_stripe_webhooks import CONNECT_EVENTS, PLATFORM_EVENTS
 
