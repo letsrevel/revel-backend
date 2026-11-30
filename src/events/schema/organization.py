@@ -305,6 +305,7 @@ class TenantOrganizationSchema(CustomDomainMixin, OrganizationBrandingMixin, Log
     description: str | None = ""
     logo: str | None = None
     cover_art: str | None = None
+    visibility: Organization.Visibility
     accept_membership_requests: bool
     has_membership_plans: bool
     has_resources: bool

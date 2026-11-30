@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A user whose notification preference row is missing no longer breaks delivery. Every delivery path now creates the default row on first read (#1270).
 - Staff notifications for an RSVP (created, updated, cancelled) show the email, not the account name, when staff recorded the RSVP for a holder the organization does not know (#1469).
 
+### Changed
+
+- OpenAPI contract (additive, no runtime change): the event status, slug and schedule routes now declare the field-error `400` body (`{"errors": ...}`) as well as `{"detail": ...}`. `POST /series-passes/{pass_id}/checkout` declares its `404`, `409` and `429` answers. The tenant organization (`GET /organizations/by-domain/{hostname}`) now returns `visibility`. The frontend must run `pnpm generate:api` (#1571, #1380).
+
 ## [3.3.1] - 2026-11-29
 
 ### Deployment notes

@@ -68,6 +68,7 @@ def test_by_domain_resolves_active_domain_for_any_visibility(client: Client, ten
     assert body["slug"] == tenant_org.slug
     assert body["name"] == tenant_org.name
     assert body["custom_domain"] == HOST
+    assert body["visibility"] == Organization.Visibility.PRIVATE
     assert body["accept_membership_requests"] is True
     assert body["has_membership_plans"] is False
     assert body["has_resources"] is False
