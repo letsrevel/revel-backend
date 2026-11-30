@@ -1,4 +1,4 @@
-"""Series pass service: gate and quotes.
+"""Series pass service: quotes and visibility.
 
 Purchase orchestration lives in ``series_pass_purchase``. The holder lifecycle, cancellation and admin writes
 live in their own modules (#1642) and are re-exported here, so callers keep using ``series_pass_service``.

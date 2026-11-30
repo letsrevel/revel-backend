@@ -107,7 +107,7 @@ A pass must not bypass the event [eligibility pipeline](eligibility-pipeline.md)
 - **How often**: a series-level questionnaire, or an event-only one that is not `per_event`, is answered once. A `per_event` questionnaire needs a submission scoped to each covered event carrying it (for a series-level `per_event` one, a submission made for any event of the series covers the pass).
 - **Invitations never waive** these questionnaires.
 - **Verdict**: one `EventUserEligibility` listing every missing questionnaire id and pointing at the first group's event, with `questionnaire_events` naming, per missing questionnaire, the event whose `/events/{event_id}/questionnaire/{questionnaire_id}` endpoint accepts the submission. If the event it points at can no longer take submissions, the verdict is `application_deadline_passed` with no `next_step`.
-- Holders are **not** gated on a questionnaire attached to an event linked after purchase: extension tickets are issued anyway (see the `ponytail` note in `series_pass_service`).
+- Holders are **not** gated on a questionnaire attached to an event linked after purchase: extension tickets are issued anyway (see the `ponytail` note in `series_pass_holder_service`).
 
 ---
 

@@ -254,7 +254,7 @@ nothing. The data-export task takes the same lock for the whole export.
   `Organization` rows. A path that holds an `Organization` lock must not update a `RevelUser` row afterwards.
 - The lock is on one account: two checkouts of the same buyer wait for each other, and so does the buyer's own
   token refresh. Checkouts of different buyers do not.
-- Not serialized: tickets that a kept series pass gets later (`series_pass_service.materialize_tickets` from a
+- Not serialized: tickets that a kept series pass gets later (`series_pass_holder_service.materialize_tickets` from a
   backfill or an extension). That path already holds pass and tier locks, so it cannot take the account lock, and
   an erased holder must still get these tickets. They take the holder snapshot from the pass. A materialization
   that overlaps the erasure itself can write a ticket without the snapshot; staff then see "Deleted user".
@@ -263,7 +263,7 @@ nothing. The data-export task takes the same lock for the whole export.
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:
 
-- `series_pass_service.add_tier_links` calls `lock_for_tier_links`: the pass, then the tiers (pk order), then the
+- `series_pass_admin_service.add_tier_links` calls `lock_for_tier_links`: the pass, then the tiers (pk order), then the
   events (pk order). It reads the pass rule again after the lock, and runs the coverage gate on the locked events.
 - A change locks its own row when the change is found, before it reads the links (`events.utils.coverage_lock`):
   the event for `event_type`, `event_series` or `requires_ticket` (#1598, #1600), and the pass for a changed
@@ -386,7 +386,7 @@ split the request. `refund_service.issue_refund` — and every caller: the organ
 endpoint (`refund_ticket_payment` → `issue_refund_for_ticket`), cancel-with-refund
 (`admin_cancel_ticket`), user self-cancel (`cancellation_service.cancel_ticket_by_user` →
 `_refund_if_required`), the event-cancel sweep and series-pass cancel
-(`series_pass_service.cancel_held_pass`, looping per ticket) — calls `stripe.Refund.create`
+(`series_pass_cancellation_service.cancel_held_pass`, looping per ticket) — calls `stripe.Refund.create`
 inside a transaction (the `ATOMIC_REQUESTS` transaction for request paths). That is accepted
 for one reason: the locked rows are small and belong to one payment.
 
@@ -795,7 +795,7 @@ work must not fail the request, use a named callback that logs its own failure, 
 database. Examples: `account_deletion_dispatch` in `accounts/tasks/gdpr.py`, and `_scan_dispatch` in
 `common/service/upload_service.py` with the `rescan_pending_uploads` sweep (#1446), and the series
 pass holder materialization with the `reconcile_series_pass_tickets` sweep (#1536), and the attendee
-rebuild after a bulk ticket create (`series_pass_service.rebuild_attendee_visibility`) with the
+rebuild after a bulk ticket create (`series_pass_holder_service.rebuild_attendee_visibility`) with the
 `reconcile_attendee_counts` sweep (#1568). That sweep compares the stored `attendee_count` of each event
 with a ticket or RSVP written in the last 24 hours (minus a 5-minute grace for a rebuild that is only
 queued) with its live count: a lost rebuild usually leaves the count stale. It finds only a write that stamps
