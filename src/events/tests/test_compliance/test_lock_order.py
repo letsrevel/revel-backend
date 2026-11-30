@@ -78,7 +78,7 @@ def test_offline_confirm_locks_tiers_before_numbering(
     _extend_while_pending(organization, event_series, series_pass, "lo-off-new")
 
     with (
-        patch("events.service.series_pass_service.send_series_pass_purchased"),
+        patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
         CaptureQueriesContext(connection) as ctx,
     ):
         series_pass_service.confirm_held_pass_payment(held_pass)

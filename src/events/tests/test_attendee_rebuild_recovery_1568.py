@@ -45,7 +45,7 @@ class TestRobustDispatch:
         self, event: Event, django_capture_on_commit_callbacks: t.Any
     ) -> None:
         with patch(
-            "events.service.series_pass_service.build_attendee_visibility_flags.delay",
+            "events.service.series_pass_holder_service.build_attendee_visibility_flags.delay",
             side_effect=ConnectionError("broker down"),
         ) as delay:
             with django_capture_on_commit_callbacks(execute=True):
@@ -58,7 +58,7 @@ class TestRobustDispatch:
     ) -> None:
         with (
             patch(
-                "events.service.series_pass_service.build_attendee_visibility_flags.delay",
+                "events.service.series_pass_holder_service.build_attendee_visibility_flags.delay",
                 side_effect=ConnectionError("broker down"),
             ),
             patch("common.utils.logger") as log,
@@ -74,7 +74,7 @@ class TestRobustDispatch:
         self, event: Event, public_event: Event, django_capture_on_commit_callbacks: t.Any
     ) -> None:
         with patch(
-            "events.service.series_pass_service.build_attendee_visibility_flags.delay",
+            "events.service.series_pass_holder_service.build_attendee_visibility_flags.delay",
             side_effect=[ConnectionError("broker down"), None],
         ) as delay:
             with django_capture_on_commit_callbacks(execute=True):

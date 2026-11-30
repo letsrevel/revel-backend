@@ -1,6 +1,6 @@
 """The coverage gate of a series pass: which events a pass may cover (#1617).
 
-A pure helper, so that both the service (``series_pass_service.validate_events_coverable``) and the model
+A pure helper, so that both the service (``series_pass_admin_service.validate_events_coverable``) and the model
 (``SeriesPassTierLink.clean``, which the Django admin runs) apply the same rule with the same messages.
 """
 

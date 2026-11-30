@@ -27,7 +27,7 @@ def _pending_offline_pass(series_pass: SeriesPass, user: RevelUser) -> HeldSerie
 
 
 def _confirm(held_pass: HeldSeriesPass) -> None:
-    with patch("events.service.series_pass_service.send_series_pass_purchased"):
+    with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
         series_pass_service.confirm_held_pass_payment(held_pass)
 
 

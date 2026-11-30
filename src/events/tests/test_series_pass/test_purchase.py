@@ -222,7 +222,7 @@ class TestFreePathPurchase:
         django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """bulk_create skips post_save, so the free purchase must dispatch the rebuild itself (#1309)."""
-        with patch("events.service.series_pass_service.build_attendee_visibility_flags") as task:
+        with patch("events.service.series_pass_holder_service.build_attendee_visibility_flags") as task:
             with django_capture_on_commit_callbacks(execute=True):
                 SeriesPassPurchaseService(purchasable_free_pass, revel_user).purchase()
 
@@ -298,7 +298,7 @@ class TestOfflineConfirmPriceDistribution:
         assert isinstance(held_pass, HeldSeriesPass)
         assert held_pass.price_paid == Decimal("25.00")
 
-        with patch("events.service.series_pass_service.send_series_pass_purchased"):
+        with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
             confirmed = series_pass_service.confirm_held_pass_payment(held_pass)
 
         tickets = list(Ticket.objects.filter(held_pass=confirmed))

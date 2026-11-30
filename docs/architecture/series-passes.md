@@ -89,7 +89,7 @@ The purchase itself skips the quote's status check and runs the real per-event g
 6. **Increment** each tier's `quantity_sold` and the pass's counter.
 7. Branch by payment method: free → activate + notify; offline → return the PENDING pass (staff confirms later); online → return `(held_pass, reservation_id)`. The controller answers `requires_payment=true` with the `reservation_id`, and the client calls `POST /series-passes/reservations/{reservation_id}/checkout-session` to create the single Stripe session outside the contended locks (idempotent; 404 for an unknown, expired or foreign reservation).
 
-Tickets issued here (and on offline confirmation) go through `day_membership_service.on_tickets_issued`, because `bulk_create` skips the signal that grants a [day membership](member-register.md#day-memberships) for tiers with `grants_membership_tier`. For the same reason they go through `series_pass_service.remove_holder_from_waitlists` (#1311): after commit, the holder leaves the waitlist of each event that the pass gave a ticket for. The timing is that of the per-ticket receiver: an ACTIVE ticket always (free passes, extensions, backfills, the offline confirmation), a PENDING ticket only for an offline pass. An online pass ticket becomes ACTIVE with a per-ticket save in the webhook, so the receiver removes the holder then.
+Tickets issued here (and on offline confirmation) go through `day_membership_service.on_tickets_issued`, because `bulk_create` skips the signal that grants a [day membership](member-register.md#day-memberships) for tiers with `grants_membership_tier`. For the same reason they go through `series_pass_holder_service.remove_holder_from_waitlists` (#1311): after commit, the holder leaves the waitlist of each event that the pass gave a ticket for. The timing is that of the per-ticket receiver: an ACTIVE ticket always (free passes, extensions, backfills, the offline confirmation), a PENDING ticket only for an offline pass. An online pass ticket becomes ACTIVE with a per-ticket save in the webhook, so the receiver removes the holder then.
 
 
 !!! danger "Lock ordering invariant: pass row, then tiers pk-ordered, then events pk-ordered"
@@ -107,7 +107,7 @@ A pass must not bypass the event [eligibility pipeline](eligibility-pipeline.md)
 - **How often**: a series-level questionnaire, or an event-only one that is not `per_event`, is answered once. A `per_event` questionnaire needs a submission scoped to each covered event carrying it (for a series-level `per_event` one, a submission made for any event of the series covers the pass).
 - **Invitations never waive** these questionnaires.
 - **Verdict**: one `EventUserEligibility` listing every missing questionnaire id and pointing at the first group's event, with `questionnaire_events` naming, per missing questionnaire, the event whose `/events/{event_id}/questionnaire/{questionnaire_id}` endpoint accepts the submission. If the event it points at can no longer take submissions, the verdict is `application_deadline_passed` with no `next_step`.
-- Holders are **not** gated on a questionnaire attached to an event linked after purchase: extension tickets are issued anyway (see the `ponytail` note in `series_pass_service`).
+- Holders are **not** gated on a questionnaire attached to an event linked after purchase: extension tickets are issued anyway (see the `ponytail` note in `series_pass_holder_service`).
 
 ---
 

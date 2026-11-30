@@ -519,7 +519,7 @@ def test_add_series_pass_tier_links_creates_and_dispatches_materialization(
     )
     payload = [{"event_id": str(event.id), "tier_id": str(ticket_tier.id)}]
 
-    with patch("events.service.series_pass_service.materialize_series_pass_holders.delay") as mock_delay:
+    with patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay:
         with django_capture_on_commit_callbacks(execute=True):
             response = _post_json(organization_owner_client, url, payload)
 
@@ -750,7 +750,7 @@ def test_confirm_series_pass_payment_activates_pass_and_tickets_and_notifies_onc
         kwargs={"series_id": offline_series_pass.event_series_id, "held_pass_id": pending_offline_held_pass.pk},
     )
 
-    with patch("events.service.series_pass_service.send_series_pass_purchased") as mock_notify:
+    with patch("events.service.series_pass_holder_service.send_series_pass_purchased") as mock_notify:
         with django_capture_on_commit_callbacks(execute=True):
             response = organization_owner_client.post(url)
 
@@ -834,7 +834,7 @@ def test_cancel_series_pass_delegates_to_cancel_held_pass_no_refund_for_free_pas
         "api:cancel_series_pass", kwargs={"series_id": series_pass.event_series_id, "held_pass_id": held_pass.pk}
     )
 
-    with patch("events.service.series_pass_service.refund_service.issue_refund") as mock_refund:
+    with patch("events.service.series_pass_cancellation_service.refund_service.issue_refund") as mock_refund:
         response = _post_json(organization_owner_client, url, {"reason": "no longer needed"})
 
     assert response.status_code == 200

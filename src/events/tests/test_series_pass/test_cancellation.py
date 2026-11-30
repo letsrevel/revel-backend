@@ -322,7 +322,7 @@ class TestCancelHeldPassOnlinePaid:
 
         with (
             patch("stripe.Refund.create", side_effect=refund_and_check_in),
-            patch("events.service.series_pass_service.logger") as log,
+            patch("events.service.series_pass_cancellation_service.logger") as log,
         ):
             cancel_held_pass(online_pass_setup.held_pass, cancelled_by=organization_owner_user)
 
@@ -778,7 +778,7 @@ def test_paid_ticket_added_while_waiting_on_the_pass_lock_is_left_alone(
 
     with (
         patch("stripe.Refund.create") as refund,
-        patch("events.service.series_pass_service.logger") as log,
+        patch("events.service.series_pass_cancellation_service.logger") as log,
     ):
         refund.return_value.id = "re_late_paid"
         with connection.execute_wrapper(_add_paid_ticket_at_payment_lock):

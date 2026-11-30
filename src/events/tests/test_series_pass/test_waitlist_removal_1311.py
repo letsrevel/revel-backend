@@ -103,7 +103,7 @@ def test_the_offline_confirm_removes_the_holder(
     _waitlisted(revel_user, three_upcoming)
 
     with (
-        patch("events.service.series_pass_service.send_series_pass_purchased"),
+        patch("events.service.series_pass_holder_service.send_series_pass_purchased"),
         django_capture_on_commit_callbacks(execute=True),
     ):
         series_pass_service.confirm_held_pass_payment(held_pass)

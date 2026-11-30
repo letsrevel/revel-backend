@@ -182,7 +182,7 @@ class TestWebhookActivationBackfill:
 
         event = _completed_checkout_event("cs_backfill_flags")
         with (
-            patch("events.service.series_pass_service.build_attendee_visibility_flags") as service_task,
+            patch("events.service.series_pass_holder_service.build_attendee_visibility_flags") as service_task,
             patch("events.tasks.attendees.build_attendee_visibility_flags") as signal_task,
         ):
             with django_capture_on_commit_callbacks(execute=True):
@@ -231,7 +231,7 @@ class TestOfflineConfirmBackfill:
             materialize_series_pass_holders(str(series_pass.id), [str(new_event.id)])
         assert not Ticket.objects.filter(held_pass=held_pass, event=new_event).exists()
 
-        with patch("events.service.series_pass_service.send_series_pass_purchased"):
+        with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
             with django_capture_on_commit_callbacks(execute=True):
                 series_pass_service.confirm_held_pass_payment(held_pass)
 
@@ -256,8 +256,8 @@ class TestOfflineConfirmBackfill:
         event_ids = {str(e) for e in Ticket.objects.filter(held_pass=result).values_list("event_id", flat=True)}
         assert event_ids
 
-        with patch("events.service.series_pass_service.send_series_pass_purchased"):
-            with patch("events.service.series_pass_service.build_attendee_visibility_flags") as task:
+        with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
+            with patch("events.service.series_pass_holder_service.build_attendee_visibility_flags") as task:
                 with django_capture_on_commit_callbacks(execute=True):
                     series_pass_service.confirm_held_pass_payment(result)
 
@@ -281,8 +281,8 @@ class TestOfflineConfirmBackfill:
         pending_event_ids = {str(e) for e in Ticket.objects.filter(held_pass=result).values_list("event_id", flat=True)}
         expected = pending_event_ids | {str(new_event.id)}
 
-        with patch("events.service.series_pass_service.send_series_pass_purchased"):
-            with patch("events.service.series_pass_service.build_attendee_visibility_flags") as task:
+        with patch("events.service.series_pass_holder_service.send_series_pass_purchased"):
+            with patch("events.service.series_pass_holder_service.build_attendee_visibility_flags") as task:
                 with django_capture_on_commit_callbacks(execute=True):
                     series_pass_service.confirm_held_pass_payment(result)
 
@@ -358,7 +358,7 @@ class TestConfirmHeldPassPaymentLockedRecheck:
 
         stale = HeldSeriesPass.objects.select_related("series_pass", "user").get(pk=result.pk)
 
-        with patch("events.service.series_pass_service.send_series_pass_purchased") as mock_notify:
+        with patch("events.service.series_pass_holder_service.send_series_pass_purchased") as mock_notify:
             with django_capture_on_commit_callbacks(execute=True):
                 series_pass_service.confirm_held_pass_payment(result)
 

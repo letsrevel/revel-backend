@@ -170,7 +170,7 @@ def test_update_event_with_series_pass_links_happy_path_dispatches_materializati
     }
 
     with (
-        patch("events.service.series_pass_service.materialize_series_pass_holders.delay") as mock_delay,
+        patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay,
         django_capture_on_commit_callbacks(execute=True),
     ):
         response = owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
