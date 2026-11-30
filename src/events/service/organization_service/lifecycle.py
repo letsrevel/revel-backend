@@ -79,7 +79,9 @@ def create_organization(
             str(_('The name contains a reserved word: "%(token)s". Please choose a different name.'))
             % {"token": offending},
         )
-    # Check if user already owns an organization
+    # Lock the owner's row first, so two concurrent creates cannot both pass the check below. Lock order for
+    # ownership changes (#1668): the user row, then the organization. The unique constraint on owner is the backstop.
+    RevelUser.objects.select_for_update().filter(pk=owner.pk).exists()
     if Organization.objects.filter(owner=owner).exists():
         raise HttpError(
             400, str(_("You already own an organization. Only one organization per user as owner is allowed."))

@@ -745,7 +745,10 @@ def confirm_account_deletion(token: str, force: bool = False) -> None:
     """
     payload = token_to_payload(token, schema.DeleteAccountJWTPayloadSchema)
     check_blacklist(payload.jti)
-    user = get_object_or_404(RevelUser, id=payload.user_id)
+    # Lock the user row before the ownership check, so a deletion cannot overlap an ownership change (#1669).
+    # Lock order: the user row, then the organization.
+    user = get_object_or_404(RevelUser.objects.select_for_update(), id=payload.user_id)
+    # TODO(#1668): cancel the user's open ownership transfers here, under this lock.
 
     # Check if user owns any organizations - this would block deletion
     if user.owned_organizations.exists():
