@@ -78,10 +78,26 @@ def create_default_preferences(user: RevelUser) -> tuple[NotificationPreference,
     return NotificationPreference.objects.get_or_create(
         user=user,
         defaults={
-            "enabled_channels": DEFAULT_ENABLED_CHANNELS,
+            # copy: callers append to the row's list (Telegram link); never alias the module constant
+            "enabled_channels": list(DEFAULT_ENABLED_CHANNELS),
             "notification_type_settings": notification_type_settings,
         },
     )
+
+
+def get_or_create_preferences(user: RevelUser) -> NotificationPreference:
+    """Return the user's preferences, creating the canonical defaults if the row is missing (#1270).
+
+    The row can be missing when the creation signal was skipped (bulk create, fixtures, legacy data).
+    Uses the reverse one-to-one cache when it is filled (for example via ``select_related``).
+    """
+    try:
+        return user.notification_preferences
+    except NotificationPreference.DoesNotExist:
+        prefs, _ = create_default_preferences(user)
+        # get_or_create's get branch does not fill the reverse cache; fill it so later reads do not query.
+        user.notification_preferences = prefs
+        return prefs
 
 
 def is_disabled_entry(value: t.Any) -> bool:

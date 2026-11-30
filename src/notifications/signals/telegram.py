@@ -10,7 +10,7 @@ import structlog
 from django.dispatch import receiver
 
 from notifications.enums import DeliveryChannel
-from notifications.models import NotificationPreference
+from notifications.service.preferences import get_or_create_preferences
 from telegram.signals import telegram_account_linked, telegram_account_unlinked
 
 if t.TYPE_CHECKING:
@@ -23,7 +23,7 @@ logger = structlog.get_logger(__name__)
 @receiver(telegram_account_linked)
 def enable_telegram_channel(sender: type, user: "RevelUser", telegram_user: "TelegramUser", **kwargs: object) -> None:
     """Add TELEGRAM to enabled_channels when user links their Telegram account."""
-    prefs = NotificationPreference.objects.get(user=user)
+    prefs = get_or_create_preferences(user)
 
     if DeliveryChannel.TELEGRAM not in prefs.enabled_channels:
         prefs.enabled_channels.append(DeliveryChannel.TELEGRAM)
@@ -34,7 +34,7 @@ def enable_telegram_channel(sender: type, user: "RevelUser", telegram_user: "Tel
 @receiver(telegram_account_unlinked)
 def disable_telegram_channel(sender: type, user: "RevelUser", telegram_user: "TelegramUser", **kwargs: object) -> None:
     """Remove TELEGRAM from all preferences when user unlinks their Telegram account."""
-    prefs = NotificationPreference.objects.get(user=user)
+    prefs = get_or_create_preferences(user)
 
     if prefs.disable_channel(DeliveryChannel.TELEGRAM):
         prefs.save(update_fields=["enabled_channels", "notification_type_settings", "updated_at"])

@@ -14,6 +14,7 @@ from events.utils.frontend_urls import frontend_base_url_for
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.notification_helpers import format_event_datetime, get_event_location_for_user
+from notifications.service.preferences import get_or_create_preferences
 from notifications.signals import notification_requested
 
 logger = structlog.get_logger(__name__)
@@ -153,7 +154,7 @@ class EventReminderService:
         Returns:
             True if reminder should be sent
         """
-        prefs = user.notification_preferences
+        prefs = get_or_create_preferences(user)
         if not prefs.event_reminders_enabled:
             return False
 

@@ -26,6 +26,7 @@ from notifications.enums import NotificationType
 from notifications.models import NotificationPreference
 from notifications.service.dispatcher import create_notification
 from notifications.service.email_policy import may_email, suppressed_addresses
+from notifications.service.preferences import get_or_create_preferences
 
 logger = structlog.get_logger(__name__)
 
@@ -162,7 +163,7 @@ def _owner_reachable(owner: RevelUser, suppressed: set[str]) -> bool:
         owner.is_active
         and not owner.guest
         and owner.email_verified
-        and owner.notification_preferences.digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE
+        and get_or_create_preferences(owner).digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE
         and may_email(owner, NotificationType.ORG_SETUP_NUDGE)
         and normalize_email_for_matching(owner.email) not in suppressed
     )

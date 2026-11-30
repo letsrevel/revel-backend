@@ -1,5 +1,7 @@
 """Lazy-created preference rows get the canonical defaults, not bare model defaults (#1254)."""
 
+import typing as t
+
 import pytest
 from django.test.client import Client
 from ninja_jwt.tokens import RefreshToken
@@ -105,3 +107,91 @@ class TestEligibility:
         user = RevelUser.objects.select_related("notification_preferences").get(pk=regular_user.pk)
         is_user_eligible_for_notification(user, NotificationType.EVENT_OPEN)
         assert user.notification_preferences == NotificationPreference.objects.get(user=user)
+
+
+class TestReadPathsServeMissingRow:
+    """Every delivery read path recreates a missing row with the canonical defaults (#1270)."""
+
+    def test_dispatcher_channels(self, regular_user: RevelUser) -> None:
+        from notifications.service.dispatcher import determine_delivery_channels
+
+        user = _drop_prefs(regular_user)
+        assert DeliveryChannel.EMAIL in determine_delivery_channels(user, NotificationType.EVENT_OPEN)
+        _assert_regular_defaults(user)
+
+    def test_digest(self, regular_user: RevelUser) -> None:
+        from notifications.service.digest import should_send_digest_now
+
+        user = _drop_prefs(regular_user)
+        assert should_send_digest_now(user) is False  # default frequency is immediate
+        _assert_regular_defaults(user)
+
+    def test_reminder(self, guest_user: RevelUser) -> None:
+        from notifications.service.reminder_service import EventReminderService
+
+        user = _drop_prefs(guest_user)
+        EventReminderService().should_send_reminder(user, "event-id", set())
+        _assert_guest_defaults(user)
+
+    def test_email_policy(self, regular_user: RevelUser) -> None:
+        from notifications.service.email_policy import may_email
+
+        user = _drop_prefs(regular_user)
+        assert may_email(user, NotificationType.EVENT_OPEN) is True
+        _assert_regular_defaults(user)
+
+    def test_notify_org_staff(self, guest_user: RevelUser, organization: Organization) -> None:
+        from notifications.service.notification_helpers import notify_org_staff
+
+        user = _drop_prefs(guest_user)
+        notify_org_staff(
+            organization_id=organization.id,
+            notification_type=NotificationType.RSVP_CANCELLED,
+            context={},
+            sender=Organization,
+            recipients=[user],
+        )
+        _assert_guest_defaults(user)
+
+    def test_telegram_can_deliver(self, regular_user: RevelUser) -> None:
+        from notifications.models import Notification
+        from notifications.service.channels.telegram import TelegramChannel
+
+        user = _drop_prefs(regular_user)
+        notification = Notification(user=user, notification_type=NotificationType.EVENT_OPEN, context={})
+        # Telegram is not in the default channels, so delivery is refused, but the row is served.
+        assert TelegramChannel().can_deliver(notification) is False
+        _assert_regular_defaults(user)
+
+    def test_reverse_cache_filled(self, regular_user: RevelUser, django_assert_num_queries: t.Any) -> None:
+        from notifications.service.preferences import get_or_create_preferences
+
+        user = _drop_prefs(regular_user)
+        prefs = get_or_create_preferences(user)
+        with django_assert_num_queries(0):
+            assert get_or_create_preferences(user) is prefs
+
+
+class TestMoreReadPaths:
+    def test_telegram_link_signal(self, regular_user: RevelUser) -> None:
+        from notifications.signals.telegram import enable_telegram_channel
+
+        user = _drop_prefs(regular_user)
+        enable_telegram_channel(sender=RevelUser, user=user, telegram_user=t.cast(t.Any, None))
+        assert DeliveryChannel.TELEGRAM in NotificationPreference.objects.get(user=user).enabled_channels
+
+    def test_telegram_unlink_signal(self, regular_user: RevelUser) -> None:
+        from notifications.signals.telegram import disable_telegram_channel
+
+        user = _drop_prefs(regular_user)
+        disable_telegram_channel(sender=RevelUser, user=user, telegram_user=t.cast(t.Any, None))
+        _assert_regular_defaults(user)
+
+    def test_series_filter_applies_guest_defaults(self, guest_user: RevelUser) -> None:
+        from notifications.service.notification_helpers import _filter_by_series_digest_preferences
+
+        user = _drop_prefs(guest_user)
+        # SERIES_EVENTS_GENERATED is not a guest-disabled type, so the guest stays eligible,
+        # but the row now exists with the guest defaults.
+        assert _filter_by_series_digest_preferences({user.pk: user}) == [user]
+        _assert_guest_defaults(user)

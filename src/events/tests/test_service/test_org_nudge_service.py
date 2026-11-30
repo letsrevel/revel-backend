@@ -415,3 +415,12 @@ def test_one_failing_org_does_not_stop_the_batch(mock_delay: MagicMock, stalled_
 
     assert [plan.organization.pk for plan in sent] == [other.pk]
     assert OrganizationNudge.objects.filter(organization=other).exists()
+
+
+def test_owner_without_preference_row_is_served(stalled_org: Organization, owner: RevelUser) -> None:
+    """A missing preference row is recreated with the defaults instead of crashing the sweep (#1270)."""
+    NotificationPreference.objects.filter(user=owner).delete()
+    owner = RevelUser.objects.get(pk=owner.pk)
+    stalled_org.owner = owner  # fresh instance without the cached relation
+    assert _plan(stalled_org) is not None
+    assert NotificationPreference.objects.filter(user=owner).exists()

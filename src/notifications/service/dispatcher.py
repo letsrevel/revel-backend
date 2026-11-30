@@ -15,6 +15,7 @@ from notifications.enums import (
     NotificationType,
 )
 from notifications.models import Notification, NotificationPreference
+from notifications.service.preferences import get_or_create_preferences
 
 logger = structlog.get_logger(__name__)
 
@@ -148,7 +149,7 @@ def determine_delivery_channels(user: RevelUser, notification_type: str) -> list
         # row is shown (nobody can sign in) and no Telegram message goes out (the link is deleted).
         return [DeliveryChannel.EMAIL] if notification_type in ERASED_ACCOUNT_EMAIL_TYPES else []
 
-    prefs = user.notification_preferences
+    prefs = get_or_create_preferences(user)
 
     # Effective channels first, so silence and per-type disables apply to every path
     # (including digest users) and mandatory types bypass them (#1030).

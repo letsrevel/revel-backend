@@ -23,6 +23,7 @@ from notifications.service.eligibility import (
     get_eligible_users_for_event_notification,
     get_staff_for_notification,
 )
+from notifications.service.preferences import get_or_create_preferences
 
 logger = structlog.get_logger(__name__)
 
@@ -84,7 +85,7 @@ def notify_org_staff(
 
     notified = 0
     for staff_user in staff_and_owners:
-        if staff_user.notification_preferences.is_notification_type_enabled(notification_type):
+        if get_or_create_preferences(staff_user).is_notification_type_enabled(notification_type):
             notification_requested.send(
                 sender=sender,
                 user=staff_user,
@@ -251,7 +252,7 @@ def _filter_by_series_digest_preferences(
     Users who silenced all notifications or disabled ``SERIES_EVENTS_GENERATED``
     specifically are dropped. Preferences are fetched in one query keyed by
     user id to avoid an N+1 explosion when the candidate set is large.
-    Missing preference rows default to enabled (lazy-create fallback).
+    A missing preference row is created with the canonical defaults (#1270), so a guest keeps the guest defaults.
     """
     from notifications.models import NotificationPreference
 
@@ -260,10 +261,7 @@ def _filter_by_series_digest_preferences(
 
     eligible_recipients: list[RevelUser] = []
     for user_id, user in recipients_by_id.items():
-        prefs = prefs_by_user_id.get(user_id)
-        if prefs is None:
-            eligible_recipients.append(user)
-            continue
+        prefs = prefs_by_user_id.get(user_id) or get_or_create_preferences(user)
         if prefs.silence_all_notifications:
             continue
         if not prefs.is_notification_type_enabled(NotificationType.SERIES_EVENTS_GENERATED):
