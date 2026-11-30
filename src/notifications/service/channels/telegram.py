@@ -11,6 +11,7 @@ from common.fields import render_markdown
 from notifications.enums import DeliveryChannel, DeliveryStatus
 from notifications.models import Notification, NotificationDelivery
 from notifications.service.channels.base import NotificationChannel
+from notifications.service.preferences import get_or_create_preferences
 from notifications.service.templates.registry import get_template
 from notifications.utils import (
     TELEGRAM_CAPTION_LIMIT,
@@ -73,7 +74,7 @@ class TelegramChannel(NotificationChannel):
         Returns:
             True if telegram message can be delivered
         """
-        prefs = notification.user.notification_preferences
+        prefs = get_or_create_preferences(notification.user)
 
         # Mandatory types ignore silence / per-type disables (#1030): the effective channel
         # list is the single source of truth, as in the dispatcher.

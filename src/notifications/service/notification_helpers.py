@@ -23,6 +23,7 @@ from notifications.service.eligibility import (
     get_eligible_users_for_event_notification,
     get_staff_for_notification,
 )
+from notifications.service.preferences import get_or_create_preferences
 
 logger = structlog.get_logger(__name__)
 
@@ -84,7 +85,7 @@ def notify_org_staff(
 
     notified = 0
     for staff_user in staff_and_owners:
-        if staff_user.notification_preferences.is_notification_type_enabled(notification_type):
+        if get_or_create_preferences(staff_user).is_notification_type_enabled(notification_type):
             notification_requested.send(
                 sender=sender,
                 user=staff_user,

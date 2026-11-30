@@ -11,6 +11,7 @@ from accounts.utils.email_normalization import normalize_email_for_matching
 from common.utils import get_or_create_with_race_protection
 from notifications.enums import DeliveryChannel
 from notifications.models import EmailSuppression
+from notifications.service.preferences import get_or_create_preferences
 
 
 def may_email(user: RevelUser, notification_type: str) -> bool:
@@ -28,7 +29,7 @@ def may_email(user: RevelUser, notification_type: str) -> bool:
     """
     if not user.email:
         return False
-    channels = user.notification_preferences.get_channels_for_notification_type(notification_type)
+    channels = get_or_create_preferences(user).get_channels_for_notification_type(notification_type)
     return DeliveryChannel.EMAIL in channels
 
 

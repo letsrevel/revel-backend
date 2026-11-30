@@ -8,11 +8,27 @@ from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
 from events.models import Event, EventRSVP
+from events.service.holder_visibility import is_known_holder
 from notifications.enums import NotificationType
 from notifications.service.eligibility import get_organization_staff_and_owners
 from notifications.service.notification_helpers import format_event_datetime, notify_org_staff
 
 logger = structlog.get_logger(__name__)
+
+
+def staff_rsvp_holder_name(rsvp: EventRSVP) -> str:
+    """Name a staff notification shows for the RSVP holder (#1469).
+
+    A self-made RSVP, or a holder known to the organization, shows the account name. A staff-recorded RSVP
+    for any other holder shows only the email staff supplied. An erased account has no email left, so it
+    shows the "Deleted user" placeholder (an RSVP keeps no holder snapshot).
+    """
+    user = rsvp.user
+    if user.erased_at or rsvp.source == EventRSVP.Source.SELF:
+        return user.get_display_name()
+    if is_known_holder(rsvp.event.organization, user):
+        return user.get_display_name()
+    return user.email
 
 
 def _build_rsvp_context(rsvp: EventRSVP) -> dict[str, t.Any]:
@@ -35,7 +51,7 @@ def _build_rsvp_context(rsvp: EventRSVP) -> dict[str, t.Any]:
         "event_location": event_location,
         "event_url": f"{frontend_base_url}/events/{event.id}",
         "response": rsvp.status,
-        "user_name": rsvp.user.get_display_name(),
+        "user_name": staff_rsvp_holder_name(rsvp),
         "user_email": rsvp.user.email,
     }
 
@@ -101,7 +117,7 @@ def _send_rsvp_updated_notifications(rsvp: EventRSVP) -> None:
         "event_url": f"{frontend_base_url}/events/{event.id}",
         "old_response": old_status,
         "new_response": rsvp.status,
-        "user_name": rsvp.user.get_display_name(),
+        "user_name": staff_rsvp_holder_name(rsvp),
         "user_email": rsvp.user.email,
     }
     if rsvp.note:
@@ -187,7 +203,7 @@ def handle_event_rsvp_delete(sender: type[EventRSVP], instance: EventRSVP, **kwa
             "event_start_formatted": event_start_formatted,
             "event_location": event_location,
             "event_url": f"{frontend_base_url}/events/{event.id}",
-            "user_name": user.display_name,
+            "user_name": staff_rsvp_holder_name(instance),
         }
 
         # Add optional cancellation_reason if available

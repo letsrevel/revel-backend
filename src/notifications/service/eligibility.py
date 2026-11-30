@@ -20,8 +20,7 @@ from events.models import (
 )
 from events.utils.membership_access import visible_member_user_ids, visible_memberships
 from notifications.enums import NotificationType
-from notifications.models import NotificationPreference
-from notifications.service.preferences import create_default_preferences
+from notifications.service.preferences import get_or_create_preferences
 
 # Notification audience, deliberately broader than attendance (``Ticket.ATTENDING_STATUSES``):
 # PENDING buyers must keep receiving event updates and cancellations.
@@ -429,14 +428,7 @@ def is_user_eligible_for_notification(
     """
     # Get user's notification preferences - use prefetched data when available
     # to avoid N+1 queries when called in a loop with select_related("notification_preferences")
-    try:
-        prefs = user.notification_preferences
-    except NotificationPreference.DoesNotExist:
-        # Create preferences if they don't exist (shouldn't happen normally,
-        # as they're created on user creation via signals)
-        prefs, _ = create_default_preferences(user)
-        # get_or_create's get branch doesn't fill the reverse one-to-one cache; do it so later reads don't miss.
-        user.notification_preferences = prefs
+    prefs = get_or_create_preferences(user)
 
     # Check global silence
     if prefs.silence_all_notifications:

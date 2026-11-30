@@ -14,6 +14,7 @@ from accounts.models import RevelUser
 from common.utils import render_plain_text
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
 from notifications.models import Notification, NotificationPreference
+from notifications.service.preferences import get_or_create_preferences
 
 logger = structlog.get_logger(__name__)
 
@@ -271,7 +272,7 @@ def should_send_digest_now(user: RevelUser) -> bool:
     Returns:
         True if digest should be sent now
     """
-    prefs = user.notification_preferences
+    prefs = get_or_create_preferences(user)
 
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE:
         return False  # No digest for immediate mode
