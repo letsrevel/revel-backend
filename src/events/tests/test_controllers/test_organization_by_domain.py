@@ -68,6 +68,7 @@ def test_by_domain_resolves_active_domain_for_any_visibility(client: Client, ten
     assert body["slug"] == tenant_org.slug
     assert body["name"] == tenant_org.name
     assert body["custom_domain"] == HOST
+    assert body["visibility"] == Organization.Visibility.PRIVATE
     assert body["accept_membership_requests"] is True
     assert body["has_membership_plans"] is False
     assert body["has_resources"] is False
@@ -75,6 +76,14 @@ def test_by_domain_resolves_active_domain_for_any_visibility(client: Client, ten
     assert body["brand_theme"] is None
     for key in ("logo", "cover_art", "logo_thumbnail_url", "cover_art_thumbnail_url", "cover_art_social_url"):
         assert key in body
+
+
+def test_by_domain_returns_the_real_visibility(client: Client, tenant_org: Organization) -> None:
+    """``visibility`` is read from the organization, not a default (#1571)."""
+    tenant_org.visibility = Organization.Visibility.PUBLIC
+    tenant_org.save(update_fields=["visibility"])
+
+    assert _by_domain(client, HOST).json()["visibility"] == Organization.Visibility.PUBLIC
 
 
 def test_by_domain_exposes_branding_and_derived_brand_theme(client: Client, tenant_org: Organization) -> None:

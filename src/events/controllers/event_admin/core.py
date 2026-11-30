@@ -79,7 +79,7 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.patch(
         "/slug",
         url_name="edit_event_slug",
-        response={200: schema.EventDetailSchema},
+        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
     def edit_slug(self, event_id: UUID, payload: schema.EventEditSlugSchema) -> models.Event:
@@ -97,7 +97,7 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.put(
         "/schedule",
         url_name="update_event_schedule",
-        response={200: schema.EventDetailSchema},
+        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
     def update_event_schedule(self, event_id: UUID, payload: schema.EventScheduleUpdateSchema) -> models.Event:
@@ -136,7 +136,7 @@ class EventAdminCoreController(EventAdminBaseController):
         "/actions/update-status/{status}",
         url_name="update_event_status",
         permissions=[RequireScope("org:read"), EventPermission("manage_event")],
-        response={200: schema.EventDetailSchema, 400: ErrorDetail, 409: ErrorDetail},
+        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail, 409: ErrorDetail},
     )
     def update_event_status(
         self,

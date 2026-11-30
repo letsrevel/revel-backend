@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- OpenAPI contract (declarations only, no runtime change): the event status and slug routes now declare the field-error `400` body (`{"errors": ...}`) as well as `{"detail": ...}`, and the event schedule route declares it as its `400` body. `POST /series-passes/{pass_id}/checkout` declares its `404`, `409` and `429` answers. The frontend must run `pnpm generate:api` (#1571, #1380).
+- `GET /organizations/by-domain/{hostname}` now also returns the organization's `visibility` (new required field in the response schema; additive).
+
 ### Fixed
 
 - A user whose notification preference row is missing no longer breaks delivery. Every delivery path now creates the default row on first read (#1270).

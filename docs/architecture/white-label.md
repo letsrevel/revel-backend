@@ -85,7 +85,7 @@ a valid slug.
 **`GET /api/organizations/by-domain/{hostname}`** (`TenantOrganizationSchema`) is what the tenant
 frontend calls on first load for a non-platform host. Lowercase hostname, no port. 200 carries:
 `id`, `slug`, `name`, `description`, logo and cover URLs (with thumbnails), `branding`,
-`brand_theme`, `custom_domain`, `accept_membership_requests`, and `has_membership_plans` /
+`brand_theme`, `custom_domain`, `visibility`, `accept_membership_requests`, and `has_membership_plans` /
 `has_resources`, two cheap `EXISTS` annotations that drive navigation. 404 for unknown, pending,
 failed and removed domains and for organizations whose kill switch is off.
 

@@ -144,7 +144,14 @@ class SeriesPassController(UserAwareController):
     @route.post(
         "/{pass_id}/checkout",
         url_name="checkout_series_pass",
-        response={200: schema.SeriesPassCheckoutResponseSchema, 400: EventUserEligibility, 422: ErrorDetail},
+        response={
+            200: schema.SeriesPassCheckoutResponseSchema,
+            400: EventUserEligibility,
+            404: ErrorDetail,
+            409: ErrorDetail,
+            422: ErrorDetail,
+            429: ErrorDetail,
+        },
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),
     )

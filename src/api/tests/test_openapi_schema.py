@@ -236,6 +236,34 @@ def test_eligibility_endpoints_also_declare_the_detail_shape() -> None:
         assert declared[(path, "post")] == {"EventUserEligibility", "ErrorDetail"}, path
 
 
+def test_update_event_status_declares_field_errors_and_detail_at_400() -> None:
+    """Saving the event can raise a Django ``ValidationError`` (``{errors: ...}``) besides ``HttpError`` (#1571)."""
+    declared = _declared_400_schemas()
+    assert declared[("/api/event-admin/{event_id}/actions/update-status/{status}", "post")] == {
+        "ValidationErrorResponse",
+        "ErrorDetail",
+    }
+
+
+def test_event_admin_saves_that_run_full_clean_declare_field_errors_at_400() -> None:
+    """Slug and schedule saves re-validate the model, so they can answer ``{errors: ...}`` too (#1571)."""
+    declared = _declared_400_schemas()
+    base = "/api/event-admin/{event_id}"
+    assert declared[(f"{base}/slug", "patch")] == {"ValidationErrorResponse", "ErrorDetail"}
+    assert declared[(f"{base}/schedule", "put")] == {"ValidationErrorResponse"}
+
+
+def test_checkout_series_pass_declares_every_answerable_status() -> None:
+    """The route answers 403, 404, 409 and 429 as well as 200/400/422 (#1380).
+
+    The 403 comes from the API-wide defaults in ``api/openapi.py``; this guards that default too.
+    """
+    declared = _declared_error_schemas(lambda s: s in {"403", "404", "409", "429"})
+    path = "/api/series-passes/{pass_id}/checkout"
+    for status in ("403", "404", "409", "429"):
+        assert declared[(path, "post", status)] == {"ErrorDetail"}, status
+
+
 def test_guest_endpoints_declare_the_coded_error_shape() -> None:
     """Guest RSVP/checkout can also refuse with a ``code``-bearing body (#905).
 
