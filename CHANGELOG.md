@@ -7,20 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-11-30
+
 ### Changed
 
-- OpenAPI contract (declarations only, no runtime change): the event status and slug routes now declare the field-error `400` body (`{"errors": ...}`) as well as `{"detail": ...}`, and the event schedule route declares it as its `400` body. `POST /series-passes/{pass_id}/checkout` declares its `404`, `409` and `429` answers. The frontend must run `pnpm generate:api` (#1571, #1380).
+- OpenAPI contract (declarations only, no runtime change): the event status and slug routes now declare the field-error `400` body (`{"errors": ...}`) as well as `{"detail": ...}`, and the event schedule route declares it as its `400` body. `POST /series-passes/{pass_id}/checkout` declares its `404`, `409` and `429` answers. The frontend must run `pnpm generate:api`.
 - `GET /organizations/by-domain/{hostname}` now also returns the organization's `visibility` (new required field in the response schema; additive).
 
 ### Fixed
 
-- A user whose notification preference row is missing no longer breaks delivery. Every delivery path now creates the default row on first read (#1270).
-- Staff notifications for an RSVP (created, updated, cancelled) show the email, not the account name, when staff recorded the RSVP for a holder the organization does not know (#1469).
-- A delayed payment method that Stripe reports as paid later now confirms the tickets and series passes, if the payment arrives while the reservation is held. Before, the buyer paid and got no ticket. A payment that arrives after the reservation expired is refunded in full. Real SEPA debit settles in days, so it is refunded for now (#1661, #1662).
+- A user whose notification preference row is missing no longer breaks delivery. Every delivery path now creates the default row on first read.
+- Staff notifications for an RSVP (created, updated, cancelled) show the email, not the account name, when staff recorded the RSVP for a holder the organization does not know.
+- A delayed payment method that Stripe reports as paid later now confirms the tickets and series passes, if the payment arrives while the reservation is held. Before, the buyer paid and got no ticket. A payment that arrives after the reservation expired is refunded in full. Real SEPA debit settles in days, so it is refunded for now.
 
 ### Deployment notes
 
-- Run `manage.py provision_stripe_webhooks --sync` on production and on the demo after the deploy. The webhook endpoints must subscribe to `checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed`, or Stripe does not send these events (#1661).
+- Run `manage.py provision_stripe_webhooks --sync` on production and on the demo after the deploy. The webhook endpoints must subscribe to `checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed`, or Stripe does not send these events.
 
 ## [3.3.1] - 2026-11-29
 
