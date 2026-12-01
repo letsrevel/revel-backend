@@ -55,9 +55,13 @@ def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
         The locked user row, read fresh from the database.
 
     Raises:
-        HttpError: 400 if the user is not a superuser and already owns an organization.
+        HttpError: 403 if the account is erased or waits for its deletion; 400 if the user is not a superuser and
+            already owns an organization.
     """
     locked = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+    if locked.erased_at is not None or locked.deletion_requested_at is not None:
+        # A deletion that committed while this call waited for the lock: an owner would block it (PROTECT).
+        raise HttpError(403, str(_("This account is being deleted.")))
     if not locked.is_superuser and Organization.objects.filter(owner=locked).exists():
         raise HttpError(
             400, str(_("You already own an organization. Only one organization per user as owner is allowed."))

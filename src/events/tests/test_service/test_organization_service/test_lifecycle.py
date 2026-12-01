@@ -227,6 +227,23 @@ class TestCreateOrganization:
 
         assert Organization.objects.filter(owner=nonmember_user).count() == 2
 
+    @pytest.mark.parametrize("field", ["deletion_requested_at", "erased_at"])
+    @patch("events.tasks.send_organization_contact_email_verification.delay")
+    def test_create_organization_refused_for_account_being_deleted(
+        self, _mock_send_email: MagicMock, nonmember_user: RevelUser, field: str
+    ) -> None:
+        """An account with a pending deletion or an erased account cannot become an owner (#1669).
+
+        The flag is set in the database only, so the stale in-memory user proves the check reads the locked row.
+        """
+        RevelUser.objects.filter(pk=nonmember_user.pk).update(**{field: timezone.now()})
+
+        with pytest.raises(HttpError) as exc_info:
+            organization_service.create_organization(owner=nonmember_user, name="Org", contact_email="a@example.com")
+
+        assert exc_info.value.status_code == 403
+        assert not Organization.objects.filter(owner=nonmember_user).exists()
+
     def test_concurrent_create_waits_for_the_lock_and_is_refused(self, nonmember_user: RevelUser) -> None:
         """A create that overlaps another create for the same owner waits on the user row, then gets 400 (#1669).
 
