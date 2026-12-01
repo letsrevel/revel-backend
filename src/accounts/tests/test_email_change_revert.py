@@ -244,6 +244,28 @@ class TestRevert:
         assert user.email == OLD
         assert guest.email == guest.username == f"displaced-{guest.id}@revel.invalid"
 
+    def test_old_address_held_by_newer_unverified_non_guest_displaces_it(
+        self, user: RevelUser, django_user_model: t.Type[RevelUser], django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        holder = django_user_model.objects.create(username=OLD, email=OLD, guest=False, email_verified=False)
+        _revert(token, django_capture_on_commit_callbacks)
+        user.refresh_from_db()
+        holder.refresh_from_db()
+        assert user.email == OLD
+        assert holder.email == holder.username == f"displaced-{holder.id}@revel.invalid"
+
+    def test_revert_unlinks_telegram(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        from telegram.models import TelegramUser
+
+        token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        tg = TelegramUser.objects.create(user=user, telegram_id=987654321)
+        _revert(token, django_capture_on_commit_callbacks)
+        tg.refresh_from_db()
+        assert tg.user is None
+
     def test_old_address_held_by_older_unverified_guest_refused(
         self, user: RevelUser, django_user_model: t.Type[RevelUser], django_capture_on_commit_callbacks: t.Any
     ) -> None:

@@ -41,7 +41,7 @@ def _invalid_link() -> LinkTokenError:
 
 
 def _free_old_email(user: RevelUser, change: EmailChange) -> None:
-    """Make the old address free for ``user``: displace a never-verified guest created after the change.
+    """Make the old address free for ``user``: displace a never-verified account created after the change.
 
     Raises:
         _RevertRefusedError: A verified (or older) account holds the address.
@@ -49,11 +49,11 @@ def _free_old_email(user: RevelUser, change: EmailChange) -> None:
     holder = RevelUser.objects.select_for_update().filter(username__iexact=change.old_email).exclude(pk=user.pk).first()
     if holder is None:
         return
-    if holder.guest and not holder.email_verified and holder.date_joined > change.changed_at:
+    if not holder.email_verified and holder.date_joined > change.changed_at:
         placeholder = f"displaced-{holder.id}@revel.invalid"
         holder.username = holder.email = placeholder
         holder.save(update_fields=["username", "email"])
-        logger.warning("email_change_revert_displaced_guest", user_id=str(user.id), guest_id=str(holder.id))
+        logger.warning("email_change_revert_displaced_holder", user_id=str(user.id), holder_id=str(holder.id))
         return
     logger.warning("email_change_revert_blocked_email_taken", user_id=str(user.id), holder_id=str(holder.id))
     raise _RevertRefusedError(
@@ -81,6 +81,7 @@ def _lock_down(user: RevelUser, change: EmailChange, now: t.Any) -> None:
         fields.append("identities_changed_at")
     user.save(update_fields=fields)
     blacklist_user_tokens(user)
+    user.telegram_users.update(user=None)
 
 
 def revert_email_change(token: str) -> RevelUser:

@@ -69,6 +69,7 @@ When an email change is confirmed, the old address gets a single-use undo link (
 - It removes the password and sends a password-reset email to the old address.
 - It turns 2FA off, with a new secret, if `totp_changed_at` is later than the email change.
 - It removes OIDC identities linked after the email change.
+- It removes the Telegram links of the account.
 - It voids the undo links of later email changes.
 
 While an undo is possible, a deletion request is refused (`400`). A password-reset link or a deletion link made for another address than the current address of the account is refused.
