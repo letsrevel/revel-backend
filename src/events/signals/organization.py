@@ -134,6 +134,4 @@ def pin_referral_on_owned_organizations(
     # ``atomic``: a savepoint inside a request, a short transaction when the referral is saved in autocommit.
     with transaction.atomic():
         RevelUser.objects.select_for_update(no_key=True).filter(pk=instance.referred_user_id).first()
-        Organization.objects.filter(owner_id=instance.referred_user_id, referral__isnull=True).update(
-            referral=instance
-        )
+        Organization.objects.filter(owner_id=instance.referred_user_id, referral__isnull=True).update(referral=instance)
