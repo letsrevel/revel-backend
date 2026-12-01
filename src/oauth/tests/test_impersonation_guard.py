@@ -27,7 +27,7 @@ def test_impersonated_token_is_refused(
     user.save(update_fields=["email_verified"])
     response = impersonated_client(user, superuser).post(path, data=body, content_type="application/json")
     assert response.status_code == 403, response.content
-    assert response.json() == {"detail": GUARD_MESSAGE}
+    assert response.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
 
 
 def test_impersonated_token_is_refused_on_app_update(user: RevelUser, superuser: RevelUser) -> None:
@@ -37,7 +37,7 @@ def test_impersonated_token_is_refused_on_app_update(user: RevelUser, superuser:
         "/api/oauth/apps/00000000-0000-4000-8000-000000000000", data={"name": "x"}, content_type="application/json"
     )
     assert response.status_code == 403, response.content
-    assert response.json() == {"detail": GUARD_MESSAGE}
+    assert response.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
 
 
 @pytest.mark.parametrize(("path", "body"), ROUTES)
@@ -61,7 +61,7 @@ def test_impersonated_token_is_refused_on_auto_approved_authorize(
     query = authorize_query(public_oauth_app, challenge, "org:read")
     refused = impersonated_client(user, superuser).get("/api/oauth/authorize", query)
     assert refused.status_code == 403, refused.content
-    assert refused.json() == {"detail": GUARD_MESSAGE}
+    assert refused.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
     allowed = normal_client(user).get("/api/oauth/authorize", query)
     assert allowed.status_code == 200, allowed.content
     assert "code=" in allowed.json()["redirect_to"]

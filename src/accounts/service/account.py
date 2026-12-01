@@ -126,7 +126,7 @@ def reset_unverified_credentials(user: RevelUser, *, password: str | None) -> No
 
 # The lookup filter of the emailed links (verify, reset): an erased account or one whose deletion is pending
 # (#1476) is answered as if the row were gone, so a link never reactivates it or tells that a deletion is pending.
-_NOT_BEING_DELETED = {"erased_at__isnull": True, "deletion_requested_at__isnull": True}
+NOT_BEING_DELETED = {"erased_at__isnull": True, "deletion_requested_at__isnull": True}
 
 
 def _refuse_link_for_other_email(token: str, link_email: str, user: RevelUser) -> None:
@@ -339,7 +339,7 @@ def verify_email(token: str, *, return_host: str | None = None) -> RevelUser:
     check_blacklist(payload.jti)
     # An erased account, or one whose deletion is pending (#1476), counts as gone, as with a deleted row:
     # verifying would reactivate it.
-    if user := RevelUser.objects.select_for_update().filter(id=payload.user_id, **_NOT_BEING_DELETED).first():
+    if user := RevelUser.objects.select_for_update().filter(id=payload.user_id, **NOT_BEING_DELETED).first():
         # Guest users must not be verified through this flow — they were never registered
         if user.guest:
             logger.warning("email_verification_blocked_guest_user", user_id=str(user.id))
@@ -387,7 +387,7 @@ def resend_verification_email(email: str, *, return_url: str | None = None, retu
     """
     logger.info("verification_email_resend_requested")
     try:
-        user = RevelUser.objects.get(username=email, **_NOT_BEING_DELETED)  # its link would be refused
+        user = RevelUser.objects.get(username=email, **NOT_BEING_DELETED)  # its link would be refused
     except RevelUser.DoesNotExist:
         logger.info("verification_email_resend_user_not_found")
         return None
@@ -423,7 +423,7 @@ def request_password_reset(email: str, *, return_host: str | None = None) -> str
     """
     logger.info("password_reset_requested")
     try:
-        user = RevelUser.objects.get(username=email, **_NOT_BEING_DELETED)  # its link would be refused
+        user = RevelUser.objects.get(username=email, **NOT_BEING_DELETED)  # its link would be refused
     except RevelUser.DoesNotExist:
         logger.info("password_reset_user_not_found")
         return None
@@ -493,7 +493,7 @@ def reset_password(token: str, new_password: str) -> RevelUser:
     check_blacklist(payload.jti)
     # An erased account, or one whose deletion is pending (#1476), is a deleted account: a link sent before
     # the deletion finds nothing, as when the row is gone. Otherwise the reset could verify and reactivate it.
-    user = get_object_or_404(RevelUser, id=payload.user_id, **_NOT_BEING_DELETED)
+    user = get_object_or_404(RevelUser, id=payload.user_id, **NOT_BEING_DELETED)
     _refuse_link_for_other_email(token, payload.email, user)
     # Re-check the global ban at reset time — a ban added after the token was issued
     # must block the reset (and the guest-to-full-user conversion below), mirroring
@@ -573,7 +573,7 @@ def _apply_password_reset(user: RevelUser, token: str, new_password: str, link_e
     Returns None, having written nothing, when the locked row no longer has the link's address.
     """
     # Lock and re-read, like ``verify_email``: a contest, verification or deletion committed concurrently is seen.
-    user = get_object_or_404(RevelUser.objects.select_for_update(), pk=user.pk, **_NOT_BEING_DELETED)
+    user = get_object_or_404(RevelUser.objects.select_for_update(), pk=user.pk, **NOT_BEING_DELETED)
     if link_email.lower() != user.email.lower():
         return None
     validate_password(new_password, user=user)
@@ -800,12 +800,34 @@ def confirm_account_deletion(token: str, force: bool = False) -> None:
     check_blacklist(payload.jti)
     user = get_object_or_404(RevelUser, id=payload.user_id)
     _refuse_link_for_other_email(token, payload.email, user)
-    _execute_account_deletion(token, user, force)
+    if not _execute_account_deletion(token, user, force, payload.email):
+        # An email change or its undo committed after the unlocked check: burn the link outside the atomic block.
+        blacklist_token(token)
+        logger.warning("account_link_refused_email_changed", user_id=str(user.id))
+        raise LinkTokenError(LinkTokenErrorCode.INVALID_TOKEN, str(_("Invalid token.")))
 
 
 @transaction.atomic
-def _execute_account_deletion(token: str, user: RevelUser, force: bool) -> None:
-    """Run the checks and queue the deletion (the atomic half of ``confirm_account_deletion``)."""
+def _execute_account_deletion(token: str, user: RevelUser, force: bool, link_email: str) -> bool:
+    """Run the checks and queue the deletion (the atomic half of ``confirm_account_deletion``).
+
+    Returns:
+        True when the deletion is queued (or already pending). False, with nothing written, when the
+        locked row no longer has the link's address.
+    """
+    from accounts.service.email_change_revert import has_live_email_revert
+
+    # Lock the row and check again: an email change or its undo may have committed since the unlocked check.
+    user = RevelUser.objects.select_for_update().get(pk=user.pk)
+    if link_email.lower() != user.email.lower():
+        return False
+    if has_live_email_revert(user):
+        # Same rule as request_account_deletion: a link minted while the undo is live must not erase the account.
+        logger.warning("account_deletion_blocked_live_email_revert", user_id=str(user.id))
+        raise HttpError(
+            400,
+            str(_("You cannot delete your account while a recent email change can still be undone. Try again later.")),
+        )
     # Check if user owns any organizations - this would block deletion
     if user.owned_organizations.exists():
         org_count = user.owned_organizations.count()
@@ -849,7 +871,7 @@ def _execute_account_deletion(token: str, user: RevelUser, force: bool) -> None:
     # still deletes the account. The UPDATE above waits for a concurrent confirmation, so this read sees its mark.
     if not marked and RevelUser.objects.filter(pk=user.pk, deletion_requested_at__isnull=False).exists():
         logger.info("account_deletion_already_pending", user_id=user_id)
-        return
+        return True
 
     # A named closure, not a lambda or partial: robust on_commit needs a name to log.
     def dispatch_account_deletion() -> None:
@@ -861,6 +883,7 @@ def _execute_account_deletion(token: str, user: RevelUser, force: bool) -> None:
             logger.error("account_deletion_dispatch_failed", user_id=user_id, exc_info=True)
 
     transaction.on_commit(dispatch_account_deletion, robust=True)
+    return True
 
 
 def update_profile(user: RevelUser, payload: schema.ProfileUpdateSchema) -> RevelUser:

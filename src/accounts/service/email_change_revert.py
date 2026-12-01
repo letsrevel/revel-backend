@@ -13,7 +13,7 @@ from accounts.exceptions import EmailChangeError, EmailChangeErrorCode, LinkToke
 from accounts.jwt import blacklist as blacklist_token
 from accounts.jwt import blacklist_user_tokens, check_blacklist
 from accounts.models import EmailChange, RevelUser
-from accounts.service.account import _NOT_BEING_DELETED, request_password_reset
+from accounts.service.account import NOT_BEING_DELETED, request_password_reset
 from accounts.service.account_tokens import token_to_payload
 
 logger = structlog.get_logger(__name__)
@@ -106,7 +106,7 @@ def revert_email_change(token: str) -> RevelUser:
     check_blacklist(payload.jti)
     try:
         with transaction.atomic():
-            user = RevelUser.objects.select_for_update().filter(id=payload.user_id, **_NOT_BEING_DELETED).first()
+            user = RevelUser.objects.select_for_update().filter(id=payload.user_id, **NOT_BEING_DELETED).first()
             if user is None:
                 raise _RevertRefusedError(_invalid_link())
             change = EmailChange.objects.filter(pk=payload.email_change_id, user=user).first()

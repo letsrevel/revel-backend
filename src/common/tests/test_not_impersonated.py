@@ -56,7 +56,7 @@ def test_impersonated_token_is_refused(
     settings.FEATURE_TELEGRAM = True
     response = _call(impersonated_client(user, superuser), method, path, body)
     assert response.status_code == 403, response.content
-    assert response.json() == {"detail": GUARD_MESSAGE}
+    assert response.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES)

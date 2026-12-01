@@ -384,6 +384,30 @@ class TestLinksDoNotSurviveARevert:
         assert user.deletion_requested_at is None
         assert BlacklistedToken.objects.filter(token__token=deletion_token).exists()
 
+    def test_deletion_link_is_refused_when_the_revert_commits_after_the_unlocked_check(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        revert_token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        user.refresh_from_db()
+        # Minted directly: the request route refuses while the undo is live; the lock is the last line.
+        deletion_token = account_service.create_deletion_token(user)
+        real_check = account_service._refuse_link_for_other_email
+
+        def check_then_revert_commits(token: str, link_email: str, checked: RevelUser) -> None:
+            real_check(token, link_email, checked)  # passes: the account is still on NEW
+            _revert(revert_token, django_capture_on_commit_callbacks)
+
+        with (
+            patch.object(account_service, "_refuse_link_for_other_email", side_effect=check_then_revert_commits),
+            pytest.raises(LinkTokenError) as exc,
+        ):
+            account_service.confirm_account_deletion(deletion_token)
+        assert exc.value.code == LinkTokenErrorCode.INVALID_TOKEN
+        user.refresh_from_db()
+        assert user.deletion_requested_at is None
+        assert user.email == OLD
+        assert BlacklistedToken.objects.filter(token__token=deletion_token).exists()
+
     def test_reset_link_for_the_current_address_still_works(self, user: RevelUser) -> None:
         reset_token = account_service.create_password_reset_token(user)
         account_service.reset_password(reset_token, "a-New-strong-password-456!")
@@ -398,6 +422,21 @@ class TestDeletionRequestBlocked:
         with pytest.raises(HttpError) as exc:
             account_service.request_account_deletion(user)
         assert exc.value.status_code == 400
+
+    def test_confirmation_refused_while_a_revert_is_live(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        _confirm(user, NEW, django_capture_on_commit_callbacks)
+        user.refresh_from_db()
+        # A link for the current address minted while the undo is live (e.g. by a worker without the request check).
+        deletion_token = account_service.create_deletion_token(user)
+        with pytest.raises(HttpError) as exc:
+            account_service.confirm_account_deletion(deletion_token)
+        assert exc.value.status_code == 400
+        user.refresh_from_db()
+        assert user.is_active
+        assert user.deletion_requested_at is None
+        assert not BlacklistedToken.objects.filter(token__token=deletion_token).exists()
 
     def test_allowed_after_expiry(self, user: RevelUser, django_capture_on_commit_callbacks: t.Any) -> None:
         _confirm(user, NEW, django_capture_on_commit_callbacks)

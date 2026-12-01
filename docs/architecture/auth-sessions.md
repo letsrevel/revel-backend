@@ -56,7 +56,7 @@ Blacklisting refresh tokens leaves already-issued access tokens alive for up to 
 
 ## Impersonated sessions
 
-An impersonation access token carries the `is_impersonated` claim. `BaseJWTAuth.jwt_authenticate` keeps the validated claims on `request.jwt_claims`. The permission class `NotImpersonated` (`common/permissions.py`) answers `403` when the claim is set. It also refuses a request with no claims.
+An impersonation access token carries the `is_impersonated` claim. `BaseJWTAuth.jwt_authenticate` keeps the validated claims on `request.jwt_claims`. The permission class `NotImpersonated` (`common/permissions.py`) answers `403` with `{"detail": ..., "code": "impersonated_session"}` when the claim is set. It also refuses a request with no claims.
 
 These routes use it: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent screen and decision; OAuth app create, update and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
 
@@ -72,7 +72,7 @@ When an email change is confirmed, the old address gets a single-use undo link (
 - It removes the Telegram links of the account.
 - It voids the undo links of later email changes.
 
-While an undo is possible, a deletion request is refused (`400`). A password-reset link or a deletion link made for another address than the current address of the account is refused.
+While an undo is possible, a deletion request and a deletion confirmation are refused (`400`). A password-reset link or a deletion link made for another address than the current address of the account is refused, also when the change commits during the request (the address is checked again on the locked row).
 
 ## Refresh reuse grace
 
