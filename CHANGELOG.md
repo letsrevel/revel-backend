@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deployment
+
+- A post-deploy task (`pin-organization-referrals-1669`) pins each organization to its owner's referral. It runs automatically after the web rollout, so it also covers organizations that old containers created while the deploy was in progress. To run it again by hand: `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`.
+
 ## [3.4.1] - 2026-12-01
 
 ### Changed

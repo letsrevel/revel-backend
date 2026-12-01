@@ -4,8 +4,8 @@ Referral payouts used to follow the organization's current owner. From now on th
 organization. This backfill pins the referral that the old rule used, so a payout recomputed after the deploy equals
 the one computed before it. Organizations whose owner has no referral stay null. Stored payouts are not touched.
 The UPDATE lives in ``events.utils.referral_pin``. A rolling deploy's old code still creates organizations without
-a pin, so ops run ``manage.py pin_organization_referrals`` ONCE after the rollout (dry-run first), and before the
-ownership transfer (#1668) ships.
+a pin, so the post-deploy task ``pin-organization-referrals-1669`` runs the same UPDATE after the rollout
+(``manage.py pin_organization_referrals`` runs it by hand).
 """
 
 import typing as t

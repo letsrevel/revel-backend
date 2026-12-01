@@ -1,8 +1,9 @@
 """Post-rollout pass of the ``Organization.referral`` backfill (#1669).
 
 During a rolling deploy the old pods keep creating organizations without a pin, after migration 0161 already ran.
-Run this ONCE after the last old web container stopped (dry-run first), and before the ownership transfer (#1668)
-ships: after a transfer, the current owner's referral is no longer the right pin. Prints counts only.
+The post-deploy task ``pin-organization-referrals-1669`` runs this pass automatically after the rollout. Use the
+command to run it again by hand (dry-run first), after the last old web container stopped. Do not run it after
+ownership transfers (#1668) exist: the current owner's referral is then no longer the right pin. Prints counts only.
 """
 
 import typing as t
