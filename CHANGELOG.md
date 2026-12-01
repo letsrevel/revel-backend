@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** 2FA is now asked on every sign-in that issues tokens.
   - `POST /auth/oidc/exchange` answers `{"type": "otp", "token": ..., "return_url": ...}` for an account with 2FA on. The client finishes at `POST /auth/token/pair/otp`. A wrong code burns the temporary token. The user must start the OIDC sign-in again.
   - `POST /account/verify` and `POST /account/email-change-confirm` answer `token: {"type": "otp", "token": ...}` instead of a token pair for an account with 2FA on.
-- An impersonated session is now refused (`403`) on these actions: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent decision; OAuth app create and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
+- An impersonated session is now refused (`403`) on these actions: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent decision; OAuth app create, update and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
 - While an email change can still be undone, a deletion request is refused (`400`). A password-reset link or a deletion link made for another address than the current one of the account is refused.
 - The email-change notice sent to the old address now contains the undo link.
 - The frontend must run `pnpm generate:api`.

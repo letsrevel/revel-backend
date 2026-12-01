@@ -31,7 +31,7 @@ from oauth.service import app_service
     auth=I18nJWTAuth(requires_verified_email=True),
     tags=["OAuth - Developer Apps"],
     throttle=UserDefaultThrottle(),
-    # No route below overrides ``permissions``, so this covers the whole controller. Without it
+    # Routes that override ``permissions`` must repeat ``ProviderEnabled``. Without it
     # the portal was half-live with the provider off (R-124).
     permissions=[ProviderEnabled()],
 )
@@ -105,11 +105,16 @@ class OAuthAppController(UserAwareController):
     @route.patch(
         "/{app_id}",
         url_name="oauth_apps_update",
-        response={200: schema.OAuthAppSchema, 400: ValidationErrorResponse},
+        response={200: schema.OAuthAppSchema, 400: ValidationErrorResponse, 403: ErrorDetail},
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def update_app(self, app_id: uuid.UUID, payload: schema.OAuthAppUpdatePayload) -> OAuthApplication:
-        """Update one of your apps; removing a scope revokes the tokens that carry it."""
+        """Update one of your apps; removing a scope revokes the tokens that carry it.
+
+        Refused (403) in an impersonated session.
+        """
         data = payload.model_dump(exclude_unset=True)
         app = self.get_one(app_id)
         return app_service.update_app(app, data) if data else app
