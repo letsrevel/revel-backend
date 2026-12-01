@@ -123,8 +123,9 @@ def pin_referral_on_owned_organizations(
     """Pin a new referral on the referred user's organizations that have no referral yet (#1669).
 
     Covers a referral recorded after the organization exists (manual sales-rep attribution in the admin).
-    Only a new referral pins: a later save of the referral (a share change) must not pin an organization that
-    came to the user by an ownership change. An existing pin is never moved.
+    Only a new referral pins, so a later edit of a referral (a share change) never pins anything. A new referral
+    pins every unpinned organization the user owns at that moment, including one that came by an ownership change.
+    An existing pin is never moved.
     """
     if not created or raw or instance.referred_user_id is None:
         return
