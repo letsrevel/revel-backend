@@ -63,3 +63,23 @@ def test_main_dry_run_prints_and_missing_secret_is_noop(
     assert "chunk 1/1" in out and "@here" in out and "['everyone']" in out
     assert whats_new_discord.main([str(f)]) == 0
     assert "not set" in capsys.readouterr().out
+
+
+def test_posted_flag_is_written_after_each_message(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
+    """A failure after message 1 must still leave `posted=true`, so the workflow writes the marker."""
+    f = tmp_path / "e.md"
+    f.write_text("\n\n".join("p" * 1000 for _ in range(4)), encoding="utf-8")
+    out = tmp_path / "gh_output"
+    sent: list[str] = []
+
+    def fake_post(webhook: str, content: str, parse: list[str]) -> None:
+        if sent:
+            raise RuntimeError("boom")
+        sent.append(content)
+
+    monkeypatch.setenv("DISCORD_WHATS_NEW_WEBHOOK", "https://example.invalid/hook")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(whats_new_discord, "_post", fake_post)
+    with pytest.raises(RuntimeError):
+        whats_new_discord.main([str(f)])
+    assert out.read_text() == "posted=true\n"

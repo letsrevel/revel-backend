@@ -87,6 +87,14 @@ def _post(webhook: str, content: str, parse: list[str]) -> None:
             raise
 
 
+def _mark_posted() -> None:
+    """Tell the workflow that a message went out, so a partial failure still gets a repost marker."""
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write("posted=true\n")
+
+
 def main(argv: list[str]) -> int:
     """Run the CLI. Return the exit code."""
     parser = argparse.ArgumentParser()
@@ -106,6 +114,7 @@ def main(argv: list[str]) -> int:
         return 0
     for chunk, parse in chunks:
         _post(webhook, chunk, parse)
+        _mark_posted()
     sys.stdout.write(f"Posted {len(chunks)} message(s).\n")
     return 0
 

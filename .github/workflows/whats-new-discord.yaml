@@ -81,8 +81,9 @@ jobs:
           set -euo pipefail
           pr="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
-          if [ -n "$pr" ] && gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" --paginate --jq '.[].body' \
-              | grep -qF "<!-- whats-new-discord:${FILE} -->"; then
+          bodies=""
+          [ -z "$pr" ] || bodies="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" --paginate --jq '.[].body')"
+          if grep -qF "<!-- whats-new-discord:${FILE} -->" <<<"$bodies"; then
             echo "Already posted. Skipping."
             echo "done=true" >> "$GITHUB_OUTPUT"
           fi
@@ -108,6 +109,7 @@ jobs:
           exit 1
 
       - name: Post to Discord
+        id: post
         if: steps.find.outputs.file != '' && steps.marker.outputs.done != 'true'
         env:
           DISCORD_WHATS_NEW_WEBHOOK: ${{ secrets.DISCORD_WHATS_NEW_WEBHOOK }}
@@ -122,16 +124,15 @@ jobs:
           fi
 
       - name: Mark as posted
+        # always(): also run after a PARTIAL post, so a rerun cannot ping @here a second time.
         if: >-
-          steps.find.outputs.file != '' && steps.marker.outputs.done != 'true' &&
+          always() && steps.post.outputs.posted == 'true' &&
           steps.marker.outputs.pr != '' && github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           FILE: ${{ steps.find.outputs.file }}
           PR: ${{ steps.marker.outputs.pr }}
-          HAS_SECRET: ${{ secrets.DISCORD_WHATS_NEW_WEBHOOK != '' }}
         run: |
           set -euo pipefail
-          [ "$HAS_SECRET" = "true" ] || { echo "No webhook secret. Nothing was posted, so no marker."; exit 0; }
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" \
             --body "Posted to Discord. <!-- whats-new-discord:${FILE} -->"
