@@ -186,10 +186,16 @@ def cleanup_referral_data(user: RevelUser) -> ReferralForfeitureSummary | None:
         Referral.objects.filter(referrer=user).delete()
 
         # The user's own referral (as the *referred* party) belongs to somebody
-        # else's code: drop it only if it carries no payout history, otherwise
-        # leave it for the ``referred_user`` SET_NULL on ``user.delete()``.
+        # else's code: drop it only if it carries no payout history and no
+        # organization is pinned to it, otherwise leave it for the
+        # ``referred_user`` SET_NULL on ``user.delete()``. A pinned organization
+        # (transferred to a new owner) keeps earning for the referrer (#1669).
         own_referral = Referral.objects.filter(referred_user=user).first()
-        if own_referral is not None and not own_referral.payouts.exists():
+        if (
+            own_referral is not None
+            and not own_referral.payouts.exists()
+            and not own_referral.pinned_organizations.exists()
+        ):
             own_referral.delete()
 
         ReferralCode.objects.filter(user=user).delete()

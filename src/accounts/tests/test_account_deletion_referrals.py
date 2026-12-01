@@ -183,6 +183,28 @@ def test_referred_user_without_payouts_drops_the_referral_row(referred: RevelUse
     assert not Referral.objects.filter(id=referral.id).exists()
 
 
+def test_referred_user_deletion_keeps_a_referral_pinned_to_an_organization(
+    django_user_model: type[RevelUser], referred: RevelUser, referral: Referral
+) -> None:
+    """A referral pinned to an organization survives, so the referrer keeps earning on it (#1669).
+
+    The organization now belongs to another owner (a transfer); the referral has no payout yet.
+    """
+    from events.models import Organization
+
+    new_owner = django_user_model.objects.create_user(username="new@example.com", email="new@example.com", password="p")
+    org = Organization.objects.create(name="Pinned Org", owner=referred)
+    Organization.objects.filter(pk=org.pk).update(owner=new_owner)
+
+    cleanup_referral_data(referred)
+    referred.delete()
+
+    referral.refresh_from_db()
+    assert referral.referred_user_id is None
+    org.refresh_from_db()
+    assert org.referral_id == referral.id
+
+
 def test_referred_only_user_needs_no_force(referred: RevelUser, referral: Referral) -> None:
     assert assess_referral_forfeiture(referred) is None
 
