@@ -3,6 +3,7 @@
 
 import typing as t
 from datetime import timedelta
+from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock, patch
 
 import orjson
@@ -127,6 +128,28 @@ def test_setup_otp_already_enabled(auth_client: Client, user: RevelUser) -> None
     response = auth_client.get(url)
     assert response.status_code == 400
     assert response.json()["detail"] == "OTP is already enabled."
+
+
+def test_the_last_setup_call_wins(settings: t.Any, auth_client: Client, user: RevelUser) -> None:
+    """While 2FA is off, every setup call issues a new secret; only the latest QR code enables 2FA."""
+    settings.DISABLE_THROTTLING = True
+
+    def secret_of(uri: str) -> str:
+        return parse_qs(urlparse(uri).query)["secret"][0]
+
+    first = secret_of(auth_client.get(reverse("api:setup-otp")).json()["uri"])
+    second = secret_of(auth_client.get(reverse("api:setup-otp")).json()["uri"])
+    assert first != second
+
+    def enable(secret: str) -> t.Any:
+        return auth_client.post(
+            reverse("api:enable-otp"),
+            data=orjson.dumps({"otp": pyotp.TOTP(secret).now(), "password": "strong-password-123!"}),
+            content_type="application/json",
+        )
+
+    assert enable(first).status_code == 403
+    assert enable(second).status_code == 200
 
 
 @patch("pyotp.TOTP.verify", return_value=True)

@@ -36,12 +36,14 @@ class OtpController(UserAwareController):
         """Get the TOTP provisioning URI to configure an authenticator app.
 
         Returns a URI (often as QR code) to scan with authenticator apps like Google Authenticator
-        or Authy. Returns 400 if 2FA is already enabled. After scanning, verify the setup with
+        or Authy. Each call issues a new secret, so only the most recent QR code works. Returns 400 if
+        2FA is already enabled. After scanning, verify the setup with
         POST /otp/verify to activate 2FA. Refused (403) in an impersonated session.
         """
         user = self.user()
         if user.totp_active:
             raise HttpError(400, str(_("OTP is already enabled.")))
+        totp_settings_service.rotate_totp_secret(user)
         provisioning_uri = pyotp.totp.TOTP(user.totp_secret).provisioning_uri(
             name=user.email,
             issuer_name=settings.TOTP_ISSUER_NAME,

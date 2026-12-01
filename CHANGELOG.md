@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An impersonated session is now refused (`403`) on these actions: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent decision; OAuth app create, update and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
 - While an email change can still be undone, a deletion request is refused (`400`). A password-reset link or a deletion link made for another address than the current one of the account is refused.
 - The email-change notice sent to the old address now contains the undo link.
+- Each `GET /otp/setup` call issues a new 2FA secret while 2FA is off. Only the most recent QR code works.
 - The frontend must run `pnpm generate:api`.
 
 ### Added
@@ -30,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A post-deploy task (`pin-organization-referrals-1669`) pins each organization to its owner's referral. With `deploy-rollout.sh` it runs after the web rollout, so it also covers organizations that old containers created while the deploy was in progress. With another deploy method, or to run it again: `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`, after the last old web container stopped.
 - One migration (`accounts` 0043). It adds nullable columns and a new table. A rolling deploy is safe.
 - `EMAIL_CHANGE_REVERT_LIFETIME_HOURS` is a new optional environment variable. The default needs no change.
+- Deploy the frontend `/account/email-change-revert` page with or before this backend release. The undo email links to it.
 - Deploy the frontend that sends `password` to the 2FA routes and handles the `otp` answer together with this release. An old client cannot enable or disable 2FA, and cannot finish an OIDC sign-in of a 2FA account.
 
 ## [3.4.1] - 2026-12-01

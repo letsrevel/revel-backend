@@ -15,6 +15,7 @@ import math
 import time
 import typing as t
 
+import pyotp
 import structlog
 from django.core.cache import cache
 from django.utils import timezone
@@ -86,6 +87,16 @@ def _lock(user: RevelUser, lock_key: str, fail_key: str) -> t.NoReturn:
     unlock_at = float(cache.get(lock_key, unlock_at))
     cache.delete(fail_key)
     _raise_locked(unlock_at)
+
+
+def rotate_totp_secret(user: RevelUser) -> RevelUser:
+    """Issue a new secret for a 2FA setup: the last QR code that was shown is the one that works.
+
+    Only call this while 2FA is off. Enabling verifies the code against the stored secret.
+    """
+    user.totp_secret = pyotp.random_base32()
+    user.save(update_fields=["totp_secret"])
+    return user
 
 
 def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
