@@ -15,6 +15,7 @@ import pathlib
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 LIMIT = 1900  # Discord allows 2000; keep a margin (it also covers the "@here" prefix).
@@ -68,10 +69,17 @@ def build_messages(text: str) -> list[tuple[str, list[str]]]:
     return [(chunk, ["everyone"] if i == 0 else []) for i, chunk in enumerate(chunks)]
 
 
+def _wait_url(webhook: str) -> str:
+    """Add ``wait=true``, so Discord answers only after it saved the message (else it can drop one silently)."""
+    parts = urllib.parse.urlsplit(webhook)
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query) if k != "wait"] + [("wait", "true")]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
 def _post(webhook: str, content: str, parse: list[str]) -> None:
     body = json.dumps({"content": content, "allowed_mentions": {"parse": parse}}).encode()
     request = urllib.request.Request(  # noqa: S310 - the webhook is an https URL from a secret
-        webhook,
+        _wait_url(webhook),
         data=body,
         headers={"Content-Type": "application/json", "User-Agent": "revel-whats-new/1.0"},
         method="POST",

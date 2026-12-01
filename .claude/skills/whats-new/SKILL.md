@@ -133,7 +133,7 @@ right after `whats-new/index.md` (newest first, matching the ADR section's per-e
       - whats-new/<filename>.md   # <-- prepend the new edition here, above older ones
 ```
 
-**c. Write the Discord teaser to a file** — `docs/whats-new/discord/<YYYY-MM>.md` (one file per
+**c. Write the Discord teaser to a file** — `docs/whats-new/discord/<edition-basename>.md` (same basename as the edition page, one file per
 edition; the folder is excluded from the docs build). The `whats-new-discord.yaml` workflow posts
 a file that a merged PR **adds** there, after the docs page is live. The file holds the text only:
 the workflow adds `@here` to the first message, so never write `@here` in the file. End the file

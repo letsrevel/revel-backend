@@ -9,8 +9,9 @@
 # No repost: after a post, the job comments "Posted to Discord" on the merged PR, with a hidden
 # marker for the edition file. A rerun finds the marker and skips.
 #
-# Manual run (workflow_dispatch): `dry_run: true` (default) prints the messages and posts nothing.
-# `file` names the edition file; empty means the newest file in the folder.
+# Manual run (workflow_dispatch): always a dry run. It prints the messages and posts nothing.
+# `file` names the edition file; empty means the newest file in the folder. Posting happens only
+# through a merge, so the marker comment always protects against a repost.
 name: What's New to Discord
 
 on:
@@ -19,10 +20,6 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: "Print the messages. Do not post."
-        type: boolean
-        default: true
       file:
         description: "Edition file, e.g. docs/whats-new/discord/2026-11.md (empty = newest)"
         type: string
@@ -30,6 +27,11 @@ on:
 
 permissions:
   contents: read
+
+# One run at a time per Docs commit, so a Docs rerun cannot race the marker check.
+concurrency:
+  group: whats-new-discord-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   post:
@@ -114,7 +116,7 @@ jobs:
         env:
           DISCORD_WHATS_NEW_WEBHOOK: ${{ secrets.DISCORD_WHATS_NEW_WEBHOOK }}
           FILE: ${{ steps.find.outputs.file }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then

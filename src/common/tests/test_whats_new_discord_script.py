@@ -83,3 +83,12 @@ def test_posted_flag_is_written_after_each_message(monkeypatch: pytest.MonkeyPat
     with pytest.raises(RuntimeError):
         whats_new_discord.main([str(f)])
     assert out.read_text() == "posted=true\n"
+
+
+def test_wait_url_always_asks_discord_to_confirm() -> None:
+    assert whats_new_discord._wait_url("https://discord.com/api/webhooks/1/abc") == (
+        "https://discord.com/api/webhooks/1/abc?wait=true"
+    )
+    assert whats_new_discord._wait_url("https://discord.com/api/webhooks/1/abc?wait=false&thread_id=9") == (
+        "https://discord.com/api/webhooks/1/abc?thread_id=9&wait=true"
+    )
