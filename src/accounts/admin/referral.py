@@ -105,13 +105,14 @@ class ReferralAdmin(ModelAdmin):  # type: ignore[misc]
     ordering = ["-created_at"]
 
     def get_readonly_fields(self, request: t.Any, obj: t.Any = None) -> list[str]:
-        """The referred user is fixed once recorded: organizations are pinned to the referral (#1669).
+        """The code and the referred user are fixed once recorded: organizations are pinned to the referral (#1669).
 
+        The code decides the referrer, so a changed code would move the payee of every pinned organization.
         To correct an attribution, delete the referral and record a new one. The delete clears the pins.
         """
         base = list(self.readonly_fields)
         if obj:
-            return base + ["referred_user"]
+            return base + ["referral_code", "referred_user"]
         return base
 
     fieldsets = [

@@ -4,6 +4,8 @@ import typing as t
 from decimal import Decimal
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import Referral, ReferralCode, RevelUser
 from events.models import Organization
@@ -53,6 +55,24 @@ def test_referral_created_after_organization_pins_it(django_user_model: t.Type[R
     assert org.referral_id == referral.pk
 
 
+def test_referral_pin_locks_the_referred_user_before_the_update(django_user_model: t.Type[RevelUser]) -> None:
+    """The receiver locks the referred user's row, then pins (#1669).
+
+    Organization creation holds the same lock, so a referral recorded while the user creates an organization either
+    sees the new organization or makes the create wait. Lock order: the user row, then the organization.
+    """
+    owner = _user(django_user_model, "locked")
+    Organization.objects.create(name="Locked Org", owner=owner)
+
+    with CaptureQueriesContext(connection) as ctx:
+        _referral(django_user_model, owner, "PIN9")
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    lock = next(i for i, q in enumerate(sqls) if "accounts_reveluser" in q and "FOR NO KEY UPDATE" in q)
+    update = next(i for i, q in enumerate(sqls) if q.startswith("UPDATE") and "events_organization" in q)
+    assert lock < update
+
+
 def test_later_referral_save_does_not_move_existing_pin(django_user_model: t.Type[RevelUser]) -> None:
     """Saving another referral of the owner never moves an existing pin."""
     owner = _user(django_user_model, "owner")
@@ -84,13 +104,17 @@ def test_existing_referral_save_does_not_pin_organization_after_owner_change(
     assert org.referral_id is None
 
 
-def test_referral_admin_fixes_referred_user_after_creation() -> None:
-    """The referred user is editable on the add form and read-only on the change form (#1669)."""
+@pytest.mark.parametrize("field", ["referred_user", "referral_code"])
+def test_referral_admin_fixes_attribution_after_creation(field: str) -> None:
+    """The referred user and the code are editable on the add form and read-only on the change form (#1669).
+
+    The code decides the referrer, so a changed code would silently move the payee of every pinned organization.
+    """
     from django.contrib.admin.sites import site
     from django.test import RequestFactory
 
     model_admin = site._registry[Referral]
     request = RequestFactory().get("/")
 
-    assert "referred_user" not in model_admin.get_readonly_fields(request, None)
-    assert "referred_user" in model_admin.get_readonly_fields(request, Referral())
+    assert field not in model_admin.get_readonly_fields(request, None)
+    assert field in model_admin.get_readonly_fields(request, Referral())

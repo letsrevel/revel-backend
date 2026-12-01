@@ -9,7 +9,7 @@ from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.http import HttpRequest
 
-from accounts.models import Referral
+from accounts.models import Referral, RevelUser
 from common.models import SiteSettings
 from events.models import (
     Organization,
@@ -129,4 +129,11 @@ def pin_referral_on_owned_organizations(
     """
     if not created or raw or instance.referred_user_id is None:
         return
-    Organization.objects.filter(owner_id=instance.referred_user_id, referral__isnull=True).update(referral=instance)
+    # Lock order: the user row, then the organization (as in ``lock_user_and_check_can_own``). An organization
+    # create for this user that is in flight either commits first (then the UPDATE sees it) or waits for this lock.
+    # ``atomic``: a savepoint inside a request, a short transaction when the referral is saved in autocommit.
+    with transaction.atomic():
+        RevelUser.objects.select_for_update(no_key=True).filter(pk=instance.referred_user_id).first()
+        Organization.objects.filter(owner_id=instance.referred_user_id, referral__isnull=True).update(
+            referral=instance
+        )
