@@ -9093,3 +9093,25 @@ msgstr "Ein Serienpass deckt dieses Event ab, daher muss es weiterhin ein Ticket
 
 msgid "Minimum price for ONLINE payments is {}."
 msgstr "Der Mindestpreis für ONLINE-Zahlungen beträgt {}."
+
+#, python-format
+msgid "If you did not make this change, use this link within %(revert_hours)s hours to undo it and secure your account."
+msgstr "Wenn du diese Änderung nicht vorgenommen hast, nutze diesen Link innerhalb von %(revert_hours)s Stunden, um sie rückgängig zu machen und dein Konto zu sichern."
+
+msgid "Set a password before changing two-factor authentication."
+msgstr "Lege ein Passwort fest, bevor du die Zwei-Faktor-Authentifizierung änderst."
+
+msgid "This action is not available in an impersonated session."
+msgstr "Diese Aktion ist in einer Sitzung im Namen eines anderen Nutzers nicht verfügbar."
+
+msgid "Too many incorrect passwords. For your security, this action is paused. Please try again later."
+msgstr "Zu viele falsche Passwörter. Zu deiner Sicherheit ist diese Aktion pausiert. Bitte versuche es später erneut."
+
+msgid "Undo this change"
+msgstr "Diese Änderung rückgängig machen"
+
+msgid "You cannot delete your account while a recent email change can still be undone. Try again later."
+msgstr "Du kannst dein Konto nicht löschen, solange eine kürzliche Änderung der E-Mail-Adresse noch rückgängig gemacht werden kann. Versuche es später erneut."
+
+msgid "Your email address has been restored. Check that inbox to set a new password."
+msgstr "Deine E-Mail-Adresse wurde wiederhergestellt. Prüfe dieses Postfach, um ein neues Passwort festzulegen."

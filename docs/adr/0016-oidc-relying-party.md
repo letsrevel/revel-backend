@@ -36,7 +36,7 @@ Policies:
 - Accounts may hold a password **and** identities; the former SSO lockouts are gone.
 - Auto-link to an existing account by email only when the ID token asserts
   `email_verified: true`; otherwise refuse.
-- TOTP is skipped for IdP logins (the IdP's MFA is trusted).
+- TOTP is skipped for IdP logins (the IdP's MFA is trusted). *Superseded (#1667): `POST /auth/oidc/exchange` now asks for the TOTP code of an account with 2FA on. See [Auth sessions](../architecture/auth-sessions.md).*
 - `is_staff`/`is_superuser` are never derived from claims.
 - `django-google-sso` remains only for the Django admin login page.
 - `state` is also bound to the browser via an HttpOnly, `SameSite=Lax` cookie on the API

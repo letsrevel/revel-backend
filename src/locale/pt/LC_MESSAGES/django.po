@@ -8792,3 +8792,25 @@ msgstr "Um passe de série cobre este evento, por isso tem de continuar a exigir
 
 msgid "Minimum price for ONLINE payments is {}."
 msgstr "O preço mínimo para pagamentos ONLINE é {}."
+
+#, python-format
+msgid "If you did not make this change, use this link within %(revert_hours)s hours to undo it and secure your account."
+msgstr "Se não fizeste esta alteração, usa esta ligação nas próximas %(revert_hours)s horas para a anular e proteger a tua conta."
+
+msgid "Set a password before changing two-factor authentication."
+msgstr "Define uma palavra-passe antes de alterares a autenticação de dois fatores."
+
+msgid "This action is not available in an impersonated session."
+msgstr "Esta ação não está disponível numa sessão de personificação."
+
+msgid "Too many incorrect passwords. For your security, this action is paused. Please try again later."
+msgstr "Demasiadas palavras-passe incorretas. Para tua segurança, esta ação está em pausa. Tenta novamente mais tarde."
+
+msgid "Undo this change"
+msgstr "Anular esta alteração"
+
+msgid "You cannot delete your account while a recent email change can still be undone. Try again later."
+msgstr "Não podes eliminar a tua conta enquanto uma alteração recente de e-mail ainda puder ser anulada. Tenta novamente mais tarde."
+
+msgid "Your email address has been restored. Check that inbox to set a new password."
+msgstr "O teu endereço de e-mail foi reposto. Consulta essa caixa de entrada para definires uma nova palavra-passe."

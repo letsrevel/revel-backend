@@ -10,10 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Referral payouts now follow the referral pinned to each organization when it is created, not the organization's current owner. A referral pinned to an organization keeps earning after the referred user deletes their account. Superusers may own more than one organization.
+- **Breaking:** `POST /otp/verify` (enable 2FA) and `POST /otp/disable` now require the `password` field, in addition to the TOTP code. An account with no usable password gets `400`: it must set a password first. A wrong password gets `400`. After repeated wrong passwords the route answers `429` with `code: "password_locked"` and a `Retry-After` header. The limit is per account. `POST /otp/disable` checks the TOTP code first.
+- **Breaking:** 2FA is now asked on every sign-in that issues tokens.
+  - `POST /auth/oidc/exchange` answers `{"type": "otp", "token": ..., "return_url": ...}` for an account with 2FA on. The client finishes at `POST /auth/token/pair/otp`. A wrong code burns the temporary token. The user must start the OIDC sign-in again.
+  - `POST /account/verify` and `POST /account/email-change-confirm` answer `token: {"type": "otp", "token": ...}` instead of a token pair for an account with 2FA on.
+- An impersonated session is now refused (`403`) on these actions: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent decision; OAuth app create and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
+- While an email change can still be undone, a deletion request is refused (`400`). A password-reset link or a deletion link made for another address than the current one of the account is refused.
+- The email-change notice sent to the old address now contains the undo link.
+- The frontend must run `pnpm generate:api`.
+
+### Added
+
+- `POST /account/email-change-revert` with `{"token": ...}`. After a confirmed email change, the old address gets a single-use undo link. The link is valid for 72 hours. The undo restores the old address and ends all sessions. It removes the password and sends a password-reset email to the old address. It turns 2FA off if 2FA changed after the email change. It removes OIDC identities linked after the email change. An undo voids the undo links of later email changes.
+- Setting `EMAIL_CHANGE_REVERT_LIFETIME_HOURS` (default `72`).
+- User fields `email_changed_at`, `totp_changed_at` and `identities_changed_at`, and the `EmailChange` table.
 
 ### Deployment
 
 - A post-deploy task (`pin-organization-referrals-1669`) pins each organization to its owner's referral. With `deploy-rollout.sh` it runs after the web rollout, so it also covers organizations that old containers created while the deploy was in progress. With another deploy method, or to run it again: `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`, after the last old web container stopped.
+- One migration (`accounts` 0043). It adds nullable columns and a new table. A rolling deploy is safe.
+- `EMAIL_CHANGE_REVERT_LIFETIME_HOURS` is a new optional environment variable. The default needs no change.
+- Deploy the frontend that sends `password` to the 2FA routes and handles the `otp` answer together with this release. An old client cannot enable or disable 2FA, and cannot finish an OIDC sign-in of a 2FA account.
 
 ## [3.4.1] - 2026-12-01
 

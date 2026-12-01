@@ -9076,3 +9076,25 @@ msgstr "Un pass stagionale copre questo evento, quindi deve continuare a richied
 
 msgid "Minimum price for ONLINE payments is {}."
 msgstr "Il prezzo minimo per i pagamenti ONLINE è {}."
+
+#, python-format
+msgid "If you did not make this change, use this link within %(revert_hours)s hours to undo it and secure your account."
+msgstr "Se non hai fatto tu questa modifica, usa questo link entro %(revert_hours)s ore per annullarla e proteggere il tuo account."
+
+msgid "Set a password before changing two-factor authentication."
+msgstr "Imposta una password prima di modificare l'autenticazione a due fattori."
+
+msgid "This action is not available in an impersonated session."
+msgstr "Questa azione non è disponibile in una sessione di impersonificazione."
+
+msgid "Too many incorrect passwords. For your security, this action is paused. Please try again later."
+msgstr "Troppe password errate. Per la tua sicurezza, questa azione è sospesa. Riprova più tardi."
+
+msgid "Undo this change"
+msgstr "Annulla questa modifica"
+
+msgid "You cannot delete your account while a recent email change can still be undone. Try again later."
+msgstr "Non puoi eliminare il tuo account finché una recente modifica dell'email può ancora essere annullata. Riprova più tardi."
+
+msgid "Your email address has been restored. Check that inbox to set a new password."
+msgstr "Il tuo indirizzo email è stato ripristinato. Controlla quella casella di posta per impostare una nuova password."
