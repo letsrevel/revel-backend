@@ -18,7 +18,7 @@ pytestmark = pytest.mark.django_db
 # The migration module name starts with a digit, so it can't be a normal import.
 _migration = importlib.import_module("events.migrations.0161_backfill_organization_referral")
 pin_owner_referral = _migration.pin_owner_referral
-unpin_referral = _migration.unpin_referral
+_reverse = _migration.Migration.operations[0].reverse_code
 
 
 def _user(model: t.Type[RevelUser], name: str) -> RevelUser:
@@ -59,8 +59,12 @@ def test_backfill_pins_owner_referral_and_leaves_others(django_user_model: t.Typ
     assert pinned_org.referral_id == other_referral.pk
 
 
-def test_backfill_is_idempotent_and_reversible(django_user_model: t.Type[RevelUser]) -> None:
-    """Running the backfill twice changes nothing; the reverse clears every pin."""
+def test_backfill_is_idempotent_and_reverse_keeps_pins(django_user_model: t.Type[RevelUser]) -> None:
+    """Running the backfill twice changes nothing; the reverse keeps every pin.
+
+    A pin is fixed once set. A reverse that cleared the pins would let a re-apply pin the current owner's referral
+    instead (the reverse of 0160 drops the column, so a full rollback removes the pins anyway).
+    """
     owner = _user(django_user_model, "owner")
     referral = _referral(django_user_model, owner, "BF4")
     org = Organization.objects.create(name="Org", owner=owner)
@@ -71,6 +75,6 @@ def test_backfill_is_idempotent_and_reversible(django_user_model: t.Type[RevelUs
     org.refresh_from_db()
     assert org.referral_id == referral.pk
 
-    unpin_referral(django_apps, None)
+    _reverse(django_apps, None)
     org.refresh_from_db()
-    assert org.referral_id is None
+    assert org.referral_id == referral.pk
