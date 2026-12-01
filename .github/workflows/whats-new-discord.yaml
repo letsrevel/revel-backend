@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            file="${INPUT_FILE:-$(ls docs/whats-new/discord/*.md | sort | tail -n1)}"
+            file="${INPUT_FILE:-$(printf '%s\n' docs/whats-new/discord/*.md | sort | tail -n1)}"
           else
             file="$(git diff --diff-filter=A --name-only HEAD^ HEAD -- 'docs/whats-new/discord/*.md' | sort | tail -n1)"
           fi

@@ -88,6 +88,7 @@ def _post(webhook: str, content: str, parse: list[str]) -> None:
 
 
 def main(argv: list[str]) -> int:
+    """Run the CLI. Return the exit code."""
     parser = argparse.ArgumentParser()
     parser.add_argument("file")
     parser.add_argument("--dry-run", action="store_true")
@@ -96,15 +97,16 @@ def main(argv: list[str]) -> int:
     chunks = build_messages(pathlib.Path(args.file).read_text(encoding="utf-8"))
     if args.dry_run:
         for number, (chunk, parse) in enumerate(chunks, 1):
-            print(f"--- chunk {number}/{len(chunks)} ({len(chunk)} chars, allowed_mentions.parse={parse}) ---\n{chunk}\n")
+            head = f"--- chunk {number}/{len(chunks)} ({len(chunk)} chars, allowed_mentions.parse={parse}) ---"
+            sys.stdout.write(f"{head}\n{chunk}\n\n")
         return 0
     webhook = os.environ.get("DISCORD_WHATS_NEW_WEBHOOK", "")
     if not webhook:
-        print("::warning::DISCORD_WHATS_NEW_WEBHOOK is not set. Nothing was posted.")
+        sys.stdout.write("::warning::DISCORD_WHATS_NEW_WEBHOOK is not set. Nothing was posted.\n")
         return 0
     for chunk, parse in chunks:
         _post(webhook, chunk, parse)
-    print(f"Posted {len(chunks)} message(s).")
+    sys.stdout.write(f"Posted {len(chunks)} message(s).\n")
     return 0
 
 
