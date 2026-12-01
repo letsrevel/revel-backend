@@ -176,7 +176,7 @@ def test_temp_token_cannot_be_redeemed_twice(client: Client, totp_user: RevelUse
 
 
 def test_enable_wrong_code_is_still_403(auth_client: Client, user: RevelUser) -> None:
-    response = _post(auth_client, "enable-otp", {"otp": WRONG})
+    response = _post(auth_client, "enable-otp", {"otp": WRONG, "password": PASSWORD})
 
     assert response.status_code == 403
     assert "Invalid OTP" in response.json()["detail"]
@@ -184,9 +184,9 @@ def test_enable_wrong_code_is_still_403(auth_client: Client, user: RevelUser) ->
 
 def test_enable_locks_after_five_wrong_codes(auth_client: Client, user: RevelUser, mock_email: MagicMock) -> None:
     for _ in range(totp_service.FAILURE_THRESHOLD - 1):
-        assert _post(auth_client, "enable-otp", {"otp": WRONG}).status_code == 403
+        assert _post(auth_client, "enable-otp", {"otp": WRONG, "password": PASSWORD}).status_code == 403
 
-    response = _post(auth_client, "enable-otp", {"otp": WRONG})
+    response = _post(auth_client, "enable-otp", {"otp": WRONG, "password": PASSWORD})
 
     assert response.status_code == 429
     assert response.json() == {"detail": LOCKED_MESSAGE, "code": "totp_locked"}
@@ -199,9 +199,9 @@ def test_enable_refuses_the_correct_code_while_locked(
     auth_client: Client, user: RevelUser, mock_email: MagicMock
 ) -> None:
     for _ in range(totp_service.FAILURE_THRESHOLD):
-        _post(auth_client, "enable-otp", {"otp": WRONG})
+        _post(auth_client, "enable-otp", {"otp": WRONG, "password": PASSWORD})
 
-    response = _post(auth_client, "enable-otp", {"otp": pyotp.TOTP(user.totp_secret).now()})
+    response = _post(auth_client, "enable-otp", {"otp": pyotp.TOTP(user.totp_secret).now(), "password": PASSWORD})
 
     assert response.status_code == 429
     user.refresh_from_db()
@@ -213,10 +213,10 @@ def test_disable_locks_after_five_wrong_codes_and_keeps_2fa_on(
 ) -> None:
     RevelUser.objects.filter(pk=user.pk).update(totp_active=True)
     for _ in range(totp_service.FAILURE_THRESHOLD - 1):
-        assert _post(auth_client, "disable-otp", {"otp": WRONG}).status_code == 403
+        assert _post(auth_client, "disable-otp", {"otp": WRONG, "password": PASSWORD}).status_code == 403
 
-    response = _post(auth_client, "disable-otp", {"otp": WRONG})
-    correct = _post(auth_client, "disable-otp", {"otp": pyotp.TOTP(user.totp_secret).now()})
+    response = _post(auth_client, "disable-otp", {"otp": WRONG, "password": PASSWORD})
+    correct = _post(auth_client, "disable-otp", {"otp": pyotp.TOTP(user.totp_secret).now(), "password": PASSWORD})
 
     assert response.status_code == 429
     assert correct.status_code == 429
@@ -229,9 +229,9 @@ def test_login_and_disable_share_one_counter(client: Client, totp_user: RevelUse
     other = Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(totp_user).access_token}")  # type: ignore[attr-defined]
     for _ in range(3):
         assert _otp_step(client, totp_user, WRONG).status_code == 401
-    assert _post(other, "disable-otp", {"otp": WRONG}).status_code == 403
+    assert _post(other, "disable-otp", {"otp": WRONG, "password": PASSWORD}).status_code == 403
 
-    assert _post(other, "disable-otp", {"otp": WRONG}).status_code == 429
+    assert _post(other, "disable-otp", {"otp": WRONG, "password": PASSWORD}).status_code == 429
     assert _otp_step(client, totp_user, pyotp.TOTP(totp_user.totp_secret).now()).status_code == 429
 
 
@@ -239,7 +239,7 @@ def test_login_and_disable_share_one_counter(client: Client, totp_user: RevelUse
 
 
 def test_login_error_code_set_includes_totp_locked() -> None:
-    assert {c.value for c in LoginErrorCode} == {"email_not_verified", "totp_locked"}
+    assert {c.value for c in LoginErrorCode} == {"email_not_verified", "totp_locked", "password_locked"}
 
 
 def test_openapi_documents_429_on_the_three_otp_routes() -> None:

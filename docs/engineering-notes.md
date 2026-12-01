@@ -724,6 +724,10 @@ not by ninja-jwt's stock refresh. The invariants that are easy to break:
 
 See [Authentication & Sessions](architecture/auth-sessions.md) for the model as a whole.
 
+## `NotImpersonated`: route permissions replace the controller's
+
+`permissions=[NotImpersonated]` on a route (`common/permissions.py`) replaces the permissions of the controller. It does not add to them. List the controller's own permissions on the route as well. The class reads `request.jwt_claims`, which `BaseJWTAuth.jwt_authenticate` sets. A request with no claims is refused (`403`), so a route that does not use `BaseJWTAuth` cannot use this class.
+
 ## User-facing error strings: `make i18n-literals`
 
 `scripts/check_i18n_literals.py` (run by `make i18n-literals`, which is part of `make check` and CI)

@@ -17,7 +17,7 @@ from ninja_jwt.token_blacklist.models import BlacklistedToken
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.admin.user import RevelUserAdmin
-from accounts.models import RevelUser
+from accounts.models import ExternalIdentity, RevelUser
 from accounts.tests.test_convert_guest_admin import _change_form_post_data
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("no_manifest_storage")]
@@ -158,6 +158,67 @@ class TestChangeForm:
         assert response.status_code == 302
         changed = RevelUser.objects.get(pk=person.pk)
         assert (changed.is_active, changed.deletion_requested_at) == (False, None)
+
+
+class TestRecencyStamps:
+    """An admin edit of a security field stamps the matching recency field (no undo mail, no EmailChange row)."""
+
+    def _post(self, client: Client, user: RevelUser, **overrides: t.Any) -> None:
+        data = _browser_post_data(client, user, **overrides)
+        response = client.post(reverse("admin:accounts_reveluser_change", args=[user.pk]), data)
+        assert response.status_code == 302, response.content
+
+    def test_an_email_edit_stamps_email_changed_at(self, admin_client: Client, person: RevelUser) -> None:
+        before = timezone.now()
+
+        self._post(admin_client, person, email="grace@example.com")
+
+        changed = RevelUser.objects.get(pk=person.pk)
+        assert changed.email == "grace@example.com"
+        assert changed.email_changed_at is not None and changed.email_changed_at >= before
+
+    def test_a_username_edit_stamps_email_changed_at(self, admin_client: Client, person: RevelUser) -> None:
+        self._post(admin_client, person, username="grace@example.com")
+
+        assert RevelUser.objects.get(pk=person.pk).email_changed_at is not None
+
+    def test_an_edit_of_other_fields_does_not_stamp(self, admin_client: Client, person: RevelUser) -> None:
+        self._post(admin_client, person, bio="Edited")
+
+        changed = RevelUser.objects.get(pk=person.pk)
+        assert (changed.email_changed_at, changed.totp_changed_at) == (None, None)
+
+    def test_a_totp_active_edit_stamps_totp_changed_at(self, admin_client: Client, person: RevelUser) -> None:
+        before = timezone.now()
+
+        self._post(admin_client, person, totp_active="on")
+
+        changed = RevelUser.objects.get(pk=person.pk)
+        assert changed.totp_active is True
+        assert changed.totp_changed_at is not None and changed.totp_changed_at >= before
+
+    def test_deleting_an_identity_stamps_identities_changed_at(self, admin_client: Client, person: RevelUser) -> None:
+        identity = ExternalIdentity.objects.create(user=person, provider="google", subject="sub-1", email=person.email)
+        response = admin_client.get(reverse("admin:accounts_reveluser_change", args=[person.pk]))
+        prefix = next(
+            f.formset.prefix for f in response.context["inline_admin_formsets"] if f.formset.model is ExternalIdentity
+        )
+        data = _browser_post_data(admin_client, person)
+        data.update(
+            {
+                f"{prefix}-TOTAL_FORMS": 1,
+                f"{prefix}-INITIAL_FORMS": 1,
+                f"{prefix}-0-id": str(identity.pk),
+                f"{prefix}-0-user": str(person.pk),
+                f"{prefix}-0-DELETE": "on",
+            }
+        )
+
+        post = admin_client.post(reverse("admin:accounts_reveluser_change", args=[person.pk]), data)
+
+        assert post.status_code == 302, post.content
+        assert not ExternalIdentity.objects.filter(pk=identity.pk).exists()
+        assert RevelUser.objects.get(pk=person.pk).identities_changed_at is not None
 
 
 class TestChangeFormOpenedBeforeAChange:

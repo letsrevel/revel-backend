@@ -41,8 +41,12 @@ def test_otp_verify_is_throttled_per_user(auth_client: Client) -> None:
 
     with patch("accounts.service.totp.verify_totp", return_value=False):
         for _ in range(100):  # OTPThrottle
-            response = auth_client.post(url, {"otp": "000000"}, content_type="application/json")
+            response = auth_client.post(
+                url, {"otp": "000000", "password": "strong-password-123!"}, content_type="application/json"
+            )
             assert response.status_code == 403
 
-        response = auth_client.post(url, {"otp": "000000"}, content_type="application/json")
+        response = auth_client.post(
+            url, {"otp": "000000", "password": "strong-password-123!"}, content_type="application/json"
+        )
     assert response.status_code == 429

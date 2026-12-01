@@ -2,15 +2,19 @@
 """test_auth_otp_controllers.py: Integration tests for AuthController and OtpController."""
 
 import typing as t
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import orjson
+import pyotp
 import pytest
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from accounts.service import auth as auth_service
 
 pytestmark = pytest.mark.django_db
 
@@ -72,6 +76,35 @@ def test_obtain_token_with_otp_success(
     mock_verify.assert_called_once_with("temp.jwt.token", "123456")
 
 
+def test_otp_step_refuses_a_temp_token_issued_before_a_credential_change(client: Client, totp_user: RevelUser) -> None:
+    """A temp token minted before the last credential change cannot finish the sign-in."""
+    token = auth_service.get_temporary_otp_jwt(totp_user)
+    RevelUser.objects.filter(pk=totp_user.pk).update(credentials_changed_at=timezone.now() + timedelta(minutes=5))
+    code = pyotp.TOTP(totp_user.totp_secret).now()
+
+    response = client.post(
+        reverse("api:token_obtain_pair_otp"),
+        data=orjson.dumps({"token": token, "otp": code}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 401
+
+
+def test_otp_step_accepts_a_temp_token_issued_after_a_credential_change(client: Client, totp_user: RevelUser) -> None:
+    RevelUser.objects.filter(pk=totp_user.pk).update(credentials_changed_at=timezone.now() - timedelta(minutes=5))
+    token = auth_service.get_temporary_otp_jwt(totp_user)
+    code = pyotp.TOTP(totp_user.totp_secret).now()
+
+    response = client.post(
+        reverse("api:token_obtain_pair_otp"),
+        data=orjson.dumps({"token": token, "otp": code}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+
+
 # --- OtpController Tests ---
 
 
@@ -97,12 +130,34 @@ def test_setup_otp_already_enabled(auth_client: Client, user: RevelUser) -> None
     assert response.json()["detail"] == "OTP is already enabled."
 
 
+def test_the_last_setup_call_wins(settings: t.Any, auth_client: Client, user: RevelUser) -> None:
+    """While 2FA is off, every setup call issues a new secret; only the latest QR code enables 2FA."""
+    settings.DISABLE_THROTTLING = True
+
+    def secret_of(uri: str) -> str:
+        return parse_qs(urlparse(uri).query)["secret"][0]
+
+    first = secret_of(auth_client.get(reverse("api:setup-otp")).json()["uri"])
+    second = secret_of(auth_client.get(reverse("api:setup-otp")).json()["uri"])
+    assert first != second
+
+    def enable(secret: str) -> t.Any:
+        return auth_client.post(
+            reverse("api:enable-otp"),
+            data=orjson.dumps({"otp": pyotp.TOTP(secret).now(), "password": "strong-password-123!"}),
+            content_type="application/json",
+        )
+
+    assert enable(first).status_code == 403
+    assert enable(second).status_code == 200
+
+
 @patch("pyotp.TOTP.verify", return_value=True)
 def test_enable_otp_success(mock_verify: MagicMock, auth_client: Client, user: RevelUser) -> None:
     """Test successfully enabling TOTP with a valid code."""
     assert not user.totp_active
     url = reverse("api:enable-otp")
-    payload = {"otp": "123456"}
+    payload = {"otp": "123456", "password": "strong-password-123!"}
     response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -115,7 +170,7 @@ def test_enable_otp_success(mock_verify: MagicMock, auth_client: Client, user: R
 def test_enable_otp_invalid_code(mock_verify: MagicMock, auth_client: Client, user: RevelUser) -> None:
     """Test that enabling TOTP fails with an invalid code."""
     url = reverse("api:enable-otp")
-    payload = {"otp": "654321"}
+    payload = {"otp": "654321", "password": "strong-password-123!"}
     response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
@@ -130,7 +185,7 @@ def test_disable_otp_success(mock_verify: MagicMock, auth_client: Client, user: 
     user.totp_active = True
     user.save()
     url = reverse("api:disable-otp")
-    payload = {"otp": "123456"}
+    payload = {"otp": "123456", "password": "strong-password-123!"}
     response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -150,9 +205,11 @@ def test_an_otp_change_does_not_write_back_an_account_state_that_changed_during_
         RevelUser.objects.filter(pk=user.pk).update(is_active=False, deletion_requested_at=mark)
         return True
 
-    with patch("accounts.controllers.otp.totp_service.verify_totp", side_effect=confirm_meanwhile):
+    with patch("accounts.service.totp_settings.totp_service.verify_totp", side_effect=confirm_meanwhile):
         response = auth_client.post(
-            reverse(f"api:{url_name}"), data=orjson.dumps({"otp": "123456"}), content_type="application/json"
+            reverse(f"api:{url_name}"),
+            data=orjson.dumps({"otp": "123456", "password": "strong-password-123!"}),
+            content_type="application/json",
         )
 
     assert response.status_code == 200

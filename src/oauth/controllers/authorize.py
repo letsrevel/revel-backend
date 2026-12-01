@@ -6,6 +6,8 @@ from ninja_extra import route
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers import UserAwareController
+from common.permissions import NotImpersonated
+from common.schema import ErrorDetail
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from oauth import schema
 from oauth.permissions import ProviderEnabled
@@ -67,27 +69,36 @@ class OAuthAuthorizeController(UserAwareController):
     @route.get(
         "/authorize",
         url_name="oauth_authorize_describe",
-        response={200: schema.AuthorizeResponse, 400: schema.AuthorizationErrorResponse},
+        response={200: schema.AuthorizeResponse, 400: schema.AuthorizationErrorResponse, 403: ErrorDetail},
+        # The auto-approve branch issues a code without ``decide``, so it needs the same guard.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def describe(self) -> schema.AuthorizeResponse:
         """Validate the client's authorization request and say what happens next.
 
         Returns either the consent screen's contents or, when no interaction is needed, the
-        URL the browser must be sent to.
+        URL the browser must be sent to. Refused (403) in an impersonated session.
         """
         return _render(authorize_service.describe(self._request(), self.user()))
 
     @route.post(
         "/authorize",
         url_name="oauth_authorize_decide",
-        response={200: schema.AuthorizeRedirectResponse, 400: schema.AuthorizationErrorResponse},
+        response={
+            200: schema.AuthorizeRedirectResponse,
+            400: schema.AuthorizationErrorResponse,
+            403: ErrorDetail,
+        },
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def decide(self, payload: schema.AuthorizeDecisionPayload) -> schema.AuthorizeRedirectResponse:
         """Record the user's decision and return where the browser must go next.
 
         A decision always ends in a redirect — a refusal becomes the client's
         ``access_denied`` response — so this route never returns a consent description.
+        Refused (403) in an impersonated session.
         """
         result = authorize_service.decide(
             self._request(), self.user(), allow=payload.allow, consent_ticket=payload.consent_ticket

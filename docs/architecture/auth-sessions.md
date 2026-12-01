@@ -50,6 +50,30 @@ A **tenant-domain** session is handled differently: it carries `tenant_host` cla
 
 Blacklisting refresh tokens leaves already-issued access tokens alive for up to an hour. `RevelUser.credentials_changed_at` closes that gap: when a password reset or the adoption of an unverified account (OIDC login, a password reset, or verifying a contested account) stamps it, any access token whose `iat` is earlier is refused with `401` (`common/auth_base.py`). `iat` has whole-second precision, so a token minted in the same second as the change still passes. The same timestamp voids pending email-change links and email-verification links issued before it. Verification links carry an `iat`; one minted in an earlier second than the stamp is refused (same whole-second rule as access tokens). Links minted before they carried an `iat` are refused once the account has been stamped, and still work on an account that never was.
 
+### Security recency fields
+
+`RevelUser` records when each security-relevant property last changed: `credentials_changed_at`, `email_changed_at` (a confirmed email change), `totp_changed_at` (2FA turned on or off) and `identities_changed_at` (an OIDC identity linked or unlinked). The undo of an email change turns 2FA off only when `totp_changed_at` is after the change, and removes identities created at or after it.
+
+## Impersonated sessions
+
+An impersonation access token carries the `is_impersonated` claim. `BaseJWTAuth.jwt_authenticate` keeps the validated claims on `request.jwt_claims`. The permission class `NotImpersonated` (`common/permissions.py`) answers `403` with `{"detail": ..., "code": "impersonated_session"}` when the claim is set. It also refuses a request with no claims.
+
+These routes use it: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent screen and decision; OAuth app create, update and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
+
+## Undoing an email change
+
+When an email change is confirmed, the old address gets a single-use undo link (`EmailChange` row). The link is valid for `EMAIL_CHANGE_REVERT_LIFETIME_HOURS` (default `72`). `POST /account/email-change-revert` with `{"token": ...}` does the undo (`accounts/service/email_change_revert.py`):
+
+- It restores the old address.
+- It ends all sessions (`blacklist_user_tokens`) and stamps `credentials_changed_at`.
+- It removes the password and sends a password-reset email to the old address.
+- It turns 2FA off, with a new secret, if `totp_changed_at` is later than the email change.
+- It removes OIDC identities linked after the email change.
+- It removes the Telegram links of the account.
+- It voids the undo links of later email changes.
+
+While an undo is possible, a deletion request and a deletion confirmation are refused (`400`). A password-reset link or a deletion link made for another address than the current address of the account is refused, also when the change commits during the request (the address is checked again on the locked row).
+
 ## Refresh reuse grace
 
 A browser can lose the response to a refresh, or two tabs can refresh at once. Strict single-use rotation would log the user out in both cases, so a just-rotated token may be exchanged **once more** within `REFRESH_TOKEN_REUSE_GRACE_SECONDS` (default `30`; `0` is strict).
@@ -103,6 +127,16 @@ Until its email is verified, nothing proves an account belongs to the person who
 Every verification email also carries a "didn't sign up? delete your account" link to `/account/confirm-deletion`, the same link the verification reminders carry.
 
 Referral invitations are enrolled by a single `post_save` receiver (`accounts/signals.py`) when a non-guest account becomes verified, whichever path does it.
+
+## 2FA on every sign-in
+
+Every sign-in that issues tokens asks for the TOTP code when 2FA is on:
+
+- `POST /auth/token/pair` answers `{"type": "otp", "token": ...}`. The client finishes at `POST /auth/token/pair/otp`.
+- `POST /auth/oidc/exchange` answers `{"type": "otp", "token": ..., "return_url": ...}`. The client finishes at `POST /auth/token/pair/otp`. A wrong code burns the temporary token, so the user starts the OIDC sign-in again.
+- `POST /account/verify` and `POST /account/email-change-confirm` answer `token: {"type": "otp", "token": ...}` instead of a token pair.
+
+Enabling or disabling 2FA (`POST /otp/verify`, `POST /otp/disable`) needs the account `password` in the payload. An account with no usable password gets `400` and must set a password first. A wrong password gets `400`. After 5 wrong passwords the account is locked for 15 minutes: the answer is `429` with `{"detail", "code": "password_locked"}` and a `Retry-After` header (`accounts/service/totp_settings.py`). The state is two cache keys, like the TOTP lock, and `DISABLE_THROTTLING` does not turn it off. Disable checks the TOTP code first, then the password.
 
 ## 2FA failure lock
 

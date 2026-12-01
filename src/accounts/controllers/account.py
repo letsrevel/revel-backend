@@ -16,12 +16,14 @@ from accounts.schema import (
     RevelUserSchema,
 )
 from accounts.service import account as account_service
+from accounts.service import email_change_revert as email_change_revert_service
 from accounts.service import oidc as oidc_service
-from accounts.service.auth import get_token_pair_for_user
+from accounts.service.auth import token_pair_or_otp_challenge
 from accounts.service.turnstile import verify_turnstile_request
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.controllers.base import UserAwareController
+from common.permissions import NotImpersonated
 from common.schema import EmailSchema, ErrorDetail, ResponseMessage
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDataExportThrottle, UserRegistrationThrottle, WriteThrottle
@@ -91,15 +93,16 @@ class AccountController(UserAwareController):
 
     @route.delete(
         "/identities/{provider}",
-        response={204: None, 400: ErrorDetail, 404: ErrorDetail},
+        response={204: None, 400: ErrorDetail, 403: ErrorDetail, 404: ErrorDetail},
         url_name="identities_unlink",
+        permissions=[NotImpersonated],
         throttle=WriteThrottle(),
     )
     def unlink_identity(self, provider: t.Annotated[str, Path(..., pattern=KEY_PATTERN)]) -> tuple[int, None]:
         """Unlink an OpenID Connect identity.
 
         Refused (400) if the account has no usable password and no other linked identity,
-        since that would leave no way to sign in.
+        since that would leave no way to sign in. Refused (403) in an impersonated session.
         """
         oidc_service.unlink_identity(self.user(), provider)
         return 204, None
@@ -167,10 +170,12 @@ class AccountController(UserAwareController):
 
         Call this with the token received via email after registration. On success, activates
         the account and returns the verified user profile along with JWT tokens for immediate login.
+        If the account has 2FA enabled, `token` is instead `{type: "otp", token}`: finish with
+        POST /auth/token/pair/otp.
         The verification token is single-use and expires after a set period.
         """
         user = account_service.verify_email(payload.token, return_host=self._return_host())
-        token = get_token_pair_for_user(user)
+        token = token_pair_or_otp_challenge(user)
         return schema.VerifyEmailResponseSchema(user=RevelUserSchema.from_orm(user), token=token)
 
     @route.post(
@@ -197,15 +202,17 @@ class AccountController(UserAwareController):
     @route.post(
         "/delete-request",
         tags=["Account"],
-        response=ResponseMessage,
+        response={200: ResponseMessage, 400: ErrorDetail, 403: ErrorDetail},
         url_name="delete-account-request",
+        permissions=[NotImpersonated],
     )
     def delete_account_request(self) -> ResponseMessage:
         """Initiate GDPR-compliant account deletion by sending confirmation email.
 
         Sends an email with a deletion confirmation link. The account is not deleted until
         the user confirms via POST /account/delete-confirm with the token from the email.
-        This two-step process prevents accidental deletions.
+        This two-step process prevents accidental deletions. Returns 400 while an email change can
+        still be undone. Refused (403) in an impersonated session.
         """
         account_service.request_account_deletion(self.user(), return_host=self._return_host())
         return ResponseMessage(message=str(_("An email has been sent.")))
@@ -280,8 +287,9 @@ class AccountController(UserAwareController):
     @route.post(
         "/email-change-request",
         tags=["Account"],
-        response=ResponseMessage,
+        response={200: ResponseMessage, 403: ErrorDetail},
         url_name="email-change-request",
+        permissions=[NotImpersonated],
         throttle=WriteThrottle(),
     )
     def email_change_request(self, payload: schema.EmailChangeRequestSchema) -> ResponseMessage:
@@ -324,17 +332,46 @@ class AccountController(UserAwareController):
 
         Swaps email/username, blacklists all existing JWTs for the user (email is an
         identity primitive), and issues a fresh token pair so the confirming device
-        stays signed in. The confirmation token is single-use.
+        stays signed in. If the account has 2FA enabled, `token` is instead `{type: "otp", token}`
+        and the client finishes with POST /auth/token/pair/otp. The confirmation token is single-use.
 
         Args:
             payload: Schema containing the single-use email-change token.
 
         Returns:
-            The updated user and a fresh JWT token pair for the confirming device.
+            The updated user and a fresh JWT token pair (or the OTP challenge) for the confirming device.
         """
         user = account_service.confirm_email_change(payload.token)
-        token = get_token_pair_for_user(user)
+        token = token_pair_or_otp_challenge(user)
         return schema.EmailChangeResponseSchema(user=RevelUserSchema.from_orm(user), token=token)
+
+    @route.post(
+        "/email-change-revert",
+        tags=["Account"],
+        response={
+            200: ResponseMessage,
+            400: schema.LinkTokenErrorSchema | schema.EmailChangeErrorSchema | ErrorDetail,
+            401: ErrorDetail,
+        },
+        url_name="email-change-revert",
+        auth=None,
+        throttle=WriteThrottle(),
+    )
+    def email_change_revert(self, payload: schema.EmailChangeRevertSchema) -> ResponseMessage:
+        """Undo an email change using the link sent to the old address.
+
+        Restores the old address and treats the account as recovered: the password is removed,
+        every session and connected app is signed out, two-factor authentication is reset if it
+        was changed after the email change, and linked sign-in identities created after the change
+        are removed. A password reset link is then sent to the restored address. The link is
+        single use and expires after a set period (72 hours by default). Returns 401 for a link that was
+        already used or refused, 400 for an invalid or expired link, and 400 with code `email_taken`
+        if another account that verified the old address holds it.
+        """
+        email_change_revert_service.revert_email_change(payload.token)
+        return ResponseMessage(
+            message=str(_("Your email address has been restored. Check that inbox to set a new password."))
+        )
 
     @route.post(
         "/me/upload-profile-picture",

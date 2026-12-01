@@ -127,6 +127,7 @@ class LoginErrorCode(models.TextChoices):
 
     EMAIL_NOT_VERIFIED = "email_not_verified"
     TOTP_LOCKED = "totp_locked"
+    PASSWORD_LOCKED = "password_locked"
 
 
 class EmailNotVerifiedError(Exception):
@@ -151,6 +152,21 @@ class TOTPLockedError(Exception):
     def __init__(self, retry_after: int) -> None:
         """Store the seconds until the lock lifts (also sent as ``Retry-After``)."""
         super().__init__("Two-factor verification is locked")
+        self.retry_after = retry_after
+
+
+class PasswordLockedError(Exception):
+    """Raised when enabling or disabling 2FA is paused after too many wrong passwords (429, ``password_locked``).
+
+    The handler renders ``{"detail": <translated message>, "code": "password_locked"}`` plus a
+    ``Retry-After`` header. While it is raised even the right password is refused.
+    """
+
+    code = LoginErrorCode.PASSWORD_LOCKED
+
+    def __init__(self, retry_after: int) -> None:
+        """Store the seconds until the lock lifts (also sent as ``Retry-After``)."""
+        super().__init__("Password verification is locked")
         self.retry_after = retry_after
 
 

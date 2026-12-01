@@ -39,6 +39,7 @@ from accounts.jwt import blacklist_user_tokens
 from accounts.models import (
     DietaryRestriction,
     EmailVerificationReminderTracking,
+    ExternalIdentity,
     GlobalBan,
     RevelUser,
     UserBillingProfile,
@@ -431,6 +432,14 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
         if _is_active_changed_by_admin(form, obj, stored_active):
             obj.deletion_requested_at = None
             update_fields |= {"is_active", "deletion_requested_at"}
+        # Admin edits of security fields stamp the recency fields (no EmailChange row, no undo mail).
+        now = timezone.now()
+        if {"email", "username"} & update_fields:
+            obj.email_changed_at = now
+            update_fields.add("email_changed_at")
+        if "totp_active" in update_fields:
+            obj.totp_changed_at = now
+            update_fields.add("totp_changed_at")
         picture_changed = "profile_picture" in update_fields
         if picture_changed:
             update_fields |= set(_PICTURE_FILES)
@@ -452,6 +461,12 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
                 field.save_form_data(form.instance, form.cleaned_data[field.name])
         for formset in formsets:
             self.save_formset(request, form, formset, change=change)
+
+    def save_formset(self, request: HttpRequest, form: t.Any, formset: t.Any, change: bool) -> None:
+        """Save the formset; deleting linked sign-in identities stamps ``identities_changed_at``."""
+        super().save_formset(request, form, formset, change)
+        if formset.model is ExternalIdentity and formset.deleted_objects:
+            RevelUser.objects.filter(pk=form.instance.pk).update(identities_changed_at=timezone.now())
 
     # Actions
     def delete_model(self, request: HttpRequest, obj: RevelUser) -> None:

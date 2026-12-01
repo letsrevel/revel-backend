@@ -15,11 +15,12 @@ from accounts.exceptions import (
     LinkTokenErrorCode,
 )
 from accounts.jwt import create_token
-from accounts.models import RevelUser
+from accounts.models import EmailChange, RevelUser
 from common.keys import decode_jwt, signing_key, verification_keys
 from common.testing import (
     TOKEN_TYPE_DELETION,
     TOKEN_TYPE_EMAIL_CHANGE,
+    TOKEN_TYPE_EMAIL_CHANGE_REVERT,
     TOKEN_TYPE_PASSWORD_RESET,
     TOKEN_TYPE_VERIFICATION,
     store_test_token,
@@ -109,6 +110,27 @@ def create_email_change_token(user: RevelUser, new_email: str) -> str:
     )
     token = create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
     store_test_token(TOKEN_TYPE_EMAIL_CHANGE, token)
+    return token
+
+
+def create_email_change_revert_token(change: EmailChange) -> str:
+    """Create the single-use undo token for a confirmed email change, valid until the row's ``expires_at``.
+
+    Args:
+        change: The email change the token undoes.
+
+    Returns:
+        The signed JWT token.
+    """
+    payload = schema.EmailChangeRevertJWTPayloadSchema(
+        user_id=change.user_id,
+        email=change.old_email,
+        email_change_id=change.id,
+        exp=change.expires_at,
+        iat=timezone.now(),
+    )
+    token = create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
+    store_test_token(TOKEN_TYPE_EMAIL_CHANGE_REVERT, token)
     return token
 
 

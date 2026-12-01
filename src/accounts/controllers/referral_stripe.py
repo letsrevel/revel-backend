@@ -9,7 +9,8 @@ from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers.base import UserAwareController
 from common.models import SiteSettings
-from common.schema import StripeAccountStatusSchema, StripeOnboardingLinkSchema
+from common.permissions import NotImpersonated
+from common.schema import ErrorDetail, StripeAccountStatusSchema, StripeOnboardingLinkSchema
 from common.service import stripe_connect_service
 from common.throttling import UserDefaultThrottle, WriteThrottle
 
@@ -26,13 +27,17 @@ class ReferralStripeController(UserAwareController):
             raise HttpError(403, str(_("Only active referrers can connect a Stripe account.")))
 
     @route.post(
-        "/connect", url_name="referral_stripe_connect", response=StripeOnboardingLinkSchema, throttle=WriteThrottle()
+        "/connect",
+        url_name="referral_stripe_connect",
+        response={200: StripeOnboardingLinkSchema, 403: ErrorDetail},
+        throttle=WriteThrottle(),
+        permissions=[NotImpersonated],
     )
     def connect(self) -> StripeOnboardingLinkSchema:
         """Create (or re-use) a Stripe Express account and return the onboarding URL.
 
         If the user already has a ``stripe_account_id``, the existing account is
-        reused and a fresh onboarding link is generated.
+        reused and a fresh onboarding link is generated. Refused (403) in an impersonated session.
         """
         self._assert_is_referrer()
         user = self.user()

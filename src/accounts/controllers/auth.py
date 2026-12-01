@@ -164,18 +164,29 @@ class AuthController(TokenObtainPairController):
         response.delete_cookie(oidc_service.OIDC_STATE_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)
         return response
 
-    @route.post("/oidc/exchange", response=schema.OIDCExchangeResponseSchema, url_name="oidc_exchange")
-    def oidc_exchange(self, payload: schema.OIDCExchangeRequestSchema) -> schema.OIDCExchangeResponseSchema:
+    @route.post(
+        "/oidc/exchange",
+        response=schema.OIDCExchangeResponseSchema | schema.OIDCOTPChallengeSchema,
+        url_name="oidc_exchange",
+    )
+    def oidc_exchange(
+        self, payload: schema.OIDCExchangeRequestSchema
+    ) -> schema.OIDCExchangeResponseSchema | schema.OIDCOTPChallengeSchema:
         """Exchange the one-time login token from the OIDC callback for JWT tokens.
 
         Single use, valid for ~60 seconds. Returns 401 if the token is invalid, expired,
-        or already redeemed.
+        or already redeemed. If the account has 2FA enabled, the answer has `type == "otp"` and
+        carries a temporary `token` instead of access/refresh tokens: finish with
+        POST /auth/token/pair/otp (`token` + TOTP code), then go to `return_url`. One wrong code
+        burns the temporary token, so the client restarts the OIDC sign-in.
         """
-        pair, return_url = oidc_service.redeem_login_token(payload.token)
+        result, return_url = oidc_service.redeem_login_token(payload.token)
+        if isinstance(result, str):
+            return schema.OIDCOTPChallengeSchema(token=result, return_url=return_url)
         return schema.OIDCExchangeResponseSchema(
-            username=pair.username,  # type: ignore[attr-defined]
-            access=pair.access,
-            refresh=pair.refresh,
+            username=result.username,  # type: ignore[attr-defined]
+            access=result.access,
+            refresh=result.refresh,
             return_url=return_url,
         )
 

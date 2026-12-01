@@ -67,6 +67,18 @@ class BaseJWTAuth(JWTAuth):
         self.requires_verified_email = requires_verified_email
         super().__init__()
 
+    def jwt_authenticate(self, request: HttpRequest, token: str) -> t.Any:
+        """Validate the token and keep its claims on ``request.jwt_claims`` for permission classes.
+
+        The attribute is ``None`` until validation succeeds, so a failed authentication leaves no claims.
+        """
+        request.jwt_claims = None  # type: ignore[attr-defined]
+        validated_token = self.get_validated_token(token)
+        user = self.get_user(validated_token)
+        request.user = user
+        request.jwt_claims = dict(t.cast(t.Any, validated_token).payload)  # type: ignore[attr-defined]
+        return user
+
     def get_user(self, validated_token: t.Any) -> t.Any:
         """Resolve the token's user, refusing a session any registered validator rejects.
 

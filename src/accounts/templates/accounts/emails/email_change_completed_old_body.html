@@ -7,5 +7,9 @@
   <p>{% blocktrans %}All other sessions have been signed out as a security precaution. From now on, sign in using your new address.{% endblocktrans %}</p>
 </div>
 <p>{% blocktrans %}If you did not authorise this change, contact support immediately.{% endblocktrans %}</p>
+{% if action_link %}
+<p>{% blocktrans %}If you did not make this change, use this link within {{ revert_hours }} hours to undo it and secure your account.{% endblocktrans %}</p>
+<p><a href="{{ action_link }}" class="button">{% trans "Undo this change" %}</a></p>
+{% endif %}
 <p>{% blocktrans %}Thank you,<br>The Revel Team{% endblocktrans %}</p>
 {% endblock %}

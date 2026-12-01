@@ -458,6 +458,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "referral_applications": ExportRule(include=True, exclude_fields=("decided_by", "user")),
     "billing_profile": ExportRule(include=True),
     "external_identities": ExportRule(include=True),
+    "email_changes": ExportRule(include=True),
     "data_export": ExportRule(include=False, reason="export bookkeeping (self-referential)"),
     # --- django / third-party apps ---
     "logentry_set": ExportRule(include=False, reason="admin audit log about arbitrary records"),

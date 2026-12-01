@@ -16,6 +16,7 @@ from ninja_extra import route
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers import UserAwareController
+from common.permissions import NotImpersonated
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDefaultThrottle, WriteThrottle
@@ -30,7 +31,7 @@ from oauth.service import app_service
     auth=I18nJWTAuth(requires_verified_email=True),
     tags=["OAuth - Developer Apps"],
     throttle=UserDefaultThrottle(),
-    # No route below overrides ``permissions``, so this covers the whole controller. Without it
+    # Routes that override ``permissions`` must repeat ``ProviderEnabled``. Without it
     # the portal was half-live with the provider off (R-124).
     permissions=[ProviderEnabled()],
 )
@@ -82,11 +83,16 @@ class OAuthAppController(UserAwareController):
         "/",
         url_name="oauth_apps_create",
         # 400: ``OAuthApplication.clean()`` (redirect URIs, scopes); 409: the per-user app cap.
-        response={201: schema.OAuthAppCreatedSchema, 400: ValidationErrorResponse, 409: ErrorDetail},
+        response={201: schema.OAuthAppCreatedSchema, 400: ValidationErrorResponse, 403: ErrorDetail, 409: ErrorDetail},
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def create_app(self, payload: schema.OAuthAppCreatePayload) -> tuple[int, OAuthApplication]:
-        """Register an app. A confidential client's secret is returned here and never again."""
+        """Register an app. A confidential client's secret is returned here and never again.
+
+        Refused (403) in an impersonated session.
+        """
         app, secret = app_service.create_app(self.user(), payload)
         app.plaintext_client_secret = secret
         return 201, app
@@ -99,11 +105,16 @@ class OAuthAppController(UserAwareController):
     @route.patch(
         "/{app_id}",
         url_name="oauth_apps_update",
-        response={200: schema.OAuthAppSchema, 400: ValidationErrorResponse},
+        response={200: schema.OAuthAppSchema, 400: ValidationErrorResponse, 403: ErrorDetail},
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def update_app(self, app_id: uuid.UUID, payload: schema.OAuthAppUpdatePayload) -> OAuthApplication:
-        """Update one of your apps; removing a scope revokes the tokens that carry it."""
+        """Update one of your apps; removing a scope revokes the tokens that carry it.
+
+        Refused (403) in an impersonated session.
+        """
         data = payload.model_dump(exclude_unset=True)
         app = self.get_one(app_id)
         return app_service.update_app(app, data) if data else app
@@ -118,11 +129,16 @@ class OAuthAppController(UserAwareController):
         "/{app_id}/rotate-secret",
         url_name="oauth_apps_rotate_secret",
         # 400: a public client has no secret to rotate.
-        response={200: schema.OAuthAppCreatedSchema, 400: ValidationErrorResponse},
+        response={200: schema.OAuthAppCreatedSchema, 400: ValidationErrorResponse, 403: ErrorDetail},
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def rotate_secret(self, app_id: uuid.UUID) -> OAuthApplication:
-        """Issue a new client secret. Existing tokens keep working; the old secret stops."""
+        """Issue a new client secret. Existing tokens keep working; the old secret stops.
+
+        Refused (403) in an impersonated session.
+        """
         app = self.get_one(app_id)
         app.plaintext_client_secret = app_service.rotate_secret(app)
         return app

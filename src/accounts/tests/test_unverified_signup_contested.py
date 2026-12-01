@@ -308,7 +308,7 @@ class TestPasswordResetOnContestedAccount:
         _register()  # commits the contest after ``stale`` was loaded
         assert stale.signup_contested_at is None
 
-        account_service._apply_password_reset(stale, token, SUBMITTED_PASSWORD)
+        account_service._apply_password_reset(stale, token, SUBMITTED_PASSWORD, stale.email)
 
         stored.refresh_from_db()
         assert (stored.preferred_name, stored.bio) == ("", "")

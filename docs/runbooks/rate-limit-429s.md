@@ -47,6 +47,10 @@ The lowest, most collision-prone limits are anonymous **registration**
 cookie from switching the throttle off; it keys on the same `get_ident()` value, so it shares the
 proxy-IP collision.
 
+!!! note "Account locks answer 429 too"
+
+    Two per-account locks answer `429` with a `code` and a `Retry-After` header. They are not request throttles, and `DISABLE_THROTTLING` does not turn them off. `totp_locked`: five wrong TOTP codes. `password_locked`: five wrong passwords on `POST /otp/verify` or `POST /otp/disable`. Each lock lasts 15 minutes. See [Auth sessions](../architecture/auth-sessions.md).
+
 ## Investigate
 
 The alert fires off the Prometheus metric
