@@ -118,3 +118,29 @@ def test_real_sync_command_output_is_json(configured: None) -> None:
     assert payload["platform"]["removed"] == ["customer.created"]
     assert payload["connect"]["added"] == []
     assert payload["connect"]["removed"] == []
+
+
+def test_hash_task_is_registered() -> None:
+    task = next(task for task in post_deploy.registered() if task.id == events_post_deploy.webhook_sync_task_id())
+    assert task.release == "3.4.1"
+    assert task.run is events_post_deploy._sync_webhooks
+    assert task.id != TASK_ID
+
+
+def test_task_id_is_deterministic_and_ignores_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    from events.management.commands import provision_stripe_webhooks as cmd
+
+    first = events_post_deploy.webhook_sync_task_id()
+    assert first == events_post_deploy.webhook_sync_task_id()
+    monkeypatch.setattr(cmd, "PLATFORM_EVENTS", tuple(reversed(cmd.PLATFORM_EVENTS)))
+    monkeypatch.setattr(cmd, "CONNECT_EVENTS", tuple(reversed(cmd.CONNECT_EVENTS)))
+    assert events_post_deploy.webhook_sync_task_id() == first
+
+
+@pytest.mark.parametrize("name", ["PLATFORM_EVENTS", "CONNECT_EVENTS"])
+def test_task_id_changes_when_a_list_changes(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    from events.management.commands import provision_stripe_webhooks as cmd
+
+    before = events_post_deploy.webhook_sync_task_id()
+    monkeypatch.setattr(cmd, name, (*getattr(cmd, name), "some.new_event"))
+    assert events_post_deploy.webhook_sync_task_id() != before

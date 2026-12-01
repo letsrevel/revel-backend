@@ -193,3 +193,12 @@ def test_status_of_unlocked_row_comes_from_the_locking_read(monkeypatch: pytest.
     monkeypatch.setattr(QuerySet, "select_for_update", commit_failed_then_lock)
     with pytest.raises(CommandError, match=r"a \(failed\)"):
         _call("post_deploy_status", "--check")
+
+
+def test_post_deploy_flag_defaults_to_true() -> None:
+    """The default lives in the settings module; the test env may override the setting, so read the source."""
+    import inspect
+
+    from revel.settings import features
+
+    assert 'config("FEATURE_POST_DEPLOY_TASKS", default=True' in inspect.getsource(features)
