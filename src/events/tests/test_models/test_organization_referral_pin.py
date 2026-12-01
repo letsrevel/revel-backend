@@ -87,9 +87,10 @@ def test_existing_referral_save_does_not_pin_organization_after_owner_change(
 def test_referral_admin_fixes_referred_user_after_creation() -> None:
     """The referred user is editable on the add form and read-only on the change form (#1669)."""
     from django.contrib.admin.sites import site
+    from django.test import RequestFactory
 
     model_admin = site._registry[Referral]
-    request = object()
+    request = RequestFactory().get("/")
 
     assert "referred_user" not in model_admin.get_readonly_fields(request, None)
     assert "referred_user" in model_admin.get_readonly_fields(request, Referral())
