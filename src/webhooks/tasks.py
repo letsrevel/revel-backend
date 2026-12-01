@@ -3,8 +3,9 @@
 from uuid import UUID
 
 from celery import shared_task
+from django.utils import timezone
 
-from webhooks.service import delivery, fanout
+from webhooks.service import delivery, fanout, relay as relay_queries, retention as retention_service
 
 
 @shared_task(name="webhooks.drain")
@@ -20,3 +21,26 @@ def fan_out(event_id: str) -> int:
     for destination_id in destination_ids:
         drain.delay(str(destination_id))
     return len(destination_ids)
+
+
+@shared_task(name="webhooks.relay", ignore_result=True)
+def relay() -> int:
+    """Heal lost fan-outs and start a drain for every destination with due deliveries. Runs every minute.
+
+    The database is the only retry scheduler (no Celery countdowns), so this is what picks up retries and
+    deliveries whose lease ran out. Paused and disabled destinations are not dispatched.
+    """
+    now = timezone.now()
+    event_ids = relay_queries.unfanned_event_ids(now)
+    for event_id in event_ids:
+        fan_out.delay(str(event_id))
+    destination_ids = relay_queries.due_destination_ids(now)
+    for destination_id in destination_ids:
+        drain.delay(str(destination_id))
+    return len(event_ids) + len(destination_ids)
+
+
+@shared_task(name="webhooks.retention")
+def retention() -> int:
+    """Delete outbound events and deliveries older than ``WEBHOOK_DELIVERY_RETENTION_DAYS``."""
+    return retention_service.purge_old_events()

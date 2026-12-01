@@ -93,3 +93,11 @@ def test_suppress_outbound_events_is_scoped() -> None:
 def test_http_client_loggers_are_warning_level(name: str) -> None:
     """httpx and httpcore log full URLs at INFO and DEBUG, so they must stay at WARNING."""
     assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
+
+
+def test_rotate_encrypted_fields_covers_destination_credentials() -> None:
+    """The key-rotation command finds the credential column."""
+    from common.management.commands.rotate_encrypted_fields import encrypted_fields
+
+    found = {f"{model._meta.label}.{field.name}" for model, field in encrypted_fields()}
+    assert "webhooks.Destination.credentials" in found

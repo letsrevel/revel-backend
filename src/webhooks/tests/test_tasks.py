@@ -1,0 +1,105 @@
+"""Celery entry points: relay recovery, routing, and ids-only arguments (#1679)."""
+
+import typing as t
+import uuid
+from datetime import timedelta
+from unittest.mock import MagicMock
+
+import pytest
+from celery import Task
+from celery.app.routes import MapRoute
+from django.conf import settings
+from django.utils import timezone
+
+from revel.celery import app
+from webhooks import tasks
+from webhooks.models import Delivery, OutboundEvent
+from webhooks.service.emit import emit
+from webhooks.tests.helpers import SECRET, URL, make_delivery, make_destination, response
+
+pytestmark = pytest.mark.django_db
+
+WEBHOOK_TASKS = ("webhooks.fan_out", "webhooks.drain", "webhooks.relay", "webhooks.retention")
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]]:
+    """Record every apply_async call instead of running the task."""
+    calls: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]] = []
+
+    def fake_apply_async(self: Task, args: t.Any = None, kwargs: t.Any = None, **_options: t.Any) -> MagicMock:
+        calls.append((self.name, tuple(args or ()), dict(kwargs or {})))
+        return MagicMock()
+
+    monkeypatch.setattr(Task, "apply_async", fake_apply_async)
+    return calls
+
+
+def test_relay_recovers_a_lost_fan_out(
+    django_capture_on_commit_callbacks: t.Any, sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]]
+) -> None:
+    """The post-commit dispatch is lost (callback never run). The relay fans the event out later."""
+    destination = make_destination()
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        event = emit("test.ping", None, {}, dedup_key="lost-1")
+    assert event is not None and len(callbacks) == 1  # dropped on purpose
+    OutboundEvent.objects.filter(pk=event.pk).update(created_at=timezone.now() - timedelta(minutes=5))
+
+    tasks.relay()
+    assert sent == [("webhooks.fan_out", (str(event.pk),), {})]
+
+    sent.clear()
+    assert tasks.fan_out(str(event.pk)) == 1
+    assert Delivery.objects.filter(event=event, destination=destination).count() == 1
+    assert sent == [("webhooks.drain", (str(destination.pk),), {})]
+
+
+def test_relay_dispatches_due_destinations_and_skips_paused(
+    sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]],
+) -> None:
+    """A rate-limited (paused) destination gets no drain from the relay until its pause ends."""
+    due = make_destination(name="due")
+    paused = make_destination(name="paused", paused_until=timezone.now() + timedelta(seconds=40))
+    disabled = make_destination(name="off", enabled=False)
+    for destination in (due, paused, disabled):
+        make_delivery(destination, message=destination.name)
+
+    tasks.relay()
+
+    assert sent == [("webhooks.drain", (str(due.pk),), {})]
+
+
+def test_relay_ignores_fresh_unfanned_events(sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]]) -> None:
+    """An event younger than the grace period is left to its own post-commit dispatch."""
+    OutboundEvent.objects.create(type="test.ping", payload={}, dedup_key="fresh")
+    tasks.relay()
+    assert sent == []
+
+
+def test_every_webhooks_task_routes_to_the_configured_queue() -> None:
+    """The app uses CELERY_TASK_ROUTES, whose ``webhooks.*`` glob sends every webhooks task to WEBHOOKS_QUEUE."""
+    assert app.conf.task_routes == settings.CELERY_TASK_ROUTES == {"webhooks.*": {"queue": settings.WEBHOOKS_QUEUE}}
+    route = MapRoute({"webhooks.*": {"queue": "webhooks"}})
+    for name in WEBHOOK_TASKS:
+        assert name in app.tasks
+        assert route(name) == {"queue": "webhooks"}
+    assert route("events.tasks.send_daily_admin_recap") is None
+
+
+def test_task_arguments_and_results_carry_no_credentials(
+    monkeypatch: pytest.MonkeyPatch, sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]]
+) -> None:
+    """Dispatched tasks get one id string each; the drain stores an int result. No URL or token anywhere."""
+    destination = make_destination()
+    make_delivery(destination)
+    monkeypatch.setattr("webhooks.service.delivery.safe_request", MagicMock(return_value=response(204)))
+
+    result = tasks.drain(str(destination.pk))
+    tasks.relay()
+
+    assert isinstance(result, int)
+    for _name, args, kwargs in sent:
+        assert kwargs == {}
+        assert len(args) == 1 and uuid.UUID(args[0])
+    flat = repr(sent) + repr(result)
+    assert SECRET not in flat and URL not in flat
