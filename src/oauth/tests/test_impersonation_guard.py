@@ -44,3 +44,4 @@ def test_normal_token_is_not_refused_by_the_guard(user: RevelUser, path: str, bo
     user.save(update_fields=["email_verified"])
     response = normal_client(user).post(path, data=body, content_type="application/json")
     assert GUARD_MESSAGE not in response.content.decode()
+    assert response.status_code != 403

@@ -52,7 +52,7 @@ Blacklisting refresh tokens leaves already-issued access tokens alive for up to 
 
 ### Security recency fields
 
-`RevelUser` records when each security-relevant property last changed: `credentials_changed_at`, `email_changed_at` (a confirmed email change), `totp_changed_at` (2FA turned on or off) and `identities_changed_at` (an OIDC identity linked or unlinked). The undo of an email change compares the last three with the time of the change.
+`RevelUser` records when each security-relevant property last changed: `credentials_changed_at`, `email_changed_at` (a confirmed email change), `totp_changed_at` (2FA turned on or off) and `identities_changed_at` (an OIDC identity linked or unlinked). The undo of an email change turns 2FA off only when `totp_changed_at` is after the change, and removes identities created at or after it.
 
 ## Impersonated sessions
 

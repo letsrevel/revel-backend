@@ -572,7 +572,7 @@ When an event has `can_attend_without_login=True`, anonymous visitors can attend
 Users can change their own email address:
 
 - `POST /account/email-change-request` — requires the current password; sends a single-use confirmation link to the **new** address (proof of control)
-- `POST /account/email-change-confirm` — swaps `email` + `username`, **blacklists every outstanding JWT** for the user, and returns a fresh token pair so the confirming device stays signed in
+- `POST /account/email-change-confirm` — swaps `email` + `username`, **blacklists every outstanding JWT** for the user, and returns a fresh token pair so the confirming device stays signed in (with 2FA on, it returns the OTP challenge `{"type": "otp", "token": ...}` instead, which the client finishes at `POST /auth/token/pair/otp`)
 
 Both addresses receive completion emails; the old address also gets an in-flight notice with a masked rendering of the new address. The flow rejects Google-SSO accounts and same-email / already-taken targets with clear `400`s, and silently no-ops for globally-banned targets. After a confirmed change, the old address gets a single-use undo link, valid for 72 hours. `POST /account/email-change-revert` restores the old address, ends all sessions, removes the password (a reset email goes to the old address), turns 2FA off if it changed after the email change, and removes OIDC identities linked after it. While an undo is possible, a deletion request is refused. Impersonated sessions cannot request an email change.
 

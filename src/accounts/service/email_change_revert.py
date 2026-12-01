@@ -98,7 +98,8 @@ def revert_email_change(token: str) -> RevelUser:
         The restored user.
 
     Raises:
-        LinkTokenError: 400 if the link is invalid, expired, used, voided or its account is gone.
+        LinkTokenError: 400 if the link is invalid, expired, voided or its account is gone.
+        HttpError: 401 if the link was already used or refused (a blacklisted token).
         EmailChangeError: 400 ``email_taken`` if an account that verified the old address holds it.
     """
     payload = token_to_payload(token, schema.EmailChangeRevertJWTPayloadSchema)

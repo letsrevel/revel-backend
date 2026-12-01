@@ -202,7 +202,7 @@ class AccountController(UserAwareController):
     @route.post(
         "/delete-request",
         tags=["Account"],
-        response={200: ResponseMessage, 403: ErrorDetail},
+        response={200: ResponseMessage, 400: ErrorDetail, 403: ErrorDetail},
         url_name="delete-account-request",
         permissions=[NotImpersonated],
     )
@@ -211,7 +211,8 @@ class AccountController(UserAwareController):
 
         Sends an email with a deletion confirmation link. The account is not deleted until
         the user confirms via POST /account/delete-confirm with the token from the email.
-        This two-step process prevents accidental deletions. Refused (403) in an impersonated session.
+        This two-step process prevents accidental deletions. Returns 400 while an email change can
+        still be undone. Refused (403) in an impersonated session.
         """
         account_service.request_account_deletion(self.user(), return_host=self._return_host())
         return ResponseMessage(message=str(_("An email has been sent.")))
@@ -350,6 +351,7 @@ class AccountController(UserAwareController):
         response={
             200: ResponseMessage,
             400: schema.LinkTokenErrorSchema | schema.EmailChangeErrorSchema | ErrorDetail,
+            401: ErrorDetail,
         },
         url_name="email-change-revert",
         auth=None,
@@ -362,8 +364,9 @@ class AccountController(UserAwareController):
         every session and connected app is signed out, two-factor authentication is reset if it
         was changed after the email change, and linked sign-in identities created after the change
         are removed. A password reset link is then sent to the restored address. The link is
-        single use and expires after a set period (72 hours by default). Returns 400 with code
-        `email_taken` if another account that verified the old address holds it.
+        single use and expires after a set period (72 hours by default). Returns 401 for a link that was
+        already used or refused, 400 for an invalid or expired link, and 400 with code `email_taken`
+        if another account that verified the old address holds it.
         """
         email_change_revert_service.revert_email_change(payload.token)
         return ResponseMessage(
