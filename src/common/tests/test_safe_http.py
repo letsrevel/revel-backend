@@ -1,6 +1,7 @@
 """Tests for ``common.safe_http``. A fake resolver and a fake network backend are used: no real network."""
 
 import gzip
+import ipaddress
 import re
 import socket
 import typing as t
@@ -108,6 +109,8 @@ ALWAYS_BLOCKED = [
     "ff02::1",
     "fec0::1",
     "100.100.100.200",
+    "192.0.0.192",
+    "168.63.129.16",
     "240.0.0.1",
     "255.255.255.255",
 ]
@@ -121,6 +124,13 @@ def test_allow_private_never_dials_metadata_reserved_or_tunnel_addresses(
     with pytest.raises(BlockedTargetError):
         safe_request("GET", "http://internal.test/x", allow_private=True)
     assert env.backend.dialed == []
+
+
+@pytest.mark.parametrize("address", ["64:ff9b::a00:5", "::10.0.0.5"])
+def test_tunnel_forms_blocked_without_relying_on_is_reserved(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
+    """The explicit NAT64 / IPv4-compatible checks hold even if ``ipaddress`` stops marking them reserved."""
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_reserved", property(lambda self: False))
+    assert not safe_http._is_allowed_address(ipaddress.ip_address(address), allow_private=True)
 
 
 @pytest.mark.parametrize("address", ["10.0.0.5", "127.0.0.1", "::1", "100.64.0.1", "fc00::1", "192.168.1.10"])

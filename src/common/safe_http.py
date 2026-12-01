@@ -44,7 +44,13 @@ _6TO4_RELAY = ipaddress.ip_network("192.88.99.0/24")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _V4_COMPATIBLE = ipaddress.ip_network("::/96")
 _METADATA_ADDRESSES = frozenset(
-    {ipaddress.ip_address("fd00:ec2::254"), ipaddress.ip_address("100.100.100.200")}  # AWS IPv6, Alibaba Cloud
+    ipaddress.ip_address(a)
+    for a in (
+        "fd00:ec2::254",  # AWS IPv6
+        "100.100.100.200",  # Alibaba Cloud
+        "192.0.0.192",  # Oracle Cloud
+        "168.63.129.16",  # Azure platform endpoint
+    )
 )
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 
@@ -126,7 +132,7 @@ def _is_allowed_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, 
     """Whether ``addr`` may be dialed.
 
     Never allowed, even with ``allow_private``: link-local and the named cloud metadata addresses (AWS IPv6,
-    Alibaba Cloud), multicast, unspecified, "this network", reserved (240.0.0.0/4 with the broadcast address),
+    Alibaba, Oracle, Azure), multicast, unspecified, "this network", reserved (240.0.0.0/4 with the broadcast address),
     and the tunnel/translation forms (mapped, NAT64, 6to4, Teredo, IPv4-compatible).
     """
     if (
@@ -140,6 +146,8 @@ def _is_allowed_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, 
     if addr in _THIS_NETWORK or addr in _6TO4_RELAY:
         return False
     if isinstance(addr, ipaddress.IPv6Address):
+        # NAT64 and IPv4-compatible also fall under is_reserved today; keep them explicit because the
+        # ipaddress flags for embedded-IPv4 forms have changed between Python versions.
         if addr.ipv4_mapped or addr.sixtofour or addr.teredo or addr.is_site_local or addr in _NAT64:
             return False
         if addr in _V4_COMPATIBLE and not addr.is_loopback:
