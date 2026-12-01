@@ -48,7 +48,7 @@ def test_register_password_mismatch(client: Client, valid_register_payload: sche
 
 
 @patch("accounts.service.account.verify_email")
-@patch("accounts.controllers.account.get_token_pair_for_user")
+@patch("accounts.service.auth.get_token_pair_for_user")
 def test_verify_email_success(
     mock_get_token: MagicMock, mock_verify: MagicMock, client: Client, user: RevelUser
 ) -> None:

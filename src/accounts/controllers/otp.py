@@ -5,16 +5,16 @@ import structlog
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
-from ninja_extra import route, status
+from ninja_extra import route
 
 from accounts import schema
 from accounts.models import RevelUser
-from accounts.service import totp as totp_service
+from accounts.service import totp_settings as totp_settings_service
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers.base import UserAwareController
+from common.schema import ErrorDetail
 from common.throttling import OTPThrottle
-from common.types import HttpRequest
 
 logger = structlog.get_logger(__name__)
 
@@ -48,40 +48,42 @@ class OtpController(UserAwareController):
 
     @route.post(
         "/verify",
-        response={200: schema.RevelUserSchema, 429: schema.LoginRateLimitSchema},
+        response={
+            200: schema.RevelUserSchema,
+            400: ErrorDetail,
+            403: ErrorDetail,
+            429: schema.LoginRateLimitSchema,
+        },
         url_name="enable-otp",
     )
-    def enable_otp(self, payload: schema.OTPVerifySchema) -> RevelUser:
-        """Activate 2FA by verifying the TOTP code from the authenticator app.
+    def enable_otp(self, payload: schema.OTPConfirmSchema) -> RevelUser:
+        """Activate 2FA by verifying the current password and the TOTP code from the authenticator app.
 
-        Call this after GET /otp/setup with a code from your authenticator app to confirm
-        it's configured correctly. On success, activates 2FA for the account. Future logins
-        will require the TOTP code via POST /auth/token/pair/otp. Returns 403 if code is invalid, and 429
-        (code `totp_locked`, with a `Retry-After` header) after too many wrong codes.
+        Call this after GET /otp/setup with the account password and a code from your authenticator
+        app. On success, activates 2FA for the account. Future logins will require the TOTP code via
+        POST /auth/token/pair/otp. Returns 400 if the account has no usable password (set one first) or
+        the password is wrong, 403 if the code is invalid, and 429 with a `Retry-After` header after too
+        many wrong codes (code `totp_locked`) or wrong passwords (code `password_locked`).
         """
-        user = self.user()
-        if not totp_service.verify_totp(user, payload.otp, reason="enable"):
-            raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
-        user.totp_active = True
-        user.save(update_fields=["totp_active"])  # only this field: the row can have changed since the sign-in
-        return user
+        return totp_settings_service.enable_totp(self.user(), payload.otp, payload.password)
 
     @route.post(
         "/disable",
-        response={200: schema.RevelUserSchema, 429: schema.LoginRateLimitSchema},
+        response={
+            200: schema.RevelUserSchema,
+            400: ErrorDetail,
+            403: ErrorDetail,
+            429: schema.LoginRateLimitSchema,
+        },
         url_name="disable-otp",
     )
-    def disable_otp(self, request: HttpRequest, payload: schema.OTPVerifySchema) -> RevelUser:
-        """Deactivate 2FA after verifying the current TOTP code.
+    def disable_otp(self, payload: schema.OTPConfirmSchema) -> RevelUser:
+        """Deactivate 2FA after verifying the current TOTP code and the account password.
 
-        Requires the current TOTP code to prevent unauthorized disabling. After disabling,
-        login will only require email and password via POST /auth/token/pair. Returns 403
-        if the TOTP code is invalid, and 429 (code `totp_locked`, with a `Retry-After` header)
-        after too many wrong codes.
+        The TOTP code is checked first, so a wrong password is only reported once the code is right.
+        After disabling, login will only require email and password via POST /auth/token/pair.
+        Returns 403 if the TOTP code is invalid, 400 if the account has no usable password or the
+        password is wrong, and 429 with a `Retry-After` header after too many wrong codes (code
+        `totp_locked`) or wrong passwords (code `password_locked`).
         """
-        user = self.user()
-        if not totp_service.verify_totp(user, payload.otp, reason="disable"):
-            raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
-        user.totp_active = False
-        user.save(update_fields=["totp_active"])  # only this field: the row can have changed since the sign-in
-        return user
+        return totp_settings_service.disable_totp(self.user(), payload.otp, payload.password)

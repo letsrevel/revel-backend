@@ -131,13 +131,22 @@ class TOTPProvisioningUriSchema(Schema):
     uri: str = Field(..., description="The provisioning URI for the TOTP app, to be rendered in a QR code.")
 
 
-class OTPVerifySchema(Schema):
+class OTPConfirmSchema(Schema):
     otp: str = Field(..., description="The one-time password to verify.", max_length=6)
+    password: str = Field(..., description="The account's current password.", max_length=4096)
 
 
 class TempToken(Schema):
     token: str = Field(..., description="The temporary token to be used with OTP.")
     type: t.Literal["otp"] = "otp"
+
+
+class OIDCOTPChallengeSchema(Schema):
+    """``POST /auth/oidc/exchange`` answer for an account with 2FA: finish with ``POST /auth/token/pair/otp``."""
+
+    token: str = Field(..., description="The temporary token to be used with OTP.")
+    type: t.Literal["otp"] = "otp"
+    return_url: str = Field(..., description="Relative path to send the user to after the OTP step.")
 
 
 class LogoutSchema(Schema):
@@ -379,7 +388,7 @@ class LanguageUpdateSchema(Schema):
 
 class VerifyEmailResponseSchema(Schema):
     user: RevelUserSchema
-    token: TokenObtainPairOutputSchema
+    token: TokenObtainPairOutputSchema | TempToken
 
 
 class EmailChangeRequestSchema(Schema):
@@ -399,7 +408,7 @@ class EmailChangeConfirmSchema(Schema):
 
 class EmailChangeResponseSchema(Schema):
     user: RevelUserSchema
-    token: TokenObtainPairOutputSchema
+    token: TokenObtainPairOutputSchema | TempToken
 
 
 # Dietary Models Schemas
@@ -644,7 +653,10 @@ class LoginErrorSchema(Schema):
 
 
 class LoginRateLimitSchema(Schema):
-    """429 body of the 2FA routes: the account lock (``code`` = ``totp_locked``) or a plain rate limit.
+    """429 body of the 2FA routes: an account lock or a plain rate limit.
+
+    ``code`` is ``totp_locked`` (too many wrong codes) or ``password_locked`` (too many wrong passwords
+    on ``POST /otp/verify``).
 
     A 429 without ``code`` is the request throttle, not the account lock; the ``Retry-After`` header
     is set on both. ``detail`` is translated and must never be matched on.

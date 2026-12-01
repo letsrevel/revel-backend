@@ -18,7 +18,7 @@ from accounts.schema import (
 from accounts.service import account as account_service
 from accounts.service import email_change_revert as email_change_revert_service
 from accounts.service import oidc as oidc_service
-from accounts.service.auth import get_token_pair_for_user
+from accounts.service.auth import token_pair_or_otp_challenge
 from accounts.service.turnstile import verify_turnstile_request
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
@@ -168,10 +168,12 @@ class AccountController(UserAwareController):
 
         Call this with the token received via email after registration. On success, activates
         the account and returns the verified user profile along with JWT tokens for immediate login.
+        If the account has 2FA enabled, `token` is instead `{type: "otp", token}`: finish with
+        POST /auth/token/pair/otp.
         The verification token is single-use and expires after a set period.
         """
         user = account_service.verify_email(payload.token, return_host=self._return_host())
-        token = get_token_pair_for_user(user)
+        token = token_pair_or_otp_challenge(user)
         return schema.VerifyEmailResponseSchema(user=RevelUserSchema.from_orm(user), token=token)
 
     @route.post(
@@ -325,16 +327,17 @@ class AccountController(UserAwareController):
 
         Swaps email/username, blacklists all existing JWTs for the user (email is an
         identity primitive), and issues a fresh token pair so the confirming device
-        stays signed in. The confirmation token is single-use.
+        stays signed in. If the account has 2FA enabled, `token` is instead `{type: "otp", token}`
+        and the client finishes with POST /auth/token/pair/otp. The confirmation token is single-use.
 
         Args:
             payload: Schema containing the single-use email-change token.
 
         Returns:
-            The updated user and a fresh JWT token pair for the confirming device.
+            The updated user and a fresh JWT token pair (or the OTP challenge) for the confirming device.
         """
         user = account_service.confirm_email_change(payload.token)
-        token = get_token_pair_for_user(user)
+        token = token_pair_or_otp_challenge(user)
         return schema.EmailChangeResponseSchema(user=RevelUserSchema.from_orm(user), token=token)
 
     @route.post(

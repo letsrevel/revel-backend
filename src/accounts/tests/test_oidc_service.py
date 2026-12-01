@@ -465,6 +465,7 @@ def test_complete_login_bad_state(providers: None, token_endpoint: None, signing
 def test_redeem_login_token_once(providers: None, user: RevelUser) -> None:
     token = create_oidc_login_token(user_id=str(user.id), return_url="/x", jti="jti-1")
     pair, return_url = oidc.redeem_login_token(token)
+    assert not isinstance(pair, str)
     assert pair.username == user.username  # type: ignore[attr-defined]
     assert pair.access and pair.refresh
     assert return_url == "/x"

@@ -26,6 +26,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.http import Http404
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -426,6 +427,9 @@ def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser
         Q(provider=provider.key, subject=claims.sub),
         {"user": user, "provider": provider.key, "subject": claims.sub, "email": email},
     )
+    if rotated or _identity_created:
+        user.identities_changed_at = timezone.now()
+        user.save(update_fields=["identities_changed_at"])
     logger.info("oidc_login_completed", provider=provider.key, user_id=str(user.id), created=created, linked=True)
     return user
 
@@ -446,14 +450,18 @@ def complete_login(provider: OIDCProviderConfig, code: str, state: str) -> str:
     return create_oidc_login_token(user_id=str(user.id), return_url=entry["return_url"], jti=uuid4().hex)
 
 
-def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema, str]:
+def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, str]:
     """Exchange a one-time login token for the normal access/refresh pair. Single use.
+
+    For an account with 2FA the first item is instead the temporary OTP token (a ``str``) that the
+    client exchanges, with the TOTP code, at ``POST /auth/token/pair/otp``. The code is never checked
+    here: a wrong one at that step burns the temporary token, and the client restarts the OIDC sign-in.
 
     The failure path consumes the token *outside* the atomic block on purpose: raising inside
     it would roll the blacklist row back and leave the token redeemable (mirrors
     ``account.reset_password``).
     """
-    from accounts.service.auth import get_token_pair_for_user
+    from accounts.service.auth import get_temporary_otp_jwt, get_token_pair_for_user
     from accounts.service.global_ban_service import is_email_globally_banned
 
     payload = validate_oidc_login_token(token)
@@ -465,6 +473,9 @@ def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema, str]:
         raise AuthenticationFailed("Invalid login token.")
     with transaction.atomic():
         consume_one_shot_token(token)  # refuses the loser of two concurrent redemptions
+        if user.totp_active:
+            logger.info("oidc_login_totp_challenge", user_id=str(user.id))
+            return get_temporary_otp_jwt(user), payload.return_url
         return get_token_pair_for_user(user), payload.return_url
 
 
@@ -578,4 +589,6 @@ def unlink_identity(user: RevelUser, provider: str) -> None:
     if not (user.password and user.has_usable_password()) and not has_other:
         raise HttpError(400, str(_("Set a password before unlinking your only sign-in method.")))
     identity.delete()
+    user.identities_changed_at = timezone.now()
+    user.save(update_fields=["identities_changed_at"])
     logger.info("oidc_identity_unlinked", user_id=str(user.id), provider=provider)

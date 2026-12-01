@@ -42,6 +42,17 @@ def get_temporary_otp_jwt(user: RevelUser) -> str:
     return create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
 
 
+def token_pair_or_otp_challenge(user: RevelUser) -> TokenObtainPairOutputSchema | schema.TempToken:
+    """Issue a token pair, or the OTP challenge when the account has 2FA.
+
+    For sign-ins that do not check a password (mailbox links): the holder still has to pass the
+    second factor via ``POST /auth/token/pair/otp``.
+    """
+    if user.totp_active:
+        return schema.TempToken(token=get_temporary_otp_jwt(user))
+    return get_token_pair_for_user(user)
+
+
 def verify_otp_jwt(token: str, otp: str) -> tuple[RevelUser, bool]:
     """Verify the OTP JWT token and the TOTP code.
 

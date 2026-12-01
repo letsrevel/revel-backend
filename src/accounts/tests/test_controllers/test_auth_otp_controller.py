@@ -102,7 +102,7 @@ def test_enable_otp_success(mock_verify: MagicMock, auth_client: Client, user: R
     """Test successfully enabling TOTP with a valid code."""
     assert not user.totp_active
     url = reverse("api:enable-otp")
-    payload = {"otp": "123456"}
+    payload = {"otp": "123456", "password": "strong-password-123!"}
     response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -115,7 +115,7 @@ def test_enable_otp_success(mock_verify: MagicMock, auth_client: Client, user: R
 def test_enable_otp_invalid_code(mock_verify: MagicMock, auth_client: Client, user: RevelUser) -> None:
     """Test that enabling TOTP fails with an invalid code."""
     url = reverse("api:enable-otp")
-    payload = {"otp": "654321"}
+    payload = {"otp": "654321", "password": "strong-password-123!"}
     response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
@@ -130,7 +130,7 @@ def test_disable_otp_success(mock_verify: MagicMock, auth_client: Client, user: 
     user.totp_active = True
     user.save()
     url = reverse("api:disable-otp")
-    payload = {"otp": "123456"}
+    payload = {"otp": "123456", "password": "strong-password-123!"}
     response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -150,9 +150,11 @@ def test_an_otp_change_does_not_write_back_an_account_state_that_changed_during_
         RevelUser.objects.filter(pk=user.pk).update(is_active=False, deletion_requested_at=mark)
         return True
 
-    with patch("accounts.controllers.otp.totp_service.verify_totp", side_effect=confirm_meanwhile):
+    with patch("accounts.service.totp_settings.totp_service.verify_totp", side_effect=confirm_meanwhile):
         response = auth_client.post(
-            reverse(f"api:{url_name}"), data=orjson.dumps({"otp": "123456"}), content_type="application/json"
+            reverse(f"api:{url_name}"),
+            data=orjson.dumps({"otp": "123456", "password": "strong-password-123!"}),
+            content_type="application/json",
         )
 
     assert response.status_code == 200

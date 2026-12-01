@@ -23,6 +23,7 @@ from accounts.exceptions import (
     EmailNotVerifiedError,
     LinkTokenError,
     OIDCLoginError,
+    PasswordLockedError,
     ReferralAlreadyActiveError,
     ReferralApplicationConflictError,
     ReferralApplicationError,
@@ -122,6 +123,22 @@ def handle_totp_locked(request: HttpRequest, exc: Exception | t.Type[Exception])
     return response
 
 
+def handle_password_locked(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a :class:`PasswordLockedError` as a 429 ``{"detail", "code": "password_locked"}`` with ``Retry-After``."""
+    error = t.cast(PasswordLockedError, exc)
+    response = Response(
+        status=429,
+        data={
+            "detail": _(
+                "Too many incorrect passwords. For your security, this action is paused. Please try again later."
+            ),
+            "code": error.code.value,
+        },
+    )
+    response["Retry-After"] = str(error.retry_after)
+    return response
+
+
 def make_referral_application_handler(status: int) -> ExceptionHandler:
     """Render a :class:`ReferralApplicationError` as ``{"detail": <message>, "code": <code>}``.
 
@@ -148,6 +165,7 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     EmailChangeError: handle_email_change_error,
     EmailNotVerifiedError: handle_email_not_verified,
     TOTPLockedError: handle_totp_locked,
+    PasswordLockedError: handle_password_locked,
 }
 
 
