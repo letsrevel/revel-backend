@@ -132,7 +132,14 @@ right after `whats-new/index.md` (newest first, matching the ADR section's per-e
       - whats-new/<filename>.md   # <-- prepend the new edition here, above older ones
 ```
 
-**c. Print the Discord message in chat**, inside a fenced block so it's copy-pasteable — a SHORT
+**c. Write the Discord teaser to a file** — `docs/whats-new/discord/<YYYY-MM>.md` (one file per
+edition; the folder is excluded from the docs build). The `whats-new-discord.yaml` workflow posts
+a file that a merged PR **adds** there, after the docs page is live. The file holds the text only:
+the workflow adds `@here` to the first message, so never write `@here` in the file. End the file
+with the `📖 Full update → https://docs.letsrevel.io/whats-new/<slug>/` line (the workflow reads
+that URL). The PR needs the repo secret `DISCORD_WHATS_NEW_WEBHOOK` to exist before merge.
+
+**d. Print the Discord message in chat**, inside a fenced block so it's copy-pasteable — a SHORT
 teaser, not the full post: a punchy intro line, **4–6 headline bullets** (the biggest items only),
 and a link to the published edition page:
 
@@ -143,7 +150,7 @@ and a link to the published edition page:
 (The `<slug>` is the filename without `.md`. The URL goes live when docs deploy — that's expected;
 say so.) Keep it comfortably under Discord's 2000-char limit.
 
-**d. Do not commit** (project rule: always ask first). Report the new file, the index update, and
+**e. Do not commit** (project rule: always ask first). Report the new file, the index update, and
 print the Discord teaser, then offer to commit.
 
 ## Notes

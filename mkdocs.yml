@@ -195,6 +195,7 @@ nav:
 # Internal agent plans/specs live under docs/superpowers/ — kept in git but not published.
 exclude_docs: |
   superpowers/
+  whats-new/discord/
 
 plugins:
   - search
