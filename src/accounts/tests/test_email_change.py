@@ -195,7 +195,11 @@ class TestConfirmEmailChange:
         expected_context = {"old_email": old_email, "new_email": "new@example.com", "language": user.language}
         old_call = _call_for(mock_send, AccountEmail.CHANGE_COMPLETED_OLD)
         assert old_call.args == (AccountEmail.CHANGE_COMPLETED_OLD, old_email)
-        assert old_call.kwargs == {"context": expected_context}
+        assert old_call.kwargs == {
+            "token": old_call.kwargs["token"],
+            "context": {**expected_context, "revert_hours": "72"},
+        }
+        assert old_call.kwargs["token"]
         new_call = _call_for(mock_send, AccountEmail.CHANGE_COMPLETED_NEW)
         assert new_call.args == (AccountEmail.CHANGE_COMPLETED_NEW, "new@example.com")
         assert new_call.kwargs == {"context": expected_context}

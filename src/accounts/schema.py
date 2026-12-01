@@ -294,6 +294,23 @@ class EmailChangeJWTPayloadSchema(BaseEmailJWTPayloadSchema):
         return int(value.timestamp())
 
 
+class EmailChangeRevertJWTPayloadSchema(BaseEmailJWTPayloadSchema):
+    """Undo link for the old address; ``email`` is the old address, ``exp`` the row's ``expires_at``."""
+
+    email_change_id: UUID4
+    iat: AwareDatetime
+    type: t.Literal["email_change_revert"] = "email_change_revert"
+
+    @field_serializer("iat")
+    def serialize_iat(self, value: datetime.datetime) -> int:
+        """Serialize the issue time to a Unix timestamp."""
+        return int(value.timestamp())
+
+
+class EmailChangeRevertSchema(Schema):
+    token: str
+
+
 class DeleteAccountSchema(Schema):
     password: str
 

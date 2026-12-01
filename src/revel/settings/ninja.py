@@ -20,6 +20,8 @@ NINJA_JWT = {
 # racing). 0 disables the grace.
 REFRESH_TOKEN_REUSE_GRACE_SECONDS = config("REFRESH_TOKEN_REUSE_GRACE_SECONDS", default=30, cast=int)
 VERIFY_TOKEN_LIFETIME = timedelta(minutes=config("VERIFY_TOKEN_LIFETIME_MINUTES", default=15, cast=int))
+# How long the old address can undo a confirmed email change.
+EMAIL_CHANGE_REVERT_LIFETIME = timedelta(hours=config("EMAIL_CHANGE_REVERT_LIFETIME_HOURS", default=72, cast=int))
 # Effectively non-expiring (~10 years): List-Unsubscribe headers and footer links must keep
 # working for as long as the mail sits in a mailbox. Kept finite so `exp` stays required.
 UNSUBSCRIBE_TOKEN_LIFETIME = timedelta(days=config("UNSUBSCRIBE_TOKEN_LIFETIME_DAYS", default=3650, cast=int))

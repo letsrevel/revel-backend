@@ -16,6 +16,7 @@ from accounts.schema import (
     RevelUserSchema,
 )
 from accounts.service import account as account_service
+from accounts.service import email_change_revert as email_change_revert_service
 from accounts.service import oidc as oidc_service
 from accounts.service.auth import get_token_pair_for_user
 from accounts.service.turnstile import verify_turnstile_request
@@ -335,6 +336,32 @@ class AccountController(UserAwareController):
         user = account_service.confirm_email_change(payload.token)
         token = get_token_pair_for_user(user)
         return schema.EmailChangeResponseSchema(user=RevelUserSchema.from_orm(user), token=token)
+
+    @route.post(
+        "/email-change-revert",
+        tags=["Account"],
+        response={
+            200: ResponseMessage,
+            400: schema.LinkTokenErrorSchema | schema.EmailChangeErrorSchema | ErrorDetail,
+        },
+        url_name="email-change-revert",
+        auth=None,
+        throttle=WriteThrottle(),
+    )
+    def email_change_revert(self, payload: schema.EmailChangeRevertSchema) -> ResponseMessage:
+        """Undo an email change using the link sent to the old address.
+
+        Restores the old address and treats the account as recovered: the password is removed,
+        every session and connected app is signed out, two-factor authentication is reset if it
+        was changed after the email change, and linked sign-in identities created after the change
+        are removed. A password reset link is then sent to the restored address. The link is
+        single use and expires after a set period (72 hours by default). Returns 400 with code
+        `email_taken` if another account that verified the old address holds it.
+        """
+        email_change_revert_service.revert_email_change(payload.token)
+        return ResponseMessage(
+            message=str(_("Your email address has been restored. Check that inbox to set a new password."))
+        )
 
     @route.post(
         "/me/upload-profile-picture",

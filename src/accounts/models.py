@@ -93,6 +93,24 @@ class RevelUser(ExifStripMixin, StripeConnectMixin, AbstractUser):
         editable=False,
         help_text="Last password reset; single-use links issued before it are rejected.",
     )
+    email_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the email address last changed (confirmed change or revert).",
+    )
+    totp_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When two-factor authentication was last enabled, disabled or reset.",
+    )
+    identities_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When a linked OIDC identity was last added, replaced or removed.",
+    )
     signup_contested_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -186,6 +204,26 @@ class RevelUser(ExifStripMixin, StripeConnectMixin, AbstractUser):
         if self.erased_at:
             return str(_("Deleted user"))
         return self.preferred_name or self.get_full_name() or self.username
+
+
+class EmailChange(TimeStampedModel):
+    """One confirmed email change, kept so the old address can undo it until ``expires_at``."""
+
+    user = models.ForeignKey(RevelUser, on_delete=models.CASCADE, related_name="email_changes")
+    old_email = models.EmailField()
+    new_email = models.EmailField()
+    changed_at = models.DateTimeField()
+    expires_at = models.DateTimeField(help_text="The undo link stops working at this time.")
+    reverted_at = models.DateTimeField(null=True, blank=True)
+    voided_at = models.DateTimeField(
+        null=True, blank=True, help_text="Set when a revert of an earlier change made this one undoable no more."
+    )
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "changed_at"], name="emailchange_user_changed_idx")]
+
+    def __str__(self) -> str:
+        return f"Email change for {self.user_id} at {self.changed_at}"
 
 
 class UserDataExport(TimeStampedModel):

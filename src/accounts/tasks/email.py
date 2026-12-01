@@ -61,11 +61,14 @@ class _Config:
             to build ``action_link``. ``None`` for the informational emails that carry no link.
         required_context_keys: Caller-supplied context keys the templates require — validated
             up front so a bad dispatch fails fast instead of rendering a partial email.
+        link_optional: The message renders without its link when no token is given (a message queued
+            by an older web process, before the link existed).
     """
 
     template_base: str
     link_path: str | None = None
     required_context_keys: tuple[str, ...] = ()
+    link_optional: bool = False
 
 
 _CONFIGS: dict[AccountEmail, _Config] = {
@@ -91,6 +94,8 @@ _CONFIGS: dict[AccountEmail, _Config] = {
     ),
     AccountEmail.CHANGE_COMPLETED_OLD: _Config(
         template_base="email_change_completed_old",
+        link_path="/account/email-change-revert?token={token}",
+        link_optional=True,
         required_context_keys=("old_email", "new_email"),
     ),
     AccountEmail.CHANGE_COMPLETED_NEW: _Config(
@@ -178,7 +183,7 @@ def send_account_email(
 
     site_settings = SiteSettings.get_solo()
     body_context: dict[str, str] = {"frontend_base_url": site_settings.frontend_base_url, **caller_context}
-    if config.link_path is not None:
+    if config.link_path is not None and not (token is None and config.link_optional):
         if token is None:
             raise ValueError(f"{email_type} email requires a token")
         action_link = site_settings.frontend_base_url + config.link_path.format(token=token)
