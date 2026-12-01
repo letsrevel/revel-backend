@@ -111,9 +111,10 @@ The published docs page is the canonical artifact; the Discord message is a shor
 links to it.
 
 **a. Write a new edition page** (one file per run):
-`docs/whats-new/<today>-last-<slug>.md`, where `<slug>` is the window label kebab-cased —
-`1m`→`last-month`, `2m`→`last-2-months`, `1w`→`last-week`, `2w`→`last-2-weeks`. Example:
-`docs/whats-new/2026-06-22-last-month.md`. Structure: `# What's New — <date range>` H1, the
+`docs/whats-new/<YYYY-MM>.md` for a monthly edition (the month the window mostly covers, e.g.
+`docs/whats-new/2026-11.md`, public URL `/whats-new/2026-11/`). For other windows use
+`docs/whats-new/<today>-last-<slug>.md` (`1w`→`last-week`, `2w`→`last-2-weeks`, `2m`→`last-2-months`).
+Older pages keep their `…-last-month` names. Structure: `# What's New — <date range>` H1, the
 area sections (`##`), then the §4 changelog footer.
 
 **b. Index it** — prepend a bullet to `docs/whats-new/index.md` right after the
