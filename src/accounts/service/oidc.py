@@ -7,10 +7,8 @@ and ADR-0016.
 
 import base64
 import hashlib
-import ipaddress
 import re
 import secrets
-import socket
 import typing as t
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlsplit
@@ -45,6 +43,7 @@ from accounts.jwt import (
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import account as account_service
 from common.models import SiteSettings
+from common.safe_http import BlockedTargetError, SafeHTTPError, safe_request
 from common.service.upload_service import safe_save_uploaded_file
 from common.utils import get_or_create_with_race_protection
 from revel.oidc_config import OIDCProviderConfig
@@ -486,31 +485,6 @@ def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, s
         return get_token_pair_for_user(user), payload.return_url
 
 
-def _resolve_addresses(host: str) -> list[str]:
-    """Resolve ``host`` to its IP addresses (monkeypatched in tests, which never touch DNS)."""
-    return [str(info[4][0]) for info in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)]
-
-
-def _is_public_host(host: str) -> bool:
-    """Whether ``host`` is (or resolves only to) globally routable addresses.
-
-    A self-hosted IdP may let users edit their ``picture`` attribute, so the worker must not
-    fetch loopback, private, link-local or metadata addresses on their behalf (SSRF).
-    """
-    # ponytail: the address is vetted here and then resolved again by httpx for the connection,
-    # so a DNS-rebinding host could still slip through. Accepted: it is a GET with no body leak
-    # (the response is dropped unless it decodes as an image). Upgrade path: a custom httpx
-    # transport that connects to the vetted address.
-    try:
-        addresses = [ipaddress.ip_address(host)]
-    except ValueError:
-        try:
-            addresses = [ipaddress.ip_address(a) for a in _resolve_addresses(host)]
-        except socket.gaierror, ValueError:
-            return False
-    return bool(addresses) and all(a.is_global for a in addresses)
-
-
 def _picture_fetch_url(url: str) -> str:
     """Google's ``picture`` claim is a 96px square (``=s96-c``); ask for the 400px preview size instead."""
     host = urlsplit(url).hostname or ""
@@ -526,32 +500,28 @@ def fetch_profile_picture(user: RevelUser, url: str) -> None:
     through ``safe_save_uploaded_file`` and get the same validators, EXIF strip, malware scan and
     thumbnails as a user upload. Never overwrites a picture the user set in the meantime.
     """
-    try:
-        host = urlsplit(url).hostname or ""
-    except ValueError:
-        host = ""
-    if not url.startswith("https://") or not host or not _is_public_host(host):
-        logger.warning("oidc_picture_url_refused", user_id=str(user.id))
-        return
     if user.profile_picture:
         return
     try:
-        with _http_client() as client, client.stream("GET", _picture_fetch_url(url)) as response:
-            response.raise_for_status()
-            content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
-            extension = _PICTURE_EXTENSIONS.get(content_type)
-            if extension is None:
-                logger.warning("oidc_picture_not_an_image", user_id=str(user.id), content_type=content_type)
-                return
-            body = b""
-            for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > PICTURE_MAX_BYTES:
-                    logger.warning("oidc_picture_too_large", user_id=str(user.id))
-                    return
-    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        response = safe_request("GET", _picture_fetch_url(url), max_bytes=PICTURE_MAX_BYTES)
+    except BlockedTargetError, ValueError:  # ValueError: ``urlsplit`` on a malformed claim URL
+        logger.warning("oidc_picture_url_refused", user_id=str(user.id))
+        return
+    except SafeHTTPError as e:
         logger.warning("oidc_picture_fetch_failed", user_id=str(user.id), error=str(e))
         return
+    if not 200 <= response.status_code < 300:
+        logger.warning("oidc_picture_fetch_failed", user_id=str(user.id), error=f"status {response.status_code}")
+        return
+    content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+    extension = _PICTURE_EXTENSIONS.get(content_type)
+    if extension is None:
+        logger.warning("oidc_picture_not_an_image", user_id=str(user.id), content_type=content_type)
+        return
+    if response.truncated:
+        logger.warning("oidc_picture_too_large", user_id=str(user.id))
+        return
+    body = response.body
     file = SimpleUploadedFile(f"oidc.{extension}", body, content_type=content_type)
     with transaction.atomic():
         # Re-read under lock: an upload that landed during the download must win over this one.
