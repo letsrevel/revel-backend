@@ -779,8 +779,13 @@ are silent. The disputes events must be subscribed on both endpoints; see the
 The monthly calculation (`events.calculate_referral_payouts`) credits a referral with the platform fees of the
 organizations **pinned** to it (`Organization.referral`), not of the organizations its referred user owns today
 (#1669). An organization is pinned to its creator's referral when it is created, or when a referral for its owner
-is recorded later. An ownership change never moves the pin, and the referral keeps earning after the referred user
-deletes their account.
+is recorded later (a new referral only; later edits of a referral pin nothing, and its referred user is read-only in
+the admin). An ownership change never moves the pin. A referral that is pinned to an organization survives when the
+referred user deletes their account (`referral_cleanup`), so it keeps earning.
+
+Migration `0161` pins existing organizations. During a rolling deploy the old containers can still create
+organizations without a pin, so run `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`, once
+after the last old web container stopped, and before the ownership transfer (#1668) ships.
 
 When referral payouts are disbursed, Revel generates a document for each payout. The document type depends on whether the referrer is a B2B entity (has a validated VAT ID) or a B2C individual.
 
