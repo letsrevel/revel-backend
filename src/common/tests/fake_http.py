@@ -30,9 +30,12 @@ class FakeStream(httpcore.NetworkStream):
         self._on_read = on_read
         self.written: list[bytes] = []
         self.server_hostname: str | None = None
+        self.tls_contexts: list[ssl.SSLContext] = []
+        self.read_timeouts: list[float | None] = []
         self.closed = False
 
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        self.read_timeouts.append(timeout)
         if self._on_read is not None:
             self._on_read()
         return self._chunks.pop(0) if self._chunks else b""
@@ -47,6 +50,7 @@ class FakeStream(httpcore.NetworkStream):
         self, ssl_context: ssl.SSLContext, server_hostname: str | None = None, timeout: float | None = None
     ) -> httpcore.NetworkStream:
         self.server_hostname = server_hostname
+        self.tls_contexts.append(ssl_context)
         return self
 
     def get_extra_info(self, info: str) -> t.Any:
@@ -74,6 +78,7 @@ class FakeBackend(httpcore.NetworkBackend):
         self.connect_error = connect_error
         self.fail_hosts = fail_hosts or set()
         self.dialed: list[tuple[str, int]] = []
+        self.connect_timeouts: list[float | None] = []
         self.streams: list[FakeStream] = []
 
     def connect_tcp(
@@ -85,6 +90,7 @@ class FakeBackend(httpcore.NetworkBackend):
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.NetworkStream:
         self.dialed.append((host, port))
+        self.connect_timeouts.append(timeout)
         if self.on_connect is not None:
             self.on_connect()
         if self.connect_error is not None:

@@ -11,7 +11,8 @@ Guarantees:
 * The connection goes to the vetted address. The URL keeps its host name, so the ``Host`` header, TLS SNI
   and the certificate check use the host name. There is no second name lookup.
 * Redirects are never followed (a 3xx raises :class:`RedirectError`). Proxy environment variables are ignored.
-* The body is read raw (no decompression) and cut at ``max_bytes``. The result says if it was cut.
+* The body is read raw (no decompression) and cut at ``max_bytes``. The result says if it was cut. The cap is
+  checked after each socket read (at most 64 KB), so at most one read past the cap is received, then dropped.
 * Connect (3 s), read (5 s) and total (10 s) time limits apply. The total limit also covers slow headers.
 
 Residual risks:
@@ -42,6 +43,7 @@ _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 _6TO4_RELAY = ipaddress.ip_network("192.88.99.0/24")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_V4_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
 _V4_COMPATIBLE = ipaddress.ip_network("::/96")
 _METADATA_ADDRESSES = frozenset(
     ipaddress.ip_address(a)
@@ -50,7 +52,23 @@ _METADATA_ADDRESSES = frozenset(
         "100.100.100.200",  # Alibaba Cloud
         "192.0.0.192",  # Oracle Cloud
         "168.63.129.16",  # Azure platform endpoint
+        "fd20:ce::254",  # GCP IPv6
     )
+)
+_FORBIDDEN_CHARS = re.compile(r"[\r\n\0]")
+_REFUSED_HEADERS = frozenset(
+    {
+        "host",
+        "connection",
+        "keep-alive",
+        "transfer-encoding",
+        "content-length",
+        "te",
+        "trailer",
+        "upgrade",
+        "proxy-authorization",
+        "proxy-connection",
+    }
 )
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 
@@ -132,8 +150,8 @@ def _is_allowed_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, 
     """Whether ``addr`` may be dialed.
 
     Never allowed, even with ``allow_private``: link-local and the named cloud metadata addresses (AWS IPv6,
-    Alibaba, Oracle, Azure), multicast, unspecified, "this network", reserved (240.0.0.0/4 with the broadcast address),
-    and the tunnel/translation forms (mapped, NAT64, 6to4, Teredo, IPv4-compatible).
+    Alibaba, Oracle, Azure, GCP IPv6), multicast, unspecified, "this network", reserved (240.0.0.0/4 with the
+    broadcast address), and the tunnel/translation forms (mapped, translated, NAT64, 6to4, Teredo, IPv4-compatible).
     """
     if (
         addr.is_multicast
@@ -148,7 +166,9 @@ def _is_allowed_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, 
     if isinstance(addr, ipaddress.IPv6Address):
         # NAT64 and IPv4-compatible also fall under is_reserved today; keep them explicit because the
         # ipaddress flags for embedded-IPv4 forms have changed between Python versions.
-        if addr.ipv4_mapped or addr.sixtofour or addr.teredo or addr.is_site_local or addr in _NAT64:
+        if addr.ipv4_mapped or addr.sixtofour or addr.teredo or addr.is_site_local:
+            return False
+        if addr in _NAT64 or addr in _V4_TRANSLATED:
             return False
         if addr in _V4_COMPATIBLE and not addr.is_loopback:
             return False
@@ -268,7 +288,7 @@ class _PinnedBackend(httpcore.NetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.NetworkStream:
-        if host != self._target.host or port != self._target.port:
+        if host.lower() != self._target.host or port != self._target.port:
             raise BlockedTargetError("unexpected connection target")
         last_error: Exception | None = None
         for address in self._target.addresses:
@@ -297,9 +317,9 @@ def _map_errors() -> Iterator[None]:
     try:
         yield
     except httpcore.TimeoutException as e:
-        raise SafeTimeoutError(f"timeout ({type(e).__name__})") from e
+        raise SafeTimeoutError(f"timeout ({type(e).__name__})") from None
     except (httpcore.NetworkError, httpcore.ProtocolError, httpcore.UnsupportedProtocol, httpcore.ProxyError) as e:
-        raise SafeNetworkError(f"network error ({type(e).__name__})") from e
+        raise SafeNetworkError(f"network error ({type(e).__name__})") from None
 
 
 class _ResponseStream(httpx.SyncByteStream):
@@ -359,6 +379,23 @@ class _PinnedTransport(httpx.BaseTransport):
 # --- public API -------------------------------------------------------------------------------------------
 
 
+def _build_headers(headers: t.Mapping[str, str] | None) -> httpx.Headers:
+    """Validate the caller headers and add the forced ones (no header content in any error)."""
+    try:
+        items = list((headers or {}).items())
+        for name, value in items:
+            if _FORBIDDEN_CHARS.search(name) or _FORBIDDEN_CHARS.search(value):
+                raise SafeHTTPError("invalid header")
+        built = httpx.Headers(items)
+    except UnicodeError, AttributeError, TypeError, ValueError:
+        raise SafeHTTPError("invalid header") from None
+    if any(name.lower() in _REFUSED_HEADERS for name in built):
+        raise SafeHTTPError("header not allowed")
+    built["Connection"] = "close"
+    built["Accept-Encoding"] = "identity"
+    return built
+
+
 def safe_request(  # noqa: PLR0913
     method: str,
     url: str,
@@ -375,7 +412,10 @@ def safe_request(  # noqa: PLR0913
     Args:
         method: The HTTP method.
         url: The target URL.
-        headers: Extra request headers. ``Connection`` and ``Accept-Encoding`` are always overridden.
+        headers: Extra request headers. ``Host`` and the hop-by-hop or framing headers (``Connection``,
+            ``Keep-Alive``, ``Transfer-Encoding``, ``Content-Length``, ``TE``, ``Trailer``, ``Upgrade``,
+            ``Proxy-Authorization``, ``Proxy-Connection``) are refused. ``Accept-Encoding`` is always
+            overridden to ``identity``.
         content: The request body.
         max_bytes: The most raw body bytes to read. More bytes are dropped and ``truncated`` is set.
         allow_private: Allow ``http`` and private/loopback/CGNAT addresses (never link-local or metadata).
@@ -384,15 +424,14 @@ def safe_request(  # noqa: PLR0913
 
     Raises:
         BlockedTargetError: The target is refused by the policy.
+        SafeHTTPError: A request header is invalid or not allowed.
         RedirectError: The response is a 3xx.
         SafeTimeoutError: A time limit ran out.
         SafeNetworkError: A connect, TLS or protocol error happened.
     """
     target = resolve_target(url, allow_private=allow_private, allowed_hosts=allowed_hosts, path_pattern=path_pattern)
     deadline = _monotonic() + TOTAL_TIMEOUT
-    request_headers = httpx.Headers(headers)
-    request_headers["Connection"] = "close"
-    request_headers["Accept-Encoding"] = "identity"
+    request_headers = _build_headers(headers)
     chunks: list[bytes] = []
     size = 0
     truncated = False
@@ -421,9 +460,9 @@ def safe_request(  # noqa: PLR0913
                 size += len(chunk)
             status_code, response_headers = response.status_code, response.headers
     except httpx.TimeoutException as e:
-        raise SafeTimeoutError(f"timeout ({type(e).__name__})") from e
+        raise SafeTimeoutError(f"timeout ({type(e).__name__})") from None
     except (httpx.HTTPError, httpx.InvalidURL) as e:
-        raise SafeNetworkError(f"network error ({type(e).__name__})") from e
+        raise SafeNetworkError(f"network error ({type(e).__name__})") from None
     return SafeResponse(
         status_code=status_code,
         headers=response_headers,

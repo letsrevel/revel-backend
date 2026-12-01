@@ -4,6 +4,7 @@ import gzip
 import ipaddress
 import re
 import socket
+import ssl
 import typing as t
 
 import httpcore
@@ -14,6 +15,7 @@ from common import safe_http
 from common.safe_http import (
     BlockedTargetError,
     RedirectError,
+    SafeHTTPError,
     SafeNetworkError,
     SafeTimeoutError,
     resolve_target,
@@ -95,6 +97,7 @@ def test_blocked_addresses_refused_before_any_connection(make_env: t.Callable[..
 
 ALWAYS_BLOCKED = [
     "fd00:ec2::254",
+    "fd20:ce::254",
     "fe80::1",
     "169.254.169.254",
     "169.254.1.1",
@@ -103,6 +106,7 @@ ALWAYS_BLOCKED = [
     "64:ff9b::a00:5",
     "2002:a00:5::1",
     "::10.0.0.5",
+    "::ffff:0:a00:5",
     "0.0.0.0",
     "0.1.2.3",
     "224.0.0.1",
@@ -126,7 +130,7 @@ def test_allow_private_never_dials_metadata_reserved_or_tunnel_addresses(
     assert env.backend.dialed == []
 
 
-@pytest.mark.parametrize("address", ["64:ff9b::a00:5", "::10.0.0.5"])
+@pytest.mark.parametrize("address", ["64:ff9b::a00:5", "::10.0.0.5", "::ffff:0:a00:5"])
 def test_tunnel_forms_blocked_without_relying_on_is_reserved(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
     """The explicit NAT64 / IPv4-compatible checks hold even if ``ipaddress`` stops marking them reserved."""
     monkeypatch.setattr(ipaddress.IPv6Address, "is_reserved", property(lambda self: False))
@@ -237,6 +241,9 @@ def test_connection_goes_to_vetted_ip_with_hostname_for_sni_and_host(make_env: t
     response = safe_request("GET", URL)
     assert env.backend.dialed == [(PUBLIC_IP, 443)]
     assert env.backend.streams[0].server_hostname == "example.test"
+    context = env.backend.streams[0].tls_contexts[0]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
     assert env.backend.hosts == ["example.test"]
     assert env.backend.request_lines == ["GET /a/b.png?x=1 HTTP/1.1"]
     assert b"Connection: close" in env.backend.raw_requests[0]
@@ -251,6 +258,14 @@ def test_pinned_backend_refuses_other_host() -> None:
     backend = safe_http._PinnedBackend(target, deadline=1e12)
     with pytest.raises(BlockedTargetError):
         backend.connect_tcp("evil.test", 443)
+
+
+def test_uppercase_ipv6_literal_is_dialed(make_env: t.Callable[..., Env]) -> None:
+    env = make_env()
+    response = safe_request("GET", "https://[2606:4700::111A]/")
+    assert response.status_code == 200
+    assert env.resolver_calls == []
+    assert env.backend.dialed == [("2606:4700::111a", 443)]
 
 
 def test_pinned_transport_is_used_despite_proxy_env_vars(
@@ -274,13 +289,72 @@ def test_pinned_transport_is_used_despite_proxy_env_vars(
     assert isinstance(built[0]["transport"], safe_http._PinnedTransport)
 
 
-def test_caller_headers_cannot_override_forced_headers_case_insensitively(make_env: t.Callable[..., Env]) -> None:
+def test_caller_accept_encoding_is_overridden_and_connection_close_is_sent(make_env: t.Callable[..., Env]) -> None:
     env = make_env()
-    safe_request("GET", URL, headers={"accept-encoding": "gzip", "connection": "keep-alive", "X-Keep": "1"})
+    safe_request("GET", URL, headers={"accept-encoding": "gzip", "X-Keep": "1"})
     lines = [line.lower() for line in env.backend.raw_requests[0].split(b"\r\n")[1:] if line]
     assert [line for line in lines if line.startswith(b"accept-encoding:")] == [b"accept-encoding: identity"]
     assert [line for line in lines if line.startswith(b"connection:")] == [b"connection: close"]
     assert b"x-keep: 1" in lines
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "HOST",
+        "Connection",
+        "keep-alive",
+        "Transfer-Encoding",
+        "content-length",
+        "TE",
+        "Trailer",
+        "Upgrade",
+        "Proxy-Authorization",
+        "proxy-connection",
+    ],
+)
+def test_refused_headers_raise_before_any_network_call(make_env: t.Callable[..., Env], name: str) -> None:
+    env = make_env()
+    with pytest.raises(SafeHTTPError, match="header not allowed"):
+        safe_request("GET", URL, headers={name: "x"})
+    assert env.backend.dialed == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-A": "caf\u00e9"},
+        {"X-A": "a\r\nX-Evil: 1"},
+        {"X-A": "a\nb"},
+        {"X-A": "a\0b"},
+        {"X-A\r\nX-Evil": "1"},
+        {"X-A\n": "1"},
+        {1: "1"},
+    ],
+)
+def test_invalid_headers_raise_before_any_network_call(make_env: t.Callable[..., Env], headers: t.Any) -> None:
+    env = make_env()
+    with pytest.raises(SafeHTTPError, match="invalid header"):
+        safe_request("GET", URL, headers=headers)
+    assert env.backend.dialed == []
+
+
+def test_mapped_network_error_carries_no_cause(make_env: t.Callable[..., Env]) -> None:
+    make_env(connect_error=httpcore.ConnectError("refused for secret-token"))
+    with pytest.raises(SafeNetworkError) as exc_info:
+        safe_request("GET", URL)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
+
+
+def test_timeouts_reach_the_backend(make_env: t.Callable[..., Env]) -> None:
+    env = make_env()
+    safe_request("GET", URL)
+    assert env.backend.connect_timeouts
+    assert all(x is not None and x <= safe_http.CONNECT_TIMEOUT for x in env.backend.connect_timeouts)
+    read_timeouts = [x for stream in env.backend.streams for x in stream.read_timeouts]
+    assert read_timeouts
+    assert all(x is not None and x <= safe_http.READ_TIMEOUT for x in read_timeouts)
 
 
 def test_dial_falls_back_to_next_address(make_env: t.Callable[..., Env]) -> None:
