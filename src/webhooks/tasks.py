@@ -5,7 +5,9 @@ from uuid import UUID
 from celery import shared_task
 from django.utils import timezone
 
-from webhooks.service import delivery, fanout, relay as relay_queries, retention as retention_service
+from webhooks.service import delivery, fanout
+from webhooks.service import relay as relay_queries
+from webhooks.service import retention as retention_service
 
 
 @shared_task(name="webhooks.drain")

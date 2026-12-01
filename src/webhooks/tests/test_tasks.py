@@ -27,7 +27,9 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, tuple[t.Any, ...], 
     """Record every apply_async call instead of running the task."""
     calls: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]] = []
 
-    def fake_apply_async(self: Task, args: t.Any = None, kwargs: t.Any = None, **_options: t.Any) -> MagicMock:
+    def fake_apply_async(
+        self: Task[t.Any, t.Any], args: t.Any = None, kwargs: t.Any = None, **_options: t.Any
+    ) -> MagicMock:
         calls.append((self.name, tuple(args or ()), dict(kwargs or {})))
         return MagicMock()
 

@@ -83,6 +83,7 @@ nav:
       - Protected Files (HMAC): architecture/protected-files.md
       - File Security: architecture/security.md
       - Notifications: architecture/notifications.md
+      - Outbound Webhooks: architecture/webhooks.md
       - Email Sending & Opt-Out: architecture/email-sending.md
       - White-Label: architecture/white-label.md
       - Scheduled Announcements: architecture/scheduled-announcements.md

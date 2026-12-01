@@ -119,7 +119,9 @@ def apply_result(
         _schedule_retries(ids, fields, now)
         _record_failure(destination, now, state)
     elif result.outcome is Outcome.RATE_LIMITED:
-        seconds = min(max(DEFAULT_RETRY_AFTER if result.retry_after is None else result.retry_after, 1), MAX_RETRY_AFTER)
+        seconds = min(
+            max(DEFAULT_RETRY_AFTER if result.retry_after is None else result.retry_after, 1), MAX_RETRY_AFTER
+        )
         state.resume_at = now + timedelta(seconds=seconds)
         state.stop = True
         guarded.update(
