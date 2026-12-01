@@ -6,7 +6,9 @@ import pytest
 
 from accounts.models import RevelUser
 from common.tests.test_not_impersonated import GUARD_MESSAGE, impersonated_client, normal_client
+from oauth.models import OAuthApplication
 from oauth.tests.test_apps_controller import CREATE
+from oauth.tests.test_flow import authorize_query, pkce
 
 pytestmark = pytest.mark.django_db
 
@@ -45,3 +47,21 @@ def test_normal_token_is_not_refused_by_the_guard(user: RevelUser, path: str, bo
     response = normal_client(user).post(path, data=body, content_type="application/json")
     assert GUARD_MESSAGE not in response.content.decode()
     assert response.status_code != 403
+
+
+def test_impersonated_token_is_refused_on_auto_approved_authorize(
+    user: RevelUser, superuser: RevelUser, public_oauth_app: OAuthApplication
+) -> None:
+    """GET /authorize issues a code by itself for an app that needs no consent screen."""
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    public_oauth_app.skip_authorization = True
+    public_oauth_app.save(update_fields=["skip_authorization"])
+    _, challenge = pkce()
+    query = authorize_query(public_oauth_app, challenge, "org:read")
+    refused = impersonated_client(user, superuser).get("/api/oauth/authorize", query)
+    assert refused.status_code == 403, refused.content
+    assert refused.json() == {"detail": GUARD_MESSAGE}
+    allowed = normal_client(user).get("/api/oauth/authorize", query)
+    assert allowed.status_code == 200, allowed.content
+    assert "code=" in allowed.json()["redirect_to"]

@@ -69,13 +69,15 @@ class OAuthAuthorizeController(UserAwareController):
     @route.get(
         "/authorize",
         url_name="oauth_authorize_describe",
-        response={200: schema.AuthorizeResponse, 400: schema.AuthorizationErrorResponse},
+        response={200: schema.AuthorizeResponse, 400: schema.AuthorizationErrorResponse, 403: ErrorDetail},
+        # The auto-approve branch issues a code without ``decide``, so it needs the same guard.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def describe(self) -> schema.AuthorizeResponse:
         """Validate the client's authorization request and say what happens next.
 
         Returns either the consent screen's contents or, when no interaction is needed, the
-        URL the browser must be sent to.
+        URL the browser must be sent to. Refused (403) in an impersonated session.
         """
         return _render(authorize_service.describe(self._request(), self.user()))
 

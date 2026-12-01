@@ -58,7 +58,7 @@ Blacklisting refresh tokens leaves already-issued access tokens alive for up to 
 
 An impersonation access token carries the `is_impersonated` claim. `BaseJWTAuth.jwt_authenticate` keeps the validated claims on `request.jwt_claims`. The permission class `NotImpersonated` (`common/permissions.py`) answers `403` when the claim is set. It also refuses a request with no claims.
 
-These routes use it: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent decision; OAuth app create, update and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
+These routes use it: 2FA setup, enable and disable; email-change request; deletion request; identity unlink; OAuth consent screen and decision; OAuth app create, update and secret rotation; Telegram connect and disconnect; referral Stripe onboarding.
 
 ## Undoing an email change
 
