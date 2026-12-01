@@ -18,6 +18,7 @@ import typing as t
 import pyotp
 import structlog
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -92,10 +93,17 @@ def _lock(user: RevelUser, lock_key: str, fail_key: str) -> t.NoReturn:
 def rotate_totp_secret(user: RevelUser) -> RevelUser:
     """Issue a new secret for a 2FA setup: the last QR code that was shown is the one that works.
 
-    Only call this while 2FA is off. Enabling verifies the code against the stored secret.
+    Enabling verifies the code against the stored secret. The write is conditional on 2FA
+    being off in the database, so a setup call that loaded the user before a parallel enable
+    committed cannot replace the secret of the 2FA that is now on.
+
+    Raises:
+        HttpError: 400 when 2FA is already on.
     """
-    user.totp_secret = pyotp.random_base32()
-    user.save(update_fields=["totp_secret"])
+    secret = pyotp.random_base32()
+    if not RevelUser.objects.filter(pk=user.pk, totp_active=False).update(totp_secret=secret):
+        raise HttpError(400, str(_("OTP is already enabled.")))
+    user.totp_secret = secret
     return user
 
 
@@ -103,7 +111,8 @@ def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     """Activate 2FA after the password and the TOTP code both check out.
 
     Raises:
-        HttpError: 400 without a usable password or with a wrong one, 403 for a wrong code.
+        HttpError: 400 without a usable password or with a wrong one, 403 for a wrong code or a
+            secret that a parallel setup call replaced.
         PasswordLockedError: Too many wrong passwords (429, ``password_locked``).
         TOTPLockedError: Too many wrong codes (429, ``totp_locked``).
     """
@@ -113,9 +122,17 @@ def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     _check_password_budgeted(user, password)
     if not totp_service.verify_totp(user, otp, reason="enable"):
         raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
-    user.totp_active = True
-    user.totp_changed_at = timezone.now()
-    user.save(update_fields=["totp_active", "totp_changed_at"])  # only these: the row can have changed since sign-in
+    # A parallel GET /otp/setup can replace the secret after the code was checked. Turning 2FA on
+    # with a secret the user never scanned would lock them out, so compare under a row lock. The
+    # secret field is encrypted (not comparable in SQL), and verify_totp stays outside this block.
+    with transaction.atomic():
+        current = RevelUser.objects.select_for_update(no_key=True).only("totp_secret", "totp_active").get(pk=user.pk)
+        if current.totp_active or current.totp_secret != user.totp_secret:
+            raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
+        user.totp_active = True
+        user.totp_changed_at = timezone.now()
+        # Only these fields: the row can have changed since sign-in.
+        user.save(update_fields=["totp_active", "totp_changed_at"])
     return user
 
 

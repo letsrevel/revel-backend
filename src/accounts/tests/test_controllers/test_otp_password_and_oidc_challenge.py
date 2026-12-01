@@ -10,10 +10,12 @@ import pytest
 from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
+from ninja.errors import HttpError
 
 from accounts.jwt import create_oidc_login_token
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import oidc, totp_settings
+from accounts.service import totp as totp_service
 from accounts.tests.test_oidc_resolve_user import GOOGLE, claims
 
 pytestmark = pytest.mark.django_db
@@ -124,6 +126,42 @@ def test_enable_success_sets_totp_and_timestamp_and_resets_password_budget(
     assert user.totp_active is True
     assert user.totp_changed_at is not None
     assert cache.get(f"totp:pwfail:{user.pk}") is None
+
+
+def test_enable_refused_when_a_setup_call_replaces_the_secret_during_the_check(
+    auth_client: Client, user: RevelUser
+) -> None:
+    """A parallel GET /otp/setup must not leave 2FA on with a secret the user never scanned."""
+    code = _good(user)
+    real_verify = totp_service.verify_totp
+
+    def verify_then_parallel_setup(*args: t.Any, **kwargs: t.Any) -> bool:
+        ok: bool = real_verify(*args, **kwargs)
+        assert ok is True  # the refusal below must come from the secret check, not from a wrong code
+        RevelUser.objects.filter(pk=user.pk).update(totp_secret=pyotp.random_base32())
+        return ok
+
+    with patch.object(totp_service, "verify_totp", side_effect=verify_then_parallel_setup):
+        response = _post(auth_client, "enable-otp", {"otp": code, "password": PASSWORD})
+
+    assert response.status_code == 403
+    user.refresh_from_db()
+    assert user.totp_active is False
+    assert user.totp_changed_at is None
+
+
+def test_setup_with_a_stale_user_does_not_replace_the_secret_of_enabled_2fa(user: RevelUser) -> None:
+    """A setup call that loaded the user before a parallel enable committed must not rotate the secret."""
+    secret = user.totp_secret
+    RevelUser.objects.filter(pk=user.pk).update(totp_active=True)  # the parallel enable committed
+    assert user.totp_active is False  # the setup call still holds the stale row
+
+    with pytest.raises(HttpError) as exc:
+        totp_settings.rotate_totp_secret(user)
+
+    assert exc.value.status_code == 400
+    user.refresh_from_db()
+    assert user.totp_secret == secret
 
 
 def test_enable_wrong_code_with_right_password_is_403(auth_client: Client, user: RevelUser) -> None:
