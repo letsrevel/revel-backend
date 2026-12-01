@@ -1,5 +1,6 @@
 """2FA changes need the password; every token-issuing sign-in honours 2FA; identity recency (#1667)."""
 
+import time
 import typing as t
 from unittest.mock import patch
 
@@ -77,6 +78,37 @@ def test_enable_locks_after_five_wrong_passwords(auth_client: Client, user: Reve
     assert right.status_code == 429
     user.refresh_from_db()
     assert not user.totp_active
+
+
+def test_enable_refuses_when_the_password_lock_appears_after_the_first_read(
+    auth_client: Client, user: RevelUser
+) -> None:
+    from accounts.service import totp as totp_service
+
+    def reserve_and_lock(fail_key: str) -> int:
+        # A concurrent request's fifth failure sets the lock between our first read and our reservation.
+        cache.set(f"totp:pwlock:{user.pk}", time.time() + 600, timeout=600)
+        return 1
+
+    with (
+        patch.object(totp_service, "reserve_attempt", side_effect=reserve_and_lock),
+        patch.object(RevelUser, "check_password") as check,
+    ):
+        response = _post(auth_client, "enable-otp", {"otp": _good(user), "password": PASSWORD})
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "password_locked"
+    check.assert_not_called()
+
+
+def test_enable_refused_when_two_factor_is_already_on(auth_client: Client, totp_auth_user: RevelUser) -> None:
+    before = totp_auth_user.totp_changed_at
+
+    response = _post(auth_client, "enable-otp", {"otp": _good(totp_auth_user), "password": PASSWORD})
+
+    assert response.status_code == 400
+    totp_auth_user.refresh_from_db()
+    assert totp_auth_user.totp_changed_at == before
 
 
 def test_enable_success_sets_totp_and_timestamp_and_resets_password_budget(

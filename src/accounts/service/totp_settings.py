@@ -30,7 +30,6 @@ logger = structlog.get_logger(__name__)
 
 PASSWORD_FAILURE_THRESHOLD = 5
 PASSWORD_LOCK_SECONDS = 15 * 60
-_FAILURE_WINDOW_SECONDS = 24 * 60 * 60
 
 
 def _fail_key(user: RevelUser) -> str:
@@ -63,19 +62,14 @@ def _check_password_budgeted(user: RevelUser, password: str) -> None:
         _raise_locked(unlock_at)
 
     # Reserve the attempt before checking: concurrent requests cannot exceed the budget.
-    attempt = 0
-    for _attempt in range(3):
-        cache.add(fail_key, 0, timeout=_FAILURE_WINDOW_SECONDS)
-        try:
-            attempt = int(cache.incr(fail_key))
-            break
-        except ValueError:
-            continue
-    else:
-        raise RuntimeError("Could not reserve a password attempt.")
+    attempt = totp_service.reserve_attempt(fail_key)
 
     if attempt > PASSWORD_FAILURE_THRESHOLD:
         _lock(user, lock_key, fail_key)
+    # A lock set after our first read (by the 5th attempt, which then reset the counter) still applies.
+    if (unlock_at := cache.get(lock_key)) is not None:
+        cache.delete(fail_key)
+        _raise_locked(unlock_at)
     if user.check_password(password):
         cache.delete(fail_key)
         return
@@ -103,6 +97,8 @@ def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
         TOTPLockedError: Too many wrong codes (429, ``totp_locked``).
     """
     _require_usable_password(user)
+    if user.totp_active:
+        raise HttpError(400, str(_("OTP is already enabled.")))
     _check_password_budgeted(user, password)
     if not totp_service.verify_totp(user, otp, reason="enable"):
         raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))

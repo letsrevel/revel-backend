@@ -656,7 +656,7 @@ class LoginRateLimitSchema(Schema):
     """429 body of the 2FA routes: an account lock or a plain rate limit.
 
     ``code`` is ``totp_locked`` (too many wrong codes) or ``password_locked`` (too many wrong passwords
-    on ``POST /otp/verify``).
+    on ``POST /otp/verify`` or ``POST /otp/disable``).
 
     A 429 without ``code`` is the request throttle, not the account lock; the ``Retry-After`` header
     is set on both. ``detail`` is translated and must never be matched on.

@@ -156,7 +156,7 @@ class TOTPLockedError(Exception):
 
 
 class PasswordLockedError(Exception):
-    """Raised when enabling 2FA is paused after too many wrong passwords (429, ``password_locked``).
+    """Raised when enabling or disabling 2FA is paused after too many wrong passwords (429, ``password_locked``).
 
     The handler renders ``{"detail": <translated message>, "code": "password_locked"}`` plus a
     ``Retry-After`` header. While it is raised even the right password is refused.

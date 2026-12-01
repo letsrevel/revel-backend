@@ -69,7 +69,7 @@ def verify_totp(user: RevelUser, code: str, *, reason: str) -> bool:
     # Reserve the attempt *before* verifying: the counter is the budget, so however many requests are
     # in flight at once, at most FAILURE_THRESHOLD of them ever reach pyotp inside one window.
     fail_key = _fail_key(user)
-    attempt = _reserve_attempt(fail_key)
+    attempt = reserve_attempt(fail_key)
 
     # Every locked exit clears the counter, so the next window starts fresh once the lock expires.
     if attempt > FAILURE_THRESHOLD:  # the budget went to concurrent requests: refuse unverified
@@ -92,7 +92,7 @@ def verify_totp(user: RevelUser, code: str, *, reason: str) -> bool:
     _raise_locked(unlock_at)
 
 
-def _reserve_attempt(fail_key: str) -> int:
+def reserve_attempt(fail_key: str) -> int:
     """Atomically take the next attempt number from the failure counter.
 
     ``incr`` raises ``ValueError`` when the key vanished between ``add`` and ``incr`` (a success or a lock
@@ -108,7 +108,7 @@ def _reserve_attempt(fail_key: str) -> int:
             return int(cache.incr(fail_key))
         except ValueError:
             continue
-    raise RuntimeError("Could not reserve a two-factor attempt.")
+    raise RuntimeError("Could not reserve an attempt.")
 
 
 def _ensure_locked(user: RevelUser, reason: str) -> float:
