@@ -23,6 +23,7 @@ from accounts.service.turnstile import verify_turnstile_request
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.controllers.base import UserAwareController
+from common.permissions import NotImpersonated
 from common.schema import EmailSchema, ErrorDetail, ResponseMessage
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDataExportThrottle, UserRegistrationThrottle, WriteThrottle
@@ -92,15 +93,16 @@ class AccountController(UserAwareController):
 
     @route.delete(
         "/identities/{provider}",
-        response={204: None, 400: ErrorDetail, 404: ErrorDetail},
+        response={204: None, 400: ErrorDetail, 403: ErrorDetail, 404: ErrorDetail},
         url_name="identities_unlink",
+        permissions=[NotImpersonated],
         throttle=WriteThrottle(),
     )
     def unlink_identity(self, provider: t.Annotated[str, Path(..., pattern=KEY_PATTERN)]) -> tuple[int, None]:
         """Unlink an OpenID Connect identity.
 
         Refused (400) if the account has no usable password and no other linked identity,
-        since that would leave no way to sign in.
+        since that would leave no way to sign in. Refused (403) in an impersonated session.
         """
         oidc_service.unlink_identity(self.user(), provider)
         return 204, None
@@ -200,15 +202,16 @@ class AccountController(UserAwareController):
     @route.post(
         "/delete-request",
         tags=["Account"],
-        response=ResponseMessage,
+        response={200: ResponseMessage, 403: ErrorDetail},
         url_name="delete-account-request",
+        permissions=[NotImpersonated],
     )
     def delete_account_request(self) -> ResponseMessage:
         """Initiate GDPR-compliant account deletion by sending confirmation email.
 
         Sends an email with a deletion confirmation link. The account is not deleted until
         the user confirms via POST /account/delete-confirm with the token from the email.
-        This two-step process prevents accidental deletions.
+        This two-step process prevents accidental deletions. Refused (403) in an impersonated session.
         """
         account_service.request_account_deletion(self.user(), return_host=self._return_host())
         return ResponseMessage(message=str(_("An email has been sent.")))
@@ -283,8 +286,9 @@ class AccountController(UserAwareController):
     @route.post(
         "/email-change-request",
         tags=["Account"],
-        response=ResponseMessage,
+        response={200: ResponseMessage, 403: ErrorDetail},
         url_name="email-change-request",
+        permissions=[NotImpersonated],
         throttle=WriteThrottle(),
     )
     def email_change_request(self, payload: schema.EmailChangeRequestSchema) -> ResponseMessage:

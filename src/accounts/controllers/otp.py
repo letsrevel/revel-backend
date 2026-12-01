@@ -13,6 +13,7 @@ from accounts.service import totp_settings as totp_settings_service
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers.base import UserAwareController
+from common.permissions import NotImpersonated
 from common.schema import ErrorDetail
 from common.throttling import OTPThrottle
 
@@ -25,8 +26,9 @@ logger = structlog.get_logger(__name__)
 class OtpController(UserAwareController):
     @route.get(
         "/setup",
-        response=schema.TOTPProvisioningUriSchema,
+        response={200: schema.TOTPProvisioningUriSchema, 400: ErrorDetail, 403: ErrorDetail},
         url_name="setup-otp",
+        permissions=[NotImpersonated],
     )
     def setup_otp(
         self,
@@ -35,7 +37,7 @@ class OtpController(UserAwareController):
 
         Returns a URI (often as QR code) to scan with authenticator apps like Google Authenticator
         or Authy. Returns 400 if 2FA is already enabled. After scanning, verify the setup with
-        POST /otp/verify to activate 2FA.
+        POST /otp/verify to activate 2FA. Refused (403) in an impersonated session.
         """
         user = self.user()
         if user.totp_active:
@@ -55,6 +57,7 @@ class OtpController(UserAwareController):
             429: schema.LoginRateLimitSchema,
         },
         url_name="enable-otp",
+        permissions=[NotImpersonated],
     )
     def enable_otp(self, payload: schema.OTPConfirmSchema) -> RevelUser:
         """Activate 2FA by verifying the current password and the TOTP code from the authenticator app.
@@ -64,6 +67,7 @@ class OtpController(UserAwareController):
         POST /auth/token/pair/otp. Returns 400 if the account has no usable password (set one first) or
         the password is wrong, 403 if the code is invalid, and 429 with a `Retry-After` header after too
         many wrong codes (code `totp_locked`) or wrong passwords (code `password_locked`).
+        Refused (403) in an impersonated session.
         """
         return totp_settings_service.enable_totp(self.user(), payload.otp, payload.password)
 
@@ -76,6 +80,7 @@ class OtpController(UserAwareController):
             429: schema.LoginRateLimitSchema,
         },
         url_name="disable-otp",
+        permissions=[NotImpersonated],
     )
     def disable_otp(self, payload: schema.OTPConfirmSchema) -> RevelUser:
         """Deactivate 2FA after verifying the current TOTP code and the account password.
@@ -85,5 +90,6 @@ class OtpController(UserAwareController):
         Returns 403 if the TOTP code is invalid, 400 if the account has no usable password or the
         password is wrong, and 429 with a `Retry-After` header after too many wrong codes (code
         `totp_locked`) or wrong passwords (code `password_locked`).
+        Refused (403) in an impersonated session.
         """
         return totp_settings_service.disable_totp(self.user(), payload.otp, payload.password)
