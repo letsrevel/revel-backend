@@ -785,8 +785,9 @@ referred user deletes their account (`referral_cleanup`), so it keeps earning.
 
 Migration `0161` pins existing organizations. During a rolling deploy the old containers can still create
 organizations without a pin. The post-deploy task `pin-organization-referrals-1669` (`events/post_deploy.py`, ADR-0021)
-pins them: `deploy-rollout.sh` starts the runner only after the web rollout, when no old web container is left. To run
-the pass again by hand, use `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`. Do not run it
+pins them: `deploy-rollout.sh` starts the runner only after the web rollout, when no old web container is left. That
+guarantee holds only for `deploy-rollout.sh`. If the runner starts while an old web container still serves (for
+example a plain `docker compose up -d`), run the pass by hand after it stops (ADR-0021 §3). To run the pass again by hand, use `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`. Do not run it
 after ownership transfers (#1668) exist: the current owner's referral is then no longer the right pin.
 
 When referral payouts are disbursed, Revel generates a document for each payout. The document type depends on whether the referrer is a B2B entity (has a validated VAT ID) or a B2C individual.

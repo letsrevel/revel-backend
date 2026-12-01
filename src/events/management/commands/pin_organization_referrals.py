@@ -19,7 +19,7 @@ from events.utils.referral_pin import pin_unpinned_to_owner_referral
 class Command(BaseCommand):
     """Pin unpinned organizations to their owner's referral."""
 
-    help = "Set Organization.referral from the owner's referral where it is not set (run once after the rollout)."
+    help = "Set Organization.referral from the owner's referral where it is not set (reruns the post-deploy task)."
 
     def add_arguments(self, parser: CommandParser) -> None:
         """Register ``--dry-run``."""
