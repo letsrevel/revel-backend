@@ -193,6 +193,8 @@ def test_allow_private_lets_private_through_but_not_metadata(make_env: t.Callabl
         ("https://example.test/", {"allowed_hosts": ["other.test"]}),
         ("https://example.test/a", {"path_pattern": re.compile(r"/hooks/[a-z]+")}),
         ("https://example.test/hooks/abc/extra", {"path_pattern": re.compile(r"/hooks/[a-z]+")}),
+        ("https://xn--a/", {"allowed_hosts": ["example.test"]}),
+        ("https://xn--/x", {"allowed_hosts": ["example.test"]}),
         ("not a url", {}),
     ],
 )

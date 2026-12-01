@@ -173,8 +173,13 @@ def _check_url(
     host = parsed.raw_host.decode("ascii").lower()
     if not host:
         raise BlockedTargetError("missing host")
-    if allowed_hosts is not None and not ({host, parsed.host.lower()} & {h.lower() for h in allowed_hosts}):
-        raise BlockedTargetError("host not allowed")
+    if allowed_hosts is not None:
+        try:
+            names = {host, parsed.host.lower()}  # parsed.host decodes xn-- labels and can fail
+        except UnicodeError as e:
+            raise BlockedTargetError("invalid host") from e
+        if not names & {h.lower() for h in allowed_hosts}:
+            raise BlockedTargetError("host not allowed")
     if path_pattern is not None and not path_pattern.fullmatch(parsed.raw_path.decode("ascii").split("?", 1)[0]):
         raise BlockedTargetError("path not allowed")
     return scheme, host, parsed.port or _DEFAULT_PORTS[scheme]

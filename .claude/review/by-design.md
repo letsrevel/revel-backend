@@ -172,3 +172,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: when a confirmed (ACTIVE or CHECKED_IN) ticket goes away, its discount code use stays counted. This holds for a cancel, a refund, an admin ticket delete and a force full delete of an account (#1631). Only a PENDING checkout that ends unpaid gives its use back (`release_discount_uses`). A code with `max_uses` therefore counts every confirmed purchase, also one whose ticket no longer exists.
 - boundary: a path that gives back the use of a PENDING ticket twice, or that keeps the use of an unpaid checkout that ended, is a valid finding.
 - reference: owner decision 2026-11-28 (#1631 plan).
+
+## The outbound client does not bound name resolution
+- behaviour: `common.safe_http` starts its total deadline after the host is resolved. Name resolution uses the system resolver (`getaddrinfo`), which has no timeout argument, so a slow resolver can add its own timeout to a request. The module docstring lists this as a residual risk.
+- boundary: a slow connect, a slow header phase or a slow body that runs past the total deadline is a valid finding.
+- reference: lead plan approval for #1678 (2026-12-01).
