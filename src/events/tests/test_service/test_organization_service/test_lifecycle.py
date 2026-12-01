@@ -254,24 +254,26 @@ class TestCreateOrganization:
 
         def second_create() -> None:
             try:
-                with patch("events.tasks.send_organization_contact_email_verification.delay"):
-                    organization_service.create_organization(
-                        owner=nonmember_user, name="Second Org", contact_email="b@example.com"
-                    )
+                organization_service.create_organization(
+                    owner=nonmember_user, name="Second Org", contact_email="b@example.com"
+                )
             except BaseException as exc:  # handed to the main thread
                 errors.append(exc)
             finally:
                 connection.close()
 
         worker = threading.Thread(target=second_create)
-        with transaction.atomic(), patch("events.tasks.send_organization_contact_email_verification.delay"):
-            organization_service.create_organization(
-                owner=nonmember_user, name="First Org", contact_email="a@example.com"
-            )
-            worker.start()
-            worker.join(timeout=1.0)
-            assert worker.is_alive(), "the second create must wait for the first create's user-row lock"
-        worker.join(timeout=10.0)
+        # One patch, opened and closed on this thread, spans the worker's whole life: a patch per thread would let
+        # the two exits interleave and leave a mock on the module.
+        with patch("events.tasks.send_organization_contact_email_verification.delay"):
+            with transaction.atomic():
+                organization_service.create_organization(
+                    owner=nonmember_user, name="First Org", contact_email="a@example.com"
+                )
+                worker.start()
+                worker.join(timeout=1.0)
+                assert worker.is_alive(), "the second create must wait for the first create's user-row lock"
+            worker.join(timeout=10.0)
 
         assert not worker.is_alive()
         assert len(errors) == 1
