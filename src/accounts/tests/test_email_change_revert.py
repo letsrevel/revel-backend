@@ -255,9 +255,7 @@ class TestRevert:
         assert user.email == OLD
         assert holder.email == holder.username == f"displaced-{holder.id}@revel.invalid"
 
-    def test_revert_unlinks_telegram(
-        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
-    ) -> None:
+    def test_revert_unlinks_telegram(self, user: RevelUser, django_capture_on_commit_callbacks: t.Any) -> None:
         from telegram.models import TelegramUser
 
         token = _confirm(user, NEW, django_capture_on_commit_callbacks)

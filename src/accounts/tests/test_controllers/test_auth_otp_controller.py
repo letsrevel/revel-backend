@@ -3,8 +3,8 @@
 
 import typing as t
 from datetime import timedelta
-from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import orjson
 import pyotp

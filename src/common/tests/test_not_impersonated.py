@@ -65,6 +65,9 @@ def test_normal_token_is_not_refused_by_the_guard(
 ) -> None:
     settings.FEATURE_TELEGRAM = True
     response = _call(normal_client(user), method, path, body)
+    # The route runs its own checks (some answer 403 for other reasons), but the session is accepted.
+    assert response.status_code != 401, response.content
+    assert response.status_code < 500, response.content
     assert GUARD_MESSAGE not in response.content.decode()
 
 

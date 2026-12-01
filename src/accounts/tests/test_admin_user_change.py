@@ -201,9 +201,7 @@ class TestRecencyStamps:
         identity = ExternalIdentity.objects.create(user=person, provider="google", subject="sub-1", email=person.email)
         response = admin_client.get(reverse("admin:accounts_reveluser_change", args=[person.pk]))
         prefix = next(
-            f.formset.prefix
-            for f in response.context["inline_admin_formsets"]
-            if f.formset.model is ExternalIdentity
+            f.formset.prefix for f in response.context["inline_admin_formsets"] if f.formset.model is ExternalIdentity
         )
         data = _browser_post_data(admin_client, person)
         data.update(
