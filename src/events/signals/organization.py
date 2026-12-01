@@ -117,12 +117,15 @@ def invalidate_tenant_cache_on_organization_delete(
 
 
 @receiver(post_save, sender=Referral)
-def pin_referral_on_owned_organizations(sender: type[Referral], instance: Referral, **kwargs: t.Any) -> None:
-    """Pin a referral on the referred user's organizations that have no referral yet (#1669).
+def pin_referral_on_owned_organizations(
+    sender: type[Referral], instance: Referral, created: bool, raw: bool = False, **kwargs: t.Any
+) -> None:
+    """Pin a new referral on the referred user's organizations that have no referral yet (#1669).
 
     Covers a referral recorded after the organization exists (manual sales-rep attribution in the admin).
-    An existing pin is never moved.
+    Only a new referral pins: a later save of the referral (a share change) must not pin an organization that
+    came to the user by an ownership change. An existing pin is never moved.
     """
-    if instance.referred_user_id is None:
+    if not created or raw or instance.referred_user_id is None:
         return
     Organization.objects.filter(owner_id=instance.referred_user_id, referral__isnull=True).update(referral=instance)

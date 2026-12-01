@@ -66,3 +66,30 @@ def test_later_referral_save_does_not_move_existing_pin(django_user_model: t.Typ
 
     org.refresh_from_db()
     assert org.referral_id == first.pk
+
+
+def test_existing_referral_save_does_not_pin_organization_after_owner_change(
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """Only a new referral pins: an edit of an existing one leaves a transferred organization unpinned."""
+    new_owner = _user(django_user_model, "new-owner")
+    referral = _referral(django_user_model, new_owner, "PIN5")
+    org = Organization.objects.create(name="Org", owner=_user(django_user_model, "creator"))
+    Organization.objects.filter(pk=org.pk).update(owner=new_owner)  # an ownership change in the admin
+
+    referral.revenue_share_percent = Decimal("15.00")
+    referral.save()
+
+    org.refresh_from_db()
+    assert org.referral_id is None
+
+
+def test_referral_admin_fixes_referred_user_after_creation() -> None:
+    """The referred user is editable on the add form and read-only on the change form (#1669)."""
+    from django.contrib.admin.sites import site
+
+    model_admin = site._registry[Referral]
+    request = object()
+
+    assert "referred_user" not in model_admin.get_readonly_fields(request, None)
+    assert "referred_user" in model_admin.get_readonly_fields(request, Referral())

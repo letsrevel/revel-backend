@@ -3,20 +3,21 @@
 Referral payouts used to follow the organization's current owner. From now on they follow the referral pinned to the
 organization. This backfill pins the referral that the old rule used, so a payout recomputed after the deploy equals
 the one computed before it. Organizations whose owner has no referral stay null. Stored payouts are not touched.
+The UPDATE lives in ``events.utils.referral_pin``. A rolling deploy's old code still creates organizations without
+a pin, so ops run ``manage.py pin_organization_referrals`` ONCE after the rollout (dry-run first), and before the
+ownership transfer (#1668) ships.
 """
 
 import typing as t
 
 from django.db import migrations
-from django.db.models import OuterRef, Subquery
+
+from events.utils.referral_pin import pin_unpinned_to_owner_referral
 
 
 def pin_owner_referral(apps: t.Any, schema_editor: t.Any) -> None:
     """Set ``Organization.referral`` from the owner's referral, where it is not set yet."""
-    Organization = apps.get_model("events", "Organization")
-    Referral = apps.get_model("accounts", "Referral")
-    owner_referral = Referral.objects.filter(referred_user_id=OuterRef("owner_id")).values("id")[:1]
-    Organization.objects.filter(referral__isnull=True).update(referral_id=Subquery(owner_referral))
+    pin_unpinned_to_owner_referral(apps.get_model("events", "Organization"), apps.get_model("accounts", "Referral"))
 
 
 def unpin_referral(apps: t.Any, schema_editor: t.Any) -> None:
