@@ -1,7 +1,6 @@
 """OAuth developer and consent routes refuse impersonation access tokens."""
 
 import typing as t
-import uuid
 
 import pytest
 
@@ -14,7 +13,7 @@ pytestmark = pytest.mark.django_db
 ROUTES: list[tuple[str, dict[str, t.Any]]] = [
     ("/api/oauth/authorize", {"allow": False}),
     ("/api/oauth/apps/", CREATE),
-    (f"/api/oauth/apps/{uuid.uuid4()}/rotate-secret", {}),
+    ("/api/oauth/apps/00000000-0000-4000-8000-000000000000/rotate-secret", {}),
 ]
 
 
