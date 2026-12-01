@@ -779,7 +779,7 @@ are silent. The disputes events must be subscribed on both endpoints; see the
 The monthly calculation (`events.calculate_referral_payouts`) credits a referral with the platform fees of the
 organizations **pinned** to it (`Organization.referral`), not of the organizations its referred user owns today
 (#1669). An organization is pinned to its creator's referral when it is created, or when a referral for its owner
-is recorded later (a new referral only; later edits of a referral pin nothing, and its referred user is read-only in
+is recorded later (a new referral only; later edits of a referral pin nothing, and its code and referred user are read-only in
 the admin). An ownership change never moves the pin. A referral that is pinned to an organization survives when the
 referred user deletes their account (`referral_cleanup`), so it keeps earning.
 
