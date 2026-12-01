@@ -2,6 +2,7 @@
 
 import time
 import typing as t
+from datetime import timedelta
 from unittest.mock import patch
 
 import orjson
@@ -10,6 +11,7 @@ import pytest
 from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
 from ninja.errors import HttpError
 
 from accounts.jwt import create_oidc_login_token
@@ -256,6 +258,19 @@ def test_oidc_exchange_for_totp_user_returns_challenge(client: Client, user: Rev
     assert {"access", "refresh"} <= set(final.json())
 
     assert _post(client, "oidc_exchange", {"token": token}).status_code == 401
+
+
+def test_oidc_exchange_refuses_a_hand_off_minted_before_a_credential_change(client: Client, user: RevelUser) -> None:
+    """An email-change undo (or a password reset) must void a sign-in hand-off minted before it."""
+    token = create_oidc_login_token(user_id=str(user.id), return_url="/events/1", jti="j-stale")
+    RevelUser.objects.filter(pk=user.pk).update(credentials_changed_at=timezone.now() + timedelta(seconds=2))
+
+    refused = _post(client, "oidc_exchange", {"token": token})
+    assert refused.status_code == 401
+
+    RevelUser.objects.filter(pk=user.pk).update(credentials_changed_at=None)
+    assert _post(client, "oidc_exchange", {"token": token}).status_code == 401  # the refused token stays burned
+    assert _exchange(client, user, "j-fresh")[0].status_code == 200  # a fresh hand-off still works
 
 
 def test_oidc_exchange_for_plain_user_still_returns_pair(client: Client, user: RevelUser) -> None:

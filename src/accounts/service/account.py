@@ -504,7 +504,13 @@ def reset_password(token: str, new_password: str) -> RevelUser:
         blacklist_token(token)
         logger.warning("password_reset_blocked_banned_user", user_id=str(user.id))
         raise HttpError(403, str(BAN_ERROR_MESSAGE))
-    return _apply_password_reset(user, token, new_password)
+    reset_user = _apply_password_reset(user, token, new_password, payload.email)
+    if reset_user is None:
+        # An email change or its undo committed after the unlocked check: burn the link outside the atomic block.
+        blacklist_token(token)
+        logger.warning("account_link_refused_email_changed", user_id=str(user.id))
+        raise LinkTokenError(LinkTokenErrorCode.INVALID_TOKEN, str(_("Invalid token.")))
+    return reset_user
 
 
 @transaction.atomic
@@ -561,10 +567,15 @@ def convert_guest(user: RevelUser, *, reactivate: bool = False) -> bool:
 
 
 @transaction.atomic
-def _apply_password_reset(user: RevelUser, token: str, new_password: str) -> RevelUser:
-    """Set the new password and consume the token (the atomic half of ``reset_password``)."""
+def _apply_password_reset(user: RevelUser, token: str, new_password: str, link_email: str) -> RevelUser | None:
+    """Set the new password and consume the token (the atomic half of ``reset_password``).
+
+    Returns None, having written nothing, when the locked row no longer has the link's address.
+    """
     # Lock and re-read, like ``verify_email``: a contest, verification or deletion committed concurrently is seen.
     user = get_object_or_404(RevelUser.objects.select_for_update(), pk=user.pk, **_NOT_BEING_DELETED)
+    if link_email.lower() != user.email.lower():
+        return None
     validate_password(new_password, user=user)
     if not user.guest and not user.email_verified:
         # The reset link proves ownership of the address: the account starts over with the new password.
@@ -707,9 +718,10 @@ def confirm_email_change(token: str) -> RevelUser:
     try:
         with transaction.atomic():
             # Re-check under the row lock: a credential reset that committed after the unlocked
-            # check above (it holds this lock while it runs) must still void the link.
-            changed_at = (
-                RevelUser.objects.select_for_update().values_list("credentials_changed_at", flat=True).get(pk=user.pk)
+            # check above (it holds this lock while it runs) must still void the link. Read the
+            # previous address here too: another confirmation can have changed it meanwhile.
+            changed_at, old_email = (
+                RevelUser.objects.select_for_update().values_list("credentials_changed_at", "email").get(pk=user.pk)
             )
             superseded = bool(changed_at and payload.iat < changed_at)
             if not superseded:

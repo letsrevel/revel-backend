@@ -468,7 +468,14 @@ def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, s
     check_blacklist(payload.jti)
     user = RevelUser.objects.filter(id=payload.user_id, is_active=True).first()
     # Re-check the global ban at redemption time — a ban added after the callback must block the login.
-    if user is None or is_email_globally_banned(user.email):
+    # A credential change (password reset, email-change undo) after the callback voids the hand-off:
+    # it has no OutstandingToken row for blacklist_user_tokens to reach. Whole seconds, as in auth_base.
+    stale = bool(
+        user
+        and user.credentials_changed_at
+        and int(payload.iat.timestamp()) < int(user.credentials_changed_at.timestamp())
+    )
+    if user is None or stale or is_email_globally_banned(user.email):
         blacklist_token(token)
         raise AuthenticationFailed("Invalid login token.")
     with transaction.atomic():

@@ -72,6 +72,40 @@ class TestConfirmRecordsChange:
         payload = account_service.token_to_payload(token, schema.EmailChangeRevertJWTPayloadSchema)
         assert payload.email_change_id == change.id
 
+    def test_old_email_is_read_under_the_lock_when_another_change_commits_first(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        second = _change_token(user, "third@example.com")  # a second pending link, minted on OLD
+
+        fired: list[bool] = []
+
+        def ban_check_then_first_change_commits(_email: str) -> bool:
+            # The second confirmation has loaded the row (still OLD); the first one now commits OLD -> NEW.
+            if not fired:
+                fired.append(True)
+                _confirm(RevelUser.objects.get(pk=user.pk), NEW, django_capture_on_commit_callbacks)
+            return False
+
+        with (
+            patch(
+                "accounts.service.global_ban_service.is_email_globally_banned",
+                side_effect=ban_check_then_first_change_commits,
+            ),
+            patch("accounts.tasks.send_account_email.delay") as mock_send,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            account_service.confirm_email_change(second)
+
+        latest = EmailChange.objects.get(new_email="third@example.com")
+        assert latest.old_email == NEW
+        notices = [
+            c
+            for c in mock_send.call_args_list
+            if c.args[0] == AccountEmail.CHANGE_COMPLETED_OLD
+            and c.kwargs["context"]["new_email"] == "third@example.com"
+        ]
+        assert [c.args[1] for c in notices] == [NEW]
+
     def test_old_address_email_renders_revert_link(
         self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
     ) -> None:
@@ -314,6 +348,28 @@ class TestLinksDoNotSurviveARevert:
         assert exc.value.code == LinkTokenErrorCode.INVALID_TOKEN
         user.refresh_from_db()
         assert not user.has_usable_password()
+
+    def test_reset_link_is_refused_when_the_revert_commits_after_the_unlocked_check(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        revert_token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        user.refresh_from_db()
+        reset_token = account_service.create_password_reset_token(user)  # intruder, mailbox of NEW
+        real_check = account_service._refuse_link_for_other_email
+
+        def check_then_revert_commits(token: str, link_email: str, checked: RevelUser) -> None:
+            real_check(token, link_email, checked)  # passes: the account is still on NEW
+            _revert(revert_token, django_capture_on_commit_callbacks)
+
+        with (
+            patch.object(account_service, "_refuse_link_for_other_email", side_effect=check_then_revert_commits),
+            pytest.raises(LinkTokenError) as exc,
+        ):
+            account_service.reset_password(reset_token, "a-New-strong-password-456!")
+        assert exc.value.code == LinkTokenErrorCode.INVALID_TOKEN
+        user.refresh_from_db()
+        assert not user.has_usable_password()
+        assert BlacklistedToken.objects.filter(token__token=reset_token).exists()
 
     def test_deletion_link_minted_for_the_new_address_is_refused(
         self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
