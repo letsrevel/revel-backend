@@ -54,7 +54,10 @@ class FakeStream(httpcore.NetworkStream):
 
 
 class FakeBackend(httpcore.NetworkBackend):
-    """Records dialed ``(host, port)`` and serves the same canned chunks on every connection."""
+    """Records dialed ``(host, port)`` and serves the same canned chunks on every connection.
+
+    Hosts in ``fail_hosts`` refuse to connect.
+    """
 
     def __init__(
         self,
@@ -63,11 +66,13 @@ class FakeBackend(httpcore.NetworkBackend):
         on_read: Callable[[], None] | None = None,
         on_connect: Callable[[], None] | None = None,
         connect_error: Exception | None = None,
+        fail_hosts: set[str] | None = None,
     ) -> None:
         self.chunks = list(chunks)
         self.on_read = on_read
         self.on_connect = on_connect
         self.connect_error = connect_error
+        self.fail_hosts = fail_hosts or set()
         self.dialed: list[tuple[str, int]] = []
         self.streams: list[FakeStream] = []
 
@@ -84,6 +89,8 @@ class FakeBackend(httpcore.NetworkBackend):
             self.on_connect()
         if self.connect_error is not None:
             raise self.connect_error
+        if host in self.fail_hosts:
+            raise httpcore.ConnectError("refused")
         stream = FakeStream(self.chunks, self.on_read)
         self.streams.append(stream)
         return stream

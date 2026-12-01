@@ -6,6 +6,7 @@ import socket
 import typing as t
 
 import httpcore
+import httpx
 import pytest
 
 from common import safe_http
@@ -38,6 +39,7 @@ def make_env(monkeypatch: pytest.MonkeyPatch) -> t.Callable[..., Env]:
         addresses: list[str] | None = None,
         on_read: t.Callable[[], None] | None = None,
         connect_error: Exception | None = None,
+        fail_hosts: set[str] | None = None,
     ) -> Env:
         calls: list[tuple[str, int]] = []
         answer = [PUBLIC_IP] if addresses is None else addresses
@@ -46,7 +48,9 @@ def make_env(monkeypatch: pytest.MonkeyPatch) -> t.Callable[..., Env]:
             calls.append((host, port))
             return answer
 
-        backend = FakeBackend(chunks or [http_response(200, b"ok")], on_read=on_read, connect_error=connect_error)
+        backend = FakeBackend(
+            chunks or [http_response(200, b"ok")], on_read=on_read, connect_error=connect_error, fail_hosts=fail_hosts
+        )
         monkeypatch.setattr(safe_http, "_resolve", resolve)
         monkeypatch.setattr(safe_http, "_network_backend", lambda: backend)
         return Env(backend, calls)
@@ -86,6 +90,45 @@ def test_blocked_addresses_refused_before_any_connection(make_env: t.Callable[..
     with pytest.raises(BlockedTargetError):
         safe_request("GET", URL)
     assert env.backend.dialed == []
+
+
+ALWAYS_BLOCKED = [
+    "fd00:ec2::254",
+    "fe80::1",
+    "169.254.169.254",
+    "169.254.1.1",
+    "::ffff:10.0.0.5",
+    "::ffff:127.0.0.1",
+    "64:ff9b::a00:5",
+    "2002:a00:5::1",
+    "::10.0.0.5",
+    "0.0.0.0",
+    "0.1.2.3",
+    "224.0.0.1",
+    "ff02::1",
+    "fec0::1",
+    "100.100.100.200",
+    "240.0.0.1",
+    "255.255.255.255",
+]
+
+
+@pytest.mark.parametrize("address", ALWAYS_BLOCKED)
+def test_allow_private_never_dials_metadata_reserved_or_tunnel_addresses(
+    make_env: t.Callable[..., Env], address: str
+) -> None:
+    env = make_env(addresses=[address])
+    with pytest.raises(BlockedTargetError):
+        safe_request("GET", "http://internal.test/x", allow_private=True)
+    assert env.backend.dialed == []
+
+
+@pytest.mark.parametrize("address", ["10.0.0.5", "127.0.0.1", "::1", "100.64.0.1", "fc00::1", "192.168.1.10"])
+def test_allow_private_dials_private_addresses(make_env: t.Callable[..., Env], address: str) -> None:
+    env = make_env(addresses=[address])
+    response = safe_request("GET", "http://internal.test/x", allow_private=True)
+    assert response.status_code == 200
+    assert env.backend.dialed == [(address, 80)]
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "169.254.169.254", "::ffff:10.0.0.5", "fe80::1"])
@@ -139,6 +182,7 @@ def test_allow_private_lets_private_through_but_not_metadata(make_env: t.Callabl
         ("https://user:pw@example.test/", {}),
         ("https://example.test/", {"allowed_hosts": ["other.test"]}),
         ("https://example.test/a", {"path_pattern": re.compile(r"/hooks/[a-z]+")}),
+        ("https://example.test/hooks/abc/extra", {"path_pattern": re.compile(r"/hooks/[a-z]+")}),
         ("not a url", {}),
     ],
 )
@@ -167,6 +211,7 @@ def test_resolve_target_exposes_vetted_target(make_env: t.Callable[..., Env]) ->
     env = make_env()
     target = resolve_target("https://Example.test:8443/x")
     assert (target.scheme, target.host, target.port, target.address) == ("https", "example.test", 8443, PUBLIC_IP)
+    assert target.addresses == (PUBLIC_IP,)
     assert env.resolver_calls == [("example.test", 8443)]
     with pytest.raises(BlockedTargetError):
         resolve_target("https://[::1]/")
@@ -190,18 +235,54 @@ def test_connection_goes_to_vetted_ip_with_hostname_for_sni_and_host(make_env: t
 
 
 def test_pinned_backend_refuses_other_host() -> None:
-    target = safe_http.ResolvedTarget(scheme="https", host="example.test", port=443, address=PUBLIC_IP)
+    target = safe_http.ResolvedTarget(scheme="https", host="example.test", port=443, addresses=(PUBLIC_IP,))
     backend = safe_http._PinnedBackend(target, deadline=1e12)
     with pytest.raises(BlockedTargetError):
         backend.connect_tcp("evil.test", 443)
 
 
-def test_env_proxies_are_ignored(make_env: t.Callable[..., Env], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pinned_transport_is_used_despite_proxy_env_vars(
+    make_env: t.Callable[..., Env], monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy"):
         monkeypatch.setenv(name, "http://proxy.invalid:3128")
+    built: list[dict[str, t.Any]] = []
+    real_client = httpx.Client
+
+    def recording_client(**kwargs: t.Any) -> httpx.Client:
+        built.append(kwargs)
+        return real_client(**kwargs)
+
+    monkeypatch.setattr(httpx, "Client", recording_client)
     env = make_env()
     safe_request("GET", URL)
     assert env.backend.dialed == [(PUBLIC_IP, 443)]
+    assert len(built) == 1
+    assert built[0]["trust_env"] is False
+    assert isinstance(built[0]["transport"], safe_http._PinnedTransport)
+
+
+def test_caller_headers_cannot_override_forced_headers_case_insensitively(make_env: t.Callable[..., Env]) -> None:
+    env = make_env()
+    safe_request("GET", URL, headers={"accept-encoding": "gzip", "connection": "keep-alive", "X-Keep": "1"})
+    lines = [line.lower() for line in env.backend.raw_requests[0].split(b"\r\n")[1:] if line]
+    assert [line for line in lines if line.startswith(b"accept-encoding:")] == [b"accept-encoding: identity"]
+    assert [line for line in lines if line.startswith(b"connection:")] == [b"connection: close"]
+    assert b"x-keep: 1" in lines
+
+
+def test_dial_falls_back_to_next_address(make_env: t.Callable[..., Env]) -> None:
+    env = make_env(addresses=["93.184.216.35", PUBLIC_IP], fail_hosts={"93.184.216.35"})
+    response = safe_request("GET", URL)
+    assert response.status_code == 200
+    assert env.backend.dialed == [("93.184.216.35", 443), (PUBLIC_IP, 443)]
+
+
+def test_all_addresses_failing_maps_to_network_error(make_env: t.Callable[..., Env]) -> None:
+    env = make_env(addresses=["93.184.216.35", PUBLIC_IP], fail_hosts={"93.184.216.35", PUBLIC_IP})
+    with pytest.raises(SafeNetworkError):
+        safe_request("GET", URL)
+    assert env.backend.dialed == [("93.184.216.35", 443), (PUBLIC_IP, 443)]
 
 
 # --- redirects, size, encoding ----------------------------------------------------------------------------

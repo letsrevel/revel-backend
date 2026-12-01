@@ -43,7 +43,9 @@ _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 _6TO4_RELAY = ipaddress.ip_network("192.88.99.0/24")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _V4_COMPATIBLE = ipaddress.ip_network("::/96")
-_AWS_METADATA_V6 = ipaddress.ip_address("fd00:ec2::254")
+_METADATA_ADDRESSES = frozenset(
+    {ipaddress.ip_address("fd00:ec2::254"), ipaddress.ip_address("100.100.100.200")}  # AWS IPv6, Alibaba Cloud
+)
 _DEFAULT_PORTS = {"https": 443, "http": 80}
 
 
@@ -74,12 +76,17 @@ class SafeNetworkError(SafeHTTPError):
 
 @dataclass(frozen=True)
 class ResolvedTarget:
-    """A URL that passed the policy, with the address that the connection uses."""
+    """A URL that passed the policy, with the vetted addresses (resolver order) that the connection tries."""
 
     scheme: str
     host: str
     port: int
-    address: str
+    addresses: tuple[str, ...]
+
+    @property
+    def address(self) -> str:
+        """The first vetted address."""
+        return self.addresses[0]
 
 
 @dataclass(frozen=True)
@@ -118,10 +125,17 @@ def _monotonic() -> float:
 def _is_allowed_address(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private: bool) -> bool:
     """Whether ``addr`` may be dialed.
 
-    Never allowed, even with ``allow_private``: link-local (cloud metadata), multicast, unspecified,
-    "this network", and the tunnel/translation forms (mapped, NAT64, 6to4, Teredo, IPv4-compatible).
+    Never allowed, even with ``allow_private``: link-local and the named cloud metadata addresses (AWS IPv6,
+    Alibaba Cloud), multicast, unspecified, "this network", reserved (240.0.0.0/4 with the broadcast address),
+    and the tunnel/translation forms (mapped, NAT64, 6to4, Teredo, IPv4-compatible).
     """
-    if addr.is_multicast or addr.is_unspecified or addr.is_link_local or addr == _AWS_METADATA_V6:
+    if (
+        addr.is_multicast
+        or addr.is_unspecified
+        or addr.is_link_local
+        or (addr.is_reserved and not addr.is_loopback)  # IPv6 ::1 sits in the reserved ::/8
+        or addr in _METADATA_ADDRESSES
+    ):
         return False
     if addr in _THIS_NETWORK or addr in _6TO4_RELAY:
         return False
@@ -188,7 +202,7 @@ def resolve_target(
         raise BlockedTargetError("host does not resolve")
     if not all(_is_allowed_address(a, allow_private=allow_private) for a in addresses):
         raise BlockedTargetError("address not allowed")
-    return ResolvedTarget(scheme=scheme, host=host, port=port, address=str(addresses[0]))
+    return ResolvedTarget(scheme=scheme, host=host, port=port, addresses=tuple(str(a) for a in addresses))
 
 
 # --- transport --------------------------------------------------------------------------------------------
@@ -243,17 +257,25 @@ class _PinnedBackend(httpcore.NetworkBackend):
     ) -> httpcore.NetworkStream:
         if host != self._target.host or port != self._target.port:
             raise BlockedTargetError("unexpected connection target")
-        remaining = self._deadline - _monotonic()
-        if remaining <= 0:
-            raise httpcore.ConnectTimeout("total deadline exceeded")
-        stream = _network_backend().connect_tcp(
-            self._target.address,
-            port,
-            timeout=remaining if timeout is None else min(timeout, remaining),
-            local_address=local_address,
-            socket_options=socket_options,
-        )
-        return _DeadlineStream(stream, self._deadline)
+        last_error: Exception | None = None
+        for address in self._target.addresses:
+            remaining = self._deadline - _monotonic()
+            if remaining <= 0:
+                raise httpcore.ConnectTimeout("total deadline exceeded")
+            try:
+                stream = _network_backend().connect_tcp(
+                    address,
+                    port,
+                    timeout=remaining if timeout is None else min(timeout, remaining),
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                last_error = e
+                continue
+            return _DeadlineStream(stream, self._deadline)
+        assert last_error is not None  # the target always has at least one address
+        raise last_error
 
 
 @contextlib.contextmanager
@@ -355,7 +377,9 @@ def safe_request(  # noqa: PLR0913
     """
     target = resolve_target(url, allow_private=allow_private, allowed_hosts=allowed_hosts, path_pattern=path_pattern)
     deadline = _monotonic() + TOTAL_TIMEOUT
-    request_headers = {**(headers or {}), "Connection": "close", "Accept-Encoding": "identity"}
+    request_headers = httpx.Headers(headers)
+    request_headers["Connection"] = "close"
+    request_headers["Accept-Encoding"] = "identity"
     chunks: list[bytes] = []
     size = 0
     truncated = False

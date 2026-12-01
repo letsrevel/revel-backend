@@ -8,6 +8,7 @@ from unittest.mock import patch
 import httpcore
 import pytest
 from django.core.files.base import ContentFile
+from structlog.testing import capture_logs
 
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import oidc
@@ -137,11 +138,14 @@ def test_fetch_skips_when_user_already_has_picture(
     assert user.profile_picture.name == before
 
 
-def test_fetch_skips_non_2xx(user: RevelUser, monkeypatch: pytest.MonkeyPatch) -> None:
-    _serve(monkeypatch, http_response(404))
-    oidc.fetch_profile_picture(user, PICTURE_URL)
+def test_fetch_skips_non_2xx(user: RevelUser, monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> None:
+    """A valid image body with an image Content-Type: only the status check can stop it."""
+    _serve(monkeypatch, http_response(404, png_bytes, {"Content-Type": "image/png"}))
+    with capture_logs() as logs:
+        oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
+    assert "oidc_picture_fetch_failed" in [log["event"] for log in logs]
 
 
 def test_fetch_skips_non_image_content_type(user: RevelUser, monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> None:
@@ -154,9 +158,11 @@ def test_fetch_skips_non_image_content_type(user: RevelUser, monkeypatch: pytest
 def test_fetch_skips_oversized_body(user: RevelUser, monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> None:
     monkeypatch.setattr(oidc, "PICTURE_MAX_BYTES", len(png_bytes) - 1)
     _serve(monkeypatch, http_response(200, png_bytes, {"Content-Type": "image/png"}))
-    oidc.fetch_profile_picture(user, PICTURE_URL)
+    with capture_logs() as logs:
+        oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
+    assert "oidc_picture_too_large" in [log["event"] for log in logs]
 
 
 def test_fetch_skips_bytes_that_are_not_an_image(user: RevelUser, monkeypatch: pytest.MonkeyPatch) -> None:
