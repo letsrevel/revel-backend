@@ -59,7 +59,10 @@ def verify_otp_jwt(token: str, otp: str) -> tuple[RevelUser, bool]:
     Raises:
         TOTPLockedError: Too many wrong codes for this account (see ``accounts.service.totp``).
     """
-    user = _burn_temporary_token(token)
+    user, issued_at = _burn_temporary_token(token)
+    # Outside the atomic block, so the burn stays. Same whole-second comparison as ``common.auth_base``.
+    if user.credentials_changed_at and int(issued_at.timestamp()) < int(user.credentials_changed_at.timestamp()):
+        raise HttpError(401, str(_("Invalid token.")))
     is_valid = totp_service.verify_totp(user, otp, reason="login")
     logging_method, result = (
         (logger.info, "otp_verification_success") if is_valid else (logger.warning, "otp_verification_failure")
@@ -72,14 +75,14 @@ def verify_otp_jwt(token: str, otp: str) -> tuple[RevelUser, bool]:
 # back its savepoint (under ``ATOMIC_REQUESTS`` the 429 response itself still commits), un-burning the
 # temp token and discarding the ``on_commit`` lock email registered by ``verify_totp``.
 @transaction.atomic
-def _burn_temporary_token(token: str) -> RevelUser:
-    """Validate the temporary token, blacklist it (single use) and return its user."""
+def _burn_temporary_token(token: str) -> tuple[RevelUser, datetime]:
+    """Validate the temporary token, blacklist it (single use) and return its user and issue time."""
     validated_token = validate_otp_jwt(token)
     if validated_token.type != "totp-access":
         logger.warning("otp_verification_invalid_token_type", token_type=validated_token.type)  # type: ignore[unreachable]
         raise HttpError(401, str(_("Invalid token type.")))
     consume_one_shot_token(token)
-    return get_object_or_404(RevelUser, id=validated_token.user_id)
+    return get_object_or_404(RevelUser, id=validated_token.user_id), validated_token.iat
 
 
 def is_session_allowed(user: RevelUser) -> bool:

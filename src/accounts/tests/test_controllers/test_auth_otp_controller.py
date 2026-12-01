@@ -2,15 +2,18 @@
 """test_auth_otp_controllers.py: Integration tests for AuthController and OtpController."""
 
 import typing as t
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import orjson
+import pyotp
 import pytest
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from accounts.service import auth as auth_service
 
 pytestmark = pytest.mark.django_db
 
@@ -70,6 +73,35 @@ def test_obtain_token_with_otp_success(
     assert response.status_code == 200
     assert response.json()["access"] == "final_access_token"
     mock_verify.assert_called_once_with("temp.jwt.token", "123456")
+
+
+def test_otp_step_refuses_a_temp_token_issued_before_a_credential_change(client: Client, totp_user: RevelUser) -> None:
+    """A temp token minted before the last credential change cannot finish the sign-in."""
+    token = auth_service.get_temporary_otp_jwt(totp_user)
+    RevelUser.objects.filter(pk=totp_user.pk).update(credentials_changed_at=timezone.now() + timedelta(minutes=5))
+    code = pyotp.TOTP(totp_user.totp_secret).now()
+
+    response = client.post(
+        reverse("api:token_obtain_pair_otp"),
+        data=orjson.dumps({"token": token, "otp": code}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 401
+
+
+def test_otp_step_accepts_a_temp_token_issued_after_a_credential_change(client: Client, totp_user: RevelUser) -> None:
+    RevelUser.objects.filter(pk=totp_user.pk).update(credentials_changed_at=timezone.now() - timedelta(minutes=5))
+    token = auth_service.get_temporary_otp_jwt(totp_user)
+    code = pyotp.TOTP(totp_user.totp_secret).now()
+
+    response = client.post(
+        reverse("api:token_obtain_pair_otp"),
+        data=orjson.dumps({"token": token, "otp": code}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
 
 
 # --- OtpController Tests ---
