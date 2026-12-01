@@ -5,14 +5,17 @@ import typing as t
 import uuid
 from unittest.mock import patch
 
-import httpx
+import httpcore
 import pytest
 from django.core.files.base import ContentFile
+from structlog.testing import capture_logs
 
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import oidc
 from accounts.service.oidc import OIDCClaims
 from accounts.tasks import fetch_oidc_profile_picture
+from common import safe_http
+from common.tests.fake_http import FakeBackend, http_response
 from revel.oidc_config import OIDCProviderConfig
 
 pytestmark = pytest.mark.django_db
@@ -34,30 +37,22 @@ def claims(**overrides: t.Any) -> OIDCClaims:
     return OIDCClaims(**{**base, **overrides})
 
 
+def _install(monkeypatch: pytest.MonkeyPatch, backend: FakeBackend, addresses: list[str] | None = None) -> FakeBackend:
+    """Route ``common.safe_http`` to the fake backend and a fake resolver."""
+    answer = [PUBLIC_IP] if addresses is None else addresses
+    monkeypatch.setattr(safe_http, "_resolve", lambda host, port: answer)
+    monkeypatch.setattr(safe_http, "_network_backend", lambda: backend)
+    return backend
+
+
 @pytest.fixture
-def image_server(monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> list[httpx.Request]:
-    """Serve ``png_bytes`` for any https URL; records the requests made."""
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, content=png_bytes, headers={"Content-Type": "image/png"})
-
-    monkeypatch.setattr(oidc, "_http_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
-    monkeypatch.setattr(oidc, "_resolve_addresses", lambda host: [PUBLIC_IP])
-    return seen
+def image_server(monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> FakeBackend:
+    """Serve ``png_bytes`` for any https URL; records the connections and requests made."""
+    return _install(monkeypatch, FakeBackend([http_response(200, png_bytes, {"Content-Type": "image/png"})]))
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, response: httpx.Response) -> list[httpx.Request]:
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return response
-
-    monkeypatch.setattr(oidc, "_http_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
-    monkeypatch.setattr(oidc, "_resolve_addresses", lambda host: [PUBLIC_IP])
-    return seen
+def _serve(monkeypatch: pytest.MonkeyPatch, response: bytes) -> FakeBackend:
+    return _install(monkeypatch, FakeBackend([response]))
 
 
 # --- dispatch from _resolve_user ---
@@ -104,52 +99,57 @@ def test_returning_identity_does_not_fetch(user: RevelUser, django_capture_on_co
 # --- fetch_profile_picture (service) ---
 
 
-def test_fetch_saves_image_as_profile_picture(user: RevelUser, image_server: list[httpx.Request]) -> None:
+def test_fetch_saves_image_as_profile_picture(user: RevelUser, image_server: FakeBackend) -> None:
     oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert user.profile_picture.name
     assert user.profile_picture.name.endswith(".png")
 
 
-def test_fetch_requests_google_picture_at_preview_size(user: RevelUser, image_server: list[httpx.Request]) -> None:
+def test_fetch_requests_google_picture_at_preview_size(user: RevelUser, image_server: FakeBackend) -> None:
     """Google's claim URL is a 96px square; ask for 400px so the preview thumbnail isn't upscaled."""
     oidc.fetch_profile_picture(user, PICTURE_URL)
-    assert [str(r.url) for r in image_server] == ["https://lh3.googleusercontent.com/a/ACg8ocK=s400-c"]
+    assert image_server.request_lines == ["GET /a/ACg8ocK=s400-c HTTP/1.1"]
+    assert image_server.hosts == ["lh3.googleusercontent.com"]
 
 
-def test_fetch_leaves_non_google_url_untouched(user: RevelUser, image_server: list[httpx.Request]) -> None:
+def test_fetch_leaves_non_google_url_untouched(user: RevelUser, image_server: FakeBackend) -> None:
     oidc.fetch_profile_picture(user, "https://idp.example.test/avatars/alice.png?size=96")
-    assert [str(r.url) for r in image_server] == ["https://idp.example.test/avatars/alice.png?size=96"]
+    assert image_server.request_lines == ["GET /avatars/alice.png?size=96 HTTP/1.1"]
+    assert image_server.hosts == ["idp.example.test"]
 
 
-def test_fetch_refuses_non_https_url(user: RevelUser, image_server: list[httpx.Request]) -> None:
+def test_fetch_refuses_non_https_url(user: RevelUser, image_server: FakeBackend) -> None:
     oidc.fetch_profile_picture(user, "http://idp.example.test/avatars/alice.png")
-    assert image_server == []
+    assert image_server.dialed == []
     user.refresh_from_db()
     assert not user.profile_picture
 
 
 def test_fetch_skips_when_user_already_has_picture(
-    user: RevelUser, png_bytes: bytes, image_server: list[httpx.Request]
+    user: RevelUser, png_bytes: bytes, image_server: FakeBackend
 ) -> None:
     """The user uploaded a picture between account creation and the task running: never overwrite it."""
     user.profile_picture.save("mine.png", ContentFile(png_bytes), save=True)
     before = user.profile_picture.name
     oidc.fetch_profile_picture(user, PICTURE_URL)
-    assert image_server == []
+    assert image_server.dialed == []
     user.refresh_from_db()
     assert user.profile_picture.name == before
 
 
-def test_fetch_skips_non_2xx(user: RevelUser, monkeypatch: pytest.MonkeyPatch) -> None:
-    _serve(monkeypatch, httpx.Response(404))
-    oidc.fetch_profile_picture(user, PICTURE_URL)
+def test_fetch_skips_non_2xx(user: RevelUser, monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> None:
+    """A valid image body with an image Content-Type: only the status check can stop it."""
+    _serve(monkeypatch, http_response(404, png_bytes, {"Content-Type": "image/png"}))
+    with capture_logs() as logs:
+        oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
+    assert "oidc_picture_fetch_failed" in [log["event"] for log in logs]
 
 
 def test_fetch_skips_non_image_content_type(user: RevelUser, monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> None:
-    _serve(monkeypatch, httpx.Response(200, content=png_bytes, headers={"Content-Type": "text/html"}))
+    _serve(monkeypatch, http_response(200, png_bytes, {"Content-Type": "text/html"}))
     oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
@@ -157,34 +157,33 @@ def test_fetch_skips_non_image_content_type(user: RevelUser, monkeypatch: pytest
 
 def test_fetch_skips_oversized_body(user: RevelUser, monkeypatch: pytest.MonkeyPatch, png_bytes: bytes) -> None:
     monkeypatch.setattr(oidc, "PICTURE_MAX_BYTES", len(png_bytes) - 1)
-    _serve(monkeypatch, httpx.Response(200, content=png_bytes, headers={"Content-Type": "image/png"}))
-    oidc.fetch_profile_picture(user, PICTURE_URL)
+    _serve(monkeypatch, http_response(200, png_bytes, {"Content-Type": "image/png"}))
+    with capture_logs() as logs:
+        oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
+    assert "oidc_picture_too_large" in [log["event"] for log in logs]
 
 
 def test_fetch_skips_bytes_that_are_not_an_image(user: RevelUser, monkeypatch: pytest.MonkeyPatch) -> None:
     """A lying Content-Type must not get garbage into an ImageField."""
-    _serve(monkeypatch, httpx.Response(200, content=b"not a png", headers={"Content-Type": "image/png"}))
+    _serve(monkeypatch, http_response(200, b"not a png", {"Content-Type": "image/png"}))
     oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
 
 
 def test_fetch_transport_error_is_swallowed(user: RevelUser, monkeypatch: pytest.MonkeyPatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("boom")
-
-    monkeypatch.setattr(oidc, "_http_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    _install(monkeypatch, FakeBackend([], connect_error=httpcore.ConnectError("boom")))
     oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert not user.profile_picture
 
 
-def test_fetch_malformed_url_is_dropped(user: RevelUser, image_server: list[httpx.Request]) -> None:
+def test_fetch_malformed_url_is_dropped(user: RevelUser, image_server: FakeBackend) -> None:
     """``urlsplit`` raises ValueError on ``https://[``; best effort means log and drop, not crash the task."""
     oidc.fetch_profile_picture(user, "https://[")
-    assert image_server == []
+    assert image_server.dialed == []
     user.refresh_from_db()
     assert not user.profile_picture
 
@@ -199,29 +198,29 @@ def test_fetch_malformed_url_is_dropped(user: RevelUser, image_server: list[http
         "https://[::ffff:10.0.0.5]/a.png",
     ],
 )
-def test_fetch_refuses_literal_non_public_address(user: RevelUser, image_server: list[httpx.Request], url: str) -> None:
+def test_fetch_refuses_literal_non_public_address(user: RevelUser, image_server: FakeBackend, url: str) -> None:
     """A self-hosted IdP may let users edit ``picture``; the worker must not be a proxy into the network."""
     oidc.fetch_profile_picture(user, url)
-    assert image_server == []
+    assert image_server.dialed == []
 
 
 def test_fetch_refuses_host_resolving_to_private_address(
-    user: RevelUser, image_server: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+    user: RevelUser, image_server: FakeBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(oidc, "_resolve_addresses", lambda host: [PUBLIC_IP, "10.0.0.5"])
+    monkeypatch.setattr(safe_http, "_resolve", lambda host, port: [PUBLIC_IP, "10.0.0.5"])
     oidc.fetch_profile_picture(user, "https://internal.example.test/a.png")
-    assert image_server == []
+    assert image_server.dialed == []
 
 
 def test_fetch_unresolvable_host_is_dropped(
-    user: RevelUser, image_server: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+    user: RevelUser, image_server: FakeBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(host: str) -> list[str]:
+    def fail(host: str, port: int) -> list[str]:
         raise socket.gaierror("nope")
 
-    monkeypatch.setattr(oidc, "_resolve_addresses", fail)
+    monkeypatch.setattr(safe_http, "_resolve", fail)
     oidc.fetch_profile_picture(user, "https://nope.example.test/a.png")
-    assert image_server == []
+    assert image_server.dialed == []
 
 
 def test_fetch_does_not_overwrite_upload_that_landed_during_download(
@@ -231,14 +230,13 @@ def test_fetch_does_not_overwrite_upload_that_landed_during_download(
 
     uploaded: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def upload_now() -> None:
         fresh = RevelUser.objects.get(pk=user.pk)
         fresh.profile_picture.save("mine.png", ContentFile(png_bytes), save=True)
         uploaded.append(str(fresh.profile_picture.name))  # a random name (#1547): compare with the stored one
-        return httpx.Response(200, content=png_bytes, headers={"Content-Type": "image/png"})
 
-    monkeypatch.setattr(oidc, "_http_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
-    monkeypatch.setattr(oidc, "_resolve_addresses", lambda host: [PUBLIC_IP])
+    backend = FakeBackend([http_response(200, png_bytes, {"Content-Type": "image/png"})], on_connect=upload_now)
+    _install(monkeypatch, backend)
     oidc.fetch_profile_picture(user, PICTURE_URL)
     user.refresh_from_db()
     assert user.profile_picture.name
@@ -248,12 +246,12 @@ def test_fetch_does_not_overwrite_upload_that_landed_during_download(
 # --- task ---
 
 
-def test_task_fetches_for_user(user: RevelUser, image_server: list[httpx.Request]) -> None:
+def test_task_fetches_for_user(user: RevelUser, image_server: FakeBackend) -> None:
     fetch_oidc_profile_picture.delay(user_id=str(user.id), url=PICTURE_URL)
     user.refresh_from_db()
     assert user.profile_picture
 
 
-def test_task_unknown_user_is_noop(image_server: list[httpx.Request]) -> None:
+def test_task_unknown_user_is_noop(image_server: FakeBackend) -> None:
     fetch_oidc_profile_picture.delay(user_id=str(uuid.uuid4()), url=PICTURE_URL)
-    assert image_server == []
+    assert image_server.dialed == []
