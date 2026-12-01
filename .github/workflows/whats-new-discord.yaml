@@ -1,0 +1,140 @@
+# Post a new What's New edition to Discord after its docs page is live.
+#
+# Trigger: the Docs workflow finished successfully on a push to main. Docs deploys the site, so a
+# successful run means the page is published (the job still polls the public URL to be sure).
+# An edition is a file ADDED under docs/whats-new/discord/ by the pushed commit. No such file: the
+# job exits at once. The webhook secret is DISCORD_WHATS_NEW_WEBHOOK. Without it, the job warns
+# and posts nothing.
+#
+# No repost: after a post, the job comments "Posted to Discord" on the merged PR, with a hidden
+# marker for the edition file. A rerun finds the marker and skips.
+#
+# Manual run (workflow_dispatch): always a dry run. It prints the messages and posts nothing.
+# `file` names the edition file; empty means the newest file in the folder. Posting happens only
+# through a merge, so the marker comment always protects against a repost.
+name: What's New to Discord
+
+on:
+  workflow_run:
+    workflows: ["Docs"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "Edition file, e.g. docs/whats-new/discord/2026-11.md (empty = newest)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# One run at a time per Docs commit, so a Docs rerun cannot race the marker check.
+concurrency:
+  group: whats-new-discord-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  post:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Find the new edition file
+        id: find
+        env:
+          INPUT_FILE: ${{ inputs.file }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            file="${INPUT_FILE:-$(printf '%s\n' docs/whats-new/discord/*.md | sort | tail -n1)}"
+          else
+            file="$(git diff --diff-filter=A --name-only HEAD^ HEAD -- 'docs/whats-new/discord/*.md' | sort | tail -n1)"
+          fi
+          case "$file" in docs/whats-new/discord/*.md) ;; *) file="" ;; esac
+          if [ -z "$file" ] || [ ! -f "$file" ]; then
+            echo "No new What's New edition in this commit."
+            echo "file=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether it was already posted
+        id: marker
+        if: steps.find.outputs.file != '' && github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.find.outputs.file }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          pr="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          bodies=""
+          [ -z "$pr" ] || bodies="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" --paginate --jq '.[].body')"
+          if grep -qF "<!-- whats-new-discord:${FILE} -->" <<<"$bodies"; then
+            echo "Already posted. Skipping."
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wait for the docs page
+        if: steps.find.outputs.file != '' && steps.marker.outputs.done != 'true'
+        env:
+          FILE: ${{ steps.find.outputs.file }}
+        run: |
+          set -euo pipefail
+          # The last docs link in the edition file is the page. Its H1 (minus the title prefix) must show up.
+          url="$(grep -oE 'https://docs\.letsrevel\.io/whats-new/[A-Za-z0-9._/-]+' "$FILE" | tail -n1)"
+          [ -n "$url" ] || { echo "::error::No docs URL in $FILE"; exit 1; }
+          slug="$(basename "${url%/}")"
+          heading="$(sed -n '1s/^# What.s New — //p' "docs/whats-new/${slug}.md")"
+          [ -n "$heading" ] || { echo "::error::No heading in docs/whats-new/${slug}.md"; exit 1; }
+          echo "Waiting for $url (\"$heading\")"
+          for _ in $(seq 1 40); do
+            if curl -fsSL -m 20 "$url" | grep -qF -- "$heading"; then echo "Page is live."; exit 0; fi
+            sleep 15
+          done
+          echo "::error::The docs page did not show up within 10 minutes. Nothing was posted."
+          exit 1
+
+      - name: Post to Discord
+        id: post
+        if: steps.find.outputs.file != '' && steps.marker.outputs.done != 'true'
+        env:
+          DISCORD_WHATS_NEW_WEBHOOK: ${{ secrets.DISCORD_WHATS_NEW_WEBHOOK }}
+          FILE: ${{ steps.find.outputs.file }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/whats_new_discord.py "$FILE" --dry-run
+          else
+            python3 scripts/whats_new_discord.py "$FILE"
+          fi
+
+      - name: Mark as posted
+        # always(): also run after a PARTIAL post, so a rerun cannot ping @here a second time.
+        if: >-
+          always() && steps.post.outputs.posted == 'true' &&
+          steps.marker.outputs.pr != '' && github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.find.outputs.file }}
+          PR: ${{ steps.marker.outputs.pr }}
+        run: |
+          set -euo pipefail
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" \
+            --body "Posted to Discord. <!-- whats-new-discord:${FILE} -->"

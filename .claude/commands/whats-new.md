@@ -12,4 +12,4 @@ Window from the user (may be empty): $ARGUMENTS
   default to the **last month** (`1m`).
 - Research changelog-first (backend `CHANGELOG.md`, frontend `CHANGELOG.md` if it exists), digging
   into git/PRs only for gaps and for repos without a changelog (infra; frontend until it has one).
-- Do not commit — print the Discord draft, update `docs/whats-new/index.md`, then offer to commit.
+- Do not commit — print the Discord draft, update `docs/whats-new/index.md`, write the Discord text to `docs/whats-new/discord/<edition-basename>.md` (the workflow posts it after merge), then offer to commit.
