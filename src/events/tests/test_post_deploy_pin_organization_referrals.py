@@ -38,3 +38,35 @@ def test_task_pins_an_organization_left_unpinned(django_user_model: t.Type[Revel
     org.refresh_from_db()
     assert org.referral_id == referral.pk
     assert output == "Pinned 1 organization(s) to their owner's referral."
+
+
+def test_task_never_overwrites_an_existing_pin(django_user_model: t.Type[RevelUser]) -> None:
+    """A pinned organization keeps its pin even when its current owner has another referral (#1669, #1668).
+
+    This is the state after an ownership transfer: the task must only fill null pins.
+    """
+    creator_referral = Referral.objects.create(
+        referral_code=ReferralCode.objects.create(
+            user=django_user_model.objects.create_user(username="r1@example.com", email="r1@example.com", password="p"),
+            code="PD1",
+        ),
+        referred_user=None,
+        revenue_share_percent=Decimal("10.00"),
+    )
+    new_owner = django_user_model.objects.create_user(username="n@example.com", email="n@example.com", password="p")
+    Referral.objects.create(
+        referral_code=ReferralCode.objects.create(
+            user=django_user_model.objects.create_user(username="r2@example.com", email="r2@example.com", password="p"),
+            code="PD2",
+        ),
+        referred_user=new_owner,
+        revenue_share_percent=Decimal("20.00"),
+    )
+    org = Organization.objects.create(name="Org", owner=new_owner)
+    Organization.objects.filter(pk=org.pk).update(referral=creator_referral)  # the creator's pin, kept on transfer
+
+    output = events_post_deploy._pin_organization_referrals()
+
+    org.refresh_from_db()
+    assert org.referral_id == creator_referral.pk
+    assert output == "Pinned 0 organization(s) to their owner's referral."
