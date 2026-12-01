@@ -24,6 +24,7 @@ KEPT = "kept"  # the row stays with the account
 
 EXPECTED: dict[str, str] = {
     "accounts.DietaryRestriction.user": DELETED,
+    "accounts.EmailChange.user": DELETED,  # old addresses are personal data; an erased account has nothing to undo
     "accounts.EmailVerificationReminderTracking.user": DELETED,
     "accounts.ExternalIdentity.user": DELETED,
     "accounts.GlobalBan.created_by": NULLED,
