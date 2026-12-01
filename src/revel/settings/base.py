@@ -125,6 +125,7 @@ INSTALLED_APPS = [
     "notifications",
     "wallet",
     "integrations",
+    "webhooks",
     "oauth",
 ]
 
