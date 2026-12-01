@@ -12,13 +12,13 @@ from decimal import ROUND_HALF_UP, Decimal
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Exists, OuterRef, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models import Referral, ReferralPayout
 from common.service.exchange_rate_service import convert_using_rates, get_latest_rates
-from events.models import MembershipPayment, Payment
+from events.models import MembershipPayment, Organization, Payment
 
 logger = structlog.get_logger(__name__)
 
@@ -46,7 +46,7 @@ def _calculate_net_fees(
     """
     fee_by_currency = (
         Payment.objects.filter(
-            ticket__event__organization__owner=referral.referred_user,
+            ticket__event__organization__referral=referral,
             status=Payment.PaymentStatus.SUCCEEDED,
             created_at__gte=period_start_dt,
             created_at__lt=period_end_dt,
@@ -57,7 +57,7 @@ def _calculate_net_fees(
 
     membership_fee_by_currency = (
         MembershipPayment.objects.filter(
-            subscription__organization__owner=referral.referred_user,
+            subscription__organization__referral=referral,
             status=MembershipPayment.PaymentStatus.SUCCEEDED,
             created_at__gte=period_start_dt,
             created_at__lt=period_end_dt,
@@ -142,10 +142,10 @@ def _create_payout_record(
 def calculate_payouts_for_period(period_start: datetime.date, period_end: datetime.date) -> PayoutResult:
     """Calculate referral payouts for a given period.
 
-    For each Referral, aggregates net platform fees (excluding VAT) from
-    succeeded ticket payments on events owned by the referred user's
-    organizations and from succeeded membership subscription payments on those
-    organizations, converts all amounts to DEFAULT_CURRENCY, then creates a
+    For each Referral pinned to at least one organization, aggregates net
+    platform fees (excluding VAT) from succeeded ticket payments on events of
+    the pinned organizations and from succeeded membership subscription payments
+    on those organizations, converts all amounts to DEFAULT_CURRENCY, then creates a
     ReferralPayout record with the referrer's revenue share applied.
 
     Falls back to gross platform_fee for historical ticket payments where
@@ -173,10 +173,10 @@ def calculate_payouts_for_period(period_start: datetime.date, period_end: dateti
     exchange_rate = get_latest_rates()
     rates = exchange_rate.rates
 
-    # ``referred_user`` is nulled when a referred user deletes their account
-    # (#796): the row is kept so the referrer's payout history stays linked, but
-    # there is no longer a user whose organizations could earn new fees.
-    for referral in Referral.objects.filter(referred_user__isnull=False).select_related("referred_user").iterator():
+    # Fees follow the organizations the referral is pinned to (#1669), not their current owner: an ownership
+    # change or the deletion of the referred user's account does not stop the referrer's share.
+    pinned = Organization.objects.filter(referral=OuterRef("pk"))
+    for referral in Referral.objects.filter(Exists(pinned)).iterator():
         net_fees = _calculate_net_fees(referral, period_start_dt, period_end_dt, rates, platform_currency)
 
         if not net_fees:

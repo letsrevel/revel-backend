@@ -5,6 +5,8 @@ from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -397,6 +399,26 @@ def test_confirm_account_deletion_success(user: RevelUser) -> None:
     account_service.confirm_account_deletion(token)
     # With CELERY_TASK_ALWAYS_EAGER=True, the task runs synchronously
     assert not RevelUser.objects.filter(id=user_id).exists()
+
+
+def test_confirm_account_deletion_locks_user_row_before_owner_check(user: RevelUser) -> None:
+    """The user row is locked FOR NO KEY UPDATE before the organization-ownership check (#1669).
+
+    Not ``transaction=True`` on purpose: the deletion task (dispatched on commit) takes its own account lock, which
+    would satisfy the assertion without the confirmation step's lock.
+    """
+    payload = schema.DeleteAccountJWTPayloadSchema(
+        user_id=user.id, email=user.email, exp=timezone.now() + settings.VERIFY_TOKEN_LIFETIME
+    )
+    token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
+
+    with CaptureQueriesContext(connection) as ctx:
+        account_service.confirm_account_deletion(token)
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    lock_at = next(i for i, sql in enumerate(sqls) if "accounts_reveluser" in sql and "FOR NO KEY UPDATE" in sql)
+    owner_check_at = next(i for i, sql in enumerate(sqls) if 'FROM "events_organization"' in sql)
+    assert lock_at < owner_check_at
 
 
 @patch("accounts.tasks.send_account_email.delay")

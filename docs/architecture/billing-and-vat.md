@@ -776,6 +776,20 @@ are silent. The disputes events must be subscribed on both endpoints; see the
 
 ## Referral Payout Statements
 
+The monthly calculation (`events.calculate_referral_payouts`) credits a referral with the platform fees of the
+organizations **pinned** to it (`Organization.referral`), not of the organizations its referred user owns today
+(#1669). An organization is pinned to its creator's referral when it is created, or when a referral for its owner
+is recorded later (a new referral only; later edits of a referral pin nothing, and its code and referred user are read-only in
+the admin). An ownership change never moves the pin. A referral that is pinned to an organization survives when the
+referred user deletes their account (`referral_cleanup`), so it keeps earning.
+
+Migration `0161` pins existing organizations. During a rolling deploy the old containers can still create
+organizations without a pin. The post-deploy task `pin-organization-referrals-1669` (`events/post_deploy.py`, ADR-0021)
+pins them: `deploy-rollout.sh` starts the runner only after the web rollout, when no old web container is left. That
+guarantee holds only for `deploy-rollout.sh`. If the runner starts while an old web container still serves (for
+example a plain `docker compose up -d`), run the pass by hand after it stops (ADR-0021 §3). To run the pass again by hand, use `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`. Do not run it
+after ownership transfers (#1668) exist: the current owner's referral is then no longer the right pin.
+
 When referral payouts are disbursed, Revel generates a document for each payout. The document type depends on whether the referrer is a B2B entity (has a validated VAT ID) or a B2C individual.
 
 ### B2B vs B2C Decision

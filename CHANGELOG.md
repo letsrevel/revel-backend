@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Referral payouts now follow the referral pinned to each organization when it is created, not the organization's current owner. A referral pinned to an organization keeps earning after the referred user deletes their account. Superusers may own more than one organization.
+
+### Deployment
+
+- A post-deploy task (`pin-organization-referrals-1669`) pins each organization to its owner's referral. With `deploy-rollout.sh` it runs after the web rollout, so it also covers organizations that old containers created while the deploy was in progress. With another deploy method, or to run it again: `manage.py pin_organization_referrals --dry-run`, then without `--dry-run`, after the last old web container stopped.
+
 ## [3.4.1] - 2026-12-01
 
 ### Changed

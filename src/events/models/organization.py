@@ -14,7 +14,7 @@ from django.utils.translation import gettext_lazy as _
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 
-from accounts.models import RevelUser
+from accounts.models import Referral, RevelUser
 from common.fields import MarkdownField
 from common.models import BillingPostalAddressMixin, StripeConnectMixin, TagAssignment, TaggableMixin, TimeStampedModel
 from events.utils.branding import OrganizationBranding
@@ -282,6 +282,18 @@ class Organization(
         on_delete=models.PROTECT,
         related_name="owned_organizations",
     )
+    referral = models.ForeignKey(
+        Referral,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="pinned_organizations",
+        help_text=(
+            "The referral that earns revenue share on this organization. Pinned from the creator's referral; "
+            "an ownership change does not move it."
+        ),
+    )
     staff_members = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         related_name="staff_organizations",
@@ -479,6 +491,12 @@ class Organization(
 
     class Meta:
         ordering = ["name"]
+
+    def save(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Pin the creator's referral on create, so referral payouts survive a later ownership change."""
+        if self._state.adding and self.referral_id is None:
+            self.referral = Referral.objects.filter(referred_user_id=self.owner_id).first()
+        super().save(*args, **kwargs)
 
     def cascaded_image_paths(self) -> list[str]:
         """The image paths of the events and series that the organization delete removes by cascade."""

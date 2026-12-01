@@ -260,6 +260,16 @@ nothing. The data-export task takes the same lock for the whole export.
   that overlaps the erasure itself can write a ticket without the snapshot; staff then see "Deleted user".
   The threaded tests are in `events/tests/test_account_erasure/test_serialization.py`.
 
+**Organization ownership (#1669, #1668).** A user owns at most one organization, except a superuser. The service
+enforces it, not the database: `organization_service.lock_user_and_check_can_own(user)` locks the user's row
+`FOR NO KEY UPDATE` and then checks `owned_organizations`, so two concurrent creates cannot both pass.
+`create_organization` calls it, and the ownership transfer (#1668) must call it for the new owner before it locks
+the `Organization` row: the user row comes first, as in the chain above (the chain does not list `Organization`).
+`confirm_account_deletion` takes the same user-row lock before its owner check; it is the place to cancel the
+user's open transfers. The helper also refuses an account that is erased or waits for its deletion (403), so a
+create that waited for the lock cannot commit an owner that the deletion task then cannot delete. The superuser
+admin can still assign any owner.
+
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:
 

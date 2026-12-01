@@ -50,6 +50,16 @@ def webhook_sync_task_id() -> str:
     return f"stripe-webhook-sync-{hashlib.sha256(payload.encode()).hexdigest()[:10]}"
 
 
+def _pin_organization_referrals() -> str:
+    """Pin organizations that old containers created without a pin during the rollout (#1669)."""
+    from accounts.models import Referral
+    from events.models import Organization
+    from events.utils.referral_pin import pin_unpinned_to_owner_referral
+
+    count = pin_unpinned_to_owner_referral(Organization, Referral)
+    return f"Pinned {count} organization(s) to their owner's referral."
+
+
 def register_post_deploy_tasks() -> None:
     """Register the events post-deploy tasks. Called from ``EventsConfig.ready``."""
     register(
@@ -69,5 +79,14 @@ def register_post_deploy_tasks() -> None:
             description="Sync Stripe webhook endpoints with the canonical event lists (once per list version, #1665)",
             run=_sync_webhooks,
             skip_reason=_sync_webhooks_skip_reason,
+        )
+    )
+    # Runs after the web rollout, so no old container still creates organizations without a pin (#1669).
+    register(
+        PostDeployTask(
+            id="pin-organization-referrals-1669",
+            release="3.5.0",
+            description="Pin organizations created during the rollout to their owner's referral (#1669)",
+            run=_pin_organization_referrals,
         )
     )
