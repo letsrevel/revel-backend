@@ -266,7 +266,7 @@ collected when its payment is `SUCCEEDED` or `REFUNDED`, because the platform fe
 net, VAT and gross (rows from before the net/VAT breakdown fall back to gross and are counted as
 legacy). Ticket and series-pass fees come from `Payment`, membership fees from `MembershipPayment`;
 MRR normalizes live (`ACTIVE`/`PAST_DUE`) subscriptions to a 30-day month. Platform fee credit notes
-are not subtracted. The same totals feed the [daily admin recap](notifications.md#daily-admin-recap).
+are not subtracted. The same totals feed the [operator summary](webhooks.md#summaries).
 
 ## Revenue & VAT Reporting
 

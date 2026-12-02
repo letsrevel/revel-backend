@@ -30,7 +30,7 @@ def applications_enabled() -> t.Iterator[None]:
 def _mock_dispatch() -> t.Iterator[MagicMock]:
     with (
         patch("accounts.tasks.send_account_email.delay"),
-        patch("accounts.tasks.notify_admin_new_referral_application.delay") as m,
+        patch("webhooks.service.operator_events.emit_referral_application_submitted") as m,
     ):
         yield m
 

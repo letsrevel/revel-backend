@@ -91,9 +91,6 @@ class SiteSettingsAdmin(SingletonModelAdmin, GuardedHistoryAdmin, ModelAdmin):  
     object_history_template = "simple_history/object_history.html"
     list_display = [
         "__str__",
-        "notify_user_joined",
-        "notify_guest_user_joined",
-        "notify_organization_created",
         "live_emails",
         "data_retention_days",
         "updated_at",
@@ -102,14 +99,7 @@ class SiteSettingsAdmin(SingletonModelAdmin, GuardedHistoryAdmin, ModelAdmin):  
     fieldsets = (
         (
             "Notifications",
-            {
-                "fields": (
-                    "notify_user_joined",
-                    "notify_guest_user_joined",
-                    "notify_organization_created",
-                    "live_emails",
-                )
-            },
+            {"fields": ("live_emails",)},
         ),
         ("Data Management", {"fields": ("data_retention_days",)}),
         ("URLs & Emails", {"fields": ("frontend_base_url", "internal_catchall_email")}),

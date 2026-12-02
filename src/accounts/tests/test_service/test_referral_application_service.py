@@ -42,7 +42,7 @@ def mock_email() -> t.Iterator[MagicMock]:
 
 @pytest.fixture
 def mock_pushover() -> t.Iterator[MagicMock]:
-    with patch("accounts.tasks.notify_admin_new_referral_application.delay") as m:
+    with patch("webhooks.service.operator_events.emit_referral_application_submitted") as m:
         yield m
 
 
@@ -73,7 +73,7 @@ class TestSubmitApplication:
         assert mock_email.call_args.args[0] == "referral_application_received"
         assert mock_email.call_args.args[1] == "a@example.com"
         assert mock_email.call_args.kwargs["context"] == {"code": "mycode"}
-        mock_pushover.assert_called_once_with(application_id=str(app.id))
+        mock_pushover.assert_called_once_with(app)
 
     def test_empty_note_after_sanitizing_is_422(self, applications_enabled: None) -> None:
         with pytest.raises(HttpError) as exc:

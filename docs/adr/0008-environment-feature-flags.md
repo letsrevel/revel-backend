@@ -70,7 +70,7 @@ operational/dev knobs from sprawling, a toggle belongs in exactly one of three p
 | --- | --- | --- | --- |
 | **`FEATURE_*` env flag** | A product capability toggled per deployment | `src/revel/settings/features.py` | `FEATURE_LLM_EVALUATION`, `FEATURE_TELEGRAM`, `FEATURE_MALWARE_SCAN`, `FEATURE_ORGANIZATION_CREATION`, `FEATURE_OBSERVABILITY` |
 | **Operational / dev toggle** | Profiling, throttling, test/CI behaviour, transport — *not* a product capability | its domain settings module (`base.py`, `email.py`, `celery.py`, `sso.py`, …) | `DEMO_MODE`, `SILK_PROFILER`, `DISABLE_THROTTLING`, `SYSTEM_TESTING`, `EMAIL_DRY_RUN`, `CELERY_TASK_ALWAYS_EAGER`, `SSO_SHOW_FORM_ON_ADMIN_PAGE` |
-| **`SiteSettings` (DB singleton)** | Runtime, admin-editable, no redeploy | `events` app, edited via admin | `notify_user_joined`, `notify_organization_created`, `live_emails` |
+| **`SiteSettings` (DB singleton)** | Runtime, admin-editable, no redeploy | `events` app, edited via admin | `live_emails`, `data_retention_days` (the `notify_*` flags were retired by #1680: operator webhook destinations replace them) |
 
 Guidance:
 

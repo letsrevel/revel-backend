@@ -10,46 +10,32 @@ from django.dispatch import receiver
 from accounts.dispatch import guest_converted
 from accounts.models import GlobalBan, RevelUser
 from accounts.service import referral_application_service
-from accounts.tasks import notify_admin_new_user_joined, notify_admin_new_user_joined_discord
-from common.models import SiteSettings
+from common.utils import on_commit_independent
 
 logger = structlog.get_logger(__name__)
 
 
-def _dispatch_user_joined_notifications(user: RevelUser, *, converted: bool = False) -> None:
-    """Queue the admin notifications for ``user`` once the surrounding transaction commits.
+def _emit_user_joined_on_commit(user: RevelUser, *, converted: bool = False) -> None:
+    """Emit the operator event for ``user`` once the surrounding transaction commits.
 
-    Guests only get Pushover (the Discord task counts registered users, which a guest does not change).
+    The referral row is created after the user row, in the same transaction. Emitting on commit lets the
+    payload carry the referrer.
     """
-    user_id = str(user.id)
-    user_email = user.email
-    is_guest = user.guest
+    from webhooks.service.operator_events import emit_user_joined
 
-    def _dispatch() -> None:
-        notify_admin_new_user_joined.delay(
-            user_id=user_id, user_email=user_email, is_guest=is_guest, converted=converted
-        )
-        if not is_guest:
-            notify_admin_new_user_joined_discord.delay(is_guest=False)
+    def emit_user_joined_event() -> None:
+        emit_user_joined(user, converted=converted)
 
-    transaction.on_commit(_dispatch)
-    logger.info(
-        "user_joined_notification_dispatched",
-        user_id=user_id,
-        is_guest=is_guest,
-        converted=converted,
-    )
+    # Independent: a failing emit must not skip the other commit callbacks of the same transaction.
+    on_commit_independent(emit_user_joined_event, "user_joined_event_emit_failed", user_id=str(user.id))
+    logger.info("user_joined_event_scheduled", user_id=str(user.id), is_guest=user.guest, converted=converted)
 
 
 @receiver(post_save, sender=RevelUser)
 def notify_admin_on_user_creation(
     sender: type[RevelUser], instance: RevelUser, created: bool, **kwargs: object
 ) -> None:
-    """Send admin notifications when a new user joins.
-
-    Standalone notification system that runs alongside the main notification
-    system. Registered users are gated by SiteSettings.notify_user_joined (Pushover + Discord) and guest
-    users by SiteSettings.notify_guest_user_joined (Pushover only).
+    """Emit the operator event (``user.registered`` or ``user.guest_created``) when a new user joins.
 
     Args:
         sender: The model class (RevelUser)
@@ -59,20 +45,13 @@ def notify_admin_on_user_creation(
     """
     if not created:
         return
-
-    site_settings = SiteSettings.get_solo()
-    enabled = site_settings.notify_guest_user_joined if instance.guest else site_settings.notify_user_joined
-    if not enabled:
-        logger.debug("user_joined_notification_disabled", user_id=str(instance.id))
-        return
-    _dispatch_user_joined_notifications(instance)
+    _emit_user_joined_on_commit(instance)
 
 
 @receiver(guest_converted)
 def notify_admin_on_guest_conversion(sender: type[RevelUser], user: RevelUser, **kwargs: object) -> None:
-    """A guest that becomes a registered user is a new registered user: notify like a signup."""
-    if SiteSettings.get_solo().notify_user_joined:
-        _dispatch_user_joined_notifications(user, converted=True)
+    """A guest that becomes a registered user is a new registered user: emit like a signup."""
+    _emit_user_joined_on_commit(user, converted=True)
 
 
 @receiver(pre_save, sender=RevelUser)

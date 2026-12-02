@@ -391,6 +391,11 @@ UNFOLD = {
                         "link": reverse_lazy("admin:integrations_tierlink_changelist"),
                     },
                     {
+                        "title": _("Webhook Destinations"),
+                        "icon": "notifications_active",
+                        "link": reverse_lazy("admin:webhooks_destination_changelist"),
+                    },
+                    {
                         "title": _("Webhook Deliveries"),
                         "icon": "webhook",
                         "link": reverse_lazy("admin:integrations_webhookdelivery_changelist"),

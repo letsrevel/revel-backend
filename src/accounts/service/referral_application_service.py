@@ -105,12 +105,14 @@ def submit_application(*, email: str, code: str, note: str) -> ReferralApplicati
         )
 
     application_id = str(application.id)
+    from webhooks.service.operator_events import emit_referral_application_submitted
+
+    emit_referral_application_submitted(application)
 
     def _dispatch() -> None:
         tasks.send_account_email.delay(
             tasks.AccountEmail.REFERRAL_APPLICATION_RECEIVED, email, context={"code": application.code}
         )
-        tasks.notify_admin_new_referral_application.delay(application_id=application_id)
 
     transaction.on_commit(_dispatch)
     logger.info("referral_application_submitted", application_id=application_id)

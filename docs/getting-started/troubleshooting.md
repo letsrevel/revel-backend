@@ -202,7 +202,7 @@ Most external services have safe defaults for local development. Here's what act
 |---------|---------|---------|---------|
 | Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRETS` (or legacy `STRIPE_WEBHOOK_SECRET`) | Test key (`sk_test_...`) | Paid ticket checkout |
 | Cloudflare Turnstile | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | unset (off) | Bot check on registration, guest RSVP and guest checkout. Both keys are required; a half-configured pair leaves it off with a warning |
-| Admin alerts | `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN`, `DISCORD_ADMIN_WEBHOOK_URL` | unset | Admin notifications and the daily recap; nothing is sent without keys |
+| Admin alerts | **Webhook Destinations** in Django admin | none | Admin notifications and the daily recap. `PUSHOVER_*` and `DISCORD_ADMIN_WEBHOOK_URL` are imported once at the upgrade, then ignored |
 | Token lifetimes | `ACCESS_TOKEN_LIFETIME_HOURS`, `REFRESH_TOKEN_LIFETIME_DAYS`, `REFRESH_TOKEN_REUSE_GRACE_SECONDS`, `VERIFY_TOKEN_LIFETIME_MINUTES` | `1`, `30`, `30`, `15` | Optional tuning of JWT and emailed-link lifetimes |
 | Telegram | `TELEGRAM_BOT_TOKEN` | `0000000000:AABBCCDD` | Telegram bot |
 | LLM Provider | `LLM_API_KEY`, `LLM_DEFAULT_MODEL` | Ollama local | Questionnaire AI evaluation (requires `FEATURE_LLM_EVALUATION=True`) |

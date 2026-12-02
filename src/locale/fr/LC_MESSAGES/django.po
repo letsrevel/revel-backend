@@ -9138,3 +9138,103 @@ msgstr "Tu ne peux pas supprimer ton compte tant qu'un changement d'adresse e-ma
 
 msgid "Your email address has been restored. Check that inbox to set a new password."
 msgstr "Ton adresse e-mail a été restaurée. Consulte cette boîte de réception pour définir un nouveau mot de passe."
+
+msgid "Attempts"
+msgstr "Tentatives"
+
+msgid "Could not reach Pushover to validate the credentials ({})."
+msgstr "Impossible de joindre Pushover pour valider les identifiants ({})."
+
+msgid "Created"
+msgstr "Créé"
+
+msgid "Credentials"
+msgstr "Identifiants"
+
+msgid "Disable selected destinations"
+msgstr "Désactiver les destinations sélectionnées"
+
+msgid "Discord thread id"
+msgstr "ID du fil Discord"
+
+msgid "Discord webhook URL"
+msgstr "URL du webhook Discord"
+
+msgid "Enable selected destinations"
+msgstr "Activer les destinations sélectionnées"
+
+msgid "Enter the credentials of the new destination."
+msgstr "Saisis les identifiants de la nouvelle destination."
+
+msgid "Error"
+msgstr "Erreur"
+
+msgid "Event"
+msgstr "Événement"
+
+msgid "Event types"
+msgstr "Types d’événement"
+
+msgid "HTTP status"
+msgstr "Statut HTTP"
+
+msgid "Health"
+msgstr "État"
+
+msgid "Leave empty to keep the stored value."
+msgstr "Laisse vide pour conserver la valeur enregistrée."
+
+msgid "No deliveries yet."
+msgstr "Aucune livraison pour l’instant."
+
+msgid "Pushover app token"
+msgstr "Jeton d’application Pushover"
+
+msgid "Pushover priority"
+msgstr "Priorité Pushover"
+
+msgid "Pushover user key"
+msgstr "Clé utilisateur Pushover"
+
+msgid "Recent deliveries"
+msgstr "Livraisons récentes"
+
+msgid "Send a test notification"
+msgstr "Envoyer une notification de test"
+
+msgid "Test sent to {}."
+msgstr "Test envoyé à {}."
+
+msgid "Test to {} failed: {}"
+msgstr "Le test vers {} a échoué : {}"
+
+msgid "Webhook Destinations"
+msgstr "Destinations de webhook"
+
+msgid "{} destinations disabled."
+msgstr "{} destinations désactivées."
+
+msgid "{} destinations enabled."
+msgstr "{} destinations activées."
+
+msgid "Clear the Discord thread id"
+msgstr "Effacer l'identifiant du fil Discord"
+
+msgid "Enter a valid IANA time zone, for example Europe/Vienna."
+msgstr "Saisis un fuseau horaire IANA valide, par exemple Europe/Vienna."
+
+msgid "Enter a new thread id or clear it, not both."
+msgstr "Saisis un nouvel identifiant de fil ou efface-le, pas les deux."
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Destinations"
+msgstr "Destinations"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Send test"
+msgstr "Envoyer le test"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+#, python-format
+msgid "This sends one test message to the destination \"%(name)s\"."
+msgstr "Cela envoie un message de test à la destination « %(name)s »."

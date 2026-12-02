@@ -3,11 +3,9 @@
 import typing as t
 from datetime import UTC, datetime
 from decimal import Decimal
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import httpx
 import pytest
-from django.test import override_settings
 from freezegun import freeze_time
 
 from accounts.models import RevelUser
@@ -217,74 +215,39 @@ def test_format_fits_pushover_limit_with_long_names_and_many_currencies() -> Non
     assert "x" * 41 not in text  # names are clipped to 40 chars
 
 
-def _ok() -> MagicMock:
-    response = MagicMock(spec=httpx.Response)
-    response.raise_for_status.return_value = None
-    return response
+def test_is_empty_and_weekly_label() -> None:
+    base = {
+        "start": datetime(2026, 11, 16, tzinfo=UTC),
+        "end": datetime(2026, 11, 23, tzinfo=UTC),
+        "registered_users": 0,
+        "guest_users": 0,
+        "organization_names": [],
+        "events": 0,
+        "tickets": 0,
+        "rsvps": 0,
+        "payments": admin_recap_service.PaymentTotals(),
+        "membership_payments": admin_recap_service.PaymentTotals(),
+    }
+    empty = admin_recap_service.DailyRecap(**base)  # type: ignore[arg-type]
+    assert admin_recap_service.is_empty(empty)
+    assert admin_recap_service.format_daily_recap(empty, label="weekly").startswith("Revel weekly recap — Mon 16 Nov")
+    for key, value in {"rsvps": 1, "organization_names": ["O"], "guest_users": 1}.items():
+        assert not admin_recap_service.is_empty(admin_recap_service.DailyRecap(**{**base, key: value}))  # type: ignore[arg-type]
 
 
-def _status_error(status: int) -> httpx.HTTPStatusError:
-    return httpx.HTTPStatusError("boom", request=MagicMock(), response=MagicMock(status_code=status))
+def test_build_with_explicit_window(django_user_model: type[RevelUser]) -> None:
+    with freeze_time("2026-03-01 12:00:00"):
+        django_user_model.objects.create_user(username="w", email="w@x.com", password="x")
+    start, end = datetime(2026, 2, 28, tzinfo=UTC), datetime(2026, 3, 2, tzinfo=UTC)
+
+    recap = admin_recap_service.build_daily_recap(NOW, start=start, end=end)
+
+    assert (recap.start, recap.end, recap.registered_users) == (start, end, 1)
 
 
-@override_settings(PUSHOVER_USER_KEY="k", PUSHOVER_APP_TOKEN="t", DISCORD_ADMIN_WEBHOOK_URL="https://example.com/hook")
-def test_beat_task_queues_each_configured_channel() -> None:
-    with (
-        patch("events.tasks.admin_recap.send_admin_recap_pushover.delay") as pushover,
-        patch("events.tasks.admin_recap.send_admin_recap_discord.delay") as discord,
-    ):
-        result = send_daily_admin_recap()
-
-    assert result == {"pushover": "queued", "discord": "queued"}
-    assert "Revel daily recap" in pushover.call_args.args[0]
-    assert discord.call_args.args[0] == pushover.call_args.args[0]
-
-
-@override_settings(PUSHOVER_USER_KEY="", PUSHOVER_APP_TOKEN="", DISCORD_ADMIN_WEBHOOK_URL=None)
-def test_beat_task_skips_unconfigured_channels() -> None:
-    with (
-        patch("events.tasks.admin_recap.send_admin_recap_pushover.delay") as pushover,
-        patch("events.tasks.admin_recap.send_admin_recap_discord.delay") as discord,
-    ):
-        result = send_daily_admin_recap()
-
-    assert result == {"pushover": "skipped", "discord": "skipped"}
-    pushover.assert_not_called()
-    discord.assert_not_called()
-
-
-@override_settings(PUSHOVER_USER_KEY="k", PUSHOVER_APP_TOKEN="t", DISCORD_ADMIN_WEBHOOK_URL="https://example.com/hook")
-def test_channel_tasks_post_expected_payloads() -> None:
-    with patch("events.tasks.admin_recap.httpx.post", return_value=_ok()) as post:
-        assert send_admin_recap_pushover("hello")["status"] == "sent"
-        assert send_admin_recap_discord("hello")["status"] == "sent"
-
-    assert post.call_args_list[0].kwargs["data"]["message"] == "hello"
-    assert post.call_args_list[1].kwargs["json"] == {"content": "hello", "allowed_mentions": {"parse": []}}
-
-
-@override_settings(DISCORD_ADMIN_WEBHOOK_URL="https://example.com/hook")
-def test_channel_task_does_not_retry_on_4xx() -> None:
-    response = _ok()
-    response.raise_for_status.side_effect = _status_error(400)
-    with (
-        patch("events.tasks.admin_recap.httpx.post", return_value=response),
-        patch.object(send_admin_recap_discord, "retry") as retry,
-    ):
-        result = send_admin_recap_discord("hello")
-
-    assert result == {"status": "failed", "channel": "discord"}
-    retry.assert_not_called()
-
-
-@pytest.mark.parametrize("failure", [_status_error(503), httpx.ConnectTimeout("slow")])
-@override_settings(DISCORD_ADMIN_WEBHOOK_URL="https://example.com/hook")
-def test_channel_task_retries_on_5xx_and_network_errors(failure: Exception) -> None:
-    with (
-        patch("events.tasks.admin_recap.httpx.post", side_effect=failure),
-        patch.object(send_admin_recap_discord, "retry", side_effect=RuntimeError("retried")) as retry,
-        pytest.raises(RuntimeError, match="retried"),
-    ):
-        send_admin_recap_discord("hello")
-
-    retry.assert_called_once()
+def test_retired_recap_tasks_do_nothing() -> None:
+    with patch("httpx.post") as post:
+        assert send_daily_admin_recap()["reason"] == "moved_to_webhooks"
+        assert send_admin_recap_pushover("hi")["status"] == "skipped"
+        assert send_admin_recap_discord("hi")["status"] == "skipped"
+    post.assert_not_called()

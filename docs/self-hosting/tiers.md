@@ -192,10 +192,14 @@ every signup). `GET /api/version` exposes the site key so the frontend renders t
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` | unset | Push alerts to platform admins via Pushover |
-| `DISCORD_ADMIN_WEBHOOK_URL` | unset | Post the same admin alerts to a Discord channel |
+| `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` | unset | Read once, at the upgrade to the webhooks admin (migration `webhooks/0003`). Alertmanager still uses them. |
+| `DISCORD_ADMIN_WEBHOOK_URL` | unset | Read once, at the same upgrade. |
 
-The daily admin recap runs at 09:00 Europe/Vienna and sends nothing when no channel is configured.
+Admin alerts and the daily recap are now **Webhook Destinations** in Django admin
+(see [Outbound Webhooks](../architecture/webhooks.md#operator-scope)). The upgrade imports the values above
+and the `SiteSettings` notification flags once. Check the admin after upgrading: a value that fails validation
+is skipped, and the migration output names the skipped provider. After the upgrade, changes to these variables
+have no effect on the alerts.
 
 ### Payments (Stripe)
 

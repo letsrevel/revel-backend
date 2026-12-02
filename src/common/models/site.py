@@ -36,6 +36,8 @@ class SiteSettings(SingletonModel):
         ERROR = "error"
         CRITICAL = "critical"
 
+    # The three notify_* flags are no longer read: webhooks/0003 imported them once into operator destinations.
+    # Removal: #1685 (the columns stay until then, so a rolling deploy can still read them).
     notify_user_joined = models.BooleanField(
         default=False, help_text="Send a notification when a new registered (non-guest) user joins the platform."
     )

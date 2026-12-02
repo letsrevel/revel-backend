@@ -1,4 +1,7 @@
-"""Daily platform-activity recap for the admin (Pushover + Discord).
+"""Platform-activity recap for the operator (#1680).
+
+It feeds the webhooks operator summary (``webhooks.service.summaries``): the builder counts what was created
+in a window (the previous local day by default) and the formatter renders it as plain text.
 
 Lives in ``events`` because it aggregates across ``accounts`` and ``events`` models, and
 ``common`` must never import from apps.
@@ -61,15 +64,24 @@ def _totals(rows: t.Iterable[t.Mapping[str, t.Any]]) -> PaymentTotals:
     return PaymentTotals(count=count, by_currency=dict(sorted(by_currency.items())))
 
 
-def build_daily_recap(now: datetime.datetime | None = None) -> DailyRecap:
-    """Count what was created during the previous local calendar day.
+def build_daily_recap(
+    now: datetime.datetime | None = None,
+    *,
+    start: datetime.datetime | None = None,
+    end: datetime.datetime | None = None,
+) -> DailyRecap:
+    """Count what was created in ``[start, end)``, or during the previous local calendar day.
+
+    Pass both ``start`` and ``end`` for a custom window (for example, a weekly summary). Otherwise the window
+    is the previous local day relative to ``now``.
 
     "Collected" payments are SUCCEEDED or REFUNDED, the same definition as the fee totals. Ticket payments are
     bucketed by ``created_at`` (``Payment`` has no paid timestamp; checkout creates it and it succeeds minutes
     later, while ``updated_at`` moves on refund). Membership payments use ``occurred_at``, falling back to
     ``created_at``.
     """
-    start, end = previous_local_day_window(now)
+    if start is None or end is None:
+        start, end = previous_local_day_window(now)
     window = {"created_at__gte": start, "created_at__lt": end}
     user_counts = RevelUser.objects.filter(date_joined__gte=start, date_joined__lt=end).aggregate(
         guests=Count("pk", filter=Q(guest=True)),
@@ -130,10 +142,30 @@ def _org_line(names: list[str], fixed_len: int) -> str:
     return f"Orgs: {len(names)}"
 
 
-def format_daily_recap(recap: DailyRecap) -> str:
-    """Render the recap as a compact plain-text message of at most ``MAX_MESSAGE_LEN`` characters."""
+def is_empty(recap: DailyRecap) -> bool:
+    """Return True when nothing happened in the window (all counts zero, no names, payments or fees)."""
+    return not (
+        recap.registered_users
+        or recap.guest_users
+        or recap.organization_names
+        or recap.events
+        or recap.tickets
+        or recap.rsvps
+        or recap.payments.count
+        or recap.membership_payments.count
+        or recap.fees
+    )
+
+
+def format_daily_recap(recap: DailyRecap, label: str = "daily") -> str:
+    """Render the recap as a compact plain-text message of at most ``MAX_MESSAGE_LEN`` characters.
+
+    Args:
+        recap: The recap to render.
+        label: The cadence word in the first line (``daily`` or ``weekly``).
+    """
     head = [
-        f"Revel daily recap — {recap.start:%a %d %b %Y}",
+        f"Revel {label} recap — {recap.start:%a %d %b %Y}",
         f"Users: {recap.registered_users} registered, {recap.guest_users} guests",
     ]
     tail = [
