@@ -10,6 +10,7 @@ from django.dispatch import receiver
 from events.models import (
     DEFAULT_TICKET_TIER_NAME,
     Event,
+    OrganizationMilestone,
     TicketTier,
 )
 from events.service import (
@@ -65,6 +66,38 @@ def capture_event_old_status(sender: type[Event], instance: Event, **kwargs: t.A
         except Event.DoesNotExist:
             # Event was deleted between check and fetch (race condition) - skip silently
             pass
+
+
+@receiver(pre_save, sender=Event)
+def capture_first_publish_candidate(
+    sender: type[Event], instance: Event, update_fields: t.Iterable[str] | None = None, **kwargs: t.Any
+) -> None:
+    """Flag a save that moves an event to OPEN, for the first-event-published milestone.
+
+    This does not use ``suppress_event_notifications``: the milestone is a fact, and it holds for events that
+    recurrence creates too. The old status is read only for an existing event that is saved as OPEN.
+    """
+    instance._first_publish_candidate = False  # type: ignore[attr-defined]
+    if instance.status != Event.EventStatus.OPEN or (update_fields is not None and "status" not in update_fields):
+        return
+    if instance._state.adding:
+        instance._first_publish_candidate = True  # type: ignore[attr-defined]
+        return
+    old_status = Event.objects.filter(pk=instance.pk).values_list("status", flat=True).first()
+    instance._first_publish_candidate = old_status is not None and old_status != Event.EventStatus.OPEN  # type: ignore[attr-defined]
+
+
+@receiver(post_save, sender=Event)
+def handle_first_event_published(sender: type[Event], instance: Event, **kwargs: t.Any) -> None:
+    """Record the first-event-published milestone and emit the operator event once per organization."""
+    if not getattr(instance, "_first_publish_candidate", False):
+        return
+    instance._first_publish_candidate = False  # type: ignore[attr-defined]
+    if not OrganizationMilestone.record(instance.organization, OrganizationMilestone.Kind.FIRST_EVENT_PUBLISHED):
+        return
+    from webhooks.service.operator_events import emit_first_event_published  # webhooks imports events models
+
+    emit_first_event_published(instance)
 
 
 def _should_notify_followers_for_event(event: Event, created: bool) -> bool:
