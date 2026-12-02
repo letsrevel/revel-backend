@@ -45,13 +45,24 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
         )
 
 
+def lock_enabled_state(destination: Destination) -> None:
+    """Lock the destination row and reload ``enabled`` and ``disabled_reason`` into ``destination``.
+
+    Call it inside a transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
+    """
+    locked = Destination.objects.select_for_update().only("enabled", "disabled_reason").get(pk=destination.pk)
+    destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
+
+
 def disable_by_admin(destination: Destination) -> None:
     """Disable a destination as a Revel admin. Its organization cannot enable it again.
 
     The owner of an organization destination is told once, when the admin lock starts.
     """
-    newly_locked = destination.enabled or destination.disabled_reason != DISABLED_BY_ADMIN
-    set_enabled(destination, False, reason=DISABLED_BY_ADMIN)
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        newly_locked = destination.enabled or destination.disabled_reason != DISABLED_BY_ADMIN
+        set_enabled(destination, False, reason=DISABLED_BY_ADMIN)
     if newly_locked and destination.scope == Destination.Scope.ORGANIZATION:
         notify_destination_disabled(destination, DISABLED_BY_ADMIN)
 

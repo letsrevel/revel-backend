@@ -21,9 +21,19 @@ from webhooks.exceptions import (
     ProviderMismatchError,
 )
 from webhooks.models import Destination
-from webhooks.service.destinations import DISABLED_BY_ADMIN, DISABLED_BY_ORGANIZATION, apply_credentials, set_enabled
+from webhooks.service.destinations import (
+    DISABLED_BY_ADMIN,
+    DISABLED_BY_ORGANIZATION,
+    apply_credentials,
+    lock_enabled_state,
+    set_enabled,
+)
 from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
-from webhooks.service.test_send import TEST_TYPE
+from webhooks.service.test_send import TEST_TYPE, TestResult, send_test
+
+
+def _operator_locked() -> DisabledByOperatorError:
+    return DisabledByOperatorError(str(_("A Revel admin disabled this destination. Contact Revel support.")))
 
 
 def subscribable_org_event_types() -> frozenset[str]:
@@ -124,7 +134,10 @@ def update_destination(
         InvalidCredentialsError: The merged credentials are not valid. Nothing is saved.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
         DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
+        DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
     """
+    if destination.disabled_reason == DISABLED_BY_ADMIN:
+        raise _operator_locked()
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     fields = ["updated_at"]
@@ -142,8 +155,10 @@ def update_destination(
         target_changed = _target_credentials(destination.get_credentials()) != _target_credentials(snapshot)
         fields += ["credentials", "target_hint"]
     with transaction.atomic():
+        locked = Destination.objects.select_for_update().only("credentials", "disabled_reason").get(pk=destination.pk)
+        if locked.disabled_reason == DISABLED_BY_ADMIN:
+            raise _operator_locked()
         if credentials is not None:
-            locked = Destination.objects.select_for_update().only("credentials").get(pk=destination.pk)
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
                 raise DestinationChangedError(str(_("The destination was changed meanwhile. Reload and try again.")))
@@ -159,9 +174,11 @@ def enable_destination(destination: Destination) -> None:
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
     """
-    if destination.disabled_reason == DISABLED_BY_ADMIN:
-        raise DisabledByOperatorError(str(_("A Revel admin disabled this destination. Contact Revel support.")))
-    set_enabled(destination, True)
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        if destination.disabled_reason == DISABLED_BY_ADMIN:
+            raise _operator_locked()
+        set_enabled(destination, True)
 
 
 def disable_destination(destination: Destination) -> None:
@@ -169,9 +186,22 @@ def disable_destination(destination: Destination) -> None:
 
     A destination a Revel admin disabled keeps that reason, so the organization cannot lift the lock.
     """
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        if destination.disabled_reason == DISABLED_BY_ADMIN:
+            return
+        set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
+
+
+def test_destination(destination: Destination) -> TestResult:
+    """Send a test notification now, with a total budget of 5 s.
+
+    Raises:
+        DisabledByOperatorError: A Revel admin disabled the destination. Nothing is sent.
+    """
     if destination.disabled_reason == DISABLED_BY_ADMIN:
-        return
-    set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
+        raise _operator_locked()
+    return send_test(destination, total_timeout=5.0)
 
 
 def delete_destination(destination: Destination) -> None:

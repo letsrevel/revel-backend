@@ -22,7 +22,6 @@ from webhooks import schema
 from webhooks.exception_handlers import WebhookErrorSchema
 from webhooks.models import Delivery, Destination
 from webhooks.service import org_destinations
-from webhooks.service.test_send import send_test
 
 from .base import OrganizationAdminBaseController
 
@@ -156,13 +155,16 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/test",
         url_name="test_webhook_destination",
-        response=schema.TestSendResultSchema,
+        response={200: schema.TestSendResultSchema, 400: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
         throttle=WebhookTestSendThrottle(),
     )
     def test_destination(self, slug: str, destination_id: UUID) -> schema.TestSendResultSchema:
-        """Send a test notification now. No delivery row is written and no failure counter changes."""
-        result = send_test(self.get_destination(slug, destination_id), total_timeout=5.0)
+        """Send a test notification now. No delivery row is written and no failure counter changes.
+
+        A destination a Revel admin disabled gets no test.
+        """
+        result = org_destinations.test_destination(self.get_destination(slug, destination_id))
         return schema.TestSendResultSchema(ok=result.ok, error_class=result.error_class, status=result.status)
 
     @route.get(

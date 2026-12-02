@@ -522,6 +522,30 @@ def test_send_test_network_failure(organization_owner_client: Client, base: str,
     assert destination.consecutive_failures == 0
 
 
+def test_patch_refused_when_an_admin_disabled_it(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    Destination.objects.filter(pk=destination.pk).update(enabled=False, disabled_reason=DISABLED_BY_ADMIN)
+    result = organization_owner_client.patch(
+        f"{base}/destinations/{destination.pk}", {"name": "renamed"}, content_type="application/json"
+    )
+    assert result.status_code == 400
+    assert result.json()["code"] == "disabled_by_operator"
+    destination.refresh_from_db()
+    assert destination.name != "renamed"
+
+
+def test_send_test_refused_when_an_admin_disabled_it(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    Destination.objects.filter(pk=destination.pk).update(enabled=False, disabled_reason=DISABLED_BY_ADMIN)
+    with patch("webhooks.service.test_send.safe_request", return_value=response(204)) as request:
+        result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/test")
+    assert result.status_code == 400
+    assert result.json()["code"] == "disabled_by_operator"
+    request.assert_not_called()
+
+
 # --- deliveries ---------------------------------------------------------------------------------------------
 
 

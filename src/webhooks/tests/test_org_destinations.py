@@ -16,6 +16,7 @@ from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
     DestinationChangedError,
     DestinationLimitError,
+    DisabledByOperatorError,
     InvalidEventTypesError,
     ProviderMismatchError,
 )
@@ -166,6 +167,47 @@ def test_set_enabled_reason() -> None:
     destination_service.set_enabled(dest, False)
     dest.refresh_from_db()
     assert dest.disabled_reason == destination_service.DISABLED_BY_ADMIN
+
+
+def _lock_behind(dest: Destination) -> None:
+    """Simulate an admin disable that commits after ``dest`` was loaded: ``dest`` keeps the stale state."""
+    Destination.objects.filter(pk=dest.pk).update(enabled=False, disabled_reason=destination_service.DISABLED_BY_ADMIN)
+
+
+def test_enable_rechecks_the_admin_lock_on_the_row(organization: Organization) -> None:
+    dest = _create(organization)
+    _lock_behind(dest)
+    with pytest.raises(DisabledByOperatorError):
+        org_destinations.enable_destination(dest)
+    dest.refresh_from_db()
+    assert dest.enabled is False
+    assert dest.disabled_reason == destination_service.DISABLED_BY_ADMIN
+
+
+def test_disable_keeps_an_admin_lock_set_meanwhile(organization: Organization) -> None:
+    dest = _create(organization)
+    _lock_behind(dest)
+    org_destinations.disable_destination(dest)
+    dest.refresh_from_db()
+    assert dest.disabled_reason == destination_service.DISABLED_BY_ADMIN
+
+
+def test_update_rechecks_the_admin_lock_on_the_row(organization: Organization) -> None:
+    dest = _create(organization)
+    name = dest.name
+    _lock_behind(dest)
+    with pytest.raises(DisabledByOperatorError):
+        org_destinations.update_destination(dest, name="renamed")
+    dest.refresh_from_db()
+    assert dest.name == name
+
+
+def test_disable_by_admin_does_not_notify_twice_for_a_stale_copy(organization: Organization) -> None:
+    dest = _create(organization)
+    _lock_behind(dest)
+    with patch("webhooks.service.destinations.notify_destination_disabled") as notify:
+        destination_service.disable_by_admin(dest)
+    notify.assert_not_called()
 
 
 def test_send_test_passes_timeout_and_keeps_counters() -> None:
