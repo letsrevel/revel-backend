@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Account deletion and erasure now blank the applicant email and note of the referral applications of the account (#1689). This covers rows that are linked to the account, and rows that are not linked but have a current or recorded past email of the account (also a `+tag` or Gmail dot variant). The row stays, with its status, code and dates. A row whose mailbox belongs to another live account is not changed. The `referral.application_submitted` webhook payloads of these applications lose their email and note too.
+- Account deletion and erasure now blank the applicant email and note of the referral applications of the account (#1689). This covers rows that are linked to the account, and rows that are not linked but have a verified current email, or a recorded past email, of the account (also a `+tag` or Gmail dot variant). An unverified account does not match unlinked rows. The row stays, with its status, code and dates. A row whose mailbox belongs to another live account is not changed. The `referral.application_submitted` webhook payloads of these applications lose their email and note too.
 
 ### Deployment
 

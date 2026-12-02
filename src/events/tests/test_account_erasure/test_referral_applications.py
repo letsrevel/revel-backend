@@ -2,13 +2,17 @@
 
 import typing as t
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 from django.utils import timezone
 
+from accounts.exceptions import ReferralApplicationConflictError
 from accounts.models import EmailChange, ReferralApplication, RevelUser
+from accounts.service import account_erasure, referral_application_service
 from accounts.tasks import delete_user_account
 from common.email_backend import erased_placeholder_email
+from common.models import SiteSettings
 from events.models import Event
 from events.tests.test_account_erasure.conftest import make_ticket
 from webhooks.models import OutboundEvent
@@ -225,3 +229,99 @@ def test_application_webhook_payload_of_an_unlinked_application_is_redacted(
     assert "email" not in event.payload
     assert "note" not in event.payload
     assert event.payload["code"] == "WEBHOOK1"
+
+
+def test_unverified_account_does_not_blank_the_application_of_a_tagged_variant_of_its_address(
+    revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """An unverified signup at victim+x@ proved nothing, so the unlinked row of victim@ stays."""
+    squatter = revel_user_factory.create_user(
+        username="victim+x@example.com", email="victim+x@example.com", email_verified=False
+    )
+    application = _apply("victim@example.com", "SQUAT001", status=ReferralApplication.Status.APPROVED)
+
+    _erase(squatter, django_capture_on_commit_callbacks)
+
+    _assert_untouched(application, "victim@example.com")
+
+
+def test_verified_tagged_address_blanks_the_row_of_the_plain_mailbox(
+    revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The mailbox is normalized on the user's side: a verified foo+x@ matches a row of foo@."""
+    user = revel_user_factory.create_user(username="foo+x@example.com", email="foo+x@example.com", email_verified=True)
+    application = _apply("foo@example.com", "NORMAL01")
+
+    _erase(user, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+
+
+def test_live_account_with_another_tag_of_the_mailbox_spares_the_row(
+    revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The mailbox is normalized on the other account's side too: foo+y@ shields a row of foo@."""
+    user = revel_user_factory.create_user(username="foo+x@example.com", email="foo+x@example.com", email_verified=True)
+    revel_user_factory.create_user(username="foo+y@example.com", email="foo+y@example.com")
+    application = _apply("foo@example.com", "NORMAL02")
+
+    _erase(user, django_capture_on_commit_callbacks)
+
+    _assert_untouched(application, "foo@example.com")
+
+
+def test_gmail_dot_variant_is_blanked(revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any) -> None:
+    """Gmail ignores dots in the local part."""
+    user = revel_user_factory.create_user(username="ab.cd@gmail.com", email="ab.cd@gmail.com", email_verified=True)
+    application = _apply("abcd@gmail.com", "GMAIL001")
+
+    _erase(user, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+
+
+def _blocked_application(holder: RevelUser) -> ReferralApplication:
+    return _apply(holder.email, "BLOCKED1", status=ReferralApplication.Status.BLOCKED)
+
+
+def test_blocked_row_keeps_the_block_key_when_the_switch_is_on(
+    holder: RevelUser,
+    revel_user_factory: t.Any,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """Switch on: email and note go, the block stays in force for the address."""
+    monkeypatch.setattr(account_erasure, "KEEP_BLOCK_KEY_ON_BLOCKED", True)
+    site = SiteSettings.get_solo()
+    site.referral_applications_enabled = True
+    site.save(update_fields=["referral_applications_enabled"])
+    admin = revel_user_factory.create_user(username="admin@example.com", email="admin@example.com")
+    application = _blocked_application(holder)
+    address = holder.email
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    application.refresh_from_db()
+    assert application.email == erased_placeholder_email(application.pk.hex)
+    assert application.note == ""
+    assert application.normalized_email == address
+    assert referral_application_service.submit_application(email=address, code="AGAIN001", note="hi") is None
+    with pytest.raises(ReferralApplicationConflictError):
+        referral_application_service.create_invite(
+            email=address, code="AGAIN002", revenue_share_percent=Decimal("10"), note="", actor=admin
+        )
+
+
+def test_blocked_row_is_fully_blanked_when_the_switch_is_off(
+    holder: RevelUser, monkeypatch: pytest.MonkeyPatch, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """Switch off: the row is blanked like any other and the block no longer applies."""
+    monkeypatch.setattr(account_erasure, "KEEP_BLOCK_KEY_ON_BLOCKED", False)
+    application = _blocked_application(holder)
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+    assert not ReferralApplication.objects.filter(
+        normalized_email="holder@example.com", status=ReferralApplication.Status.BLOCKED
+    ).exists()
