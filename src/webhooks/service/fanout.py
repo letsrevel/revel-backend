@@ -24,7 +24,7 @@ def fan_out(event_id: UUID | str) -> list[UUID]:
             return []
         if event.type not in CATALOG:
             # A worker older than the emitter (rolling deploy): leave the event unfanned for the relay to retry
-            # on an upgraded worker. ponytail: a type removed from the catalog is retried until retention.
+            # on an upgraded worker. A relay of the same release skips the type, so it stays until retention.
             logger.warning("webhooks_fan_out_unknown_type", type=event.type)
             return []
         destination_ids = _matching_destination_ids(event)

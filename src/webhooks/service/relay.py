@@ -5,6 +5,7 @@ from uuid import UUID
 
 from django.db.models import Q
 
+from webhooks.catalog import CATALOG
 from webhooks.models import Delivery, OutboundEvent
 
 # ponytail: at most 500 ids per relay run, the next run takes the rest. Upgrade path: page through them.
@@ -27,9 +28,13 @@ def due_destination_ids(now: datetime) -> list[UUID]:
 
 
 def unfanned_event_ids(now: datetime, grace: timedelta = UNFANNED_GRACE) -> list[UUID]:
-    """Return the events that were not fanned out within the grace period."""
+    """Return the events that were not fanned out within the grace period.
+
+    Only types this worker knows: an event of a newer type waits for an upgraded relay, and old events of an
+    unknown type can never fill the page and starve the healing of known ones.
+    """
     return list(
-        OutboundEvent.objects.filter(fanned_out_at__isnull=True, created_at__lte=now - grace)
+        OutboundEvent.objects.filter(fanned_out_at__isnull=True, created_at__lte=now - grace, type__in=list(CATALOG))
         .order_by("created_at")
         .values_list("id", flat=True)[:RELAY_LIMIT]
     )

@@ -39,6 +39,7 @@ logger = structlog.get_logger(__name__)
 MAX_BATCHES = 5
 MAX_DRAIN_SECONDS = 60
 LEASE = timedelta(seconds=360)  # Longer than the 300 s Celery hard time limit.
+UNKNOWN_TYPE_DELAY = timedelta(minutes=1)
 
 
 @dataclasses.dataclass
@@ -148,6 +149,12 @@ def _render_rows(destination: Destination, claimed: list[Delivery]) -> dict[UUID
     """Render each claimed delivery. A row that cannot render fails alone; the others still go."""
     rendered: dict[UUID, RenderedItem] = {}
     for delivery in claimed:
+        if delivery.event.type not in catalog.CATALOG:
+            # A worker older than the emitter (rolling deploy): give the row back for an upgraded worker.
+            # ponytail: a type removed from the catalog is released every minute until retention.
+            release_unsent([delivery.id], timezone.now() + UNKNOWN_TYPE_DELAY)
+            logger.warning("webhooks_render_unknown_type", destination_id=str(destination.pk))
+            continue
         try:
             rendered[delivery.id] = catalog.render(delivery.event, destination)
         except Exception as exc:  # noqa: BLE001 - one bad event must not fail the batch. Log the class only.

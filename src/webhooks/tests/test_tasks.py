@@ -77,6 +77,25 @@ def test_relay_ignores_fresh_unfanned_events(sent: list[tuple[str, tuple[t.Any, 
     assert sent == []
 
 
+def test_relay_skips_unknown_types_so_they_cannot_starve_known_ones(
+    monkeypatch: pytest.MonkeyPatch, sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]]
+) -> None:
+    """Older unfanned events of a type this worker does not know never fill the relay page."""
+    from webhooks.service import relay
+
+    monkeypatch.setattr(relay, "RELAY_LIMIT", 2)
+    now = timezone.now()
+    for i in range(2):
+        unknown = OutboundEvent.objects.create(type="future.type", payload={}, dedup_key=f"unknown-{i}")
+        OutboundEvent.objects.filter(pk=unknown.pk).update(created_at=now - timedelta(hours=2))
+    known = OutboundEvent.objects.create(type="test.ping", payload={}, dedup_key="known")
+    OutboundEvent.objects.filter(pk=known.pk).update(created_at=now - timedelta(minutes=5))
+
+    tasks.relay()
+
+    assert sent == [("webhooks.fan_out", (str(known.pk),), {})]
+
+
 def test_every_webhooks_task_routes_to_the_configured_queue() -> None:
     """The app uses CELERY_TASK_ROUTES, whose ``webhooks.*`` glob sends every webhooks task to WEBHOOKS_QUEUE."""
     assert app.conf.task_routes == settings.CELERY_TASK_ROUTES == {"webhooks.*": {"queue": settings.WEBHOOKS_QUEUE}}

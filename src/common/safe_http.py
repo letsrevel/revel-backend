@@ -233,8 +233,10 @@ def resolve_target(
     except ValueError:
         try:
             addresses = [ipaddress.ip_address(a) for a in _resolve(host, port)]
-        except (OSError, UnicodeError, ValueError) as e:
+        except OSError as e:
             raise UnresolvableHostError("host does not resolve") from e
+        except ValueError as e:  # UnicodeError (bad IDNA name) or a malformed answer: permanent
+            raise BlockedTargetError("invalid host") from e
     if not addresses:
         raise UnresolvableHostError("host does not resolve")
     if not all(_is_allowed_address(a, allow_private=allow_private) for a in addresses):

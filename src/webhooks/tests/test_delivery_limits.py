@@ -197,6 +197,22 @@ def test_render_error_does_not_crash_the_drain(send: MagicMock) -> None:
     assert Delivery.objects.filter(status="succeeded").count() == 10
 
 
+def test_unknown_type_is_given_back_not_failed(send: MagicMock) -> None:
+    """A worker older than the emitter (rolling deploy) releases the row for an upgraded worker."""
+    dest = make_destination()
+    known = make_delivery(dest, message="known")
+    unknown = make_delivery(dest, message="new")
+    OutboundEvent.objects.filter(pk=unknown.event_id).update(type="future.type")
+
+    drain_destination(dest.id)
+
+    unknown.refresh_from_db()
+    assert unknown.status == "pending"
+    assert unknown.attempts == 0
+    assert unknown.next_attempt_at > datetime.now(UTC)
+    assert Delivery.objects.get(pk=known.pk).status == "succeeded"
+
+
 def test_due_destination_ids_filters() -> None:
     """Only enabled, unpaused destinations with due rows are listed, once each."""
     now = datetime.now(UTC)
