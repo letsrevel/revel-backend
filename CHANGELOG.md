@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-02
+
 ### Changed
 
 - Referral payouts now follow the referral pinned to each organization when it is created, not the organization's current owner. A referral pinned to an organization keeps earning after the referred user deletes their account. Superusers may own more than one organization.
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While an email change can still be undone, a deletion request and a deletion confirmation are refused (`400`). A password-reset link or a deletion link made for another address than the current one of the account is refused.
 - The email-change notice sent to the old address now contains the undo link.
 - Each `GET /otp/setup` call issues a new 2FA secret while 2FA is off. Only the most recent QR code works.
+- The OIDC profile-picture fetch now uses a new shared outbound HTTP client (`common.safe_http`). The webhooks engine uses the same client.
 - The frontend must run `pnpm generate:api`.
 
 ### Added
