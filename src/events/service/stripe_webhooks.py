@@ -16,6 +16,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from common.models import SiteSettings, StripeConnectMixin
 from common.service.stripe_config import configure_stripe
+from common.service.stripe_connect_service import sync_account_status
 from events.exceptions import InvalidStripeWebhookSignatureError, SessionTotalMismatchError
 from events.models import (
     Event,
@@ -40,6 +41,7 @@ from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.currency import to_stripe_amount
 from events.utils.erased_holder import stripe_payload_to_store
 from notifications.signals.series_pass import send_series_pass_purchased
+from webhooks.service.operator_events import emit_fee_collected
 
 logger = structlog.get_logger(__name__)
 
@@ -48,6 +50,25 @@ configure_stripe()
 
 # Placeholder values that must never be treated as real signing secrets.
 _PLACEHOLDER_SECRETS = frozenset({"whsec_...", "whsec_placeholder", ""})
+
+
+def _emit_session_fee(
+    moved: list[Payment], tickets_by_id: dict[t.Any, Ticket], session_id: str, *, connected: bool
+) -> None:
+    """Emit one ``platform.fee_collected`` for the payments that this call moved to SUCCEEDED (late rows too).
+
+    ``connected`` is True when the session ran on a connected account (the event carries ``account``).
+    The session builder decided this at build time, so the organization's current binding does not count.
+    """
+    if not connected:
+        return  # A platform-account session carried no application fee, so nothing was collected.
+    amounts: dict[str, Decimal] = {}
+    for payment in moved:
+        amounts[payment.currency] = amounts.get(payment.currency, Decimal("0")) + payment.platform_fee
+    if any(amount > 0 for amount in amounts.values()):
+        # One session is one organization: the first moved payment's ticket gives it.
+        organization = tickets_by_id[moved[0].ticket_id].event.organization
+        emit_fee_collected(organization, source="checkout", reference=session_id, amounts=amounts)
 
 
 def real_webhook_secrets() -> list[str]:
@@ -430,9 +451,11 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             .order_by("pk")
         }
 
+        moved = [p for p in payments if p.status in (Payment.PaymentStatus.PENDING, Payment.PaymentStatus.FAILED)]
         late_payment_ids = self._apply_session_payments(
             payments, tickets_by_id, payment_intent_id, raw_response, session_id
         )
+        _emit_session_fee(moved, tickets_by_id, session_id, connected=bool(self._event_account()))
         if late_payment_ids:
             transaction.on_commit(refund_service.late_payment_refund_dispatch(late_payment_ids))
 
@@ -733,28 +756,17 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             logger.warning("stripe_account_updated_unknown", account_id=account_id)
             return
 
-        connectable.stripe_charges_enabled = account_data.get("charges_enabled", False)
-        connectable.stripe_details_submitted = account_data.get("details_submitted", False)
-        connectable.save(
-            update_fields=connectable._stripe_update_fields("stripe_charges_enabled", "stripe_details_submitted"),
+        # Re-fetch instead of trusting the payload: deliveries can arrive out of order, and a stale payload
+        # would overwrite newer state. A Stripe error propagates, so the dedup row rolls back and Stripe retries.
+        # The global STRIPE_HTTP_TIMEOUT_SECONDS (per attempt, stripe-python retries twice) bounds this call; there is
+        # no dedicated client. If Stripe gives up on the delivery first, its retry finds the committed dedup row.
+        sync_account_status(connectable, source="webhook", ref=event.id)
+        logger.info(
+            "stripe_account_updated",
+            account_id=account_id,
+            charges_enabled=connectable.stripe_charges_enabled,
+            details_submitted=connectable.stripe_details_submitted,
         )
-
-        if isinstance(connectable, Organization):
-            logger.info(
-                "stripe_account_updated",
-                organization_slug=connectable.slug,
-                account_id=account_id,
-                charges_enabled=connectable.stripe_charges_enabled,
-                details_submitted=connectable.stripe_details_submitted,
-            )
-        else:
-            logger.info(
-                "stripe_account_updated",
-                user_id=str(connectable.pk),
-                account_id=account_id,
-                charges_enabled=connectable.stripe_charges_enabled,
-                details_submitted=connectable.stripe_details_submitted,
-            )
 
     @staticmethod
     def _find_connectable(account_id: str) -> StripeConnectMixin | None:

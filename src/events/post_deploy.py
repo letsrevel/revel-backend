@@ -60,6 +60,15 @@ def _pin_organization_referrals() -> str:
     return f"Pinned {count} organization(s) to their owner's referral."
 
 
+def _backfill_organization_milestones() -> str:
+    """Record the milestones that old containers skipped during the rollout (#1681)."""
+    from events.models import Event, Organization, OrganizationMilestone
+    from events.utils.milestone_backfill import backfill_organization_milestones
+
+    count = backfill_organization_milestones(Organization, Event, OrganizationMilestone)
+    return f"Checked {count} organization milestone(s); missing ones were added."
+
+
 def register_post_deploy_tasks() -> None:
     """Register the events post-deploy tasks. Called from ``EventsConfig.ready``."""
     register(
@@ -88,5 +97,17 @@ def register_post_deploy_tasks() -> None:
             release="3.5.0",
             description="Pin organizations created during the rollout to their owner's referral (#1669)",
             run=_pin_organization_referrals,
+        )
+    )
+    # Runs after the web rollout, so no old container still publishes events or connects Stripe without a milestone.
+    register(
+        PostDeployTask(
+            id="backfill-organization-milestones-1681",
+            release="3.6.0",
+            description=(
+                "Backfill organization milestones for events published and Stripe accounts connected "
+                "during the rollout (#1681)"
+            ),
+            run=_backfill_organization_milestones,
         )
     )

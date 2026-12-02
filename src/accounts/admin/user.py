@@ -5,6 +5,7 @@ including user management, authentication, and security features.
 """
 
 import typing as t
+import uuid
 
 import structlog
 from django import forms
@@ -53,6 +54,7 @@ from accounts.tasks.gdpr import account_deletion_dispatch
 from accounts.utils.email_normalization import normalize_email_for_matching
 from common.client_ip import get_client_ip
 from common.models import SiteSettings
+from common.service.stripe_connect_service import apply_stripe_status
 from common.thumbnails.service import replace_image_files_after_commit
 from events.models import GeneralUserPreferences
 
@@ -583,14 +585,14 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
             self.message_user(request, "Superuser required.", level=messages.ERROR)
             return
         cleared = 0
-        for target_user in queryset.exclude(stripe_account_id__isnull=True):
-            target_user.stripe_account_id = None
-            target_user.stripe_charges_enabled = False
-            target_user.stripe_details_submitted = False
-            target_user.save(
-                update_fields=target_user._stripe_update_fields(
-                    "stripe_account_id", "stripe_charges_enabled", "stripe_details_submitted"
-                )
+        for target_user in queryset.exclude(stripe_account_id__isnull=True).order_by("pk"):
+            apply_stripe_status(
+                target_user,
+                charges_enabled=False,
+                details_submitted=False,
+                account_id=None,
+                source="admin",
+                ref=uuid.uuid4().hex,
             )
             cleared += 1
         self.message_user(request, f"Cleared the Stripe Connect account of {cleared} user(s).")

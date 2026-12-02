@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Operator events: `organization.first_event_published` (an organization publishes its first event), `organization.stripe_connected` (with `first`), `organization.stripe_disconnected` and `platform.fee_collected` (one per paid checkout session, with the fee per currency, and one per paid membership invoice). Each is sent once per real change, also when Stripe sends a webhook twice or late. A checkout on the platform's own Stripe account sends no `platform.fee_collected` (no application fee is charged there), and the admin actions that bind, unbind or clear the platform account send no connect or disconnect events. Existing operator destinations are subscribed to `platform.fee_collected`; the other three are offered in the admin. Organizations that already published an event, or are connected to Stripe, at upgrade time do not get a "first" event.
+
+### Deployment
+
+- Migrations `events` 0162 (new table `OrganizationMilestone`), `events` 0163 (backfill of that table) and `webhooks` 0004 (subscribes the operator destinations to `platform.fee_collected`). A rolling deploy is safe. A post-deploy task (`backfill-organization-milestones-1681`) runs the same backfill again after the web rollout, so an event that an old container publishes during the deploy does not cause a second "first" event later.
+
 ## [3.5.0] - 2026-12-02
 
 ### Changed

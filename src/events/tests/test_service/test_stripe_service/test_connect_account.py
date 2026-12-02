@@ -261,6 +261,7 @@ class TestVerifyAccountStructuredAddress:
         """``company.address`` fills the six structured fields; country is uppercased."""
         mock_retrieve.return_value = self._account(company={"address": self._ADDRESS})
         organization.stripe_account_id = "acct_1"
+        organization.save(update_fields=["stripe_account_id"])  # the row holds the account, as in production
 
         result = stripe_service.stripe_verify_account(organization)
 
@@ -308,6 +309,7 @@ class TestVerifyAccountStructuredAddress:
         """``individual.address`` is the fallback when ``company`` has none."""
         mock_retrieve.return_value = self._account(company=None, individual={"address": self._ADDRESS})
         organization.stripe_account_id = "acct_1"
+        organization.save(update_fields=["stripe_account_id"])  # the row holds the account, as in production
 
         result = stripe_service.stripe_verify_account(organization)
 
@@ -320,6 +322,7 @@ class TestVerifyAccountStructuredAddress:
         """No address at all leaves every structured field blank."""
         mock_retrieve.return_value = self._account()
         organization.stripe_account_id = "acct_1"
+        organization.save(update_fields=["stripe_account_id"])  # the row holds the account, as in production
 
         result = stripe_service.stripe_verify_account(organization)
 
@@ -333,6 +336,7 @@ class TestVerifyAccountStructuredAddress:
         """An organizer-entered structured address wins over Stripe."""
         mock_retrieve.return_value = self._account(company={"address": self._ADDRESS})
         organization.stripe_account_id = "acct_1"
+        organization.save(update_fields=["stripe_account_id"])  # the row holds the account, as in production
         organization.billing_address_line1 = "Mine 5"
         organization.billing_city = "Graz"
         organization.save()
@@ -351,6 +355,7 @@ class TestVerifyAccountStructuredAddress:
         """A hand-entered postal code/city without line 1 is not wiped by the Stripe fill."""
         mock_retrieve.return_value = self._account(company={"address": self._ADDRESS})
         organization.stripe_account_id = "acct_1"
+        organization.save(update_fields=["stripe_account_id"])  # the row holds the account, as in production
         organization.billing_postal_code = "8010"
         organization.billing_city = "Graz"
         organization.save()
@@ -369,6 +374,7 @@ class TestVerifyAccountStructuredAddress:
         address = {**self._ADDRESS, "postal_code": "P" * 30}
         mock_retrieve.return_value = self._account(company={"address": address})
         organization.stripe_account_id = "acct_1"
+        organization.save(update_fields=["stripe_account_id"])  # the row holds the account, as in production
 
         result = stripe_service.stripe_verify_account(organization)
 

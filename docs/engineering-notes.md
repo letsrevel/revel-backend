@@ -552,6 +552,30 @@ transaction's lifetime (see the transaction-pooling note above) — open for as 
 slowest outbound call inside it takes; bounding that call to 15s bounds the whole window to
 15s instead of stripe-python's ~80s default.
 
+
+## Stripe status writes (`apply_stripe_status`, #1681)
+
+Every write of `stripe_charges_enabled` / `stripe_details_submitted` (webhook `account.updated`, verify endpoints,
+admin actions) goes through `common.service.stripe_connect_service.apply_stripe_status`. Seeders, bootstrap
+helpers and account erasure (`accounts/service/account_erasure.py`, a `RevelUser`, which has no listener) write the
+fields directly and are the only exceptions. Lock order:
+
+1. `StripeWebhookEvent` insert (webhook path only, in a savepoint).
+2. The Stripe API call (`sync_account_status`). No row lock is held.
+3. `Organization` `select_for_update(no_key=True, of=("self",))`, in pk order when an admin action loops.
+4. `OrganizationMilestone` insert, then `OutboundEvent` insert.
+
+The comparison of the old and new status happens under the lock in step 3, so two concurrent writers emit one
+event. `RevelUser` rows are never locked here: they emit nothing.
+
+The webhook path holds the `StripeWebhookEvent` dedup row (step 1) open while it calls Stripe (step 2). The bound on
+that call is the global Stripe client timeout, `STRIPE_HTTP_TIMEOUT_SECONDS` (15 s per attempt). stripe-python
+retries a failed call up to `stripe.max_network_retries` times (default 2, not changed here), so the worst case is
+about 3 x 15 s plus a short back-off. There is no dedicated client. This is enough: if Stripe times out its delivery
+first, it retries it. If the first attempt then
+commits late, the retry finds the dedup row and is a no-op, so it emits nothing twice. If the first attempt fails,
+its dedup row rolls back and the retry does the work.
+
 ## Plan row lock: FK `KEY SHARE` does not serialize inserts (#1427)
 
 `update_plan` (currency/cadence guard) locks the plan row `FOR UPDATE` and then looks for live

@@ -70,11 +70,39 @@ Django model permissions on `webhooks.Destination`; `is_staff` alone is not enou
 | `user.guest_created` | A guest user is created (guest RSVP or checkout) | `email`, `referrer_email` | "New Guest User": email, referrer, user count | No email |
 | `organization.created` | An organization is created | `owner_email` | "New Organization": name, owner, count | Name, owner email (when kept), count |
 | `referral.application_submitted` | Someone applies to the referral program | `email`, `note` | Email, code, note (500 characters) | Code only |
+| `organization.first_event_published` | An organization's first event moves to open (published), once per organization | none | "First event published": organization, event | The same text |
+| `organization.stripe_connected` | An organization's Stripe account becomes able to take payments | none | "Stripe connected": organization, first time or again | The same text |
+| `organization.stripe_disconnected` | An organization's Stripe account stops being able to take payments | none | "Stripe disconnected": organization | The same text |
+| `platform.fee_collected` | A checkout session or a membership invoice is paid with a platform fee above zero | none | "Fee collected": the sum per currency, organization, source | The same text |
 | `operator.summary` | By cadence (see below), not by subscription | none | The recap text | The recap as an embed |
 
 The events are emitted where the old pings were dispatched: `RevelUser` `post_save`, the `guest_converted`
 signal, `Organization` `post_save`, and `referral_application_service`. The dedup key is `<type>:<id>`.
 The counts are taken when the event is emitted.
+
+The #1681 events:
+
+- `organization.first_event_published`: `Event` `pre_save`/`post_save`, also under `suppress_event_notifications`.
+  It is sent only when the `OrganizationMilestone` row (`first_event_published`) is new. Migration `events` 0163
+  gave this milestone to every organization that already had an event that is not a draft.
+- `organization.stripe_connected` / `stripe_disconnected`: every write of the Stripe status goes through
+  `common.service.stripe_connect_service.apply_stripe_status`. For an organization it locks the row, compares the
+  old and new `is_stripe_connected` under the lock, and calls the listener that `events` registers in
+  `AppConfig.ready`. `first` is true when the `stripe_connected` milestone is new (migration 0163 gave it to the
+  organizations that were connected at upgrade time, except one bound to the platform account, and the post-deploy task `backfill-organization-milestones-1681`
+  covers the rolling deploy). `account.updated` fetches the account from Stripe and does not use the payload flags,
+  so a replayed or late delivery gives the right result. Two fetches that overlap in time can still apply in the
+  wrong order (see the `ponytail:` note in `sync_account_status`); the next sync corrects the state. The admin
+  actions that bind and unbind the platform account, and a sync of an organization bound to it, are silent; **Clear stale Stripe Connect account** sends
+  `stripe_disconnected`, except for an organization bound to the platform account. User accounts
+  (referral payouts) send nothing. Dedup key: `<type>:<organization id>:<Stripe event id or a random value>`.
+- `platform.fee_collected`: `handle_checkout_session_completed` (one event per session, the sum of `platform_fee`
+  per currency of the payments that the call marked as paid, late payments included because a fee is never
+  refunded; dedup key `fee:session:<id>`) and `record_stripe_payment_from_invoice` (one event per paid invoice;
+  `fee:invoice:<id>`). A checkout session on the platform's own Stripe account (the Stripe event has no
+  `account`) sends no event: it carries no application fee. The session's account decides, not the organization's
+  binding at webhook time. A failed fee notification is logged (`platform_fee_collected_emit_failed`) and
+  does not roll back the payment: the emit runs in its own savepoint. Migration `webhooks` 0004 subscribes the existing operator destinations to it.
 
 `include_pii` removes the PII fields from the payload before rendering. The Discord renderers of `user.*` and
 `referral.*` never show an email, even when the destination keeps PII. On account deletion,

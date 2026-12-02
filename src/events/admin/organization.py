@@ -2,6 +2,7 @@
 """Admin classes for Organization and related models."""
 
 import typing as t
+import uuid
 from datetime import datetime
 
 from django import forms
@@ -19,6 +20,7 @@ from unfold.contrib.filters.admin import AutocompleteSelectFilter
 
 from accounts.models import RevelUser
 from common.models import STRIPE_CONNECTED_Q
+from common.service.stripe_connect_service import apply_stripe_status
 from events import models
 from events.admin.base import (
     EditGuardForm,
@@ -375,13 +377,14 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
                 request, f"{org.slug} already has a Stripe account ({org.stripe_account_id}).", level=messages.ERROR
             )
             return
-        org.stripe_account_id = settings.STRIPE_ACCOUNT
-        org.stripe_charges_enabled = True
-        org.stripe_details_submitted = True
-        org.save(
-            update_fields=org._stripe_update_fields(
-                "stripe_account_id", "stripe_charges_enabled", "stripe_details_submitted"
-            )
+        apply_stripe_status(
+            org,
+            charges_enabled=True,
+            details_submitted=True,
+            account_id=settings.STRIPE_ACCOUNT,
+            source="admin",
+            ref=uuid.uuid4().hex,
+            emit=False,
         )
         self.message_user(request, f"{org.slug} bound to platform Stripe account.", level=messages.SUCCESS)
 
@@ -391,19 +394,20 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
         if not request.user.is_superuser:
             self.message_user(request, "Superuser required.", level=messages.ERROR)
             return
-        for org in queryset:
+        for org in queryset.order_by("pk"):
             if org.stripe_account_id != settings.STRIPE_ACCOUNT:
                 self.message_user(
                     request, f"{org.slug} is not bound to the platform account — skipped.", level=messages.WARNING
                 )
                 continue
-            org.stripe_account_id = None
-            org.stripe_charges_enabled = False
-            org.stripe_details_submitted = False
-            org.save(
-                update_fields=org._stripe_update_fields(
-                    "stripe_account_id", "stripe_charges_enabled", "stripe_details_submitted"
-                )
+            apply_stripe_status(
+                org,
+                charges_enabled=False,
+                details_submitted=False,
+                account_id=None,
+                source="admin",
+                ref=uuid.uuid4().hex,
+                emit=False,
             )
             self.message_user(request, f"{org.slug} unbound from platform Stripe account.", level=messages.SUCCESS)
 
@@ -420,14 +424,15 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
             self.message_user(request, "Superuser required.", level=messages.ERROR)
             return
         cleared = 0
-        for org in queryset.exclude(stripe_account_id__isnull=True):
-            org.stripe_account_id = None
-            org.stripe_charges_enabled = False
-            org.stripe_details_submitted = False
-            org.save(
-                update_fields=org._stripe_update_fields(
-                    "stripe_account_id", "stripe_charges_enabled", "stripe_details_submitted"
-                )
+        for org in queryset.exclude(stripe_account_id__isnull=True).order_by("pk"):
+            apply_stripe_status(
+                org,
+                charges_enabled=False,
+                details_submitted=False,
+                account_id=None,
+                source="admin",
+                ref=uuid.uuid4().hex,
+                emit=org.stripe_account_id != settings.STRIPE_ACCOUNT,  # bind/unbind of the platform account are silent
             )
             cleared += 1
         self.message_user(request, f"Cleared the Stripe Connect account of {cleared} organization(s).")

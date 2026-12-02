@@ -521,14 +521,18 @@ class TestStripeEventHandler:
         organization.stripe_account_id = "acct_org_test"
         organization.save(update_fields=["stripe_account_id"])
 
+        handler.event.id = "evt_acct"
         handler.event.account = "acct_org_test"
-        handler.event.data.object = {
-            "id": "acct_org_test",
-            "charges_enabled": True,
-            "details_submitted": True,
-        }
+        # The payload is stale on purpose: the handler must take the state from Stripe, not from it.
+        handler.event.data.object = {"id": "acct_org_test", "charges_enabled": False, "details_submitted": False}
 
-        handler.handle_account_updated(handler.event)
+        with patch(
+            "common.service.stripe_connect_service.get_account_details",
+            return_value=Mock(charges_enabled=True, details_submitted=True),
+        ) as mock_fetch:
+            handler.handle_account_updated(handler.event)
+
+        mock_fetch.assert_called_once_with("acct_org_test")
 
         organization.refresh_from_db()
         assert organization.stripe_charges_enabled is True
@@ -543,14 +547,18 @@ class TestStripeEventHandler:
         organization_owner_user.stripe_account_id = "acct_user_test"
         organization_owner_user.save(update_fields=["stripe_account_id"])
 
+        handler.event.id = "evt_acct"
         handler.event.account = "acct_user_test"
-        handler.event.data.object = {
-            "id": "acct_user_test",
-            "charges_enabled": True,
-            "details_submitted": True,
-        }
+        # The payload is stale on purpose: the handler must take the state from Stripe, not from it.
+        handler.event.data.object = {"id": "acct_user_test", "charges_enabled": False, "details_submitted": False}
 
-        handler.handle_account_updated(handler.event)
+        with patch(
+            "common.service.stripe_connect_service.get_account_details",
+            return_value=Mock(charges_enabled=True, details_submitted=True),
+        ) as mock_fetch:
+            handler.handle_account_updated(handler.event)
+
+        mock_fetch.assert_called_once_with("acct_user_test")
 
         organization_owner_user.refresh_from_db()
         assert organization_owner_user.stripe_charges_enabled is True

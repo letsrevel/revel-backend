@@ -49,6 +49,7 @@ from events.service.subscription.stripe.payloads import (
     subscription_period_epochs,
 )
 from events.utils.currency import from_stripe_amount
+from webhooks.service.operator_events import emit_fee_collected
 
 logger = structlog.get_logger(__name__)
 
@@ -812,6 +813,13 @@ def record_stripe_payment_from_invoice(
 
     if succeeded:
         _raise_payment_incidents(subscription, payment, invoice_id=invoice_id, currency=currency_code)
+        # Not gated on ``created``: the row may pre-exist as FAILED. The dedup key absorbs redeliveries and sweeps.
+        emit_fee_collected(
+            subscription.organization,
+            source="membership",
+            reference=invoice_id,
+            amounts={payment.currency: payment.platform_fee},
+        )
 
     member_activation = _apply_invoice_outcome(
         subscription,
