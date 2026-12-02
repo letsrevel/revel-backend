@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from freezegun import freeze_time
 
-from common.safe_http import BlockedTargetError, SafeNetworkError, SafeTimeoutError
+from common.safe_http import BlockedTargetError, SafeNetworkError, SafeTimeoutError, UnresolvableHostError
 from webhooks.models import Delivery, Destination
 from webhooks.service.delivery import drain_destination
 from webhooks.service.delivery_outcome import RETRY_SCHEDULE
@@ -78,11 +78,12 @@ def test_retry_schedule_then_failed(send: MagicMock) -> None:
     [
         (SafeTimeoutError(), "pending", "SafeTimeoutError"),
         (SafeNetworkError(), "pending", "SafeNetworkError"),
+        (UnresolvableHostError(), "pending", "UnresolvableHostError"),
         (BlockedTargetError(), "failed", "BlockedTargetError"),
     ],
 )
 def test_safe_http_errors(send: MagicMock, error: Exception, status: str, error_class: str) -> None:
-    """Timeouts and network errors retry. A refused target fails at once. Only the class name is stored."""
+    """Timeouts, network and DNS errors retry. A refused target fails at once. Only the class name is stored."""
     send.side_effect = error
     dest = make_destination()
     delivery = make_delivery(dest)

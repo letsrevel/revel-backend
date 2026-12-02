@@ -18,6 +18,7 @@ from common.safe_http import (
     SafeHTTPError,
     SafeNetworkError,
     SafeTimeoutError,
+    UnresolvableHostError,
     resolve_target,
     safe_request,
 )
@@ -169,7 +170,7 @@ def test_unresolvable_host_is_blocked(monkeypatch: pytest.MonkeyPatch, answer: t
         return t.cast(list[str], answer)
 
     monkeypatch.setattr(safe_http, "_resolve", resolve)
-    with pytest.raises(BlockedTargetError):
+    with pytest.raises(UnresolvableHostError):
         safe_request("GET", URL)
 
 

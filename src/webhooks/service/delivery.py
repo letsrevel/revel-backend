@@ -17,7 +17,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from common.safe_http import SafeHTTPError, SafeNetworkError, SafeTimeoutError, safe_request
+from common.safe_http import SafeHTTPError, SafeNetworkError, SafeTimeoutError, UnresolvableHostError, safe_request
 from webhooks import catalog
 from webhooks.models import Delivery, Destination
 from webhooks.providers.base import Provider
@@ -127,12 +127,14 @@ def _claim(destination: Destination, provider: Provider) -> list[Delivery]:
 
 def _process_batch(destination: Destination, provider: Provider, claimed: list[Delivery], state: DrainState) -> None:
     """Render a claimed batch and send its requests one by one."""
+    rendered = _render_rows(destination, claimed)
+    if not rendered:
+        return
     try:
-        rendered = {d.id: catalog.render(d.event, destination) for d in claimed}
         credentials = destination.get_credentials()
         requests = provider.build_requests(credentials, list(rendered.items()))
     except Exception as exc:  # noqa: BLE001 - a bad batch must not crash the drain. Log the class only.
-        fail_rows((d.id for d in claimed), type(exc).__name__)
+        fail_rows(rendered.keys(), type(exc).__name__)
         logger.warning(
             "webhooks_batch_render_failed", destination_id=str(destination.pk), error_class=type(exc).__name__
         )
@@ -140,6 +142,18 @@ def _process_batch(destination: Destination, provider: Provider, claimed: list[D
     ctx = _Drain(destination, provider, credentials, rendered, state)
     for request in requests:
         _dispatch(ctx, request, allow_split=True)
+
+
+def _render_rows(destination: Destination, claimed: list[Delivery]) -> dict[UUID, RenderedItem]:
+    """Render each claimed delivery. A row that cannot render fails alone; the others still go."""
+    rendered: dict[UUID, RenderedItem] = {}
+    for delivery in claimed:
+        try:
+            rendered[delivery.id] = catalog.render(delivery.event, destination)
+        except Exception as exc:  # noqa: BLE001 - one bad event must not fail the batch. Log the class only.
+            fail_rows([delivery.id], type(exc).__name__)
+            logger.warning("webhooks_render_failed", destination_id=str(destination.pk), error_class=type(exc).__name__)
+    return rendered
 
 
 def _dispatch(ctx: _Drain, request: OutgoingRequest, *, allow_split: bool) -> None:
@@ -190,7 +204,7 @@ def _send(ctx: _Drain, request: OutgoingRequest) -> Result:
             path_pattern=request.path_pattern,
             allow_private=allow_private,
         )
-    except (SafeTimeoutError, SafeNetworkError) as exc:
+    except (SafeTimeoutError, SafeNetworkError, UnresolvableHostError) as exc:  # A DNS failure is often transient.
         return Result(Outcome.RETRY, None, type(exc).__name__, elapsed_ms())
     except SafeHTTPError as exc:  # Refused target, redirect.
         return Result(Outcome.PERMANENT, None, type(exc).__name__, elapsed_ms())

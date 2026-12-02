@@ -15,7 +15,7 @@ The admin, the organization API and the real events come in later releases (epic
 ## Flow
 
 1. A service calls `webhooks.service.emit.emit(type, organization, payload, dedup_key)`. The row is written in the caller's transaction. A duplicate `dedup_key` does nothing and does not break the transaction. Inside `events.suppression.suppress_outbound_events()` nothing is written.
-2. After the commit, `webhooks.fan_out` creates one delivery for each enabled destination that subscribes to the type and is in scope. A destination created later does not get the event.
+2. After the commit, `webhooks.fan_out` creates one delivery for each enabled destination that subscribes to the type and is in scope. A destination created later does not get the event. A worker that does not know the type (an old worker during a rolling deploy) leaves the event for the relay. A delivery that cannot render fails alone; the rest of its batch is still sent.
 3. `webhooks.drain` sends the due deliveries of one destination.
 4. `webhooks.relay` runs every minute. It fans out events that were not fanned out after 120 s (a lost post-commit dispatch). It starts a drain for each enabled, unpaused destination with due deliveries. The relay is the only retry scheduler: no Celery countdowns are used (`ACKS_LATE` with Redis would run a long countdown twice).
 5. `webhooks.retention` runs at 03:30 (Europe/Vienna). It deletes events older than `WEBHOOK_DELIVERY_RETENTION_DAYS`, and their deliveries.
@@ -36,7 +36,7 @@ Tasks take IDs only and return counts only, because `CELERY_RESULT_EXTENDED` sto
 | Response | Result |
 |---|---|
 | 2xx | Succeeded. The failure counters of the destination are reset. |
-| Timeout, network error, 5xx | Retried after 30 s, 2 min, 10 min, 1 h and 6 h, then failed. |
+| Timeout, network error, host that does not resolve, 5xx | Retried after 30 s, 2 min, 10 min, 1 h and 6 h, then failed. |
 | 429 | The destination is paused for `retry_after` (1 s to 1 h, 60 s if absent). The attempt is not counted, and it is not a failure. |
 | Other 4xx, refused target, redirect | Failed. A batch that gets a 4xx is sent again one delivery at a time. |
 | Gone (Discord 401/404, Pushover invalid token or user) | The destination is disabled at once. Its open deliveries are skipped. |

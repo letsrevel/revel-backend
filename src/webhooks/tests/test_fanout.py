@@ -7,6 +7,7 @@ import pytest
 
 from events.models import Organization
 from webhooks import tasks
+from webhooks.catalog import CATALOG
 from webhooks.models import Delivery, Destination, OutboundEvent
 from webhooks.service.fanout import fan_out
 
@@ -78,15 +79,22 @@ def test_zero_matches_sets_fanned_out_at(organization: Organization) -> None:
     assert event.fanned_out_at is not None
 
 
-def test_unknown_event_or_type(organization: Organization) -> None:
-    """A missing event returns nothing. An unknown type matches no destination."""
+def test_unknown_event_or_type(monkeypatch: pytest.MonkeyPatch, organization: Organization) -> None:
+    """A missing event returns nothing. An unknown type stays unfanned, so an upgraded worker fans it out later."""
     import uuid
 
     assert fan_out(uuid.uuid4()) == []
-    _dest(Destination.Scope.OPERATOR)
-    event = _event(organization, key="u", type="gone.type")
+    dest = _dest(Destination.Scope.OPERATOR, event_types=["new.type"])
+    event = _event(organization, key="u", type="new.type")
     assert fan_out(event.id) == []
     assert not Delivery.objects.exists()
+    event.refresh_from_db()
+    assert event.fanned_out_at is None
+
+    monkeypatch.setitem(CATALOG, "new.type", CATALOG["test.ping"])  # The worker now knows the type.
+    assert fan_out(event.id) == [dest.id]
+    event.refresh_from_db()
+    assert event.fanned_out_at is not None
 
 
 def test_task_dispatches_one_drain_per_destination(monkeypatch: pytest.MonkeyPatch, organization: Organization) -> None:

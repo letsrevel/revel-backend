@@ -81,6 +81,10 @@ class BlockedTargetError(SafeHTTPError):
     """The URL, its host or one of its addresses is refused (before any connection)."""
 
 
+class UnresolvableHostError(BlockedTargetError):
+    """The host did not resolve. Often transient (a DNS timeout), so callers may retry it."""
+
+
 class RedirectError(SafeHTTPError):
     """The server answered with a 3xx. Redirects are never followed."""
 
@@ -218,8 +222,8 @@ def resolve_target(
     ``path_pattern`` must ``fullmatch`` the raw path (the query is not part of it).
 
     Raises:
-        BlockedTargetError: The URL, the host, the path or any resolved address is refused,
-            or the host does not resolve.
+        BlockedTargetError: The URL, the host, the path or any resolved address is refused.
+        UnresolvableHostError: The host does not resolve (a ``BlockedTargetError`` subclass).
     """
     scheme, host, port = _check_url(
         url, allow_private=allow_private, allowed_hosts=allowed_hosts, path_pattern=path_pattern
@@ -230,9 +234,9 @@ def resolve_target(
         try:
             addresses = [ipaddress.ip_address(a) for a in _resolve(host, port)]
         except (OSError, UnicodeError, ValueError) as e:
-            raise BlockedTargetError("host does not resolve") from e
+            raise UnresolvableHostError("host does not resolve") from e
     if not addresses:
-        raise BlockedTargetError("host does not resolve")
+        raise UnresolvableHostError("host does not resolve")
     if not all(_is_allowed_address(a, allow_private=allow_private) for a in addresses):
         raise BlockedTargetError("address not allowed")
     return ResolvedTarget(scheme=scheme, host=host, port=port, addresses=tuple(str(a) for a in addresses))

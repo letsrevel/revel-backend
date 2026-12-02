@@ -16,11 +16,16 @@ def fan_out(event_id: UUID | str) -> list[UUID]:
     """Create the deliveries for an event. Return the ids of the destinations that got new deliveries.
 
     Runs once per event: a second call finds ``fanned_out_at`` set and returns an empty list. A destination
-    created after the fan-out never gets the event.
+    created after the fan-out never gets the event. An event whose type this worker does not know stays unfanned.
     """
     with transaction.atomic():
         event = OutboundEvent.objects.select_for_update().filter(pk=event_id).first()
         if event is None or event.fanned_out_at is not None:
+            return []
+        if event.type not in CATALOG:
+            # A worker older than the emitter (rolling deploy): leave the event unfanned for the relay to retry
+            # on an upgraded worker. ponytail: a type removed from the catalog is retried until retention.
+            logger.warning("webhooks_fan_out_unknown_type", type=event.type)
             return []
         destination_ids = _matching_destination_ids(event)
         Delivery.objects.bulk_create(
@@ -33,10 +38,7 @@ def fan_out(event_id: UUID | str) -> list[UUID]:
 
 def _matching_destination_ids(event: OutboundEvent) -> list[UUID]:
     """Return the ids of the enabled destinations that subscribe to the event and are in scope."""
-    spec = CATALOG.get(event.type)
-    if spec is None:
-        logger.warning("webhooks_fan_out_unknown_type", type=event.type)
-        return []
+    spec = CATALOG[event.type]
     destinations = Destination.objects.filter(enabled=True, event_types__contains=[event.type])
     if Destination.Scope.OPERATOR in spec.scopes:
         scope_filter = destinations.filter(scope=Destination.Scope.OPERATOR)

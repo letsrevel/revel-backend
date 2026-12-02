@@ -178,7 +178,7 @@ def test_no_leak_of_the_url_or_token_in_logs_or_fields(send: MagicMock, caplog: 
 
 
 def test_render_error_does_not_crash_the_drain(send: MagicMock) -> None:
-    """A batch that cannot render fails its rows. The next batch still goes."""
+    """A delivery that cannot render fails alone. The other rows of its batch and the next batch still go."""
     dest = make_destination()
     make_deliveries(dest, 11)
     calls = {"n": 0}
@@ -193,8 +193,8 @@ def test_render_error_does_not_crash_the_drain(send: MagicMock) -> None:
     with patch("webhooks.service.delivery.catalog.render", side_effect=flaky):
         drain_destination(dest.id)
 
-    assert Delivery.objects.filter(status="failed", error_class="ValueError").count() == 10
-    assert Delivery.objects.filter(status="succeeded").count() == 1
+    assert Delivery.objects.filter(status="failed", error_class="ValueError").count() == 1
+    assert Delivery.objects.filter(status="succeeded").count() == 10
 
 
 def test_due_destination_ids_filters() -> None:
