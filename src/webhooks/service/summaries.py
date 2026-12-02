@@ -2,7 +2,7 @@
 
 A summary is an ``operator.summary`` outbox event with one delivery for one destination. It is created already
 fanned out, so the relay never sends it to the destinations that subscribe by ``event_types``. The dedup key
-holds the destination and the period, so a repeated run of the beat task never sends a period twice.
+holds the destination, the cadence and the period, so a repeated run of the beat task never sends a period twice.
 """
 
 import datetime
@@ -62,7 +62,8 @@ def latest_due_period(destination: Destination, now: datetime.datetime) -> DuePe
 
 
 def _dedup_key(destination: Destination, due: DuePeriod) -> str:
-    return f"summary:{destination.pk}:{due.period_start.astimezone(datetime.UTC).isoformat()}"
+    start = due.period_start.astimezone(datetime.UTC).isoformat()
+    return f"summary:{destination.pk}:{destination.summary_cadence}:{start}"
 
 
 def send_summary(destination: Destination, due: DuePeriod, now: datetime.datetime) -> bool:

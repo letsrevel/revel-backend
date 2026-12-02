@@ -23,7 +23,6 @@ from events.tasks import (
     delete_organization_cloudflare_hostnames,
 )
 from events.utils.reserved_slug_tokens import invalidate_reserved_tokens_cache
-from webhooks.service.operator_events import emit_organization_created
 
 # The logger name of the module before the split, so the log names stay the same.
 logger = structlog.get_logger("events.signals")
@@ -43,6 +42,8 @@ def handle_organization_creation(
         organization_id=str(instance.id),
         organization_name=instance.name,
     )
+
+    from webhooks.service.operator_events import emit_organization_created  # webhooks imports events models
 
     emit_organization_created(instance)
 

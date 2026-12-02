@@ -10,6 +10,7 @@ from django.dispatch import receiver
 from accounts.dispatch import guest_converted
 from accounts.models import GlobalBan, RevelUser
 from accounts.service import referral_application_service
+from common.utils import on_commit_independent
 
 logger = structlog.get_logger(__name__)
 
@@ -22,7 +23,11 @@ def _emit_user_joined_on_commit(user: RevelUser, *, converted: bool = False) -> 
     """
     from webhooks.service.operator_events import emit_user_joined
 
-    transaction.on_commit(lambda: emit_user_joined(user, converted=converted))
+    def emit_user_joined_event() -> None:
+        emit_user_joined(user, converted=converted)
+
+    # Independent: a failing emit must not skip the other commit callbacks of the same transaction.
+    on_commit_independent(emit_user_joined_event, "user_joined_event_emit_failed", user_id=str(user.id))
     logger.info("user_joined_event_scheduled", user_id=str(user.id), is_guest=user.guest, converted=converted)
 
 

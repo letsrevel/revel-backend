@@ -89,6 +89,19 @@ def test_running_the_import_twice_creates_no_duplicates(configured: t.Any) -> No
     assert PeriodicTask.objects.filter(name="Webhooks summaries").count() == 1
 
 
+@pytest.mark.parametrize(
+    ("suffix", "thread_id"),
+    [("?thread_id=456", "456"), ("?wait=true", None), ("/", None), ("/?wait=true&thread_id=7", "7")],
+)
+def test_discord_url_forms_the_old_sender_accepted(settings: t.Any, suffix: str, thread_id: str | None) -> None:
+    """gen-4: the old sender posted to the URL as it was, so a query or a trailing slash worked."""
+    settings.DISCORD_ADMIN_WEBHOOK_URL = DISCORD_URL + suffix
+    settings.PUSHOVER_APP_TOKEN = None
+    _run()
+    dest = Destination.objects.get(provider="discord")
+    assert dest.get_credentials() == {"url": DISCORD_URL, "thread_id": thread_id}
+
+
 def test_nothing_configured_creates_no_destination(settings: t.Any) -> None:
     """Without env values, the import creates no destination."""
     settings.DISCORD_ADMIN_WEBHOOK_URL = None
@@ -119,6 +132,8 @@ def test_pushover_needs_both_values(settings: t.Any) -> None:
         "https://evil.example/api/webhooks/1/abc",
         "https://discord.com/not/a/webhook",
         "https://discord.com:8443/api/webhooks/1/abc",
+        "https://discord.com/api/webhooks/1/abc?thread_id=x1",
+        "https://discord.com/api/webhooks/1/abc?other=1",
     ],
 )
 def test_invalid_values_are_skipped_and_never_printed(

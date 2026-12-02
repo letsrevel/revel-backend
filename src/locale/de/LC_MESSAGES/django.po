@@ -9193,3 +9193,9 @@ msgstr "{} Ziele deaktiviert."
 
 msgid "{} destinations enabled."
 msgstr "{} Ziele aktiviert."
+
+msgid "Clear the Discord thread id"
+msgstr "Discord-Thread-ID löschen"
+
+msgid "Enter a valid IANA time zone, for example Europe/Vienna."
+msgstr "Gib eine gültige IANA-Zeitzone ein, zum Beispiel Europe/Vienna."

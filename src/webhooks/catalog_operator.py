@@ -39,6 +39,7 @@ class UserRegisteredPayload(pydantic.BaseModel):
 
     user_id: str
     email: str | None = None
+    referrer_id: str | None = None
     referrer_email: str | None = None
     converted: bool = False
     registered_user_count: int
@@ -57,6 +58,7 @@ class OrganizationCreatedPayload(pydantic.BaseModel):
 
     organization_id: str
     name: str
+    owner_id: str | None = None
     owner_email: str | None = None
     organization_count: int
 
@@ -154,7 +156,7 @@ def _summary_title(envelope: Envelope) -> str:
 
 
 def _render_summary_pushover(envelope: Envelope) -> RenderedItem:
-    return RenderedItem(title=_summary_title(envelope), description=envelope["data"]["text"])
+    return RenderedItem(title=_summary_title(envelope), description=envelope["data"]["text"], standalone=True)
 
 
 def _render_summary_discord(envelope: Envelope) -> RenderedItem:

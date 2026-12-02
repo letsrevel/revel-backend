@@ -148,6 +148,30 @@ class TestCredentialEditing:
         assert dest.get_credentials()["url"] == URL
 
     @NO_MANIFEST_STORAGE
+    def test_invalid_timezone_is_form_error(self, admin_client: Client) -> None:
+        """gen-3: a bad time zone would make every summary run fail for the destination."""
+        dest = mk()
+        res = _post(admin_client, dest, timezone="Mars/Olympus")
+        assert res.status_code == 200
+        assert "Enter a valid IANA time zone" in res.content.decode()
+        dest.refresh_from_db()
+        assert dest.timezone != "Mars/Olympus"
+
+    @NO_MANIFEST_STORAGE
+    def test_clear_thread_id(self, admin_client: Client) -> None:
+        """gen-10: an empty thread id keeps the stored one, so the checkbox is the only way to clear it."""
+        dest = mk()
+        dest.set_credentials({"url": URL, "thread_id": "99"})
+        dest.save()
+        assert _post(admin_client, dest).status_code == 302
+        dest.refresh_from_db()
+        assert dest.get_credentials()["thread_id"] == "99"
+
+        assert _post(admin_client, dest, discord_clear_thread_id="on").status_code == 302
+        dest.refresh_from_db()
+        assert dest.get_credentials() == {"url": URL, "thread_id": None}
+
+    @NO_MANIFEST_STORAGE
     def test_create_requires_credentials(self, admin_client: Client) -> None:
         data = {"name": "n", "provider": "discord", "summary_cadence": "off", "summary_hour": 8, "timezone": "UTC"}
         res = admin_client.post(reverse("admin:webhooks_destination_add"), data)

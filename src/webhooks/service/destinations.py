@@ -1,6 +1,7 @@
 """Destination changes made by admins: enable or disable, and credential edits."""
 
 import typing as t
+from collections.abc import Iterable
 
 from django.db import transaction
 
@@ -41,8 +42,10 @@ def set_enabled(destination: Destination, enabled: bool) -> None:
         )
 
 
-def apply_credentials(destination: Destination, submitted: dict[str, t.Any]) -> None:
+def apply_credentials(destination: Destination, submitted: dict[str, t.Any], clear: Iterable[str] = ()) -> None:
     """Merge the non-blank submitted values over the stored credentials and validate the result.
+
+    A key in ``clear`` is set to None (a blank submitted value keeps the stored one, so it cannot clear).
 
     Set the normalised credentials and the target hint on ``destination``. Does not save. Pushover is asked
     online only when the app token or the user key changed.
@@ -54,6 +57,7 @@ def apply_credentials(destination: Destination, submitted: dict[str, t.Any]) -> 
     provider = get_provider(destination.provider)
     stored: dict[str, t.Any] = destination.get_credentials() if destination.credentials else {}
     merged = {**stored, **{key: value for key, value in submitted.items() if value not in (None, "")}}
+    merged.update(dict.fromkeys(clear))
     normalised = provider.validate_credentials(merged)
     if destination.provider == Destination.Provider.PUSHOVER and any(
         normalised[name] != stored.get(name) for name in _ONLINE_CHECKED_FIELDS

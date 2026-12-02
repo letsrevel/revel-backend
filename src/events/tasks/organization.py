@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
+from accounts.tasks.notifications import ForwardResult
 from common.models import SiteSettings
 from common.tasks import send_email
 from common.utils import render_plain_text
@@ -140,7 +141,7 @@ def send_organization_contact_message_email(message_id: str) -> None:
 
 
 @shared_task(name="events.tasks.notify_admin_new_organization_pushover")
-def notify_admin_new_organization_pushover(organization_id: str) -> dict[str, str]:
+def notify_admin_new_organization_pushover(organization_id: str) -> ForwardResult:
     """Forward a queued "organization created" message to the webhooks engine.
 
     Kept registered for messages queued by the previous release; remove in #1685.
@@ -158,7 +159,7 @@ def notify_admin_new_organization_pushover(organization_id: str) -> dict[str, st
 
 
 @shared_task(name="events.tasks.notify_admin_new_organization_discord")
-def notify_admin_new_organization_discord(organization_id: str) -> dict[str, str]:
+def notify_admin_new_organization_discord(organization_id: str) -> ForwardResult:
     """Do nothing. Kept registered for messages queued by the previous release; remove in #1685.
 
     The forwarded event already reaches every subscribed destination, Discord included.

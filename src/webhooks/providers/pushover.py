@@ -58,7 +58,7 @@ def _multi_message(items: list[RenderedItem]) -> str:
 
 
 class PushoverProvider:
-    """Send all events of a claim as one Pushover notification."""
+    """Send the events of a claim as one Pushover notification; a standalone item goes alone."""
 
     key = "pushover"
     max_items_per_claim = 20
@@ -79,9 +79,13 @@ class PushoverProvider:
         return f"pushover …{str(creds['user_key'])[-4:]}"
 
     def build_requests(self, creds: dict[str, t.Any], items: list[tuple[UUID, RenderedItem]]) -> list[OutgoingRequest]:
-        """Build exactly one request for all items."""
-        if not items:
-            return []
+        """Build one request for all items. A standalone item (a summary) gets a request of its own."""
+        alone = [[entry] for entry in items if entry[1].standalone]
+        rest = [entry for entry in items if not entry[1].standalone]
+        return [self._request(creds, group) for group in (*alone, rest) if group]
+
+    @staticmethod
+    def _request(creds: dict[str, t.Any], items: list[tuple[UUID, RenderedItem]]) -> OutgoingRequest:
         rendered = [item for _, item in items]
         form: dict[str, str | int] = {"token": creds["app_token"], "user": creds["user_key"]}
         if len(rendered) == 1:
@@ -94,15 +98,13 @@ class PushoverProvider:
             form["title"] = f"{len(rendered)} Revel events"
             form["message"] = _multi_message(rendered)
         form["priority"] = int(creds.get("priority", 0))
-        return [
-            OutgoingRequest(
-                url=MESSAGES_URL,
-                body=urlencode(form).encode(),
-                headers=fixed_headers(_FORM),
-                delivery_ids=tuple(d for d, _ in items),
-                allowed_hosts=ALLOWED_HOSTS,
-            )
-        ]
+        return OutgoingRequest(
+            url=MESSAGES_URL,
+            body=urlencode(form).encode(),
+            headers=fixed_headers(_FORM),
+            delivery_ids=tuple(d for d, _ in items),
+            allowed_hosts=ALLOWED_HOSTS,
+        )
 
     def classify(self, status_code: int, headers: httpx.Headers, body: bytes) -> Classified:
         """Classify a Pushover response."""

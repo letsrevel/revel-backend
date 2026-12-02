@@ -8892,3 +8892,9 @@ msgstr "{} destinos desativados."
 
 msgid "{} destinations enabled."
 msgstr "{} destinos ativados."
+
+msgid "Clear the Discord thread id"
+msgstr "Limpar o ID do tópico do Discord"
+
+msgid "Enter a valid IANA time zone, for example Europe/Vienna."
+msgstr "Introduz um fuso horário IANA válido, por exemplo Europe/Vienna."

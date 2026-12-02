@@ -39,6 +39,7 @@ def emit_user_joined(user: "RevelUser", *, converted: bool = False) -> None:
         catalog_operator.UserRegisteredPayload(
             user_id=str(user.id),
             email=user.email,
+            referrer_id=str(referral.referrer_id) if referral else None,
             referrer_email=referral.referrer.email if referral else None,
             converted=converted,
             registered_user_count=count,
@@ -57,6 +58,7 @@ def emit_organization_created(organization: "Organization") -> None:
         catalog_operator.OrganizationCreatedPayload(
             organization_id=str(organization.id),
             name=organization.name,
+            owner_id=str(organization.owner_id),
             owner_email=organization.owner.email,
             organization_count=Organization.objects.count(),
         ),

@@ -15,7 +15,7 @@ provider code changes later.
 import json
 import re
 import typing as t
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.db import migrations
@@ -34,6 +34,7 @@ _DISCORD_HOSTS = frozenset(
     }
 )
 _DISCORD_PATH = re.compile(r"/api(/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9_-]+")
+_THREAD_ID = re.compile(r"[0-9]+")
 _PUSHOVER_TOKEN = re.compile(r"[A-Za-z0-9]{30}")
 
 # The old recap ran at 09:00 Europe/Vienna and was sent every day, even with nothing to report.
@@ -41,24 +42,33 @@ _SUMMARY = {"summary_cadence": "daily", "summary_hour": 9, "timezone": "Europe/V
 
 
 def _discord_credentials(url: str) -> dict[str, t.Any] | None:
-    """Return the normalised Discord credentials, or None when the URL is not a Discord webhook URL."""
+    """Return the normalised Discord credentials, or None when the URL is not a Discord webhook URL.
+
+    The old sender posted to the URL as it was, so ``?thread_id=`` (digits) and ``?wait=`` are accepted, and
+    one trailing ``/`` is removed. The thread id moves into the credentials. Any other query is refused.
+    """
     try:
         parts = urlsplit(url.strip())
         port = parts.port
+        query = parse_qs(parts.query, keep_blank_values=True, strict_parsing=bool(parts.query))
     except ValueError:
         return None
     host = (parts.hostname or "").lower()
+    path = parts.path[:-1] if parts.path.endswith("/") else parts.path
+    thread_ids = query.get("thread_id", [])
     if (
         parts.scheme.lower() != "https"
         or "@" in parts.netloc
         or port not in (None, 443)
-        or parts.query
+        or not set(query) <= {"thread_id", "wait"}
+        or any(len(values) != 1 for values in query.values())
+        or (thread_ids and not _THREAD_ID.fullmatch(thread_ids[0]))
         or parts.fragment
         or host not in _DISCORD_HOSTS
-        or not _DISCORD_PATH.fullmatch(parts.path)
+        or not _DISCORD_PATH.fullmatch(path)
     ):
         return None
-    return {"url": f"https://{host}{parts.path}", "thread_id": None}
+    return {"url": f"https://{host}{path}", "thread_id": thread_ids[0] if thread_ids else None}
 
 
 def _flags(apps: t.Any) -> tuple[bool, bool, bool]:

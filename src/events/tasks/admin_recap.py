@@ -7,25 +7,27 @@ deploy. They do nothing. Removal: #1685.
 
 from celery import shared_task
 
-SKIPPED = {"status": "skipped", "reason": "moved_to_webhooks"}
+from accounts.tasks.notifications import ForwardResult
+
+SKIPPED: ForwardResult = {"status": "skipped", "reason": "moved_to_webhooks"}
 
 
 @shared_task(name="events.tasks.send_admin_recap_pushover")
-def send_admin_recap_pushover(message: str) -> dict[str, str]:
+def send_admin_recap_pushover(message: str) -> ForwardResult:
     """Do nothing. Kept registered for messages queued by the previous release (removal in #1685)."""
-    return dict(SKIPPED)
+    return SKIPPED.copy()
 
 
 @shared_task(name="events.tasks.send_admin_recap_discord")
-def send_admin_recap_discord(message: str) -> dict[str, str]:
+def send_admin_recap_discord(message: str) -> ForwardResult:
     """Do nothing. Kept registered for messages queued by the previous release (removal in #1685)."""
-    return dict(SKIPPED)
+    return SKIPPED.copy()
 
 
 @shared_task(name="events.tasks.send_daily_admin_recap")
-def send_daily_admin_recap() -> dict[str, str]:
+def send_daily_admin_recap() -> ForwardResult:
     """Do nothing. Kept registered for messages queued by the previous release (removal in #1685).
 
     The recap is now the operator summary (``webhooks.dispatch_due_summaries``).
     """
-    return dict(SKIPPED)
+    return SKIPPED.copy()

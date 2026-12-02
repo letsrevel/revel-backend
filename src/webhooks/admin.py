@@ -5,6 +5,7 @@ stored value, and an empty field keeps it. Organization-scope destinations are v
 """
 
 import typing as t
+import zoneinfo
 
 from django import forms
 from django.contrib import admin, messages
@@ -25,15 +26,19 @@ from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
 from webhooks.types import InvalidCredentialsError
 
+if t.TYPE_CHECKING:
+    from django_stubs_ext import StrPromise
+
 KEEP_HELP = _("Leave empty to keep the stored value.")
 DISCORD_FIELDS = {"discord_url": "url", "discord_thread_id": "thread_id"}
 PUSHOVER_FIELDS = {"pushover_app_token": "app_token", "pushover_user_key": "user_key", "pushover_priority": "priority"}
-CREDENTIAL_FIELDS = (*DISCORD_FIELDS, *PUSHOVER_FIELDS)
+CLEAR_THREAD_FIELD = "discord_clear_thread_id"
+CREDENTIAL_FIELDS = (*DISCORD_FIELDS, CLEAR_THREAD_FIELD, *PUSHOVER_FIELDS)
 PROVIDER_FIELDS = {Destination.Provider.DISCORD: DISCORD_FIELDS, Destination.Provider.PUSHOVER: PUSHOVER_FIELDS}
 RECENT_DELIVERIES = 20
 
 
-def _secret_field(label: str) -> forms.CharField:
+def _secret_field(label: "StrPromise") -> forms.CharField:
     return forms.CharField(
         label=label, required=False, widget=forms.PasswordInput(render_value=False), help_text=KEEP_HELP
     )
@@ -46,10 +51,11 @@ class DestinationAdminForm(EditGuardForm):
     destination and writes its health columns with ``QuerySet.update``, and a stale ``enabled`` must not undo that.
     """
 
-    discord_url = _secret_field(str(_("Discord webhook URL")))
+    discord_url = _secret_field(_("Discord webhook URL"))
     discord_thread_id = forms.CharField(label=_("Discord thread id"), required=False, help_text=KEEP_HELP)
-    pushover_app_token = _secret_field(str(_("Pushover app token")))
-    pushover_user_key = _secret_field(str(_("Pushover user key")))
+    discord_clear_thread_id = forms.BooleanField(label=_("Clear the Discord thread id"), required=False)
+    pushover_app_token = _secret_field(_("Pushover app token"))
+    pushover_user_key = _secret_field(_("Pushover user key"))
     pushover_priority = forms.IntegerField(
         label=_("Pushover priority"), required=False, min_value=-2, max_value=1, help_text=KEEP_HELP
     )
@@ -84,6 +90,13 @@ class DestinationAdminForm(EditGuardForm):
         if self.instance.scope == Destination.Scope.ORGANIZATION:
             self.fields.clear()  # View-only: the admin makes every field read-only.
 
+    def clean_timezone(self) -> str:
+        """Refuse a name that is not an IANA time zone: the summary task could not compute its periods."""
+        value: str = self.cleaned_data["timezone"]
+        if value not in zoneinfo.available_timezones():
+            raise forms.ValidationError(_("Enter a valid IANA time zone, for example Europe/Vienna."))
+        return value
+
     def clean(self) -> dict[str, t.Any]:
         """Merge the submitted credentials into the instance. A new destination needs credentials."""
         cleaned = super().clean() or {}
@@ -98,7 +111,10 @@ class DestinationAdminForm(EditGuardForm):
         if not self.instance.credentials and not any(value not in (None, "") for value in submitted.values()):
             raise forms.ValidationError(_("Enter the credentials of the new destination."))
         try:
-            destination_service.apply_credentials(self.instance, submitted)
+            clear = (
+                ("thread_id",) if provider == Destination.Provider.DISCORD and cleaned.get(CLEAR_THREAD_FIELD) else ()
+            )
+            destination_service.apply_credentials(self.instance, submitted, clear=clear)
         except InvalidCredentialsError as exc:
             raise forms.ValidationError(str(exc)) from exc  # The message never holds a secret.
         except SafeHTTPError as exc:

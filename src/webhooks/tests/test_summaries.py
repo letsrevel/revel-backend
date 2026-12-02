@@ -2,9 +2,11 @@
 
 import datetime
 import typing as t
+import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs
 
 import pytest
 from celery import current_app
@@ -13,9 +15,11 @@ from accounts.models import RevelUser
 from events.service import admin_recap_service
 from webhooks import catalog, tasks
 from webhooks.models import Delivery, Destination, OutboundEvent
+from webhooks.providers.pushover import PushoverProvider
 from webhooks.service import fanout, summaries
 from webhooks.service.summaries import DuePeriod, latest_due_period
 from webhooks.tests.helpers import make_destination
+from webhooks.types import RenderedItem
 
 pytestmark = pytest.mark.django_db
 
@@ -153,6 +157,20 @@ def test_send_summary_loses_a_race_quietly(user_in_window: RevelUser, drain: Mag
     assert Delivery.objects.count() == 1
 
 
+def test_switch_from_daily_to_weekly_still_sends_the_week(drain: MagicMock) -> None:
+    """A daily and a weekly period can start at the same instant; the cadence keeps them apart (gen-1)."""
+    dest = make_summary_destination(send_empty_summary=True)
+    tuesday = datetime.datetime(2026, 3, 3, 10, 0, tzinfo=UTC)  # The daily period is Monday 2026-03-02.
+    assert summaries.dispatch_due_summaries(tuesday) == 1
+
+    Destination.objects.filter(pk=dest.pk).update(summary_cadence=Destination.SummaryCadence.WEEKLY)
+    next_monday = datetime.datetime(2026, 3, 9, 10, 0, tzinfo=UTC)  # The weekly period also starts 2026-03-02.
+
+    assert summaries.dispatch_due_summaries(next_monday) == 1
+    cadences = list(OutboundEvent.objects.filter(type="operator.summary").values_list("payload__cadence", flat=True))
+    assert sorted(cadences) == ["daily", "weekly"]
+
+
 def test_empty_recap_is_skipped_unless_wanted(drain: MagicMock) -> None:
     make_summary_destination()
     assert summaries.dispatch_due_summaries(NOW) == 0
@@ -189,6 +207,27 @@ def test_rendered_items(user_in_window: RevelUser, drain: MagicMock) -> None:
     assert item.description == expected
     d_event = Delivery.objects.get(destination=discord).event
     assert catalog.render(d_event, discord).title.startswith("Revel daily recap — ")
+
+
+def test_pushover_sends_the_summary_alone_when_claimed_with_a_ping(user_in_window: RevelUser, drain: MagicMock) -> None:
+    """A summary claimed with pings keeps its body; the pings still go out, coalesced (gen-2)."""
+    pushover = make_summary_destination(provider=Destination.Provider.PUSHOVER)
+    pushover.set_credentials({"app_token": "a", "user_key": "u"})
+    pushover.save()
+    summaries.dispatch_due_summaries(NOW)
+    summary = catalog.render(Delivery.objects.get(destination=pushover).event, pushover)
+    ping_ids = [uuid.uuid4(), uuid.uuid4()]
+    pings = [(i, RenderedItem(title=f"New User {n}", description="d")) for n, i in enumerate(ping_ids)]
+    summary_id = uuid.uuid4()
+
+    requests = PushoverProvider().build_requests(
+        {"app_token": "a", "user_key": "u"}, [pings[0], (summary_id, summary), pings[1]]
+    )
+
+    by_ids = {req.delivery_ids: parse_qs(req.body.decode()) for req in requests}
+    assert set(by_ids) == {(summary_id,), tuple(ping_ids)}
+    assert by_ids[(summary_id,)]["message"] == [summary.description]
+    assert by_ids[tuple(ping_ids)]["title"] == ["2 Revel events"]
 
 
 def test_relay_does_not_fan_the_summary_out(user_in_window: RevelUser, drain: MagicMock) -> None:

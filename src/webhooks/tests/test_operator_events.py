@@ -63,6 +63,7 @@ def test_registered_user(user: RevelUser) -> None:
     assert event.payload == {
         "user_id": str(user.id),
         "email": user.email,
+        "referrer_id": None,
         "referrer_email": None,
         "converted": False,
         "registered_user_count": RevelUser.objects.filter(guest=False).count(),
@@ -96,8 +97,11 @@ def test_converted_guest_keeps_both_events(revel_user_factory: t.Any) -> None:
 
 def test_referrer_email_in_payload(user: RevelUser) -> None:
     _referred_user(user)
+    referrer = RevelUser.objects.get(email="r@b.c")
     emit_user_joined(user)
-    assert _only(co.USER_REGISTERED).payload["referrer_email"] == "r@b.c"
+    payload = _only(co.USER_REGISTERED).payload
+    assert payload["referrer_email"] == "r@b.c"
+    assert payload["referrer_id"] == str(referrer.id)
 
 
 def test_second_emit_is_a_no_op(user: RevelUser, organization: Organization, fan_out: MagicMock) -> None:
@@ -119,6 +123,7 @@ def test_organization_created(organization: Organization) -> None:
     assert event.payload == {
         "organization_id": str(organization.id),
         "name": organization.name,
+        "owner_id": str(organization.owner_id),
         "owner_email": organization.owner.email,
         "organization_count": Organization.objects.count(),
     }

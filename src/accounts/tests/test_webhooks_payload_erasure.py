@@ -151,3 +151,38 @@ def test_delete_user_account_redacts_events_that_hold_an_earlier_address(
     as_referrer.refresh_from_db()
     assert "owner_email" not in as_owner.payload
     assert "referrer_email" not in as_referrer.payload
+
+
+def test_delete_user_account_redacts_an_address_set_by_an_admin_edit(
+    subject: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """gen-5: an admin edit of the email writes no EmailChange row; the owner and referrer ids still match."""
+    as_owner = _event(
+        "organization.created",
+        "org-admin-edit",
+        organization_id="o3",
+        name="Edited Co",
+        owner_id=str(subject.id),
+        owner_email=subject.email,
+        organization_count=1,
+    )
+    as_referrer = _event(
+        "user.registered",
+        "ref-admin-edit",
+        user_id="other",
+        email="friend@example.com",
+        referrer_id=str(subject.id),
+        referrer_email=subject.email,
+        registered_user_count=2,
+        converted=False,
+    )
+    RevelUser.objects.filter(pk=subject.pk).update(email="edited@example.com")  # As an admin edit: no EmailChange.
+    subject.refresh_from_db()
+
+    with django_capture_on_commit_callbacks(execute=False):
+        delete_user_account(str(subject.id))
+
+    as_owner.refresh_from_db()
+    as_referrer.refresh_from_db()
+    assert "owner_email" not in as_owner.payload
+    assert "referrer_email" not in as_referrer.payload

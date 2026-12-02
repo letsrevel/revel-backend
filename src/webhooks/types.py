@@ -36,6 +36,7 @@ class RenderedItem:
     description: str
     url: str | None = None
     fields: tuple[tuple[str, str], ...] = ()
+    standalone: bool = False  # Never coalesced with other items into one message (a summary keeps its body).
 
 
 Renderer = Callable[[Envelope], RenderedItem]
