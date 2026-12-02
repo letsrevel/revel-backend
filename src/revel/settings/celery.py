@@ -1,6 +1,7 @@
 from decouple import config
 
 from .base import DEBUG, REDIS_HOST, REDIS_PORT, TIME_ZONE
+from .webhooks import WEBHOOKS_QUEUE
 
 CELERY_REDIS_DB = config("CELERY_REDIS_DB", default=0, cast=int)
 
@@ -28,3 +29,6 @@ CELERY_TASK_TIME_LIMIT = 300  # Hard limit: kill task after 5 minutes
 CELERY_TASK_SOFT_TIME_LIMIT = 240  # Soft limit: raise exception after 4 minutes
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # Only prefetch 1 task at a time (important for solo pool)
 CELERY_TASK_ACKS_LATE = True  # Acknowledge tasks after completion (prevent task loss)
+
+# Route every webhooks.* task to the configured queue.
+CELERY_TASK_ROUTES = {"webhooks.*": {"queue": WEBHOOKS_QUEUE}}

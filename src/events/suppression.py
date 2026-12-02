@@ -13,9 +13,11 @@ __all__ = [
     "is_default_tier_creation_suppressed",
     "is_event_notifications_suppressed",
     "is_membership_granted_suppressed",
+    "is_outbound_events_suppressed",
     "suppress_default_tier_creation",
     "suppress_event_notifications",
     "suppress_membership_granted",
+    "suppress_outbound_events",
 ]
 
 _suppress_default_tier_creation: ContextVar[bool] = ContextVar("_suppress_default_tier_creation", default=False)
@@ -23,6 +25,8 @@ _suppress_default_tier_creation: ContextVar[bool] = ContextVar("_suppress_defaul
 _suppress_event_notifications: ContextVar[bool] = ContextVar("_suppress_event_notifications", default=False)
 
 _suppress_membership_granted: ContextVar[bool] = ContextVar("_suppress_membership_granted", default=False)
+
+_suppress_outbound_events: ContextVar[bool] = ContextVar("_suppress_outbound_events", default=False)
 
 
 def is_default_tier_creation_suppressed() -> bool:
@@ -38,6 +42,11 @@ def is_event_notifications_suppressed() -> bool:
 def is_membership_granted_suppressed() -> bool:
     """Return whether MEMBERSHIP_GRANTED is suppressed for access rows saved in this context."""
     return _suppress_membership_granted.get()
+
+
+def is_outbound_events_suppressed() -> bool:
+    """Return whether outbound webhook events are suppressed in this context."""
+    return _suppress_outbound_events.get()
 
 
 @contextmanager
@@ -78,3 +87,16 @@ def suppress_membership_granted() -> t.Iterator[None]:
         yield
     finally:
         _suppress_membership_granted.reset(token)
+
+
+@contextmanager
+def suppress_outbound_events() -> t.Iterator[None]:
+    """Suppress outbound webhook events emitted in this context.
+
+    Used by bulk operations (imports, seeding) that must not notify external destinations.
+    """
+    token = _suppress_outbound_events.set(True)
+    try:
+        yield
+    finally:
+        _suppress_outbound_events.reset(token)

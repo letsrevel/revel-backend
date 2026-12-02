@@ -239,6 +239,17 @@ LOGGING = {
             "level": "WARNING",  # Reduce noise from HTTP libraries
             "propagate": False,
         },
+        # httpx and httpcore log request lines with the full URL, and a webhook URL can contain a token.
+        "httpx": {
+            "handlers": DEFAULT_HANDLERS,
+            "level": "WARNING",
+            "propagate": False,
+        },
+        "httpcore": {
+            "handlers": DEFAULT_HANDLERS,
+            "level": "WARNING",
+            "propagate": False,
+        },
         # Reduce noise from verbose libraries
         "silk.middleware": {
             "handlers": DEFAULT_HANDLERS,

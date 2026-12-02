@@ -18,6 +18,7 @@ from common.safe_http import (
     SafeHTTPError,
     SafeNetworkError,
     SafeTimeoutError,
+    UnresolvableHostError,
     resolve_target,
     safe_request,
 )
@@ -169,8 +170,21 @@ def test_unresolvable_host_is_blocked(monkeypatch: pytest.MonkeyPatch, answer: t
         return t.cast(list[str], answer)
 
     monkeypatch.setattr(safe_http, "_resolve", resolve)
-    with pytest.raises(BlockedTargetError):
+    with pytest.raises(UnresolvableHostError):
         safe_request("GET", URL)
+
+
+@pytest.mark.parametrize("error", [UnicodeError("label too long"), ValueError("bad address")])
+def test_malformed_host_is_blocked_not_unresolvable(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """A malformed name or answer is a permanent refusal, so callers must not retry it."""
+
+    def resolve(host: str, port: int) -> list[str]:
+        raise error
+
+    monkeypatch.setattr(safe_http, "_resolve", resolve)
+    with pytest.raises(BlockedTargetError) as exc_info:
+        safe_request("GET", URL)
+    assert not isinstance(exc_info.value, UnresolvableHostError)
 
 
 def test_allow_private_lets_private_through_but_not_metadata(make_env: t.Callable[..., Env]) -> None:

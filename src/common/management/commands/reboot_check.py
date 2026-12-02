@@ -122,11 +122,12 @@ class Command(BaseCommand):
         return active
 
     def _get_queue_depth(self) -> int | None:
-        """Check Redis for pending messages in the default Celery queue."""
+        """Check Redis for pending messages in the default Celery queue and the webhooks queue."""
         import redis
 
+        queues = dict.fromkeys(["celery", settings.WEBHOOKS_QUEUE])
         try:
             r = redis.Redis.from_url(settings.CELERY_BROKER_URL)
-            return r.llen("celery")  # type: ignore[return-value]
+            return sum(t.cast(int, r.llen(queue)) for queue in queues)
         except Exception:
             return None

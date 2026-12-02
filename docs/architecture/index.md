@@ -37,6 +37,7 @@ graph LR
 | [Protected Files](protected-files.md) | HMAC-signed URLs with Caddy (and why not S3) |
 | [Scheduled Announcements](scheduled-announcements.md) | Organizer announcements queued for later delivery |
 | [Notifications](notifications.md) | Multi-channel delivery: in-app, email, Telegram |
+| [Outbound Webhooks](webhooks.md) | Platform events to Discord and Pushover: outbox, drain, retries |
 | [Email Sending & Opt-Out](email-sending.md) | Organization sender, mail users can't opt out of, one-click unsubscribe, per-org mute, suppression list |
 | [File Security](security.md) | EXIF stripping, ClamAV malware scanning, quarantine |
 | [Questionnaires](questionnaires.md) | LLM-powered evaluation, prompt injection protection |

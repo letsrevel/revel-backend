@@ -1,0 +1,19 @@
+"""Provider lookup by key."""
+
+from webhooks.providers.base import Provider
+from webhooks.providers.discord import DiscordProvider
+from webhooks.providers.pushover import PushoverProvider
+
+PROVIDERS: dict[str, Provider] = {p.key: p for p in (DiscordProvider(), PushoverProvider())}
+
+
+def get_provider(key: str) -> Provider:
+    """Return the provider for ``key``.
+
+    Raises:
+        ValueError: The key is unknown.
+    """
+    try:
+        return PROVIDERS[key]
+    except KeyError:
+        raise ValueError(f"Unknown webhook provider: {key!r}") from None

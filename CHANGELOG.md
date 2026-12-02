@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Outbound webhooks engine (Discord and Pushover) with an outbox, retries and auto-disable. Nothing sends events yet. New environment variables: `WEBHOOKS_QUEUE` (default `celery`), `WEBHOOK_DELIVERY_RETENTION_DAYS` (30), `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` (10), `WEBHOOKS_GENERIC_ENABLED` (false) and `WEBHOOKS_ALLOW_PRIVATE_TARGETS` (false). New beat tasks: `webhooks.relay` (every minute) and `webhooks.retention` (daily).
 - `POST /account/email-change-revert` with `{"token": ...}`. After a confirmed email change, the old address gets a single-use undo link. The link is valid for 72 hours. The undo restores the old address and ends all sessions. It removes the password and sends a password-reset email to the old address. It turns 2FA off if 2FA changed after the email change. It removes OIDC identities linked after the email change. It removes the Telegram links of the account. An undo voids the undo links of later email changes.
 - Setting `EMAIL_CHANGE_REVERT_LIFETIME_HOURS` (default `72`).
 - User fields `email_changed_at`, `totp_changed_at` and `identities_changed_at`, and the `EmailChange` table.
