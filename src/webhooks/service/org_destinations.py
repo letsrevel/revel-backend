@@ -1,0 +1,124 @@
+"""Destinations managed by an organization: create, update and delete.
+
+The notifications that tell the organization about these changes are added by the API layer (T4).
+"""
+
+import typing as t
+
+from django.conf import settings
+from django.db import transaction
+from django.utils.translation import gettext as _
+
+from common.safe_http import SafeHTTPError
+from events.models import Organization
+from webhooks import catalog
+from webhooks.exceptions import CredentialsCheckUnavailableError, DestinationLimitError, InvalidEventTypesError
+from webhooks.models import Destination
+from webhooks.service.destinations import apply_credentials
+from webhooks.service.test_send import TEST_TYPE
+
+
+def subscribable_org_event_types() -> frozenset[str]:
+    """Return the catalog event types an organization can subscribe to. ``test.ping`` is not one of them."""
+    return frozenset(
+        name
+        for name, spec in catalog.CATALOG.items()
+        if Destination.Scope.ORGANIZATION in spec.scopes and name != TEST_TYPE
+    )
+
+
+def validate_event_types(types: list[str]) -> list[str]:
+    """Remove duplicates (keep the order) and check every type is subscribable.
+
+    Raises:
+        InvalidEventTypesError: A type is unknown or not open to organizations.
+    """
+    unique = list(dict.fromkeys(types))
+    if any(name not in subscribable_org_event_types() for name in unique):
+        raise InvalidEventTypesError(str(_("One or more event types are not valid.")))
+    return unique
+
+
+def _apply_credentials(destination: Destination, credentials: dict[str, t.Any]) -> None:
+    """Run ``apply_credentials``; a Pushover that cannot be reached becomes a 503 with a stable code."""
+    try:
+        apply_credentials(destination, credentials)
+    except SafeHTTPError:
+        raise CredentialsCheckUnavailableError(
+            str(_("The provider could not be reached to check the credentials. Try again later."))
+        ) from None
+
+
+def create_destination(
+    organization: Organization,
+    *,
+    name: str,
+    provider: str,
+    event_types: list[str],
+    credentials: dict[str, t.Any],
+) -> Destination:
+    """Create an enabled destination for the organization.
+
+    The credentials are checked before the transaction opens, so a slow online check never holds the lock.
+    The organization row lock makes the limit count safe against parallel creates.
+
+    Raises:
+        InvalidEventTypesError: A type is unknown or not open to organizations.
+        InvalidCredentialsError: The credentials are not valid. Nothing is saved.
+        DestinationLimitError: The organization has the maximum number of destinations.
+        CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
+    """
+    destination = Destination(
+        scope=Destination.Scope.ORGANIZATION,
+        organization=organization,
+        provider=provider,
+        name=name,
+        event_types=validate_event_types(event_types),
+    )
+    _apply_credentials(destination, credentials)
+    with transaction.atomic():
+        Organization.objects.select_for_update().get(pk=organization.pk)
+        count = organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).count()
+        if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
+            raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))
+        destination.save()
+    return destination
+
+
+def update_destination(
+    destination: Destination,
+    *,
+    name: str | None = None,
+    event_types: list[str] | None = None,
+    credentials: dict[str, t.Any] | None = None,
+) -> bool:
+    """Update a destination. The provider never changes.
+
+    Submitted credentials are merged over the stored ones. Return True when the credentials (so the target)
+    changed after normalisation.
+
+    Raises:
+        InvalidEventTypesError: A type is unknown or not open to organizations.
+        InvalidCredentialsError: The merged credentials are not valid. Nothing is saved.
+        CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
+    """
+    fields = ["updated_at"]
+    if name is not None:
+        destination.name = name
+        fields.append("name")
+    if event_types is not None:
+        destination.event_types = validate_event_types(event_types)
+        fields.append("event_types")
+    target_changed = False
+    if credentials is not None:
+        before = destination.get_credentials()
+        _apply_credentials(destination, credentials)
+        target_changed = destination.get_credentials() != before
+        fields += ["credentials", "target_hint"]
+    destination.save(update_fields=fields)
+    return target_changed
+
+
+def delete_destination(destination: Destination) -> None:
+    """Delete a destination. Its deliveries go with it (cascade) and the history keeps a row."""
+    destination.delete()

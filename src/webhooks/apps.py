@@ -6,5 +6,8 @@ class WebhooksConfig(AppConfig):
     name = "webhooks"
 
     def ready(self) -> None:
-        """Register the operator event types in the catalog."""
+        """Register the operator event types in the catalog and the exception handlers."""
         import webhooks.catalog_operator  # noqa: F401
+        from webhooks.exception_handlers import register as register_exception_handlers
+
+        register_exception_handlers()

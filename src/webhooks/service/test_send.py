@@ -30,11 +30,12 @@ class TestResult:
     status: int | None = None
 
 
-def send_test(destination: Destination) -> TestResult:
+def send_test(destination: Destination, *, total_timeout: float | None = None) -> TestResult:
     """Send a ``test.ping`` to the destination now.
 
     No delivery row is written and no failure counter changes. The request uses the safe HTTP client with its
-    default time budget (it has no timeout parameter). The result and the logs never hold a URL, a token or a body.
+    default time budget. ``total_timeout`` (seconds) can only lower that budget.
+    The result and the logs never hold a URL, a token or a body.
     """
     event = OutboundEvent(type=TEST_TYPE, payload={"message": TEST_MESSAGE}, created_at=timezone.now())
     try:
@@ -52,6 +53,7 @@ def send_test(destination: Destination) -> TestResult:
             allowed_hosts=request.allowed_hosts,
             path_pattern=request.path_pattern,
             allow_private=allow_private,
+            total_timeout=total_timeout,
         )
         classified = provider.classify(response.status_code, response.headers, response.body)
     except (SafeHTTPError, InvalidCredentialsError, ValueError, KeyError, TypeError) as exc:

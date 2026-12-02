@@ -11,14 +11,16 @@ from webhooks.providers.registry import get_provider
 from webhooks.service.delivery_outcome import ACTIVE
 
 DISABLED_BY_ADMIN = "disabled by an admin"
+DISABLED_BY_ORGANIZATION = "disabled by the organization"
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
 
 
-def set_enabled(destination: Destination, enabled: bool) -> None:
+def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABLED_BY_ADMIN) -> None:
     """Enable or disable a destination.
 
-    Disabling skips the open deliveries, so they are not sent after a later enable. Enabling clears the
-    failure counters and the pause. The write goes through ``save(update_fields=...)`` so the history keeps a row.
+    Disabling skips the open deliveries, so they are not sent after a later enable. ``reason`` is stored when disabling.
+    Enabling clears the failure counters and the pause.
+    The write goes through ``save(update_fields=...)`` so the history keeps a row.
     """
     with transaction.atomic():
         destination.enabled = enabled
@@ -28,7 +30,7 @@ def set_enabled(destination: Destination, enabled: bool) -> None:
             destination.paused_until = None
             destination.disabled_reason = ""
         else:
-            destination.disabled_reason = DISABLED_BY_ADMIN
+            destination.disabled_reason = reason
             Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
         destination.save(
             update_fields=[

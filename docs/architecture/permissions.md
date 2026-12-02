@@ -168,6 +168,7 @@ A flat set of boolean flags representing individual actions:
 | `send_announcements` | `False` | Send announcements to members |
 | `manage_subscriptions` | `True` | Manage membership subscriptions |
 | `manage_polls` | `False` | Manage organization polls |
+| `manage_webhooks` | `False` | Manage organization webhook destinations (session-only, no OAuth scope) |
 
 ### `PermissionsSchema` (with per-event overrides)
 

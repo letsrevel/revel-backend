@@ -412,6 +412,7 @@ def safe_request(  # noqa: PLR0913
     allow_private: bool = False,
     allowed_hosts: Collection[str] | None = None,
     path_pattern: re.Pattern[str] | None = None,
+    total_timeout: float | None = None,
 ) -> SafeResponse:
     """Send one request to an untrusted URL. See the module docstring for the guarantees.
 
@@ -427,6 +428,8 @@ def safe_request(  # noqa: PLR0913
         allow_private: Allow ``http`` and private/loopback/CGNAT addresses (never link-local or metadata).
         allowed_hosts: If set, the host must be one of these (exact match).
         path_pattern: If set, the raw path must ``fullmatch`` it.
+        total_timeout: A shorter total time budget in seconds. It can only lower ``TOTAL_TIMEOUT``, never raise it.
+            The deadline also bounds every connect and read, so no other timeout needs a cap.
 
     Raises:
         BlockedTargetError: The target is refused by the policy.
@@ -436,7 +439,7 @@ def safe_request(  # noqa: PLR0913
         SafeNetworkError: A connect, TLS or protocol error happened.
     """
     target = resolve_target(url, allow_private=allow_private, allowed_hosts=allowed_hosts, path_pattern=path_pattern)
-    deadline = _monotonic() + TOTAL_TIMEOUT
+    deadline = _monotonic() + (TOTAL_TIMEOUT if total_timeout is None else min(total_timeout, TOTAL_TIMEOUT))
     request_headers = _build_headers(headers)
     chunks: list[bytes] = []
     size = 0

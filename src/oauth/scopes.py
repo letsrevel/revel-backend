@@ -112,7 +112,7 @@ SCOPES: dict[str, Scope] = dict(
 )
 
 # Keys deliberately unreachable through any app token in v1 (spec §7.1).
-UNSCOPED_KEYS: frozenset[PermissionKey] = frozenset({"edit_organization"})
+UNSCOPED_KEYS: frozenset[PermissionKey] = frozenset({"edit_organization", "manage_webhooks"})
 
 _KEY_TO_SCOPES: dict[str, frozenset[str]] = {}
 for _scope in SCOPES.values():
