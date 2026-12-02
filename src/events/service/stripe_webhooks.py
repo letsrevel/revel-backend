@@ -752,8 +752,8 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
 
         # Re-fetch instead of trusting the payload: deliveries can arrive out of order, and a stale payload
         # would overwrite newer state. A Stripe error propagates, so the dedup row rolls back and Stripe retries.
-        # The global STRIPE_HTTP_TIMEOUT_SECONDS bounds this call (no dedicated client): if Stripe gives up on the
-        # delivery first, its retry finds the dedup row once this attempt commits and is a no-op.
+        # The global STRIPE_HTTP_TIMEOUT_SECONDS (per attempt, stripe-python retries twice) bounds this call; there is
+        # no dedicated client. If Stripe gives up on the delivery first, its retry finds the committed dedup row.
         sync_account_status(connectable, source="webhook", ref=event.id)
         logger.info(
             "stripe_account_updated",

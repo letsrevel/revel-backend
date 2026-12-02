@@ -123,10 +123,9 @@ def test_draft_save_skips_milestone_queries(organization: Organization) -> None:
     assert not [q for q in ctx.captured_queries if "milestone" in q["sql"]]
 
 
-def test_fixture_load_is_ignored(organization: Organization) -> None:
-    """A raw save (loaddata) records no milestone and emits no event."""
-    event = Event(
-        organization=organization,
+def _raw_open_event(org: Organization) -> Event:
+    return Event(
+        organization=org,
         name="raw",
         slug="raw",
         event_type=Event.EventType.PRIVATE,
@@ -135,7 +134,21 @@ def test_fixture_load_is_ignored(organization: Organization) -> None:
         status=Event.EventStatus.OPEN,
     )
 
+
+def test_fixture_load_is_not_a_publish_candidate(organization: Organization) -> None:
+    """A raw pre_save (loaddata) of a new OPEN event does not flag it."""
+    event = _raw_open_event(organization)
+
     capture_first_publish_candidate(Event, event, raw=True)
+
+    assert event._first_publish_candidate is False  # type: ignore[attr-defined]
+
+
+def test_fixture_load_records_nothing_even_when_flagged(organization: Organization) -> None:
+    """A raw post_save records no milestone and emits no event, even for a flagged instance."""
+    event = _raw_open_event(organization)
+    event._first_publish_candidate = True  # type: ignore[attr-defined]
+
     handle_first_event_published(Event, event, created=True, raw=True)
 
     assert _milestones(organization) == 0

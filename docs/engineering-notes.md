@@ -569,8 +569,10 @@ The comparison of the old and new status happens under the lock in step 3, so tw
 event. `RevelUser` rows are never locked here: they emit nothing.
 
 The webhook path holds the `StripeWebhookEvent` dedup row (step 1) open while it calls Stripe (step 2). The bound on
-that call is the global Stripe client timeout, `STRIPE_HTTP_TIMEOUT_SECONDS` (15 s, no retries); there is no
-dedicated client. This is enough: if Stripe times out its delivery first, it retries it. If the first attempt then
+that call is the global Stripe client timeout, `STRIPE_HTTP_TIMEOUT_SECONDS` (15 s per attempt). stripe-python
+retries a failed call up to `stripe.max_network_retries` times (default 2, not changed here), so the worst case is
+about 3 x 15 s plus a short back-off. There is no dedicated client. This is enough: if Stripe times out its delivery
+first, it retries it. If the first attempt then
 commits late, the retry finds the dedup row and is a no-op, so it emits nothing twice. If the first attempt fails,
 its dedup row rolls back and the retry does the work.
 
