@@ -12,8 +12,14 @@ from webhooks.service import retention as retention_service
 
 @shared_task(name="webhooks.drain")
 def drain(destination_id: str) -> int:
-    """Send the due deliveries of one destination. Return the number handled."""
-    return delivery.drain_destination(UUID(destination_id))
+    """Send the due deliveries of one destination. Return the number handled.
+
+    When a limit stopped the drain with due rows left, start the next drain at once.
+    """
+    handled, more = delivery.drain_destination(UUID(destination_id))
+    if more:
+        drain.delay(destination_id)
+    return handled
 
 
 @shared_task(name="webhooks.fan_out", ignore_result=False)

@@ -11,6 +11,7 @@ import pytest
 from django.core.cache import cache
 from freezegun import freeze_time
 
+from webhooks import tasks
 from webhooks.models import Delivery, OutboundEvent
 from webhooks.service import limits
 from webhooks.service.delivery import drain_destination
@@ -35,7 +36,7 @@ def test_second_drain_returns_zero_while_the_lock_is_held(send: MagicMock) -> No
     make_delivery(dest)
     cache.set(limits.lock_key(dest.id), "someone-else", 120)
 
-    assert drain_destination(dest.id) == 0
+    assert drain_destination(dest.id)[0] == 0
 
     send.assert_not_called()
     assert Delivery.objects.get().status == "pending"
@@ -78,7 +79,7 @@ def test_bounded_drain_redispatches_when_rows_remain(send: MagicMock) -> None:
             "webhooks.tasks.drain.delay", side_effect=lambda _id: seen_lock.append(cache.get(limits.lock_key(dest.id)))
         ) as delay,
     ):
-        assert drain_destination(dest.id) == 10
+        assert tasks.drain(str(dest.id)) == 10
 
     delay.assert_called_once_with(str(dest.id))
     assert seen_lock == [None]  # The lock was released before the re-dispatch.
@@ -90,7 +91,7 @@ def test_no_redispatch_when_rows_are_exhausted(send: MagicMock) -> None:
     dest = make_destination()
     make_deliveries(dest, 10)
     with patch("webhooks.service.delivery.MAX_BATCHES", 1), patch("webhooks.tasks.drain.delay") as delay:
-        drain_destination(dest.id)
+        tasks.drain(str(dest.id))
     delay.assert_not_called()
 
 
@@ -103,7 +104,7 @@ def test_time_limit_stops_the_loop_and_redispatches(send: MagicMock) -> None:
         patch("webhooks.service.delivery.time.monotonic", side_effect=lambda: next(ticks, 100.0)),
         patch("webhooks.tasks.drain.delay") as delay,
     ):
-        assert drain_destination(dest.id) == 10
+        assert tasks.drain(str(dest.id)) == 10
     delay.assert_called_once_with(str(dest.id))
 
 
@@ -113,7 +114,7 @@ def test_minute_bucket_pauses_until_the_next_minute(send: MagicMock, monkeypatch
     dest = make_destination()
     make_deliveries(dest, 11)
     with freeze_time(T0):
-        assert drain_destination(dest.id) == 11
+        assert drain_destination(dest.id)[0] == 11
 
     dest.refresh_from_db()
     resume = datetime(2026, 12, 2, 12, 1, 0, tzinfo=UTC)

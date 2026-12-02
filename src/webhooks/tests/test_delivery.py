@@ -31,7 +31,7 @@ def test_success_marks_delivered_and_resets_counters(send: MagicMock) -> None:
     dest = make_destination(consecutive_failures=3, first_failure_at=datetime(2026, 1, 1, tzinfo=UTC))
     delivery = make_delivery(dest)
 
-    assert drain_destination(dest.id) == 1
+    assert drain_destination(dest.id)[0] == 1
 
     delivery.refresh_from_db()
     dest.refresh_from_db()
@@ -45,7 +45,7 @@ def test_discord_coalesces_twelve_deliveries_into_two_claims(send: MagicMock) ->
     dest = make_destination()
     make_deliveries(dest, 12)
 
-    assert drain_destination(dest.id) == 12
+    assert drain_destination(dest.id)[0] == 12
 
     assert [len(embeds(c)) for c in send.call_args_list] == [10, 2]
     assert Delivery.objects.filter(status="succeeded").count() == 12
@@ -123,7 +123,7 @@ def test_coalesced_400_is_resent_singly(send: MagicMock) -> None:
     bad = make_delivery(dest, "bad")
     good2 = make_delivery(dest, "good2")
 
-    assert drain_destination(dest.id) == 3
+    assert drain_destination(dest.id)[0] == 3
 
     assert send.call_count == 4  # One batch plus three singles.
     assert [len(embeds(c)) for c in send.call_args_list] == [3, 1, 1, 1]
@@ -255,7 +255,7 @@ def test_expired_lease_is_claimed_again(send: MagicMock) -> None:
     stuck = make_delivery(dest, "stuck", status="sending", attempts=1, next_attempt_at=now - timedelta(seconds=5))
     leased = make_delivery(dest, "leased", status="sending", attempts=1, next_attempt_at=now + timedelta(minutes=5))
 
-    assert drain_destination(dest.id) == 1
+    assert drain_destination(dest.id)[0] == 1
 
     stuck.refresh_from_db()
     leased.refresh_from_db()
@@ -270,7 +270,7 @@ def test_expired_lease_after_last_attempt_fails_instead_of_resending(send: Magic
     poison = make_delivery(dest, "poison", status="sending", attempts=6, next_attempt_at=past)
     last_try = make_delivery(dest, "last", status="sending", attempts=5, next_attempt_at=past)
 
-    assert drain_destination(dest.id) == 1
+    assert drain_destination(dest.id)[0] == 1
 
     poison.refresh_from_db()
     last_try.refresh_from_db()
@@ -284,7 +284,7 @@ def test_disabled_destination_skips_rows_and_sends_nothing(send: MagicMock) -> N
     dest = make_destination(enabled=False)
     make_deliveries(dest, 2)
 
-    assert drain_destination(dest.id) == 2
+    assert drain_destination(dest.id)[0] == 2
 
     send.assert_not_called()
     assert Delivery.objects.filter(status="skipped").count() == 2
@@ -295,7 +295,7 @@ def test_paused_destination_sends_nothing(send: MagicMock) -> None:
     dest = make_destination(paused_until=datetime.now(UTC) + timedelta(minutes=5))
     make_deliveries(dest, 2)
 
-    assert drain_destination(dest.id) == 0
+    assert drain_destination(dest.id)[0] == 0
 
     send.assert_not_called()
     assert Delivery.objects.filter(status="pending").count() == 2
@@ -305,7 +305,7 @@ def test_missing_destination_returns_zero(send: MagicMock) -> None:
     """An unknown destination id is not an error."""
     import uuid
 
-    assert drain_destination(uuid.uuid4()) == 0
+    assert drain_destination(uuid.uuid4())[0] == 0
     send.assert_not_called()
 
 

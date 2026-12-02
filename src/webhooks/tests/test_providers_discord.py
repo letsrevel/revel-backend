@@ -150,7 +150,19 @@ def test_single_oversize_embed_is_shrunk() -> None:
     (req,) = provider.build_requests({"url": URL}, [(uuid.uuid4(), item)])
     (embed,) = _embeds(req.body)
     assert _size(embed) <= 6000
-    assert len(embed["fields"]) == 25 or "description" not in embed
+    assert "description" not in embed  # The description goes first ...
+    assert len(embed["fields"]) == 5  # ... then fields are popped from the end until it fits.
+    assert [f["name"] for f in embed["fields"]] == ["n0", "n1", "n2", "n3", "n4"]
+
+
+def test_oversize_embed_trims_the_description_before_any_field() -> None:
+    fields = tuple((f"n{i}", "v" * 1000) for i in range(2))
+    item = RenderedItem(title="t", description="D" * 4000, fields=fields)
+    (req,) = provider.build_requests({"url": URL}, [(uuid.uuid4(), item)])
+    (embed,) = _embeds(req.body)
+    assert _size(embed) <= 6000
+    assert len(embed["fields"]) == 2
+    assert 3900 < len(embed["description"]) < 4000
 
 
 @pytest.mark.parametrize(

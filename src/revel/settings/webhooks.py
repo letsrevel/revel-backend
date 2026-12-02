@@ -2,7 +2,7 @@ from decouple import config
 
 # Celery queue that every webhooks.* task is routed to.
 WEBHOOKS_QUEUE: str = config("WEBHOOKS_QUEUE", default="celery")
-# Days a delivered or failed outbound event (and its deliveries) is kept before the retention sweep deletes it.
+# Days an outbound event (and its deliveries) is kept, whatever its status, before the retention sweep deletes it.
 WEBHOOK_DELIVERY_RETENTION_DAYS: int = config("WEBHOOK_DELIVERY_RETENTION_DAYS", default=30, cast=int)
 # Maximum number of webhook destinations one organization can create.
 WEBHOOKS_MAX_DESTINATIONS_PER_ORG: int = config("WEBHOOKS_MAX_DESTINATIONS_PER_ORG", default=10, cast=int)

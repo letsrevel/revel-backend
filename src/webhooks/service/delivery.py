@@ -50,21 +50,20 @@ class _Drain:
     state: DrainState
 
 
-def drain_destination(destination_id: UUID) -> int:
-    """Send the due deliveries of one destination. Return the number of deliveries handled."""
+def drain_destination(destination_id: UUID) -> tuple[int, bool]:
+    """Send the due deliveries of one destination.
+
+    Return the number of deliveries handled and whether due rows remain after a limit stop. The caller
+    (the ``webhooks.drain`` task) starts the next drain; the lock is already released when this returns.
+    """
     key = limits.lock_key(destination_id)
     token = limits.acquire_lock(key)
     if token is None:
-        return 0
+        return 0, False
     try:
-        handled, more = _drain_locked(destination_id)
+        return _drain_locked(destination_id)
     finally:
         limits.release_lock(key, token)
-    if more:
-        from webhooks import tasks  # Lazy: tasks imports this module.
-
-        tasks.drain.delay(str(destination_id))
-    return handled
 
 
 def _drain_locked(destination_id: UUID) -> tuple[int, bool]:

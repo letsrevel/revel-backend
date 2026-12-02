@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from celery import Task
-from celery.app.routes import MapRoute
 from django.conf import settings
 from django.utils import timezone
 
@@ -81,11 +80,10 @@ def test_relay_ignores_fresh_unfanned_events(sent: list[tuple[str, tuple[t.Any, 
 def test_every_webhooks_task_routes_to_the_configured_queue() -> None:
     """The app uses CELERY_TASK_ROUTES, whose ``webhooks.*`` glob sends every webhooks task to WEBHOOKS_QUEUE."""
     assert app.conf.task_routes == settings.CELERY_TASK_ROUTES == {"webhooks.*": {"queue": settings.WEBHOOKS_QUEUE}}
-    route = MapRoute({"webhooks.*": {"queue": "webhooks"}})
     for name in WEBHOOK_TASKS:
         assert name in app.tasks
-        assert route(name) == {"queue": "webhooks"}
-    assert route("events.tasks.send_daily_admin_recap") is None
+        assert getattr(app.tasks[name], "queue", None) is None  # A task-level queue= would win over task_routes.
+        assert app.amqp.router.route({}, name)["queue"].name == settings.WEBHOOKS_QUEUE
 
 
 def test_task_arguments_and_results_carry_no_credentials(
