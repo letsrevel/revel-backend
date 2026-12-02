@@ -123,6 +123,7 @@ class TestApplyStripeStatus:
         stripe_org.refresh_from_db()
         assert not stripe_org.stripe_charges_enabled
         assert not _status_events().exists()
+        assert stale.stripe_account_id is None, "the caller's instance shows the cleared account"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -176,8 +177,25 @@ def test_sync_uses_the_helper(stripe_org: Organization) -> None:
     ):
         sync_account_status(stripe_org, source="webhook", ref="evt_1")
     helper.assert_called_once_with(
-        stripe_org, charges_enabled=True, details_submitted=False, source="webhook", ref="evt_1"
+        stripe_org, charges_enabled=True, details_submitted=False, source="webhook", ref="evt_1", emit=True
     )
+
+
+@pytest.mark.django_db
+def test_sync_of_a_platform_bound_organization_is_silent(organization: Organization, settings: t.Any) -> None:
+    """The platform account is plumbing: a sync that disconnects it records the change but announces nothing."""
+    settings.STRIPE_ACCOUNT = "acct_platform"
+    Organization.objects.filter(pk=organization.pk).update(
+        stripe_account_id="acct_platform", stripe_charges_enabled=True, stripe_details_submitted=True
+    )
+    organization.refresh_from_db()
+
+    with patch(FETCH, side_effect=stripe.error.PermissionError("nope")):
+        assert sync_account_status(organization) is None
+
+    organization.refresh_from_db()
+    assert not organization.stripe_charges_enabled
+    assert not _status_events().exists()
 
 
 @pytest.mark.django_db
@@ -190,6 +208,7 @@ def test_sync_returns_none_when_the_account_changed_during_the_fetch(stripe_org:
 
     with patch(FETCH, side_effect=clear_then_return):
         assert sync_account_status(stripe_org) is None
+    assert stripe_org.stripe_account_id is None, "verify returns the current org, not the stale one"
 
     stripe_org.refresh_from_db()
     assert stripe_org.stripe_account_id is None

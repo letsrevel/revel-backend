@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 import stripe
 import structlog
+from django.conf import settings
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -81,16 +82,21 @@ def apply_stripe_status(
         if isinstance(account_id, _Unchanged) and locked.stripe_account_id != connectable.stripe_account_id:
             # The account was cleared or re-onboarded under us: this status belongs to the old account.
             logger.warning("stripe_status_skipped_account_changed", pk=str(connectable.pk), source=source)
+            _copy_status(locked, connectable)  # The caller must not keep showing the old account.
             return False
         was = locked.is_stripe_connected
         _save_status(locked, charges_enabled, details_submitted, account_id)
         now = locked.is_stripe_connected
         if was != now:
             listener(locked, connected=now, source=source, ref=ref, emit=emit)
-    connectable.stripe_charges_enabled = locked.stripe_charges_enabled
-    connectable.stripe_details_submitted = locked.stripe_details_submitted
-    connectable.stripe_account_id = locked.stripe_account_id
+    _copy_status(locked, connectable)
     return True
+
+
+def _copy_status(source: StripeConnectMixin, target: StripeConnectMixin) -> None:
+    target.stripe_charges_enabled = source.stripe_charges_enabled
+    target.stripe_details_submitted = source.stripe_details_submitted
+    target.stripe_account_id = source.stripe_account_id
 
 
 def _save_status(
@@ -183,6 +189,8 @@ def sync_account_status(
     if connectable.stripe_account_id is None:
         raise HttpError(400, str(_("You must connect your Stripe account first.")))
     ref = ref or uuid.uuid4().hex
+    # The platform account bound to an organization is plumbing, not a connection: never announce it.
+    emit = connectable.stripe_account_id != settings.STRIPE_ACCOUNT
     # ponytail: the fetch happens before the row lock (a Stripe call must never hold it), so two concurrent syncs
     # can apply their results in the wrong order. Upgrade path: ``pg_advisory_xact_lock`` on the org id, taken
     # before the fetch.
@@ -200,7 +208,9 @@ def sync_account_status(
             stripe_account_id=connectable.stripe_account_id,
             error_type=type(exc).__name__,
         )
-        apply_stripe_status(connectable, charges_enabled=False, details_submitted=False, source=source, ref=ref)
+        apply_stripe_status(
+            connectable, charges_enabled=False, details_submitted=False, source=source, ref=ref, emit=emit
+        )
         return None
     applied = apply_stripe_status(
         connectable,
@@ -208,5 +218,6 @@ def sync_account_status(
         details_submitted=bool(account.details_submitted),
         source=source,
         ref=ref,
+        emit=emit,
     )
     return account if applied else None

@@ -40,8 +40,10 @@ def _fee_events() -> list[OutboundEvent]:
     return list(OutboundEvent.objects.filter(type="platform.fee_collected"))
 
 
-def _complete(session_id: str) -> None:
+def _complete(session_id: str, account: str | None = "acct_connected_fee") -> None:
+    """Complete *session_id*. A connected-account session carries ``account``; a platform session does not."""
     event = _completed_checkout_event(session_id)
+    event.account = account
     StripeEventHandler(event).handle_checkout_session_completed(event)
 
 
@@ -93,16 +95,36 @@ class TestCheckoutFee:
 
         assert _fee_events() == []
 
-    def test_platform_bound_organization_emits_nothing(
+    def test_a_platform_account_session_emits_nothing(self, pending_payments: t.Callable[..., list[Payment]]) -> None:
+        """A session on the platform's own account (no ``account`` on the event) carried no application fee."""
+        pending_payments("cs_fee_platform", [("EUR", "1.00")])
+
+        _complete("cs_fee_platform", account=None)
+
+        assert _fee_events() == []
+
+    def test_the_session_account_decides_not_the_current_binding(
         self, pending_payments: t.Callable[..., list[Payment]], settings: t.Any
     ) -> None:
-        """The session of an organization on the platform's own account carried no application fee."""
+        """Bound to the platform after the connected session was built: the fee was still collected."""
         settings.STRIPE_ACCOUNT = "acct_platform_test"
-        (payment,) = pending_payments("cs_fee_platform", [("EUR", "1.00")])
-        organization = payment.ticket.event.organization
-        Organization.objects.filter(pk=organization.pk).update(stripe_account_id="acct_platform_test")
+        (payment,) = pending_payments("cs_fee_rebound", [("EUR", "1.00")])
+        Organization.objects.filter(pk=payment.ticket.event.organization_id).update(
+            stripe_account_id="acct_platform_test"
+        )
 
-        _complete("cs_fee_platform")
+        _complete("cs_fee_rebound")
+
+        assert len(_fee_events()) == 1
+
+    def test_a_platform_session_of_a_now_connected_organization_emits_nothing(
+        self, pending_payments: t.Callable[..., list[Payment]]
+    ) -> None:
+        """Connected after the platform session was built: that session still carried no fee."""
+        (payment,) = pending_payments("cs_fee_unbound", [("EUR", "1.00")])
+        Organization.objects.filter(pk=payment.ticket.event.organization_id).update(stripe_account_id="acct_new")
+
+        _complete("cs_fee_unbound", account=None)
 
         assert _fee_events() == []
 

@@ -93,14 +93,15 @@ The #1681 events:
   covers the rolling deploy). `account.updated` fetches the account from Stripe and does not use the payload flags,
   so a replayed or late delivery gives the right result. Two fetches that overlap in time can still apply in the
   wrong order (see the `ponytail:` note in `sync_account_status`); the next sync corrects the state. The admin
-  actions that bind and unbind the platform account are silent; **Clear stale Stripe Connect account** sends
+  actions that bind and unbind the platform account, and a sync of an organization bound to it, are silent; **Clear stale Stripe Connect account** sends
   `stripe_disconnected`, except for an organization bound to the platform account. User accounts
   (referral payouts) send nothing. Dedup key: `<type>:<organization id>:<Stripe event id or a random value>`.
 - `platform.fee_collected`: `handle_checkout_session_completed` (one event per session, the sum of `platform_fee`
   per currency of the payments that the call marked as paid, late payments included because a fee is never
   refunded; dedup key `fee:session:<id>`) and `record_stripe_payment_from_invoice` (one event per paid invoice;
-  `fee:invoice:<id>`). An organization bound to the platform's own Stripe account sends no checkout event: its
-  sessions carry no application fee. Migration `webhooks` 0004 subscribes the existing operator destinations to it.
+  `fee:invoice:<id>`). A checkout session on the platform's own Stripe account (the Stripe event has no
+  `account`) sends no event: it carries no application fee. The session's account decides, not the organization's
+  binding at webhook time. Migration `webhooks` 0004 subscribes the existing operator destinations to it.
 
 `include_pii` removes the PII fields from the payload before rendering. The Discord renderers of `user.*` and
 `referral.*` never show an email, even when the destination keeps PII. On account deletion,
