@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import typing as t
 from urllib.parse import urlencode
 from uuid import UUID
@@ -22,6 +23,15 @@ MAX_MESSAGE = 1024
 MAX_URL = 512
 _LINE_LIMIT = 200
 _FORM = "application/x-www-form-urlencoded"
+
+
+def _app_reset_seconds(value: str | None) -> float | None:
+    """Return the seconds until ``X-Limit-App-Reset`` (a Unix timestamp), or None when it is bad or past."""
+    try:
+        remaining = int(value or "") - time.time()
+    except ValueError, OverflowError:  # Not a number, or too large for a float.
+        return None
+    return remaining if remaining > 0 else None
 
 
 def _invalid(what: str) -> InvalidCredentialsError:
@@ -99,7 +109,10 @@ class PushoverProvider:
         if 200 <= status_code < 300:
             return Classified(Outcome.SUCCESS)
         if status_code == 429:
-            return Classified(Outcome.RATE_LIMITED, parse_retry_after(headers.get("Retry-After")))
+            retry_after = parse_retry_after(headers.get("Retry-After"))
+            if retry_after is None:
+                retry_after = _app_reset_seconds(headers.get("X-Limit-App-Reset"))
+            return Classified(Outcome.RATE_LIMITED, retry_after)
         if status_code == 400:
             try:
                 data = json.loads(body)

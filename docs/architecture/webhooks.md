@@ -37,8 +37,8 @@ Tasks take IDs only and return counts only, because `CELERY_RESULT_EXTENDED` sto
 |---|---|
 | 2xx | Succeeded. The failure counters of the destination are reset. |
 | Timeout, network error, host that does not resolve, 5xx | Retried after 30 s, 2 min, 10 min, 1 h and 6 h, then failed. |
-| 429 | The destination is paused for `retry_after` (1 s to 1 h, 60 s if absent). The attempt is not counted, and it is not a failure. |
-| Other 4xx, refused target, redirect | Failed. A batch that gets a 4xx is sent again one delivery at a time. |
+| 429 | The destination is paused for `retry_after` (Pushover: `Retry-After`, else `X-Limit-App-Reset`). The pause is 1 s to 6 h. Without a value, the pause starts at 60 s and doubles for each 429 in a row, up to 6 h. A success resets it. The attempt is not counted, and it is not a failure. |
+| Other 4xx, refused target, redirect | Failed. A batch that gets a 400 or 413 is sent again one delivery at a time. |
 | Gone (Discord 401/404, Pushover invalid token or user) | The destination is disabled at once. Its open deliveries are skipped. |
 
 A destination is also disabled after 15 consecutive failed requests that span more than 24 hours.

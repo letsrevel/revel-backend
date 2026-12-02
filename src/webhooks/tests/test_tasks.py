@@ -110,7 +110,7 @@ def test_task_arguments_and_results_carry_no_credentials(
     django_capture_on_commit_callbacks: t.Any,
     sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]],
 ) -> None:
-    """Dispatched tasks get one id string each; the drain stores an int result. No URL or token anywhere."""
+    """Dispatched tasks get one id string each; the drain stores no result. No URL or token anywhere."""
     destination = make_destination()
     make_delivery(destination)
     waiting = make_destination(name="waiting")
@@ -127,6 +127,7 @@ def test_task_arguments_and_results_carry_no_credentials(
     tasks.relay()  # publishes the lost fan-out and the drain of "waiting"
 
     assert isinstance(result, int)
+    assert tasks.drain.ignore_result is True
     assert {name for name, _, _ in sent} == {"webhooks.fan_out", "webhooks.drain"}
     assert ("webhooks.fan_out", (str(event.pk),), {}) in sent
     assert ("webhooks.drain", (str(waiting.pk),), {}) in sent

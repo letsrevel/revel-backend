@@ -4,7 +4,7 @@ import enum
 import re
 import typing as t
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 
@@ -45,8 +45,8 @@ Renderer = Callable[[Envelope], RenderedItem]
 class OutgoingRequest:
     """One HTTP request a provider wants sent. Headers are the provider's fixed set, never caller-supplied."""
 
-    url: str
-    body: bytes
+    url: str = field(repr=False)
+    body: bytes = field(repr=False)
     headers: Mapping[str, str]
     delivery_ids: tuple[UUID, ...]
     allowed_hosts: Collection[str] | None = None

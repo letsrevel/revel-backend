@@ -92,6 +92,15 @@ def test_emit_suppressed_writes_nothing(delay: MagicMock, django_capture_on_comm
     delay.assert_not_called()
 
 
+def test_emit_dedup_key_length_limit(delay: MagicMock) -> None:
+    """A key over the column limit raises before any write. A key at the limit works."""
+    with pytest.raises(ValueError, match="dedup_key is longer than 200 characters"):
+        emit("test.ping", None, {}, "k" * 201)
+    assert not OutboundEvent.objects.exists()
+
+    assert emit("test.ping", None, {}, "k" * 200) is not None
+
+
 def test_emit_invalid_payload_raises(delay: MagicMock) -> None:
     """A payload that fails the schema raises and writes nothing."""
     with pytest.raises(pydantic.ValidationError):

@@ -10,7 +10,7 @@ from webhooks.service import relay as relay_queries
 from webhooks.service import retention as retention_service
 
 
-@shared_task(name="webhooks.drain")
+@shared_task(name="webhooks.drain", ignore_result=True)
 def drain(destination_id: str) -> int:
     """Send the due deliveries of one destination. Return the number handled.
 

@@ -10,6 +10,7 @@ from django.db.models import DateTimeField, F, Value
 from django.db.models.functions import Coalesce
 
 from webhooks.models import Delivery, Destination
+from webhooks.service import limits
 from webhooks.types import Outcome
 
 logger = structlog.get_logger(__name__)
@@ -24,7 +25,7 @@ RETRY_SCHEDULE = (
 AUTO_DISABLE_FAILURES = 15
 AUTO_DISABLE_AGE = timedelta(hours=24)
 DEFAULT_RETRY_AFTER = 60
-MAX_RETRY_AFTER = 3600
+MAX_RETRY_AFTER = 6 * 3600
 ACTIVE = (Delivery.Status.PENDING, Delivery.Status.SENDING)
 
 
@@ -37,7 +38,6 @@ class Result:
     error_class: str
     duration_ms: int
     retry_after: float | None = None
-    from_http_response: bool = False
 
 
 @dataclasses.dataclass
@@ -81,7 +81,10 @@ def _record_failure(destination: Destination, now: datetime, state: DrainState) 
         consecutive_failures=F("consecutive_failures") + 1,
         first_failure_at=Coalesce("first_failure_at", Value(now, output_field=DateTimeField())),
     )
-    failures, first = Destination.objects.values_list("consecutive_failures", "first_failure_at").get(pk=destination.pk)
+    row = Destination.objects.filter(pk=destination.pk).values_list("consecutive_failures", "first_failure_at").first()
+    if row is None:  # The destination was deleted during the request.
+        return
+    failures, first = row
     if failures >= AUTO_DISABLE_FAILURES and first is not None and first <= now - AUTO_DISABLE_AGE:
         disable_destination(destination, f"failing: {AUTO_DISABLE_FAILURES} consecutive failures over 24 h", state)
 
@@ -115,13 +118,18 @@ def apply_result(
         Destination.objects.filter(pk=destination.pk).exclude(
             consecutive_failures=0, first_failure_at__isnull=True
         ).update(consecutive_failures=0, first_failure_at=None)
+        limits.clear_rate_limited(destination.pk)
     elif result.outcome is Outcome.RETRY:
         _schedule_retries(ids, fields, now)
         _record_failure(destination, now, state)
     elif result.outcome is Outcome.RATE_LIMITED:
-        seconds = min(
-            max(DEFAULT_RETRY_AFTER if result.retry_after is None else result.retry_after, 1), MAX_RETRY_AFTER
-        )
+        streak = limits.note_rate_limited(destination.pk)
+        if result.retry_after is None:
+            # Without a value from the provider, the pause doubles for each 429 in a row.
+            seconds: float = DEFAULT_RETRY_AFTER * 2 ** min(streak - 1, 20)
+        else:
+            seconds = result.retry_after
+        seconds = min(max(seconds, 1), MAX_RETRY_AFTER)
         state.resume_at = now + timedelta(seconds=seconds)
         state.stop = True
         guarded.update(

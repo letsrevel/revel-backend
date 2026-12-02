@@ -40,13 +40,14 @@ MAX_BATCHES = 5
 MAX_DRAIN_SECONDS = 60
 LEASE = timedelta(seconds=360)  # Longer than the 300 s Celery hard time limit.
 UNKNOWN_TYPE_DELAY = timedelta(minutes=1)
+SPLIT_STATUSES = (400, 413)  # A batch that gets one of these may hold one bad item.
 
 
 @dataclasses.dataclass
 class _Drain:
     destination: Destination
     provider: Provider
-    credentials: dict[str, object]
+    credentials: dict[str, object] = dataclasses.field(repr=False)
     rendered: dict[UUID, RenderedItem]
     state: DrainState
 
@@ -181,7 +182,7 @@ def _dispatch(ctx: _Drain, request: OutgoingRequest, *, allow_split: bool) -> No
         allow_split
         and len(request.delivery_ids) > 1
         and result.outcome is Outcome.PERMANENT
-        and result.from_http_response
+        and result.last_status in SPLIT_STATUSES
     ):
         # One bad item must not fail the others: resend each delivery alone. Each single request counts.
         for delivery_id in request.delivery_ids:
@@ -223,5 +224,4 @@ def _send(ctx: _Drain, request: OutgoingRequest) -> Result:
         "" if ok else f"http_{response.status_code}",
         elapsed_ms(),
         retry_after=classified.retry_after,
-        from_http_response=True,
     )

@@ -1,18 +1,22 @@
 """Tests for the delivery engine: outcomes, retries, splitting, pauses and auto-disable."""
 
 import typing as t
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.cache import cache
 from freezegun import freeze_time
 
 from common.safe_http import BlockedTargetError, SafeNetworkError, SafeTimeoutError, UnresolvableHostError
 from webhooks.models import Delivery, Destination
-from webhooks.service.delivery import drain_destination
-from webhooks.service.delivery_outcome import RETRY_SCHEDULE
-from webhooks.tests.helpers import embeds, make_deliveries, make_delivery, make_destination, response
+from webhooks.providers.registry import get_provider
+from webhooks.service.delivery import _Drain, drain_destination
+from webhooks.service.delivery_outcome import RETRY_SCHEDULE, DrainState, Result, apply_result
+from webhooks.tests.helpers import SECRET, URL, embeds, make_deliveries, make_delivery, make_destination, response
+from webhooks.types import Outcome, RenderedItem
 
 pytestmark = pytest.mark.django_db
 
@@ -133,6 +137,30 @@ def test_coalesced_400_is_resent_singly(send: MagicMock) -> None:
     assert Delivery.objects.get(pk=bad.id).attempts == 1
 
 
+def test_forbidden_batch_is_not_split(send: MagicMock) -> None:
+    """A 403 on a batch fails every row with one request. Only 400 and 413 split."""
+    send.return_value = response(403)
+    dest = make_destination()
+    make_deliveries(dest, 3)
+
+    drain_destination(dest.id)
+
+    assert send.call_count == 1
+    assert list(Delivery.objects.values_list("status", "last_status")) == [("failed", 403)] * 3
+
+
+def test_coalesced_413_is_resent_singly(send: MagicMock) -> None:
+    """A 413 on a batch resends each delivery alone."""
+    send.side_effect = lambda *_, **kw: response(413 if len(embeds(MagicMock(kwargs=kw))) > 1 else 204)
+    dest = make_destination()
+    make_deliveries(dest, 3)
+
+    drain_destination(dest.id)
+
+    assert [len(embeds(c)) for c in send.call_args_list] == [3, 1, 1, 1]
+    assert Delivery.objects.filter(status="succeeded").count() == 3
+
+
 def test_rate_limited_pauses_without_counting_a_failure(send: MagicMock) -> None:
     """A 429 honours Discord's retry_after, refunds the attempt and does not count a failure."""
     send.return_value = response(429, {"retry_after": 12.5})
@@ -151,14 +179,14 @@ def test_rate_limited_pauses_without_counting_a_failure(send: MagicMock) -> None
 
 
 def test_rate_limited_retry_after_is_clamped(send: MagicMock) -> None:
-    """A huge retry_after is cut to one hour."""
-    send.return_value = response(429, {"retry_after": 99999})
+    """A retry_after of 10 h is cut to 6 h."""
+    send.return_value = response(429, {"retry_after": 10 * 3600})
     with freeze_time(T0):
         dest = make_destination()
         make_delivery(dest)
         drain_destination(dest.id)
     dest.refresh_from_db()
-    assert dest.paused_until == T0 + timedelta(hours=1)
+    assert dest.paused_until == T0 + timedelta(hours=6)
 
 
 def test_rate_limited_zero_retry_after_waits_the_minimum(send: MagicMock) -> None:
@@ -170,6 +198,47 @@ def test_rate_limited_zero_retry_after_waits_the_minimum(send: MagicMock) -> Non
         drain_destination(dest.id)
     dest.refresh_from_db()
     assert dest.paused_until == T0 + timedelta(seconds=1)
+
+
+def _pause_after_drain(dest: Destination, now: datetime) -> timedelta:
+    """Run one drain at ``now``, clear the pause and return the new pause length."""
+    with freeze_time(now):
+        Delivery.objects.update(next_attempt_at=now)
+        drain_destination(dest.id)
+    dest.refresh_from_db()
+    assert dest.paused_until is not None
+    pause = dest.paused_until - now
+    Destination.objects.filter(pk=dest.pk).update(paused_until=None)
+    return pause
+
+
+def test_rate_limited_without_retry_after_doubles_per_consecutive_429(send: MagicMock) -> None:
+    """Without a retry_after the pause is 60 s, 120 s, 240 s. A success resets it to 60 s."""
+    send.return_value = response(429)
+    dest = make_destination()
+    make_delivery(dest)
+
+    assert [_pause_after_drain(dest, T0) for _ in range(3)] == [timedelta(seconds=s) for s in (60, 120, 240)]
+
+    send.return_value = response(204)
+    with freeze_time(T0):
+        Delivery.objects.update(status="pending", next_attempt_at=T0)
+        drain_destination(dest.id)
+    assert Delivery.objects.get().status == "succeeded"
+    send.return_value = response(429)
+    Delivery.objects.update(status="pending", next_attempt_at=T0)
+    assert _pause_after_drain(dest, T0) == timedelta(seconds=60)
+
+
+def test_rate_limited_streak_is_capped_at_six_hours(send: MagicMock) -> None:
+    """A very long run of 429s never pauses longer than 6 h, and never overflows."""
+    send.return_value = response(429)
+    dest = make_destination()
+    make_delivery(dest)
+    with freeze_time(T0):
+        cache.set(f"webhooks:429:{dest.id}", 10_000, 3600)
+
+    assert _pause_after_drain(dest, T0) == timedelta(hours=6)
 
 
 def test_rate_limit_stops_the_rest_of_the_drain(send: MagicMock) -> None:
@@ -300,6 +369,44 @@ def test_paused_destination_sends_nothing(send: MagicMock) -> None:
 
     send.assert_not_called()
     assert Delivery.objects.filter(status="pending").count() == 2
+
+
+def test_destination_deleted_mid_drain_does_not_crash_the_failure_count(send: MagicMock) -> None:
+    """If the destination is deleted while a request runs, the failure write finds no row and returns."""
+    dest = make_destination()
+    delivery = make_delivery(dest, status="sending")
+    state = DrainState()
+    Destination.objects.filter(pk=dest.pk).delete()
+
+    apply_result(dest, (delivery.id,), Result(Outcome.RETRY, 500, "http_500", 1), state, T0)
+
+    assert not state.stop
+
+
+def test_result_write_ignores_rows_that_left_sending(send: MagicMock) -> None:
+    """A row skipped (for example by a disable) while its request ran keeps its status and fields."""
+    dest = make_destination()
+    deliveries = make_deliveries(dest, 2)
+    ids = tuple(d.id for d in deliveries)
+    Delivery.objects.filter(id__in=ids).update(status="skipped")
+
+    apply_result(dest, ids, Result(Outcome.SUCCESS, 204, "", 5), DrainState(), T0)
+    apply_result(dest, ids, Result(Outcome.PERMANENT, 400, "http_400", 5), DrainState(), T0)
+
+    assert (
+        list(Delivery.objects.filter(id__in=ids).values_list("status", "last_status", "error_class"))
+        == [("skipped", None, "")] * 2
+    )
+
+
+def test_drain_reprs_hide_credentials(send: MagicMock) -> None:
+    """repr of the drain context leaves out the credentials."""
+    dest = make_destination()
+    provider = get_provider(dest.provider)
+    ctx = _Drain(dest, provider, {"url": URL}, {}, DrainState())
+    assert SECRET not in repr(ctx)
+    request = provider.build_requests({"url": URL}, [(uuid.uuid4(), RenderedItem(title="t", description="d"))])[0]
+    assert SECRET not in repr(request)
 
 
 def test_missing_destination_returns_zero(send: MagicMock) -> None:

@@ -127,6 +127,25 @@ def test_classify_429() -> None:
     assert provider.classify(429, httpx.Headers(), b"").retry_after is None
 
 
+def test_classify_429_uses_app_reset_when_retry_after_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("webhooks.providers.pushover.time.time", lambda: 1_000_000.0)
+    future = httpx.Headers({"X-Limit-App-Reset": "1000090"})
+    assert provider.classify(429, future, b"").retry_after == 90.0
+    both = httpx.Headers({"Retry-After": "30", "X-Limit-App-Reset": "1000090"})
+    assert provider.classify(429, both, b"").retry_after == 30.0
+
+
+@pytest.mark.parametrize("value", ["999999", "1000000", "soon", "", "1e9", "9" * 400])
+def test_classify_429_ignores_a_past_or_bad_app_reset(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setattr("webhooks.providers.pushover.time.time", lambda: 1_000_000.0)
+    assert provider.classify(429, httpx.Headers({"X-Limit-App-Reset": value}), b"").retry_after is None
+
+
+def test_request_repr_hides_the_tokens() -> None:
+    request = provider.build_requests(CREDS, [_item()])[0]
+    assert TOKEN not in repr(request) and USER not in repr(request)
+
+
 def _fake(status: int, body: bytes, calls: list[dict[str, t.Any]]) -> t.Callable[..., safe_http.SafeResponse]:
     def fake(method: str, url: str, **kwargs: t.Any) -> safe_http.SafeResponse:
         calls.append({"method": method, "url": url, **kwargs})

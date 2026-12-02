@@ -17,6 +17,7 @@ RATE_PER_MINUTE = 30
 DAILY_CAP = 1000
 _RATE_TTL = 120
 _DAILY_TTL = 48 * 3600
+_RATE_LIMITED_TTL = 7 * 3600  # Outlives the longest pause (6 h), and every new 429 refreshes it.
 
 
 def lock_key(destination_id: UUID) -> str:
@@ -63,3 +64,22 @@ def take_request_slot(destination_id: UUID, now: datetime) -> datetime | None:
         logger.warning("webhooks_daily_cap_reached", destination_id=str(destination_id))
         return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
     return None
+
+
+def _rate_limited_key(destination_id: UUID) -> str:
+    return f"webhooks:429:{destination_id}"
+
+
+def note_rate_limited(destination_id: UUID) -> int:
+    """Count one more 429 in a row for the destination. Return the length of the streak.
+
+    Not atomic on purpose: only the holder of the drain lock writes this key.
+    """
+    streak = int(cache.get(_rate_limited_key(destination_id), 0)) + 1
+    cache.set(_rate_limited_key(destination_id), streak, _RATE_LIMITED_TTL)
+    return streak
+
+
+def clear_rate_limited(destination_id: UUID) -> None:
+    """End the 429 streak of the destination."""
+    cache.delete(_rate_limited_key(destination_id))

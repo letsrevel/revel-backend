@@ -31,7 +31,7 @@ def emit(
         The new event, or None when the emit was suppressed or the key already exists.
 
     Raises:
-        ValueError: Unknown type, or a missing organization.
+        ValueError: Unknown type, a missing organization, or a ``dedup_key`` that is too long.
         TypeError: The payload is a model of the wrong class.
         pydantic.ValidationError: The payload does not match the schema.
     """
@@ -44,6 +44,9 @@ def emit(
         model = spec.payload_schema.model_validate(payload)
     if organization is None and Destination.Scope.OPERATOR not in spec.scopes:
         raise ValueError("organization is required for this event type")
+    max_key = OutboundEvent._meta.get_field("dedup_key").max_length
+    if max_key is not None and len(dedup_key) > max_key:
+        raise ValueError(f"dedup_key is longer than {max_key} characters")
     if is_outbound_events_suppressed():
         return None
 
