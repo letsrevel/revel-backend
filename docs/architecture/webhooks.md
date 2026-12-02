@@ -89,14 +89,18 @@ The #1681 events:
   `common.service.stripe_connect_service.apply_stripe_status`. For an organization it locks the row, compares the
   old and new `is_stripe_connected` under the lock, and calls the listener that `events` registers in
   `AppConfig.ready`. `first` is true when the `stripe_connected` milestone is new (migration 0163 gave it to the
-  organizations that were connected at upgrade time). `account.updated` fetches the account from Stripe and does
-  not use the payload flags, so the order of deliveries does not matter. The admin actions that bind and unbind
-  the platform account are silent; **Clear stale Stripe Connect account** sends `stripe_disconnected`. User accounts
+  organizations that were connected at upgrade time, and the post-deploy task `backfill-organization-milestones-1681`
+  covers the rolling deploy). `account.updated` fetches the account from Stripe and does not use the payload flags,
+  so a replayed or late delivery gives the right result. Two fetches that overlap in time can still apply in the
+  wrong order (see the `ponytail:` note in `sync_account_status`); the next sync corrects the state. The admin
+  actions that bind and unbind the platform account are silent; **Clear stale Stripe Connect account** sends
+  `stripe_disconnected`, except for an organization bound to the platform account. User accounts
   (referral payouts) send nothing. Dedup key: `<type>:<organization id>:<Stripe event id or a random value>`.
 - `platform.fee_collected`: `handle_checkout_session_completed` (one event per session, the sum of `platform_fee`
   per currency of the payments that the call marked as paid, late payments included because a fee is never
   refunded; dedup key `fee:session:<id>`) and `record_stripe_payment_from_invoice` (one event per paid invoice;
-  `fee:invoice:<id>`). Migration `webhooks` 0004 subscribes the existing operator destinations to it.
+  `fee:invoice:<id>`). An organization bound to the platform's own Stripe account sends no checkout event: its
+  sessions carry no application fee. Migration `webhooks` 0004 subscribes the existing operator destinations to it.
 
 `include_pii` removes the PII fields from the payload before rendering. The Discord renderers of `user.*` and
 `referral.*` never show an email, even when the destination keeps PII. On account deletion,

@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, OrganizationMilestone
+from events.utils.milestone_backfill import backfill_organization_milestones
 
 pytestmark = pytest.mark.django_db
 
@@ -90,3 +91,23 @@ def test_backfill_stripe_connected(user: RevelUser) -> None:
 
     assert _kinds(connected) == {"stripe_connected"}
     assert _kinds(no_charges) == _kinds(no_details) == _kinds(no_account) == set()
+
+
+def test_util_is_idempotent_and_follows_the_rules(user: RevelUser) -> None:
+    """The shared util gives draft-only organizations nothing, connected ones stripe_connected, and runs twice."""
+    published = _org(user, "u-pub")
+    _event(published, "open")
+    draft_only = _org(user, "u-draft")
+    _event(draft_only, "draft")
+    connected = _org(
+        user, "u-conn", stripe_account_id="acct_u", stripe_charges_enabled=True, stripe_details_submitted=True
+    )
+
+    first = backfill_organization_milestones(Organization, Event, OrganizationMilestone)
+    second = backfill_organization_milestones(Organization, Event, OrganizationMilestone)
+
+    assert first == second == 2
+    assert _kinds(published) == {"first_event_published"}
+    assert _kinds(draft_only) == set()
+    assert _kinds(connected) == {"stripe_connected"}
+    assert OrganizationMilestone.objects.count() == 2

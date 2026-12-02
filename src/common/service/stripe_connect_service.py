@@ -49,7 +49,7 @@ def apply_stripe_status(
     ref: str,
     account_id: str | None | _Unchanged = UNCHANGED,
     emit: bool = True,
-) -> None:
+) -> bool:
     """Write the Stripe status of *connectable* and tell the registered listener about a real transition.
 
     A model without a listener gets a plain write on the instance. Otherwise the row is locked, so two
@@ -67,17 +67,21 @@ def apply_stripe_status(
         ref: A value that tells one change from the next (goes into the event dedup key).
         account_id: The new ``stripe_account_id``. Left alone when omitted.
         emit: False for silent plumbing (the bind and unbind of the platform account).
+
+    Returns:
+        False when nothing was written because the account changed under the lock (the status belongs to the
+        old account). True otherwise, also for a model without a listener.
     """
     listener = _listeners.get(type(connectable))
     if listener is None:
         _save_status(connectable, charges_enabled, details_submitted, account_id)
-        return
+        return True
     with transaction.atomic():
         locked = type(connectable)._default_manager.select_for_update(no_key=True, of=("self",)).get(pk=connectable.pk)
         if isinstance(account_id, _Unchanged) and locked.stripe_account_id != connectable.stripe_account_id:
             # The account was cleared or re-onboarded under us: this status belongs to the old account.
             logger.warning("stripe_status_skipped_account_changed", pk=str(connectable.pk), source=source)
-            return
+            return False
         was = locked.is_stripe_connected
         _save_status(locked, charges_enabled, details_submitted, account_id)
         now = locked.is_stripe_connected
@@ -86,6 +90,7 @@ def apply_stripe_status(
     connectable.stripe_charges_enabled = locked.stripe_charges_enabled
     connectable.stripe_details_submitted = locked.stripe_details_submitted
     connectable.stripe_account_id = locked.stripe_account_id
+    return True
 
 
 def _save_status(
@@ -169,7 +174,8 @@ def sync_account_status(
         ref: Tells this sync from the next in the event dedup key. Defaults to a fresh random value.
 
     Returns:
-        The ``stripe.Account``, or ``None`` if it is not accessible.
+        The ``stripe.Account``, or ``None`` if it is not accessible or if the account changed while it was
+        fetched (the fetched status belongs to the old account and is not written).
 
     Raises:
         HttpError 400: If the connectable has no ``stripe_account_id``.
@@ -196,11 +202,11 @@ def sync_account_status(
         )
         apply_stripe_status(connectable, charges_enabled=False, details_submitted=False, source=source, ref=ref)
         return None
-    apply_stripe_status(
+    applied = apply_stripe_status(
         connectable,
         charges_enabled=bool(account.charges_enabled),
         details_submitted=bool(account.details_submitted),
         source=source,
         ref=ref,
     )
-    return account
+    return account if applied else None

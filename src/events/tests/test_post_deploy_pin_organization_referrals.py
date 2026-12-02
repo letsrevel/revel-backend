@@ -70,3 +70,9 @@ def test_task_never_overwrites_an_existing_pin(django_user_model: t.Type[RevelUs
     org.refresh_from_db()
     assert org.referral_id == creator_referral.pk
     assert output == "Pinned 0 organization(s) to their owner's referral."
+
+
+def test_milestone_backfill_task_is_in_the_real_registry() -> None:
+    task = next(task for task in post_deploy.registered() if task.id == "backfill-organization-milestones-1681")
+    assert task.run is events_post_deploy._backfill_organization_milestones
+    assert task.release == "3.5.0"

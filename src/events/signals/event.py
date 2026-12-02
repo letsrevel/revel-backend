@@ -26,6 +26,9 @@ from notifications.signals import notification_requested
 # The logger name of the module before the split, so the log names stay the same.
 logger = structlog.get_logger("events.signals")
 
+# "No status was read" (a new event), as against ``None`` (the row is gone).
+_MISSING: t.Final = object()
+
 
 @receiver(post_save, sender=Event)
 def handle_event_save(sender: type[Event], instance: Event, created: bool, **kwargs: t.Any) -> None:
@@ -55,22 +58,28 @@ def capture_event_old_status(sender: type[Event], instance: Event, **kwargs: t.A
     """
     from events.suppression import is_event_notifications_suppressed
 
+    # The one status read of a save, shared with ``capture_first_publish_candidate`` (this receiver runs first).
+    # Under suppression nothing is read here: the milestone ignores suppression and reads for itself if it needs to.
+    instance._db_status = _MISSING  # type: ignore[attr-defined]
     if is_event_notifications_suppressed():
         return
 
-    if instance.pk:
-        try:
-            old_instance = Event.objects.only("status").get(pk=instance.pk)
-            if old_instance.status != instance.status:
-                instance._old_status = old_instance.status  # type: ignore[attr-defined]
-        except Event.DoesNotExist:
-            # Event was deleted between check and fetch (race condition) - skip silently
-            pass
+    if instance.pk and not instance._state.adding:
+        instance._db_status = Event.objects.filter(pk=instance.pk).values_list("status", flat=True).first()  # type: ignore[attr-defined]
+
+    # A missing row (deleted between check and fetch, a race condition) leaves ``None``: skip silently.
+    db_status = instance._db_status  # type: ignore[attr-defined]
+    if db_status is not _MISSING and db_status is not None and db_status != instance.status:
+        instance._old_status = db_status  # type: ignore[attr-defined]
 
 
 @receiver(pre_save, sender=Event)
 def capture_first_publish_candidate(
-    sender: type[Event], instance: Event, update_fields: t.Iterable[str] | None = None, **kwargs: t.Any
+    sender: type[Event],
+    instance: Event,
+    update_fields: t.Iterable[str] | None = None,
+    raw: bool = False,
+    **kwargs: t.Any,
 ) -> None:
     """Flag a save that moves an event to OPEN, for the first-event-published milestone.
 
@@ -78,19 +87,23 @@ def capture_first_publish_candidate(
     recurrence creates too. The old status is read only for an existing event that is saved as OPEN.
     """
     instance._first_publish_candidate = False  # type: ignore[attr-defined]
+    if raw:  # fixture load
+        return
     if instance.status != Event.EventStatus.OPEN or (update_fields is not None and "status" not in update_fields):
         return
     if instance._state.adding:
         instance._first_publish_candidate = True  # type: ignore[attr-defined]
         return
-    old_status = Event.objects.filter(pk=instance.pk).values_list("status", flat=True).first()
+    old_status = getattr(instance, "_db_status", _MISSING)
+    if old_status is _MISSING:  # ``capture_event_old_status`` did not run for this save
+        old_status = Event.objects.filter(pk=instance.pk).values_list("status", flat=True).first()
     instance._first_publish_candidate = old_status is not None and old_status != Event.EventStatus.OPEN  # type: ignore[attr-defined]
 
 
 @receiver(post_save, sender=Event)
-def handle_first_event_published(sender: type[Event], instance: Event, **kwargs: t.Any) -> None:
+def handle_first_event_published(sender: type[Event], instance: Event, raw: bool = False, **kwargs: t.Any) -> None:
     """Record the first-event-published milestone and emit the operator event once per organization."""
-    if not getattr(instance, "_first_publish_candidate", False):
+    if raw or not getattr(instance, "_first_publish_candidate", False):
         return
     instance._first_publish_candidate = False  # type: ignore[attr-defined]
     if not OrganizationMilestone.record(instance.organization, OrganizationMilestone.Kind.FIRST_EVENT_PUBLISHED):

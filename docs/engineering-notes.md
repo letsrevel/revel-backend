@@ -556,8 +556,9 @@ slowest outbound call inside it takes; bounding that call to 15s bounds the whol
 ## Stripe status writes (`apply_stripe_status`, #1681)
 
 Every write of `stripe_charges_enabled` / `stripe_details_submitted` (webhook `account.updated`, verify endpoints,
-admin actions) goes through `common.service.stripe_connect_service.apply_stripe_status`. Seeders and bootstrap
-helpers write the fields directly and are the only exception. Lock order:
+admin actions) goes through `common.service.stripe_connect_service.apply_stripe_status`. Seeders, bootstrap
+helpers and account erasure (`accounts/service/account_erasure.py`, a `RevelUser`, which has no listener) write the
+fields directly and are the only exceptions. Lock order:
 
 1. `StripeWebhookEvent` insert (webhook path only, in a savepoint).
 2. The Stripe API call (`sync_account_status`). No row lock is held.
@@ -566,6 +567,12 @@ helpers write the fields directly and are the only exception. Lock order:
 
 The comparison of the old and new status happens under the lock in step 3, so two concurrent writers emit one
 event. `RevelUser` rows are never locked here: they emit nothing.
+
+The webhook path holds the `StripeWebhookEvent` dedup row (step 1) open while it calls Stripe (step 2). The bound on
+that call is the global Stripe client timeout, `STRIPE_HTTP_TIMEOUT_SECONDS` (15 s, no retries); there is no
+dedicated client. This is enough: if Stripe times out its delivery first, it retries it. If the first attempt then
+commits late, the retry finds the dedup row and is a no-op, so it emits nothing twice. If the first attempt fails,
+its dedup row rolls back and the retry does the work.
 
 ## Plan row lock: FK `KEY SHARE` does not serialize inserts (#1427)
 

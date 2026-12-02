@@ -60,6 +60,8 @@ def _emit_session_fee(moved: list[Payment], tickets_by_id: dict[t.Any, Ticket], 
     if any(amount > 0 for amount in amounts.values()):
         # One session is one organization: the first moved payment's ticket gives it.
         organization = tickets_by_id[moved[0].ticket_id].event.organization
+        if organization.stripe_account_id == settings.STRIPE_ACCOUNT:
+            return  # A platform-bound organization's session carried no application fee, so nothing was collected.
         emit_fee_collected(organization, source="checkout", reference=session_id, amounts=amounts)
 
 
@@ -750,6 +752,8 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
 
         # Re-fetch instead of trusting the payload: deliveries can arrive out of order, and a stale payload
         # would overwrite newer state. A Stripe error propagates, so the dedup row rolls back and Stripe retries.
+        # The global STRIPE_HTTP_TIMEOUT_SECONDS bounds this call (no dedicated client): if Stripe gives up on the
+        # delivery first, its retry finds the dedup row once this attempt commits and is a no-op.
         sync_account_status(connectable, source="webhook", ref=event.id)
         logger.info(
             "stripe_account_updated",

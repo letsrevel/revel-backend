@@ -432,6 +432,7 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
                 account_id=None,
                 source="admin",
                 ref=uuid.uuid4().hex,
+                emit=org.stripe_account_id != settings.STRIPE_ACCOUNT,  # bind/unbind of the platform account are silent
             )
             cleared += 1
         self.message_user(request, f"Cleared the Stripe Connect account of {cleared} organization(s).")

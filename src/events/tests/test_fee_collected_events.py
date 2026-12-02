@@ -9,6 +9,7 @@ import pytest
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
+    Organization,
     Payment,
     Ticket,
     TicketTier,
@@ -71,12 +72,13 @@ def pending_payments(
 
 class TestCheckoutFee:
     def test_one_event_sums_the_fee_for_each_currency(self, pending_payments: t.Callable[..., list[Payment]]) -> None:
-        pending_payments("cs_fee_1", [("EUR", "1.20"), ("EUR", "0.30"), ("USD", "2.00")])
+        payments = pending_payments("cs_fee_1", [("EUR", "1.20"), ("EUR", "0.30"), ("USD", "2.00")])
 
         _complete("cs_fee_1")
 
         (event,) = _fee_events()
         assert event.dedup_key == "fee:session:cs_fee_1"
+        assert event.payload["organization_id"] == str(payments[0].ticket.event.organization_id)
         assert event.payload["source"] == "checkout"
         assert event.payload["reference"] == "cs_fee_1"
         assert {a["currency"]: Decimal(str(a["amount"])) for a in event.payload["amounts"]} == {
@@ -88,6 +90,19 @@ class TestCheckoutFee:
         pending_payments("cs_fee_0", [("EUR", "0.00")])
 
         _complete("cs_fee_0")
+
+        assert _fee_events() == []
+
+    def test_platform_bound_organization_emits_nothing(
+        self, pending_payments: t.Callable[..., list[Payment]], settings: t.Any
+    ) -> None:
+        """The session of an organization on the platform's own account carried no application fee."""
+        settings.STRIPE_ACCOUNT = "acct_platform_test"
+        (payment,) = pending_payments("cs_fee_platform", [("EUR", "1.00")])
+        organization = payment.ticket.event.organization
+        Organization.objects.filter(pk=organization.pk).update(stripe_account_id="acct_platform_test")
+
+        _complete("cs_fee_platform")
 
         assert _fee_events() == []
 
@@ -170,6 +185,7 @@ class TestMembershipFee:
 
         (event,) = _fee_events()
         assert event.dedup_key == "fee:invoice:in_fee_a"
+        assert event.payload["organization_id"] == str(subscription.organization_id)
         assert event.payload["source"] == "membership"
         assert [(a["currency"], Decimal(str(a["amount"]))) for a in event.payload["amounts"]] == [
             ("EUR", Decimal("1.80"))

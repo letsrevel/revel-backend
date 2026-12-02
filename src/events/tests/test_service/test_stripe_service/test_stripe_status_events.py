@@ -180,6 +180,24 @@ def test_sync_uses_the_helper(stripe_org: Organization) -> None:
     )
 
 
+@pytest.mark.django_db
+def test_sync_returns_none_when_the_account_changed_during_the_fetch(stripe_org: Organization) -> None:
+    """The fetched status belongs to the old account: nothing is written and the caller gets None."""
+
+    def clear_then_return(account_id: str) -> Mock:
+        Organization.objects.filter(pk=stripe_org.pk).update(stripe_account_id=None)
+        return Mock(charges_enabled=True, details_submitted=True)
+
+    with patch(FETCH, side_effect=clear_then_return):
+        assert sync_account_status(stripe_org) is None
+
+    stripe_org.refresh_from_db()
+    assert stripe_org.stripe_account_id is None
+    assert not stripe_org.stripe_charges_enabled
+    assert not stripe_org.stripe_details_submitted
+    assert not _status_events().exists()
+
+
 # --- webhook ------------------------------------------------------------------------------------------------------
 
 
@@ -203,10 +221,18 @@ class TestAccountUpdatedWebhook:
         event = _account_updated("evt_same", charges=True)
         with patch(FETCH, return_value=Mock(charges_enabled=True, details_submitted=True)):
             handle_event(event)
+
+        # Stripe now reports "disconnected". A replay of the committed event must be a no-op (dedup row),
+        # so it neither re-fetches nor applies the new state; only a new event id may do that.
+        with patch(FETCH, return_value=Mock(charges_enabled=False, details_submitted=True)) as fetch:
             handle_event(event)
 
+        fetch.assert_not_called()
+        stripe_org.refresh_from_db()
+        assert stripe_org.is_stripe_connected
         event_row = OutboundEvent.objects.get(type=CONNECTED)
         assert event_row.dedup_key == f"{CONNECTED}:{stripe_org.pk}:evt_same"
+        assert _types() == [CONNECTED]
 
     def test_out_of_order_payloads_do_not_overwrite_stripe_state(self, stripe_org: Organization) -> None:
         # Stripe's current state is "connected"; the later-delivered (older) event carries "not connected".
@@ -268,6 +294,21 @@ class TestAdminSites:
         stripe_org.refresh_from_db()
         assert stripe_org.stripe_account_id is None
         assert OutboundEvent.objects.get(type=DISCONNECTED).payload["source"] == "admin"
+
+    def test_clear_of_a_platform_bound_organization_is_silent(
+        self, rf: t.Any, organization: Organization, superuser: RevelUser, settings: t.Any
+    ) -> None:
+        settings.STRIPE_ACCOUNT = "acct_platform"
+        Organization.objects.filter(pk=organization.pk).update(
+            stripe_account_id="acct_platform", stripe_charges_enabled=True, stripe_details_submitted=True
+        )
+        admin = t.cast(OrganizationAdmin, site._registry[Organization])
+
+        admin.clear_stripe_connect_account(_request(rf, superuser), Organization.objects.filter(pk=organization.pk))
+
+        organization.refresh_from_db()
+        assert organization.stripe_account_id is None
+        assert not _status_events().exists()
 
     @pytest.mark.parametrize(
         "action", ["bind_platform_stripe_account", "unbind_platform_stripe_account", "clear_stripe_connect_account"]

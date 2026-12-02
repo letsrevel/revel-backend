@@ -7,6 +7,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from events.models import Event, Organization, OrganizationMilestone
+from events.signals.event import capture_first_publish_candidate, handle_first_event_published
 from events.suppression import suppress_event_notifications, suppress_outbound_events
 from webhooks.models import OutboundEvent
 
@@ -120,3 +121,51 @@ def test_draft_save_skips_milestone_queries(organization: Organization) -> None:
     with CaptureQueriesContext(connection) as ctx:
         event.save()
     assert not [q for q in ctx.captured_queries if "milestone" in q["sql"]]
+
+
+def test_fixture_load_is_ignored(organization: Organization) -> None:
+    """A raw save (loaddata) records no milestone and emits no event."""
+    event = Event(
+        organization=organization,
+        name="raw",
+        slug="raw",
+        event_type=Event.EventType.PRIVATE,
+        visibility=Event.Visibility.PRIVATE,
+        start=timezone.now(),
+        status=Event.EventStatus.OPEN,
+    )
+
+    capture_first_publish_candidate(Event, event, raw=True)
+    handle_first_event_published(Event, event, created=True, raw=True)
+
+    assert _milestones(organization) == 0
+    assert _outbox().count() == 0
+
+
+def _status_reads(ctx: CaptureQueriesContext) -> list[str]:
+    """The old-status reads: SELECTs from the event table that read the status but not the full row."""
+    selects = [
+        q["sql"].split(" FROM ")[0] for q in ctx.captured_queries if q["sql"].startswith('SELECT "events_event"')
+    ]
+    return [cols[:80] for cols in selects if '"events_event"."status"' in cols and '"events_event"."name"' not in cols]
+
+
+def test_one_status_read_for_each_save_of_an_existing_event(organization: Organization) -> None:
+    """The old status is read once: the follower capture and the milestone share it."""
+    event = _make(organization, "e1")
+    event.status = Event.EventStatus.OPEN
+    with CaptureQueriesContext(connection) as ctx:
+        event.save()
+    reads = _status_reads(ctx)
+    assert len(reads) == 1, reads
+    assert _milestones(organization) == 1
+
+
+def test_suppressed_save_still_records_the_milestone_with_one_status_read(organization: Organization) -> None:
+    event = _make(organization, "e1")
+    event.status = Event.EventStatus.OPEN
+    with suppress_event_notifications(), CaptureQueriesContext(connection) as ctx:
+        event.save()
+    reads = _status_reads(ctx)
+    assert len(reads) == 1, reads
+    assert _milestones(organization) == 1
