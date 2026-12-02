@@ -19,7 +19,7 @@ events come in later releases (epic #1677).
 2. After the commit, `webhooks.fan_out` creates one delivery for each enabled destination that subscribes to the type and is in scope. A destination created after the fan-out does not get the event. A worker that does not know the type (an old worker during a rolling deploy) leaves the event for the relay, and the relay picks up only the types its own release knows. A drain that does not know the type gives the delivery back without counting an attempt and tries again a minute later. A delivery of a known type that cannot render fails alone; the rest of its batch is still sent.
 3. `webhooks.drain` sends the due deliveries of one destination.
 4. `webhooks.relay` runs every minute. It fans out events that were not fanned out after 120 s (a lost post-commit dispatch). It starts a drain for each enabled, unpaused destination with due deliveries. The relay is the only retry scheduler: no Celery countdowns are used (`ACKS_LATE` with Redis would run a long countdown twice).
-5. `webhooks.retention` runs at 03:30 (Europe/Vienna). It deletes events older than `WEBHOOK_DELIVERY_RETENTION_DAYS`, and their deliveries.
+5. `webhooks.retention` runs at 03:30 (Europe/Vienna). It deletes events older than `WEBHOOK_DELIVERY_RETENTION_DAYS` (at least 8 days), and their deliveries.
 
 Tasks take IDs only and return counts only, because `CELERY_RESULT_EXTENDED` stores the arguments and the results.
 
@@ -80,7 +80,7 @@ The counts are taken when the event is emitted.
 `referral.*` never show an email, even when the destination keeps PII. On account deletion,
 `webhooks.service.erasure.redact_user_payloads` removes the PII fields of every event that names the user
 (by `user_id`, `referrer_id` or `owner_id`, or by an email field that equals one of the user's current or
-earlier emails). Deliveries store no rendered text.
+earlier emails, or the email of one of the user's referral applications). Deliveries store no rendered text.
 
 ### Summaries
 

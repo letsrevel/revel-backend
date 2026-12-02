@@ -22,7 +22,8 @@ def redact_user_payloads(user_id: UUID, emails: Iterable[str]) -> int:
     An event names the user when its payload ``user_id``, ``referrer_id`` or ``owner_id`` is the user's id
     (a referrer or an organization owner is named in another user's event), or when one of its email keys
     equals one of the user's addresses (case-insensitive). The id match covers an address that changed
-    without an ``EmailChange`` row (an admin edit); the email match covers referral applicants.
+    without an ``EmailChange`` row (an admin edit); the email match covers referral applicants (the caller
+    adds the addresses of the user's referral applications).
     Every PII field of such an event is removed, so an undelivered event renders without it. Deliveries store
     no rendered text, so the payload is the only copy.
 

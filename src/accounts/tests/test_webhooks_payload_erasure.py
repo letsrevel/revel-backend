@@ -4,7 +4,7 @@ import typing as t
 
 import pytest
 
-from accounts.models import RevelUser
+from accounts.models import ReferralApplication, RevelUser
 from accounts.tasks import delete_user_account
 from webhooks.catalog import render
 from webhooks.models import Delivery, Destination, OutboundEvent
@@ -186,3 +186,26 @@ def test_delete_user_account_redacts_an_address_set_by_an_admin_edit(
     as_referrer.refresh_from_db()
     assert "owner_email" not in as_owner.payload
     assert "referrer_email" not in as_referrer.payload
+
+
+def test_delete_user_account_redacts_the_application_of_an_admin_edited_applicant(
+    subject: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The application event has no user id; its address is the one on the application, not the account."""
+    ReferralApplication.objects.create(email=subject.email, code="GONE1234", note="my note", user=subject)
+    application = _event(
+        "referral.application_submitted",
+        "app-admin-edit",
+        application_id="a1",
+        email=subject.email,
+        code="GONE1234",
+        note="my note",
+    )
+    RevelUser.objects.filter(pk=subject.pk).update(email="edited@example.com")  # As an admin edit: no EmailChange.
+
+    with django_capture_on_commit_callbacks(execute=False):
+        delete_user_account(str(subject.id))
+
+    application.refresh_from_db()
+    assert "email" not in application.payload
+    assert "note" not in application.payload

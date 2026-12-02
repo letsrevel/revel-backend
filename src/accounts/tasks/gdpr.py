@@ -388,6 +388,8 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         emails = {user.email}
         for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
             emails.update((old_email, new_email))
+        # A referral application keeps the address typed when applying, which an admin edit does not change.
+        emails.update(user.referral_applications.values_list("email", flat=True))
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:

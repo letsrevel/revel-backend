@@ -493,6 +493,17 @@ class TestPermissions:
         send.assert_not_called()
 
     @NO_MANIFEST_STORAGE
+    def test_change_page_hides_delete_link_of_org_destination_only(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        op = mk(name="ops")
+        org_delete = reverse("admin:webhooks_destination_delete", args=[org.pk])
+        op_delete = reverse("admin:webhooks_destination_delete", args=[op.pk])
+        assert org_delete not in admin_client.get(reverse(CHANGE, args=[org.pk])).content.decode()
+        assert op_delete in admin_client.get(reverse(CHANGE, args=[op.pk])).content.decode()
+
+    @NO_MANIFEST_STORAGE
     def test_superuser_cannot_bulk_delete_org_destination(
         self, admin_client: Client, organization: Organization
     ) -> None:
