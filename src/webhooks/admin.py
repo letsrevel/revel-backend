@@ -152,7 +152,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[Destination]:
         """Only superusers see organization destinations."""
-        qs = super().get_queryset(request)
+        qs: QuerySet[Destination] = super().get_queryset(request)
         return qs if request.user.is_superuser else qs.filter(scope=Destination.Scope.OPERATOR)
 
     @staticmethod
@@ -166,7 +166,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         """An organization destination is editable by superusers only (and every field is read-only)."""
         if self._is_org(obj) and not request.user.is_superuser:
             return False
-        return super().has_change_permission(request, obj)
+        return bool(super().has_change_permission(request, obj))
 
     def has_delete_permission(self, request: HttpRequest, obj: Destination | None = None) -> bool:
         """Organization destinations belong to their organization."""

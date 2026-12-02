@@ -52,7 +52,7 @@ def admin_client(client: Client, superuser: RevelUser) -> Client:
 def _staff(revel_user_factory: t.Any, *codenames: str) -> RevelUser:
     user = revel_user_factory(is_staff=True)
     user.user_permissions.set(Permission.objects.filter(content_type__app_label="webhooks", codename__in=codenames))
-    return user
+    return t.cast(RevelUser, user)
 
 
 def _form(destination: Destination, **overrides: t.Any) -> dict[str, t.Any]:
@@ -212,7 +212,7 @@ class TestEnableDisable:
         dest.paused_until = timezone.now()
         dest.save()
         destination_service.set_enabled(dest, True)
-        dest.refresh_from_db()
+        dest = Destination.objects.get(pk=dest.pk)  # a fresh object resets mypy's narrowing
         assert dest.enabled
         assert (dest.consecutive_failures, dest.first_failure_at, dest.paused_until) == (0, None, None)
         assert dest.disabled_reason == ""
@@ -235,7 +235,7 @@ class TestEnableDisable:
         assert pending.status == Delivery.Status.SKIPPED
         Destination.objects.filter(pk=dest.pk).update(consecutive_failures=5)
         admin_client.post(url, {"action": "enable_destinations", "_selected_action": [str(dest.pk)]})
-        dest.refresh_from_db()
+        dest = Destination.objects.get(pk=dest.pk)  # a fresh object resets mypy's narrowing
         assert dest.enabled
         assert dest.consecutive_failures == 0
 
@@ -249,7 +249,7 @@ class TestEnableDisable:
         assert not dest.enabled
         assert pending.status == Delivery.Status.SKIPPED
         _post(admin_client, dest, enabled="on")
-        dest.refresh_from_db()
+        dest = Destination.objects.get(pk=dest.pk)  # a fresh object resets mypy's narrowing
         assert dest.enabled
         assert dest.consecutive_failures == 0
 
