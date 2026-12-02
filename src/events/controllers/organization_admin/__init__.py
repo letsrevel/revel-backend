@@ -24,6 +24,7 @@ from .user_lookup import OrganizationAdminUserLookupController
 from .user_notes import OrganizationAdminUserNotesController
 from .vat import OrganizationAdminVATController
 from .venues import OrganizationAdminVenuesController
+from .webhooks import OrganizationAdminWebhooksController
 from .whitelist import OrganizationAdminWhitelistController
 
 # Controllers in order to preserve original endpoint ordering
@@ -51,6 +52,7 @@ ORGANIZATION_ADMIN_CONTROLLERS: list[type] = [
     # literal ``/member-register/invite-all`` (Django picks the first matching path, then 405s the method).
     OrganizationAdminMemberRegisterLinkingController,
     OrganizationAdminMemberRegisterController,
+    OrganizationAdminWebhooksController,
 ]
 
 __all__ = [
@@ -75,5 +77,6 @@ __all__ = [
     "OrganizationAdminUserNotesController",
     "OrganizationAdminVATController",
     "OrganizationAdminVenuesController",
+    "OrganizationAdminWebhooksController",
     "OrganizationAdminWhitelistController",
 ]

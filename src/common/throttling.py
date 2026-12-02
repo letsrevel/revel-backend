@@ -176,6 +176,13 @@ class OrgUserLookupThrottle(DisableableThrottleMixin, UserRateThrottle):
     rate = "30/hour"
 
 
+class WebhookTestSendThrottle(DisableableThrottleMixin, UserRateThrottle):
+    """Webhook destination test sends (10 requests/hour per user): each one makes an outbound request."""
+
+    scope = "webhook_test_send"
+    rate = "10/hour"
+
+
 class _IPRateThrottle:
     """Key every caller by client IP, authenticated or not.
 

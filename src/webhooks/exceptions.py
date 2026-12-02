@@ -25,3 +25,9 @@ class CredentialsCheckUnavailableError(WebhookError):
 
     code = "credentials_check_unavailable"
     status = 503
+
+
+class ProviderMismatchError(WebhookError):
+    """The submitted credentials are for another provider than the destination's."""
+
+    code = "provider_mismatch"
