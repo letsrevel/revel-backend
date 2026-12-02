@@ -34,9 +34,14 @@ if t.TYPE_CHECKING:
 KEEP_HELP = _("Leave empty to keep the stored value.")
 DISCORD_FIELDS = {"discord_url": "url", "discord_thread_id": "thread_id"}
 PUSHOVER_FIELDS = {"pushover_app_token": "app_token", "pushover_user_key": "user_key", "pushover_priority": "priority"}
+SLACK_FIELDS = {"slack_url": "url"}
 CLEAR_THREAD_FIELD = "discord_clear_thread_id"
-CREDENTIAL_FIELDS = (*DISCORD_FIELDS, CLEAR_THREAD_FIELD, *PUSHOVER_FIELDS)
-PROVIDER_FIELDS = {Destination.Provider.DISCORD: DISCORD_FIELDS, Destination.Provider.PUSHOVER: PUSHOVER_FIELDS}
+CREDENTIAL_FIELDS = (*DISCORD_FIELDS, CLEAR_THREAD_FIELD, *PUSHOVER_FIELDS, *SLACK_FIELDS)
+PROVIDER_FIELDS = {
+    Destination.Provider.DISCORD: DISCORD_FIELDS,
+    Destination.Provider.PUSHOVER: PUSHOVER_FIELDS,
+    Destination.Provider.SLACK: SLACK_FIELDS,
+}
 RECENT_DELIVERIES = 20
 
 
@@ -61,6 +66,7 @@ class DestinationAdminForm(EditGuardForm):
     pushover_priority = forms.IntegerField(
         label=_("Pushover priority"), required=False, min_value=-2, max_value=1, help_text=KEEP_HELP
     )
+    slack_url = _secret_field(_("Slack webhook URL"))
     event_types = forms.MultipleChoiceField(
         label=_("Event types"),
         required=False,

@@ -29,6 +29,8 @@ NO_MANIFEST_STORAGE = override_settings(
     }
 )
 NEW_URL = "https://discord.com/api/webhooks/777/NEWSECRETtoken9"
+SLACK_URL = "https://hooks.slack.com/services/T1/B2/SLACKsecret1"
+NEW_SLACK_URL = "https://hooks.slack.com/services/T1/B2/NEWtoken9999"
 APP_TOKEN = "a" * 30
 USER_KEY = "u" * 30
 OTHER_KEY = "v" * 30
@@ -135,6 +137,21 @@ class TestCredentialEditing:
         dest.refresh_from_db()
         assert dest.get_credentials()["url"] == NEW_URL
         assert dest.target_hint.endswith("ken9")
+
+    @NO_MANIFEST_STORAGE
+    def test_slack_url_round_trip(self, admin_client: Client) -> None:
+        dest = make_destination(provider=Destination.Provider.SLACK, event_types=["user.registered"], name="slack-dest")
+        dest.set_credentials({"url": SLACK_URL})
+        dest.save()
+        html = admin_client.get(reverse(CHANGE, args=[dest.pk])).content.decode()
+        assert "SLACKsecret" not in html
+        assert _post(admin_client, dest, name="renamed").status_code == 302  # blank keeps the stored URL
+        dest.refresh_from_db()
+        assert dest.get_credentials()["url"] == SLACK_URL
+        assert _post(admin_client, dest, slack_url=NEW_SLACK_URL).status_code == 302
+        dest.refresh_from_db()
+        assert dest.get_credentials()["url"] == NEW_SLACK_URL
+        assert dest.target_hint == "hooks.slack.com …9999"
 
     @NO_MANIFEST_STORAGE
     def test_invalid_discord_url_is_form_error_and_stores_nothing(self, admin_client: Client) -> None:
@@ -281,6 +298,28 @@ class TestEnableDisable:
         dest = Destination.objects.get(pk=dest.pk)  # a fresh object resets mypy's narrowing
         assert dest.enabled
         assert dest.consecutive_failures == 0
+
+    @NO_MANIFEST_STORAGE
+    def test_superuser_disable_action_on_org_destination(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        pending = make_delivery(org)
+        res = admin_client.post(
+            reverse(CHANGELIST), {"action": "disable_destinations", "_selected_action": [str(org.pk)]}, follow=True
+        )
+        assert "1 destinations disabled." in res.content.decode()
+        org.refresh_from_db()
+        pending.refresh_from_db()
+        assert not org.enabled
+        assert pending.status == Delivery.Status.SKIPPED
+
+    @NO_MANIFEST_STORAGE
+    def test_enable_action_ignores_org_destination(self, admin_client: Client, organization: Organization) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization, enabled=False)
+        admin_client.post(reverse(CHANGELIST), {"action": "enable_destinations", "_selected_action": [str(org.pk)]})
+        org.refresh_from_db()
+        assert not org.enabled
 
     @NO_MANIFEST_STORAGE
     def test_toggle_in_change_form(self, admin_client: Client) -> None:

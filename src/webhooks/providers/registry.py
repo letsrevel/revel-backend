@@ -3,8 +3,9 @@
 from webhooks.providers.base import Provider
 from webhooks.providers.discord import DiscordProvider
 from webhooks.providers.pushover import PushoverProvider
+from webhooks.providers.slack import SlackProvider
 
-PROVIDERS: dict[str, Provider] = {p.key: p for p in (DiscordProvider(), PushoverProvider())}
+PROVIDERS: dict[str, Provider] = {p.key: p for p in (DiscordProvider(), PushoverProvider(), SlackProvider())}
 
 
 def get_provider(key: str) -> Provider:

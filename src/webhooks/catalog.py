@@ -99,6 +99,7 @@ register(
         renderers={
             Destination.Provider.DISCORD: _render_test_ping,
             Destination.Provider.PUSHOVER: _render_test_ping,
+            Destination.Provider.SLACK: _render_test_ping,
         },
     )
 )
