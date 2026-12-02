@@ -8,8 +8,13 @@ import typing as t
 from collections.abc import Mapping
 from decimal import Decimal
 
+import structlog
+from django.db import transaction
+
 from webhooks import catalog_operator
 from webhooks.service.emit import emit
+
+logger = structlog.get_logger(__name__)
 
 if t.TYPE_CHECKING:
     from accounts.models import ReferralApplication, RevelUser
@@ -152,23 +157,29 @@ def emit_fee_collected(
         reference: The checkout session id (checkout) or the invoice id (membership).
         amounts: The fee for each currency.
     """
-    fees = [
-        catalog_operator.FeeAmount(currency=currency, amount=amount)
-        for currency, amount in sorted(amounts.items())
-        if amount > 0
-    ]
-    if not fees:
-        return
-    emit(
-        catalog_operator.PLATFORM_FEE_COLLECTED,
-        None,
-        catalog_operator.PlatformFeeCollectedPayload(
-            organization_id=str(organization.id),
-            organization_name=organization.name,
-            organization_slug=organization.slug,
-            source=source,
-            reference=reference,
-            amounts=fees,
-        ),
-        f"fee:{'session' if source == 'checkout' else 'invoice'}:{reference}",
-    )
+    # The caller is a money write (payment success). A failed notification must not roll it back, or Stripe
+    # retries the webhook forever: the payload build and the emit get their own savepoint, and an error is logged.
+    try:
+        fees = [
+            catalog_operator.FeeAmount(currency=currency, amount=amount)
+            for currency, amount in sorted(amounts.items())
+            if amount > 0
+        ]
+        if not fees:
+            return
+        with transaction.atomic():
+            emit(
+                catalog_operator.PLATFORM_FEE_COLLECTED,
+                None,
+                catalog_operator.PlatformFeeCollectedPayload(
+                    organization_id=str(organization.id),
+                    organization_name=organization.name,
+                    organization_slug=organization.slug,
+                    source=source,
+                    reference=reference,
+                    amounts=fees,
+                ),
+                f"fee:{'session' if source == 'checkout' else 'invoice'}:{reference}",
+            )
+    except Exception:
+        logger.exception("platform_fee_collected_emit_failed", source=source, reference=reference)

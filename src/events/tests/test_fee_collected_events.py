@@ -5,8 +5,10 @@ from decimal import Decimal
 from unittest import mock
 
 import pytest
+from django.db import connection
 
 from events.models import (
+    MembershipPayment,
     MembershipSubscription,
     MembershipSubscriptionPlan,
     Organization,
@@ -23,11 +25,13 @@ from events.tests.test_service.test_subscription_platform_fee import (  # noqa: 
     stripe_org,
     subscriber,
 )
-from webhooks.models import OutboundEvent
+from webhooks.catalog import render
+from webhooks.models import Destination, OutboundEvent
 
 pytestmark = pytest.mark.django_db
 
 _RETRIEVE = "events.service.subscription.stripe.payloads.stripe.Invoice.retrieve"
+_EMIT = "webhooks.service.operator_events.emit"
 
 
 @pytest.fixture(autouse=True)
@@ -157,6 +161,52 @@ class TestCheckoutFee:
         assert event.dedup_key == "fee:session:cs_fee_4"
         assert [Decimal(str(a["amount"])) for a in event.payload["amounts"]] == [Decimal("1.00")]
 
+    def test_a_failed_emit_does_not_roll_back_the_payment(
+        self, pending_payments: t.Callable[..., list[Payment]]
+    ) -> None:
+        """A database error in the notification: the savepoint keeps the payment write, and Stripe does not retry."""
+        payments = pending_payments("cs_fee_boom", [("EUR", "1.00")])
+
+        def failing_emit(*args: t.Any, **kwargs: t.Any) -> None:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")  # aborts the transaction unless a savepoint wraps it
+
+        with mock.patch(_EMIT, side_effect=failing_emit):
+            _complete("cs_fee_boom")
+
+        assert {p.status for p in Payment.objects.filter(pk__in=[p.pk for p in payments])} == {
+            Payment.PaymentStatus.SUCCEEDED
+        }
+        assert _fee_events() == []
+
+    def test_a_payload_error_does_not_roll_back_the_payment(
+        self, pending_payments: t.Callable[..., list[Payment]]
+    ) -> None:
+        (payment,) = pending_payments("cs_fee_bad", [("EUR", "1.00")])
+
+        with mock.patch("webhooks.catalog_operator.FeeAmount", side_effect=ValueError("bad")):
+            _complete("cs_fee_bad")
+
+        payment.refresh_from_db()
+        assert payment.status == Payment.PaymentStatus.SUCCEEDED
+        assert _fee_events() == []
+
+    @pytest.mark.parametrize("provider", [Destination.Provider.DISCORD, Destination.Provider.PUSHOVER])
+    def test_the_event_renders_from_real_payment_rows(
+        self, pending_payments: t.Callable[..., list[Payment]], provider: str
+    ) -> None:
+        payments = pending_payments("cs_fee_render", [("EUR", "1.20"), ("EUR", "0.30")])
+        organization = payments[0].ticket.event.organization
+
+        _complete("cs_fee_render")
+
+        (event,) = _fee_events()
+        destination = Destination(scope=Destination.Scope.OPERATOR, provider=provider, name="d", event_types=[])
+        item = render(event, destination)
+        assert item.title == "Fee collected"
+        assert "1.50 EUR" in item.description
+        assert organization.name in item.description
+
 
 @pytest.mark.usefixtures("site_settings")
 class TestMembershipFee:
@@ -200,6 +250,14 @@ class TestMembershipFee:
     def _record(self, invoice_id: str, *, fee_minor: int | None = 180, succeeded: bool = True) -> None:
         with mock.patch(_RETRIEVE, return_value=self._retrieved(fee_minor)):
             subscription_stripe_sync.record_stripe_payment_from_invoice(self._invoice(invoice_id), succeeded=succeeded)
+
+    def test_a_failed_emit_does_not_roll_back_the_payment(self, subscription: MembershipSubscription) -> None:
+        with mock.patch(_EMIT, side_effect=RuntimeError("boom")):
+            self._record("in_fee_boom")
+
+        payment = MembershipPayment.objects.get(stripe_invoice_id="in_fee_boom")
+        assert payment.status == MembershipPayment.PaymentStatus.SUCCEEDED
+        assert _fee_events() == []
 
     def test_a_paid_invoice_emits_one_event_even_when_redelivered(self, subscription: MembershipSubscription) -> None:
         self._record("in_fee_a")

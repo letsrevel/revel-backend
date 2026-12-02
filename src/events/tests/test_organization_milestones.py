@@ -93,6 +93,23 @@ def test_backfill_stripe_connected(user: RevelUser) -> None:
     assert _kinds(no_charges) == _kinds(no_details) == _kinds(no_account) == set()
 
 
+def test_backfill_skips_an_organization_bound_to_the_platform_account(user: RevelUser, settings: t.Any) -> None:
+    """The platform binding is silent plumbing: neither the migration nor the post-deploy util records it."""
+    settings.STRIPE_ACCOUNT = "acct_platform"
+    bound = _org(
+        user, "bound", stripe_account_id="acct_platform", stripe_charges_enabled=True, stripe_details_submitted=True
+    )
+    connected = _org(
+        user, "own", stripe_account_id="acct_own", stripe_charges_enabled=True, stripe_details_submitted=True
+    )
+
+    migration.backfill_milestones(_historical_apps(), None)
+    backfill_organization_milestones(Organization, Event, OrganizationMilestone)
+
+    assert _kinds(bound) == set()
+    assert _kinds(connected) == {"stripe_connected"}
+
+
 def test_util_is_idempotent_and_follows_the_rules(user: RevelUser) -> None:
     """The shared util gives draft-only organizations nothing, connected ones stripe_connected, and runs twice."""
     published = _org(user, "u-pub")

@@ -7,6 +7,8 @@ runs the same pass again after the rollout.
 
 import typing as t
 
+from django.conf import settings
+
 BATCH_SIZE = 500
 
 
@@ -32,12 +34,17 @@ def backfill_organization_milestones(organization_model: t.Any, event_model: t.A
     but is not changed. Takes the model classes so a migration can pass its historical models. Idempotent.
 
     - ``first_event_published``: every organization that has an event that is not a draft.
-    - ``stripe_connected``: every organization whose Stripe account can take payments.
+    - ``stripe_connected``: every organization whose Stripe account can take payments, except an organization
+      bound to the platform's own account (that binding is plumbing and stays silent).
     """
     published = event_model.objects.exclude(status="draft").values_list("organization_id", flat=True).distinct()
-    connected = organization_model.objects.filter(
-        stripe_account_id__isnull=False, stripe_charges_enabled=True, stripe_details_submitted=True
-    ).values_list("id", flat=True)
+    connected = (
+        organization_model.objects.filter(
+            stripe_account_id__isnull=False, stripe_charges_enabled=True, stripe_details_submitted=True
+        )
+        .exclude(stripe_account_id=settings.STRIPE_ACCOUNT)
+        .values_list("id", flat=True)
+    )
     return _insert(milestone_model, list(published), "first_event_published") + _insert(
         milestone_model, list(connected), "stripe_connected"
     )

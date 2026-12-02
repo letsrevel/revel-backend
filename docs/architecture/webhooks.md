@@ -89,7 +89,7 @@ The #1681 events:
   `common.service.stripe_connect_service.apply_stripe_status`. For an organization it locks the row, compares the
   old and new `is_stripe_connected` under the lock, and calls the listener that `events` registers in
   `AppConfig.ready`. `first` is true when the `stripe_connected` milestone is new (migration 0163 gave it to the
-  organizations that were connected at upgrade time, and the post-deploy task `backfill-organization-milestones-1681`
+  organizations that were connected at upgrade time, except one bound to the platform account, and the post-deploy task `backfill-organization-milestones-1681`
   covers the rolling deploy). `account.updated` fetches the account from Stripe and does not use the payload flags,
   so a replayed or late delivery gives the right result. Two fetches that overlap in time can still apply in the
   wrong order (see the `ponytail:` note in `sync_account_status`); the next sync corrects the state. The admin
@@ -101,7 +101,8 @@ The #1681 events:
   refunded; dedup key `fee:session:<id>`) and `record_stripe_payment_from_invoice` (one event per paid invoice;
   `fee:invoice:<id>`). A checkout session on the platform's own Stripe account (the Stripe event has no
   `account`) sends no event: it carries no application fee. The session's account decides, not the organization's
-  binding at webhook time. Migration `webhooks` 0004 subscribes the existing operator destinations to it.
+  binding at webhook time. A failed fee notification is logged (`platform_fee_collected_emit_failed`) and
+  does not roll back the payment: the emit runs in its own savepoint. Migration `webhooks` 0004 subscribes the existing operator destinations to it.
 
 `include_pii` removes the PII fields from the payload before rendering. The Discord renderers of `user.*` and
 `referral.*` never show an email, even when the destination keeps PII. On account deletion,
