@@ -9128,3 +9128,6 @@ msgstr "Borrar el ID del hilo de Discord"
 
 msgid "Enter a valid IANA time zone, for example Europe/Vienna."
 msgstr "Introduce una zona horaria IANA válida, por ejemplo Europe/Vienna."
+
+msgid "Enter a new thread id or clear it, not both."
+msgstr "Introduce un nuevo ID de hilo o bórralo, no ambas cosas."

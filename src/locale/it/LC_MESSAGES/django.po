@@ -9182,3 +9182,6 @@ msgstr "Cancella l'ID del thread Discord"
 
 msgid "Enter a valid IANA time zone, for example Europe/Vienna."
 msgstr "Inserisci un fuso orario IANA valido, ad esempio Europe/Vienna."
+
+msgid "Enter a new thread id or clear it, not both."
+msgstr "Inserisci un nuovo ID del thread oppure cancellalo, non entrambe le cose."

@@ -8898,3 +8898,6 @@ msgstr "Limpar o ID do tópico do Discord"
 
 msgid "Enter a valid IANA time zone, for example Europe/Vienna."
 msgstr "Introduz um fuso horário IANA válido, por exemplo Europe/Vienna."
+
+msgid "Enter a new thread id or clear it, not both."
+msgstr "Introduz um novo ID de tópico ou limpa-o, não ambos."

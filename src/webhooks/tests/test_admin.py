@@ -172,6 +172,18 @@ class TestCredentialEditing:
         assert dest.get_credentials() == {"url": URL, "thread_id": None}
 
     @NO_MANIFEST_STORAGE
+    def test_clear_thread_id_and_a_new_one_is_form_error(self, admin_client: Client) -> None:
+        """A new thread id with the clear box ticked is ambiguous: refuse it, do not drop the new id silently."""
+        dest = mk()
+        dest.set_credentials({"url": URL, "thread_id": "99"})
+        dest.save()
+        res = _post(admin_client, dest, discord_clear_thread_id="on", discord_thread_id="123")
+        assert res.status_code == 200
+        assert "Enter a new thread id or clear it, not both." in res.content.decode()
+        dest.refresh_from_db()
+        assert dest.get_credentials()["thread_id"] == "99"
+
+    @NO_MANIFEST_STORAGE
     def test_create_requires_credentials(self, admin_client: Client) -> None:
         data = {"name": "n", "provider": "discord", "summary_cadence": "off", "summary_hour": 8, "timezone": "UTC"}
         res = admin_client.post(reverse("admin:webhooks_destination_add"), data)

@@ -29,7 +29,7 @@ Tasks take IDs only and return counts only, because `CELERY_RESULT_EXTENDED` sto
 - **Claim.** Each batch is claimed in a short transaction with `select_for_update(skip_locked=True)`. The claim sets `status=sending`, adds one attempt and sets `next_attempt_at` to the end of a 360 s lease. The HTTP requests run after the commit, outside any transaction. A row whose lease ran out is claimed again. A row whose lease ran out after its last allowed attempt is failed (`lease_expired`).
 - **At-least-once.** A crash between a 2xx and the result write sends the message again after the lease, unless that was the last allowed attempt: then the row is failed (`lease_expired`). A rare duplicate chat message is accepted.
 - **Bounds.** A drain runs at most 5 batches or 60 s. If due rows remain, it starts a new drain.
-- **Coalescing.** Discord sends up to 10 embeds per request and at most 6000 characters; an embed that does not fit starts a new request, so it is never cut. Pushover sends one message for the whole batch, except a `standalone` item (`operator.summary`): it always goes in a message of its own, so the summary text is kept.
+- **Coalescing.** Discord sends up to 10 embeds per request and at most 6000 characters; an embed that does not fit with the others starts a new request (only an embed too large on its own is shortened). Pushover sends one message for the whole batch, except a `standalone` item (`operator.summary`): it always goes in a message of its own, so the summary text is kept.
 - **Rate limits.** At most 30 requests per minute and 1000 per day per destination. When a limit is reached, the destination gets `paused_until`. The relay skips a paused destination.
 
 ## Outcomes

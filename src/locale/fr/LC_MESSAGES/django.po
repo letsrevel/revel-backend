@@ -9222,3 +9222,6 @@ msgstr "Effacer l'identifiant du fil Discord"
 
 msgid "Enter a valid IANA time zone, for example Europe/Vienna."
 msgstr "Saisis un fuseau horaire IANA valide, par exemple Europe/Vienna."
+
+msgid "Enter a new thread id or clear it, not both."
+msgstr "Saisis un nouvel identifiant de fil ou efface-le, pas les deux."

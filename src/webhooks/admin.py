@@ -110,10 +110,10 @@ class DestinationAdminForm(EditGuardForm):
         submitted = {key: cleaned.get(field) for field, key in mapping.items()}
         if not self.instance.credentials and not any(value not in (None, "") for value in submitted.values()):
             raise forms.ValidationError(_("Enter the credentials of the new destination."))
+        clear = ("thread_id",) if provider == Destination.Provider.DISCORD and cleaned.get(CLEAR_THREAD_FIELD) else ()
+        if clear and submitted.get("thread_id"):
+            raise forms.ValidationError(_("Enter a new thread id or clear it, not both."))
         try:
-            clear = (
-                ("thread_id",) if provider == Destination.Provider.DISCORD and cleaned.get(CLEAR_THREAD_FIELD) else ()
-            )
             destination_service.apply_credentials(self.instance, submitted, clear=clear)
         except InvalidCredentialsError as exc:
             raise forms.ValidationError(str(exc)) from exc  # The message never holds a secret.
