@@ -1,0 +1,41 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block bodyclass %}{{ block.super }} app-webhooks model-destination send-test-confirmation{% endblock %}
+
+{% block breadcrumbs %}
+    <nav class="flex font-medium mb-4 text-sm" aria-label="Breadcrumb">
+        <a href="{% url 'admin:webhooks_destination_changelist' %}" class="text-primary-600 hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-400">
+            {% translate 'Destinations' %}
+        </a>
+    </nav>
+{% endblock %}
+
+{% block content_title %}
+    <h1 class="font-semibold mb-6 text-xl text-font-important-light dark:text-font-important-dark">
+        {% translate "Send a test notification" %}
+    </h1>
+{% endblock %}
+
+{% block content %}
+    <div class="border border-base-200 rounded-default shadow-xs dark:border-base-800">
+        <div class="p-4">
+            <p class="font-semibold text-font-important-light dark:text-font-important-dark">
+                {% blocktranslate with name=destination.name %}This sends one test message to the destination "{{ name }}".{% endblocktranslate %}
+            </p>
+        </div>
+        <form method="post" class="border-base-200 border-t px-4 py-3 dark:border-base-800">
+            {% csrf_token %}
+            <div class="flex items-center justify-end gap-3">
+                <a href="{{ change_url }}"
+                   class="bg-base-100 border border-base-300 font-medium px-4 py-2 rounded-default text-sm text-base-700 hover:bg-base-200 dark:bg-base-800 dark:border-base-600 dark:text-base-200 dark:hover:bg-base-700">
+                    {% translate "Cancel" %}
+                </a>
+                <button type="submit"
+                        class="bg-primary-600 border border-transparent font-medium px-4 py-2 rounded-default text-sm text-white hover:bg-primary-700">
+                    {% translate "Send test" %}
+                </button>
+            </div>
+        </form>
+    </div>
+{% endblock %}

@@ -10,7 +10,7 @@ if t.TYPE_CHECKING:
     from events.models import Organization
 
 
-def emit_user_joined(user: "RevelUser", *, converted: bool = False) -> None:
+def emit_user_joined(user: "RevelUser", *, converted: bool = False, guest: bool | None = None) -> None:
     """Emit ``user.guest_created`` for a guest, else ``user.registered``.
 
     A converted guest emits ``user.registered`` with its own dedup key, so both events exist for that user.
@@ -18,12 +18,14 @@ def emit_user_joined(user: "RevelUser", *, converted: bool = False) -> None:
     Args:
         user: The user who joined.
         converted: True when a guest just became a registered user.
+        guest: Whether to emit the guest event. ``None`` reads ``user.guest``. A queued message passes the
+            value that it captured at signal time.
     """
     from accounts.models import Referral, RevelUser
 
     count = RevelUser.objects.filter(guest=False).count()
     referral = Referral.objects.select_related("referrer").filter(referred_user_id=user.id).first()
-    if user.guest:
+    if user.guest if guest is None else guest:
         emit(
             catalog_operator.USER_GUEST_CREATED,
             None,

@@ -9185,3 +9185,16 @@ msgstr "Inserisci un fuso orario IANA valido, ad esempio Europe/Vienna."
 
 msgid "Enter a new thread id or clear it, not both."
 msgstr "Inserisci un nuovo ID del thread oppure cancellalo, non entrambe le cose."
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Destinations"
+msgstr "Destinazioni"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Send test"
+msgstr "Invia test"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+#, python-format
+msgid "This sends one test message to the destination \"%(name)s\"."
+msgstr "Questo invia un messaggio di prova alla destinazione \"%(name)s\"."

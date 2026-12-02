@@ -241,6 +241,15 @@ def test_user_task_forwards(user: RevelUser) -> None:
     assert _only(co.USER_REGISTERED).payload["converted"] is True
 
 
+def test_queued_guest_and_conversion_messages_each_emit(revel_user_factory: t.Any) -> None:
+    """The guest flag is already False when both queued messages run; the captured flag still wins."""
+    user = revel_user_factory(guest=False)
+    assert notify_admin_new_user_joined(user_id=str(user.id), is_guest=True) == {"status": "forwarded"}
+    assert notify_admin_new_user_joined(user_id=str(user.id), is_guest=False, converted=True) == {"status": "forwarded"}
+    assert _only(co.USER_GUEST_CREATED).dedup_key == f"user.guest_created:{user.id}"
+    assert _only(co.USER_REGISTERED).payload["converted"] is True
+
+
 def test_user_task_missing_user() -> None:
     result = notify_admin_new_user_joined(
         user_id="00000000-0000-0000-0000-000000000000", user_email="a@b.c", is_guest=False

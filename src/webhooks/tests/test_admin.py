@@ -349,6 +349,18 @@ class TestSendTest:
         assert "Test sent to Ops." in res.content.decode()
 
     @NO_MANIFEST_STORAGE
+    def test_detail_action_get_only_confirms(self, admin_client: Client) -> None:
+        dest = mk(name="Ops")
+        with patch("webhooks.admin.send_test") as send:
+            res = admin_client.get(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]))
+        assert res.status_code == 200
+        html = res.content.decode()
+        assert 'method="post"' in html
+        assert "csrfmiddlewaretoken" in html
+        assert "Ops" in html
+        send.assert_not_called()
+
+    @NO_MANIFEST_STORAGE
     def test_action_failure_message_has_class_not_url(self, admin_client: Client) -> None:
         dest = mk(name="Ops")
         with patch("webhooks.service.test_send.safe_request", side_effect=SafeNetworkError(URL)):
@@ -364,7 +376,7 @@ class TestSendTest:
     def test_detail_action(self, admin_client: Client) -> None:
         dest = mk(name="Ops")
         with patch("webhooks.service.test_send.safe_request", return_value=response(204)) as sr:
-            res = admin_client.get(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]), follow=True)
+            res = admin_client.post(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]), follow=True)
         assert sr.called
         assert "Test sent to Ops." in res.content.decode()
 
@@ -434,7 +446,7 @@ class TestPermissions:
         with patch("webhooks.admin.send_test") as send:
             for name in ("disable_destinations", "send_test_selected"):
                 client.post(reverse(CHANGELIST), {"action": name, "_selected_action": [str(dest.pk)]})
-            client.get(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]))
+            client.post(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]))
         dest.refresh_from_db()
         pending.refresh_from_db()
         assert dest.enabled
@@ -487,7 +499,7 @@ class TestPermissions:
         with patch("webhooks.admin.send_test") as send:
             for name in ("enable_destinations", "send_test_selected"):
                 admin_client.post(reverse(CHANGELIST), {"action": name, "_selected_action": [str(org.pk)]})
-            admin_client.get(reverse("admin:webhooks_destination_send_test_detail", args=[org.pk]))
+            admin_client.post(reverse("admin:webhooks_destination_send_test_detail", args=[org.pk]))
         org.refresh_from_db()
         assert not org.enabled
         send.assert_not_called()

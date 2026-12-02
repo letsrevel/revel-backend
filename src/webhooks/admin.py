@@ -12,6 +12,7 @@ from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
@@ -314,6 +315,18 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     @action(description=_("Send a test notification"), permissions=["change"], icon="notifications_active")  # type: ignore[untyped-decorator]
     def send_test_detail(self, request: HttpRequest, object_id: t.Any) -> HttpResponse:
         destination = self.get_queryset(request).filter(pk=object_id, scope=Destination.Scope.OPERATOR).first()
-        if destination is not None:
-            self._report_test(request, destination)
-        return HttpResponseRedirect(reverse("admin:webhooks_destination_change", args=[object_id]))
+        change_url = reverse("admin:webhooks_destination_change", args=[object_id])
+        if destination is None:
+            return HttpResponseRedirect(change_url)
+        if request.method != "POST":
+            # A GET must not send anything: show a confirmation form that posts back here.
+            context = {
+                **self.admin_site.each_context(request),
+                "title": _("Send a test notification"),
+                "destination": destination,
+                "opts": self.model._meta,
+                "change_url": change_url,
+            }
+            return TemplateResponse(request, "admin/webhooks/send_test_confirm.html", context)
+        self._report_test(request, destination)
+        return HttpResponseRedirect(change_url)

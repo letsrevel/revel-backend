@@ -9202,3 +9202,16 @@ msgstr "Gib eine gültige IANA-Zeitzone ein, zum Beispiel Europe/Vienna."
 
 msgid "Enter a new thread id or clear it, not both."
 msgstr "Gib eine neue Thread-ID ein oder lösche sie, nicht beides."
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Destinations"
+msgstr "Ziele"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Send test"
+msgstr "Test senden"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+#, python-format
+msgid "This sends one test message to the destination \"%(name)s\"."
+msgstr "Dadurch wird eine Testnachricht an das Ziel „%(name)s“ gesendet."

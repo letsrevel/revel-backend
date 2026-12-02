@@ -9225,3 +9225,16 @@ msgstr "Saisis un fuseau horaire IANA valide, par exemple Europe/Vienna."
 
 msgid "Enter a new thread id or clear it, not both."
 msgstr "Saisis un nouvel identifiant de fil ou efface-le, pas les deux."
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Destinations"
+msgstr "Destinations"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+msgid "Send test"
+msgstr "Envoyer le test"
+
+#: webhooks/templates/admin/webhooks/send_test_confirm.html
+#, python-format
+msgid "This sends one test message to the destination \"%(name)s\"."
+msgstr "Cela envoie un message de test à la destination « %(name)s »."

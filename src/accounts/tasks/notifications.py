@@ -29,7 +29,8 @@ def notify_admin_new_user_joined(
     Args:
         user_id: UUID of the user who joined.
         user_email: Unused. The event reads the email from the user row.
-        is_guest: Unused. The event reads the flag from the user row.
+        is_guest: Whether the user was a guest when the message was queued. This wins over the current
+            flag, so a queued guest message and a later conversion message each emit their own event.
         converted: Whether a guest just became a registered user.
 
     Returns:
@@ -41,7 +42,7 @@ def notify_admin_new_user_joined(
     user = RevelUser.objects.filter(pk=user_id).first()
     if user is None:
         return {"status": "skipped", "reason": "user_missing"}
-    emit_user_joined(user, converted=converted)
+    emit_user_joined(user, converted=converted, guest=is_guest)
     return {"status": "forwarded"}
 
 
