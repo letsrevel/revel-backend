@@ -31,3 +31,10 @@ class ProviderMismatchError(WebhookError):
     """The submitted credentials are for another provider than the destination's."""
 
     code = "provider_mismatch"
+
+
+class DestinationChangedError(WebhookError):
+    """Another request changed the destination's credentials while this update ran."""
+
+    code = "destination_changed"
+    status = 409

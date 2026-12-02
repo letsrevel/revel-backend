@@ -14,6 +14,7 @@ from webhooks import catalog
 from webhooks.exception_handlers import handle_webhook_error
 from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
+    DestinationChangedError,
     DestinationLimitError,
     InvalidEventTypesError,
     ProviderMismatchError,
@@ -114,6 +115,17 @@ def test_update_invalid_credentials_keep_stored(organization: Organization) -> N
     assert fresh.get_credentials()["url"] == URL_A
 
 
+def test_concurrent_credentials_update_does_not_restore_the_old_target(organization: Organization) -> None:
+    dest = _create(organization)
+    stale = Destination.objects.get(pk=dest.pk)  # read before the other update commits
+    org_destinations.update_destination(dest, credentials={"url": URL_B})
+    with pytest.raises(DestinationChangedError):
+        org_destinations.update_destination(stale, name="renamed", credentials={"thread_id": "123"})
+    fresh = Destination.objects.get(pk=dest.pk)
+    assert fresh.get_credentials()["url"] == URL_B
+    assert fresh.name == "n"
+
+
 def test_update_provider_mismatch_saves_nothing(organization: Organization) -> None:
     dest = _create(organization)
     with pytest.raises(ProviderMismatchError):
@@ -181,6 +193,12 @@ def test_exception_handler(exc: Exception, code: str) -> None:
     body = json.loads(result.content)
     assert body["code"] == code
     assert "secret-ish" not in body["detail"]
+
+
+def test_destination_changed_is_409_with_code() -> None:
+    result = handle_webhook_error(RequestFactory().patch("/x"), DestinationChangedError("changed"))
+    assert result.status_code == 409
+    assert json.loads(result.content)["code"] == "destination_changed"
 
 
 def test_unreachable_pushover_check_is_503_with_code(organization: Organization) -> None:

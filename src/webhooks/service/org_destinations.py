@@ -14,6 +14,7 @@ from events.models import Organization
 from webhooks import catalog
 from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
+    DestinationChangedError,
     DestinationLimitError,
     InvalidEventTypesError,
     ProviderMismatchError,
@@ -121,6 +122,7 @@ def update_destination(
         InvalidEventTypesError: A type is unknown or not open to organizations.
         InvalidCredentialsError: The merged credentials are not valid. Nothing is saved.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
+        DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
     """
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
@@ -133,11 +135,17 @@ def update_destination(
         fields.append("event_types")
     target_changed = False
     if credentials is not None:
-        before = _target_credentials(destination.get_credentials())
+        snapshot = destination.get_credentials()
+        # The online Pushover check runs here, outside the row lock.
         _apply_credentials(destination, credentials)
-        target_changed = _target_credentials(destination.get_credentials()) != before
+        target_changed = _target_credentials(destination.get_credentials()) != _target_credentials(snapshot)
         fields += ["credentials", "target_hint"]
     with transaction.atomic():
+        if credentials is not None:
+            locked = Destination.objects.select_for_update().only("credentials").get(pk=destination.pk)
+            # The merge used the credentials read at request start: refuse if another update saved new ones.
+            if locked.get_credentials() != snapshot:
+                raise DestinationChangedError(str(_("The destination was changed meanwhile. Reload and try again.")))
         destination.save(update_fields=fields)
         if target_changed:
             notify_destination_changed(destination, ACTION_TARGET_CHANGED)

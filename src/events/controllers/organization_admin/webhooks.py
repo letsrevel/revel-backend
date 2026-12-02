@@ -101,7 +101,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.patch(
         "/destinations/{destination_id}",
         url_name="update_webhook_destination",
-        response={200: schema.DestinationSchema, **ERRORS},
+        response={200: schema.DestinationSchema, **ERRORS, 409: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
     )
     def update_destination(

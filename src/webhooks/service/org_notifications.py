@@ -2,15 +2,14 @@
 
 The owner is the only recipient: a destination receives the organization's event data, so a new or
 re-targeted one is a security-relevant change. The context carries ``target_hint`` only, never the
-credentials or the full URL. Dispatch happens in ``transaction.on_commit``.
+credentials or the full URL. Dispatch happens after commit, and a failed dispatch is only logged.
 """
 
 import typing as t
 
-from django.db import transaction
-
 from accounts.models import RevelUser
 from common.models import SiteSettings
+from common.utils import on_commit_independent
 from notifications.enums import NotificationType
 from webhooks.models import Destination
 
@@ -62,7 +61,8 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
             recipients=[owner],
         )
 
-    transaction.on_commit(send)
+    # A failed notice must not fail a saved change, nor stop disable_destination before it skips deliveries.
+    on_commit_independent(send, "webhooks_owner_notification_failed", organization_id=str(organization_id))
 
 
 def notify_destination_changed(destination: Destination, action: str) -> None:

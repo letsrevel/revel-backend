@@ -11,10 +11,10 @@ from events.models import Organization
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.templates.registry import get_template
-from webhooks.models import Destination
+from webhooks.models import Delivery, Destination
 from webhooks.service import org_destinations
 from webhooks.service.delivery_outcome import DrainState, disable_destination
-from webhooks.tests.helpers import SECRET, make_destination
+from webhooks.tests.helpers import SECRET, make_delivery, make_destination
 
 pytestmark = pytest.mark.django_db
 
@@ -106,6 +106,24 @@ def test_auto_disable_org_destination_notifies_owner_once(
     assert "reason" not in ctx
     assert "http_410" not in repr(ctx)
     _assert_clean(ctx)
+
+
+def test_failed_notice_does_not_fail_the_change(
+    organization: Organization, notify: MagicMock, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    notify.side_effect = RuntimeError("notification backend down")
+    with django_capture_on_commit_callbacks(execute=True):
+        dest = _create(organization)
+    assert Destination.objects.filter(pk=dest.pk).exists()
+
+    delivery = make_delivery(dest)
+    state = DrainState()
+    with django_capture_on_commit_callbacks(execute=True):
+        disable_destination(dest, "gone: http_410", state)
+    delivery.refresh_from_db()
+    assert delivery.status == Delivery.Status.SKIPPED
+    assert state.stop is True
+    assert notify.call_count == 2
 
 
 def test_gone_reason_text(

@@ -46,7 +46,8 @@ def _cut(text: str, limit: int) -> str:
 
 
 def _section(text: str) -> dict[str, t.Any]:
-    return {"type": "section", "text": {"type": "mrkdwn", "text": _cut(text, MAX_SECTION)}}
+    # verbatim stops Slack turning a bare @here/@channel in user text into a broadcast mention.
+    return {"type": "section", "text": {"type": "mrkdwn", "text": _cut(text, MAX_SECTION), "verbatim": True}}
 
 
 def _body(item: RenderedItem) -> dict[str, t.Any]:

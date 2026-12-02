@@ -99,6 +99,18 @@ def test_escapes_every_provided_string() -> None:
     assert "a &gt; b" in dumped
 
 
+def test_sections_disable_automatic_mention_parsing() -> None:
+    item = RenderedItem(
+        title="@channel", description="@here **x**", fields=(("@everyone", "v"),), url="https://x.test/a"
+    )
+    body = _body(item)
+    sections = [b for b in body["blocks"] if b["type"] == "section"]
+    assert len(sections) == 3
+    assert all(s["text"]["verbatim"] is True for s in sections)
+    assert "link_names" not in body and "parse" not in body
+    assert "*x*" in sections[0]["text"]["text"]
+
+
 def test_url_cannot_break_out_of_the_link() -> None:
     body = _body(RenderedItem(title="t", description="", url="https://x.test/a|b>c<d"))
     assert "<https://x.test/a%7Cb%3Ec%3Cd|Open>" == body["blocks"][-1]["text"]["text"]

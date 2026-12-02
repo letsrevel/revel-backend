@@ -9271,6 +9271,9 @@ msgstr "URL du webhook Slack"
 msgid "The credentials are for another provider."
 msgstr "Les identifiants appartiennent à un autre fournisseur."
 
+msgid "The destination was changed meanwhile. Reload and try again."
+msgstr "La destination a été modifiée entre-temps. Recharge la page et réessaie."
+
 msgid "The credentials are not valid."
 msgstr "Les identifiants ne sont pas valides."
 
