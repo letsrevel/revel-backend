@@ -584,6 +584,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "events.historicalmembershippayment.recorded_by": ExportRule(include=False, reason=_EXCLUDED_THIRD_PARTY),
     "events.historicalcustomerprofile.history_user": ExportRule(include=False, reason=_EXCLUDED_HISTORY_ACTOR),
     "events.historicalcustomerprofile.user": ExportRule(include=False, reason=_EXCLUDED_HISTORY_MIRROR),
+    "webhooks.historicaldestination.history_user": ExportRule(include=False, reason=_EXCLUDED_HISTORY_ACTOR),
 }
 
 # Data about the user that is not a direct reverse relation (depth 2).
