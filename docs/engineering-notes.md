@@ -552,6 +552,21 @@ transaction's lifetime (see the transaction-pooling note above) — open for as 
 slowest outbound call inside it takes; bounding that call to 15s bounds the whole window to
 15s instead of stripe-python's ~80s default.
 
+
+## Stripe status writes (`apply_stripe_status`, #1681)
+
+Every write of `stripe_charges_enabled` / `stripe_details_submitted` (webhook `account.updated`, verify endpoints,
+admin actions) goes through `common.service.stripe_connect_service.apply_stripe_status`. Seeders and bootstrap
+helpers write the fields directly and are the only exception. Lock order:
+
+1. `StripeWebhookEvent` insert (webhook path only, in a savepoint).
+2. The Stripe API call (`sync_account_status`). No row lock is held.
+3. `Organization` `select_for_update(no_key=True, of=("self",))`, in pk order when an admin action loops.
+4. `OrganizationMilestone` insert, then `OutboundEvent` insert.
+
+The comparison of the old and new status happens under the lock in step 3, so two concurrent writers emit one
+event. `RevelUser` rows are never locked here: they emit nothing.
+
 ## Plan row lock: FK `KEY SHARE` does not serialize inserts (#1427)
 
 `update_plan` (currency/cadence guard) locks the plan row `FOR UPDATE` and then looks for live
