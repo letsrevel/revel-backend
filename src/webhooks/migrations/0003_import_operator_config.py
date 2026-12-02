@@ -159,7 +159,7 @@ def restore_recap_task(apps: t.Any, schema_editor: t.Any) -> None:
 class Migration(migrations.Migration):
     dependencies = [
         ("webhooks", "0002_beat_tasks"),
-        ("common", "0027_sweep_unreferenced_image_files_periodic_task"),
+        ("common", "0021_sitesettings_notify_guest_user_joined"),
         ("events", "0161_backfill_organization_referral"),
         ("django_celery_beat", "0019_alter_periodictasks_options"),
     ]
