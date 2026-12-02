@@ -198,3 +198,28 @@ def test_templates_render(
             assert "Alerts" in body and "admin/webhooks" in body
         marker = context.get("target_hint") or "Deliveries failed for more than 24 hours."
         assert marker in html
+
+
+@pytest.mark.parametrize(
+    "reason_code,contact_support",
+    [("other", True), ("gone", False), ("failing", False)],
+)
+def test_closing_sentence_depends_on_the_reason(
+    organization: Organization, reason_code: str, contact_support: bool
+) -> None:
+    context = {
+        "organization_name": "Test Organization",
+        "destination_name": "Alerts",
+        "provider_label": "Slack",
+        "action_url": "https://app.example/org/test-org/admin/webhooks",
+        "reason_code": reason_code,
+    }
+    with translation.override("en"):
+        notification = Notification.objects.create(
+            user=organization.owner, notification_type=NotificationType.WEBHOOK_DESTINATION_DISABLED, context=context
+        )
+        template = get_template(NotificationType.WEBHOOK_DESTINATION_DISABLED)
+        bodies = (template.get_in_app_body(notification), template.get_email_text_body(notification))
+    for body in bodies:
+        assert ("Contact Revel support" in body) is contact_support
+        assert ("then enable the destination again" in body) is not contact_support

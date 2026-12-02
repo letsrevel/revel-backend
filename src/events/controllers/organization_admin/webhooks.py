@@ -22,7 +22,6 @@ from webhooks import schema
 from webhooks.exception_handlers import WebhookErrorSchema
 from webhooks.models import Delivery, Destination
 from webhooks.service import org_destinations
-from webhooks.service.destinations import DISABLED_BY_ORGANIZATION, set_enabled
 from webhooks.service.test_send import send_test
 
 from .base import OrganizationAdminBaseController
@@ -133,13 +132,13 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/enable",
         url_name="enable_webhook_destination",
-        response=schema.DestinationSchema,
+        response={200: schema.DestinationSchema, 400: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
     )
     def enable_destination(self, slug: str, destination_id: UUID) -> Destination:
-        """Enable a destination and clear its failure counters and pause."""
+        """Enable a destination and clear its failure counters. A destination a Revel admin disabled stays off."""
         destination = self.get_destination(slug, destination_id)
-        set_enabled(destination, True)
+        org_destinations.enable_destination(destination)
         return destination
 
     @route.post(
@@ -151,7 +150,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     def disable_destination(self, slug: str, destination_id: UUID) -> Destination:
         """Disable a destination. Its open deliveries are skipped."""
         destination = self.get_destination(slug, destination_id)
-        set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
+        org_destinations.disable_destination(destination)
         return destination
 
     @route.post(

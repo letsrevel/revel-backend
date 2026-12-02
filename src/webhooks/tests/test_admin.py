@@ -14,6 +14,7 @@ from accounts.models import RevelUser
 from common.models import SiteSettings
 from common.safe_http import SafeNetworkError
 from events.models import Organization
+from notifications.enums import NotificationType
 from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
@@ -313,6 +314,50 @@ class TestEnableDisable:
         pending.refresh_from_db()
         assert not org.enabled
         assert pending.status == Delivery.Status.SKIPPED
+
+    @NO_MANIFEST_STORAGE
+    def test_disable_action_notifies_the_owner_once(
+        self, admin_client: Client, organization: Organization, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        operator = mk()
+        data = {"action": "disable_destinations", "_selected_action": [str(org.pk), str(operator.pk)]}
+        with patch("notifications.service.notification_helpers.notify_org_staff") as notify:
+            with django_capture_on_commit_callbacks(execute=True):
+                admin_client.post(reverse(CHANGELIST), data)
+            # Already locked by an admin: no second notice. The operator destination never notifies.
+            with django_capture_on_commit_callbacks(execute=True):
+                admin_client.post(reverse(CHANGELIST), data)
+        org.refresh_from_db()
+        assert org.disabled_reason == destination_service.DISABLED_BY_ADMIN
+        assert notify.call_count == 1
+        kwargs = notify.call_args.kwargs
+        assert kwargs["notification_type"] == NotificationType.WEBHOOK_DESTINATION_DISABLED
+        assert kwargs["recipients"] == [organization.owner]
+        assert kwargs["context"]["reason_code"] == "other"
+
+    @NO_MANIFEST_STORAGE
+    def test_enable_action_lifts_only_the_admin_lock_on_org_destinations(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        by_admin = mk(
+            scope=Destination.Scope.ORGANIZATION,
+            organization=organization,
+            enabled=False,
+            disabled_reason=destination_service.DISABLED_BY_ADMIN,
+        )
+        by_org = mk(
+            scope=Destination.Scope.ORGANIZATION,
+            organization=organization,
+            enabled=False,
+            disabled_reason=destination_service.DISABLED_BY_ORGANIZATION,
+        )
+        selected = [str(by_admin.pk), str(by_org.pk)]
+        admin_client.post(reverse(CHANGELIST), {"action": "enable_destinations", "_selected_action": selected})
+        by_admin.refresh_from_db()
+        by_org.refresh_from_db()
+        assert by_admin.enabled
+        assert not by_org.enabled
 
     @NO_MANIFEST_STORAGE
     def test_enable_action_ignores_org_destination(self, admin_client: Client, organization: Organization) -> None:

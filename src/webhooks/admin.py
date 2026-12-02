@@ -10,7 +10,7 @@ import zoneinfo
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -300,15 +300,16 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     def disable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
         for destination in queryset:
-            destination_service.set_enabled(destination, False)
+            destination_service.disable_by_admin(destination)
             count += 1
         self.message_user(request, str(_("{} destinations disabled.")).format(count), messages.SUCCESS)
 
     @action(description=_("Enable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
     def enable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
-        # Organization destinations are disable-only here: their organization enables them.
-        for destination in queryset.filter(scope=Destination.Scope.OPERATOR):
+        # An organization enables its own destinations. Here a superuser only lifts an admin disable.
+        lifted = Q(scope=Destination.Scope.ORGANIZATION, disabled_reason=destination_service.DISABLED_BY_ADMIN)
+        for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted):
             destination_service.set_enabled(destination, True)
             count += 1
         self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)

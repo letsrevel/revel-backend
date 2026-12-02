@@ -38,3 +38,9 @@ class DestinationChangedError(WebhookError):
 
     code = "destination_changed"
     status = 409
+
+
+class DisabledByOperatorError(WebhookError):
+    """A Revel admin disabled the destination. Only a Revel admin can enable it again."""
+
+    code = "disabled_by_operator"

@@ -16,11 +16,12 @@ from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
     DestinationChangedError,
     DestinationLimitError,
+    DisabledByOperatorError,
     InvalidEventTypesError,
     ProviderMismatchError,
 )
 from webhooks.models import Destination
-from webhooks.service.destinations import apply_credentials
+from webhooks.service.destinations import DISABLED_BY_ADMIN, DISABLED_BY_ORGANIZATION, apply_credentials, set_enabled
 from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
 from webhooks.service.test_send import TEST_TYPE
 
@@ -150,6 +151,27 @@ def update_destination(
         if target_changed:
             notify_destination_changed(destination, ACTION_TARGET_CHANGED)
     return target_changed
+
+
+def enable_destination(destination: Destination) -> None:
+    """Enable a destination for its organization and clear its failure counters and pause.
+
+    Raises:
+        DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+    """
+    if destination.disabled_reason == DISABLED_BY_ADMIN:
+        raise DisabledByOperatorError(str(_("A Revel admin disabled this destination. Contact Revel support.")))
+    set_enabled(destination, True)
+
+
+def disable_destination(destination: Destination) -> None:
+    """Disable a destination for its organization. Its open deliveries are skipped.
+
+    A destination a Revel admin disabled keeps that reason, so the organization cannot lift the lock.
+    """
+    if destination.disabled_reason == DISABLED_BY_ADMIN:
+        return
+    set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
 
 
 def delete_destination(destination: Destination) -> None:

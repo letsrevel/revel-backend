@@ -9219,6 +9219,9 @@ msgstr "Revel ha disattivato questa destinazione."
 msgid "Revel sends event data of your organization to this target. If you did not expect this change, review your webhook destinations now."
 msgstr "Revel invia i dati degli eventi della tua organizzazione a questo obiettivo. Se non ti aspettavi questa modifica, controlla subito le tue destinazioni webhook."
 
+msgid "Revel sends no more events to this destination. Contact Revel support to enable it again."
+msgstr "Revel non invia più eventi a questa destinazione. Contatta il supporto Revel per riattivarla."
+
 msgid "Revel sends no more events to this destination. Fix the target, then enable the destination again."
 msgstr "Revel non invia più eventi a questa destinazione. Correggi l'obiettivo, poi riattiva la destinazione."
 
@@ -9227,6 +9230,9 @@ msgstr "Controlla le destinazioni webhook"
 
 msgid "Slack webhook URL"
 msgstr "URL del webhook di Slack"
+
+msgid "A Revel admin disabled this destination. Contact Revel support."
+msgstr "Un amministratore Revel ha disattivato questa destinazione. Contatta il supporto Revel."
 
 msgid "The credentials are for another provider."
 msgstr "Le credenziali appartengono a un altro provider."

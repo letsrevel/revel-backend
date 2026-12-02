@@ -137,7 +137,8 @@ RSVPs, payments and platform fees).
   **Enable** resets `consecutive_failures`, `first_failure_at` and `paused_until`. Changing `enabled` in the form
   does the same.
 - Organization destinations are visible to superusers only. Every field is read-only. A superuser
-  can disable them, but cannot enable them or send a test to them.
+  can disable them, and the organization cannot enable them again. The superuser can enable only
+  the ones a superuser disabled, and cannot send a test to them.
 
 ### Upgrade import (`webhooks/0003`)
 
@@ -168,14 +169,14 @@ An organization manages its own destinations through `/api/organization-admin/{s
 - **Endpoints.**
   - `GET /event-types`: the types an organization can subscribe to (none yet).
   - `GET`, `POST /destinations`; `GET`, `PATCH`, `DELETE /destinations/{id}`.
-  - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization".
+  - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization". A destination a Revel admin disabled cannot be enabled here: enable answers `400` with the code `disabled_by_operator`, and disable keeps the admin reason.
   - `POST /destinations/{id}/test`: sends `test.ping` now with a total budget of 5 s. It returns `ok`, `error_class` and `status`. It writes no delivery and changes no counter. Limit: 10 per hour for each user (`WebhookTestSendThrottle`).
   - `GET /destinations/{id}/deliveries`: newest first, 20 for each page, filter `?status=`.
 - **Credentials.** Write-only. No response has a credentials field; `DestinationSchema` shows `target_hint`. The create body has `credentials.provider` (`discord`, `slack` or `pushover`) and the fields of that provider. A PATCH merges the fields you send over the stored ones. A PATCH with another provider is `provider_mismatch`. Pushover credentials are also checked online.
 - **Limit.** At most `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` destinations for each organization (`destination_limit_reached`).
 - **Delivery log fields.** `id`, `event_type`, `status`, `attempts`, `last_status`, `error_class`, `duration_ms`, `created_at`, `next_attempt_at`. It holds no response body and no remote error text.
-- **Errors.** A `400` body is `{"detail": ..., "code": ...}`. The codes: `invalid_credentials`, `invalid_event_types`, `destination_limit_reached`, `provider_mismatch`. `credentials_check_unavailable` is a `503` (the Pushover check could not reach Pushover). `destination_changed` is a `409`: another update saved new credentials while this PATCH ran, so nothing is saved and the client reloads. The handlers are in `webhooks/exception_handlers.py`.
-- **Owner notifications.** `webhook_destination_changed` goes to the organization owner when a destination is created (`action=created`) or when its target changes (`action=target_changed`). `webhook_destination_disabled` goes to the owner when the engine disables a destination of an organization (reason code `gone` or `failing`). A disable by a person (the organization or an admin) sends nothing. The notifications carry `target_hint` and never the credentials. Both types are transactional and the owner can opt out of them. The dispatch runs after commit. A failed dispatch is logged and does not fail the change. See [Notifications](notifications.md).
+- **Errors.** A `400` body is `{"detail": ..., "code": ...}`. The codes: `invalid_credentials`, `invalid_event_types`, `destination_limit_reached`, `provider_mismatch`. `credentials_check_unavailable` is a `503` (the Pushover check could not reach Pushover). `disabled_by_operator` is a `400` too (enable of a destination a Revel admin disabled). `destination_changed` is a `409`: another update saved new credentials while this PATCH ran, so nothing is saved and the client reloads. The handlers are in `webhooks/exception_handlers.py`.
+- **Owner notifications.** `webhook_destination_changed` goes to the organization owner when a destination is created (`action=created`) or when its target changes (`action=target_changed`). `webhook_destination_disabled` goes to the owner when the engine disables a destination of an organization (reason code `gone` or `failing`). A disable by a Revel admin (the admin action) also notifies the owner, once, with the reason code `other`. A disable by the organization sends nothing. The notifications carry `target_hint` and never the credentials. Both types are transactional and the owner can opt out of them. The dispatch runs after commit. A failed dispatch is logged and does not fail the change. See [Notifications](notifications.md).
 - **Admin.** A superuser sees organization destinations read-only in Django admin and can disable them.
 - **Deploy.** The `webhooks.*` tasks run on `WEBHOOKS_QUEUE`. In production, the `celery_webhooks` worker must run before organizations create destinations.
 

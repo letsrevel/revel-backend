@@ -9,6 +9,7 @@ from webhooks.models import Delivery, Destination
 from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
 from webhooks.service.delivery_outcome import ACTIVE
+from webhooks.service.org_notifications import notify_destination_disabled
 
 DISABLED_BY_ADMIN = "disabled by an admin"
 DISABLED_BY_ORGANIZATION = "disabled by the organization"
@@ -42,6 +43,17 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
                 "updated_at",
             ]
         )
+
+
+def disable_by_admin(destination: Destination) -> None:
+    """Disable a destination as a Revel admin. Its organization cannot enable it again.
+
+    The owner of an organization destination is told once, when the admin lock starts.
+    """
+    newly_locked = destination.enabled or destination.disabled_reason != DISABLED_BY_ADMIN
+    set_enabled(destination, False, reason=DISABLED_BY_ADMIN)
+    if newly_locked and destination.scope == Destination.Scope.ORGANIZATION:
+        notify_destination_disabled(destination, DISABLED_BY_ADMIN)
 
 
 def apply_credentials(destination: Destination, submitted: dict[str, t.Any], clear: Iterable[str] = ()) -> None:

@@ -22,6 +22,7 @@ from oauth.tests.test_scope_coverage import APP_TOKEN_CONTROLLERS, ROUTES
 from webhooks import catalog
 from webhooks.models import Delivery, Destination
 from webhooks.service.delivery import drain_destination
+from webhooks.service.destinations import DISABLED_BY_ADMIN
 from webhooks.tests.helpers import make_delivery, make_destination, response
 
 pytestmark = pytest.mark.django_db
@@ -443,6 +444,41 @@ def test_enable_resets_failures(organization_owner_client: Client, base: str, de
     assert destination.first_failure_at is None
     assert destination.paused_until is None
     assert destination.disabled_reason == ""
+
+
+@pytest.mark.parametrize("client_fixture", ["organization_owner_client", "webhook_staff_client"])
+def test_enable_refused_when_an_admin_disabled_it(
+    request: pytest.FixtureRequest, client_fixture: str, base: str, destination: Destination
+) -> None:
+    client: Client = request.getfixturevalue(client_fixture)
+    Destination.objects.filter(pk=destination.pk).update(enabled=False, disabled_reason=DISABLED_BY_ADMIN)
+    result = client.post(f"{base}/destinations/{destination.pk}/enable")
+    assert result.status_code == 400
+    assert result.json()["code"] == "disabled_by_operator"
+    destination.refresh_from_db()
+    assert destination.enabled is False
+    assert destination.disabled_reason == DISABLED_BY_ADMIN
+
+
+def test_enable_works_after_an_automatic_disable(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    Destination.objects.filter(pk=destination.pk).update(enabled=False, disabled_reason="gone: http_410")
+    result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/enable")
+    assert result.status_code == 200
+    destination.refresh_from_db()
+    assert destination.enabled is True
+
+
+def test_disable_keeps_the_admin_lock(organization_owner_client: Client, base: str, destination: Destination) -> None:
+    Destination.objects.filter(pk=destination.pk).update(enabled=False, disabled_reason=DISABLED_BY_ADMIN)
+    result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/disable")
+    assert result.status_code == 200
+    destination.refresh_from_db()
+    assert destination.enabled is False
+    assert destination.disabled_reason == DISABLED_BY_ADMIN
+    again = organization_owner_client.post(f"{base}/destinations/{destination.pk}/enable")
+    assert again.status_code == 400
 
 
 def test_disable_skips_pending_deliveries(
