@@ -1,6 +1,6 @@
 """Destinations managed by an organization: create, update and delete.
 
-The notifications that tell the organization about these changes are added by the API layer (T4).
+A create and a target change tell the organization owner (see ``org_notifications``).
 """
 
 import typing as t
@@ -12,9 +12,15 @@ from django.utils.translation import gettext as _
 from common.safe_http import SafeHTTPError
 from events.models import Organization
 from webhooks import catalog
-from webhooks.exceptions import CredentialsCheckUnavailableError, DestinationLimitError, InvalidEventTypesError
+from webhooks.exceptions import (
+    CredentialsCheckUnavailableError,
+    DestinationLimitError,
+    InvalidEventTypesError,
+    ProviderMismatchError,
+)
 from webhooks.models import Destination
 from webhooks.service.destinations import apply_credentials
+from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
 from webhooks.service.test_send import TEST_TYPE
 
 
@@ -82,6 +88,7 @@ def create_destination(
         if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
             raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))
         destination.save()
+        notify_destination_changed(destination, ACTION_CREATED)
     return destination
 
 
@@ -91,17 +98,23 @@ def update_destination(
     name: str | None = None,
     event_types: list[str] | None = None,
     credentials: dict[str, t.Any] | None = None,
+    provider: str | None = None,
 ) -> bool:
     """Update a destination. The provider never changes.
 
     Submitted credentials are merged over the stored ones. Return True when the credentials (so the target)
     changed after normalisation.
 
+    ``provider`` is the provider the submitted credentials are for, when the caller knows it.
+
     Raises:
+        ProviderMismatchError: The credentials are for another provider. Nothing is saved.
         InvalidEventTypesError: A type is unknown or not open to organizations.
         InvalidCredentialsError: The merged credentials are not valid. Nothing is saved.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
     """
+    if credentials is not None and provider is not None and provider != destination.provider:
+        raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     fields = ["updated_at"]
     if name is not None:
         destination.name = name
@@ -115,7 +128,10 @@ def update_destination(
         _apply_credentials(destination, credentials)
         target_changed = destination.get_credentials() != before
         fields += ["credentials", "target_hint"]
-    destination.save(update_fields=fields)
+    with transaction.atomic():
+        destination.save(update_fields=fields)
+        if target_changed:
+            notify_destination_changed(destination, ACTION_TARGET_CHANGED)
     return target_changed
 
 

@@ -21,6 +21,7 @@ from notifications.membership_context_schemas import (
     MembershipRequestRejectedContext,
     StaffMemberRecordAutoLinkedContext,
 )
+from notifications.webhook_context_schemas import WebhookDestinationChangedContext, WebhookDestinationDisabledContext
 
 # ===== Ticket Contexts =====
 
@@ -901,6 +902,8 @@ NOTIFICATION_CONTEXT_SCHEMAS: dict[NotificationType, type[BaseNotificationContex
     NotificationType.ORG_CONTACT_MESSAGE_RECEIVED: OrgContactMessageReceivedContext,
     NotificationType.ORG_SETUP_NUDGE: OrgSetupNudgeContext,
     NotificationType.ORG_CUSTOM_DOMAIN_ACTIVE: OrgCustomDomainActiveContext,
+    NotificationType.WEBHOOK_DESTINATION_CHANGED: WebhookDestinationChangedContext,
+    NotificationType.WEBHOOK_DESTINATION_DISABLED: WebhookDestinationDisabledContext,
     NotificationType.ORG_CUSTOM_DOMAIN_FAILED: OrgCustomDomainFailedContext,
     NotificationType.SYSTEM_ANNOUNCEMENT: SystemAnnouncementContext,
     NotificationType.WAITLIST_SPOT_AVAILABLE: WaitlistSpotAvailableContext,

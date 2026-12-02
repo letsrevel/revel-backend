@@ -12,7 +12,12 @@ from django.test import RequestFactory, override_settings
 from events.models import Organization
 from webhooks import catalog
 from webhooks.exception_handlers import handle_webhook_error
-from webhooks.exceptions import CredentialsCheckUnavailableError, DestinationLimitError, InvalidEventTypesError
+from webhooks.exceptions import (
+    CredentialsCheckUnavailableError,
+    DestinationLimitError,
+    InvalidEventTypesError,
+    ProviderMismatchError,
+)
 from webhooks.models import Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service import org_destinations
@@ -106,6 +111,17 @@ def test_update_invalid_credentials_keep_stored(organization: Organization) -> N
     with pytest.raises(InvalidCredentialsError):
         org_destinations.update_destination(dest, credentials={"url": "https://example.com/x"})
     fresh = Destination.objects.get(pk=dest.pk)
+    assert fresh.get_credentials()["url"] == URL_A
+
+
+def test_update_provider_mismatch_saves_nothing(organization: Organization) -> None:
+    dest = _create(organization)
+    with pytest.raises(ProviderMismatchError):
+        org_destinations.update_destination(
+            dest, name="renamed", credentials={"url": URL_B}, provider=Destination.Provider.SLACK
+        )
+    fresh = Destination.objects.get(pk=dest.pk)
+    assert fresh.name == "n"
     assert fresh.get_credentials()["url"] == URL_A
 
 

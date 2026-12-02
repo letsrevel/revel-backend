@@ -110,6 +110,9 @@ class NotificationType(TextChoices):
     # White-label custom domain went live / failed: told to the organization owner (#1148)
     ORG_CUSTOM_DOMAIN_ACTIVE = "org_custom_domain_active", _("Custom domain active")
     ORG_CUSTOM_DOMAIN_FAILED = "org_custom_domain_failed", _("Custom domain failed")
+    # Organization webhook destination created / re-targeted / auto-disabled: told to the owner (#1682)
+    WEBHOOK_DESTINATION_CHANGED = "webhook_destination_changed", _("Webhook destination changed")
+    WEBHOOK_DESTINATION_DISABLED = "webhook_destination_disabled", _("Webhook destination disabled")
     # Daily digest of invoices/credit notes a country policy made Revel skip (#1073, staff only)
     FISCAL_DOCUMENT_SKIPPED = "fiscal_document_skipped", _("Skipped fiscal documents")
 
@@ -214,6 +217,8 @@ TRANSACTIONAL_TYPES: frozenset[str] = frozenset(
         NotificationType.REFUND_FAILED,
         NotificationType.ORG_CUSTOM_DOMAIN_ACTIVE,
         NotificationType.ORG_CUSTOM_DOMAIN_FAILED,
+        NotificationType.WEBHOOK_DESTINATION_CHANGED,
+        NotificationType.WEBHOOK_DESTINATION_DISABLED,
         # Subscription money/lifecycle events must not wait for a digest sweep:
         # a failed renewal or expiry needs immediate action, a revival checkout
         # link is time-boxed, and renewal/cancellation confirmations are

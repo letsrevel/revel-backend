@@ -1,0 +1,81 @@
+"""Tell the organization owner about changes to an organization webhook destination (#1682).
+
+The owner is the only recipient: a destination receives the organization's event data, so a new or
+re-targeted one is a security-relevant change. The context carries ``target_hint`` only, never the
+credentials or the full URL. Dispatch happens in ``transaction.on_commit``.
+"""
+
+import typing as t
+
+from django.db import transaction
+
+from accounts.models import RevelUser
+from common.models import SiteSettings
+from notifications.enums import NotificationType
+from webhooks.models import Destination
+
+ACTION_CREATED = "created"
+ACTION_TARGET_CHANGED = "target_changed"
+
+
+def _settings_url(slug: str) -> str:
+    """Link to the webhook settings page, always on the platform origin."""
+    return f"{SiteSettings.get_solo().frontend_base_url.rstrip('/')}/org/{slug}/admin/webhooks"
+
+
+def disabled_reason_code(reason: str) -> str:
+    """Map an internal disable reason to a stable code. The templates translate it per recipient."""
+    if reason.startswith("gone"):
+        return "gone"
+    if reason.startswith("failing"):
+        return "failing"
+    return "other"
+
+
+def _notify_owner(destination: Destination, notification_type: NotificationType, extra: dict[str, t.Any]) -> None:
+    """Queue the owner notification for after the surrounding transaction commits."""
+    organization = destination.organization
+    if organization is None:  # Operator destinations have no owner to tell.
+        return
+    url = _settings_url(organization.slug)
+    context: dict[str, t.Any] = {
+        "organization_id": str(organization.pk),
+        "organization_name": organization.name,
+        "destination_name": destination.name,
+        "provider_label": destination.get_provider_display(),
+        "action_url": url,
+        "frontend_url": url,
+        **extra,
+    }
+    organization_id = organization.pk
+    owner_id = organization.owner_id
+
+    def send() -> None:
+        from notifications.service.notification_helpers import notify_org_staff
+
+        owner = RevelUser.objects.select_related("notification_preferences").get(pk=owner_id)
+        notify_org_staff(
+            organization_id=organization_id,
+            notification_type=notification_type,
+            context=context,
+            sender=Destination,
+            recipients=[owner],
+        )
+
+    transaction.on_commit(send)
+
+
+def notify_destination_changed(destination: Destination, action: str) -> None:
+    """Tell the owner a destination was created (``created``) or got a new target (``target_changed``)."""
+    _notify_owner(
+        destination,
+        NotificationType.WEBHOOK_DESTINATION_CHANGED,
+        {"target_hint": destination.target_hint, "action": action},
+    )
+
+
+def notify_destination_disabled(destination: Destination, reason: str) -> None:
+    """Tell the owner the engine disabled the destination. ``reason`` is the internal reason."""
+    _notify_owner(
+        destination, NotificationType.WEBHOOK_DESTINATION_DISABLED, {"reason_code": disabled_reason_code(reason)}
+    )
