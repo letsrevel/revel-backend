@@ -1,0 +1,274 @@
+"""Admin for webhook destinations.
+
+Operators manage the operator-scope destinations here. Credentials are write-only: the form never shows a
+stored value, and an empty field keeps it. Organization-scope destinations are view-only for superusers.
+"""
+
+import typing as t
+
+from django import forms
+from django.contrib import admin, messages
+from django.db.models import QuerySet
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.urls import reverse
+from django.utils.html import format_html, format_html_join
+from django.utils.safestring import SafeString
+from django.utils.translation import gettext_lazy as _
+from unfold.admin import ModelAdmin
+from unfold.decorators import action
+
+from common.safe_http import SafeHTTPError
+from webhooks.catalog_operator import SUBSCRIBABLE_OPERATOR_TYPES
+from webhooks.models import Delivery, Destination
+from webhooks.service import destinations as destination_service
+from webhooks.service.test_send import send_test
+from webhooks.types import InvalidCredentialsError
+
+KEEP_HELP = _("Leave empty to keep the stored value.")
+DISCORD_FIELDS = {"discord_url": "url", "discord_thread_id": "thread_id"}
+PUSHOVER_FIELDS = {"pushover_app_token": "app_token", "pushover_user_key": "user_key", "pushover_priority": "priority"}
+CREDENTIAL_FIELDS = (*DISCORD_FIELDS, *PUSHOVER_FIELDS)
+PROVIDER_FIELDS = {Destination.Provider.DISCORD: DISCORD_FIELDS, Destination.Provider.PUSHOVER: PUSHOVER_FIELDS}
+RECENT_DELIVERIES = 20
+
+
+def _secret_field(label: str) -> forms.CharField:
+    return forms.CharField(
+        label=label, required=False, widget=forms.PasswordInput(render_value=False), help_text=KEEP_HELP
+    )
+
+
+class DestinationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
+    """Operator destination form. The credential fields are write-only and never filled from the stored value."""
+
+    discord_url = _secret_field(str(_("Discord webhook URL")))
+    discord_thread_id = forms.CharField(label=_("Discord thread id"), required=False, help_text=KEEP_HELP)
+    pushover_app_token = _secret_field(str(_("Pushover app token")))
+    pushover_user_key = _secret_field(str(_("Pushover user key")))
+    pushover_priority = forms.IntegerField(
+        label=_("Pushover priority"), required=False, min_value=-2, max_value=1, help_text=KEEP_HELP
+    )
+    event_types = forms.MultipleChoiceField(
+        label=_("Event types"),
+        required=False,
+        choices=[(name, name) for name in SUBSCRIBABLE_OPERATOR_TYPES],
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+    class Meta:
+        model = Destination
+        fields = [
+            "name",
+            "provider",
+            "event_types",
+            "summary_cadence",
+            "summary_hour",
+            "timezone",
+            "send_empty_summary",
+            "include_pii",
+            "enabled",
+        ]
+
+    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Drop every field for an organization destination."""
+        super().__init__(*args, **kwargs)
+        if self.instance.scope == Destination.Scope.ORGANIZATION:
+            self.fields.clear()  # View-only: the admin makes every field read-only.
+
+    def clean(self) -> dict[str, t.Any]:
+        """Merge the submitted credentials into the instance. A new destination needs credentials."""
+        cleaned = super().clean() or {}
+        if not self.fields:
+            return cleaned
+        provider = self.instance.provider or cleaned.get("provider")
+        if not provider:
+            return cleaned  # The provider field has its own error.
+        self.instance.provider = provider
+        mapping = PROVIDER_FIELDS[Destination.Provider(provider)]
+        submitted = {key: cleaned.get(field) for field, key in mapping.items()}
+        if not self.instance.credentials and not any(value not in (None, "") for value in submitted.values()):
+            raise forms.ValidationError(_("Enter the credentials of the new destination."))
+        try:
+            destination_service.apply_credentials(self.instance, submitted)
+        except InvalidCredentialsError as exc:
+            raise forms.ValidationError(str(exc)) from exc  # The message never holds a secret.
+        except SafeHTTPError as exc:
+            raise forms.ValidationError(
+                str(_("Could not reach Pushover to validate the credentials ({}).")).format(type(exc).__name__)
+            ) from exc
+        return cleaned
+
+
+@admin.register(Destination)
+class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
+    """Webhook destinations. Model permissions apply; organization destinations are view-only."""
+
+    form = DestinationAdminForm
+    list_display = [
+        "name",
+        "scope",
+        "organization",
+        "provider",
+        "target_hint",
+        "enabled",
+        "consecutive_failures",
+        "paused_until",
+    ]
+    list_filter = ["scope", "provider", "enabled"]
+    list_select_related = ["organization"]
+    search_fields = ["name", "organization__name"]
+    actions = ["disable_destinations", "enable_destinations", "send_test_selected"]
+    actions_detail = ["send_test_detail"]
+    readonly_fields = [
+        "target_hint",
+        "disabled_reason",
+        "consecutive_failures",
+        "first_failure_at",
+        "paused_until",
+        "recent_deliveries",
+    ]
+    fieldsets = [
+        (None, {"fields": ("name", "provider", "enabled")}),
+        (_("Credentials"), {"fields": (*CREDENTIAL_FIELDS, "target_hint")}),
+        (
+            _("Events"),
+            {
+                "fields": (
+                    "event_types",
+                    "summary_cadence",
+                    "summary_hour",
+                    "timezone",
+                    "send_empty_summary",
+                    "include_pii",
+                )
+            },
+        ),
+        (
+            _("Health"),
+            {"fields": ("disabled_reason", "consecutive_failures", "first_failure_at", "paused_until")},
+        ),
+        (_("Recent deliveries"), {"fields": ("recent_deliveries",)}),
+    ]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[Destination]:
+        """Only superusers see organization destinations."""
+        qs = super().get_queryset(request)
+        return qs if request.user.is_superuser else qs.filter(scope=Destination.Scope.OPERATOR)
+
+    @staticmethod
+    def _is_org(obj: t.Any) -> bool:
+        """Tell if ``obj`` is an organization destination. Unfold passes the object id to detail-action checks."""
+        if obj is not None and not isinstance(obj, Destination):
+            return Destination.objects.filter(pk=obj, scope=Destination.Scope.ORGANIZATION).exists()
+        return obj is not None and obj.scope == Destination.Scope.ORGANIZATION
+
+    def has_change_permission(self, request: HttpRequest, obj: Destination | None = None) -> bool:
+        """An organization destination is editable by superusers only (and every field is read-only)."""
+        if self._is_org(obj) and not request.user.is_superuser:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request: HttpRequest, obj: Destination | None = None) -> bool:
+        """Organization destinations belong to their organization."""
+        return not self._is_org(obj) and super().has_delete_permission(request, obj)
+
+    def get_fieldsets(self, request: HttpRequest, obj: Destination | None = None) -> list[t.Any]:
+        """An organization destination shows no credential fields."""
+        fieldsets = super().get_fieldsets(request, obj)
+        if not self._is_org(obj):
+            return list(fieldsets)
+        return [
+            (title, {**options, "fields": tuple(f for f in options["fields"] if f not in CREDENTIAL_FIELDS)})
+            for title, options in fieldsets
+        ]
+
+    def get_readonly_fields(self, request: HttpRequest, obj: Destination | None = None) -> list[str]:
+        """The provider is fixed after creation. An organization destination is entirely read-only."""
+        if self._is_org(obj):
+            return [f for _title, options in self.get_fieldsets(request, obj) for f in options["fields"]]
+        base = list(self.readonly_fields)
+        return [*base, "provider"] if obj is not None and obj.pk else base
+
+    def save_model(self, request: HttpRequest, obj: Destination, form: forms.ModelForm, change: bool) -> None:  # type: ignore[type-arg]
+        """Create operator destinations only. Route an ``enabled`` toggle through the service."""
+        if not change:
+            obj.scope = Destination.Scope.OPERATOR
+            obj.organization = None
+        super().save_model(request, obj, form, change)
+        if change and "enabled" in form.changed_data:
+            destination_service.set_enabled(obj, obj.enabled)
+
+    @admin.display(description=_("Recent deliveries"))
+    def recent_deliveries(self, obj: Destination | None) -> str | SafeString:
+        """Show the last deliveries as a table. The payload is never shown."""
+        if obj is None or not obj.pk:
+            return "-"
+        rows = (
+            Delivery.objects.filter(destination=obj).select_related("event").order_by("-created_at")[:RECENT_DELIVERIES]
+        )
+        body = format_html_join(
+            "",
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            (
+                (
+                    d.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                    d.event.type,
+                    d.status,
+                    d.attempts,
+                    d.last_status or "",
+                    d.error_class,
+                )
+                for d in rows
+            ),
+        )
+        if not body:
+            return str(_("No deliveries yet."))
+        head = format_html_join(
+            "",
+            "<th>{}</th>",
+            (
+                (label,)
+                for label in (_("Created"), _("Event"), _("Status"), _("Attempts"), _("HTTP status"), _("Error"))
+            ),
+        )
+        return format_html("<table><thead><tr>{}</tr></thead><tbody>{}</tbody></table>", head, body)
+
+    def _report_test(self, request: HttpRequest, destination: Destination) -> None:
+        result = send_test(destination)
+        if result.ok:
+            self.message_user(request, str(_("Test sent to {}.")).format(destination.name), messages.SUCCESS)
+        else:
+            self.message_user(
+                request,
+                str(_("Test to {} failed: {}")).format(destination.name, result.error_class),
+                messages.ERROR,
+            )
+
+    @action(description=_("Disable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
+    def disable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
+        count = 0
+        for destination in queryset:
+            destination_service.set_enabled(destination, False)
+            count += 1
+        self.message_user(request, str(_("{} destinations disabled.")).format(count), messages.SUCCESS)
+
+    @action(description=_("Enable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
+    def enable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
+        count = 0
+        # Organization destinations are disable-only here: their organization enables them.
+        for destination in queryset.filter(scope=Destination.Scope.OPERATOR):
+            destination_service.set_enabled(destination, True)
+            count += 1
+        self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)
+
+    @action(description=_("Send a test notification"), permissions=["change"])  # type: ignore[untyped-decorator]
+    def send_test_selected(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
+        for destination in queryset.filter(scope=Destination.Scope.OPERATOR):
+            self._report_test(request, destination)
+
+    @action(description=_("Send a test notification"), permissions=["change"], icon="notifications_active")  # type: ignore[untyped-decorator]
+    def send_test_detail(self, request: HttpRequest, object_id: t.Any) -> HttpResponse:
+        destination = self.get_queryset(request).filter(pk=object_id, scope=Destination.Scope.OPERATOR).first()
+        if destination is not None:
+            self._report_test(request, destination)
+        return HttpResponseRedirect(reverse("admin:webhooks_destination_change", args=[object_id]))

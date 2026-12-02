@@ -1,0 +1,128 @@
+"""Periodic operator summaries: the platform recap, sent to the operator destinations that ask for it.
+
+A summary is an ``operator.summary`` outbox event with one delivery for one destination. It is created already
+fanned out, so the relay never sends it to the destinations that subscribe by ``event_types``. The dedup key
+holds the destination and the period, so a repeated run of the beat task never sends a period twice.
+"""
+
+import datetime
+import zoneinfo
+from dataclasses import dataclass
+
+import structlog
+from django.db import transaction
+
+from common.utils import on_commit_independent
+from events.service import admin_recap_service
+from webhooks.catalog_operator import OPERATOR_SUMMARY, OperatorSummaryPayload
+from webhooks.models import Delivery, Destination, OutboundEvent
+
+logger = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class DuePeriod:
+    """The latest summary period of a destination. All datetimes are aware."""
+
+    scheduled_at: datetime.datetime
+    period_start: datetime.datetime
+    period_end: datetime.datetime
+
+
+def _local(day: datetime.date, hour: int, zone: zoneinfo.ZoneInfo) -> datetime.datetime:
+    return datetime.datetime.combine(day, datetime.time(hour), tzinfo=zone)
+
+
+def latest_due_period(destination: Destination, now: datetime.datetime) -> DuePeriod | None:
+    """Return the latest period that is due for the destination at ``now``, or None.
+
+    Daily: the previous local calendar day, due at ``summary_hour`` local time. Weekly: the previous
+    Monday-to-Monday week, due on Monday at ``summary_hour``. There is no backfill: a period that was
+    scheduled before the destination existed is never due.
+    """
+    if destination.summary_cadence == Destination.SummaryCadence.OFF:
+        return None
+    zone = zoneinfo.ZoneInfo(destination.timezone)
+    today = now.astimezone(zone).date()
+    if destination.summary_cadence == Destination.SummaryCadence.DAILY:
+        anchor, span = today, 1
+    else:
+        anchor, span = today - datetime.timedelta(days=today.weekday()), 7
+    scheduled_at = _local(anchor, destination.summary_hour, zone)
+    if scheduled_at > now:
+        anchor -= datetime.timedelta(days=span)
+        scheduled_at = _local(anchor, destination.summary_hour, zone)
+    if scheduled_at < destination.created_at:
+        return None
+    return DuePeriod(
+        scheduled_at=scheduled_at,
+        period_start=_local(anchor - datetime.timedelta(days=span), 0, zone),
+        period_end=_local(anchor, 0, zone),
+    )
+
+
+def _dedup_key(destination: Destination, due: DuePeriod) -> str:
+    return f"summary:{destination.pk}:{due.period_start.astimezone(datetime.UTC).isoformat()}"
+
+
+def send_summary(destination: Destination, due: DuePeriod, now: datetime.datetime) -> bool:
+    """Create the summary event and its delivery, and start a drain after commit.
+
+    Returns:
+        True when a summary was queued. False when the recap is empty (and the destination wants no empty
+        summary) or when the period was already sent.
+    """
+    recap = admin_recap_service.build_daily_recap(start=due.period_start, end=due.period_end)
+    if admin_recap_service.is_empty(recap) and not destination.send_empty_summary:
+        return False
+    text = admin_recap_service.format_daily_recap(recap, label=destination.summary_cadence)
+    payload = OperatorSummaryPayload(
+        cadence=Destination.SummaryCadence(destination.summary_cadence),
+        period_start=due.period_start,
+        period_end=due.period_end,
+        text=text,
+    )
+    event = OutboundEvent(
+        type=OPERATOR_SUMMARY,
+        organization=None,
+        payload=payload.model_dump(mode="json"),
+        dedup_key=_dedup_key(destination, due),
+        fanned_out_at=now,
+    )
+    with transaction.atomic():
+        OutboundEvent.objects.bulk_create([event], ignore_conflicts=True)
+        if not OutboundEvent.objects.filter(pk=event.pk).exists():
+            return False
+        Delivery.objects.create(event=event, destination=destination)
+    destination_id = str(destination.pk)
+
+    def dispatch_drain() -> None:
+        from webhooks import tasks  # tasks imports this module
+
+        tasks.drain.delay(destination_id)
+
+    on_commit_independent(dispatch_drain, "webhooks_summary_drain_dispatch_failed", destination_id=destination_id)
+    return True
+
+
+def dispatch_due_summaries(now: datetime.datetime | None = None) -> int:
+    """Send the due summary to each operator destination that has a cadence. Return the number sent.
+
+    One failing destination is logged and does not stop the others.
+    """
+    now = now or datetime.datetime.now(datetime.UTC)
+    # ponytail: only operator destinations get summaries. Organization summaries are task 08 of epic #1677.
+    destinations = Destination.objects.filter(scope=Destination.Scope.OPERATOR, enabled=True).exclude(
+        summary_cadence=Destination.SummaryCadence.OFF
+    )
+    sent = 0
+    for destination in destinations:
+        try:
+            due = latest_due_period(destination, now)
+            if due is None or OutboundEvent.objects.filter(dedup_key=_dedup_key(destination, due)).exists():
+                continue
+            if send_summary(destination, due, now):
+                sent += 1
+        except Exception:
+            logger.exception("webhooks_summary_failed", destination_id=str(destination.pk))
+    return sent

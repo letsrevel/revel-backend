@@ -1,0 +1,418 @@
+"""Tests for the webhook destination admin and its services."""
+
+import typing as t
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.contrib.auth.models import Permission
+from django.test import override_settings
+from django.test.client import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import RevelUser
+from common.models import SiteSettings
+from common.safe_http import SafeNetworkError
+from events.models import Organization
+from webhooks.admin import DestinationAdmin
+from webhooks.models import Delivery, Destination
+from webhooks.service import destinations as destination_service
+from webhooks.service.test_send import send_test
+from webhooks.tests.helpers import SECRET, URL, make_delivery, make_destination, response
+from webhooks.types import InvalidCredentialsError
+
+pytestmark = pytest.mark.django_db
+
+NO_MANIFEST_STORAGE = override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+)
+NEW_URL = "https://discord.com/api/webhooks/777/NEWSECRETtoken9"
+APP_TOKEN = "a" * 30
+USER_KEY = "u" * 30
+OTHER_KEY = "v" * 30
+CHANGELIST = "admin:webhooks_destination_changelist"
+CHANGE = "admin:webhooks_destination_change"
+
+
+def mk(**kwargs: t.Any) -> Destination:
+    """A destination that subscribes to a type the admin form offers."""
+    kwargs.setdefault("event_types", ["user.registered"])
+    return make_destination(**kwargs)
+
+
+@pytest.fixture
+def admin_client(client: Client, superuser: RevelUser) -> Client:
+    client.force_login(superuser)
+    return client
+
+
+def _staff(revel_user_factory: t.Any, *codenames: str) -> RevelUser:
+    user = revel_user_factory(is_staff=True)
+    user.user_permissions.set(Permission.objects.filter(content_type__app_label="webhooks", codename__in=codenames))
+    return user
+
+
+def _form(destination: Destination, **overrides: t.Any) -> dict[str, t.Any]:
+    data: dict[str, t.Any] = {
+        "name": destination.name,
+        "provider": destination.provider,
+        "enabled": "on" if destination.enabled else "",
+        "event_types": list(destination.event_types),
+        "summary_cadence": destination.summary_cadence,
+        "summary_hour": destination.summary_hour,
+        "timezone": destination.timezone,
+        "send_empty_summary": "",
+        "include_pii": "",
+    }
+    data.update(overrides)
+    return {k: v for k, v in data.items() if v != ""}
+
+
+def _post(client: Client, destination: Destination, **overrides: t.Any) -> t.Any:
+    return client.post(reverse(CHANGE, args=[destination.pk]), _form(destination, **overrides))
+
+
+class TestPages:
+    @NO_MANIFEST_STORAGE
+    def test_pages_never_show_credentials(self, admin_client: Client) -> None:
+        dest = mk(target_hint="discord.com …oken")
+        dest.target_hint = "hint-shown-here"
+        dest.save()
+        add = admin_client.get(reverse("admin:webhooks_destination_add")).content.decode()
+        change = admin_client.get(reverse(CHANGE, args=[dest.pk])).content.decode()
+        listing = admin_client.get(reverse(CHANGELIST)).content.decode()
+        for html in (add, change, listing):
+            assert SECRET not in html
+            assert URL not in html
+        assert "hint-shown-here" in change
+        assert "hint-shown-here" in listing
+
+    @NO_MANIFEST_STORAGE
+    def test_recent_deliveries_shown_without_payload(self, admin_client: Client) -> None:
+        dest = mk()
+        make_delivery(dest, message="PAYLOADTEXT", error_class="http_500", last_status=500)
+        html = admin_client.get(reverse(CHANGE, args=[dest.pk])).content.decode()
+        assert "test.ping" in html
+        assert "http_500" in html
+        assert "PAYLOADTEXT" not in html
+
+    @NO_MANIFEST_STORAGE
+    def test_site_settings_hides_notify_fields(self, admin_client: Client) -> None:
+        SiteSettings.get_solo()
+        html = admin_client.get(reverse("admin:common_sitesettings_change")).content.decode()
+        assert "notify_user_joined" not in html
+        assert "notify_guest_user_joined" not in html
+        assert "notify_organization_created" not in html
+        assert "live_emails" in html
+
+
+class TestCredentialEditing:
+    @NO_MANIFEST_STORAGE
+    def test_blank_credentials_keep_stored(self, admin_client: Client) -> None:
+        dest = mk(target_hint="keep")
+        res = _post(admin_client, dest, name="renamed")
+        assert res.status_code == 302
+        dest.refresh_from_db()
+        assert dest.name == "renamed"
+        assert dest.get_credentials()["url"] == URL
+        assert dest.target_hint.endswith("c123")
+
+    @NO_MANIFEST_STORAGE
+    def test_new_discord_url_replaces_and_updates_hint(self, admin_client: Client) -> None:
+        dest = mk()
+        res = _post(admin_client, dest, discord_url=NEW_URL)
+        assert res.status_code == 302
+        dest.refresh_from_db()
+        assert dest.get_credentials()["url"] == NEW_URL
+        assert dest.target_hint.endswith("ken9")
+
+    @NO_MANIFEST_STORAGE
+    def test_invalid_discord_url_is_form_error_and_stores_nothing(self, admin_client: Client) -> None:
+        dest = mk()
+        res = _post(admin_client, dest, discord_url="https://evil.example/api/webhooks/1/abc")
+        assert res.status_code == 200
+        assert "Invalid Discord credentials" in res.content.decode()
+        assert "evil.example" not in res.content.decode()
+        dest.refresh_from_db()
+        assert dest.get_credentials()["url"] == URL
+
+    @NO_MANIFEST_STORAGE
+    def test_create_requires_credentials(self, admin_client: Client) -> None:
+        data = {"name": "n", "provider": "discord", "summary_cadence": "off", "summary_hour": 8, "timezone": "UTC"}
+        res = admin_client.post(reverse("admin:webhooks_destination_add"), data)
+        assert res.status_code == 200
+        assert not Destination.objects.exists()
+
+    @NO_MANIFEST_STORAGE
+    def test_create_forces_operator_scope(self, admin_client: Client) -> None:
+        data = {
+            "name": "n",
+            "provider": "discord",
+            "discord_url": NEW_URL,
+            "event_types": ["user.registered"],
+            "summary_cadence": "off",
+            "summary_hour": 8,
+            "timezone": "UTC",
+            "enabled": "on",
+        }
+        res = admin_client.post(reverse("admin:webhooks_destination_add"), data)
+        assert res.status_code == 302
+        dest = Destination.objects.get()
+        assert dest.scope == Destination.Scope.OPERATOR
+        assert dest.organization is None
+        assert dest.event_types == ["user.registered"]
+
+    @NO_MANIFEST_STORAGE
+    def test_pushover_online_check_only_when_tokens_change(self, admin_client: Client) -> None:
+        dest = mk(provider="pushover")
+        dest.set_credentials({"app_token": APP_TOKEN, "user_key": USER_KEY, "priority": 0})
+        dest.save()
+        with patch("webhooks.service.destinations.validate_pushover_credentials") as check:
+            res = _post(admin_client, dest, pushover_priority="1")
+            assert res.status_code == 302
+            check.assert_not_called()
+            res = _post(admin_client, dest, pushover_user_key=OTHER_KEY)
+            assert res.status_code == 302
+            check.assert_called_once()
+        dest.refresh_from_db()
+        assert dest.get_credentials() == {"app_token": APP_TOKEN, "user_key": OTHER_KEY, "priority": 1}
+        assert dest.target_hint.endswith("vvvv")
+
+    @NO_MANIFEST_STORAGE
+    def test_pushover_unreachable_is_form_error(self, admin_client: Client) -> None:
+        dest = mk(provider="pushover")
+        dest.set_credentials({"app_token": APP_TOKEN, "user_key": USER_KEY, "priority": 0})
+        dest.save()
+        with patch("webhooks.service.destinations.validate_pushover_credentials", side_effect=SafeNetworkError("x")):
+            res = _post(admin_client, dest, pushover_user_key=OTHER_KEY)
+        assert res.status_code == 200
+        assert "Could not reach Pushover to validate the credentials (SafeNetworkError)" in res.content.decode()
+        dest.refresh_from_db()
+        assert dest.get_credentials()["user_key"] == USER_KEY
+
+
+class TestEnableDisable:
+    def test_set_enabled_service(self) -> None:
+        dest = mk()
+        pending = make_delivery(dest)
+        done = make_delivery(dest, message="b", status=Delivery.Status.SUCCEEDED)
+        destination_service.set_enabled(dest, False)
+        dest.refresh_from_db()
+        pending.refresh_from_db()
+        done.refresh_from_db()
+        assert not dest.enabled
+        assert dest.disabled_reason == "disabled by an admin"
+        assert pending.status == Delivery.Status.SKIPPED
+        assert done.status == Delivery.Status.SUCCEEDED
+        dest.consecutive_failures = 4
+        dest.first_failure_at = timezone.now()
+        dest.paused_until = timezone.now()
+        dest.save()
+        destination_service.set_enabled(dest, True)
+        dest.refresh_from_db()
+        assert dest.enabled
+        assert (dest.consecutive_failures, dest.first_failure_at, dest.paused_until) == (0, None, None)
+        assert dest.disabled_reason == ""
+        pending.refresh_from_db()
+        assert pending.status == Delivery.Status.SKIPPED  # no replay
+        assert dest.history.count() >= 3
+
+    @NO_MANIFEST_STORAGE
+    def test_actions(self, admin_client: Client) -> None:
+        dest = mk()
+        pending = make_delivery(dest)
+        url = reverse(CHANGELIST)
+        res = admin_client.post(
+            url, {"action": "disable_destinations", "_selected_action": [str(dest.pk)]}, follow=True
+        )
+        assert "1 destinations disabled." in res.content.decode()
+        dest.refresh_from_db()
+        pending.refresh_from_db()
+        assert not dest.enabled
+        assert pending.status == Delivery.Status.SKIPPED
+        Destination.objects.filter(pk=dest.pk).update(consecutive_failures=5)
+        admin_client.post(url, {"action": "enable_destinations", "_selected_action": [str(dest.pk)]})
+        dest.refresh_from_db()
+        assert dest.enabled
+        assert dest.consecutive_failures == 0
+
+    @NO_MANIFEST_STORAGE
+    def test_toggle_in_change_form(self, admin_client: Client) -> None:
+        dest = mk(consecutive_failures=3)
+        pending = make_delivery(dest)
+        _post(admin_client, dest, enabled="")
+        dest.refresh_from_db()
+        pending.refresh_from_db()
+        assert not dest.enabled
+        assert pending.status == Delivery.Status.SKIPPED
+        _post(admin_client, dest, enabled="on")
+        dest.refresh_from_db()
+        assert dest.enabled
+        assert dest.consecutive_failures == 0
+
+
+class TestSendTest:
+    def test_success_service(self) -> None:
+        dest = mk(consecutive_failures=2)
+        with patch("webhooks.service.test_send.safe_request", return_value=response(204)) as sr:
+            result = send_test(dest)
+        assert result.ok
+        assert sr.call_args.kwargs["path_pattern"] is not None
+        assert not Delivery.objects.exists()
+        dest.refresh_from_db()
+        assert dest.consecutive_failures == 2
+
+    def test_http_failure_service(self) -> None:
+        dest = mk()
+        with patch("webhooks.service.test_send.safe_request", return_value=response(500)):
+            result = send_test(dest)
+        assert (result.ok, result.error_class, result.status) == (False, "http_500", 500)
+
+    def test_bad_credentials_service(self) -> None:
+        dest = mk()
+        dest.credentials = '{"nope": 1}'
+        with patch("webhooks.service.test_send.safe_request") as sr:
+            result = send_test(dest)
+        assert not result.ok
+        assert result.error_class == "KeyError"
+        sr.assert_not_called()
+
+    @NO_MANIFEST_STORAGE
+    def test_action_success_message(self, admin_client: Client) -> None:
+        dest = mk(name="Ops")
+        with patch("webhooks.service.test_send.safe_request", return_value=response(204)):
+            res = admin_client.post(
+                reverse(CHANGELIST), {"action": "send_test_selected", "_selected_action": [str(dest.pk)]}, follow=True
+            )
+        assert "Test sent to Ops." in res.content.decode()
+
+    @NO_MANIFEST_STORAGE
+    def test_action_failure_message_has_class_not_url(self, admin_client: Client) -> None:
+        dest = mk(name="Ops")
+        with patch("webhooks.service.test_send.safe_request", side_effect=SafeNetworkError(URL)):
+            res = admin_client.post(
+                reverse(CHANGELIST), {"action": "send_test_selected", "_selected_action": [str(dest.pk)]}, follow=True
+            )
+        html = res.content.decode()
+        assert "Test to Ops failed: SafeNetworkError" in html
+        assert SECRET not in html
+        assert not Delivery.objects.exists()
+
+    @NO_MANIFEST_STORAGE
+    def test_detail_action(self, admin_client: Client) -> None:
+        dest = mk(name="Ops")
+        with patch("webhooks.service.test_send.safe_request", return_value=response(204)) as sr:
+            res = admin_client.get(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]), follow=True)
+        assert sr.called
+        assert "Test sent to Ops." in res.content.decode()
+
+
+class TestApplyCredentials:
+    def test_merge_keeps_stored_thread_id(self) -> None:
+        dest = mk()
+        dest.set_credentials({"url": URL, "thread_id": "99"})
+        destination_service.apply_credentials(dest, {"url": NEW_URL, "thread_id": ""})
+        assert dest.get_credentials() == {"url": NEW_URL, "thread_id": "99"}
+
+    def test_invalid_raises_and_leaves_destination(self) -> None:
+        dest = mk()
+        before = dest.credentials
+        with pytest.raises(InvalidCredentialsError):
+            destination_service.apply_credentials(dest, {"url": "http://discord.com/x"})
+        assert dest.credentials == before
+
+    def test_new_destination_pushover_validates_online(self) -> None:
+        dest = Destination(provider="pushover", scope="operator", name="p")
+        with patch("webhooks.service.destinations.validate_pushover_credentials") as check:
+            destination_service.apply_credentials(dest, {"app_token": APP_TOKEN, "user_key": USER_KEY, "priority": 0})
+        check.assert_called_once()
+        assert dest.get_credentials()["priority"] == 0
+        assert dest.target_hint == "pushover …uuuu"
+
+
+class TestPermissions:
+    @NO_MANIFEST_STORAGE
+    def test_staff_without_perms_gets_403(self, client: Client, revel_user_factory: t.Any) -> None:
+        dest = mk()
+        client.force_login(revel_user_factory(is_staff=True))
+        assert client.get(reverse(CHANGELIST)).status_code == 403
+        assert client.get(reverse(CHANGE, args=[dest.pk])).status_code == 403
+
+    @NO_MANIFEST_STORAGE
+    def test_staff_with_perms_sees_operator_only(
+        self, client: Client, revel_user_factory: t.Any, organization: Organization
+    ) -> None:
+        op = mk(name="operator-dest")
+        org = mk(name="org-dest", scope=Destination.Scope.ORGANIZATION, organization=organization)
+        client.force_login(_staff(revel_user_factory, "view_destination", "change_destination"))
+        html = client.get(reverse(CHANGELIST)).content.decode()
+        assert "operator-dest" in html
+        assert "org-dest" not in html
+        assert client.get(reverse(CHANGE, args=[op.pk])).status_code == 200
+        assert client.get(reverse(CHANGE, args=[org.pk])).status_code == 302
+        res = _post(client, org, name="hacked")
+        assert res.status_code == 302
+        org.refresh_from_db()
+        assert org.name == "org-dest"
+
+    @NO_MANIFEST_STORAGE
+    def test_view_only_staff_cannot_change(self, client: Client, revel_user_factory: t.Any) -> None:
+        dest = mk()
+        client.force_login(_staff(revel_user_factory, "view_destination"))
+        assert client.get(reverse(CHANGE, args=[dest.pk])).status_code == 200
+        _post(client, dest, name="hacked")
+        dest.refresh_from_db()
+        assert dest.name == "d"
+
+    @NO_MANIFEST_STORAGE
+    def test_superuser_org_destination_is_read_only(self, admin_client: Client, organization: Organization) -> None:
+        org = mk(name="org-dest", scope=Destination.Scope.ORGANIZATION, organization=organization)
+        html = admin_client.get(reverse(CHANGE, args=[org.pk])).content.decode()
+        assert "org-dest" in html
+        assert SECRET not in html
+        assert 'name="name"' not in html
+        assert 'name="discord_url"' not in html
+        res = _post(admin_client, org, name="renamed", enabled="on")
+        assert res.status_code == 302
+        org.refresh_from_db()
+        assert org.name == "org-dest"
+        assert org.scope == Destination.Scope.ORGANIZATION
+        assert org.organization == organization
+
+    @NO_MANIFEST_STORAGE
+    def test_superuser_can_disable_org_destination_but_not_delete(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        pending = make_delivery(org)
+        admin_client.post(reverse(CHANGELIST), {"action": "disable_destinations", "_selected_action": [str(org.pk)]})
+        org.refresh_from_db()
+        pending.refresh_from_db()
+        assert not org.enabled
+        assert pending.status == Delivery.Status.SKIPPED
+        assert admin_client.get(reverse("admin:webhooks_destination_delete", args=[org.pk])).status_code == 403
+
+    @NO_MANIFEST_STORAGE
+    def test_superuser_cannot_enable_or_test_org_destination(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization, enabled=False)
+        with patch("webhooks.admin.send_test") as send:
+            for name in ("enable_destinations", "send_test_selected"):
+                admin_client.post(reverse(CHANGELIST), {"action": name, "_selected_action": [str(org.pk)]})
+            admin_client.get(reverse("admin:webhooks_destination_send_test_detail", args=[org.pk]))
+        org.refresh_from_db()
+        assert not org.enabled
+        send.assert_not_called()
+
+    def test_delete_permission_unit(self, rf: t.Any, superuser: RevelUser, organization: Organization) -> None:
+        from django.contrib import admin as dj_admin
+
+        model_admin = t.cast(DestinationAdmin, dj_admin.site._registry[Destination])
+        request = MagicMock(user=superuser)
+        org = Destination(scope="organization", organization=organization)
+        assert not model_admin.has_delete_permission(request, org)
+        assert model_admin.has_delete_permission(request, Destination(scope="operator"))

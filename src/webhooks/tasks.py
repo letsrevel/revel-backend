@@ -5,7 +5,7 @@ from uuid import UUID
 from celery import shared_task
 from django.utils import timezone
 
-from webhooks.service import delivery, fanout
+from webhooks.service import delivery, fanout, summaries
 from webhooks.service import relay as relay_queries
 from webhooks.service import retention as retention_service
 
@@ -52,3 +52,9 @@ def relay() -> int:
 def retention() -> int:
     """Delete outbound events and deliveries older than ``WEBHOOK_DELIVERY_RETENTION_DAYS``."""
     return retention_service.purge_old_events()
+
+
+@shared_task(name="webhooks.dispatch_due_summaries")
+def dispatch_due_summaries() -> int:
+    """Send the operator summaries that are due. Return the number sent."""
+    return summaries.dispatch_due_summaries()

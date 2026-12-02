@@ -1,0 +1,63 @@
+"""Destination changes made by admins: enable or disable, and credential edits."""
+
+import typing as t
+
+from django.db import transaction
+
+from webhooks.models import Delivery, Destination
+from webhooks.providers.pushover import validate_pushover_credentials
+from webhooks.providers.registry import get_provider
+from webhooks.service.delivery_outcome import ACTIVE
+
+DISABLED_BY_ADMIN = "disabled by an admin"
+_ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
+
+
+def set_enabled(destination: Destination, enabled: bool) -> None:
+    """Enable or disable a destination.
+
+    Disabling skips the open deliveries, so they are not sent after a later enable. Enabling clears the
+    failure counters and the pause. The write goes through ``save(update_fields=...)`` so the history keeps a row.
+    """
+    with transaction.atomic():
+        destination.enabled = enabled
+        if enabled:
+            destination.consecutive_failures = 0
+            destination.first_failure_at = None
+            destination.paused_until = None
+            destination.disabled_reason = ""
+        else:
+            destination.disabled_reason = DISABLED_BY_ADMIN
+            Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
+        destination.save(
+            update_fields=[
+                "enabled",
+                "consecutive_failures",
+                "first_failure_at",
+                "paused_until",
+                "disabled_reason",
+                "updated_at",
+            ]
+        )
+
+
+def apply_credentials(destination: Destination, submitted: dict[str, t.Any]) -> None:
+    """Merge the non-blank submitted values over the stored credentials and validate the result.
+
+    Set the normalised credentials and the target hint on ``destination``. Does not save. Pushover is asked
+    online only when the app token or the user key changed.
+
+    Raises:
+        InvalidCredentialsError: The merged credentials are not valid. The message holds no secret.
+        SafeHTTPError: The online Pushover check could not reach Pushover.
+    """
+    provider = get_provider(destination.provider)
+    stored: dict[str, t.Any] = destination.get_credentials() if destination.credentials else {}
+    merged = {**stored, **{key: value for key, value in submitted.items() if value not in (None, "")}}
+    normalised = provider.validate_credentials(merged)
+    if destination.provider == Destination.Provider.PUSHOVER and any(
+        normalised[name] != stored.get(name) for name in _ONLINE_CHECKED_FIELDS
+    ):
+        validate_pushover_credentials(normalised)
+    destination.set_credentials(normalised)
+    destination.target_hint = provider.target_hint(normalised)

@@ -53,6 +53,6 @@ def test_purge_ends_events_of_a_type_removed_from_the_catalog() -> None:
 
 def test_beat_rows_point_at_webhooks_tasks() -> None:
     tasks = dict(PeriodicTask.objects.filter(task__startswith="webhooks.").values_list("task", "enabled"))
-    assert tasks == {"webhooks.relay": True, "webhooks.retention": True}
+    assert tasks == {"webhooks.relay": True, "webhooks.retention": True, "webhooks.dispatch_due_summaries": True}
     relay = PeriodicTask.objects.get(task="webhooks.relay")
     assert relay.interval is not None and (relay.interval.every, relay.interval.period) == (1, "minutes")

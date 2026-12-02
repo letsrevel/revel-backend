@@ -10,7 +10,6 @@ from django.dispatch import receiver
 from django.http import HttpRequest
 
 from accounts.models import Referral, RevelUser
-from common.models import SiteSettings
 from events.models import (
     Organization,
     ReservedSlugToken,
@@ -22,10 +21,9 @@ from events.service import (
 from events.service.tenant_service import invalidate_tenant_cache, tenant_host_from_origin
 from events.tasks import (
     delete_organization_cloudflare_hostnames,
-    notify_admin_new_organization_discord,
-    notify_admin_new_organization_pushover,
 )
 from events.utils.reserved_slug_tokens import invalidate_reserved_tokens_cache
+from webhooks.service.operator_events import emit_organization_created
 
 # The logger name of the module before the split, so the log names stay the same.
 logger = structlog.get_logger("events.signals")
@@ -46,16 +44,7 @@ def handle_organization_creation(
         organization_name=instance.name,
     )
 
-    if not SiteSettings.get_solo().notify_organization_created:
-        return
-
-    organization_id = str(instance.id)
-
-    def _dispatch_admin_notifications() -> None:
-        notify_admin_new_organization_pushover.delay(organization_id=organization_id)
-        notify_admin_new_organization_discord.delay(organization_id=organization_id)
-
-    transaction.on_commit(_dispatch_admin_notifications)
+    emit_organization_created(instance)
 
 
 @receiver(post_save, sender=ReservedSlugToken)
