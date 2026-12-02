@@ -8,7 +8,7 @@ from uuid import UUID
 
 import httpx
 
-from webhooks.providers.base import fixed_headers, parse_retry_after, truncate
+from webhooks.providers.base import ELLIPSIS, fixed_headers, parse_retry_after, truncate
 from webhooks.types import Classified, InvalidCredentialsError, Outcome, OutgoingRequest, RenderedItem
 
 HOST = "hooks.slack.com"
@@ -16,6 +16,7 @@ ALLOWED_HOSTS = frozenset({HOST})
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 PATH_PATTERN = re.compile(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+")
 _CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
+_PARTIAL_ENTITY = re.compile(r"&[a-z]*$")
 
 MAX_HEADER = 150
 MAX_SECTION = 3000
@@ -37,8 +38,15 @@ def _description(text: str) -> str:
     return _BOLD.sub(r"*\1*", _escape(text))
 
 
+def _cut(text: str, limit: int) -> str:
+    """Cut escaped ``text`` to ``limit`` characters without splitting an ``&amp;``-style entity."""
+    if len(text) <= limit:
+        return text
+    return _PARTIAL_ENTITY.sub("", text[: limit - 1]).rstrip() + ELLIPSIS
+
+
 def _section(text: str) -> dict[str, t.Any]:
-    return {"type": "section", "text": {"type": "mrkdwn", "text": truncate(text, MAX_SECTION)}}
+    return {"type": "section", "text": {"type": "mrkdwn", "text": _cut(text, MAX_SECTION)}}
 
 
 def _body(item: RenderedItem) -> dict[str, t.Any]:
@@ -57,7 +65,7 @@ def _body(item: RenderedItem) -> dict[str, t.Any]:
         plain += lines
     if item.url and item.url.startswith("https://"):
         blocks.append(_section(f"<{item.url.replace('|', '%7C').replace('>', '%3E').replace('<', '%3C')}|Open>"))
-    return {"text": truncate("\n".join(plain), MAX_TEXT), "blocks": blocks[:MAX_BLOCKS]}
+    return {"text": _cut("\n".join(plain), MAX_TEXT), "blocks": blocks[:MAX_BLOCKS]}
 
 
 class SlackProvider:

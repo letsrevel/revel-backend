@@ -29,6 +29,7 @@ pytestmark = pytest.mark.django_db
 DISCORD_SECRET = "SECRETTOKEN123"
 DISCORD_URL = f"https://discord.com/api/webhooks/111/{DISCORD_SECRET}"
 DISCORD_URL_2 = "https://discord.com/api/webhooks/222/OTHERSECRET456"
+SLACK_URL = "https://hooks.slack.com/services/T0001/B0002/SLACKSECRET789"
 APP_TOKEN = "a" * 30
 USER_KEY = "b" * 30
 ORG_TYPE = "org.thing"
@@ -340,6 +341,31 @@ def test_patch_credentials_updates_hint(
     assert "OTHERSECRET456" not in result.content.decode()
     stored = Destination.objects.get(pk=created["id"])
     assert stored.get_credentials()["url"] == DISCORD_URL_2
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"provider": "discord", "url": "https://evil.example/api/webhooks/1/x"},
+        {"provider": "slack", "url": "https://evil.example/services/T1/B2/x"},
+    ],
+)
+def test_patch_off_host_credentials_rejected(
+    organization_owner_client: Client, base: str, organization: Organization, credentials: dict[str, t.Any]
+) -> None:
+    provider = credentials["provider"]
+    good = _discord() if provider == "discord" else {"provider": "slack", "url": SLACK_URL}
+    created = _call(organization_owner_client, "post", f"{base}/destinations", {"name": "n", "credentials": good})
+    assert created.status_code == 201, created.content
+    result = _call(
+        organization_owner_client, "patch", f"{base}/destinations/{created.json()['id']}", {"credentials": credentials}
+    )
+    assert result.status_code == 400
+    assert result.json()["code"] == "invalid_credentials"
+    assert "evil.example" not in result.content.decode()
+    stored = Destination.objects.get(pk=created.json()["id"])
+    assert stored.target_hint == created.json()["target_hint"]
+    assert stored.get_credentials()["url"] == good["url"]
 
 
 def test_patch_partial_credentials_keep_stored_value(

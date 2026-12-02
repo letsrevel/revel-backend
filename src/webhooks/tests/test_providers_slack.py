@@ -1,6 +1,7 @@
 """Tests for the Slack provider."""
 
 import json
+import re
 import typing as t
 import uuid
 
@@ -113,6 +114,15 @@ def test_limits() -> None:
     assert len(body["blocks"][0]["text"]["text"]) <= 150
     assert all(len(b["text"]["text"]) <= 3000 for b in body["blocks"])
     assert len(body["text"]) <= 3000
+
+
+@pytest.mark.parametrize("pad", range(5))
+def test_cut_never_splits_an_entity(pad: int) -> None:
+    body = _body(RenderedItem(title="t", description="y" * (2995 + pad) + "&" * 10))
+    texts = [body["blocks"][1]["text"]["text"], body["text"]]
+    for text in texts:
+        assert len(text) <= 3000
+        assert re.search(r"&(?!amp;)", text) is None, text[-12:]
 
 
 def test_empty_title_still_valid_header() -> None:
