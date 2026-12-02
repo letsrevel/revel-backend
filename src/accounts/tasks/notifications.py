@@ -18,7 +18,7 @@ class ForwardResult(t.TypedDict, total=False):
     reason: str
 
 
-@shared_task(name="accounts.tasks.notify_admin_new_user_joined")
+@shared_task(name="accounts.tasks.notify_admin_new_user_joined", ignore_result=True)
 def notify_admin_new_user_joined(
     user_id: str, user_email: str | None = None, is_guest: bool = False, converted: bool = False
 ) -> ForwardResult:
@@ -45,7 +45,7 @@ def notify_admin_new_user_joined(
     return {"status": "forwarded"}
 
 
-@shared_task(name="accounts.tasks.notify_admin_new_user_joined_discord")
+@shared_task(name="accounts.tasks.notify_admin_new_user_joined_discord", ignore_result=True)
 def notify_admin_new_user_joined_discord(is_guest: bool = False) -> ForwardResult:
     """Do nothing. Kept registered for messages queued by the previous release; remove in #1685.
 
@@ -54,7 +54,7 @@ def notify_admin_new_user_joined_discord(is_guest: bool = False) -> ForwardResul
     return {"status": "skipped", "reason": "moved_to_webhooks"}
 
 
-@shared_task(name="accounts.tasks.notify_admin_new_referral_application")
+@shared_task(name="accounts.tasks.notify_admin_new_referral_application", ignore_result=True)
 def notify_admin_new_referral_application(application_id: str) -> ForwardResult:
     """Forward a queued referral-application message to the webhooks engine.
 

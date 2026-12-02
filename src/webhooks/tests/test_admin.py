@@ -1,7 +1,7 @@
 """Tests for the webhook destination admin and its services."""
 
 import typing as t
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import Permission
@@ -14,7 +14,6 @@ from accounts.models import RevelUser
 from common.models import SiteSettings
 from common.safe_http import SafeNetworkError
 from events.models import Organization
-from webhooks.admin import DestinationAdmin
 from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
@@ -493,11 +492,32 @@ class TestPermissions:
         assert not org.enabled
         send.assert_not_called()
 
-    def test_delete_permission_unit(self, rf: t.Any, superuser: RevelUser, organization: Organization) -> None:
-        from django.contrib import admin as dj_admin
+    @NO_MANIFEST_STORAGE
+    def test_superuser_cannot_bulk_delete_org_destination(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        op = mk(name="ops")
+        res = admin_client.post(
+            reverse(CHANGELIST),
+            {"action": "delete_selected", "_selected_action": [str(org.pk), str(op.pk)], "post": "yes"},
+        )
+        assert res.status_code == 403
+        assert Destination.objects.filter(pk__in=[org.pk, op.pk]).count() == 2
 
-        model_admin = t.cast(DestinationAdmin, dj_admin.site._registry[Destination])
-        request = MagicMock(user=superuser)
-        org = Destination(scope="organization", organization=organization)
-        assert not model_admin.has_delete_permission(request, org)
-        assert model_admin.has_delete_permission(request, Destination(scope="operator"))
+    @NO_MANIFEST_STORAGE
+    def test_superuser_can_delete_operator_destination(self, admin_client: Client) -> None:
+        op = mk(name="ops")
+        admin_client.post(reverse("admin:webhooks_destination_delete", args=[op.pk]), {"post": "yes"})
+        assert not Destination.objects.filter(pk=op.pk).exists()
+
+    @NO_MANIFEST_STORAGE
+    def test_superuser_can_delete_organization_with_destination(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        """The cascade check of ``get_deleted_objects`` must not refuse the organization delete."""
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        res = admin_client.post(reverse("admin:events_organization_delete", args=[organization.pk]), {"post": "yes"})
+        assert res.status_code == 302
+        assert not Organization.objects.filter(pk=organization.pk).exists()
+        assert not Destination.objects.filter(pk=org.pk).exists()

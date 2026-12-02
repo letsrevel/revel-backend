@@ -22,17 +22,21 @@ def emit_user_joined(user: "RevelUser", *, converted: bool = False) -> None:
     from accounts.models import Referral, RevelUser
 
     count = RevelUser.objects.filter(guest=False).count()
+    referral = Referral.objects.select_related("referrer").filter(referred_user_id=user.id).first()
     if user.guest:
         emit(
             catalog_operator.USER_GUEST_CREATED,
             None,
             catalog_operator.UserGuestCreatedPayload(
-                user_id=str(user.id), email=user.email, registered_user_count=count
+                user_id=str(user.id),
+                email=user.email,
+                referrer_id=str(referral.referrer_id) if referral else None,
+                referrer_email=referral.referrer.email if referral else None,
+                registered_user_count=count,
             ),
             f"{catalog_operator.USER_GUEST_CREATED}:{user.id}",
         )
         return
-    referral = Referral.objects.select_related("referrer").filter(referred_user_id=user.id).first()
     emit(
         catalog_operator.USER_REGISTERED,
         None,

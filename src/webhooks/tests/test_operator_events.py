@@ -78,6 +78,8 @@ def test_guest_user(revel_user_factory: t.Any) -> None:
     assert event.payload == {
         "user_id": str(guest.id),
         "email": guest.email,
+        "referrer_id": None,
+        "referrer_email": None,
         "registered_user_count": RevelUser.objects.filter(guest=False).count(),
     }
     assert not OutboundEvent.objects.filter(type=co.USER_REGISTERED).exists()
@@ -102,6 +104,33 @@ def test_referrer_email_in_payload(user: RevelUser) -> None:
     payload = _only(co.USER_REGISTERED).payload
     assert payload["referrer_email"] == "r@b.c"
     assert payload["referrer_id"] == str(referrer.id)
+
+
+def test_guest_ping_names_the_referrer(revel_user_factory: t.Any) -> None:
+    """The guest Pushover ping keeps the "Referred by" line of the legacy task."""
+    guest = _referred_user(revel_user_factory(guest=True))
+    emit_user_joined(guest)
+    event = _only(co.USER_GUEST_CREATED)
+    assert event.payload["referrer_email"] == "r@b.c"
+    item = render(event, _dest(Destination.Provider.PUSHOVER))
+    assert "Referred by: r@b.c" in item.description
+
+
+def test_legacy_forwarding_tasks_store_no_result() -> None:
+    """``CELERY_RESULT_EXTENDED`` would store the task args (emails, recap text) with a result."""
+    from events.tasks import admin_recap
+
+    tasks: list[t.Any] = [
+        notify_admin_new_user_joined,
+        notify_admin_new_user_joined_discord,
+        notify_admin_new_referral_application,
+        notify_admin_new_organization_pushover,
+        notify_admin_new_organization_discord,
+        admin_recap.send_admin_recap_pushover,
+        admin_recap.send_admin_recap_discord,
+        admin_recap.send_daily_admin_recap,
+    ]
+    assert all(task.ignore_result for task in tasks)
 
 
 def test_second_emit_is_a_no_op(user: RevelUser, organization: Organization, fan_out: MagicMock) -> None:

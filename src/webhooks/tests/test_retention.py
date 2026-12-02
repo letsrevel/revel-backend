@@ -56,3 +56,14 @@ def test_beat_rows_point_at_webhooks_tasks() -> None:
     assert tasks == {"webhooks.relay": True, "webhooks.retention": True, "webhooks.dispatch_due_summaries": True}
     relay = PeriodicTask.objects.get(task="webhooks.relay")
     assert relay.interval is not None and (relay.interval.every, relay.interval.period) == (1, "minutes")
+
+
+@override_settings(WEBHOOK_DELIVERY_RETENTION_DAYS=1)
+def test_purge_keeps_events_younger_than_the_minimum_retention() -> None:
+    """A weekly summary's dedup row must outlive its period, or the summary is sent again."""
+    kept = _event("summary", retention.MIN_RETENTION_DAYS - 1)
+    _event("old", retention.MIN_RETENTION_DAYS + 1)
+
+    assert retention.purge_old_events() == 1
+
+    assert list(OutboundEvent.objects.values_list("pk", flat=True)) == [kept.pk]

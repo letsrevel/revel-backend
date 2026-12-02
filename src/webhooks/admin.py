@@ -9,6 +9,7 @@ import zoneinfo
 
 from django import forms
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
@@ -193,9 +194,28 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
             return False
         return bool(super().has_change_permission(request, obj))
 
-    def has_delete_permission(self, request: HttpRequest, obj: Destination | None = None) -> bool:
-        """Organization destinations belong to their organization."""
-        return not self._is_org(obj) and super().has_delete_permission(request, obj)
+    # Organization destinations belong to their organization, so this admin never deletes one.
+    # ``has_delete_permission`` stays default on purpose: ``get_deleted_objects`` checks it on every cascaded
+    # row, so refusing there would block the delete of an organization that has a destination.
+    def delete_view(self, request: HttpRequest, object_id: str, extra_context: t.Any = None) -> HttpResponse:
+        """Refuse the delete page and its POST for an organization destination."""
+        if self._is_org(self.get_object(request, object_id)):
+            raise PermissionDenied
+        return super().delete_view(request, object_id, extra_context)  # type: ignore[no-any-return]
+
+    def delete_queryset(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
+        """Refuse a bulk delete that selects an organization destination."""
+        if queryset.filter(scope=Destination.Scope.ORGANIZATION).exists():
+            raise PermissionDenied
+        super().delete_queryset(request, queryset)
+
+    def change_view(
+        self, request: HttpRequest, object_id: str, form_url: str = "", extra_context: t.Any = None
+    ) -> HttpResponse:
+        """Hide the delete button of an organization destination."""
+        if self._is_org(self.get_object(request, object_id)):
+            extra_context = {**(extra_context or {}), "show_delete": False}
+        return super().change_view(request, object_id, form_url, extra_context)  # type: ignore[no-any-return]
 
     def get_fieldsets(self, request: HttpRequest, obj: Destination | None = None) -> list[t.Any]:
         """An organization destination shows no credential fields."""

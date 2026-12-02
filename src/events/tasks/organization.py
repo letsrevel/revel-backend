@@ -140,7 +140,7 @@ def send_organization_contact_message_email(message_id: str) -> None:
     )
 
 
-@shared_task(name="events.tasks.notify_admin_new_organization_pushover")
+@shared_task(name="events.tasks.notify_admin_new_organization_pushover", ignore_result=True)
 def notify_admin_new_organization_pushover(organization_id: str) -> ForwardResult:
     """Forward a queued "organization created" message to the webhooks engine.
 
@@ -158,7 +158,7 @@ def notify_admin_new_organization_pushover(organization_id: str) -> ForwardResul
     return {"status": "forwarded"}
 
 
-@shared_task(name="events.tasks.notify_admin_new_organization_discord")
+@shared_task(name="events.tasks.notify_admin_new_organization_discord", ignore_result=True)
 def notify_admin_new_organization_discord(organization_id: str) -> ForwardResult:
     """Do nothing. Kept registered for messages queued by the previous release; remove in #1685.
 

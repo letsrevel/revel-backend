@@ -50,6 +50,8 @@ class UserGuestCreatedPayload(pydantic.BaseModel):
 
     user_id: str
     email: str | None = None
+    referrer_id: str | None = None
+    referrer_email: str | None = None
     registered_user_count: int
 
 
@@ -100,10 +102,10 @@ def _render_user_registered_discord(envelope: Envelope) -> RenderedItem:
 def _render_guest_created_pushover(envelope: Envelope) -> RenderedItem:
     data = envelope["data"]
     email = data.get("email")
-    lines = [
-        "New guest user joined" + (f": {email}" if email else ""),
-        f"We now have {data['registered_user_count']} users!",
-    ]
+    lines = ["New guest user joined" + (f": {email}" if email else "")]
+    if data.get("referrer_email"):
+        lines.append(f"Referred by: {data['referrer_email']}")
+    lines.append(f"We now have {data['registered_user_count']} users!")
     return RenderedItem(title="New Guest User", description="\n".join(lines))
 
 
@@ -176,7 +178,7 @@ for _spec in (
         type=USER_GUEST_CREATED,
         scopes=OPERATOR,
         payload_schema=UserGuestCreatedPayload,
-        pii_fields=frozenset({"email"}),
+        pii_fields=frozenset({"email", "referrer_email"}),
         renderers={PUSHOVER: _render_guest_created_pushover, DISCORD: _render_guest_created_discord},
     ),
     EventSpec(

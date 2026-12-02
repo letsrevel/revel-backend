@@ -67,7 +67,7 @@ Django model permissions on `webhooks.Destination`; `is_staff` alone is not enou
 | Type | Sent when | PII fields | Pushover | Discord |
 |---|---|---|---|---|
 | `user.registered` | A registered user is created, or a guest becomes a registered user | `email`, `referrer_email` | "New User": email, referrer, user count | User count only |
-| `user.guest_created` | A guest user is created (guest RSVP or checkout) | `email` | "New Guest User": email, user count | No email |
+| `user.guest_created` | A guest user is created (guest RSVP or checkout) | `email`, `referrer_email` | "New Guest User": email, referrer, user count | No email |
 | `organization.created` | An organization is created | `owner_email` | "New Organization": name, owner, count | Name, owner email (when kept), count |
 | `referral.application_submitted` | Someone applies to the referral program | `email`, `note` | Email, code, note (500 characters) | Code only |
 | `operator.summary` | By cadence (see below), not by subscription | none | The recap text | The recap as an embed |
@@ -134,7 +134,7 @@ rolling deploy, one Discord ping can be sent twice. They are removed in #1685, w
 | Variable | Default | Purpose |
 |---|---|---|
 | `WEBHOOKS_QUEUE` | `celery` | The Celery queue of every `webhooks.*` task. |
-| `WEBHOOK_DELIVERY_RETENTION_DAYS` | `30` | The age at which events and deliveries are deleted. |
+| `WEBHOOK_DELIVERY_RETENTION_DAYS` | `30` | The age at which events and deliveries are deleted. The minimum is 8 days, so a weekly summary is not sent twice. |
 | `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` | `10` | The destination limit for an organization (used by the organization API, later). |
 | `WEBHOOKS_GENERIC_ENABLED` | `false` | Turns on the generic signed webhook (later). |
 | `WEBHOOKS_ALLOW_PRIVATE_TARGETS` | `false` | Lets operator destinations reach private addresses. |

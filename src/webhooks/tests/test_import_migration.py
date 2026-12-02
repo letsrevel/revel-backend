@@ -4,7 +4,9 @@ import importlib
 import typing as t
 
 import pytest
-from django.apps import apps
+from django.apps.registry import Apps
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django_celery_beat.models import PeriodicTask
 
 from common.models import SiteSettings
@@ -19,8 +21,13 @@ APP_TOKEN = "a" * 29 + "1"
 USER_KEY = "u" * 26 + "WXYZ"
 
 
+def _historical_apps() -> Apps:
+    """The app registry the migration sees when it runs: its historical models, not the live ones."""
+    return MigrationExecutor(connection).loader.project_state(("webhooks", "0003_import_operator_config")).apps
+
+
 def _run() -> None:
-    migration.import_operator_config(apps, None)
+    migration.import_operator_config(_historical_apps(), None)
 
 
 def _flags(user: bool, guest: bool, org: bool) -> None:
@@ -168,7 +175,7 @@ def test_the_recap_beat_row_is_replaced_by_the_hourly_summary_task() -> None:
 
 def test_reverse_restores_the_old_recap_row() -> None:
     """The reverse swaps the beat rows back."""
-    migration.restore_recap_task(apps, None)
+    migration.restore_recap_task(_historical_apps(), None)
 
     assert PeriodicTask.objects.get(name="Send daily admin recap").task == "events.tasks.send_daily_admin_recap"
     assert not PeriodicTask.objects.filter(name="Webhooks summaries").exists()
