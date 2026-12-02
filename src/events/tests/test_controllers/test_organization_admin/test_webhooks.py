@@ -1,5 +1,6 @@
 """Tests for the organization webhook destination endpoints (#1682)."""
 
+import re
 import typing as t
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
+from api.api import api
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.safe_http import SafeNetworkError
 from common.tests.test_not_impersonated import impersonated_client
@@ -17,8 +19,9 @@ from common.throttling import WebhookTestSendThrottle
 from events.controllers.organization_admin import OrganizationAdminWebhooksController
 from events.models import Organization, OrganizationStaff, PermissionMap, PermissionsSchema
 from oauth.tests.test_scope_coverage import APP_TOKEN_CONTROLLERS, ROUTES
-from webhooks import catalog, schema
+from webhooks import catalog
 from webhooks.models import Delivery, Destination
+from webhooks.service.delivery import drain_destination
 from webhooks.tests.helpers import make_delivery, make_destination, response
 
 pytestmark = pytest.mark.django_db
@@ -37,7 +40,7 @@ class _Payload(pydantic.BaseModel):
 
 
 @pytest.fixture(autouse=True)
-def _throttling_on(settings: t.Any) -> None:
+def _throttling_disabled(settings: t.Any) -> None:
     settings.DISABLE_THROTTLING = True
 
 
@@ -122,13 +125,14 @@ def test_staff_without_permission_is_refused(
 @pytest.mark.parametrize("index", ROUTE_IDS)
 def test_plain_member_is_refused(member_client: Client, base: str, destination: Destination, index: int) -> None:
     method, suffix, body = _routes(destination.pk)[index]
-    assert _call(member_client, method, base + suffix, body).status_code in (403, 404)
+    assert _call(member_client, method, base + suffix, body).status_code == 403
 
 
 @pytest.mark.parametrize("index", ROUTE_IDS)
 def test_nonmember_is_refused(nonmember_client: Client, base: str, destination: Destination, index: int) -> None:
     method, suffix, body = _routes(destination.pk)[index]
-    assert _call(nonmember_client, method, base + suffix, body).status_code in (403, 404)
+    # Non-members are rejected by the organization lookup before the permission check runs.
+    assert _call(nonmember_client, method, base + suffix, body).status_code == 404
 
 
 def test_staff_with_permission_can_manage(webhook_staff_client: Client, base: str, destination: Destination) -> None:
@@ -174,6 +178,20 @@ def test_controller_is_session_only() -> None:
 def test_test_send_has_its_own_throttle() -> None:
     assert WebhookTestSendThrottle.scope == "webhook_test_send"
     assert WebhookTestSendThrottle.rate == "10/hour"
+    test_routes = [
+        r for r in ROUTES if r.controller is OrganizationAdminWebhooksController and r.label.endswith("/test")
+    ]
+    assert len(test_routes) == 1
+    operations = [
+        operation
+        for _prefix, router in api._routers  # noqa: SLF001
+        if getattr(router, "controller_class", None) is OrganizationAdminWebhooksController
+        for path, path_view in router.path_operations.items()
+        for operation in path_view.operations
+        if path.endswith("/test")
+    ]
+    assert len(operations) == 1
+    assert any(isinstance(throttle, WebhookTestSendThrottle) for throttle in operations[0].throttle_objects)
 
 
 @pytest.mark.parametrize("index", [3, 4, 5, 6, 7, 8, 9])
@@ -462,23 +480,46 @@ def test_deliveries_list_and_filter(organization_owner_client: Client, base: str
     assert [item["id"] for item in filtered["results"]] == [str(ok.pk)]
 
 
-def test_delivery_items_have_exactly_the_schema_keys(
+DELIVERY_KEYS = {
+    "id",
+    "event_type",
+    "status",
+    "attempts",
+    "last_status",
+    "error_class",
+    "duration_ms",
+    "created_at",
+    "next_attempt_at",
+}
+
+
+def test_delivery_log_never_leaks_remote_text(
     organization_owner_client: Client, base: str, destination: Destination
 ) -> None:
-    make_delivery(destination, "RESPONSEBODYTEXT", status=Delivery.Status.SUCCEEDED, attempts=1, last_status=200)
-    make_delivery(destination, "REMOTEERRORTEXT", status=Delivery.Status.FAILED, attempts=1, error_class="http_400")
+    """Rows are produced by the real engine; remote bodies and error texts must not reach the log."""
+    outcomes: list[dict[str, t.Any]] = [
+        {"return_value": response(500, b"REMOTEBODYSENTINEL")},
+        {"side_effect": SafeNetworkError("REMOTEERRSENTINEL")},
+        {"return_value": response(200, b"OKBODYSENTINEL")},
+    ]
+    for i, outcome in enumerate(outcomes):
+        make_delivery(destination, f"m{i}")
+        with patch("webhooks.service.delivery.safe_request", **outcome):
+            drain_destination(destination.pk)
+    assert Delivery.objects.filter(status=Delivery.Status.SUCCEEDED).count() == 1
+    assert Delivery.objects.exclude(error_class="").count() == 2
+
     result = organization_owner_client.get(f"{base}/destinations/{destination.pk}/deliveries")
+    assert result.status_code == 200
+    body = result.content.decode()
+    for sentinel in ("REMOTEBODYSENTINEL", "REMOTEERRSENTINEL", "OKBODYSENTINEL"):
+        assert sentinel not in body
     items = result.json()["results"]
-    expected = set(schema.DeliverySchema.model_fields)
-    assert len(items) == 2
-    assert all(set(item) == expected for item in items)
-    assert not {f.name for f in Delivery._meta.get_fields()} & {
-        "body",
-        "response",
-        "response_body",
-        "error",
-        "error_message",
-    }
+    assert len(items) == 3
+    for item in items:
+        assert set(item) == DELIVERY_KEYS
+        assert item["error_class"] is None or re.fullmatch(r"|http_\d{3}|[A-Za-z]+|lease_expired", item["error_class"])
+    assert {item["error_class"] for item in items} == {"", "http_500", "SafeNetworkError"}
 
 
 def test_deliveries_query_count_is_flat(
