@@ -68,7 +68,11 @@ def _form(destination: Destination, **overrides: t.Any) -> dict[str, t.Any]:
         "include_pii": "",
     }
     # The values of the GET, which the edit guard compares with the stored ones (EditGuardForm).
-    initial = {f"initial-{name}": value for name, value in data.items() if name not in {"enabled", "send_empty_summary", "include_pii"}}
+    initial = {
+        f"initial-{name}": value
+        for name, value in data.items()
+        if name not in {"enabled", "send_empty_summary", "include_pii"}
+    }
     for name in ("enabled", "send_empty_summary", "include_pii"):
         initial[f"initial-{name}"] = str(getattr(destination, name))
     data = {**initial, **data, **overrides}
@@ -262,9 +266,7 @@ class TestEnableDisable:
         """The page shows the destination enabled; the engine disables it before the save posts."""
         dest = mk(consecutive_failures=0)
         page = _form(dest, name="renamed")  # built from the GET: enabled=on, initial-enabled=True
-        Destination.objects.filter(pk=dest.pk).update(
-            enabled=False, disabled_reason="gone", consecutive_failures=15
-        )
+        Destination.objects.filter(pk=dest.pk).update(enabled=False, disabled_reason="gone", consecutive_failures=15)
         res = admin_client.post(reverse(CHANGE, args=[dest.pk]), page)
         assert res.status_code == 200  # the form comes back with an error
         dest.refresh_from_db()

@@ -20,8 +20,9 @@ def redact_user_payloads(user_id: UUID, emails: Iterable[str]) -> int:
 
     An event names the user when its payload ``user_id`` is the user's id, or when one of its email keys
     equals one of the user's addresses (case-insensitive): a referrer or an organization owner is named in
-    another user's event. Pass every address the user had, as an event keeps the address of its time. Every PII field of such an event is removed, so an undelivered event renders without it.
-    Deliveries store no rendered text, so the payload is the only copy.
+    another user's event. Pass every address the user had, as an event keeps the address of its time.
+    Every PII field of such an event is removed, so an undelivered event renders without it. Deliveries store
+    no rendered text, so the payload is the only copy.
 
     Args:
         user_id: The id of the erased user.
