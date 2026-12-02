@@ -41,6 +41,7 @@ from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.currency import to_stripe_amount
 from events.utils.erased_holder import stripe_payload_to_store
 from notifications.signals.series_pass import send_series_pass_purchased
+from webhooks.service.operator_events import emit_fee_collected
 
 logger = structlog.get_logger(__name__)
 
@@ -49,6 +50,17 @@ configure_stripe()
 
 # Placeholder values that must never be treated as real signing secrets.
 _PLACEHOLDER_SECRETS = frozenset({"whsec_...", "whsec_placeholder", ""})
+
+
+def _emit_session_fee(moved: list[Payment], tickets_by_id: dict[t.Any, Ticket], session_id: str) -> None:
+    """Emit one ``platform.fee_collected`` for the payments that this call moved to SUCCEEDED (late rows too)."""
+    amounts: dict[str, Decimal] = {}
+    for payment in moved:
+        amounts[payment.currency] = amounts.get(payment.currency, Decimal("0")) + payment.platform_fee
+    if any(amount > 0 for amount in amounts.values()):
+        # One session is one organization: the first moved payment's ticket gives it.
+        organization = tickets_by_id[moved[0].ticket_id].event.organization
+        emit_fee_collected(organization, source="checkout", reference=session_id, amounts=amounts)
 
 
 def real_webhook_secrets() -> list[str]:
@@ -431,9 +443,11 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             .order_by("pk")
         }
 
+        moved = [p for p in payments if p.status in (Payment.PaymentStatus.PENDING, Payment.PaymentStatus.FAILED)]
         late_payment_ids = self._apply_session_payments(
             payments, tickets_by_id, payment_intent_id, raw_response, session_id
         )
+        _emit_session_fee(moved, tickets_by_id, session_id)
         if late_payment_ids:
             transaction.on_commit(refund_service.late_payment_refund_dispatch(late_payment_ids))
 
