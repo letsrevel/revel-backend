@@ -1,15 +1,16 @@
 # Outbound Webhooks
 
-The `webhooks` app sends platform events to external destinations: Discord and Pushover in this release.
+The `webhooks` app sends platform events to external destinations: Discord, Pushover and Slack.
 It is separate from `notifications`, which sends messages to users. The operator scope (the platform pings
-and the operator summary, managed in Django admin) is live. The organization API and the organization
-events come in later releases (epic #1677).
+and the operator summary, managed in Django admin) is live. The organization destinations API is live
+(#1682, see [Organization scope](#organization-scope)). The organization events come in a later release
+(epic #1677), so an organization cannot subscribe to any event type yet.
 
 ## Models
 
 | Model | Purpose |
 |---|---|
-| `Destination` | A Discord webhook or a Pushover user. `scope` is `operator` (no organization) or `organization` (an organization is required). A check constraint enforces this pair. The credentials are in an encrypted field (`credentials`, a JSON string). `target_hint` holds the host and the last 4 characters for display. The history table does not store the credentials. |
+| `Destination` | A Discord webhook, a Slack incoming webhook or a Pushover user. `scope` is `operator` (no organization) or `organization` (an organization is required). A check constraint enforces this pair. The credentials are in an encrypted field (`credentials`, a JSON string). `target_hint` holds the host and the last 4 characters for display. The history table does not store the credentials. |
 | `OutboundEvent` | The outbox. One row per event. `dedup_key` is unique. `fanned_out_at` is set when the deliveries exist. |
 | `Delivery` | One event for one destination (unique pair). It holds the status, the attempt count, `next_attempt_at`, the last HTTP status, the error class and the duration. |
 
@@ -40,7 +41,7 @@ Tasks take IDs only and return counts only, because `CELERY_RESULT_EXTENDED` sto
 | Timeout, network error, host that does not resolve, 5xx | Retried after 30 s, 2 min, 10 min, 1 h and 6 h, then failed. |
 | 429 | The destination is paused for `retry_after` (Pushover: `Retry-After`, else `X-Limit-App-Reset`). The pause is 1 s to 6 h. Without a value, the pause starts at 60 s and doubles for each 429 in a row, up to 6 h. A success resets it. The attempt is not counted, and it is not a failure. |
 | Other 4xx, refused target, redirect | Failed. A batch that gets a 400 or 413 is sent again one delivery at a time. |
-| Gone (Discord 401/404, Pushover invalid token or user) | The destination is disabled at once. Its open deliveries are skipped. |
+| Gone (Discord 401/404, Slack 403/404/410, Pushover invalid token or user) | The destination is disabled at once. Its open deliveries are skipped. |
 
 A destination is also disabled after 15 consecutive failed requests that span more than 24 hours.
 
@@ -49,6 +50,7 @@ A destination is also disabled after 15 consecutive failed requests that span mo
 All requests go through `common.safe_http.safe_request` with a fixed set of headers.
 
 - **Discord:** the host must be `discord.com` or `discordapp.com` (or their `ptb.` and `canary.` variants). The path must be `/api[/vN]/webhooks/<id>/<token>`. Mentions are disabled. A thread id is optional.
+- **Slack:** the URL must be `https://hooks.slack.com/services/<id>/<id>/<token>`, with no port, user information, query or fragment. One request is sent for each event. The body has Block Kit blocks (header, sections, an optional "Open" link) and a plain-text `text` fallback. `&`, `<` and `>` are escaped, so `<!channel>` and `<@U123>` do nothing. A 429 answer uses `Retry-After`. The target hint is `hooks.slack.com …<last 4 of the token>`.
 - **Pushover:** the destination brings its own app token and user or group key. The priority is -2 to 1. `validate_pushover_credentials()` checks them with Pushover.
 
 `WEBHOOKS_ALLOW_PRIVATE_TARGETS` lets operator destinations reach private addresses (local development). It never applies to organization destinations.
@@ -157,13 +159,33 @@ an id (`notify_admin_new_user_joined`, `notify_admin_new_organization_pushover`,
 `notify_admin_new_referral_application`) emit the event; the Discord-only and recap tasks do nothing. During a
 rolling deploy, one Discord ping can be sent twice. They are removed in #1685, with the old flags and settings.
 
+## Organization scope
+
+An organization manages its own destinations through `/api/organization-admin/{slug}/webhooks/...`
+(`events/controllers/organization_admin/webhooks.py`).
+
+- **Permission.** The `manage_webhooks` staff permission (default off, owners have it). The read endpoints need the permission too. The controller is session-only: OAuth apps cannot call it. The write endpoints also refuse an impersonated session.
+- **Endpoints.**
+  - `GET /event-types`: the types an organization can subscribe to (none yet).
+  - `GET`, `POST /destinations`; `GET`, `PATCH`, `DELETE /destinations/{id}`.
+  - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization".
+  - `POST /destinations/{id}/test`: sends `test.ping` now with a total budget of 5 s. It returns `ok`, `error_class` and `status`. It writes no delivery and changes no counter. Limit: 10 per hour for each user (`WebhookTestSendThrottle`).
+  - `GET /destinations/{id}/deliveries`: newest first, 20 for each page, filter `?status=`.
+- **Credentials.** Write-only. No response has a credentials field; `DestinationSchema` shows `target_hint`. The create body has `credentials.provider` (`discord`, `slack` or `pushover`) and the fields of that provider. A PATCH merges the fields you send over the stored ones. A PATCH with another provider is `provider_mismatch`. Pushover credentials are also checked online.
+- **Limit.** At most `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` destinations for each organization (`destination_limit_reached`).
+- **Delivery log fields.** `id`, `event_type`, `status`, `attempts`, `last_status`, `error_class`, `duration_ms`, `created_at`, `next_attempt_at`. It holds no response body and no remote error text.
+- **Errors.** A `400` body is `{"detail": ..., "code": ...}`. The codes: `invalid_credentials`, `invalid_event_types`, `destination_limit_reached`, `provider_mismatch`. `credentials_check_unavailable` is a `503` (the Pushover check could not reach Pushover). The handlers are in `webhooks/exception_handlers.py`.
+- **Owner notifications.** `webhook_destination_changed` goes to the organization owner when a destination is created (`action=created`) or when its target changes (`action=target_changed`). `webhook_destination_disabled` goes to the owner when the engine disables a destination of an organization (reason code `gone` or `failing`). A disable by a person (the organization or an admin) sends nothing. The notifications carry `target_hint` and never the credentials. Both types are transactional and the owner can opt out of them. The dispatch runs in `transaction.on_commit`. See [Notifications](notifications.md).
+- **Admin.** A superuser sees organization destinations read-only in Django admin and can disable them.
+- **Deploy.** The `webhooks.*` tasks run on `WEBHOOKS_QUEUE`. In production, the `celery_webhooks` worker must run before organizations create destinations.
+
 ## Settings
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `WEBHOOKS_QUEUE` | `celery` | The Celery queue of every `webhooks.*` task. |
 | `WEBHOOK_DELIVERY_RETENTION_DAYS` | `30` | The age at which events and deliveries are deleted. The minimum is 8 days, so a weekly summary is not sent twice. |
-| `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` | `10` | The destination limit for an organization (used by the organization API, later). |
+| `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` | `10` | The destination limit for an organization (used by the organization API). |
 | `WEBHOOKS_GENERIC_ENABLED` | `false` | Turns on the generic signed webhook (later). |
 | `WEBHOOKS_ALLOW_PRIVATE_TARGETS` | `false` | Lets operator destinations reach private addresses. |
 

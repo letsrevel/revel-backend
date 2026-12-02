@@ -103,6 +103,7 @@ payment, ticket and subscription lifecycle types. They are time- and money-sensi
 - `payment_confirmation`, `ticket_created`, `ticket_cancelled`, `ticket_refunded`, `ticket_refund_failed`
 - `staff_ticket_created`, `staff_ticket_cancelled`, `staff_ticket_refunded`, `staff_payment_disputed`, `refund_failed`
 - `org_custom_domain_active`, `org_custom_domain_failed` ([White-Label](white-label.md))
+- `webhook_destination_changed`, `webhook_destination_disabled` ([Outbound Webhooks](webhooks.md#organization-scope))
 - `subscription_renewal_succeeded`, `subscription_payment_failed`, `subscription_expired`,
   `subscription_cancellation_confirmed`, `subscription_revival_checkout`
 - `membership_payment_requested`
@@ -123,7 +124,7 @@ See [Email Sending & Opt-Out Policy](email-sending.md#mail-users-cant-opt-out-of
 honours the user's digest setting (digest users get the in-app notification now and the email in
 the next digest sweep).
 
-The `staff_*` alert types and the two `org_custom_domain_*` owner types are transactional (they
+The `staff_*` alert types, the two `org_custom_domain_*` owner types and the two `webhook_destination_*` owner types are transactional (they
 skip the digest) but **not** mandatory: the recipient can opt out of them.
 
 ### Waitlist & Availability
@@ -171,6 +172,8 @@ skip the digest) but **not** mandatory: the recipient can opt out of them.
 | `org_setup_nudge` | Capped reminder to the owner of a stalled organization (forgotten draft, private profile, no events, check-in, gone quiet). Opt-out-able. See [Org setup nudges](email-sending.md#org-setup-nudges) |
 | `org_custom_domain_active` | The organization's white-label custom domain went live (PENDING to ACTIVE). To the owner only; opt-out-able and transactional (skips the digest). See [White-Label](white-label.md) |
 | `org_custom_domain_failed` | The custom domain failed (PENDING or ACTIVE to FAILED), with Cloudflare's messages and DNS hints. To the owner only; opt-out-able and transactional. The settings link always points to the platform |
+| `webhook_destination_changed` | An organization webhook destination was created or got a new target. To the owner only; opt-out-able and transactional. Shows the target hint, never the credentials. See [Outbound Webhooks](webhooks.md#organization-scope) |
+| `webhook_destination_disabled` | The webhooks engine disabled an organization destination (gone or failing). To the owner only; opt-out-able and transactional |
 | `org_contact_message_received` | A contact-form submission for the organization (org admins) |
 | `fiscal_document_skipped` | Daily digest of invoices or credit notes a country policy made Revel skip (staff only). See [Compliance](../compliance/index.md) |
 
