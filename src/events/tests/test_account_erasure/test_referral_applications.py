@@ -1,0 +1,227 @@
+"""Erasing an account blanks the email and note of its referral applications, linked or not (#1689, GDPR Art. 17)."""
+
+import typing as t
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from accounts.models import EmailChange, ReferralApplication, RevelUser
+from accounts.tasks import delete_user_account
+from common.email_backend import erased_placeholder_email
+from events.models import Event
+from events.tests.test_account_erasure.conftest import make_ticket
+from webhooks.models import OutboundEvent
+
+pytestmark = pytest.mark.django_db
+
+Factory = t.Callable[[timedelta], Event]
+
+
+def _apply(email: str, code: str, **kwargs: t.Any) -> ReferralApplication:
+    return ReferralApplication.objects.create(email=email, code=code, note=f"note of {code}", **kwargs)
+
+
+def _assert_blanked(application: ReferralApplication) -> None:
+    application.refresh_from_db()
+    placeholder = erased_placeholder_email(application.pk.hex)
+    assert application.email == application.normalized_email == placeholder
+    assert application.note == ""
+
+
+def _assert_untouched(application: ReferralApplication, email: str) -> None:
+    application.refresh_from_db()
+    assert application.email == email
+    assert application.note.startswith("note of")
+
+
+def _erase(user: RevelUser, django_capture_on_commit_callbacks: t.Any) -> None:
+    with django_capture_on_commit_callbacks(execute=False):
+        delete_user_account(str(user.id))
+
+
+def test_unlinked_application_of_the_current_email_is_blanked(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The row stays with its status and code; the email and note go."""
+    application = _apply(holder.email, "CURRENT1", status=ReferralApplication.Status.REJECTED)
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+    assert application.code == "CURRENT1"
+    assert application.status == ReferralApplication.Status.REJECTED
+
+
+def test_unlinked_application_of_a_recorded_past_email_is_blanked(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """An address from an EmailChange row of the user counts, as the old and as the new address."""
+    now = timezone.now()
+    EmailChange.objects.create(
+        user=holder,
+        old_email="older@example.com",
+        new_email="newer@example.com",
+        changed_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    old = _apply("older@example.com", "OLD00001")
+    new = _apply("newer@example.com", "NEW00001")
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(old)
+    _assert_blanked(new)
+
+
+def test_tagged_variant_of_the_email_is_blanked(holder: RevelUser, django_capture_on_commit_callbacks: t.Any) -> None:
+    """A +tag variant is the same mailbox."""
+    application = _apply("holder+promo@example.com", "TAGGED01")
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+
+
+def test_two_pending_applications_are_blanked_without_a_constraint_clash(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The partial unique constraint on pending rows needs a distinct value per row."""
+    old_user_email = "older@example.com"
+    now = timezone.now()
+    EmailChange.objects.create(
+        user=holder,
+        old_email=old_user_email,
+        new_email=holder.email,
+        changed_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    first = _apply(holder.email, "PEND0001", status=ReferralApplication.Status.PENDING)
+    second = _apply(old_user_email, "PEND0002", status=ReferralApplication.Status.PENDING)
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(first)
+    _assert_blanked(second)
+    assert first.status == second.status == ReferralApplication.Status.PENDING
+
+
+def test_application_of_an_unrelated_address_is_untouched(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """An address that the system cannot tie to the user stays."""
+    other = _apply("someone-else@example.com", "OTHER001")
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_untouched(other, "someone-else@example.com")
+
+
+def test_application_of_the_email_of_another_live_account_is_untouched(
+    holder: RevelUser, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The mailbox belongs to a live account now, so the row can be that person's application."""
+    now = timezone.now()
+    EmailChange.objects.create(
+        user=holder,
+        old_email="shared@example.com",
+        new_email=holder.email,
+        changed_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    revel_user_factory.create_user(username="shared@example.com", email="shared@example.com")
+    application = _apply("shared@example.com", "SHARED01")
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_untouched(application, "shared@example.com")
+
+
+def test_tagged_email_of_the_user_spares_the_row_of_the_same_mailbox_on_another_live_account(
+    revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The guard compares normalized addresses: foo+x@ on the erased user, foo@ on another live account."""
+    erased = revel_user_factory.create_user(username="foo+x@example.com", email="foo+x@example.com")
+    revel_user_factory.create_user(username="foo@example.com", email="foo@example.com")
+    application = _apply("foo@example.com", "MAILBOX1")
+
+    _erase(erased, django_capture_on_commit_callbacks)
+
+    _assert_untouched(application, "foo@example.com")
+
+
+def test_erased_other_account_does_not_shield_the_row(
+    holder: RevelUser, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """An erased account has a placeholder address, so only live accounts count."""
+    other = revel_user_factory.create_user(username="holder+x@example.com", email="holder+x@example.com")
+    RevelUser.objects.filter(pk=other.pk).update(erased_at=timezone.now())
+    application = _apply(holder.email, "ERASED01")
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+
+
+def test_linked_application_is_blanked_on_a_full_delete(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The delete only nulls the link; the row must lose the email and note first."""
+    application = _apply("typed-at-signup@example.com", "LINKED01", user=holder)
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_blanked(application)
+    assert application.user_id is None
+
+
+def test_linked_and_unlinked_applications_are_blanked_when_the_account_is_erased_in_place(
+    holder: RevelUser, ended_event_factory: Factory, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The account keeps a ticket, so the row stays; the application rows still lose their personal data."""
+    make_ticket(holder, ended_event_factory(-timedelta(days=2)))
+    linked = _apply("typed-at-signup@example.com", "LINKED02", user=holder)
+    unlinked = _apply(holder.email, "UNLINK02")
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    holder.refresh_from_db()
+    assert holder.erased_at is not None
+    _assert_blanked(linked)
+    _assert_blanked(unlinked)
+
+
+def test_application_linked_to_another_user_is_untouched(
+    holder: RevelUser, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """A linked row of someone else stays, even when its email is the erased user's address."""
+    other = revel_user_factory.create_user(username="other@example.com", email="other@example.com")
+    application = _apply(holder.email, "OTHERLNK", user=other)
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    _assert_untouched(application, holder.email)
+
+
+def test_application_webhook_payload_of_an_unlinked_application_is_redacted(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The payload carries the typed address (here a tagged variant), which the account never had."""
+    application = _apply("holder+promo@example.com", "WEBHOOK1")
+    event = OutboundEvent.objects.create(
+        type="referral.application_submitted",
+        payload={
+            "application_id": str(application.id),
+            "email": application.email,
+            "code": "WEBHOOK1",
+            "note": application.note,
+        },
+        dedup_key="app-unlinked",
+    )
+
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    event.refresh_from_db()
+    assert "email" not in event.payload
+    assert "note" not in event.payload
+    assert event.payload["code"] == "WEBHOOK1"

@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Organizations cannot subscribe to any event type yet. The organization event types arrive with a later task of the same epic (#1677), so a new destination has an empty list for now.
 - Operator events: `organization.first_event_published` (an organization publishes its first event), `organization.stripe_connected` (with `first`), `organization.stripe_disconnected` and `platform.fee_collected` (one per paid checkout session, with the fee per currency, and one per paid membership invoice). Each is sent once per real change, also when Stripe sends a webhook twice or late. A checkout on the platform's own Stripe account sends no `platform.fee_collected` (no application fee is charged there), and the admin actions that bind, unbind or clear the platform account send no connect or disconnect events. Existing operator destinations are subscribed to `platform.fee_collected`; the other three are offered in the admin. Organizations that already published an event, or are connected to Stripe, at upgrade time do not get a "first" event.
 
+### Fixed
+
+- Account deletion and erasure now blank the applicant email and note of the referral applications of the account (#1689). This covers rows that are linked to the account, and rows that are not linked but have a current or recorded past email of the account (also a `+tag` or Gmail dot variant). The row stays, with its status, code and dates. A row whose mailbox belongs to another live account is not changed. The `referral.application_submitted` webhook payloads of these applications lose their email and note too.
+
 ### Deployment
 
 - Migrations `notifications` 0044 (two new notification types) and `webhooks` 0005 (the Slack provider choice). A rolling deploy is safe.

@@ -27,6 +27,7 @@ from django.db.models import (
     ForeignObjectRel,
     Model,
     ProtectedError,
+    Q,
     QuerySet,
 )
 from django.db.models.deletion import get_candidate_relations_to_delete
@@ -35,8 +36,9 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.jwt import blacklist_user_tokens
-from accounts.models import GlobalBan, RevelUser, UserDataExport
+from accounts.models import GlobalBan, ReferralApplication, RevelUser, UserDataExport
 from accounts.service.global_ban_service import deactivate_restored_account_if_banned, email_ban_filter
+from accounts.utils.email_normalization import normalize_email_for_matching
 from common.email_backend import erased_placeholder_email
 
 if t.TYPE_CHECKING:
@@ -144,6 +146,56 @@ def erase_account_keeping_holdings(user: RevelUser, kept: "KeptHoldings") -> Non
         kept_tickets=len(kept.ticket_ids),
         kept_passes=len(kept.pass_ids),
     )
+
+
+def erase_referral_applications(user: RevelUser) -> set[str]:
+    """Blank the applicant email and note of the referral applications of ``user`` (GDPR Art. 17).
+
+    Two kinds of row match: the rows linked to ``user``, and the unlinked rows (``user`` is null) whose
+    normalized email is the mailbox of a current or recorded past address of ``user``. An unlinked row is
+    skipped when another live account has the same mailbox, since the row can be that person's application.
+    A blanked row keeps its status, code, share and dates, for the referral records. Its email and
+    ``normalized_email`` become the unique placeholder address of the row: an empty value would collide on
+    the partial unique constraint of the pending rows. Call it before the account row is deleted, because
+    the delete nulls the link of the linked rows.
+
+    Args:
+        user: The account that is erased, still with its current email.
+
+    Returns:
+        The addresses that the blanked rows held, for the redaction of the outbound webhook payloads.
+    """
+    addresses = {user.email}
+    for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
+        addresses.update((old_email, new_email))
+    mailboxes = {normalize_email_for_matching(address) for address in addresses if address}
+    rows = ReferralApplication.objects.filter(Q(user=user) | Q(user__isnull=True, normalized_email__in=mailboxes))
+    taken = _mailboxes_of_other_live_accounts(user, mailboxes)
+    emails: set[str] = set()
+    for application in rows.only("id", "email", "normalized_email", "user_id"):
+        if application.user_id is None and application.normalized_email in taken:
+            continue
+        placeholder = erased_placeholder_email(application.pk.hex)
+        ReferralApplication.objects.filter(pk=application.pk).update(
+            email=placeholder, normalized_email=placeholder, note=""
+        )
+        emails.add(application.email)
+    return emails
+
+
+def _mailboxes_of_other_live_accounts(user: RevelUser, mailboxes: set[str]) -> set[str]:
+    """The given normalized mailboxes that the current email of another account (not erased) also has."""
+    # ponytail: narrows by domain and first letter, then normalizes in Python (no stored normalized
+    # user email). A very large shared domain makes this scan long; store a normalized column if it hurts.
+    narrow = Q()
+    for mailbox in mailboxes:
+        local, _, domain = mailbox.rpartition("@")
+        if local and domain:
+            narrow |= Q(email__istartswith=local[0], email__iendswith=f"@{domain}")
+    if not narrow:
+        return set()
+    others = RevelUser.objects.filter(narrow, erased_at__isnull=True).exclude(pk=user.pk)
+    return {normalize_email_for_matching(email) for email in others.values_list("email", flat=True)} & mailboxes
 
 
 def _anonymise(user: RevelUser) -> None:
