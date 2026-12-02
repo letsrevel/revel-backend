@@ -1,0 +1,159 @@
+"""The one-time import of the old env and SiteSettings ping config (webhooks/0003, #1680)."""
+
+import importlib
+import typing as t
+
+import pytest
+from django.apps import apps
+from django_celery_beat.models import PeriodicTask
+
+from common.models import SiteSettings
+from webhooks.models import Destination
+
+pytestmark = pytest.mark.django_db
+
+migration = importlib.import_module("webhooks.migrations.0003_import_operator_config")
+
+DISCORD_URL = "https://discord.com/api/webhooks/123456/tok_abcDEF-12"
+APP_TOKEN = "a" * 29 + "1"
+USER_KEY = "u" * 26 + "WXYZ"
+
+
+def _run() -> None:
+    migration.import_operator_config(apps, None)
+
+
+def _flags(user: bool, guest: bool, org: bool) -> None:
+    site = SiteSettings.get_solo()
+    site.notify_user_joined, site.notify_guest_user_joined, site.notify_organization_created = user, guest, org
+    site.save()
+
+
+@pytest.fixture
+def configured(settings: t.Any) -> t.Any:
+    settings.DISCORD_ADMIN_WEBHOOK_URL = DISCORD_URL
+    settings.PUSHOVER_APP_TOKEN = APP_TOKEN
+    settings.PUSHOVER_USER_KEY = USER_KEY
+    return settings
+
+
+def test_import_maps_the_flags_and_env_to_destinations(configured: t.Any) -> None:
+    """Discord gets the flagged user/org pings; Pushover also gets guests and the referral ping; both get the recap."""
+    _flags(user=True, guest=True, org=True)
+
+    _run()
+
+    discord = Destination.objects.get(provider=Destination.Provider.DISCORD)
+    pushover = Destination.objects.get(provider=Destination.Provider.PUSHOVER)
+    assert discord.scope == pushover.scope == Destination.Scope.OPERATOR
+    assert discord.organization is None
+    assert discord.event_types == ["user.registered", "organization.created"]
+    assert pushover.event_types == [
+        "user.registered",
+        "user.guest_created",
+        "organization.created",
+        "referral.application_submitted",
+    ]
+    assert discord.get_credentials() == {"url": DISCORD_URL, "thread_id": None}
+    assert pushover.get_credentials() == {"app_token": APP_TOKEN, "user_key": USER_KEY, "priority": 0}
+    assert discord.target_hint == "discord.com …F-12"
+    assert pushover.target_hint == "pushover …WXYZ"
+    for dest in (discord, pushover):
+        assert dest.include_pii is True
+        assert dest.enabled is True
+        assert (dest.summary_cadence, dest.summary_hour, dest.timezone) == ("daily", 9, "Europe/Vienna")
+        assert dest.send_empty_summary is True
+
+
+def test_import_with_flags_off_keeps_only_the_recap_and_the_referral_ping(configured: t.Any) -> None:
+    """With every flag off, Discord keeps only the recap and Pushover the recap plus the unflagged referral ping."""
+    _flags(user=False, guest=False, org=False)
+
+    _run()
+
+    assert Destination.objects.get(provider=Destination.Provider.DISCORD).event_types == []
+    assert Destination.objects.get(provider=Destination.Provider.PUSHOVER).event_types == [
+        "referral.application_submitted"
+    ]
+
+
+def test_running_the_import_twice_creates_no_duplicates(configured: t.Any) -> None:
+    """A second run, even after the operator renamed a destination, creates nothing."""
+    _flags(user=True, guest=False, org=False)
+    _run()
+    Destination.objects.filter(provider=Destination.Provider.DISCORD).update(name="renamed")
+
+    _run()
+
+    assert Destination.objects.count() == 2
+    assert PeriodicTask.objects.filter(name="Webhooks summaries").count() == 1
+
+
+def test_nothing_configured_creates_no_destination(settings: t.Any) -> None:
+    """Without env values, the import creates no destination."""
+    settings.DISCORD_ADMIN_WEBHOOK_URL = None
+    settings.PUSHOVER_APP_TOKEN = None
+    settings.PUSHOVER_USER_KEY = ""
+    _flags(user=True, guest=True, org=True)
+
+    _run()
+
+    assert not Destination.objects.exists()
+
+
+def test_pushover_needs_both_values(settings: t.Any) -> None:
+    """A token without a user key (or the reverse) imports nothing, like the old pings that skipped."""
+    settings.DISCORD_ADMIN_WEBHOOK_URL = None
+    settings.PUSHOVER_APP_TOKEN = APP_TOKEN
+    settings.PUSHOVER_USER_KEY = None
+
+    _run()
+
+    assert not Destination.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://discord.com/api/webhooks/1/abc",
+        "https://evil.example/api/webhooks/1/abc",
+        "https://discord.com/not/a/webhook",
+        "https://discord.com:8443/api/webhooks/1/abc",
+    ],
+)
+def test_invalid_values_are_skipped_and_never_printed(
+    settings: t.Any, capsys: pytest.CaptureFixture[str], url: str
+) -> None:
+    """A value that fails validation is skipped. The output names the provider, never the value."""
+    settings.DISCORD_ADMIN_WEBHOOK_URL = url
+    settings.PUSHOVER_APP_TOKEN = "short-token"
+    settings.PUSHOVER_USER_KEY = USER_KEY
+
+    _run()
+
+    assert not Destination.objects.exists()
+    out = capsys.readouterr().out
+    assert "skipped the Discord import" in out
+    assert "skipped the Pushover import" in out
+    assert url not in out and "short-token" not in out and USER_KEY not in out
+
+
+def test_the_recap_beat_row_is_replaced_by_the_hourly_summary_task() -> None:
+    """The migrated test database has the summaries row and no old recap row; the task names resolve."""
+    from revel.celery import app
+
+    assert not PeriodicTask.objects.filter(name="Send daily admin recap").exists()
+    row = PeriodicTask.objects.get(name="Webhooks summaries")
+    assert row.task == "webhooks.dispatch_due_summaries"
+    assert row.enabled
+    assert row.crontab is not None and (row.crontab.minute, row.crontab.hour) == ("1", "*")
+    app.loader.import_default_modules()
+    assert "webhooks.dispatch_due_summaries" in app.tasks
+
+
+def test_reverse_restores_the_old_recap_row() -> None:
+    """The reverse swaps the beat rows back."""
+    migration.restore_recap_task(apps, None)
+
+    assert PeriodicTask.objects.get(name="Send daily admin recap").task == "events.tasks.send_daily_admin_recap"
+    assert not PeriodicTask.objects.filter(name="Webhooks summaries").exists()

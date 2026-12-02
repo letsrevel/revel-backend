@@ -308,50 +308,10 @@ Notifications are triggered from the service layer via Django signals and direct
 
 ## Admin Pings (Pushover & Discord)
 
-Separate from the main user-facing notification system, Revel dispatches **admin-only** pings when operationally interesting events happen on the platform. These never reach end users and do not create `Notification` records; they go directly to Pushover and/or a Discord webhook.
+The operator pings (new user, new guest, new organization, referral application) and the daily recap
+are sent by the outbound webhooks engine since #1680. Configure them as operator destinations in Django
+admin (**Webhook Destinations**). See [Outbound Webhooks → Operator scope](webhooks.md#operator-scope).
 
-| Event | Pushover content | Discord content |
-|---|---|---|
-| New user signs up | User email, referrer email (if any), running user count | Generic "A new user joined" + running user count (no PII) |
-| New guest user | "New Guest User" title, email and running registered-user count | None (Pushover only; a guest doesn't change the registered-user count) |
-| New organization created | Org name, owner email, running org count | Org name, owner email, running org count |
-| Referral program application | Applicant email, requested code, note (truncated) | None (Pushover only) |
-
-A guest who converts to a registered user pings like a new signup.
-
-Each channel self-skips when its config is missing:
-
-- **Pushover** requires `PUSHOVER_USER_KEY` + `PUSHOVER_APP_TOKEN`.
-- **Discord** requires `DISCORD_ADMIN_WEBHOOK_URL`.
-
-Dispatch is gated by `SiteSettings` flags:
-
-- `notify_user_joined` → registered-user pings (both channels)
-- `notify_guest_user_joined` → guest-user pings (Pushover only)
-- `notify_organization_created` → new-organization pings (both channels)
-
-The referral-application ping has no flag; the program's own `referral_applications_enabled`
-switch decides whether applications exist at all.
-
-The tasks live in the `accounts/tasks/` package (`notifications.py`) and the `events/tasks/`
-package (`organization.py`); signals in the corresponding `signals.py` dispatch them via
-`transaction.on_commit` so any related rows (e.g., `Referral`) are visible when the task runs. All
-tasks retry with exponential backoff (1/2/4 min, max 3 attempts).
-
-### Daily admin recap
-
-`events.tasks.send_daily_admin_recap` (`events/tasks/admin_recap.py`) runs from a beat row at
-**09:00 Europe/Vienna** (migration `events/0143`). `admin_recap_service.build_daily_recap` counts
-what was created during the previous local day: registered and guest users, new organization
-names, events, tickets, RSVPs, collected ticket and membership payments per currency, and the
-platform fee totals (see [Platform revenue](billing-and-vat.md#platform-revenue-on-the-admin-dashboard)).
-The message is capped at 1024 characters (Pushover's limit).
-
-- It is **not gated by the `notify_*` flags**. Each channel is skipped when its keys or webhook
-  are unset, and the task returns a map of channel to `queued` or `skipped`.
-- The message is built once and fans out to one task per channel
-  (`send_admin_recap_pushover`, `send_admin_recap_discord`), so a failing channel neither blocks
-  nor duplicates the other.
-- Each channel task retries on 5xx and network errors with exponential backoff (1/2/4 min, max
-  3 retries). A 4xx (bad token, message too long) is permanent: it is logged and not retried.
-  Discord mentions are neutralized because organization names are user input.
+The `SiteSettings.notify_*` flags, `PUSHOVER_*` and `DISCORD_ADMIN_WEBHOOK_URL` are no longer read at
+runtime. Migration `webhooks/0003` imported them once. `PUSHOVER_*` stays in the infra `.env`, because
+Alertmanager uses it.

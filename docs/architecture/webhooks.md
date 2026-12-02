@@ -1,8 +1,9 @@
 # Outbound Webhooks
 
 The `webhooks` app sends platform events to external destinations: Discord and Pushover in this release.
-It is separate from `notifications`, which sends messages to users. Only the `test.ping` event exists so far.
-The admin, the organization API and the real events come in later releases (epic #1677).
+It is separate from `notifications`, which sends messages to users. The operator scope (the platform pings
+and the operator summary, managed in Django admin) is live. The organization API and the organization
+events come in later releases (epic #1677).
 
 ## Models
 
@@ -55,6 +56,76 @@ All requests go through `common.safe_http.safe_request` with a fixed set of head
 ## Secrets
 
 Credentials never go into task arguments, logs, history rows or error fields. The `httpx` and `httpcore` loggers are set to `WARNING`, because their INFO request lines contain the full URL.
+
+## Operator scope
+
+The platform operator manages operator destinations in Django admin (**Webhook Destinations**). Access needs the
+Django model permissions on `webhooks.Destination`; `is_staff` alone is not enough.
+
+### Events
+
+| Type | Sent when | PII fields | Pushover | Discord |
+|---|---|---|---|---|
+| `user.registered` | A registered user is created, or a guest becomes a registered user | `email`, `referrer_email` | "New User": email, referrer, user count | User count only |
+| `user.guest_created` | A guest user is created (guest RSVP or checkout) | `email` | "New Guest User": email, user count | No email |
+| `organization.created` | An organization is created | `owner_email` | "New Organization": name, owner, count | Name, owner email (when kept), count |
+| `referral.application_submitted` | Someone applies to the referral program | `email`, `note` | Email, code, note (500 characters) | Code only |
+| `operator.summary` | By cadence (see below), not by subscription | none | The recap text | The recap as an embed |
+
+The events are emitted where the old pings were dispatched: `RevelUser` `post_save`, the `guest_converted`
+signal, `Organization` `post_save`, and `referral_application_service`. The dedup key is `<type>:<id>`.
+The counts are taken when the event is emitted.
+
+`include_pii` removes the PII fields from the payload before rendering. The Discord renderers of `user.*` and
+`referral.*` never show an email, even when the destination keeps PII. On account deletion,
+`webhooks.service.erasure.redact_user_payloads` removes the PII fields of every event that names the user
+(by `user_id`, or by an email field that equals the user's email). Deliveries store no rendered text.
+
+### Summaries
+
+`webhooks.dispatch_due_summaries` runs at minute 1 of every hour. For each enabled operator destination with
+`summary_cadence` `daily` or `weekly`, it finds the latest scheduled time: `summary_hour` in the destination's
+`timezone`, every day or every Monday. The period is the previous local day, or the previous Monday-to-Monday
+week. The report is `events.service.admin_recap_service` (counts of users, organizations, events, tickets,
+RSVPs, payments and platform fees).
+
+- **Once per period.** The event's dedup key is `summary:<destination id>:<period start>`. A second run, or a
+  task that runs twice, finds the key and sends nothing.
+- **No backfill.** A period whose scheduled time is before the destination was created is not sent. A late
+  run (for example after downtime) still sends the latest period.
+- **Empty periods.** An empty report is skipped unless `send_empty_summary` is on.
+- Organization summaries come later (#1683).
+
+### Admin
+
+- Credentials are write-only. The form never shows them. Leave a credential field empty to keep the stored value.
+  A new or changed value is validated (Pushover: also online, with `users/validate.json`).
+- **Send test** sends `test.ping` at once and shows success or the error class. It creates no delivery and does
+  not count as a failure.
+- **Disable** marks the open deliveries of the destination `skipped`; they are not sent after a later enable.
+  **Enable** resets `consecutive_failures`, `first_failure_at` and `paused_until`. Changing `enabled` in the form
+  does the same.
+- Organization destinations are visible to superusers only. Every field is read-only; a superuser can disable them.
+
+### Upgrade import (`webhooks/0003`)
+
+The migration reads the old settings once, at migrate time:
+
+| Old setting | Destination |
+|---|---|
+| `DISCORD_ADMIN_WEBHOOK_URL` | "Admin Discord (imported)": `user.registered` if `notify_user_joined`, `organization.created` if `notify_organization_created` |
+| `PUSHOVER_APP_TOKEN` + `PUSHOVER_USER_KEY` | "Admin Pushover (imported)": the same plus `user.guest_created` if `notify_guest_user_joined`, and `referral.application_submitted` (it had no flag) |
+
+Both get a daily summary at 09:00 Europe/Vienna with `send_empty_summary` and `include_pii` on, so the
+messages stay the same. A provider is skipped when an operator destination of that provider already exists, so
+the migration can run twice. A value that fails validation is skipped; the migration output names the provider,
+never the value. Check the admin after the upgrade. The migration also replaces the `events/0143` recap beat row
+with `webhooks.dispatch_due_summaries`.
+
+The old Celery task names stay registered for messages that the previous release queued. The tasks that carry
+an id (`notify_admin_new_user_joined`, `notify_admin_new_organization_pushover`,
+`notify_admin_new_referral_application`) emit the event; the Discord-only and recap tasks do nothing. During a
+rolling deploy, one Discord ping can be sent twice. They are removed in #1685, with the old flags and settings.
 
 ## Settings
 

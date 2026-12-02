@@ -348,6 +348,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         erase_account_keeping_holdings,
     )
     from events.service.member_register_service import suppress_mirror
+    from webhooks.service.erasure import redact_user_payloads
 
     # ``delete()`` nulls the instance pk, so keep it for the history purge.
     pk = user.pk
@@ -383,12 +384,14 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
             release_capacity_of_force_deleted_holdings(user)
         # Read under the locks that the release holds, so no status changes in between.
         kept = None if force_full_delete else kept_holdings(user, timezone.now())
+        email = user.email  # read before the erasure clears it
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:
             delete_profile_files_after_commit(user)
             user.delete()
         gdpr.purge_user_history(pk)
+        redact_user_payloads(pk, email)
     logger.info("account_deletion_completed", user_id=user_id, erased_in_place=bool(kept))
 
 
