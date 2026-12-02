@@ -3,7 +3,7 @@
 Two layers keep this safe. A cache lock per destination saves work (one drain at a time). The database claim
 (``select_for_update(skip_locked=True)`` plus a lease on ``next_attempt_at``) is the correctness layer. HTTP
 requests run outside any transaction. Delivery is at-least-once: a crash between the 2xx and the result write
-sends one duplicate after the lease ends.
+sends one duplicate after the lease ends (after the last allowed attempt, the row is failed instead).
 """
 
 import dataclasses

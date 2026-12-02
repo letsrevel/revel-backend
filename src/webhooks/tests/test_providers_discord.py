@@ -64,6 +64,8 @@ def test_validate_accepts(url: str) -> None:
         "https://discord.com/other/webhooks/1/abc",
         "https://discord.com/api/webhooks/1/abc\n",
         "https://discord.com:abc/api/webhooks/1/abc",
+        "https://discord.com/api/webhooks/\u0661/abc",  # a non-ASCII digit: safe_http would refuse the path
+        "https://discord.com/api/v\u0661/webhooks/1/abc",
         "",
     ],
 )
@@ -83,7 +85,7 @@ def test_validate_rejects_non_string_url() -> None:
 def test_thread_id() -> None:
     assert provider.validate_credentials({"url": URL, "thread_id": "99"})["thread_id"] == "99"
     assert provider.validate_credentials({"url": URL, "thread_id": None})["thread_id"] is None
-    for bad in ("9a", "", " 1", 5):
+    for bad in ("9a", "", " 1", 5, "\u0661"):
         with pytest.raises(InvalidCredentialsError):
             provider.validate_credentials({"url": URL, "thread_id": bad})
 
@@ -182,3 +184,5 @@ def test_classify_429() -> None:
     assert provider.classify(429, httpx.Headers(), b"[1]").retry_after is None
     assert provider.classify(429, httpx.Headers({"Retry-After": "x"}), b'{"retry_after": "a"}').retry_after is None
     assert provider.classify(429, httpx.Headers(), b"\xff\xfe").outcome == Outcome.RATE_LIMITED
+    huge = b'{"retry_after": 1' + b"0" * 400 + b"}"  # too big for a float: fall back to the header
+    assert provider.classify(429, httpx.Headers({"Retry-After": "9"}), huge).retry_after == 9.0

@@ -54,9 +54,9 @@ def test_discord_coalesces_twelve_deliveries_into_two_claims(send: MagicMock) ->
 def test_retry_schedule_then_failed(send: MagicMock) -> None:
     """Successive 5xx answers back off 30 s, 2 min, 10 min, 1 h, 6 h. The 6th attempt fails the delivery."""
     send.return_value = response(500)
-    dest = make_destination()
-    delivery = make_delivery(dest)
     with freeze_time(T0) as clock:
+        dest = make_destination()
+        delivery = make_delivery(dest)
         now = T0
         for attempt in range(1, 6):
             drain_destination(dest.id)
@@ -136,9 +136,9 @@ def test_coalesced_400_is_resent_singly(send: MagicMock) -> None:
 def test_rate_limited_pauses_without_counting_a_failure(send: MagicMock) -> None:
     """A 429 honours Discord's retry_after, refunds the attempt and does not count a failure."""
     send.return_value = response(429, {"retry_after": 12.5})
-    dest = make_destination()
-    delivery = make_delivery(dest)
     with freeze_time(T0):
+        dest = make_destination()
+        delivery = make_delivery(dest)
         drain_destination(dest.id)
 
     delivery.refresh_from_db()
@@ -153,9 +153,9 @@ def test_rate_limited_pauses_without_counting_a_failure(send: MagicMock) -> None
 def test_rate_limited_retry_after_is_clamped(send: MagicMock) -> None:
     """A huge retry_after is cut to one hour."""
     send.return_value = response(429, {"retry_after": 99999})
-    dest = make_destination()
-    make_delivery(dest)
     with freeze_time(T0):
+        dest = make_destination()
+        make_delivery(dest)
         drain_destination(dest.id)
     dest.refresh_from_db()
     assert dest.paused_until == T0 + timedelta(hours=1)
@@ -164,9 +164,9 @@ def test_rate_limited_retry_after_is_clamped(send: MagicMock) -> None:
 def test_rate_limited_zero_retry_after_waits_the_minimum(send: MagicMock) -> None:
     """A retry_after of 0 is the 1 s minimum, not the default used when the value is missing."""
     send.return_value = response(429, {"retry_after": 0})
-    dest = make_destination()
-    make_delivery(dest)
     with freeze_time(T0):
+        dest = make_destination()
+        make_delivery(dest)
         drain_destination(dest.id)
     dest.refresh_from_db()
     assert dest.paused_until == T0 + timedelta(seconds=1)
@@ -210,9 +210,9 @@ def test_auto_disable_needs_fifteen_failures_over_24_hours(
 ) -> None:
     """The 15th failure disables the destination only when the run of failures began over 24 h ago."""
     send.return_value = response(500)
-    dest = make_destination(consecutive_failures=14, first_failure_at=T0 - failing_for)
-    make_delivery(dest)
     with freeze_time(T0):
+        dest = make_destination(consecutive_failures=14, first_failure_at=T0 - failing_for)
+        make_delivery(dest)
         drain_destination(dest.id)
 
     dest.refresh_from_db()
@@ -223,9 +223,9 @@ def test_auto_disable_needs_fifteen_failures_over_24_hours(
 
 def test_success_in_between_resets_the_failure_run(send: MagicMock) -> None:
     """A success resets the run, so the next failure starts a new one and does not disable."""
-    dest = make_destination(consecutive_failures=14, first_failure_at=T0 - timedelta(hours=30))
-    make_delivery(dest)
     with freeze_time(T0):
+        dest = make_destination(consecutive_failures=14, first_failure_at=T0 - timedelta(hours=30))
+        make_delivery(dest)
         drain_destination(dest.id)
         send.return_value = response(500)
         make_delivery(dest, "again")

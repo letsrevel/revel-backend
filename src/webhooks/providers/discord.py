@@ -21,8 +21,8 @@ ALLOWED_HOSTS = frozenset(
         "canary.discordapp.com",
     }
 )
-PATH_PATTERN = re.compile(r"/api(/v\d+)?/webhooks/\d+/[A-Za-z0-9_-]+")
-_THREAD_ID = re.compile(r"\d+")
+PATH_PATTERN = re.compile(r"/api(/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9_-]+")  # ASCII digits: \d matches any
+_THREAD_ID = re.compile(r"[0-9]+")
 _CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
 
 MAX_TITLE = 256
@@ -172,5 +172,8 @@ class DiscordProvider:
         except ValueError, AttributeError:
             value = None
         if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < float("inf"):
-            return float(value)
+            try:
+                return float(value)
+            except OverflowError:  # an int too big for a float
+                pass
         return parse_retry_after(headers.get("Retry-After"))

@@ -111,13 +111,13 @@ def test_time_limit_stops_the_loop_and_redispatches(send: MagicMock) -> None:
 def test_minute_bucket_pauses_until_the_next_minute(send: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
     """With one request per minute, the second request waits. Its rows go back without an attempt."""
     monkeypatch.setattr(limits, "RATE_PER_MINUTE", 1)
-    dest = make_destination()
-    make_deliveries(dest, 11)
     with freeze_time(T0):
+        dest = make_destination()
+        make_deliveries(dest, 11)
         assert drain_destination(dest.id)[0] == 11
 
     dest.refresh_from_db()
-    resume = datetime(2026, 12, 2, 12, 1, 0, tzinfo=UTC)
+    resume = T0.replace(second=0) + timedelta(minutes=1)
     assert send.call_count == 1
     assert dest.paused_until == resume
     assert Delivery.objects.filter(status="succeeded").count() == 10
@@ -129,14 +129,14 @@ def test_minute_bucket_pauses_until_the_next_minute(send: MagicMock, monkeypatch
 def test_daily_cap_pauses_until_utc_midnight(send: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
     """Past the daily cap the destination pauses until the next UTC midnight."""
     monkeypatch.setattr(limits, "DAILY_CAP", 1)
-    dest = make_destination()
-    make_deliveries(dest, 11)
     with freeze_time(T0):
+        dest = make_destination()
+        make_deliveries(dest, 11)
         drain_destination(dest.id)
 
     dest.refresh_from_db()
     assert send.call_count == 1
-    assert dest.paused_until == datetime(2026, 12, 3, tzinfo=UTC)
+    assert dest.paused_until == T0.replace(hour=0, minute=0, second=0) + timedelta(days=1)
     assert Delivery.objects.filter(status="pending", attempts=0).count() == 1
 
 
@@ -231,7 +231,7 @@ def test_due_destination_ids_filters() -> None:
     stuck = make_destination(name="stuck")
     make_delivery(stuck, status="sending", next_attempt_at=now - timedelta(seconds=1))
 
-    ids = due_destination_ids(now + timedelta(seconds=1))
+    ids = due_destination_ids(datetime.now(UTC) + timedelta(seconds=1))  # after setup: rows default to creation time
 
     assert sorted(ids) == sorted([due.id, past_pause.id, stuck.id])
 

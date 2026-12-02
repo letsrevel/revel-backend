@@ -106,17 +106,30 @@ def test_every_webhooks_task_routes_to_the_configured_queue() -> None:
 
 
 def test_task_arguments_and_results_carry_no_credentials(
-    monkeypatch: pytest.MonkeyPatch, sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]]
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: t.Any,
+    sent: list[tuple[str, tuple[t.Any, ...], dict[str, t.Any]]],
 ) -> None:
     """Dispatched tasks get one id string each; the drain stores an int result. No URL or token anywhere."""
     destination = make_destination()
     make_delivery(destination)
+    waiting = make_destination(name="waiting")
+    make_delivery(waiting)
     monkeypatch.setattr("webhooks.service.delivery.safe_request", MagicMock(return_value=response(204)))
+    with django_capture_on_commit_callbacks(execute=True):
+        event = emit("test.ping", None, {}, dedup_key="no-secrets")  # publishes webhooks.fan_out
+    assert event is not None
+    OutboundEvent.objects.create(type="test.ping", payload={}, dedup_key="lost")
+    OutboundEvent.objects.filter(dedup_key="lost").update(created_at=timezone.now() - timedelta(minutes=5))
 
+    tasks.fan_out(str(event.pk))  # publishes a drain for each subscribed destination
     result = tasks.drain(str(destination.pk))
-    tasks.relay()
+    tasks.relay()  # publishes the lost fan-out and the drain of "waiting"
 
     assert isinstance(result, int)
+    assert {name for name, _, _ in sent} == {"webhooks.fan_out", "webhooks.drain"}
+    assert ("webhooks.fan_out", (str(event.pk),), {}) in sent
+    assert ("webhooks.drain", (str(waiting.pk),), {}) in sent
     for _name, args, kwargs in sent:
         assert kwargs == {}
         assert len(args) == 1 and uuid.UUID(args[0])
