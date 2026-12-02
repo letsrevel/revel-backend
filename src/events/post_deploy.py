@@ -103,7 +103,7 @@ def register_post_deploy_tasks() -> None:
     register(
         PostDeployTask(
             id="backfill-organization-milestones-1681",
-            release="3.5.0",
+            release="3.6.0",
             description=(
                 "Backfill organization milestones for events published and Stripe accounts connected "
                 "during the rollout (#1681)"
