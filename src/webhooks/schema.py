@@ -9,7 +9,7 @@ from uuid import UUID
 from ninja import Field, FilterSchema, ModelSchema, Schema
 from pydantic import AwareDatetime
 
-from webhooks.models import Delivery, Destination
+from webhooks.models import DeliveryStatus, Destination
 
 
 class DiscordCredentialsIn(Schema):
@@ -129,7 +129,7 @@ class DeliverySchema(Schema):
 
     id: UUID
     event_type: str = Field(..., alias="event.type")
-    status: Delivery.Status
+    status: DeliveryStatus
     attempts: int
     last_status: int | None = None
     error_class: str
@@ -141,4 +141,4 @@ class DeliverySchema(Schema):
 class DeliveryFilterSchema(FilterSchema):
     """Filter the deliveries of a destination."""
 
-    status: Delivery.Status | None = None
+    status: DeliveryStatus | None = None

@@ -111,15 +111,24 @@ class OutboundEvent(TimeStampedModel):
         return f"{self.type} ({self.dedup_key})"
 
 
+class DeliveryStatus(models.TextChoices):
+    """State of a delivery.
+
+    Module-level with a distinct name so its OpenAPI component doesn't collide with other
+    ``Status`` enums (#782); ``Delivery.Status`` aliases it.
+    """
+
+    PENDING = "pending", "Pending"
+    SENDING = "sending", "Sending"
+    SUCCEEDED = "succeeded", "Succeeded"
+    FAILED = "failed", "Failed"
+    SKIPPED = "skipped", "Skipped"
+
+
 class Delivery(TimeStampedModel):
     """One event for one destination, with its retry state."""
 
-    class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
-        SENDING = "sending", "Sending"
-        SUCCEEDED = "succeeded", "Succeeded"
-        FAILED = "failed", "Failed"
-        SKIPPED = "skipped", "Skipped"
+    Status = DeliveryStatus
 
     event = models.ForeignKey(OutboundEvent, on_delete=models.CASCADE, related_name="deliveries")
     destination = models.ForeignKey(Destination, on_delete=models.CASCADE, related_name="deliveries")

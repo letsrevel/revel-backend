@@ -146,6 +146,7 @@ KNOWN_400_COMPONENTS = {
     "MembershipEligibilitySchema",
     "ResponseMessage",
     "ValidationErrorResponse",
+    "WebhookErrorSchema",
 }
 
 

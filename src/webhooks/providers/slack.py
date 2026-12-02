@@ -13,6 +13,7 @@ from webhooks.types import Classified, InvalidCredentialsError, Outcome, Outgoin
 
 HOST = "hooks.slack.com"
 ALLOWED_HOSTS = frozenset({HOST})
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
 PATH_PATTERN = re.compile(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+")
 _CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
 
@@ -31,6 +32,11 @@ def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _description(text: str) -> str:
+    """Escape, then turn Discord ``**bold**`` (from shared renderers) into Slack ``*bold*``."""
+    return _BOLD.sub(r"*\1*", _escape(text))
+
+
 def _section(text: str) -> dict[str, t.Any]:
     return {"type": "section", "text": {"type": "mrkdwn", "text": truncate(text, MAX_SECTION)}}
 
@@ -42,8 +48,9 @@ def _body(item: RenderedItem) -> dict[str, t.Any]:
     ]
     plain = [title]
     if item.description:
-        blocks.append(_section(_escape(item.description)))
-        plain.append(_escape(item.description))
+        description = _description(item.description)
+        blocks.append(_section(description))
+        plain.append(description)
     if item.fields:
         lines = [f"*{_escape(name)}*: {_escape(value)}" for name, value in item.fields]
         blocks.append(_section("\n".join(lines)))

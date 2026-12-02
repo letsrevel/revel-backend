@@ -366,7 +366,7 @@ def test_render_discord_organization() -> None:
 
 def test_every_operator_spec_has_a_renderer_for_each_provider() -> None:
     """A missing renderer falls back to the raw-data default renderer, which can show emails."""
-    specs = [s for s in catalog.CATALOG.values() if Destination.Scope.OPERATOR in s.scopes and s.type != "webhook.test"]
+    specs = [s for s in catalog.CATALOG.values() if Destination.Scope.OPERATOR in s.scopes]
     assert specs
     for spec in specs:
         missing = {p.value for p in Destination.Provider} - {str(k) for k in spec.renderers}

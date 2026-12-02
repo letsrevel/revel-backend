@@ -142,3 +142,10 @@ def test_classify_rate_limited() -> None:
     res = provider.classify(429, httpx.Headers({"Retry-After": "7"}), b"")
     assert (res.outcome, res.retry_after) == (Outcome.RATE_LIMITED, 7.0)
     assert provider.classify(429, httpx.Headers(), b"").retry_after is None
+
+
+def test_discord_bold_becomes_slack_bold() -> None:
+    """Operator renderers are shared with Discord; ``**x**`` must reach Slack as ``*x*``."""
+    body = _body(RenderedItem(title="t", description="New organization created: **Acme**."))
+    assert body["blocks"][1]["text"]["text"] == "New organization created: *Acme*."
+    assert "**" not in body["text"]
