@@ -18,6 +18,7 @@ from unfold.admin import ModelAdmin
 from unfold.decorators import action
 
 from common.safe_http import SafeHTTPError
+from events.admin.base import EditGuardForm
 from webhooks.catalog_operator import SUBSCRIBABLE_OPERATOR_TYPES
 from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
@@ -38,8 +39,12 @@ def _secret_field(label: str) -> forms.CharField:
     )
 
 
-class DestinationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
-    """Operator destination form. The credential fields are write-only and never filled from the stored value."""
+class DestinationAdminForm(EditGuardForm):
+    """Operator destination form. The credential fields are write-only and never filled from the stored value.
+
+    ``EditGuardForm`` refuses a save over a value that changed after the page opened: the engine disables a
+    destination and writes its health columns with ``QuerySet.update``, and a stale ``enabled`` must not undo that.
+    """
 
     discord_url = _secret_field(str(_("Discord webhook URL")))
     discord_thread_id = forms.CharField(label=_("Discord thread id"), required=False, help_text=KEEP_HELP)
@@ -68,6 +73,10 @@ class DestinationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
             "include_pii",
             "enabled",
         ]
+
+    def _guarded_fields(self) -> dict[str, forms.Field]:
+        """Never guard a credential: its hidden initial input would echo a typed secret on an error page."""
+        return {name: f for name, f in super()._guarded_fields().items() if name not in CREDENTIAL_FIELDS}
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
         """Drop every field for an organization destination."""

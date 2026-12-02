@@ -405,6 +405,8 @@ IP2LOCATION_TOKEN = config("IP2LOCATION_TOKEN", default=None)
 # NOTIFICATIONS
 NOTIFICATION_RETENTION_DAYS = config("NOTIFICATION_RETENTION_DAYS", default=90, cast=int)
 
+# PUSHOVER and DISCORD: no longer read at runtime. The webhooks/0003 migration imports them once into operator
+# webhook destinations; manage those in the admin. Removal: #1685.
 # PUSHOVER
 PUSHOVER_USER_KEY = config("PUSHOVER_USER_KEY", default=None)
 PUSHOVER_APP_TOKEN = config("PUSHOVER_APP_TOKEN", default=None)

@@ -1,5 +1,6 @@
 """Erase a deleted user's personal data from outbound event payloads (GDPR Art. 17)."""
 
+from collections.abc import Iterable
 from uuid import UUID
 
 import structlog
@@ -14,20 +15,20 @@ logger = structlog.get_logger(__name__)
 _EMAIL_KEYS = ("email", "referrer_email", "owner_email")
 
 
-def redact_user_payloads(user_id: UUID, email: str) -> int:
+def redact_user_payloads(user_id: UUID, emails: Iterable[str]) -> int:
     """Remove the PII fields of every outbound event that names the user. Return the number of events changed.
 
     An event names the user when its payload ``user_id`` is the user's id, or when one of its email keys
-    equals the user's email (case-insensitive): a referrer or an organization owner is named in another
-    user's event. Every PII field of such an event is removed, so an undelivered event renders without it.
+    equals one of the user's addresses (case-insensitive): a referrer or an organization owner is named in
+    another user's event. Pass every address the user had, as an event keeps the address of its time. Every PII field of such an event is removed, so an undelivered event renders without it.
     Deliveries store no rendered text, so the payload is the only copy.
 
     Args:
         user_id: The id of the erased user.
-        email: The user's email, read before the account was erased.
+        emails: The user's current and earlier addresses, read before the account was erased. Blanks are ignored.
     """
     match = Q(payload__user_id=str(user_id))
-    if email:
+    for email in {e.lower() for e in emails if e}:
         for key in _EMAIL_KEYS:
             match |= Q(**{f"payload__{key}__iexact": email})
     pii_types = [name for name, spec in CATALOG.items() if spec.pii_fields]

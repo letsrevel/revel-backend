@@ -83,7 +83,7 @@ def test_a_pending_delivery_renders_without_the_erased_email(subject: RevelUser)
     )
     Delivery.objects.create(event=event, destination=destination)
 
-    redact_user_payloads(subject.id, subject.email)
+    redact_user_payloads(subject.id, [subject.email])
 
     event.refresh_from_db()
     item = render(event, destination)
@@ -96,9 +96,58 @@ def test_redaction_skips_types_without_pii_and_blank_emails(subject: RevelUser) 
     ping = _event("test.ping", "ping", message=subject.email)
     other = _event("user.registered", "other", user_id="x", email="", registered_user_count=1, converted=False)
 
-    assert redact_user_payloads(subject.id, "") == 0
+    assert redact_user_payloads(subject.id, [""]) == 0
 
     ping.refresh_from_db()
     other.refresh_from_db()
     assert ping.payload == {"message": subject.email}
     assert other.payload["email"] == ""
+
+
+def test_delete_user_account_redacts_events_that_hold_an_earlier_address(
+    subject: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """An event keeps the address of its time: an owner who changed email is still redacted on deletion."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models import EmailChange
+
+    now = timezone.now()
+    EmailChange.objects.create(
+        user=subject, old_email="before@example.com", new_email=subject.email, changed_at=now, expires_at=now
+    )
+    as_owner = _event(
+        "organization.created",
+        "org-old",
+        organization_id="o2",
+        name="Old Co",
+        owner_email="Before@example.com",
+        organization_count=1,
+    )
+    EmailChange.objects.create(
+        user=subject,
+        old_email=subject.email,
+        new_email="reverted@example.com",
+        changed_at=now,
+        expires_at=now + timedelta(days=1),
+        reverted_at=now,
+    )
+    as_referrer = _event(
+        "user.registered",
+        "ref-reverted",
+        user_id="other",
+        email="friend@example.com",
+        referrer_email="reverted@example.com",
+        registered_user_count=2,
+        converted=False,
+    )
+
+    with django_capture_on_commit_callbacks(execute=False):
+        delete_user_account(str(subject.id))
+
+    as_owner.refresh_from_db()
+    as_referrer.refresh_from_db()
+    assert "owner_email" not in as_owner.payload
+    assert "referrer_email" not in as_referrer.payload

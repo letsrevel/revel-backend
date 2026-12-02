@@ -384,14 +384,17 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
             release_capacity_of_force_deleted_holdings(user)
         # Read under the locks that the release holds, so no status changes in between.
         kept = None if force_full_delete else kept_holdings(user, timezone.now())
-        email = user.email  # read before the erasure clears it
+        # Read before the erasure clears them. An event keeps the address of its time, so earlier ones count too.
+        emails = {user.email}
+        for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
+            emails.update((old_email, new_email))
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:
             delete_profile_files_after_commit(user)
             user.delete()
         gdpr.purge_user_history(pk)
-        redact_user_payloads(pk, email)
+        redact_user_payloads(pk, emails)
     logger.info("account_deletion_completed", user_id=user_id, erased_in_place=bool(kept))
 
 

@@ -67,7 +67,11 @@ def _form(destination: Destination, **overrides: t.Any) -> dict[str, t.Any]:
         "send_empty_summary": "",
         "include_pii": "",
     }
-    data.update(overrides)
+    # The values of the GET, which the edit guard compares with the stored ones (EditGuardForm).
+    initial = {f"initial-{name}": value for name, value in data.items() if name not in {"enabled", "send_empty_summary", "include_pii"}}
+    for name in ("enabled", "send_empty_summary", "include_pii"):
+        initial[f"initial-{name}"] = str(getattr(destination, name))
+    data = {**initial, **data, **overrides}
     return {k: v for k, v in data.items() if v != ""}
 
 
@@ -253,6 +257,24 @@ class TestEnableDisable:
         assert dest.enabled
         assert dest.consecutive_failures == 0
 
+    @NO_MANIFEST_STORAGE
+    def test_stale_enabled_does_not_undo_an_engine_disable(self, admin_client: Client) -> None:
+        """The page shows the destination enabled; the engine disables it before the save posts."""
+        dest = mk(consecutive_failures=0)
+        page = _form(dest, name="renamed")  # built from the GET: enabled=on, initial-enabled=True
+        Destination.objects.filter(pk=dest.pk).update(
+            enabled=False, disabled_reason="gone", consecutive_failures=15
+        )
+        res = admin_client.post(reverse(CHANGE, args=[dest.pk]), page)
+        assert res.status_code == 200  # the form comes back with an error
+        dest.refresh_from_db()
+        assert (dest.enabled, dest.disabled_reason, dest.consecutive_failures, dest.name) == (
+            False,
+            "gone",
+            15,
+            "d",
+        )
+
 
 class TestSendTest:
     def test_success_service(self) -> None:
@@ -366,6 +388,31 @@ class TestPermissions:
         _post(client, dest, name="hacked")
         dest.refresh_from_db()
         assert dest.name == "d"
+
+    @NO_MANIFEST_STORAGE
+    def test_view_only_staff_cannot_run_actions(self, client: Client, revel_user_factory: t.Any) -> None:
+        dest = mk()
+        pending = make_delivery(dest)
+        client.force_login(_staff(revel_user_factory, "view_destination"))
+        with patch("webhooks.admin.send_test") as send:
+            for name in ("disable_destinations", "send_test_selected"):
+                client.post(reverse(CHANGELIST), {"action": name, "_selected_action": [str(dest.pk)]})
+            client.get(reverse("admin:webhooks_destination_send_test_detail", args=[dest.pk]))
+        dest.refresh_from_db()
+        pending.refresh_from_db()
+        assert dest.enabled
+        assert pending.status == Delivery.Status.PENDING
+        send.assert_not_called()
+
+    @NO_MANIFEST_STORAGE
+    def test_change_staff_cannot_disable_org_destination(
+        self, client: Client, revel_user_factory: t.Any, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        client.force_login(_staff(revel_user_factory, "view_destination", "change_destination"))
+        client.post(reverse(CHANGELIST), {"action": "disable_destinations", "_selected_action": [str(org.pk)]})
+        org.refresh_from_db()
+        assert org.enabled
 
     @NO_MANIFEST_STORAGE
     def test_superuser_org_destination_is_read_only(self, admin_client: Client, organization: Organization) -> None:
