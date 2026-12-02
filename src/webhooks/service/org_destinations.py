@@ -45,6 +45,15 @@ def validate_event_types(types: list[str]) -> list[str]:
     return unique
 
 
+# Credential keys that are settings, not the target: changing only these raises no owner alert.
+_NON_TARGET_KEYS = frozenset({"priority"})
+
+
+def _target_credentials(credentials: dict[str, t.Any]) -> dict[str, t.Any]:
+    """Return the credentials without the keys that do not change where the messages go."""
+    return {k: v for k, v in credentials.items() if k not in _NON_TARGET_KEYS}
+
+
 def _apply_credentials(destination: Destination, credentials: dict[str, t.Any]) -> None:
     """Run ``apply_credentials``; a Pushover that cannot be reached becomes a 503 with a stable code."""
     try:
@@ -124,9 +133,9 @@ def update_destination(
         fields.append("event_types")
     target_changed = False
     if credentials is not None:
-        before = destination.get_credentials()
+        before = _target_credentials(destination.get_credentials())
         _apply_credentials(destination, credentials)
-        target_changed = destination.get_credentials() != before
+        target_changed = _target_credentials(destination.get_credentials()) != before
         fields += ["credentials", "target_hint"]
     with transaction.atomic():
         destination.save(update_fields=fields)

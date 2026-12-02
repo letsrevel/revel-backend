@@ -197,3 +197,41 @@ def test_unreachable_pushover_check_is_503_with_code(organization: Organization)
     rendered = handle_webhook_error(RequestFactory().post("/"), info.value)
     assert rendered.status_code == 503
     assert json.loads(rendered.content)["code"] == "credentials_check_unavailable"
+
+
+PUSHOVER_CREDS = {"app_token": "a" * 30, "user_key": "u" * 30, "priority": 0}
+
+
+def _create_pushover(organization: Organization) -> Destination:
+    with patch("webhooks.service.destinations.validate_pushover_credentials"):
+        return _create(organization, provider=Destination.Provider.PUSHOVER, credentials=dict(PUSHOVER_CREDS))
+
+
+def test_pushover_priority_only_update_is_not_a_target_change(organization: Organization) -> None:
+    """A priority-only change keeps the target, so the owner gets no alert. The priority is saved."""
+    dest = _create_pushover(organization)
+    with (
+        patch("webhooks.service.destinations.validate_pushover_credentials"),
+        patch("webhooks.service.org_destinations.notify_destination_changed") as notify,
+    ):
+        assert org_destinations.update_destination(dest, credentials={"priority": 1}) is False
+    notify.assert_not_called()
+    dest.refresh_from_db()
+    assert dest.get_credentials()["priority"] == 1
+
+
+def test_pushover_app_token_change_is_a_target_change(organization: Organization) -> None:
+    dest = _create_pushover(organization)
+    with (
+        patch("webhooks.service.destinations.validate_pushover_credentials"),
+        patch("webhooks.service.org_destinations.notify_destination_changed") as notify,
+    ):
+        assert org_destinations.update_destination(dest, credentials={"app_token": "b" * 30}) is True
+    notify.assert_called_once()
+
+
+def test_discord_thread_id_change_is_a_target_change(organization: Organization) -> None:
+    dest = _create(organization)
+    with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
+        assert org_destinations.update_destination(dest, credentials={"thread_id": "12345"}) is True
+    notify.assert_called_once()

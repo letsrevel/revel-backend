@@ -76,7 +76,7 @@ def credentials_dict(credentials: Schema) -> dict[str, t.Any]:
 class DestinationCreateSchema(Schema):
     """Create an organization destination. The provider is taken from ``credentials.provider``."""
 
-    name: str = Field(..., min_length=1, max_length=100)
+    name: str = Field(..., min_length=1, max_length=100, pattern=r"^[^\r\n]*$")
     event_types: list[str] = Field(default_factory=list)
     credentials: CredentialsIn
 
@@ -84,7 +84,7 @@ class DestinationCreateSchema(Schema):
 class DestinationUpdateSchema(Schema):
     """Update a destination. A field left out is unchanged. The provider cannot change."""
 
-    name: str | None = Field(None, min_length=1, max_length=100)
+    name: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\r\n]*$")
     event_types: list[str] | None = None
     credentials: CredentialsPatch | None = None
 

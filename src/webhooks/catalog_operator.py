@@ -4,8 +4,9 @@ The renderers keep the wording of the pings that ran before the webhooks engine.
 
 - ``build_envelope`` removes each type's ``pii_fields`` when the destination has ``include_pii`` off, so every
   renderer reads them with ``.get`` and works without them.
-- The Discord renderers of the ``user.*`` and ``referral.*`` types never show an email, even when the
-  destination keeps PII. Only the Discord ``organization.created`` renderer shows the owner email, as before.
+- The Discord and Slack renderers (shared channels) of the ``user.*`` and ``referral.*`` types never show an email,
+  even when the destination keeps PII. Only the ``organization.created`` renderer of those two shows the owner
+  email, as before.
 """
 
 import decimal
@@ -20,6 +21,7 @@ from webhooks.types import Envelope, RenderedItem
 OPERATOR = frozenset({Destination.Scope.OPERATOR})
 DISCORD = Destination.Provider.DISCORD
 PUSHOVER = Destination.Provider.PUSHOVER
+SLACK = Destination.Provider.SLACK
 
 USER_REGISTERED = "user.registered"
 USER_GUEST_CREATED = "user.guest_created"
@@ -288,58 +290,90 @@ for _spec in (
         scopes=OPERATOR,
         payload_schema=UserRegisteredPayload,
         pii_fields=frozenset({"email", "referrer_email"}),
-        renderers={PUSHOVER: _render_user_registered_pushover, DISCORD: _render_user_registered_discord},
+        renderers={
+            PUSHOVER: _render_user_registered_pushover,
+            DISCORD: _render_user_registered_discord,
+            SLACK: _render_user_registered_discord,
+        },
     ),
     EventSpec(
         type=USER_GUEST_CREATED,
         scopes=OPERATOR,
         payload_schema=UserGuestCreatedPayload,
         pii_fields=frozenset({"email", "referrer_email"}),
-        renderers={PUSHOVER: _render_guest_created_pushover, DISCORD: _render_guest_created_discord},
+        renderers={
+            PUSHOVER: _render_guest_created_pushover,
+            DISCORD: _render_guest_created_discord,
+            SLACK: _render_guest_created_discord,
+        },
     ),
     EventSpec(
         type=ORGANIZATION_CREATED,
         scopes=OPERATOR,
         payload_schema=OrganizationCreatedPayload,
         pii_fields=frozenset({"owner_email"}),
-        renderers={PUSHOVER: _render_organization_created_pushover, DISCORD: _render_organization_created_discord},
+        renderers={
+            PUSHOVER: _render_organization_created_pushover,
+            DISCORD: _render_organization_created_discord,
+            SLACK: _render_organization_created_discord,
+        },
     ),
     EventSpec(
         type=REFERRAL_APPLICATION_SUBMITTED,
         scopes=OPERATOR,
         payload_schema=ReferralApplicationSubmittedPayload,
         pii_fields=frozenset({"email", "note"}),
-        renderers={PUSHOVER: _render_referral_pushover, DISCORD: _render_referral_discord},
+        renderers={
+            PUSHOVER: _render_referral_pushover,
+            DISCORD: _render_referral_discord,
+            SLACK: _render_referral_discord,
+        },
     ),
     EventSpec(
         type=ORGANIZATION_FIRST_EVENT_PUBLISHED,
         scopes=OPERATOR,
         payload_schema=OrganizationFirstEventPublishedPayload,
-        renderers={PUSHOVER: _render_first_event_pushover, DISCORD: _render_first_event_discord},
+        renderers={
+            PUSHOVER: _render_first_event_pushover,
+            DISCORD: _render_first_event_discord,
+            SLACK: _render_first_event_discord,
+        },
     ),
     EventSpec(
         type=ORGANIZATION_STRIPE_CONNECTED,
         scopes=OPERATOR,
         payload_schema=OrganizationStripeConnectedPayload,
-        renderers={PUSHOVER: _render_stripe_connected_pushover, DISCORD: _render_stripe_connected_discord},
+        renderers={
+            PUSHOVER: _render_stripe_connected_pushover,
+            DISCORD: _render_stripe_connected_discord,
+            SLACK: _render_stripe_connected_discord,
+        },
     ),
     EventSpec(
         type=ORGANIZATION_STRIPE_DISCONNECTED,
         scopes=OPERATOR,
         payload_schema=OrganizationStripeDisconnectedPayload,
-        renderers={PUSHOVER: _render_stripe_disconnected_pushover, DISCORD: _render_stripe_disconnected_discord},
+        renderers={
+            PUSHOVER: _render_stripe_disconnected_pushover,
+            DISCORD: _render_stripe_disconnected_discord,
+            SLACK: _render_stripe_disconnected_discord,
+        },
     ),
     EventSpec(
         type=PLATFORM_FEE_COLLECTED,
         scopes=OPERATOR,
         payload_schema=PlatformFeeCollectedPayload,
-        renderers={PUSHOVER: _render_fee_pushover, DISCORD: _render_fee_discord},
+        renderers={PUSHOVER: _render_fee_pushover, DISCORD: _render_fee_discord, SLACK: _render_fee_discord},
     ),
     EventSpec(
         type=OPERATOR_SUMMARY,
         scopes=OPERATOR,
         payload_schema=OperatorSummaryPayload,
-        renderers={PUSHOVER: _render_summary_pushover, DISCORD: _render_summary_discord},
+        renderers={
+            PUSHOVER: _render_summary_pushover,
+            DISCORD: _render_summary_discord,
+            SLACK: _render_summary_discord,
+        },
     ),
 ):
     register(_spec)
