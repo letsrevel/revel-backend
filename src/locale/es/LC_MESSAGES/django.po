@@ -9144,3 +9144,69 @@ msgstr "Enviar prueba"
 #, python-format
 msgid "This sends one test message to the destination \"%(name)s\"."
 msgstr "Esto envía un mensaje de prueba al destino \"%(name)s\"."
+
+#, python-format
+msgid "A %(provider)s webhook destination called \"%(name)s\" was added to %(org)s. Its target is %(hint)s."
+msgstr "Se añadió a %(org)s un destino de webhook de %(provider)s llamado \"%(name)s\". Su objetivo es %(hint)s."
+
+msgid "Deliveries failed for more than 24 hours."
+msgstr "Las entregas fallaron durante más de 24 horas."
+
+msgid "One or more event types are not valid."
+msgstr "Uno o más tipos de evento no son válidos."
+
+#, python-format
+msgid "Revel disabled the %(provider)s webhook destination \"%(name)s\" of %(org)s."
+msgstr "Revel desactivó el destino de webhook de %(provider)s \"%(name)s\" de %(org)s."
+
+msgid "Revel disabled this destination."
+msgstr "Revel desactivó este destino."
+
+msgid "Revel sends event data of your organization to this target. If you did not expect this change, review your webhook destinations now."
+msgstr "Revel envía datos de eventos de tu organización a este objetivo. Si no esperabas este cambio, revisa ahora tus destinos de webhook."
+
+msgid "Revel sends no more events to this destination. Fix the target, then enable the destination again."
+msgstr "Revel ya no envía eventos a este destino. Corrige el objetivo y vuelve a activar el destino."
+
+msgid "Review webhook destinations"
+msgstr "Revisar destinos de webhook"
+
+msgid "Slack webhook URL"
+msgstr "URL del webhook de Slack"
+
+msgid "The credentials are for another provider."
+msgstr "Las credenciales son de otro proveedor."
+
+msgid "The credentials are not valid."
+msgstr "Las credenciales no son válidas."
+
+msgid "The provider could not be reached to check the credentials. Try again later."
+msgstr "No se pudo contactar con el proveedor para comprobar las credenciales. Inténtalo de nuevo más tarde."
+
+msgid "The provider says this target no longer exists."
+msgstr "El proveedor indica que este objetivo ya no existe."
+
+#, python-format
+msgid "The target of the %(provider)s webhook destination \"%(name)s\" of %(org)s was changed. Its target is now %(hint)s."
+msgstr "Se cambió el objetivo del destino de webhook de %(provider)s \"%(name)s\" de %(org)s. Su nuevo objetivo es %(hint)s."
+
+#, python-format
+msgid "The target of webhook destination \"%(name)s\" changed for %(org)s"
+msgstr "Cambió el objetivo del destino de webhook \"%(name)s\" de %(org)s"
+
+msgid "This organization has reached the maximum number of destinations."
+msgstr "Esta organización ha alcanzado el número máximo de destinos."
+
+#, python-format
+msgid "Webhook destination \"%(name)s\" was added to %(org)s"
+msgstr "Se añadió el destino de webhook \"%(name)s\" a %(org)s"
+
+#, python-format
+msgid "Webhook destination \"%(name)s\" was disabled for %(org)s"
+msgstr "Se desactivó el destino de webhook \"%(name)s\" de %(org)s"
+
+msgid "Webhook destination changed"
+msgstr "Destino de webhook cambiado"
+
+msgid "Webhook destination disabled"
+msgstr "Destino de webhook desactivado"
