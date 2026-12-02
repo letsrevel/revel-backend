@@ -6,9 +6,12 @@ autofill, URL construction) stays in each app's own service module.
 """
 
 import typing as t
+import uuid
+from collections.abc import Callable
 
 import stripe
 import structlog
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 from pydantic import EmailStr
@@ -19,6 +22,82 @@ from common.service.stripe_config import configure_stripe
 logger = structlog.get_logger(__name__)
 
 configure_stripe()
+
+
+class _Unchanged:
+    """Sentinel type: ``apply_stripe_status`` must leave ``stripe_account_id`` alone."""
+
+
+UNCHANGED = _Unchanged()
+
+# Listeners that react to a connected/disconnected transition, keyed by model class. ``common`` never imports apps,
+# so an app registers its listener from ``AppConfig.ready``. A model without a listener (RevelUser) is a plain write.
+_listeners: dict[type[StripeConnectMixin], Callable[..., None]] = {}
+
+
+def register_stripe_status_listener(model: type[StripeConnectMixin], listener: Callable[..., None]) -> None:
+    """Register ``listener(locked, *, connected, source, ref, emit)`` for status transitions of *model*."""
+    _listeners[model] = listener
+
+
+def apply_stripe_status(
+    connectable: StripeConnectMixin,
+    *,
+    charges_enabled: bool,
+    details_submitted: bool,
+    source: str,
+    ref: str,
+    account_id: str | None | _Unchanged = UNCHANGED,
+    emit: bool = True,
+) -> None:
+    """Write the Stripe status of *connectable* and tell the registered listener about a real transition.
+
+    A model without a listener gets a plain write on the instance. Otherwise the row is locked, so two
+    writers see each other's result and exactly one of them observes the transition.
+
+    Lock order (canonical): ``StripeWebhookEvent`` insert, Stripe API call (no row lock held), ``Organization``
+    ``FOR NO KEY UPDATE`` (pk order when many), ``OrganizationMilestone`` insert, ``OutboundEvent`` insert.
+    The Stripe call must never run while this lock is held.
+
+    Args:
+        connectable: The model instance. The written fields are copied back onto it.
+        charges_enabled: The new ``stripe_charges_enabled``.
+        details_submitted: The new ``stripe_details_submitted``.
+        source: Where the change comes from (``webhook``, ``verify``, ``admin``).
+        ref: A value that tells one change from the next (goes into the event dedup key).
+        account_id: The new ``stripe_account_id``. Left alone when omitted.
+        emit: False for silent plumbing (the bind and unbind of the platform account).
+    """
+    listener = _listeners.get(type(connectable))
+    if listener is None:
+        _save_status(connectable, charges_enabled, details_submitted, account_id)
+        return
+    with transaction.atomic():
+        locked = type(connectable)._default_manager.select_for_update(no_key=True, of=("self",)).get(pk=connectable.pk)
+        if isinstance(account_id, _Unchanged) and locked.stripe_account_id != connectable.stripe_account_id:
+            # The account was cleared or re-onboarded under us: this status belongs to the old account.
+            logger.warning("stripe_status_skipped_account_changed", pk=str(connectable.pk), source=source)
+            return
+        was = locked.is_stripe_connected
+        _save_status(locked, charges_enabled, details_submitted, account_id)
+        now = locked.is_stripe_connected
+        if was != now:
+            listener(locked, connected=now, source=source, ref=ref, emit=emit)
+    connectable.stripe_charges_enabled = locked.stripe_charges_enabled
+    connectable.stripe_details_submitted = locked.stripe_details_submitted
+    connectable.stripe_account_id = locked.stripe_account_id
+
+
+def _save_status(
+    target: StripeConnectMixin, charges_enabled: bool, details_submitted: bool, account_id: str | None | _Unchanged
+) -> None:
+    fields = ["stripe_charges_enabled", "stripe_details_submitted"]
+    target.stripe_charges_enabled = charges_enabled
+    target.stripe_details_submitted = details_submitted
+    if not isinstance(account_id, _Unchanged):
+        target.stripe_account_id = account_id
+        fields.append("stripe_account_id")
+    target.save(update_fields=target._stripe_update_fields(*fields))
 
 
 def get_account_details(account_id: str) -> stripe.Account:
@@ -70,17 +149,24 @@ def create_account_link(account_id: str, refresh_url: str, return_url: str) -> s
     return account_link.url
 
 
-def sync_account_status(connectable: StripeConnectMixin) -> stripe.Account | None:
+def sync_account_status(
+    connectable: StripeConnectMixin, *, source: str = "verify", ref: str | None = None
+) -> stripe.Account | None:
     """Fetch the latest status from Stripe and update *connectable* in place.
 
-    Updates ``stripe_charges_enabled`` and ``stripe_details_submitted``, then
-    returns the raw ``stripe.Account`` so callers can inspect additional fields
-    (e.g. billing details) without a second API call.
+    Updates ``stripe_charges_enabled`` and ``stripe_details_submitted`` (through ``apply_stripe_status``, so a
+    real connect or disconnect notifies the registered listener), then returns the raw ``stripe.Account`` so
+    callers can inspect additional fields (e.g. billing details) without a second API call.
 
     If the stored account is not reachable with the platform key — deleted at
     Stripe, access revoked, or a stale/seeded ID — the connectable is flagged as
     not connected (both booleans reset) and ``None`` is returned, so callers
     report "needs re-onboarding" instead of blowing up with a 500.
+
+    Args:
+        connectable: The model to sync.
+        source: Where the sync comes from (``verify``, ``webhook``).
+        ref: Tells this sync from the next in the event dedup key. Defaults to a fresh random value.
 
     Returns:
         The ``stripe.Account``, or ``None`` if it is not accessible.
@@ -90,6 +176,10 @@ def sync_account_status(connectable: StripeConnectMixin) -> stripe.Account | Non
     """
     if connectable.stripe_account_id is None:
         raise HttpError(400, str(_("You must connect your Stripe account first.")))
+    ref = ref or uuid.uuid4().hex
+    # ponytail: the fetch happens before the row lock (a Stripe call must never hold it), so two concurrent syncs
+    # can apply their results in the wrong order. Upgrade path: ``pg_advisory_xact_lock`` on the org id, taken
+    # before the fetch.
     try:
         account = get_account_details(connectable.stripe_account_id)
     except (stripe.error.PermissionError, stripe.error.InvalidRequestError) as exc:
@@ -104,15 +194,13 @@ def sync_account_status(connectable: StripeConnectMixin) -> stripe.Account | Non
             stripe_account_id=connectable.stripe_account_id,
             error_type=type(exc).__name__,
         )
-        connectable.stripe_charges_enabled = False
-        connectable.stripe_details_submitted = False
-        connectable.save(
-            update_fields=connectable._stripe_update_fields("stripe_charges_enabled", "stripe_details_submitted"),
-        )
+        apply_stripe_status(connectable, charges_enabled=False, details_submitted=False, source=source, ref=ref)
         return None
-    connectable.stripe_charges_enabled = bool(account.charges_enabled)
-    connectable.stripe_details_submitted = bool(account.details_submitted)
-    connectable.save(
-        update_fields=connectable._stripe_update_fields("stripe_charges_enabled", "stripe_details_submitted"),
+    apply_stripe_status(
+        connectable,
+        charges_enabled=bool(account.charges_enabled),
+        details_submitted=bool(account.details_submitted),
+        source=source,
+        ref=ref,
     )
     return account

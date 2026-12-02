@@ -16,6 +16,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from common.models import SiteSettings, StripeConnectMixin
 from common.service.stripe_config import configure_stripe
+from common.service.stripe_connect_service import sync_account_status
 from events.exceptions import InvalidStripeWebhookSignatureError, SessionTotalMismatchError
 from events.models import (
     Event,
@@ -733,28 +734,15 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             logger.warning("stripe_account_updated_unknown", account_id=account_id)
             return
 
-        connectable.stripe_charges_enabled = account_data.get("charges_enabled", False)
-        connectable.stripe_details_submitted = account_data.get("details_submitted", False)
-        connectable.save(
-            update_fields=connectable._stripe_update_fields("stripe_charges_enabled", "stripe_details_submitted"),
+        # Re-fetch instead of trusting the payload: deliveries can arrive out of order, and a stale payload
+        # would overwrite newer state. A Stripe error propagates, so the dedup row rolls back and Stripe retries.
+        sync_account_status(connectable, source="webhook", ref=event.id)
+        logger.info(
+            "stripe_account_updated",
+            account_id=account_id,
+            charges_enabled=connectable.stripe_charges_enabled,
+            details_submitted=connectable.stripe_details_submitted,
         )
-
-        if isinstance(connectable, Organization):
-            logger.info(
-                "stripe_account_updated",
-                organization_slug=connectable.slug,
-                account_id=account_id,
-                charges_enabled=connectable.stripe_charges_enabled,
-                details_submitted=connectable.stripe_details_submitted,
-            )
-        else:
-            logger.info(
-                "stripe_account_updated",
-                user_id=str(connectable.pk),
-                account_id=account_id,
-                charges_enabled=connectable.stripe_charges_enabled,
-                details_submitted=connectable.stripe_details_submitted,
-            )
 
     @staticmethod
     def _find_connectable(account_id: str) -> StripeConnectMixin | None:

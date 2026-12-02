@@ -21,6 +21,13 @@ class EventsConfig(AppConfig):
 
         register_exception_handlers()
 
+        from common.service.stripe_connect_service import register_stripe_status_listener
+
+        from .models import Organization
+        from .service.stripe_status import on_organization_stripe_status_changed
+
+        register_stripe_status_listener(Organization, on_organization_stripe_status_changed)
+
         from .post_deploy import register_post_deploy_tasks
 
         register_post_deploy_tasks()
