@@ -37,6 +37,7 @@ from .membership_record import (
     MembershipRecordSource,
     RegisterMatchReason,
 )
+from .milestone import OrganizationMilestone
 from .misc import AdditionalResource
 from .mixins import ResourceVisibility
 from .nudge import OrganizationNudge
@@ -123,6 +124,7 @@ __all__ = [
     "OrganizationMember",
     "MembershipRequestStatus",
     "OrganizationMembershipRequest",
+    "OrganizationMilestone",
     "OrganizationStaff",
     "OrganizationToken",
     "OrgTractionRow",

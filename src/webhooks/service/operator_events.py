@@ -1,13 +1,19 @@
-"""Emit the operator-scope events: new users, new organizations and referral applications (#1680)."""
+"""Emit the operator-scope events.
+
+New users, new organizations and referral applications (#1680); first event published, Stripe connection
+changes and platform fees collected (#1681).
+"""
 
 import typing as t
+from collections.abc import Mapping
+from decimal import Decimal
 
 from webhooks import catalog_operator
 from webhooks.service.emit import emit
 
 if t.TYPE_CHECKING:
     from accounts.models import ReferralApplication, RevelUser
-    from events.models import Organization
+    from events.models import Event, Organization
 
 
 def emit_user_joined(user: "RevelUser", *, converted: bool = False, guest: bool | None = None) -> None:
@@ -84,4 +90,85 @@ def emit_referral_application_submitted(application: "ReferralApplication") -> N
             note=application.note[: catalog_operator.REFERRAL_NOTE_LIMIT],
         ),
         f"{catalog_operator.REFERRAL_APPLICATION_SUBMITTED}:{application.id}",
+    )
+
+
+def emit_first_event_published(event: "Event") -> None:
+    """Emit ``organization.first_event_published``. One event per organization, by its dedup key."""
+    organization = event.organization
+    emit(
+        catalog_operator.ORGANIZATION_FIRST_EVENT_PUBLISHED,
+        None,
+        catalog_operator.OrganizationFirstEventPublishedPayload(
+            organization_id=str(organization.id),
+            organization_name=organization.name,
+            organization_slug=organization.slug,
+            event_id=str(event.id),
+            event_name=event.name,
+        ),
+        f"{catalog_operator.ORGANIZATION_FIRST_EVENT_PUBLISHED}:{event.organization_id}",
+    )
+
+
+def emit_stripe_status_changed(
+    organization: "Organization", *, connected: bool, first: bool, source: str, ref: str
+) -> None:
+    """Emit ``organization.stripe_connected`` or ``organization.stripe_disconnected``.
+
+    Args:
+        organization: The organization whose Stripe status changed.
+        connected: True when it can take payments now, False when it can not.
+        first: True when this is the first time it connected. Only the connected payload carries it.
+        source: Where the change was seen (for example ``webhook``, ``verify`` or ``admin``).
+        ref: A value that tells one change from the next. It goes into the dedup key.
+    """
+    ids = {
+        "organization_id": str(organization.id),
+        "organization_name": organization.name,
+        "organization_slug": organization.slug,
+        "source": source,
+    }
+    if connected:
+        type_ = catalog_operator.ORGANIZATION_STRIPE_CONNECTED
+        payload: t.Any = catalog_operator.OrganizationStripeConnectedPayload(**ids, first=first)
+    else:
+        type_ = catalog_operator.ORGANIZATION_STRIPE_DISCONNECTED
+        payload = catalog_operator.OrganizationStripeDisconnectedPayload(**ids)
+    emit(type_, None, payload, f"{type_}:{organization.pk}:{ref}")
+
+
+def emit_fee_collected(
+    organization: "Organization",
+    *,
+    source: t.Literal["checkout", "membership"],
+    reference: str,
+    amounts: Mapping[str, Decimal],
+) -> None:
+    """Emit ``platform.fee_collected`` for the currencies that have a positive fee. Emit nothing when none has.
+
+    Args:
+        organization: The organization that paid the fee.
+        source: ``checkout`` or ``membership``.
+        reference: The checkout session id (checkout) or the invoice id (membership).
+        amounts: The fee for each currency.
+    """
+    fees = [
+        catalog_operator.FeeAmount(currency=currency, amount=amount)
+        for currency, amount in sorted(amounts.items())
+        if amount > 0
+    ]
+    if not fees:
+        return
+    emit(
+        catalog_operator.PLATFORM_FEE_COLLECTED,
+        None,
+        catalog_operator.PlatformFeeCollectedPayload(
+            organization_id=str(organization.id),
+            organization_name=organization.name,
+            organization_slug=organization.slug,
+            source=source,
+            reference=reference,
+            amounts=fees,
+        ),
+        f"fee:{'session' if source == 'checkout' else 'invoice'}:{reference}",
     )

@@ -8,6 +8,9 @@ The renderers keep the wording of the pings that ran before the webhooks engine.
   destination keeps PII. Only the Discord ``organization.created`` renderer shows the owner email, as before.
 """
 
+import decimal
+import typing as t
+
 import pydantic
 
 from webhooks.catalog import EventSpec, register
@@ -22,6 +25,10 @@ USER_REGISTERED = "user.registered"
 USER_GUEST_CREATED = "user.guest_created"
 ORGANIZATION_CREATED = "organization.created"
 REFERRAL_APPLICATION_SUBMITTED = "referral.application_submitted"
+ORGANIZATION_FIRST_EVENT_PUBLISHED = "organization.first_event_published"
+ORGANIZATION_STRIPE_CONNECTED = "organization.stripe_connected"
+ORGANIZATION_STRIPE_DISCONNECTED = "organization.stripe_disconnected"
+PLATFORM_FEE_COLLECTED = "platform.fee_collected"
 OPERATOR_SUMMARY = "operator.summary"
 
 # The types a destination can subscribe to in ``event_types``. The summary is sent by cadence, not by subscription.
@@ -30,6 +37,10 @@ SUBSCRIBABLE_OPERATOR_TYPES = (
     USER_GUEST_CREATED,
     ORGANIZATION_CREATED,
     REFERRAL_APPLICATION_SUBMITTED,
+    ORGANIZATION_FIRST_EVENT_PUBLISHED,
+    ORGANIZATION_STRIPE_CONNECTED,
+    ORGANIZATION_STRIPE_DISCONNECTED,
+    PLATFORM_FEE_COLLECTED,
 )
 REFERRAL_NOTE_LIMIT = 500
 
@@ -72,6 +83,53 @@ class ReferralApplicationSubmittedPayload(pydantic.BaseModel):
     email: str | None = None
     code: str
     note: str | None = None
+
+
+class OrganizationFirstEventPublishedPayload(pydantic.BaseModel):
+    """An organization published its first event (an event that left draft)."""
+
+    organization_id: str
+    organization_name: str
+    organization_slug: str
+    event_id: str
+    event_name: str
+
+
+class OrganizationStripeConnectedPayload(pydantic.BaseModel):
+    """An organization can take payments through Stripe. ``first`` is true the first time it happens."""
+
+    organization_id: str
+    organization_name: str
+    organization_slug: str
+    source: str
+    first: bool
+
+
+class OrganizationStripeDisconnectedPayload(pydantic.BaseModel):
+    """An organization can no longer take payments through Stripe."""
+
+    organization_id: str
+    organization_name: str
+    organization_slug: str
+    source: str
+
+
+class FeeAmount(pydantic.BaseModel):
+    """The platform fee of one currency. The amount is a decimal string in the JSON payload."""
+
+    currency: str
+    amount: decimal.Decimal
+
+
+class PlatformFeeCollectedPayload(pydantic.BaseModel):
+    """The platform fee that a checkout or a membership invoice collected."""
+
+    organization_id: str
+    organization_name: str
+    organization_slug: str
+    source: t.Literal["checkout", "membership"]
+    reference: str
+    amounts: list[FeeAmount]
 
 
 class OperatorSummaryPayload(pydantic.BaseModel):
@@ -134,6 +192,64 @@ def _render_organization_created_discord(envelope: Envelope) -> RenderedItem:
     )
 
 
+def _render_first_event_pushover(envelope: Envelope) -> RenderedItem:
+    data = envelope["data"]
+    return RenderedItem(
+        title="First event published",
+        description=f"{data['organization_name']} published its first event: {data['event_name']}",
+    )
+
+
+def _render_first_event_discord(envelope: Envelope) -> RenderedItem:
+    data = envelope["data"]
+    return RenderedItem(
+        title="First event published",
+        description=f"🎪 **{data['organization_name']}** published its first event: **{data['event_name']}**.",
+    )
+
+
+def _render_stripe_connected_pushover(envelope: Envelope) -> RenderedItem:
+    data = envelope["data"]
+    when = "for the first time" if data.get("first") else "again"
+    return RenderedItem(title="Stripe connected", description=f"{data['organization_name']} connected Stripe {when}.")
+
+
+def _render_stripe_connected_discord(envelope: Envelope) -> RenderedItem:
+    data = envelope["data"]
+    when = "for the first time" if data.get("first") else "again"
+    return RenderedItem(
+        title="Stripe connected", description=f"💳 **{data['organization_name']}** connected Stripe {when}."
+    )
+
+
+def _render_stripe_disconnected_pushover(envelope: Envelope) -> RenderedItem:
+    data = envelope["data"]
+    return RenderedItem(
+        title="Stripe disconnected", description=f"{data['organization_name']} can no longer take payments."
+    )
+
+
+def _render_stripe_disconnected_discord(envelope: Envelope) -> RenderedItem:
+    data = envelope["data"]
+    return RenderedItem(
+        title="Stripe disconnected", description=f"⚠️ **{data['organization_name']}** can no longer take payments."
+    )
+
+
+def _fee_text(envelope: Envelope) -> str:
+    data = envelope["data"]
+    amounts = " + ".join(f"{a['amount']} {a['currency']}" for a in data["amounts"])
+    return f"Fee collected: {amounts} from {data['organization_name']} ({data['source']})"
+
+
+def _render_fee_pushover(envelope: Envelope) -> RenderedItem:
+    return RenderedItem(title="Fee collected", description=_fee_text(envelope))
+
+
+def _render_fee_discord(envelope: Envelope) -> RenderedItem:
+    return RenderedItem(title="Fee collected", description=f"💰 {_fee_text(envelope)}")
+
+
 def _render_referral_pushover(envelope: Envelope) -> RenderedItem:
     data = envelope["data"]
     who = data.get("email") or "Someone"
@@ -194,6 +310,30 @@ for _spec in (
         payload_schema=ReferralApplicationSubmittedPayload,
         pii_fields=frozenset({"email", "note"}),
         renderers={PUSHOVER: _render_referral_pushover, DISCORD: _render_referral_discord},
+    ),
+    EventSpec(
+        type=ORGANIZATION_FIRST_EVENT_PUBLISHED,
+        scopes=OPERATOR,
+        payload_schema=OrganizationFirstEventPublishedPayload,
+        renderers={PUSHOVER: _render_first_event_pushover, DISCORD: _render_first_event_discord},
+    ),
+    EventSpec(
+        type=ORGANIZATION_STRIPE_CONNECTED,
+        scopes=OPERATOR,
+        payload_schema=OrganizationStripeConnectedPayload,
+        renderers={PUSHOVER: _render_stripe_connected_pushover, DISCORD: _render_stripe_connected_discord},
+    ),
+    EventSpec(
+        type=ORGANIZATION_STRIPE_DISCONNECTED,
+        scopes=OPERATOR,
+        payload_schema=OrganizationStripeDisconnectedPayload,
+        renderers={PUSHOVER: _render_stripe_disconnected_pushover, DISCORD: _render_stripe_disconnected_discord},
+    ),
+    EventSpec(
+        type=PLATFORM_FEE_COLLECTED,
+        scopes=OPERATOR,
+        payload_schema=PlatformFeeCollectedPayload,
+        renderers={PUSHOVER: _render_fee_pushover, DISCORD: _render_fee_discord},
     ),
     EventSpec(
         type=OPERATOR_SUMMARY,
