@@ -9044,3 +9044,81 @@ msgstr "No puedes eliminar tu cuenta mientras un cambio reciente de correo elect
 
 msgid "Your email address has been restored. Check that inbox to set a new password."
 msgstr "Tu dirección de correo electrónico se ha restaurado. Revisa esa bandeja de entrada para establecer una nueva contraseña."
+
+msgid "Attempts"
+msgstr "Intentos"
+
+msgid "Could not reach Pushover to validate the credentials ({})."
+msgstr "No se pudo contactar con Pushover para validar las credenciales ({})."
+
+msgid "Created"
+msgstr "Creado"
+
+msgid "Credentials"
+msgstr "Credenciales"
+
+msgid "Disable selected destinations"
+msgstr "Desactivar los destinos seleccionados"
+
+msgid "Discord thread id"
+msgstr "ID del hilo de Discord"
+
+msgid "Discord webhook URL"
+msgstr "URL del webhook de Discord"
+
+msgid "Enable selected destinations"
+msgstr "Activar los destinos seleccionados"
+
+msgid "Enter the credentials of the new destination."
+msgstr "Introduce las credenciales del nuevo destino."
+
+msgid "Error"
+msgstr "Error"
+
+msgid "Event"
+msgstr "Evento"
+
+msgid "Event types"
+msgstr "Tipos de evento"
+
+msgid "HTTP status"
+msgstr "Estado HTTP"
+
+msgid "Health"
+msgstr "Estado"
+
+msgid "Leave empty to keep the stored value."
+msgstr "Déjalo vacío para conservar el valor guardado."
+
+msgid "No deliveries yet."
+msgstr "Aún no hay entregas."
+
+msgid "Pushover app token"
+msgstr "Token de la aplicación de Pushover"
+
+msgid "Pushover priority"
+msgstr "Prioridad de Pushover"
+
+msgid "Pushover user key"
+msgstr "Clave de usuario de Pushover"
+
+msgid "Recent deliveries"
+msgstr "Entregas recientes"
+
+msgid "Send a test notification"
+msgstr "Enviar una notificación de prueba"
+
+msgid "Test sent to {}."
+msgstr "Prueba enviada a {}."
+
+msgid "Test to {} failed: {}"
+msgstr "La prueba a {} falló: {}"
+
+msgid "Webhook Destinations"
+msgstr "Destinos de webhook"
+
+msgid "{} destinations disabled."
+msgstr "{} destinos desactivados."
+
+msgid "{} destinations enabled."
+msgstr "{} destinos activados."

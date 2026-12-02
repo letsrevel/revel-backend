@@ -105,7 +105,8 @@ RSVPs, payments and platform fees).
 - **Disable** marks the open deliveries of the destination `skipped`; they are not sent after a later enable.
   **Enable** resets `consecutive_failures`, `first_failure_at` and `paused_until`. Changing `enabled` in the form
   does the same.
-- Organization destinations are visible to superusers only. Every field is read-only; a superuser can disable them.
+- Organization destinations are visible to superusers only. Every field is read-only. A superuser
+  can disable them, but cannot enable them or send a test to them.
 
 ### Upgrade import (`webhooks/0003`)
 
