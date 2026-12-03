@@ -9290,3 +9290,11 @@ msgstr "Webhook-Ziel geändert"
 
 msgid "Webhook destination disabled"
 msgstr "Webhook-Ziel deaktiviert"
+
+#: events/admin/blacklist.py events/service/blacklist_service.py
+msgid "This blacklist entry no longer exists."
+msgstr "Dieser Blacklist-Eintrag existiert nicht mehr."
+
+#: telegram/admin.py
+msgid "This Telegram account is linked to another user. Detach it first, then attach it."
+msgstr "Dieses Telegram-Konto ist mit einem anderen Benutzer verknüpft. Löse die Verknüpfung zuerst und verknüpfe es dann neu."
