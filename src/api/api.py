@@ -55,6 +55,7 @@ from polls.controllers import POLL_CONTROLLERS
 from questionnaires.controllers import QuestionnaireFileController
 from telegram.controllers import TelegramController
 from wallet.controllers import MembershipWalletController, MembershipWalletSignedController, TicketWalletController
+from webhooks.controllers import AttendeeNameSharingController
 
 from .exception_handlers import handle_django_validation_error, handle_general_exception, handle_operational_error
 from .openapi import RevelOpenAPISchema
@@ -138,6 +139,7 @@ def _get_features(site: SiteSettings) -> FeaturesSchema:
         llm_evaluation=settings.FEATURE_LLM_EVALUATION,
         referral_applications=site.referral_applications_enabled,
         oauth_provider=oauth_provider_enabled(),
+        org_webhooks=settings.WEBHOOKS_ORG_ENABLED,
     )
 
 
@@ -227,6 +229,8 @@ api.register_controllers(
     *INTEGRATION_CONTROLLERS,
     # OAuth provider controllers
     *OAUTH_CONTROLLERS,
+    # Webhooks
+    AttendeeNameSharingController,
 )
 
 # Only truly global handlers live here. App-specific exceptions self-register

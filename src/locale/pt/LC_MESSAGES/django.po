@@ -9001,3 +9001,15 @@ msgstr "Esta conta do Telegram está associada a outro utilizador. Desassocia-a 
 #: telegram/admin.py
 msgid "This Telegram account no longer exists."
 msgstr "Esta conta do Telegram já não existe."
+
+#: webhooks/permissions.py
+msgid "Organization webhooks are not available."
+msgstr "Os webhooks da organização não estão disponíveis."
+
+#: webhooks/service/org_destinations.py
+msgid "Attendee names are not available yet."
+msgstr "Os nomes dos participantes ainda não estão disponíveis."
+
+#: webhooks/service/org_destinations.py
+msgid "Accept the current attendee names terms to turn attendee names on."
+msgstr "Aceita os termos atuais sobre os nomes dos participantes para ativar os nomes dos participantes."

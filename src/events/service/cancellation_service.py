@@ -21,6 +21,7 @@ from events.models.ticket import CancellationBlockReason, CancellationSource
 from events.service import discount_code_service, ticket_service
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.refund_policy import RefundPolicy, validate_refund_policy
+from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
 
@@ -527,3 +528,6 @@ def _finalize_cancellation(
         discount_code_service.release_discount_uses([locked_ticket.discount_code_id])
 
     enqueue_waitlist_processing(locked_ticket.event_id)
+    refunded = refund_amount > _ZERO
+    if not was_pending or org_events.was_sold(locked_ticket):  # Never sold: no ticket.cancelled.
+        org_events.emit_ticket_cancelled(locked_ticket, "user", refund_amount if refunded else None, currency)

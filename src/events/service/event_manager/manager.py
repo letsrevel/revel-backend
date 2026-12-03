@@ -1,5 +1,6 @@
 """EventManager for handling RSVP and ticket operations."""
 
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -15,6 +16,7 @@ from events.models import (
     TicketTier,
 )
 from events.service.waitlist_service import enqueue_waitlist_processing
+from webhooks.service import org_events
 
 from .enums import NextStep, Reasons
 from .service import EligibilityService
@@ -103,6 +105,11 @@ class EventManager:
         if claims_seat:
             self._assert_capacity(use_tickets=False, tier=None)
 
+        previous_status = (
+            EventRSVP.objects.filter(user=self.user, event=self.event).values_list("status", flat=True).first()
+            if settings.WEBHOOKS_ORG_ENABLED
+            else None
+        )
         rsvp, _created = update_or_create_with_race_protection(
             EventRSVP,
             {"user": self.user, "event": self.event},
@@ -114,6 +121,7 @@ class EventManager:
         elif has_yes_rsvp:
             # YES -> non-YES frees a seat; trigger next waitlist batch.
             enqueue_waitlist_processing(self.event.id)
+        org_events.emit_rsvp_updated(rsvp, previous_status)
         return rsvp
 
     def _claim_active_offer(self) -> None:

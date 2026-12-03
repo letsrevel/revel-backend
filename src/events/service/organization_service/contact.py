@@ -13,6 +13,7 @@ from accounts.service.account import token_to_payload
 from common.keys import signing_key
 from events import schema, tasks
 from events.models import Organization, OrganizationContactMessage
+from webhooks.service import org_events
 
 
 def create_and_send_contact_email_verification(
@@ -110,13 +111,15 @@ def create_contact_message(
     if organization.contact_method != Organization.ContactMethod.FORM:
         raise HttpError(400, str(_("Contact form is not enabled for this organization.")))
 
-    return OrganizationContactMessage.objects.create(
+    contact_message = OrganizationContactMessage.objects.create(
         organization=organization,
         sender=sender,
         sender_email_snapshot=sender.email,
         subject=subject,
         message=message,
     )
+    org_events.emit_contact_message_received(contact_message)
+    return contact_message
 
 
 def validate_contact_method(organization: Organization, contact_method: Organization.ContactMethod) -> None:

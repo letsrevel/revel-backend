@@ -113,6 +113,9 @@ EXPECTED: dict[str, str] = {
     "questionnaires.QuestionnaireSubmission.user": DELETED,
     "telegram.TelegramUser.user": DELETED,
     "token_blacklist.OutstandingToken.user": NULLED,
+    "webhooks.AttendeeNameObjection.user": DELETED,
+    "webhooks.Destination.attendee_names_enabled_by": NULLED,
+    "webhooks.HistoricalDestination.attendee_names_enabled_by": PURGED,
     "webhooks.HistoricalDestination.history_user": NULLED,
 }
 

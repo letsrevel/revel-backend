@@ -155,7 +155,7 @@ class FeaturesSchema(Schema):
     """User-facing feature flags so clients can hide gated UI instead of failing on click.
 
     Reflects the server-side ``FEATURE_*`` settings plus the SiteSettings-driven
-    ``referral_applications`` switch. Operational flags (``FEATURE_MALWARE_SCAN``,
+    ``referral_applications`` switch and the ``org_webhooks`` flag. Operational flags (``FEATURE_MALWARE_SCAN``,
     ``FEATURE_OBSERVABILITY``) are intentionally omitted — they do not affect what an
     end user sees.
     """
@@ -168,6 +168,9 @@ class FeaturesSchema(Schema):
     #: portal and the connected-apps screen instead of linking them at 404s. Credential
     #: presence is the flag (ADR-0008), not a boolean setting.
     oauth_provider: bool
+    #: Whether organization webhooks are on (``WEBHOOKS_ORG_ENABLED``), so clients can hide the settings page
+    #: instead of linking it at 404s.
+    org_webhooks: bool
 
 
 class SSOProviderSchema(Schema):

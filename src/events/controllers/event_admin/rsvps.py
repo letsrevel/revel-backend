@@ -14,9 +14,8 @@ from common.authentication import ScopedJWTAuth
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import EventPermission
-from events.service import update_db_instance
+from events.service import rsvp_admin_service
 from events.service.holder_visibility import annotate_holder_known, require_known_holder
-from events.service.waitlist_service import enqueue_waitlist_processing
 from oauth.permissions import RequireScope
 
 from .base import EventAdminBaseController
@@ -97,22 +96,7 @@ class EventAdminRSVPsController(EventAdminBaseController):
         user = get_object_or_404(RevelUser, pk=payload.user_id, is_active=True)
         require_known_holder(event.organization, user)
 
-        # Capture prior status (if any) before the upsert so we can detect a
-        # YES -> non-YES transition that frees a seat.
-        prior_status = models.EventRSVP.objects.filter(event=event, user=user).values_list("status", flat=True).first()
-
-        # Create or update RSVP (due to unique constraint on event+user)
-        # A new row is staff-made; an existing row keeps its origin.
-        rsvp, created = models.EventRSVP.objects.update_or_create(
-            event=event,
-            user=user,
-            defaults={"status": payload.status, "note": payload.note},
-            create_defaults={"status": payload.status, "note": payload.note, "source": models.EventRSVP.Source.STAFF},
-        )
-
-        if prior_status == models.EventRSVP.RsvpStatus.YES and payload.status != models.EventRSVP.RsvpStatus.YES:
-            enqueue_waitlist_processing(event.id)
-
+        rsvp = rsvp_admin_service.upsert_rsvp(event, user, payload.status, payload.note)
         return get_object_or_404(self._rsvps(event), pk=rsvp.pk)
 
     @route.put(
@@ -127,10 +111,7 @@ class EventAdminRSVPsController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         rsvp = get_object_or_404(models.EventRSVP, pk=rsvp_id, event=event)
-        prior_status = rsvp.status
-        updated = update_db_instance(rsvp, payload)
-        if prior_status == models.EventRSVP.RsvpStatus.YES and updated.status != models.EventRSVP.RsvpStatus.YES:
-            enqueue_waitlist_processing(event.id)
+        updated = rsvp_admin_service.update_rsvp(rsvp, payload)
         return get_object_or_404(self._rsvps(event), pk=updated.pk)
 
     @route.delete(
@@ -146,10 +127,5 @@ class EventAdminRSVPsController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         rsvp = get_object_or_404(models.EventRSVP, pk=rsvp_id, event=event)
-        # Capture status before delete: deleting a YES RSVP frees a seat and
-        # must wake the waitlist (consistent with create_rsvp / update_rsvp).
-        was_yes = rsvp.status == models.EventRSVP.RsvpStatus.YES
-        rsvp.delete()
-        if was_yes:
-            enqueue_waitlist_processing(event.id)
+        rsvp_admin_service.delete_rsvp(rsvp)
         return 204, None

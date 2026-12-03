@@ -21,6 +21,7 @@ from common.utils import get_or_create_with_race_protection
 from events.models import Dispute, Organization, Payment
 from events.utils.currency import from_stripe_amount
 from notifications.signals.payment import send_payment_disputed
+from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
 
@@ -106,8 +107,11 @@ class DisputeHandlersMixin:
         # created/updated can both carry an open dispute; closed carries the outcome.
         if event.type == "charge.dispute.closed":
             send_payment_disputed(dispute=dispute, outcome="closed")
+            if dispute.is_closed:  # A stale closed event (for example warning_closed after needs_response) is rejected.
+                org_events.emit_payment_disputed(dispute, "closed")
         elif not dispute.is_closed and (created or escalated or org_resolved_late):
             send_payment_disputed(dispute=dispute, outcome="opened")
+            org_events.emit_payment_disputed(dispute, "escalated" if escalated else "opened")
 
         logger.info("stripe_dispute_recorded", dispute_id=dispute_id, status=dispute.status, created=created)
 

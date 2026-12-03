@@ -7,12 +7,16 @@ import typing as t
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from accounts.models import RevelUser
 from common.safe_http import SafeHTTPError
 from events.models import Organization
-from webhooks import catalog
+from webhooks import catalog_org
 from webhooks.exceptions import (
+    AttendeeNamesTermsError,
+    AttendeeNamesUnavailableError,
     CredentialsCheckUnavailableError,
     DestinationChangedError,
     DestinationLimitError,
@@ -21,15 +25,18 @@ from webhooks.exceptions import (
     ProviderMismatchError,
 )
 from webhooks.models import Destination
+from webhooks.schema import AttendeeNamesTermsSchema
+from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.destinations import (
     DISABLED_BY_ADMIN,
     DISABLED_BY_ORGANIZATION,
     apply_credentials,
+    enable_restamping,
     lock_enabled_state,
     set_enabled,
 )
 from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
-from webhooks.service.test_send import TEST_TYPE, TestResult, send_test
+from webhooks.service.test_send import TestResult, send_test
 
 
 def _operator_locked() -> DisabledByOperatorError:
@@ -37,12 +44,8 @@ def _operator_locked() -> DisabledByOperatorError:
 
 
 def subscribable_org_event_types() -> frozenset[str]:
-    """Return the catalog event types an organization can subscribe to. ``test.ping`` is not one of them."""
-    return frozenset(
-        name
-        for name, spec in catalog.CATALOG.items()
-        if Destination.Scope.ORGANIZATION in spec.scopes and name != TEST_TYPE
-    )
+    """Return the event types an organization can subscribe to. ``test.ping`` and the summary are not among them."""
+    return frozenset(catalog_org.SUBSCRIBABLE_ORG_TYPES)
 
 
 def validate_event_types(types: list[str]) -> list[str]:
@@ -76,6 +79,111 @@ def _apply_credentials(destination: Destination, credentials: dict[str, t.Any]) 
         ) from None
 
 
+def default_timezone(organization: Organization) -> str:
+    """Return the timezone of the organization city, else the server timezone."""
+    city = organization.city
+    return city.timezone if city is not None and city.timezone else settings.TIME_ZONE
+
+
+def _check_attendee_names_gate(terms_version: str | None) -> str:
+    """Return the accepted terms version, or raise when names cannot be turned on.
+
+    Raises:
+        AttendeeNamesUnavailableError: The attendee notice is not live yet.
+        AttendeeNamesTermsError: The request does not carry the current terms version.
+    """
+    if settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE is None:
+        raise AttendeeNamesUnavailableError(str(_("Attendee names are not available yet.")))
+    if terms_version != settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION:
+        raise AttendeeNamesTermsError(str(_("Accept the current attendee names terms to turn attendee names on.")))
+    return settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION
+
+
+def attendee_names_terms() -> AttendeeNamesTermsSchema:
+    """Return the terms version to echo, and whether names can be turned on (the attendee notice is live)."""
+    return AttendeeNamesTermsSchema(
+        version=settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION,
+        available=settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE is not None,
+    )
+
+
+def _turn_attendee_names_on(destination: Destination, terms_version: str | None, actor: RevelUser | None) -> list[str]:
+    """Check the gate and stamp the opt-in on the destination. Return the changed field names."""
+    version = _check_attendee_names_gate(terms_version)
+    destination.include_pii = True
+    destination.attendee_names_enabled_at = timezone.now()
+    destination.attendee_names_enabled_by = actor
+    destination.attendee_names_terms_version = version
+    return [
+        "include_pii",
+        "attendee_names_enabled_at",
+        "attendee_names_enabled_by",
+        "attendee_names_terms_version",
+    ]
+
+
+def _turn_attendee_names_off(destination: Destination) -> list[str]:
+    """Stop sending names. The ``by`` and version stay: the history table keeps the trail."""
+    destination.include_pii = False
+    destination.attendee_names_enabled_at = None
+    return ["include_pii", "attendee_names_enabled_at"]
+
+
+def _apply_summary_and_names(
+    destination: Destination,
+    values: dict[str, t.Any],
+    *,
+    include_attendee_names: bool | None,
+    terms_version: str | None,
+    actor: RevelUser | None,
+) -> list[str]:
+    """Set the summary fields that are not None and apply the attendee names change. Return the changed fields.
+
+    Raises:
+        AttendeeNamesUnavailableError: Names are turned on and the attendee notice is not live.
+        AttendeeNamesTermsError: Names are turned on without the current terms version.
+    """
+    fields = []
+    for field, value in values.items():
+        if value is not None:
+            setattr(destination, field, value)
+            fields.append(field)
+    names_on = destination.include_pii and destination.attendee_names_enabled_at is not None
+    if include_attendee_names is True and not names_on:
+        fields += _turn_attendee_names_on(destination, terms_version, actor)
+    elif include_attendee_names is not False and names_on and terms_version is not None:
+        # Accept the terms again (after a version bump, names stay paused until this): stamp who and when anew.
+        fields += _turn_attendee_names_on(destination, terms_version, actor)
+    elif include_attendee_names is False and (destination.include_pii or destination.attendee_names_enabled_at):
+        fields += _turn_attendee_names_off(destination)
+    return fields
+
+
+def _apply_changes(
+    destination: Destination,
+    *,
+    name: str | None,
+    event_types: list[str] | None,
+    values: dict[str, t.Any],
+    include_attendee_names: bool | None,
+    terms_version: str | None,
+    actor: RevelUser | None,
+) -> list[str]:
+    """Apply an update to a destination whose notice inputs were reloaded under the row lock. Return the fields."""
+    fields = ["updated_at"]
+    counted_before = counts_for_notice(destination)
+    if name is not None:
+        destination.name = name
+        fields.append("name")
+    if event_types is not None:
+        destination.event_types = event_types
+        fields.append("event_types")
+    fields += _apply_summary_and_names(
+        destination, values, include_attendee_names=include_attendee_names, terms_version=terms_version, actor=actor
+    )
+    return fields + restamp_if_notice_starts(destination, counted_before)
+
+
 def create_destination(
     organization: Organization,
     *,
@@ -83,6 +191,13 @@ def create_destination(
     provider: str,
     event_types: list[str],
     credentials: dict[str, t.Any],
+    actor: RevelUser | None = None,
+    summary_cadence: str = Destination.SummaryCadence.OFF,
+    summary_hour: int = 8,
+    timezone_name: str | None = None,
+    send_empty_summary: bool = False,
+    include_attendee_names: bool = False,
+    accept_attendee_names_terms_version: str | None = None,
 ) -> Destination:
     """Create an enabled destination for the organization.
 
@@ -91,6 +206,8 @@ def create_destination(
 
     Raises:
         InvalidEventTypesError: A type is unknown or not open to organizations.
+        AttendeeNamesUnavailableError: Names were asked for and the attendee notice is not live.
+        AttendeeNamesTermsError: Names were asked for without the current terms version.
         InvalidCredentialsError: The credentials are not valid. Nothing is saved.
         DestinationLimitError: The organization has the maximum number of destinations.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
@@ -101,13 +218,21 @@ def create_destination(
         provider=provider,
         name=name,
         event_types=validate_event_types(event_types),
+        summary_cadence=summary_cadence,
+        summary_hour=summary_hour,
+        timezone=timezone_name or default_timezone(organization),
+        send_empty_summary=send_empty_summary,
     )
+    if include_attendee_names:
+        _check_attendee_names_gate(accept_attendee_names_terms_version)  # Fail before the online credential check.
     _apply_credentials(destination, credentials)
     with transaction.atomic():
         Organization.objects.select_for_update().get(pk=organization.pk)
         count = organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).count()
         if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
             raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))
+        if include_attendee_names:  # Stamp last, so the credential check is not inside the window.
+            _turn_attendee_names_on(destination, accept_attendee_names_terms_version, actor)
         destination.save()
         notify_destination_changed(destination, ACTION_CREATED)
     return destination
@@ -120,6 +245,13 @@ def update_destination(
     event_types: list[str] | None = None,
     credentials: dict[str, t.Any] | None = None,
     provider: str | None = None,
+    actor: RevelUser | None = None,
+    summary_cadence: str | None = None,
+    summary_hour: int | None = None,
+    timezone_name: str | None = None,
+    send_empty_summary: bool | None = None,
+    include_attendee_names: bool | None = None,
+    accept_attendee_names_terms_version: str | None = None,
 ) -> bool:
     """Update a destination. The provider never changes.
 
@@ -131,6 +263,8 @@ def update_destination(
     Raises:
         ProviderMismatchError: The credentials are for another provider. Nothing is saved.
         InvalidEventTypesError: A type is unknown or not open to organizations.
+        AttendeeNamesUnavailableError: Names are turned on and the attendee notice is not live. Nothing is saved.
+        AttendeeNamesTermsError: Names are turned on without the current terms version. Nothing is saved.
         InvalidCredentialsError: The merged credentials are not valid. Nothing is saved.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
         DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
@@ -140,28 +274,38 @@ def update_destination(
         raise _operator_locked()
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
-    fields = ["updated_at"]
-    if name is not None:
-        destination.name = name
-        fields.append("name")
-    if event_types is not None:
-        destination.event_types = validate_event_types(event_types)
-        fields.append("event_types")
+    new_event_types = validate_event_types(event_types) if event_types is not None else None
     target_changed = False
     if credentials is not None:
         snapshot = destination.get_credentials()
         # The online Pushover check runs here, outside the row lock.
         _apply_credentials(destination, credentials)
         target_changed = _target_credentials(destination.get_credentials()) != _target_credentials(snapshot)
-        fields += ["credentials", "target_hint"]
     with transaction.atomic():
-        locked = Destination.objects.select_for_update().only("credentials", "disabled_reason").get(pk=destination.pk)
+        locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
         if credentials is not None:
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
                 raise DestinationChangedError(str(_("The destination was changed meanwhile. Reload and try again.")))
+        # The notice inputs were reloaded under the row lock, so counted_before and the stamp are not stale.
+        fields = _apply_changes(
+            destination,
+            name=name,
+            event_types=new_event_types,
+            values={
+                "summary_cadence": summary_cadence,
+                "summary_hour": summary_hour,
+                "timezone": timezone_name,
+                "send_empty_summary": send_empty_summary,
+            },
+            include_attendee_names=include_attendee_names,
+            terms_version=accept_attendee_names_terms_version,
+            actor=actor,
+        )
+        if credentials is not None:
+            fields += ["credentials", "target_hint"]
         destination.save(update_fields=fields)
         if target_changed:
             notify_destination_changed(destination, ACTION_TARGET_CHANGED)
@@ -178,7 +322,7 @@ def enable_destination(destination: Destination) -> None:
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
-        set_enabled(destination, True)
+        enable_restamping(destination)
 
 
 def disable_destination(destination: Destination) -> None:

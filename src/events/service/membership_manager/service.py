@@ -31,6 +31,7 @@ from events.utils.subscription_payment import is_never_paid_offline
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
 from questionnaires.models import QuestionnaireSubmission
+from webhooks.service import org_events
 
 from .enums import TERMINAL_REJECTION_CODES, MembershipNextStep, MembershipReasonCode, Reasons
 from .gates import MEMBERSHIP_ELIGIBILITY_GATES, BaseMembershipEligibilityGate
@@ -463,7 +464,9 @@ def apply_for_membership(
                 "questionnaire_submission_id": questionnaire_submission_id,
             },
         )
-        if not created:
+        if created:
+            org_events.emit_membership_request_created(application)
+        else:
             # Lock and re-check: a concurrent staff decision (or advance) may have closed
             # the row since it was fetched, and a terminal row must never be repointed.
             application = get_object_or_404(

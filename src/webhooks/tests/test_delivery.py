@@ -430,9 +430,33 @@ def test_allow_private_only_for_operator_scope_with_setting(
 ) -> None:
     """allow_private is True only for an operator destination while the setting is on."""
     settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS = setting
+    settings.WEBHOOKS_ORG_ENABLED = True
     dest = make_destination(scope, organization if scope == Destination.Scope.ORGANIZATION else None)
     make_delivery(dest)
 
     drain_destination(dest.id)
 
     assert send.call_args.kwargs["allow_private"] is expected
+
+
+def test_organization_deliveries_wait_while_org_webhooks_are_off(
+    send: MagicMock, settings: t.Any, organization: t.Any
+) -> None:
+    """With WEBHOOKS_ORG_ENABLED off, drain and the relay skip organization destinations and the row stays PENDING."""
+    from webhooks.service.relay import due_destination_ids
+
+    settings.WEBHOOKS_ORG_ENABLED = False
+    dest = make_destination(scope=Destination.Scope.ORGANIZATION, organization=organization)
+    delivery = make_delivery(dest)
+    now = datetime.now(UTC) + timedelta(minutes=1)
+
+    assert dest.id not in due_destination_ids(now)
+    assert drain_destination(dest.id) == (0, False)
+
+    send.assert_not_called()
+    delivery.refresh_from_db()
+    assert delivery.status == Delivery.Status.PENDING
+
+    settings.WEBHOOKS_ORG_ENABLED = True
+    assert dest.id in due_destination_ids(now)
+    assert drain_destination(dest.id)[0] == 1

@@ -27,6 +27,7 @@ from events.service.guest import get_or_create_guest_user
 from events.service.holder_visibility import is_known_holder, require_known_holder
 from events.service.seating import holds as holds_service
 from events.service.seating.pricing import TicketPrice, build_batch_pricing, should_stamp_price_paid
+from webhooks.service import org_events
 
 _GUEST_NAME_MAX = 255  # TicketPurchaseItem.guest_name
 
@@ -202,6 +203,7 @@ def sell(
     # Door sales bypass create_batch (no cart to hoist into), so claim the offer here —
     # mirrors the cart-level call create_batch makes after every group is written.
     service.claim_waitlist_offer_if_any()
+    org_events.emit_tickets_sold(tickets, "comp" if is_comp else "box_office")
     return tickets[0]
 
 

@@ -4,11 +4,13 @@ Credentials are write-only: no response schema has a credentials field.
 """
 
 import typing as t
+import zoneinfo
 from uuid import UUID
 
 from ninja import Field, FilterSchema, ModelSchema, Schema
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, field_validator
 
+from webhooks.attendee_names import attendee_names_terms_current
 from webhooks.models import DeliveryStatus, Destination
 
 
@@ -73,12 +75,31 @@ def credentials_dict(credentials: Schema) -> dict[str, t.Any]:
     return credentials.model_dump(exclude={"provider"}, exclude_none=True)
 
 
+def validate_timezone(value: str | None) -> str | None:
+    """Check a timezone name against the IANA database (None stays None)."""
+    if value is not None and value not in zoneinfo.available_timezones():
+        raise ValueError("Unknown timezone.")
+    return value
+
+
 class DestinationCreateSchema(Schema):
     """Create an organization destination. The provider is taken from ``credentials.provider``."""
 
     name: str = Field(..., min_length=1, max_length=100, pattern=r"^[^\r\n]*$")
     event_types: list[str] = Field(default_factory=list)
     credentials: CredentialsIn
+    summary_cadence: Destination.SummaryCadence = Destination.SummaryCadence.OFF
+    summary_hour: int = Field(default=8, ge=0, le=23)
+    timezone: str | None = Field(
+        default=None, description="IANA name. Default: the timezone of the organization city, else the server one."
+    )
+    send_empty_summary: bool = False
+    include_attendee_names: bool = False
+    accept_attendee_names_terms_version: str | None = Field(
+        default=None, description="Echo the version of GET attendee-names-terms to turn attendee names on."
+    )
+
+    _check_timezone = field_validator("timezone")(validate_timezone)
 
 
 class DestinationUpdateSchema(Schema):
@@ -87,6 +108,14 @@ class DestinationUpdateSchema(Schema):
     name: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\r\n]*$")
     event_types: list[str] | None = None
     credentials: CredentialsPatch | None = None
+    summary_cadence: Destination.SummaryCadence | None = None
+    summary_hour: int | None = Field(default=None, ge=0, le=23)
+    timezone: str | None = None
+    send_empty_summary: bool | None = None
+    include_attendee_names: bool | None = None
+    accept_attendee_names_terms_version: str | None = None
+
+    _check_timezone = field_validator("timezone")(validate_timezone)
 
 
 class DestinationSchema(ModelSchema):
@@ -94,8 +123,20 @@ class DestinationSchema(ModelSchema):
 
     provider: Destination.Provider
     paused_until: AwareDatetime | None = None
+    include_attendee_names: bool = Field(..., alias="include_pii")
+    attendee_names_enabled_at: AwareDatetime | None = None
+    attendee_names_terms_current: bool = Field(
+        default=False,
+        description="True when the accepted attendee names terms version is the current one. "
+        "When include_attendee_names is true and this is false, names are paused until the terms are accepted again.",
+    )
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+    @staticmethod
+    def resolve_attendee_names_terms_current(obj: Destination) -> bool:
+        """Compare the stored terms version with the current one."""
+        return attendee_names_terms_current(obj)
 
     class Meta:
         model = Destination
@@ -109,9 +150,27 @@ class DestinationSchema(ModelSchema):
             "target_hint",
             "consecutive_failures",
             "paused_until",
+            "summary_cadence",
+            "summary_hour",
+            "timezone",
+            "send_empty_summary",
+            "attendee_names_terms_version",
             "created_at",
             "updated_at",
         ]
+
+
+class AttendeeNamesTermsSchema(Schema):
+    """The terms version an organization must echo to turn attendee names on."""
+
+    version: str
+    available: bool = Field(..., description="False until the attendee notice is live: names cannot be turned on.")
+
+
+class AttendeeNameSharingSchema(Schema):
+    """Whether organizations may receive the user's name in webhook messages."""
+
+    shared: bool
 
 
 class TestSendResultSchema(Schema):

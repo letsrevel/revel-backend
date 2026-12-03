@@ -30,6 +30,7 @@ from events.service import (
 from events.service.vat_service import distribute_amount_across_items
 from events.tasks import build_attendee_visibility_flags
 from notifications.signals.series_pass import send_series_pass_purchased
+from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
 
@@ -322,4 +323,5 @@ def confirm_held_pass_payment(held_pass: HeldSeriesPass) -> HeldSeriesPass:
     # rebuild; backfill skips events the pass already has tickets for, so the sets are disjoint.
     rebuild_attendee_visibility(ticket.event_id for ticket in pending_tickets)
     transaction.on_commit(lambda: send_series_pass_purchased(held_pass.id))
+    org_events.emit_series_pass_sold(held_pass)
     return held_pass

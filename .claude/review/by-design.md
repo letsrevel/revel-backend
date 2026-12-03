@@ -187,3 +187,29 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: `handle_general_exception` (every unhandled 500, and the 500 of a database error that is not a deadlock) and the deadlock 409 mark the request transaction for rollback. An exception that an app maps to a status (4xx, 502, 503, a static 500) does not: the writes before it commit and its `on_commit` callbacks run. The refund audit (FAILED `Refund` row, then `StripeRefundFailed` 502) and the VIES 503 (keeps `vat_id`) depend on this.
 - boundary: an unhandled 500 that commits a write or runs an `on_commit` callback is a valid finding. A mapped error whose writes must not stay, and that has no inner `@transaction.atomic` around the raise and no rollback mark, is a valid finding. A locked re-read in an API path that answers 500 for a row deleted since the request loaded it is a valid finding; one in a Celery-only path that keeps `DoesNotExist` is not.
 - reference: owner decision 2026-11-29 (#1627, #1644): rollback only for the unhandled 500; `get_object_or_404` at the locked re-read sites, no global `DoesNotExist` map.
+
+## Organization webhook events differ from the staff pings
+- behaviour: `ticket.sold` is sent when tickets become ACTIVE (paid or confirmed), not at a PENDING offline or at-the-door reservation. The event-cancellation sweep sends no `ticket.cancelled` (the summary counts those tickets). Partial refunds send `ticket.refunded`. `payment.disputed` carries no name and `event: null`. `contact_message.received` never carries the sender, the subject or the body. `series_pass.sold` and `membership.request_created` never carry a name, `user_id` or `registered_at`: the person never saw the attendee notice, which shows only on the event page (owner decision Q4, option a). Series-pass tickets send no `ticket.*` event.
+- boundary: a ticket, refund, RSVP or membership-request entry point that does not emit and is not in this list is a valid finding. A payload that carries an email, a phone number, answers or free text is a valid finding.
+- reference: owner decisions Q2-Q5 on the #1683 plan (2026-12-03).
+
+## Attendee names in organization webhooks: the gate and its limits
+- behaviour: an attendee name goes to an organization destination only through `may_share_attendee_name` (flag on, notice date set, destination opted in with the current terms version (a version bump pauses names until the organization accepts the new version), registration at or after the later of the opt-in and the notice date, no objection). Earlier registrations are never back-filled. A name that contains `@` is dropped at emit time, because an account name can be an email address. A guest name typed by a buyer for a third party is never sent: that person never saw the notice and cannot object (owner decision). Only the account holder's name is sent. The legal basis is legitimate interest with a notice (owner decision): there is no per-attendee consent checkbox.
+- boundary: a path that sends `attendee_name`, `user_id` or `registered_at` to a destination without this gate, or that sends a name of a user who objected, is a valid finding.
+- behaviour: the flag off/on window is handled operationally, not in code. While `WEBHOOKS_ORG_ENABLED` is off no organization shows the attendee notice, so names could flow on switch-on for people who registered while it was off. The operator closes this by setting `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` to the switch-on time when the flag goes on again. A missing code guard for this is not a finding.
+- reference: owner decision D5 on the #1683 plan (2026-12-03).
+
+## Organization webhook emits are best-effort
+- behaviour: a failed organization emit is logged (`org_event_emit_failed`) and the event is lost. Nothing re-emits it. The caller's write stays. The summary `tickets_sold` counts tickets sold in the period that are still valid when it is sent, and `event_cancellations` is separate. The summary money fields hold online payments only; offline amounts are not included.
+- boundary: an emit failure that rolls back the caller's write is a valid finding. A lost event after a logged emit failure, a summary that omits cancelled sales from `tickets_sold`, or missing offline amounts in the summary are not.
+- reference: owner decisions D1 and D2 on the #1710 review (2026-12-03).
+
+## Organization webhooks answer 404 while the flag is off
+- behaviour: while `WEBHOOKS_ORG_ENABLED` is off, every organization webhooks route answers 404 `org_webhooks_disabled` (after auth, so anonymous callers get 401), nothing is emitted, the fan-out skips organization destinations and the summaries are operator-only. Existing organization destination rows stay and resume when the flag goes on. `/api/me/attendee-name-sharing` works with the flag off on purpose.
+- boundary: an organization-scope event or summary that reaches a destination while the flag is off is a valid finding.
+- reference: owner decision D5b on the #1683 plan (2026-12-03).
+
+## Event-cancellation refunds (webhooks)
+- behaviour: `ticket.refunded` is not sent for refund rows with `source=event_cancellation`. The event-cancellation sweep can refund hundreds of tickets, and the organization summary counts them.
+- boundary: a missing per-ticket refund event for the event-cancellation sweep is not a finding; a missing one for any other refund source is.
+- reference: lead decision, Option A on sibling-6 of the #1683 review (2026-12-03).

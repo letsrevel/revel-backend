@@ -124,7 +124,7 @@ def test_admin_create_rsvp_yes_to_no_enqueues(
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.pk), "status": "no"}
 
-    with mock.patch("events.controllers.event_admin.rsvps.enqueue_waitlist_processing") as mocked:
+    with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
         response = owner_jwt_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -142,7 +142,7 @@ def test_admin_create_rsvp_no_prior_does_not_enqueue(
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.pk), "status": "no"}
 
-    with mock.patch("events.controllers.event_admin.rsvps.enqueue_waitlist_processing") as mocked:
+    with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
         response = owner_jwt_client.post(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -161,7 +161,7 @@ def test_admin_update_rsvp_yes_to_no_enqueues(
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": "no"}
 
-    with mock.patch("events.controllers.event_admin.rsvps.enqueue_waitlist_processing") as mocked:
+    with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
         response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -179,7 +179,7 @@ def test_admin_delete_rsvp_yes_enqueues(
 
     url = reverse("api:delete_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
 
-    with mock.patch("events.controllers.event_admin.rsvps.enqueue_waitlist_processing") as mocked:
+    with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
         response = owner_jwt_client.delete(url)
 
     assert response.status_code == 204
@@ -197,7 +197,7 @@ def test_admin_delete_rsvp_no_does_not_enqueue(
 
     url = reverse("api:delete_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
 
-    with mock.patch("events.controllers.event_admin.rsvps.enqueue_waitlist_processing") as mocked:
+    with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
         response = owner_jwt_client.delete(url)
 
     assert response.status_code == 204
@@ -216,7 +216,7 @@ def test_admin_update_rsvp_no_to_yes_does_not_enqueue(
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": "yes"}
 
-    with mock.patch("events.controllers.event_admin.rsvps.enqueue_waitlist_processing") as mocked:
+    with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
         response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200

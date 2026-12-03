@@ -13,7 +13,7 @@ from accounts.models import RevelUser
 from telegram.middleware import TelegramUserMiddleware
 from telegram.models import TelegramUser
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture

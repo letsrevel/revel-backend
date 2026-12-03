@@ -80,6 +80,8 @@ def _drain_locked(destination_id: UUID) -> tuple[int, bool]:
         ), False
     if destination.paused_until is not None and destination.paused_until > now:
         return 0, False
+    if destination.scope == Destination.Scope.ORGANIZATION and not settings.WEBHOOKS_ORG_ENABLED:
+        return 0, False  # Organization webhooks are off: queued rows wait and resume when the flag goes on.
     provider = get_provider(destination.provider)
     state = DrainState()
     handled = 0

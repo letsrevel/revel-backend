@@ -3,10 +3,11 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from django.conf import settings
 from django.db.models import Q
 
 from webhooks.catalog import CATALOG
-from webhooks.models import Delivery, OutboundEvent
+from webhooks.models import Delivery, Destination, OutboundEvent
 
 # ponytail: at most 500 ids per relay run, the next run takes the rest. Upgrade path: page through them.
 RELAY_LIMIT = 500
@@ -14,14 +15,19 @@ UNFANNED_GRACE = timedelta(seconds=120)
 
 
 def due_destination_ids(now: datetime) -> list[UUID]:
-    """Return the enabled, unpaused destinations that have due deliveries."""
+    """Return the enabled, unpaused destinations that have due deliveries.
+
+    While ``WEBHOOKS_ORG_ENABLED`` is off, organization destinations are left out.
+    """
+    deliveries = Delivery.objects.filter(
+        status__in=[Delivery.Status.PENDING, Delivery.Status.SENDING],
+        next_attempt_at__lte=now,
+        destination__enabled=True,
+    )
+    if not settings.WEBHOOKS_ORG_ENABLED:
+        deliveries = deliveries.exclude(destination__scope=Destination.Scope.ORGANIZATION)
     return list(
-        Delivery.objects.filter(
-            status__in=[Delivery.Status.PENDING, Delivery.Status.SENDING],
-            next_attempt_at__lte=now,
-            destination__enabled=True,
-        )
-        .filter(Q(destination__paused_until__isnull=True) | Q(destination__paused_until__lte=now))
+        deliveries.filter(Q(destination__paused_until__isnull=True) | Q(destination__paused_until__lte=now))
         .values_list("destination_id", flat=True)
         .distinct()[:RELAY_LIMIT]
     )

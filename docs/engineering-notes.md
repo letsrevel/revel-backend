@@ -1175,3 +1175,20 @@ To turn deletes on:
    these folders is in `THUMBNAIL_CONFIGS`, as `test_files_that_users_events_and_apps_name_are_kept` does for the
    current models.
 3. In the Django admin, set the kwargs of the beat row to `{"dry_run": false}`. No deploy is necessary.
+
+## Organization webhook events: emit in a savepoint, guard with the flag (#1683)
+
+The organization events (`webhooks.service.org_events`) are emitted inside services that write money, tickets
+and RSVPs. Two rules keep that safe:
+
+1. **A savepoint per emit.** Each helper builds the payload and calls `emit` inside `transaction.atomic()` and
+   logs an error (`org_event_emit_failed`). A payload bug or a database error in the outbox insert rolls back
+   only that savepoint. The caller's write stays. Best-effort: a failed emit is logged and the event is lost; nothing re-emits it. The same pattern is in `operator_events.emit_platform_fee_collected`.
+2. **No query while the flag is off.** Each public helper has the `_when_enabled` decorator. It returns before the
+   payload is built, so a call site that runs on every checkout costs nothing while `WEBHOOKS_ORG_ENABLED` is off.
+   A call site that needs an extra query only for the event (for example the previous RSVP status, or the
+   refund row) does that query only when the flag is on.
+
+A new emit site uses a dedup key that names one real change (an id, plus a status or a phase when one row
+changes more than once), so a Stripe retry or a second call is a no-op. Keep each call site to 1-3 lines:
+`ticket_service.py`, `stripe_webhooks.py` and `stripe_webhook_refunds.py` are near the 1000-line limit.

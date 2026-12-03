@@ -443,6 +443,8 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "dietary_restrictions": ExportRule(include=True, serializer=_serialize_dietary_restrictions),
     "dietary_preferences": ExportRule(include=True, serializer=_serialize_dietary_preferences),
     "verification_reminder_tracking": ExportRule(include=True),
+    # The user's objection to organizations receiving their name in webhook messages (#1683).
+    "attendee_name_objection": ExportRule(include=True),
     "global_bans": ExportRule(include=False, reason=_EXCLUDED_MODERATION),
     # Transparency: *that* the user was impersonated and when — not the admin's
     # identity/IP/user-agent (third-party staff data) nor the token id.
@@ -585,6 +587,8 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "events.historicalcustomerprofile.history_user": ExportRule(include=False, reason=_EXCLUDED_HISTORY_ACTOR),
     "events.historicalcustomerprofile.user": ExportRule(include=False, reason=_EXCLUDED_HISTORY_MIRROR),
     "webhooks.historicaldestination.history_user": ExportRule(include=False, reason=_EXCLUDED_HISTORY_ACTOR),
+    "webhooks.destination.attendee_names_enabled_by": ExportRule(include=False, reason=_EXCLUDED_THIRD_PARTY),
+    "webhooks.historicaldestination.attendee_names_enabled_by": ExportRule(include=False, reason=_EXCLUDED_THIRD_PARTY),
 }
 
 # Data about the user that is not a direct reverse relation (depth 2).

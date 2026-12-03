@@ -8,6 +8,7 @@ from django.db import transaction
 from webhooks.models import Delivery, Destination
 from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
+from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.delivery_outcome import ACTIVE
 from webhooks.service.org_notifications import notify_destination_disabled
 
@@ -45,13 +46,43 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
         )
 
 
-def lock_enabled_state(destination: Destination) -> None:
-    """Lock the destination row and reload ``enabled`` and ``disabled_reason`` into ``destination``.
+def lock_enabled_state(destination: Destination) -> Destination:
+    """Lock the destination row and reload its state into ``destination``. Return the locked row.
 
-    Call it inside a transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
+    Reloaded: ``enabled``, ``disabled_reason`` and the inputs of the attendee notice (``include_pii``,
+    ``attendee_names_enabled_at``, ``attendee_names_terms_version``, ``event_types``). Call it inside a
+    transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
     """
-    locked = Destination.objects.select_for_update().only("enabled", "disabled_reason").get(pk=destination.pk)
+    locked = (
+        Destination.objects.select_for_update()
+        .only(
+            "enabled",
+            "disabled_reason",
+            "include_pii",
+            "attendee_names_enabled_at",
+            "attendee_names_terms_version",
+            "event_types",
+            "credentials",
+        )
+        .get(pk=destination.pk)
+    )
     destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
+    destination.include_pii = locked.include_pii
+    destination.attendee_names_enabled_at = locked.attendee_names_enabled_at
+    destination.attendee_names_terms_version = locked.attendee_names_terms_version
+    destination.event_types = locked.event_types
+    return locked
+
+
+def enable_restamping(destination: Destination) -> None:
+    """Enable a destination and restart its attendee name window when it starts to count for the notice.
+
+    Every enable path uses this. Call it inside a transaction that holds the enabled-state lock.
+    """
+    counted_before = counts_for_notice(destination)
+    set_enabled(destination, True)
+    if restamp_if_notice_starts(destination, counted_before):
+        destination.save(update_fields=["attendee_names_enabled_at", "updated_at"])
 
 
 def disable_by_admin(destination: Destination) -> None:
@@ -77,7 +108,7 @@ def enable_by_admin(destination: Destination) -> bool:
         lock_enabled_state(destination)
         if destination.scope == Destination.Scope.ORGANIZATION and destination.disabled_reason != DISABLED_BY_ADMIN:
             return False
-        set_enabled(destination, True)
+        enable_restamping(destination)
     return True
 
 

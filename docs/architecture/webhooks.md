@@ -3,8 +3,8 @@
 The `webhooks` app sends platform events to external destinations: Discord, Pushover and Slack.
 It is separate from `notifications`, which sends messages to users. The operator scope (the platform pings
 and the operator summary, managed in Django admin) is live. The organization destinations API is live
-(#1682, see [Organization scope](#organization-scope)). The organization events come in a later release
-(epic #1677), so an organization cannot subscribe to any event type yet.
+(#1682, see [Organization scope](#organization-scope)). The organization events, the organization summary and
+the attendee-name opt-in (#1683) are behind the flag `WEBHOOKS_ORG_ENABLED`, which is off by default.
 
 ## Models
 
@@ -125,7 +125,7 @@ RSVPs, payments and platform fees).
 - **No backfill.** A period whose scheduled time is before the destination was created is not sent. A late
   run (for example after downtime) still sends the latest period.
 - **Empty periods.** An empty report is skipped unless `send_empty_summary` is on.
-- Organization summaries come later (#1683).
+- Organization summaries: see [Organization summary](#organization-summary).
 
 ### Admin
 
@@ -176,7 +176,8 @@ An organization manages its own destinations through `/api/organization-admin/{s
 
 - **Permission.** The `manage_webhooks` staff permission (default off, owners have it). The read endpoints need the permission too. The controller is session-only: OAuth apps cannot call it. The write endpoints also refuse an impersonated session.
 - **Endpoints.**
-  - `GET /event-types`: the types an organization can subscribe to (none yet).
+  - `GET /event-types`: the types an organization can subscribe to (see [Organization events](#organization-events)).
+  - `GET /attendee-names-terms`: `version` (the terms version to echo) and `available` (false until the attendee notice is live).
   - `GET`, `POST /destinations`; `GET`, `PATCH`, `DELETE /destinations/{id}`.
   - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization". A destination a Revel admin disabled cannot be enabled here: enable answers `400` with the code `disabled_by_operator`, and disable keeps the admin reason. PATCH answers `400` `disabled_by_operator` too. The lock is per row: the organization can still delete the destination and create a new one with the same target. The operator's tool against a determined abuser is an organization-level suspension, not this lock.
   - `POST /destinations/{id}/test`: sends `test.ping` now with a total budget of 5 s. It returns `ok`, `error_class` and `status`. It writes no delivery and changes no counter. Limit: 10 per hour for each user (`WebhookTestSendThrottle`). A destination a Revel admin disabled gets no test (400 `disabled_by_operator`).
@@ -184,10 +185,110 @@ An organization manages its own destinations through `/api/organization-admin/{s
 - **Credentials.** Write-only. No response has a credentials field; `DestinationSchema` shows `target_hint`. The create body has `credentials.provider` (`discord`, `slack` or `pushover`) and the fields of that provider. A PATCH merges the fields you send over the stored ones. A PATCH with another provider is `provider_mismatch`. Pushover credentials are also checked online.
 - **Limit.** At most `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` destinations for each organization (`destination_limit_reached`).
 - **Delivery log fields.** `id`, `event_type`, `status`, `attempts`, `last_status`, `error_class`, `duration_ms`, `created_at`, `next_attempt_at`. It holds no response body and no remote error text.
-- **Errors.** A `400` body is `{"detail": ..., "code": ...}`. The codes: `invalid_credentials`, `invalid_event_types`, `destination_limit_reached`, `provider_mismatch`. `credentials_check_unavailable` is a `503` (the Pushover check could not reach Pushover). `disabled_by_operator` is a `400` too (enable, PATCH or test of a destination a Revel admin disabled). `destination_changed` is a `409`: another update saved new credentials while this PATCH ran, so nothing is saved and the client reloads. The handlers are in `webhooks/exception_handlers.py`.
+- **Summary fields.** The create and PATCH bodies accept `summary_cadence` (`off`, `daily`, `weekly`), `summary_hour` (0-23), `timezone` (an IANA name) and `send_empty_summary`. A new destination without `timezone` gets the timezone of the organization's city, else `TIME_ZONE`.
+- **Errors.** A `400` body is `{"detail": ..., "code": ...}`. The codes: `invalid_credentials`, `invalid_event_types`, `destination_limit_reached`, `provider_mismatch`, `attendee_names_unavailable`, `attendee_names_terms_required`. `credentials_check_unavailable` is a `503` (the Pushover check could not reach Pushover). `disabled_by_operator` is a `400` too (enable, PATCH or test of a destination a Revel admin disabled). `destination_changed` is a `409`: another update saved new credentials while this PATCH ran, so nothing is saved and the client reloads. The handlers are in `webhooks/exception_handlers.py`.
 - **Owner notifications.** `webhook_destination_changed` goes to the organization owner when a destination is created (`action=created`) or when its target changes (`action=target_changed`). `webhook_destination_disabled` goes to the owner when the engine disables a destination of an organization (reason code `gone` or `failing`). A disable by a Revel admin (the admin action) also notifies the owner, once, with the reason code `other`. A disable by the organization sends nothing. The notifications carry `target_hint` and never the credentials. Both types are transactional and the owner can opt out of them. The dispatch runs after commit. A failed dispatch is logged and does not fail the change. See [Notifications](notifications.md).
 - **Admin.** A superuser sees organization destinations read-only in Django admin and can disable them.
 - **Deploy.** The `webhooks.*` tasks run on `WEBHOOKS_QUEUE`. In production, the `celery_webhooks` worker must run before organizations create destinations.
+
+### Feature flag (`WEBHOOKS_ORG_ENABLED`)
+
+The flag is off by default. While it is off:
+
+- Every route of the organization webhooks controller answers `404` with the code `org_webhooks_disabled`
+  (`webhooks.permissions.OrgWebhooksEnabled`). An anonymous caller still gets `401`.
+- `GET /api/version` returns `features.org_webhooks: false`, so the frontend hides the page.
+- The `org_events.emit_*` helpers return before any query. No outbound event is written.
+- The fan-out skips organization destinations, also for an event that is already in the outbox.
+- `dispatch_due_summaries` selects operator destinations only.
+- Existing organization destinations stay as they are and send nothing. When the flag goes on, they send again.
+
+The operator scope does not use the flag.
+
+### Organization events
+
+Each event is emitted by the service that makes the change, through `webhooks.service.org_events`. Each helper
+builds the payload and calls `emit` in its own savepoint and logs an error (`org_event_emit_failed`). A failed
+emit never rolls back the ticket, payment or RSVP write. Best-effort: a failed emit is logged and the event is lost; nothing re-emits it.
+
+| Type | Sent when | Dedup key |
+|---|---|---|
+| `ticket.sold` | Tickets become active: free checkout, paid online checkout (`checkout.session.completed`), offline confirmation (`source` `offline`, or `at_the_door` for an at-the-door tier), a check-in that confirms a pending offline ticket, at-the-door checkout, box office (`source` `comp` or `box_office`). One event per event in the cart, with one line per tier. A pending offline or at-the-door reservation sends nothing. | `ticket.sold:<lowest ticket id of the cart>` |
+| `ticket.cancelled` | A user cancels a ticket, or an organizer cancels one. `source` is `user` or `organizer`. Cancelling a pending reservation that was never paid sends nothing, because no `ticket.sold` was sent for it. The event-cancellation sweep sends nothing (the summary counts these tickets in `event_cancellations`). | `ticket.cancelled:<ticket id>` |
+| `ticket.refunded` | A Stripe `Refund` row becomes succeeded (partial refunds too), or an organizer marks an offline payment as refunded. The event-cancellation sweep (refund rows with `source` `event_cancellation`) sends nothing. The summary counts these refunds. | `ticket.refunded:<refund id>`, `ticket.refunded:offline:<ticket id>` |
+| `payment.disputed` | A Stripe dispute is opened, escalated from an inquiry to a full dispute (`phase` `escalated`), or closed. It never has a name, and `event` is `null`. | `payment.disputed:<Stripe dispute id>:<opened, escalated or closed>` |
+| `series_pass.sold` | A series pass becomes active (free, online or offline). It never has a name. | `series_pass.sold:<held pass id>` |
+| `rsvp.updated` | The status of an RSVP changes (by the attendee or by staff), or staff deletes an RSVP. A note-only change sends nothing. | `rsvp.updated:<rsvp id>:<status>:<updated_at in µs>`, `rsvp.updated:<rsvp id>:deleted` |
+| `membership.request_created` | Someone asks to join the organization. It never has a name. | `membership.request_created:<request id>` |
+| `contact_message.received` | A contact message arrives. The sender, the subject and the body are never sent: the message links to the inbox. | `contact_message.received:<message id>` |
+
+Series-pass tickets send no `ticket.*` event: the pass has its own event. Each key names one real change, so a
+Stripe retry or a second call for the same change does nothing.
+
+No payload holds an email address, a phone number, questionnaire answers, dietary data, a note, a subject or a
+body. The payloads hold the event (`id`, `name`, `slug`), the tier or pass, the quantities, the amounts as
+decimal strings with the currency, and `dashboard_url` (the organization admin page, on the platform origin).
+
+### Attendee names
+
+`attendee_name` is the only PII field of the organization types. Two more fields, `user_id` and `registered_at`,
+are `internal_fields`: `build_envelope` removes them for every destination. They exist so that the name gate can
+compare the registration time, and so that erasure can find the events of a user.
+
+`series_pass.sold`, `membership.request_created` and `contact_message.received` carry none of the three fields. The
+person never saw the attendee notice (it shows only on the event page). A destination that subscribes only to these
+types does not make the notice show.
+
+The API calls the destination's `include_pii` column `include_attendee_names`. A name goes to a destination only
+when `webhooks.attendee_names.may_share_attendee_name` returns true. All of these must hold:
+
+1. `WEBHOOKS_ORG_ENABLED` is on and `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` is set.
+2. The destination has `include_attendee_names` and `attendee_names_enabled_at`, and its
+   `attendee_names_terms_version` equals the current `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`.
+3. The registration time is at or after the later of `attendee_names_enabled_at` and the notice date. Names of
+   earlier registrations are never sent (no back-fill).
+   When you turn `WEBHOOKS_ORG_ENABLED` back on, set `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` to the switch-on time.
+   While the flag is off no organization shows the notice, and the code does not track that window.
+4. The attendee has no `AttendeeNameObjection`.
+
+The check runs when the message is rendered, so an objection or a switch-off also covers queued events.
+A name that contains `@` is dropped when the event is emitted: an account name can be an email address.
+The `guest_name` of a ticket is never sent: the buyer types it for a third party who never saw the notice and
+cannot object. Only the name of the account holder is sent.
+
+- **Opt-in.** To turn names on, the create or PATCH body sends `include_attendee_names: true` and
+  `accept_attendee_names_terms_version` equal to `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`. Without the notice
+  date the answer is `400` `attendee_names_unavailable`. With a wrong or missing version it is `400`
+  `attendee_names_terms_required`. The opt-in stores `attendee_names_enabled_at`, `attendee_names_enabled_by` and
+  `attendee_names_terms_version`. Turning names off clears `attendee_names_enabled_at`. The history table keeps
+  the record.
+- **Terms bump.** When an operator changes `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`, names stop for every
+  organization at once (also for events already queued). They resume only after the organization sends a PATCH
+  with `accept_attendee_names_terms_version` set to the new version. That PATCH stamps `attendee_names_enabled_at`
+  and `attendee_names_enabled_by` again, so names of registrations made before it are not sent. A PATCH with an old
+  version is `400` `attendee_names_terms_required`. The destination response has `attendee_names_terms_current`:
+  when `include_attendee_names` is true and it is false, names are paused. The attendee notice
+  (`attendee_names_shared`) is hidden while terms are not current.
+- **Objection.** `GET` and `PUT /api/me/attendee-name-sharing` (`{"shared": bool}`, session only) read and set the
+  user's objection (GDPR Art. 21). `shared: false` creates an `AttendeeNameObjection`. This endpoint does not
+  depend on the flag.
+- **Notice.** `EventDetailSchema.attendee_names_shared` is true when the flag is on, the notice date is set, and
+  an enabled destination of the organization has names on (with the current terms version) and subscribes to a type that can carry a name. The
+  frontend then shows the attendee notice.
+- **Erasure.** `redact_user_payloads` removes the PII and the internal fields of the user's events.
+
+### Organization summary
+
+`organization.summary` is sent by cadence, like `operator.summary` (same schedule, same dedup key, same
+empty-period rule). An organization cannot subscribe to it. It is a standalone item on Pushover.
+`webhooks.service.org_summary.build_org_summary` counts, for the organization and the local period:
+tickets sold in the period that are still valid when the summary is sent (`tickets_sold`), the gross per
+currency (succeeded ticket payments), tickets cancelled with the event (`event_cancellations`, counted
+separately), refunds and the refunded amount per currency, RSVPs by status, membership requests, questionnaire evaluations that wait for a review (at send
+time), and the events of the next 7 days with their attendance and capacity. It holds counts and amounts
+only: no name, no email, no user id. The money fields (`gross`, `refunded`) hold online payments only; offline
+amounts are not included. A period with no ticket, event-cancellation, refund, RSVP or membership request activity is
+empty.
 
 ## Settings
 
@@ -198,5 +299,8 @@ An organization manages its own destinations through `/api/organization-admin/{s
 | `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` | `10` | The destination limit for an organization (used by the organization API). |
 | `WEBHOOKS_GENERIC_ENABLED` | `false` | Turns on the generic signed webhook (later). |
 | `WEBHOOKS_ALLOW_PRIVATE_TARGETS` | `false` | Lets operator destinations reach private addresses. |
+| `WEBHOOKS_ORG_ENABLED` | `false` | Turns on the organization webhooks API, the organization events and the organization summaries. |
+| `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` | empty | The ISO-8601 time (with a UTC offset) when the attendee notice went live. Empty: attendee names cannot be turned on and are never sent. |
+| `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION` | `2026-12` | The organizer terms version that the opt-in must echo. |
 
 `reboot_check` counts the tasks on `WEBHOOKS_QUEUE` as well as on the default queue.
