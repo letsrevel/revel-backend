@@ -9,11 +9,10 @@ from django.core.management import call_command
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
-from accounts.tasks.notifications import ForwardResult
 from common.models import SiteSettings
 from common.tasks import send_email
 from common.utils import render_plain_text
-from events.models import Organization, OrganizationContactMessage
+from events.models import OrganizationContactMessage
 
 logger = structlog.get_logger(__name__)
 
@@ -138,33 +137,6 @@ def send_organization_contact_message_email(message_id: str) -> None:
         message_id=message_id,
         organization_id=str(organization.id),
     )
-
-
-@shared_task(name="events.tasks.notify_admin_new_organization_pushover", ignore_result=True)
-def notify_admin_new_organization_pushover(organization_id: str) -> ForwardResult:
-    """Forward a queued "organization created" message to the webhooks engine.
-
-    Kept registered for messages queued by the previous release; remove in #1685.
-
-    Returns:
-        ``forwarded``, or ``skipped`` when the organization no longer exists.
-    """
-    from webhooks.service.operator_events import emit_organization_created
-
-    org = Organization.objects.select_related("owner").filter(pk=organization_id).first()
-    if org is None:
-        return {"status": "skipped", "reason": "organization_missing"}
-    emit_organization_created(org)
-    return {"status": "forwarded"}
-
-
-@shared_task(name="events.tasks.notify_admin_new_organization_discord", ignore_result=True)
-def notify_admin_new_organization_discord(organization_id: str) -> ForwardResult:
-    """Do nothing. Kept registered for messages queued by the previous release; remove in #1685.
-
-    The forwarded event already reaches every subscribed destination, Discord included.
-    """
-    return {"status": "skipped", "reason": "moved_to_webhooks"}
 
 
 class OrgNudgeCounters(t.TypedDict):

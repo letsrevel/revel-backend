@@ -142,7 +142,10 @@ RSVPs, payments and platform fees).
 
 ### Upgrade import (`webhooks/0003`)
 
-The migration reads the old settings once, at migrate time:
+The migration reads the old environment values and `SiteSettings` flags once, at migrate time. The settings
+were removed in #1685, so the migration reads `DISCORD_ADMIN_WEBHOOK_URL`, `PUSHOVER_APP_TOKEN` and
+`PUSHOVER_USER_KEY` from the environment when no setting exists. Migration `common/0028` drops the flags
+after `webhooks/0003` has read them.
 
 | Old setting | Destination |
 |---|---|
@@ -155,10 +158,15 @@ the migration can run twice. A value that fails validation is skipped; the migra
 never the value. Check the admin after the upgrade. The migration also replaces the `events/0143` recap beat row
 with `webhooks.dispatch_due_summaries`.
 
-The old Celery task names stay registered for messages that the previous release queued. The tasks that carry
-an id (`notify_admin_new_user_joined`, `notify_admin_new_organization_pushover`,
-`notify_admin_new_referral_application`) emit the event; the Discord-only and recap tasks do nothing. During a
-rolling deploy, one Discord ping can be sent twice. They are removed in #1685, with the old flags and settings.
+The old Celery task names of the admin pings and the recap were removed in #1685. A message that a
+3.6.x release queued for one of these names is dropped.
+
+### Delivery admin
+
+**Webhook Deliveries** in the admin sidebar lists every delivery of the webhooks engine. It is read-only: nobody
+can add, change or delete a delivery there. It shows the event type, destination, status, attempts and the last
+HTTP status. It never shows credentials or payloads. The old `integrations` delivery list is still available at
+its URL.
 
 ## Organization scope
 

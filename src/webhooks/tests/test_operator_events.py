@@ -1,4 +1,4 @@
-"""Tests for the operator-scope emitters and the legacy admin-ping tasks that forward to them (#1680)."""
+"""Tests for the operator-scope emitters (#1680)."""
 
 import typing as t
 from unittest.mock import MagicMock, patch
@@ -7,14 +7,8 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Referral, ReferralApplication, ReferralCode, RevelUser
-from accounts.tasks import (
-    notify_admin_new_referral_application,
-    notify_admin_new_user_joined,
-    notify_admin_new_user_joined_discord,
-)
 from common.models import SiteSettings
 from events.models import Organization
-from events.tasks import notify_admin_new_organization_discord, notify_admin_new_organization_pushover
 from webhooks import catalog
 from webhooks import catalog_operator as co
 from webhooks.catalog import render
@@ -117,23 +111,6 @@ def test_guest_ping_names_the_referrer(revel_user_factory: t.Any) -> None:
     assert "Referred by: r@b.c" in item.description
 
 
-def test_legacy_forwarding_tasks_store_no_result() -> None:
-    """``CELERY_RESULT_EXTENDED`` would store the task args (emails, recap text) with a result."""
-    from events.tasks import admin_recap
-
-    tasks: list[t.Any] = [
-        notify_admin_new_user_joined,
-        notify_admin_new_user_joined_discord,
-        notify_admin_new_referral_application,
-        notify_admin_new_organization_pushover,
-        notify_admin_new_organization_discord,
-        admin_recap.send_admin_recap_pushover,
-        admin_recap.send_admin_recap_discord,
-        admin_recap.send_daily_admin_recap,
-    ]
-    assert all(task.ignore_result for task in tasks)
-
-
 def test_second_emit_is_a_no_op(user: RevelUser, organization: Organization, fan_out: MagicMock) -> None:
     app = ReferralApplication.objects.create(email="x@example.com", code="CODE", note="n")
     emit_user_joined(user)
@@ -175,15 +152,8 @@ def test_referral_application_note_is_capped() -> None:
 # --- signals and the service -----------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def flags_off() -> None:
-    site = SiteSettings.get_solo()
-    site.notify_user_joined = site.notify_guest_user_joined = site.notify_organization_created = False
-    site.save()
-
-
-def test_signal_emits_with_flags_off(
-    flags_off: None, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+def test_signal_emits_for_registered_and_guest_users(
+    revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
 ) -> None:
     with django_capture_on_commit_callbacks(execute=True):
         user = revel_user_factory()
@@ -203,9 +173,7 @@ def test_signal_sees_referral_created_after_the_user(
     assert OutboundEvent.objects.get(dedup_key=f"user.registered:{user.id}").payload["referrer_email"] == "r@b.c"
 
 
-def test_guest_conversion_signal_emits_with_flags_off(
-    flags_off: None, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
-) -> None:
+def test_guest_conversion_signal_emits(revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any) -> None:
     from accounts.dispatch import guest_converted
 
     guest = revel_user_factory(guest=True)
@@ -216,7 +184,7 @@ def test_guest_conversion_signal_emits_with_flags_off(
     assert _only(co.USER_REGISTERED).payload["converted"] is True
 
 
-def test_organization_signal_emits_with_flag_off(flags_off: None, user: RevelUser) -> None:
+def test_organization_signal_emits(user: RevelUser) -> None:
     org = Organization.objects.create(name="Acme", slug="acme", owner=user)
     assert _only(co.ORGANIZATION_CREATED).payload["organization_id"] == str(org.id)
 
@@ -231,58 +199,6 @@ def test_submit_application_emits_in_the_transaction() -> None:
         app = svc.submit_application(email="x@example.com", code="mycode", note="hello")
     assert app is not None
     assert _only(co.REFERRAL_APPLICATION_SUBMITTED).payload["application_id"] == str(app.id)
-
-
-# --- legacy tasks ----------------------------------------------------------------------------------------------
-
-
-def test_user_task_forwards(user: RevelUser) -> None:
-    result = notify_admin_new_user_joined(user_id=str(user.id), user_email=user.email, is_guest=False, converted=True)
-    assert result == {"status": "forwarded"}
-    assert _only(co.USER_REGISTERED).payload["converted"] is True
-
-
-def test_queued_guest_and_conversion_messages_each_emit(revel_user_factory: t.Any) -> None:
-    """The guest flag is already False when both queued messages run; the captured flag still wins."""
-    user = revel_user_factory(guest=False)
-    assert notify_admin_new_user_joined(user_id=str(user.id), is_guest=True) == {"status": "forwarded"}
-    assert notify_admin_new_user_joined(user_id=str(user.id), is_guest=False, converted=True) == {"status": "forwarded"}
-    assert _only(co.USER_GUEST_CREATED).dedup_key == f"user.guest_created:{user.id}"
-    assert _only(co.USER_REGISTERED).payload["converted"] is True
-
-
-def test_user_task_missing_user() -> None:
-    result = notify_admin_new_user_joined(
-        user_id="00000000-0000-0000-0000-000000000000", user_email="a@b.c", is_guest=False
-    )
-    assert result == {"status": "skipped", "reason": "user_missing"}
-    assert not OutboundEvent.objects.exists()
-
-
-def test_user_discord_task_is_a_no_op() -> None:
-    assert notify_admin_new_user_joined_discord(is_guest=False) == {
-        "status": "skipped",
-        "reason": "moved_to_webhooks",
-    }
-    assert not OutboundEvent.objects.exists()
-
-
-def test_referral_task_forwards_and_skips_missing() -> None:
-    app = ReferralApplication.objects.create(email="x@example.com", code="CODE", note="n")
-    assert notify_admin_new_referral_application(application_id=str(app.id)) == {"status": "forwarded"}
-    assert _only(co.REFERRAL_APPLICATION_SUBMITTED).payload["application_id"] == str(app.id)
-    result = notify_admin_new_referral_application(application_id="00000000-0000-0000-0000-000000000000")
-    assert result["status"] == "skipped"
-
-
-def test_organization_tasks(organization: Organization) -> None:
-    OutboundEvent.objects.all().delete()  # the organization fixture already emitted
-    assert notify_admin_new_organization_discord(organization_id=str(organization.id))["status"] == "skipped"
-    assert not OutboundEvent.objects.exists()
-    assert notify_admin_new_organization_pushover(organization_id=str(organization.id)) == {"status": "forwarded"}
-    assert _only(co.ORGANIZATION_CREATED).payload["organization_id"] == str(organization.id)
-    missing = notify_admin_new_organization_pushover(organization_id="00000000-0000-0000-0000-000000000000")
-    assert missing["status"] == "skipped"
 
 
 # --- rendering: the wording of the old pings -------------------------------------------------------------------

@@ -192,8 +192,8 @@ every signup). `GET /api/version` exposes the site key so the frontend renders t
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` | unset | Read once, at the upgrade to the webhooks admin (migration `webhooks/0003`). Alertmanager still uses them. |
-| `DISCORD_ADMIN_WEBHOOK_URL` | unset | Read once, at the same upgrade. |
+| `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` | unset | The backend ignores them. Migration `webhooks/0003` reads them once, at the upgrade to the webhooks admin. Alertmanager still uses them. |
+| `DISCORD_ADMIN_WEBHOOK_URL` | unset | The backend ignores it. Migration `webhooks/0003` reads it once, at the same upgrade. Remove it from `.env` afterwards. |
 
 Admin alerts and the daily recap are now **Webhook Destinations** in Django admin
 (see [Outbound Webhooks](../architecture/webhooks.md#operator-scope)). The upgrade imports the values above

@@ -17,6 +17,7 @@ import re
 import typing as t
 from urllib.parse import parse_qs, urlsplit
 
+from decouple import config
 from django.conf import settings
 from django.db import migrations
 
@@ -71,6 +72,17 @@ def _discord_credentials(url: str) -> dict[str, t.Any] | None:
     return {"url": f"https://{host}{path}", "thread_id": thread_ids[0] if thread_ids else None}
 
 
+def _setting(name: str) -> str | None:
+    """Read an old operator setting, falling back to the environment (or ``.env``) when it is not defined.
+
+    The settings were removed in #1685. A database that skipped the releases that still defined them
+    imports from the environment instead.
+    """
+    if hasattr(settings, name):
+        return t.cast("str | None", getattr(settings, name))
+    return t.cast("str | None", config(name, default=None))
+
+
 def _flags(apps: t.Any) -> tuple[bool, bool, bool]:
     """Return (notify_user_joined, notify_guest_user_joined, notify_organization_created)."""
     SiteSettings = apps.get_model("common", "SiteSettings")
@@ -100,7 +112,7 @@ def import_operator_config(apps: t.Any, schema_editor: t.Any) -> None:
     Destination = apps.get_model("webhooks", "Destination")
     user_joined, guest_joined, org_created = _flags(apps)
 
-    discord_url = getattr(settings, "DISCORD_ADMIN_WEBHOOK_URL", None)
+    discord_url = _setting("DISCORD_ADMIN_WEBHOOK_URL")
     if discord_url and not Destination.objects.filter(scope="operator", provider="discord").exists():
         creds = _discord_credentials(str(discord_url))
         if creds is None:
@@ -113,8 +125,8 @@ def import_operator_config(apps: t.Any, schema_editor: t.Any) -> None:
             ]
             _create(Destination, "discord", "Admin Discord (imported)", creds, hint, types)
 
-    app_token = getattr(settings, "PUSHOVER_APP_TOKEN", None)
-    user_key = getattr(settings, "PUSHOVER_USER_KEY", None)
+    app_token = _setting("PUSHOVER_APP_TOKEN")
+    user_key = _setting("PUSHOVER_USER_KEY")
     if app_token and user_key and not Destination.objects.filter(scope="operator", provider="pushover").exists():
         app_token, user_key = str(app_token).strip(), str(user_key).strip()
         if not (_PUSHOVER_TOKEN.fullmatch(app_token) and _PUSHOVER_TOKEN.fullmatch(user_key)):

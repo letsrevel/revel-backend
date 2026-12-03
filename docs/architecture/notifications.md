@@ -315,6 +315,7 @@ The operator pings (new user, new guest, new organization, referral application)
 are sent by the outbound webhooks engine since #1680. Configure them as operator destinations in Django
 admin (**Webhook Destinations**). See [Outbound Webhooks → Operator scope](webhooks.md#operator-scope).
 
-The `SiteSettings.notify_*` flags, `PUSHOVER_*` and `DISCORD_ADMIN_WEBHOOK_URL` are no longer read at
-runtime. Migration `webhooks/0003` imported them once. `PUSHOVER_*` stays in the infra `.env`, because
-Alertmanager uses it.
+The `SiteSettings.notify_*` flags, the backend `PUSHOVER_*` settings and `DISCORD_ADMIN_WEBHOOK_URL` do not
+exist any more (removed in #1685). Migration `webhooks/0003` imported them once. `PUSHOVER_*` stays in the
+infra `.env`, because Alertmanager uses it. The admin sidebar link **Webhook Deliveries** opens a read-only
+list of the deliveries of the webhooks engine.

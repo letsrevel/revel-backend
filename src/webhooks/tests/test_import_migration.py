@@ -9,7 +9,6 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django_celery_beat.models import PeriodicTask
 
-from common.models import SiteSettings
 from webhooks.models import Destination
 
 pytestmark = pytest.mark.django_db
@@ -30,10 +29,22 @@ def _run() -> None:
     migration.import_operator_config(_historical_apps(), None)
 
 
+_FLAG_VALUES: list[tuple[bool, bool, bool]] = [(False, False, False)]
+
+
+@pytest.fixture(autouse=True)
+def _stub_flag_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``notify_*`` columns are gone from the test DB (common/0028), so the migration cannot read them.
+
+    The migration's own ``_flags`` reads a historical model that no longer matches the table. The tests feed it
+    the values a pre-0028 database would hold.
+    """
+    _FLAG_VALUES[0] = (False, False, False)
+    monkeypatch.setattr(migration, "_flags", lambda apps: _FLAG_VALUES[0])
+
+
 def _flags(user: bool, guest: bool, org: bool) -> None:
-    site = SiteSettings.get_solo()
-    site.notify_user_joined, site.notify_guest_user_joined, site.notify_organization_created = user, guest, org
-    site.save()
+    _FLAG_VALUES[0] = (user, guest, org)
 
 
 @pytest.fixture
@@ -107,6 +118,24 @@ def test_discord_url_forms_the_old_sender_accepted(settings: t.Any, suffix: str,
     _run()
     dest = Destination.objects.get(provider="discord")
     assert dest.get_credentials() == {"url": DISCORD_URL, "thread_id": thread_id}
+
+
+def test_import_reads_the_environment_when_the_settings_are_gone(
+    settings: t.Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1685 removed the settings. A database that skipped the releases that defined them still imports."""
+    for name in ("DISCORD_ADMIN_WEBHOOK_URL", "PUSHOVER_APP_TOKEN", "PUSHOVER_USER_KEY"):
+        if hasattr(settings, name):
+            delattr(settings, name)
+    monkeypatch.setenv("DISCORD_ADMIN_WEBHOOK_URL", DISCORD_URL)
+    monkeypatch.setenv("PUSHOVER_APP_TOKEN", APP_TOKEN)
+    monkeypatch.setenv("PUSHOVER_USER_KEY", USER_KEY)
+    _flags(user=True, guest=False, org=False)
+
+    _run()
+
+    assert Destination.objects.get(provider="discord").get_credentials()["url"] == DISCORD_URL
+    assert Destination.objects.get(provider="pushover").target_hint.endswith("WXYZ")
 
 
 def test_nothing_configured_creates_no_destination(settings: t.Any) -> None:
