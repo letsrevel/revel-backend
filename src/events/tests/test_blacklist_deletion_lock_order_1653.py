@@ -21,6 +21,7 @@ from accounts.models import RevelUser
 from events.models import Blacklist, MembershipSubscriptionPlan, MembershipTier, Organization, OrganizationMember
 from events.service import blacklist_service
 from events.service.blacklist_retention import _lock_entries_and_organizations
+from events.service.organization_service.membership import remove_member
 from events.service.subscription import plans as subscription_plans
 from events.service.subscription.offline import open_offline_subscription
 
@@ -101,3 +102,14 @@ def test_ban_locks_subscriptions_before_the_member(
 
     tables = _for_update_tables(ctx.captured_queries)
     assert tables.index("membershipsubscription") < tables.index("organizationmember")
+
+
+def test_remove_member_locks_subscription_then_member_then_record(
+    organization: Organization, member_with_subscription: RevelUser
+) -> None:
+    with CaptureQueriesContext(connection) as ctx:
+        remove_member(organization, member_with_subscription)
+
+    tables = _for_update_tables(ctx.captured_queries)
+    first = {table: tables.index(table) for table in dict.fromkeys(tables)}
+    assert first["membershipsubscription"] < first["organizationmember"] < first["membershiprecord"]
