@@ -33,5 +33,20 @@ def test_integrations_models_are_in_unfold_sidebar() -> None:
     sidebar = t.cast(dict[str, t.Any], settings.UNFOLD["SIDEBAR"])
     navigation: list[dict[str, t.Any]] = sidebar["navigation"]
     links = {str(item["link"]) for group in navigation for item in group["items"] if "link" in item}
-    for model in (PlatformConnection, EventLink, TierLink, WebhookDelivery, ImportJob):
+    for model in (PlatformConnection, EventLink, TierLink, ImportJob):
         assert reverse(f"admin:integrations_{model._meta.model_name}_changelist") in links
+
+
+# Legacy model, superseded by the webhooks Delivery admin, reachable by URL, dropped later.
+HIDDEN_FROM_SIDEBAR = {"webhookdelivery"}
+
+
+def test_hidden_integrations_models_stay_registered() -> None:
+    """Models left out of the sidebar still have a resolvable changelist, and are not linked."""
+    sidebar = t.cast(dict[str, t.Any], settings.UNFOLD["SIDEBAR"])
+    links = {str(item["link"]) for group in sidebar["navigation"] for item in group["items"] if "link" in item}
+    assert HIDDEN_FROM_SIDEBAR == {WebhookDelivery._meta.model_name}
+    for name in HIDDEN_FROM_SIDEBAR:
+        url = reverse(f"admin:integrations_{name}_changelist")
+        assert url.startswith("/admin/integrations/")
+        assert url not in links

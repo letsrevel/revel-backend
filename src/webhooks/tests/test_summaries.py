@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs
 
 import pytest
-from celery import current_app
 
 from accounts.models import RevelUser
 from events.service import admin_recap_service
@@ -260,20 +259,3 @@ def test_celery_task_calls_the_service() -> None:
     with patch.object(summaries, "dispatch_due_summaries", return_value=3) as service:
         assert tasks.dispatch_due_summaries() == 3
     service.assert_called_once_with()
-
-
-def test_old_recap_task_names_stay_registered_and_do_nothing() -> None:
-    import events.tasks  # noqa: F401  # registers the tasks
-
-    names = [
-        "events.tasks.send_daily_admin_recap",
-        "events.tasks.send_admin_recap_pushover",
-        "events.tasks.send_admin_recap_discord",
-    ]
-    assert all(n in current_app.tasks for n in names)
-    with patch("common.safe_http.safe_request") as request, patch("httpx.post") as post:
-        assert current_app.tasks[names[0]]()["status"] == "skipped"
-        assert current_app.tasks[names[1]]("hi")["status"] == "skipped"
-        assert current_app.tasks[names[2]]("hi")["status"] == "skipped"
-    request.assert_not_called()
-    post.assert_not_called()

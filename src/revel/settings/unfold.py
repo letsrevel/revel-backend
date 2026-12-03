@@ -398,7 +398,7 @@ UNFOLD = {
                     {
                         "title": _("Webhook Deliveries"),
                         "icon": "webhook",
-                        "link": reverse_lazy("admin:integrations_webhookdelivery_changelist"),
+                        "link": reverse_lazy("admin:webhooks_delivery_changelist"),
                     },
                     {
                         "title": _("Import Jobs"),

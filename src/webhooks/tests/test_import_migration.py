@@ -2,6 +2,7 @@
 
 import importlib
 import typing as t
+from types import SimpleNamespace
 
 import pytest
 from django.apps.registry import Apps
@@ -31,9 +32,13 @@ def _run() -> None:
 
 
 def _flags(user: bool, guest: bool, org: bool) -> None:
-    site = SiteSettings.get_solo()
-    site.notify_user_joined, site.notify_guest_user_joined, site.notify_organization_created = user, guest, org
-    site.save()
+    """Store the old flags through the historical model, as a database that ran the old code holds them.
+
+    ``common/0028`` keeps the columns (phase 1 of #1685), so the real ``migration._flags`` can read them.
+    """
+    SiteSettings.get_solo()  # make sure the singleton row exists
+    historical: t.Any = _historical_apps().get_model("common", "SiteSettings")
+    historical.objects.update(notify_user_joined=user, notify_guest_user_joined=guest, notify_organization_created=org)
 
 
 @pytest.fixture
@@ -107,6 +112,49 @@ def test_discord_url_forms_the_old_sender_accepted(settings: t.Any, suffix: str,
     _run()
     dest = Destination.objects.get(provider="discord")
     assert dest.get_credentials() == {"url": DISCORD_URL, "thread_id": thread_id}
+
+
+def test_import_reads_the_environment_when_the_settings_are_gone(
+    settings: t.Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1685 removed the settings. A database that skipped the releases that defined them still imports."""
+    for name in ("DISCORD_ADMIN_WEBHOOK_URL", "PUSHOVER_APP_TOKEN", "PUSHOVER_USER_KEY"):
+        if hasattr(settings, name):
+            delattr(settings, name)
+    monkeypatch.setenv("DISCORD_ADMIN_WEBHOOK_URL", DISCORD_URL)
+    monkeypatch.setenv("PUSHOVER_APP_TOKEN", APP_TOKEN)
+    monkeypatch.setenv("PUSHOVER_USER_KEY", USER_KEY)
+    _flags(user=True, guest=False, org=False)
+
+    _run()
+
+    assert Destination.objects.get(provider="discord").get_credentials()["url"] == DISCORD_URL
+    assert Destination.objects.get(provider="pushover").target_hint.endswith("WXYZ")
+
+
+def test_each_flag_maps_to_its_own_event_type(configured: t.Any) -> None:
+    """Only the user flag is on: it must not turn on the guest or organization event types."""
+    _flags(user=True, guest=False, org=False)
+
+    _run()
+
+    assert Destination.objects.get(provider="discord").event_types == ["user.registered"]
+    assert Destination.objects.get(provider="pushover").event_types == [
+        "user.registered",
+        "referral.application_submitted",
+    ]
+
+
+def _fake_apps(site: t.Any) -> t.Any:
+    model = SimpleNamespace(objects=SimpleNamespace(first=lambda: site))
+    return SimpleNamespace(get_model=lambda app, name: model)
+
+
+def test_flag_reader_returns_the_columns_in_order() -> None:
+    """Pin the tuple order of ``_flags`` with a fake historical model."""
+    site = SimpleNamespace(notify_user_joined=True, notify_guest_user_joined=False, notify_organization_created=None)
+    assert migration._flags(_fake_apps(site)) == (True, False, None)
+    assert migration._flags(_fake_apps(None)) == (False, False, False)
 
 
 def test_nothing_configured_creates_no_destination(settings: t.Any) -> None:

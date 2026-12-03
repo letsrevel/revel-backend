@@ -29,10 +29,10 @@ def test_get_solo_is_cached_after_first_call(django_assert_num_queries: t.Any) -
 def test_get_solo_cache_refreshes_on_save(django_assert_num_queries: t.Any) -> None:
     """Saving the singleton refreshes the cache: subsequent reads are correct and query-free."""
     site_settings = SiteSettings.get_solo()
-    site_settings.notify_user_joined = True
+    site_settings.data_retention_days = 45
     site_settings.save()
 
     with django_assert_num_queries(0):
         refreshed = SiteSettings.get_solo()
 
-    assert refreshed.notify_user_joined is True
+    assert refreshed.data_retention_days == 45

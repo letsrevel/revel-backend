@@ -6,7 +6,6 @@ exports, organization). Every task is re-exported here so the historical
 ``from events.tasks import <task>`` import path keeps working.
 """
 
-from events.tasks.admin_recap import send_admin_recap_discord, send_admin_recap_pushover, send_daily_admin_recap
 from events.tasks.announcements import resend_announcements_to_new_signups, send_scheduled_announcements
 from events.tasks.attendees import (
     build_attendee_visibility_flags,
@@ -42,8 +41,6 @@ from events.tasks.invoicing import (
 )
 from events.tasks.member_register import auto_link_member_records, send_member_register_invite
 from events.tasks.organization import (
-    notify_admin_new_organization_discord,
-    notify_admin_new_organization_pushover,
     reset_demo_data,
     send_organization_contact_email_verification,
     send_org_nudges,
@@ -76,9 +73,6 @@ from events.tasks.waitlist import (
 
 __all__ = [
     "link_blacklist_entries_for_user_task",
-    "send_admin_recap_discord",
-    "send_admin_recap_pushover",
-    "send_daily_admin_recap",
     "auto_link_member_records",
     "send_member_register_invite",
     "build_attendee_visibility_flags",
@@ -103,8 +97,6 @@ __all__ = [
     "materialize_series_pass_holders",
     "reconcile_series_pass_tickets",
     "migrate_plan_subscribers",
-    "notify_admin_new_organization_discord",
-    "notify_admin_new_organization_pushover",
     "notify_skipped_fiscal_documents_task",
     "nudge_open_waitlists_task",
     "process_waitlist_for_event_task",

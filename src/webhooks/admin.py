@@ -368,3 +368,42 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
             return TemplateResponse(request, "admin/webhooks/send_test_confirm.html", context)
         self._report_test(request, destination)
         return HttpResponseRedirect(change_url)
+
+
+@admin.register(Delivery)
+class DeliveryAdmin(ModelAdmin):  # type: ignore[misc]
+    """Read-only delivery log. It never shows destination credentials or the event payload."""
+
+    list_display = [
+        "event_type",
+        "destination",
+        "status",
+        "attempts",
+        "last_status",
+        "error_class",
+        "duration_ms",
+        "created_at",
+    ]
+    list_filter = ["status", "destination"]
+    list_select_related = ["event", "destination"]
+    ordering = ["-created_at"]
+    list_per_page = 50
+    fields = [*list_display, "next_attempt_at"]
+    readonly_fields = fields
+
+    @admin.display(description="Event type", ordering="event__type")
+    def event_type(self, obj: Delivery) -> str:
+        """Return the type of the delivered event."""
+        return obj.event.type
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        """Deliveries are written by the engine only."""
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: Delivery | None = None) -> bool:
+        """Deliveries are read-only."""
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: Delivery | None = None) -> bool:
+        """Retention deletes old deliveries, not the admin."""
+        return False

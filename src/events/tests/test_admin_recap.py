@@ -3,7 +3,6 @@
 import typing as t
 from datetime import UTC, datetime
 from decimal import Decimal
-from unittest.mock import patch
 
 import pytest
 from freezegun import freeze_time
@@ -23,7 +22,6 @@ from events.models import (
 )
 from events.service import admin_recap_service
 from events.service.platform_revenue_service import FeeTotals
-from events.tasks import send_admin_recap_discord, send_admin_recap_pushover, send_daily_admin_recap
 
 pytestmark = pytest.mark.django_db
 
@@ -243,11 +241,3 @@ def test_build_with_explicit_window(django_user_model: type[RevelUser]) -> None:
     recap = admin_recap_service.build_daily_recap(NOW, start=start, end=end)
 
     assert (recap.start, recap.end, recap.registered_users) == (start, end, 1)
-
-
-def test_retired_recap_tasks_do_nothing() -> None:
-    with patch("httpx.post") as post:
-        assert send_daily_admin_recap()["reason"] == "moved_to_webhooks"
-        assert send_admin_recap_pushover("hi")["status"] == "skipped"
-        assert send_admin_recap_discord("hi")["status"] == "skipped"
-    post.assert_not_called()
