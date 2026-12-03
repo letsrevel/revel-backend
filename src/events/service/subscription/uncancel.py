@@ -14,6 +14,7 @@ terminalized row (that is what revival is for).
 import stripe
 import structlog
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -106,10 +107,11 @@ def uncancel_subscription(subscription: MembershipSubscription, *, staff: bool =
     # Same lock protocol as cancel/pause/resume: reload under a row lock that is
     # held across the Stripe call, which serializes this mutation against echo
     # webhooks (see docs/engineering-notes.md).
-    subscription = (
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .select_related("plan", "plan__tier", "organization")
-        .get(pk=subscription.pk)
+    subscription = get_object_or_404(
+        MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+            "plan", "plan__tier", "organization"
+        ),
+        pk=subscription.pk,
     )
     if subscription.is_terminal:
         raise HttpError(400, str(_("Cannot resume renewal on a cancelled or expired subscription.")))

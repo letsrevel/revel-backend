@@ -8,6 +8,7 @@ does (``sync_member_from_subscription`` deliberately leaves such members alone).
 
 import structlog
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -150,7 +151,7 @@ def open_offline_subscription(
     if plan.payment_method != MembershipSubscriptionPlan.PaymentMethod.OFFLINE:
         raise ValueError("open_offline_subscription requires an OFFLINE plan")
     # Serialize concurrent opens per user (same lock link_record takes): the second caller finds the first's row.
-    RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+    get_object_or_404(RevelUser.objects.select_for_update(no_key=True), pk=user.pk)
     subscription = (
         MembershipSubscription.objects.filter(user=user, organization_id=plan.tier.organization_id, plan=plan)
         .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)

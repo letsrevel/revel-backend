@@ -10,6 +10,7 @@ import structlog
 from dateutil.parser import isoparse
 from django.db import models as db_models
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from pydantic import BaseModel
 
@@ -158,11 +159,12 @@ def generate_series_events(
         # cannot be applied to the nullable side of an outer join"). We only
         # need to serialize on the series row; the related rows are read
         # under the same transaction but not locked.
-        locked_series = (
+        locked_series = get_object_or_404(
             # NO KEY: only non-key columns change here; a duplicate's deferred FK check (KEY SHARE) must not wait.
-            EventSeries.objects.select_for_update(of=("self",), no_key=True)
-            .select_related("recurrence_rule", "template_event")
-            .get(pk=series.pk)
+            EventSeries.objects.select_for_update(of=("self",), no_key=True).select_related(
+                "recurrence_rule", "template_event"
+            ),
+            pk=series.pk,
         )
 
         if not locked_series.is_active:
@@ -363,7 +365,7 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
     # Re-fetch under a row lock so the append-and-save is atomic with any
     # concurrent cancellation against the same series.
     # NO KEY: ``exdates`` is not a key; a duplicate of an occurrence (KEY SHARE at commit) must not deadlock.
-    locked_series = EventSeries.objects.select_for_update(no_key=True).get(pk=series.pk)
+    locked_series = get_object_or_404(EventSeries.objects.select_for_update(no_key=True), pk=series.pk)
     existing_normalized = _normalize_exdate_set(locked_series.exdates)
     if normalized not in existing_normalized:
         locked_series.exdates = [*locked_series.exdates, normalized]

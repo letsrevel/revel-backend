@@ -10,6 +10,7 @@ import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import F, QuerySet
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -291,10 +292,9 @@ class SeriesPassPurchaseService:
         # The buyer's account row comes before every other lock: see lock_account_for_checkout (#1476).
         lock_account_for_checkout(self.user)
         # of=("self",): the joins only feed the quote under the lock below; they are not locked.
-        locked_pass = (
-            SeriesPass.objects.select_for_update(of=("self",))
-            .select_related("event_series__organization__city")
-            .get(pk=self.series_pass.pk)
+        locked_pass = get_object_or_404(
+            SeriesPass.objects.select_for_update(of=("self",)).select_related("event_series__organization__city"),
+            pk=self.series_pass.pk,
         )
         # Every check before the lock used the series and organization of the first read (#1577). The locked pass
         # row is read again after a lock wait, but the joined series row keeps the statement's snapshot, so the

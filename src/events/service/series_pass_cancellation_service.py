@@ -9,6 +9,7 @@ from uuid import UUID
 import structlog
 from django.db import transaction
 from django.db.models import F, QuerySet
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -259,10 +260,11 @@ def cancel_held_pass(
         # unlocked, so a concurrent cancel (or expiry route) may have committed
         # CANCELLED after the fast-path check above — cancelling again would
         # double-decrement the pass counter and re-release tier capacity.
-        held_pass = (
-            HeldSeriesPass.objects.select_for_update(of=("self",))
-            .select_related("series_pass__event_series__organization", "user")
-            .get(pk=held_pass_pk)
+        held_pass = get_object_or_404(
+            HeldSeriesPass.objects.select_for_update(of=("self",)).select_related(
+                "series_pass__event_series__organization", "user"
+            ),
+            pk=held_pass_pk,
         )
         if held_pass.status == HeldSeriesPass.HeldSeriesPassStatus.CANCELLED:
             return held_pass

@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from django.db import transaction
+from django.http import Http404
 
 from events.models import Event, PotluckItem, TicketTier
 from events.models.mixins import IMAGE_PATH_FIELDS
@@ -159,8 +160,11 @@ def duplicate_event(
     # The image paths come from the locked row: an upload or a thumbnail write on the template takes this lock
     # too, so the copy never names a file that a replace deletes in the meantime.
     # NO KEY: the copy's deferred foreign-key checks (KEY SHARE at commit) must not wait for it. A template that
-    # was deleted meanwhile raises Event.DoesNotExist: its files may already be gone.
-    stored = Event.objects.select_for_update(no_key=True).values_list(*IMAGE_PATH_FIELDS).get(pk=template_event.pk)
+    # was deleted meanwhile answers 404 (#1644): the copy fails rather than name files that may already be gone.
+    try:
+        stored = Event.objects.select_for_update(no_key=True).values_list(*IMAGE_PATH_FIELDS).get(pk=template_event.pk)
+    except Event.DoesNotExist:
+        raise Http404 from None
     copy_kwargs.update(zip(IMAGE_PATH_FIELDS, stored, strict=True))
 
     # Apply shifted date fields.

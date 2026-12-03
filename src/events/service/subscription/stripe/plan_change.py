@@ -13,6 +13,7 @@ from decimal import Decimal
 import stripe
 import structlog
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -430,10 +431,11 @@ def change_online_plan(
     _ensure_new_plan_has_stripe_price(new_plan)
 
     with transaction.atomic():
-        subscription = (
-            MembershipSubscription.objects.select_for_update(of=("self",))
-            .select_related("plan", "plan__tier", "organization", "user")
-            .get(pk=subscription.pk)
+        subscription = get_object_or_404(
+            MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
+                "plan", "plan__tier", "organization", "user"
+            ),
+            pk=subscription.pk,
         )
         _validate_change_plan_state(subscription, new_plan)
         classification = _classify_plan_change(subscription, new_plan)

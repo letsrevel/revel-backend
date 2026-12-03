@@ -11,6 +11,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -360,7 +361,7 @@ def update_poll(poll: Poll, payload: PollUpdateSchema) -> Poll:
             visibility with ``event_id=None``).
     """
     with transaction.atomic():
-        locked = Poll.objects.select_for_update().get(pk=poll.pk)
+        locked = get_object_or_404(Poll.objects.select_for_update(), pk=poll.pk)
         update_data = payload.model_dump(exclude_unset=True)
         tier_ids_vote = update_data.pop("vote_membership_tier_ids", None)
         tier_ids_result = update_data.pop("result_membership_tier_ids", None)
@@ -449,7 +450,7 @@ def open_poll(poll: Poll) -> Poll:
         PollLifecycleError: when the poll is not in ``DRAFT`` status.
     """
     with transaction.atomic():
-        locked = Poll.objects.select_for_update().get(pk=poll.pk)
+        locked = get_object_or_404(Poll.objects.select_for_update(), pk=poll.pk)
         if locked.status != Poll.PollStatus.DRAFT:
             raise PollLifecycleError(str(_("Only DRAFT polls can be opened directly. Use reopen for CLOSED polls.")))
         locked.status = Poll.PollStatus.OPEN
@@ -471,7 +472,7 @@ def close_poll(poll: Poll) -> Poll:
         PollLifecycleError: when the poll is not in ``OPEN`` status.
     """
     with transaction.atomic():
-        locked = Poll.objects.select_for_update().get(pk=poll.pk)
+        locked = get_object_or_404(Poll.objects.select_for_update(), pk=poll.pk)
         if locked.status != Poll.PollStatus.OPEN:
             raise PollLifecycleError(str(_("Only OPEN polls can be closed.")))
         locked.status = Poll.PollStatus.CLOSED
@@ -502,7 +503,7 @@ def reopen_poll(poll: Poll, payload: PollReopenSchema) -> Poll:
             is supplied and the existing ``closes_at`` is missing/past.
     """
     with transaction.atomic():
-        locked = Poll.objects.select_for_update().get(pk=poll.pk)
+        locked = get_object_or_404(Poll.objects.select_for_update(), pk=poll.pk)
         if locked.status != Poll.PollStatus.CLOSED:
             raise PollLifecycleError(str(_("Only CLOSED polls can be reopened.")))
 
@@ -587,7 +588,7 @@ def vote(
     from polls.service import eligibility as _eligibility
 
     with transaction.atomic():
-        poll = Poll.objects.select_for_update().get(pk=poll_id)
+        poll = get_object_or_404(Poll.objects.select_for_update(), pk=poll_id)
 
         if poll.status != Poll.PollStatus.OPEN:
             raise PollNotOpenError()
@@ -634,7 +635,7 @@ def withdraw_vote(*, user: t.Any, poll_id: UUID) -> None:
             ``allow_vote_changes=False``.
     """
     with transaction.atomic():
-        poll = Poll.objects.select_for_update().get(pk=poll_id)
+        poll = get_object_or_404(Poll.objects.select_for_update(), pk=poll_id)
         if poll.status != Poll.PollStatus.OPEN:
             raise PollNotOpenError()
         if not poll.allow_vote_changes:

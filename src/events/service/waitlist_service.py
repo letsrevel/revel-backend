@@ -14,6 +14,7 @@ import typing as t
 import uuid
 
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from common.utils import on_commit_independent
@@ -200,7 +201,7 @@ def create_admin_offer(
     the event is already at capacity, or ``IntegrityError`` (propagated from
     the unique constraint) if the user already has a PENDING offer.
     """
-    event = Event.objects.select_for_update().get(pk=event_id)
+    event = get_object_or_404(Event.objects.select_for_update(), pk=event_id)
 
     if event.effective_capacity > 0:
         attendee_count, pending = _count_attendees_and_pending(event)
@@ -234,8 +235,8 @@ def reactivate_admin_offer(
     ``IntegrityError`` if another PENDING offer for the same (event, user)
     lands between the check and save.
     """
-    event = Event.objects.select_for_update().get(pk=event_id)
-    offer = WaitlistOffer.objects.select_for_update().get(pk=offer_id, event_id=event_id)
+    event = get_object_or_404(Event.objects.select_for_update(), pk=event_id)
+    offer = get_object_or_404(WaitlistOffer.objects.select_for_update(), pk=offer_id, event_id=event_id)
 
     if event.effective_capacity > 0:
         attendee_count, pending = _count_attendees_and_pending(event)

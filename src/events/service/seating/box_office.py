@@ -158,7 +158,7 @@ def sell(
     # The recipient's account row first, as in create_batch (#1476).
     lock_account_for_checkout(recipient)
     # Coarse locks first (tier → event), matching create_batch's order.
-    locked_tier = TicketTier.objects.select_for_update().get(pk=tier.pk)
+    locked_tier = get_object_or_404(TicketTier.objects.select_for_update(), pk=tier.pk)
     service.assert_tier_capacity(locked_tier, 1)
     service.assert_event_capacity(1)
 

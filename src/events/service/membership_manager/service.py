@@ -10,6 +10,7 @@ import uuid
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
 
 from accounts.models import RevelUser
@@ -319,10 +320,11 @@ def advance_application(
         # ``of=("self",)`` so FOR UPDATE locks only the OMR row — the nullable FK joins
         # below would otherwise trigger "FOR UPDATE cannot be applied to the nullable
         # side of an outer join" on Postgres.
-        application = (
-            OrganizationMembershipRequest.objects.select_for_update(of=("self",))
-            .select_related("organization", "tier", "plan", "subscription", "questionnaire_submission", "user")
-            .get(pk=application.pk)
+        application = get_object_or_404(
+            OrganizationMembershipRequest.objects.select_for_update(of=("self",)).select_related(
+                "organization", "tier", "plan", "subscription", "questionnaire_submission", "user"
+            ),
+            pk=application.pk,
         )
 
         service = MembershipEligibilityService(
@@ -464,7 +466,9 @@ def apply_for_membership(
         if not created:
             # Lock and re-check: a concurrent staff decision (or advance) may have closed
             # the row since it was fetched, and a terminal row must never be repointed.
-            application = OrganizationMembershipRequest.objects.select_for_update().get(pk=application.pk)
+            application = get_object_or_404(
+                OrganizationMembershipRequest.objects.select_for_update(), pk=application.pk
+            )
         if not created and application.status == OrganizationMembershipRequest.Status.PENDING:
             update_fields: list[str] = []
             # A re-POST with a (validated) different submission repoints the row, so a
@@ -501,10 +505,11 @@ def cancel_application(application: OrganizationMembershipRequest) -> Organizati
                 if linked_id is not None:
                     MembershipSubscription.objects.select_for_update(of=("self",)).filter(pk=linked_id).first()
                 # Same row lock as advance_application: a concurrent advance cannot link a subscription after we read.
-                locked = (
-                    OrganizationMembershipRequest.objects.select_for_update(of=("self",))
-                    .select_related("organization", "tier", "plan", "subscription")
-                    .get(pk=application.pk)
+                locked = get_object_or_404(
+                    OrganizationMembershipRequest.objects.select_for_update(of=("self",)).select_related(
+                        "organization", "tier", "plan", "subscription"
+                    ),
+                    pk=application.pk,
                 )
                 if locked.subscription_id != linked_id and not last_attempt:
                     linked_id = locked.subscription_id

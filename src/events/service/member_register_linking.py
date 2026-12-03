@@ -399,7 +399,10 @@ def claim_invite(token: str, user: RevelUser) -> LinkResult | None:
     record = get_record_for_invite_token(token)
     if record is None:
         return None
-    result = link_record(record, user, token=token)
+    try:
+        result = link_record(record, user, token=token)
+    except RevelUser.DoesNotExist, MembershipRecord.DoesNotExist:
+        return None  # the claimant or the record was deleted since the lookup (#1644): "not found"
     logger.info(
         "member_register_invite_claimed", record_id=str(record.pk), user_id=str(user.pk), outcome=result.outcome
     )

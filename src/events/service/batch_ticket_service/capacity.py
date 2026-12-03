@@ -8,6 +8,7 @@ The buyer-side half — per-user limits and tier access — lives in :mod:`.elig
 import typing as t
 from uuid import UUID
 
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -130,7 +131,7 @@ class CapacityMixin(BatchTicketContext):
 
         # Lock the Event row to serialize against process_waitlist_for_event
         # and other capacity-modifying flows.
-        self.event = Event.objects.select_for_update().get(pk=self.event.pk)
+        self.event = get_object_or_404(Event.objects.select_for_update(), pk=self.event.pk)
 
         available = event_seats_available(self.event, self.user, effective_cap)
         if available <= 0:

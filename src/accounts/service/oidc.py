@@ -24,6 +24,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
@@ -556,7 +557,7 @@ def unlink_identity(user: RevelUser, provider: str) -> None:
     Serialised per user (row lock) so two concurrent unlinks cannot both see "another
     identity remains" and strand the account.
     """
-    RevelUser.objects.select_for_update().get(pk=user.pk)
+    get_object_or_404(RevelUser.objects.select_for_update(), pk=user.pk)
     identity = user.external_identities.filter(provider=provider).first()
     if identity is None:
         raise Http404("Unknown identity.")

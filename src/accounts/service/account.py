@@ -6,6 +6,7 @@ import pyotp
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -540,11 +541,14 @@ def convert_guest(user: RevelUser, *, reactivate: bool = False) -> bool:
     Returns:
         True only when this call actually converted the user.
     """
-    current = (
-        RevelUser.objects.select_for_update()
-        .values("guest", "email_verified", "is_active", "deletion_requested_at")
-        .get(pk=user.pk)
-    )
+    try:
+        current = (
+            RevelUser.objects.select_for_update()
+            .values("guest", "email_verified", "is_active", "deletion_requested_at")
+            .get(pk=user.pk)
+        )
+    except RevelUser.DoesNotExist:  # deleted since the caller loaded it (#1644)
+        raise Http404 from None
     # A guest whose deletion is pending (#1476) is not converted by a reactivating login: it stays inactive.
     if not current["guest"] or (reactivate and current["deletion_requested_at"] is not None):
         user.guest, user.email_verified, user.is_active = (
@@ -720,9 +724,12 @@ def confirm_email_change(token: str) -> RevelUser:
             # Re-check under the row lock: a credential reset that committed after the unlocked
             # check above (it holds this lock while it runs) must still void the link. Read the
             # previous address here too: another confirmation can have changed it meanwhile.
-            changed_at, old_email = (
-                RevelUser.objects.select_for_update().values_list("credentials_changed_at", "email").get(pk=user.pk)
-            )
+            try:
+                changed_at, old_email = (
+                    RevelUser.objects.select_for_update().values_list("credentials_changed_at", "email").get(pk=user.pk)
+                )
+            except RevelUser.DoesNotExist:  # deleted since the token was read (#1644)
+                raise Http404 from None
             superseded = bool(changed_at and payload.iat < changed_at)
             if not superseded:
                 blacklist_token(token)

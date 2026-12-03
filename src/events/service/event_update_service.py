@@ -321,7 +321,7 @@ def update_status(
         EventRefundsStartedError: On an un-cancel attempt after the bulk
             refund sweep already started for this event.
     """
-    event = models.Event.objects.select_for_update().get(pk=event.pk)
+    event = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
     old_status = event.status
     if old_status == models.Event.EventStatus.CANCELLED and new_status != models.Event.EventStatus.CANCELLED:
         if event.tickets_refund_started_at is not None:

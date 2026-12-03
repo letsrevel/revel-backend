@@ -8,6 +8,7 @@ from uuid import UUID
 import structlog
 from django.db import transaction
 from django.db.models import F
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -276,10 +277,9 @@ def confirm_held_pass_payment(held_pass: HeldSeriesPass) -> HeldSeriesPass:
     # Re-read under a row lock and re-check PENDING: the caller's instance is
     # unlocked, so two concurrent confirms (or a confirm/cancel interleave) could
     # both pass an unlocked check and double-send the purchase notification.
-    held_pass = (
-        HeldSeriesPass.objects.select_for_update(of=("self",))
-        .select_related("series_pass", "user")
-        .get(pk=held_pass.pk)
+    held_pass = get_object_or_404(
+        HeldSeriesPass.objects.select_for_update(of=("self",)).select_related("series_pass", "user"),
+        pk=held_pass.pk,
     )
     if held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.PENDING:
         raise HttpError(400, str(_("This held pass is not pending.")))

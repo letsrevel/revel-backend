@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Read-only **Webhook Deliveries** admin for the webhooks engine. The admin sidebar link opens it. The old `integrations` delivery list stays available at its URL.
 
+### Fixed
+
+- API: a request that fails with an unexpected error (500) now saves nothing. Its earlier changes are undone, and the emails and background tasks that it queued to run after the save are not sent.
+  - An error that the API answers with a defined status (for example 400, 409, 502 or 503) works as before.
+- API: a change to an item that someone deletes at the same moment now answers 404, not 500.
+
 ### Deployment
 
 - Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.

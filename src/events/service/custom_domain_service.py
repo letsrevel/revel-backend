@@ -20,6 +20,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection, transaction
 from django.db.models import Exists, OuterRef
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -458,7 +459,7 @@ def request_domain(organization: Organization, hostname: str) -> OrganizationDom
     try:
         with transaction.atomic():
             # Serialize with other requests of this organization and re-check under the lock.
-            locked = Organization.objects.select_for_update().get(pk=organization.pk)
+            locked = get_object_or_404(Organization.objects.select_for_update(), pk=organization.pk)
             if _live_domain_exists(locked):
                 raise CustomDomainConflictError(str(_("This organization already has a pending or active domain.")))
             # Platform-wide limit: an advisory lock (held to the end of the transaction) makes check + insert

@@ -10,6 +10,7 @@ from uuid import UUID
 import structlog
 from django.db import transaction
 from django.db.models import F, Q, QuerySet
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -441,7 +442,10 @@ def send_announcement(announcement: Announcement) -> int:
     Raises:
         ValueError: If the announcement is not DRAFT or SCHEDULED.
     """
-    announcement = Announcement.objects.select_related("organization").select_for_update().get(pk=announcement.pk)
+    # A 404, not a 500, when a concurrent delete removed the row (#1644). The sweep task holds this lock already.
+    announcement = get_object_or_404(
+        Announcement.objects.select_related("organization").select_for_update(), pk=announcement.pk
+    )
 
     sendable = (Announcement.AnnouncementStatus.DRAFT, Announcement.AnnouncementStatus.SCHEDULED)
     if announcement.status not in sendable:

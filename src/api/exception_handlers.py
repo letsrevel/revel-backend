@@ -16,11 +16,25 @@ from ninja.responses import Response
 logger = structlog.get_logger(__name__)
 
 
+def _roll_back_the_request() -> None:
+    """Mark the request transaction (``ATOMIC_REQUESTS``) for rollback, so it saves and sends nothing.
+
+    Ninja handles the exception inside the view, so the request block sees a normal return and would commit the
+    writes made before the failure and run the request's ``on_commit`` callbacks. The guard skips a caller that is
+    not in a transaction.
+    """
+    if transaction.get_connection().in_atomic_block:
+        transaction.set_rollback(True)
+
+
 def handle_general_exception(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
     """Handle a general exception.
 
     Logs the exception to the observability stack (Loki) with full context.
     Alerts should be configured in Grafana based on error rates and patterns.
+
+    The request saves nothing: its writes are rolled back and its ``on_commit`` callbacks do not run (#1627).
+    A handler that an app maps to a status keeps the request's writes.
 
     Args:
         request: The incoming HTTP request.
@@ -63,6 +77,8 @@ def handle_general_exception(request: HttpRequest, exc: Exception | t.Type[Excep
         exception_message=str(exc),
     )
 
+    _roll_back_the_request()
+
     # Return response
     data = {"detail": str(_("Internal Server Error."))}
     if settings.DEBUG:  # pragma: no cover
@@ -82,7 +98,7 @@ def handle_operational_error(request: HttpRequest, exc: Exception | t.Type[Excep
     transaction (``ATOMIC_REQUESTS``) would still commit: the writes before an inner savepoint, and the request's
     ``on_commit`` callbacks. So the handler marks the request transaction for rollback: nothing of the request is
     saved or sent, and the client can send it again. The row locks of the series pass coverage checks have one
-    documented deadlock case (#1618).
+    documented deadlock case (#1618). The 500 of another database error rolls back too (#1627).
 
     Returns:
         ``{"detail": <message>, "code": "concurrent_change"}`` with status 409, or the general 500.
@@ -91,8 +107,7 @@ def handle_operational_error(request: HttpRequest, exc: Exception | t.Type[Excep
     # psycopg3 exposes the SQLSTATE as ``sqlstate``; psycopg2 called it ``pgcode``.
     if DEADLOCK_SQLSTATE not in {getattr(cause, "sqlstate", None), getattr(cause, "pgcode", None)}:
         return handle_general_exception(request, exc)
-    if transaction.get_connection().in_atomic_block:
-        transaction.set_rollback(True)
+    _roll_back_the_request()
     logger.warning("deadlock_retryable", method=request.method, path=request.path)
     detail = str(_("Another change to the same item happened at the same time. Please try again."))
     return Response(status=409, data={"detail": detail, "code": DEADLOCK_CODE})

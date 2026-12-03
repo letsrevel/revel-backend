@@ -13,6 +13,7 @@ from decimal import Decimal
 import structlog
 from django.db import transaction
 from django.db.models import ProtectedError
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -148,10 +149,9 @@ def update_plan(
     # DEFERRABLE INITIALLY DEFERRED, so the FOR KEY SHARE is taken at commit,
     # after this check.) ``of=("self",)`` keeps the tier/org rows unlocked
     # across the Stripe calls below.
-    plan = (
-        MembershipSubscriptionPlan.objects.select_for_update(of=("self",))
-        .select_related("tier__organization")
-        .get(pk=plan.pk)
+    plan = get_object_or_404(
+        MembershipSubscriptionPlan.objects.select_for_update(of=("self",)).select_related("tier__organization"),
+        pk=plan.pk,
     )
 
     new_unit = fields.get("period_unit", plan.period_unit)

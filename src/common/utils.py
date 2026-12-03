@@ -12,6 +12,7 @@ from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.db import IntegrityError, models, transaction
 from django.db.models.fields.files import FieldFile
 from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from django.template import Context
 from django.template.loader import get_template
 from django.utils.translation import gettext_lazy as _
@@ -200,7 +201,8 @@ def update_db_instance(
     **kwargs: t.Any,
 ) -> T:
     """Updates a DB instance given a Pydantic payload, safely within a select_for_update lock."""
-    instance = instance.__class__.objects.select_for_update().get(pk=instance.pk)  # type: ignore[attr-defined]
+    # A concurrent delete since the caller loaded the row is a 404, not a 500 (#1644).
+    instance = get_object_or_404(instance.__class__.objects.select_for_update(), pk=instance.pk)  # type: ignore[attr-defined]
     data = (
         payload.model_dump(exclude_unset=exclude_unset, exclude_defaults=exclude_defaults, exclude=exclude)
         if payload
