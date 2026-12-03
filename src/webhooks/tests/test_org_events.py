@@ -408,6 +408,29 @@ class TestTicketCancelled:
         assert cancelled.payload["source"] == "user"
         assert cancelled.payload["refund_amount"] is None
 
+    def test_cancelling_a_never_paid_pending_ticket_emits_nothing(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+        event: Event,
+    ) -> None:
+        """No ticket.sold was ever sent for a PENDING reservation, so no ticket.cancelled follows."""
+        event.start = timezone.now() + timedelta(hours=72)
+        event.end = event.start + timedelta(hours=1)
+        event.save(update_fields=["start", "end"])
+        tier = tier_factory(
+            payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"), allow_user_cancellation=True
+        )
+        by_organizer = ticket_factory(tier=tier, status=Ticket.TicketStatus.PENDING)
+        by_user = ticket_factory(tier=tier, status=Ticket.TicketStatus.PENDING)
+
+        ticket_service.cancel_offline_ticket(by_organizer, cancelled_by=organization_owner_user)
+        cancellation_service.cancel_ticket_by_user(by_user, by_user.user, reason="moved", now=timezone.now())
+
+        assert Ticket.objects.filter(status=Ticket.TicketStatus.CANCELLED).count() == 2
+        assert _events("ticket.cancelled") == []
+
     def test_a_pending_online_payment_that_is_cancelled_by_stripe_emits_nothing(self, pending_payment: Payment) -> None:
         Payment.objects.filter(pk=pending_payment.pk).update(stripe_payment_intent_id="pi_gone")
         handle_event(_stripe_event("payment_intent.canceled", {"id": "pi_gone"}, "evt_pi"))

@@ -214,7 +214,7 @@ emit never rolls back the ticket, payment or RSVP write.
 | Type | Sent when | Dedup key |
 |---|---|---|
 | `ticket.sold` | Tickets become active: free checkout, paid online checkout (`checkout.session.completed`), offline confirmation, at-the-door checkout, box office (`source` `comp` or `box_office`). One event per event in the cart, with one line per tier. A pending offline or at-the-door reservation sends nothing. | `ticket.sold:<lowest ticket id of the cart>` |
-| `ticket.cancelled` | A user cancels a ticket, or an organizer cancels one. `source` is `user` or `organizer`. The event-cancellation sweep sends nothing (the summary counts these tickets). | `ticket.cancelled:<ticket id>` |
+| `ticket.cancelled` | A user cancels a ticket, or an organizer cancels one. `source` is `user` or `organizer`. Cancelling a pending reservation that was never paid sends nothing, because no `ticket.sold` was sent for it. The event-cancellation sweep sends nothing (the summary counts these tickets). | `ticket.cancelled:<ticket id>` |
 | `ticket.refunded` | A Stripe `Refund` row becomes succeeded (partial refunds too), or an organizer marks an offline payment as refunded. | `ticket.refunded:<refund id>`, `ticket.refunded:offline:<payment id>` |
 | `payment.disputed` | A Stripe dispute is opened or closed. It never has a name, and `event` is `null`. | `payment.disputed:<Stripe dispute id>:<opened or closed>` |
 | `series_pass.sold` | A series pass becomes active (free, online or offline). | `series_pass.sold:<held pass id>` |

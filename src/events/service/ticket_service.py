@@ -720,10 +720,9 @@ def lock_tier_then_ticket(tickets: QuerySet[Ticket]) -> list[Ticket]:
 def _cancel_offline_ticket_core(ticket: Ticket, *, cancelled_by: RevelUser, reason: str) -> None:
     """Apply the shared cancellation primitive: tier decrement + ticket cancel fields + waitlist enqueue.
 
-    This mutates ``ticket`` in place (status, cancelled_at, cancelled_by, cancellation_source,
-    cancellation_reason). It must be called inside a ``transaction.atomic()`` block by the caller
-    (``cancel_offline_ticket`` / ``mark_offline_ticket_refunded`` / ``admin_cancel_ticket``) with the
-    tier and ticket rows already locked (``lock_tier_then_ticket``) to prevent concurrent double-decrement.
+    This mutates ``ticket`` in place (status, cancelled_at, cancelled_by, cancellation_source, cancellation_reason).
+    Call it inside a ``transaction.atomic()`` block (``cancel_offline_ticket`` / ``mark_offline_ticket_refunded`` /
+    ``admin_cancel_ticket``) with the tier and ticket rows locked (``lock_tier_then_ticket``): no double-decrement.
 
     The tier decrement uses ``F("quantity_sold") - 1`` guarded by ``quantity_sold__gt=0`` so the
     counter can never drop below zero (race-safe and floor-safe).
@@ -753,7 +752,8 @@ def _cancel_offline_ticket_core(ticket: Ticket, *, cancelled_by: RevelUser, reas
         discount_code_service.release_discount_uses([ticket.discount_code_id])
 
     enqueue_waitlist_processing(ticket.event_id)
-    org_events.emit_ticket_cancelled(ticket, "organizer")
+    if not was_pending:  # A never-paid reservation was never sold: no ticket.cancelled.
+        org_events.emit_ticket_cancelled(ticket, "organizer")
 
 
 @transaction.atomic
