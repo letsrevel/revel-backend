@@ -59,17 +59,35 @@ def _event_ref(event: "Event") -> co.EventRef:
     return co.EventRef(id=str(event.id), name=event.name, slug=event.slug)
 
 
-def _who(user: "RevelUser | None", registered_at: t.Any, guest_name: str = "") -> dict[str, t.Any]:
+def _who(
+    user: "RevelUser | None", registered_at: t.Any, guest_name: str = "", staff_made_in: "Organization | None" = None
+) -> dict[str, t.Any]:
     """The attendee fields. ``user`` can be None for a deleted sender.
 
     A name that holds ``@`` is dropped: an account name or a box-office name can be an email address.
+    ``staff_made_in`` is the organization of a staff-made row (a box-office ticket, a staff RSVP). Such a row
+    shows staff only what staff supplied (ADR-0020), so the account's own name is used only when the holder is
+    known to that organization through their own acts.
     """
-    names = [n for n in (guest_name, user.get_display_name() if user else "") if n and "@" not in n]
+    account_name = user.get_display_name() if user else ""
+    if user and staff_made_in is not None:
+        from events.service.holder_visibility import is_known_holder
+
+        if not is_known_holder(staff_made_in, user):
+            account_name = ""
+    names = [n for n in (guest_name, account_name) if n and "@" not in n]
     return {
         "attendee_name": names[0] if names else None,
         "user_id": str(user.id) if user else None,
         "registered_at": registered_at,
     }
+
+
+def _staff_sold(ticket: "Ticket") -> bool:
+    """Whether the box office issued the ticket (a sale or a comp): a staff-made row."""
+    from events.utils.holder_visibility import STAFF_SALE_SOURCES
+
+    return ticket.sale_source in STAFF_SALE_SOURCES
 
 
 def _safe_emit(
@@ -141,7 +159,12 @@ def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event"
         currency=amounts[first.id][1],
         source=source,
         dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
-        **_who(first.user, min(tk.created_at for tk in group), first.guest_name if len(group) == 1 else ""),
+        **_who(
+            first.user,
+            min(tk.created_at for tk in group),
+            first.guest_name if len(group) == 1 else "",
+            event.organization if _staff_sold(first) else None,
+        ),
     )
 
 
@@ -163,7 +186,9 @@ def emit_ticket_cancelled(
             refund_amount=refund_amount,
             currency=currency,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
-            **_who(ticket.user, ticket.created_at, ticket.guest_name),
+            **_who(
+                ticket.user, ticket.created_at, ticket.guest_name, event.organization if _staff_sold(ticket) else None
+            ),
         ),
         f"{co.TICKET_CANCELLED}:{ticket.id}",
     )
@@ -184,7 +209,9 @@ def _refunded(payment: "Payment", amount: Decimal, key: str) -> None:
             currency=payment.currency,
             partial=(payment.refund_amount or Decimal(0)) < payment.amount,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
-            **_who(ticket.user, ticket.created_at, ticket.guest_name),
+            **_who(
+                ticket.user, ticket.created_at, ticket.guest_name, event.organization if _staff_sold(ticket) else None
+            ),
         ),
         key,
     )
@@ -274,13 +301,16 @@ def emit_rsvp_deleted(rsvp: "EventRSVP") -> None:
 
 
 def _rsvp_payload(rsvp: "EventRSVP", status: str, previous_status: str | None) -> co.RsvpUpdatedPayload:
+    from events.models import EventRSVP
+
     event = rsvp.event
+    staff_made = rsvp.source == EventRSVP.Source.STAFF
     return co.RsvpUpdatedPayload(
         event=_event_ref(event),
         status=t.cast(t.Any, status),
         previous_status=previous_status,
         dashboard_url=_url(event.organization, f"/events/{event.id}/attendees"),
-        **_who(rsvp.user, rsvp.created_at),
+        **_who(rsvp.user, rsvp.created_at, staff_made_in=event.organization if staff_made else None),
     )
 
 

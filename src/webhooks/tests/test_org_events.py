@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 import stripe
+from django.db import connection
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -96,6 +97,15 @@ def _session_event(event_type: str, event_id: str, session_id: str = "cs_org_1")
 # --- ticket.sold -----------------------------------------------------------------------------------------------
 
 
+def _database_error(*args: t.Any, **kwargs: t.Any) -> None:
+    """Fail inside the database, as a broken outbox insert would: Postgres aborts the transaction.
+
+    Only the savepoint around the emit keeps the caller's later queries working.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 / 0")
+
+
 class TestTicketSold:
     def test_online_success_emits_once_and_replays_add_nothing(self, pending_payment: Payment) -> None:
         handle_event(_session_event("checkout.session.completed", "evt_a"))
@@ -142,7 +152,7 @@ class TestTicketSold:
         assert sold.dedup_key == f"ticket.sold:{min(str(pending_payment.ticket_id), str(second.id))}"
 
     def test_a_failing_emit_does_not_roll_back_the_payment(self, pending_payment: Payment) -> None:
-        with mock.patch("webhooks.service.org_events.emit", side_effect=RuntimeError("boom")):
+        with mock.patch("webhooks.service.org_events.emit", side_effect=_database_error):
             handle_event(_session_event("checkout.session.completed", "evt_boom"))
 
         pending_payment.refresh_from_db()
@@ -285,6 +295,43 @@ class TestTicketSold:
 
         assert sorted(e.payload["source"] for e in _events("ticket.sold")) == ["box_office", "comp"]
 
+    def test_a_box_office_ticket_never_names_an_unknown_holder(
+        self, event: Event, member_user: RevelUser, django_user_model: t.Any
+    ) -> None:
+        """Staff gave only an email: the account's own name stays out of every event of that ticket (ADR-0020)."""
+        from events.models import OrganizationMember, Venue, VenueSeat, VenueSector
+        from events.service.seating import box_office
+
+        OrganizationMember.objects.create(organization=event.organization, user=member_user)  # a known holder
+        stranger = django_user_model.objects.create_user(
+            username="stranger@example.com", email="stranger@example.com", first_name="Real", last_name="Name"
+        )
+        venue = Venue.objects.create(organization=event.organization, name="Hall")
+        sector = VenueSector.objects.create(venue=venue, name="Stalls")
+        seats = [
+            VenueSeat.objects.create(sector=sector, label=f"A{i}", row_label="A", number=i, adjacency_index=i - 1)
+            for i in range(1, 3)
+        ]
+        event.venue = venue
+        event.save(update_fields=["venue"])
+        tier = TicketTier.objects.create(
+            event=event, name="Stalls", price=Decimal("0"), payment_method=TicketTier.PaymentMethod.OFFLINE
+        )
+
+        unknown = box_office.sell(
+            event, tier, seat_id=seats[0].id, payment_method=TicketTier.PaymentMethod.FREE, recipient=stranger
+        )
+        box_office.sell(
+            event, tier, seat_id=seats[1].id, payment_method=TicketTier.PaymentMethod.FREE, recipient=member_user
+        )
+        ticket_service.cancel_offline_ticket(unknown, cancelled_by=event.organization.owner)
+
+        by_user = {e.payload["user_id"]: e for e in _events("ticket.sold")}
+        assert by_user[str(stranger.id)].payload["attendee_name"] is None
+        assert by_user[str(member_user.id)].payload["attendee_name"] == member_user.get_display_name()
+        (cancelled,) = _events("ticket.cancelled")
+        assert cancelled.payload["attendee_name"] is None
+
 
 # --- ticket.cancelled ------------------------------------------------------------------------------------------
 
@@ -410,7 +457,7 @@ class TestTicketRefunded:
         assert len(_events("ticket.refunded")) == 1
 
     def test_a_failing_emit_does_not_stop_the_refund(self, paid: Payment) -> None:
-        with mock.patch("webhooks.service.org_events.emit", side_effect=RuntimeError("boom")):
+        with mock.patch("webhooks.service.org_events.emit", side_effect=_database_error):
             handle_event(_charge_refunded("evt_boom", 4000))
         paid.refresh_from_db()
         assert paid.status == Payment.PaymentStatus.REFUNDED
