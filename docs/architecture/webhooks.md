@@ -243,6 +243,8 @@ when `webhooks.attendee_names.may_share_attendee_name` returns true. All of thes
    `attendee_names_terms_version` equals the current `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`.
 3. The registration time is at or after the later of `attendee_names_enabled_at` and the notice date. Names of
    earlier registrations are never sent (no back-fill).
+   When you turn `WEBHOOKS_ORG_ENABLED` back on, set `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` to the switch-on time.
+   While the flag is off no organization shows the notice, and the code does not track that window.
 4. The attendee has no `AttendeeNameObjection`.
 
 The check runs when the message is rendered, so an objection or a switch-off also covers queued events.
