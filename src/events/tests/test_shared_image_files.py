@@ -9,6 +9,7 @@ from django.contrib import admin as django_admin
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.http import Http404
 
 from common.service.upload_service import safe_save_uploaded_file
 from common.thumbnails.files import delete_unreferenced_files, stored_image_paths
@@ -60,7 +61,7 @@ def test_a_duplicate_of_a_deleted_template_is_refused(template: Event) -> None:
     loaded = Event.objects.get(pk=template.pk)
     Event.objects.filter(pk=template.pk).delete()
 
-    with pytest.raises(Event.DoesNotExist):
+    with pytest.raises(Http404):  # a 404 for the API (#1644); the copy still fails
         duplicate_event(loaded, "Copy", template.start + timedelta(days=7))
 
 
