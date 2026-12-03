@@ -204,14 +204,15 @@ def emit_ticket_cancelled(
     )
 
 
-def _refunded(ticket: "Ticket", amount: Decimal, currency: str, partial: bool, key: str) -> None:
+def _refunded(ticket: "Ticket", amount: Decimal, money: t.Callable[[], tuple[str, bool]], key: str) -> None:
+    """Emit ``ticket.refunded``. ``money`` returns ``(currency, partial)`` and runs inside the emit savepoint."""
     if ticket.held_pass_id is not None:
         return  # A series-pass refund has one pass-level notice.
     event = ticket.event
-    _safe_emit(
-        co.TICKET_REFUNDED,
-        event.organization,
-        lambda: co.TicketRefundedPayload(
+
+    def build() -> co.TicketRefundedPayload:
+        currency, partial = money()
+        return co.TicketRefundedPayload(
             event=_event_ref(event),
             tier=ticket.tier.name,
             amount=amount,
@@ -219,9 +220,9 @@ def _refunded(ticket: "Ticket", amount: Decimal, currency: str, partial: bool, k
             partial=partial,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
             **_who(ticket.user, ticket.created_at, event.organization if _staff_sold(ticket) else None),
-        ),
-        key,
-    )
+        )
+
+    _safe_emit(co.TICKET_REFUNDED, event.organization, build, key)
 
 
 @_when_enabled
@@ -229,7 +230,7 @@ def emit_ticket_refunded(refund: "Refund") -> None:
     """Emit ``ticket.refunded`` for a Stripe refund row that is SUCCEEDED. Call it after the payment totals sync."""
     payment = refund.payment
     partial = (payment.refund_amount or Decimal(0)) < payment.amount
-    _refunded(payment.ticket, refund.amount, payment.currency, partial, f"{co.TICKET_REFUNDED}:{refund.id}")
+    _refunded(payment.ticket, refund.amount, lambda: (payment.currency, partial), f"{co.TICKET_REFUNDED}:{refund.id}")
 
 
 @_when_enabled
@@ -240,8 +241,12 @@ def emit_offline_ticket_refunded(ticket: "Ticket", amount: Decimal | None) -> No
     """
     if not amount:
         return
-    paid, currency = _ticket_amounts([ticket])[ticket.id]
-    _refunded(ticket, amount, currency, amount < paid, f"{co.TICKET_REFUNDED}:offline:{ticket.id}")
+
+    def money() -> tuple[str, bool]:
+        paid, currency = _ticket_amounts([ticket])[ticket.id]
+        return currency, amount < paid
+
+    _refunded(ticket, amount, money, f"{co.TICKET_REFUNDED}:offline:{ticket.id}")
 
 
 @_when_enabled

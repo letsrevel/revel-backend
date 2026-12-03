@@ -632,6 +632,22 @@ class TestTicketRefunded:
         assert Decimal(str(event.payload["amount"])) == Decimal("15.00")
         assert len(_events("ticket.cancelled")) == 1
 
+    def test_a_failing_amount_lookup_does_not_stop_the_offline_refund(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+    ) -> None:
+        tier = tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.ACTIVE)
+
+        with mock.patch("webhooks.service.org_events._ticket_amounts", side_effect=_database_error):
+            ticket_service.mark_offline_ticket_refunded(ticket, cancelled_by=organization_owner_user)
+
+        ticket.refresh_from_db()
+        assert ticket.status == Ticket.TicketStatus.CANCELLED
+        assert _events("ticket.refunded") == []
+
     def test_a_partial_offline_refund_is_marked_partial(
         self,
         ticket_factory: t.Callable[..., Ticket],
