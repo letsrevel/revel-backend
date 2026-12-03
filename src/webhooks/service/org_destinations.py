@@ -159,6 +159,31 @@ def _apply_summary_and_names(
     return fields
 
 
+def _apply_changes(
+    destination: Destination,
+    *,
+    name: str | None,
+    event_types: list[str] | None,
+    values: dict[str, t.Any],
+    include_attendee_names: bool | None,
+    terms_version: str | None,
+    actor: RevelUser | None,
+) -> list[str]:
+    """Apply an update to a destination whose notice inputs were reloaded under the row lock. Return the fields."""
+    fields = ["updated_at"]
+    counted_before = counts_for_notice(destination)
+    if name is not None:
+        destination.name = name
+        fields.append("name")
+    if event_types is not None:
+        destination.event_types = event_types
+        fields.append("event_types")
+    fields += _apply_summary_and_names(
+        destination, values, include_attendee_names=include_attendee_names, terms_version=terms_version, actor=actor
+    )
+    return fields + restamp_if_notice_starts(destination, counted_before)
+
+
 def create_destination(
     organization: Organization,
     *,
@@ -199,13 +224,15 @@ def create_destination(
         send_empty_summary=send_empty_summary,
     )
     if include_attendee_names:
-        _turn_attendee_names_on(destination, accept_attendee_names_terms_version, actor)
+        _check_attendee_names_gate(accept_attendee_names_terms_version)  # Fail before the online credential check.
     _apply_credentials(destination, credentials)
     with transaction.atomic():
         Organization.objects.select_for_update().get(pk=organization.pk)
         count = organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).count()
         if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
             raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))
+        if include_attendee_names:  # Stamp last, so the credential check is not inside the window.
+            _turn_attendee_names_on(destination, accept_attendee_names_terms_version, actor)
         destination.save()
         notify_destination_changed(destination, ACTION_CREATED)
     return destination
@@ -247,42 +274,38 @@ def update_destination(
         raise _operator_locked()
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
-    fields = ["updated_at"]
-    counted_before = counts_for_notice(destination)
-    if name is not None:
-        destination.name = name
-        fields.append("name")
-    if event_types is not None:
-        destination.event_types = validate_event_types(event_types)
-        fields.append("event_types")
-    fields += _apply_summary_and_names(
-        destination,
-        {
-            "summary_cadence": summary_cadence,
-            "summary_hour": summary_hour,
-            "timezone": timezone_name,
-            "send_empty_summary": send_empty_summary,
-        },
-        include_attendee_names=include_attendee_names,
-        terms_version=accept_attendee_names_terms_version,
-        actor=actor,
-    )
-    fields += restamp_if_notice_starts(destination, counted_before)
+    new_event_types = validate_event_types(event_types) if event_types is not None else None
     target_changed = False
     if credentials is not None:
         snapshot = destination.get_credentials()
         # The online Pushover check runs here, outside the row lock.
         _apply_credentials(destination, credentials)
         target_changed = _target_credentials(destination.get_credentials()) != _target_credentials(snapshot)
-        fields += ["credentials", "target_hint"]
     with transaction.atomic():
-        locked = Destination.objects.select_for_update().only("credentials", "disabled_reason").get(pk=destination.pk)
+        locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
         if credentials is not None:
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
                 raise DestinationChangedError(str(_("The destination was changed meanwhile. Reload and try again.")))
+        # The notice inputs were reloaded under the row lock, so counted_before and the stamp are not stale.
+        fields = _apply_changes(
+            destination,
+            name=name,
+            event_types=new_event_types,
+            values={
+                "summary_cadence": summary_cadence,
+                "summary_hour": summary_hour,
+                "timezone": timezone_name,
+                "send_empty_summary": send_empty_summary,
+            },
+            include_attendee_names=include_attendee_names,
+            terms_version=accept_attendee_names_terms_version,
+            actor=actor,
+        )
+        if credentials is not None:
+            fields += ["credentials", "target_hint"]
         destination.save(update_fields=fields)
         if target_changed:
             notify_destination_changed(destination, ACTION_TARGET_CHANGED)

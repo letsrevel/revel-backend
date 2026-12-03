@@ -388,3 +388,45 @@ def test_enable_restamping_keeps_the_stamp_of_a_destination_that_counted(organiz
     destination_service.enable_restamping(dest)
     dest.refresh_from_db()
     assert dest.attendee_names_enabled_at == stamp
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_the_opt_in_stamp_is_not_earlier_than_the_credential_check(organization: Organization) -> None:
+    checked: list[datetime.datetime] = []
+    with patch(
+        "webhooks.service.destinations.validate_pushover_credentials",
+        side_effect=lambda *_a, **_k: checked.append(timezone.now()),
+    ):
+        dest = org_destinations.create_destination(
+            organization,
+            name="p",
+            provider=Destination.Provider.PUSHOVER,
+            event_types=[ORG_TYPE],
+            credentials=dict(PUSHOVER_CREDS),
+            include_attendee_names=True,
+            accept_attendee_names_terms_version=NAMES_TERMS,
+        )
+        created_stamp = dest.attendee_names_enabled_at
+        checked.clear()
+        org_destinations.update_destination(
+            dest,
+            credentials={"app_token": "b" * 30},
+            include_attendee_names=True,
+            accept_attendee_names_terms_version=NAMES_TERMS,
+        )
+    assert created_stamp is not None and checked
+    assert dest.attendee_names_enabled_at is not None and dest.attendee_names_enabled_at >= checked[0]
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_update_restamps_when_the_in_memory_copy_is_stale(organization: Organization) -> None:
+    dest = _create(organization, include_attendee_names=True, accept_attendee_names_terms_version=NAMES_TERMS)
+    stale = Destination.objects.get(pk=dest.pk)  # counts for the notice
+    Destination.objects.filter(pk=dest.pk).update(event_types=[NOT_NAME_BEARING])  # no longer counts
+    registered = timezone.now()
+
+    org_destinations.update_destination(stale, event_types=[ORG_TYPE])
+
+    stale.refresh_from_db()
+    assert stale.attendee_names_enabled_at is not None and stale.attendee_names_enabled_at > registered
+    assert may_share_attendee_name(stale, _payload_for(stale, registered)) is False

@@ -46,13 +46,32 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
         )
 
 
-def lock_enabled_state(destination: Destination) -> None:
-    """Lock the destination row and reload ``enabled`` and ``disabled_reason`` into ``destination``.
+def lock_enabled_state(destination: Destination) -> Destination:
+    """Lock the destination row and reload its state into ``destination``. Return the locked row.
 
-    Call it inside a transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
+    Reloaded: ``enabled``, ``disabled_reason`` and the inputs of the attendee notice (``include_pii``,
+    ``attendee_names_enabled_at``, ``attendee_names_terms_version``, ``event_types``). Call it inside a
+    transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
     """
-    locked = Destination.objects.select_for_update().only("enabled", "disabled_reason").get(pk=destination.pk)
+    locked = (
+        Destination.objects.select_for_update()
+        .only(
+            "enabled",
+            "disabled_reason",
+            "include_pii",
+            "attendee_names_enabled_at",
+            "attendee_names_terms_version",
+            "event_types",
+            "credentials",
+        )
+        .get(pk=destination.pk)
+    )
     destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
+    destination.include_pii = locked.include_pii
+    destination.attendee_names_enabled_at = locked.attendee_names_enabled_at
+    destination.attendee_names_terms_version = locked.attendee_names_terms_version
+    destination.event_types = locked.event_types
+    return locked
 
 
 def enable_restamping(destination: Destination) -> None:
