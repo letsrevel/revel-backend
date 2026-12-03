@@ -25,7 +25,7 @@ from common.utils import serve_image_or_placeholder
 from events import filters, models, schema
 from events.service import (
     announcement_service,
-    blacklist_service,
+    blacklist_fuzzy,
     follow_service,
     organization_service,
     tenant_service,
@@ -507,7 +507,7 @@ class OrganizationController(UserAwareController):
         organization = self.get_object_or_exception(models.Organization.objects.all(), slug=slug)
 
         # Get fuzzy matches for this user
-        fuzzy_matches = blacklist_service.get_fuzzy_blacklist_matches(self.user(), organization)
+        fuzzy_matches = blacklist_fuzzy.get_fuzzy_blacklist_matches(self.user(), organization)
 
         if not fuzzy_matches:
             from ninja.errors import HttpError

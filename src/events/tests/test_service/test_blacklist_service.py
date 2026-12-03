@@ -17,7 +17,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from common.email_backend import erased_placeholder_email
 from events.models import Blacklist, Organization, OrganizationMember
-from events.service import blacklist_service
+from events.service import blacklist_fuzzy, blacklist_service
 from telegram.models import TelegramUser
 
 pytestmark = pytest.mark.django_db
@@ -504,7 +504,7 @@ class TestFuzzyMatching:
             created_by=blacklist_admin,
         )
 
-        score = blacklist_service.get_fuzzy_match_score(target_user, entry)
+        score = blacklist_fuzzy.get_fuzzy_match_score(target_user, entry)
         assert score == 100
 
     def test_get_fuzzy_match_score_similar_names(
@@ -521,7 +521,7 @@ class TestFuzzyMatching:
             created_by=blacklist_admin,
         )
 
-        score = blacklist_service.get_fuzzy_match_score(target_user, entry)
+        score = blacklist_fuzzy.get_fuzzy_match_score(target_user, entry)
         assert score is not None
         assert score >= 85  # above threshold
 
@@ -539,7 +539,7 @@ class TestFuzzyMatching:
             created_by=blacklist_admin,
         )
 
-        score = blacklist_service.get_fuzzy_match_score(target_user, entry)
+        score = blacklist_fuzzy.get_fuzzy_match_score(target_user, entry)
         assert score is None  # below threshold
 
     def test_get_fuzzy_match_score_matches_preferred_name(
@@ -555,7 +555,7 @@ class TestFuzzyMatching:
             created_by=blacklist_admin,
         )
 
-        score = blacklist_service.get_fuzzy_match_score(target_user, entry)
+        score = blacklist_fuzzy.get_fuzzy_match_score(target_user, entry)
         assert score == 100
 
     def test_get_fuzzy_blacklist_matches_returns_sorted(
@@ -579,7 +579,7 @@ class TestFuzzyMatching:
             created_by=blacklist_admin,
         )
 
-        matches = blacklist_service.get_fuzzy_blacklist_matches(target_user, blacklist_org)
+        matches = blacklist_fuzzy.get_fuzzy_blacklist_matches(target_user, blacklist_org)
 
         assert len(matches) >= 1
         # First match should have highest score
@@ -605,7 +605,7 @@ class TestFuzzyMatching:
             created_by=blacklist_admin,
         )
 
-        matches = blacklist_service.get_fuzzy_blacklist_matches(target_user, blacklist_org)
+        matches = blacklist_fuzzy.get_fuzzy_blacklist_matches(target_user, blacklist_org)
 
         assert len(matches) == 0
 

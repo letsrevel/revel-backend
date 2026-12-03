@@ -31,7 +31,7 @@ def test_fuzzy_match_with_no_whitelist_request_offers_request(user: RevelUser, o
     with (
         patch("events.service.blacklist_service.check_user_hard_blacklisted", return_value=False),
         patch(
-            "events.service.blacklist_service.get_fuzzy_blacklist_matches",
+            "events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches",
             return_value=[(Blacklist(organization=organization, first_name="Jane", last_name="Doe"), 90)],
         ),
         patch("events.service.whitelist_service.is_user_whitelisted", return_value=False),
@@ -49,7 +49,7 @@ def test_clean_user_falls_through(user: RevelUser, organization: Organization) -
     organization.save(update_fields=["visibility"])
     with (
         patch("events.service.blacklist_service.check_user_hard_blacklisted", return_value=False),
-        patch("events.service.blacklist_service.get_fuzzy_blacklist_matches", return_value=[]),
+        patch("events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches", return_value=[]),
     ):
         service = MembershipEligibilityService(user=user, organization=organization)
         result = service.check_eligibility()
@@ -80,7 +80,7 @@ def test_fuzzy_match_with_pending_whitelist_request_blocks_with_pending_reason(
     with (
         patch("events.service.blacklist_service.check_user_hard_blacklisted", return_value=False),
         patch(
-            "events.service.blacklist_service.get_fuzzy_blacklist_matches",
+            "events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches",
             return_value=[(Blacklist(organization=organization, first_name="Jane", last_name="Doe"), 90)],
         ),
         patch("events.service.whitelist_service.is_user_whitelisted", return_value=False),
@@ -121,7 +121,7 @@ def test_fuzzy_match_with_rejected_whitelist_request_blocks_with_rejected_reason
     with (
         patch("events.service.blacklist_service.check_user_hard_blacklisted", return_value=False),
         patch(
-            "events.service.blacklist_service.get_fuzzy_blacklist_matches",
+            "events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches",
             return_value=[(Blacklist(organization=organization, first_name="Jane", last_name="Doe"), 90)],
         ),
         patch("events.service.whitelist_service.is_user_whitelisted", return_value=False),
@@ -151,7 +151,7 @@ def test_fuzzy_match_when_whitelisted_falls_through(user: RevelUser, organizatio
     with (
         patch("events.service.blacklist_service.check_user_hard_blacklisted", return_value=False),
         patch(
-            "events.service.blacklist_service.get_fuzzy_blacklist_matches",
+            "events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches",
             return_value=[(Blacklist(organization=organization, first_name="Jane", last_name="Doe"), 90)],
         ),
         patch("events.service.whitelist_service.is_user_whitelisted", return_value=True),

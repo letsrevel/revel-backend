@@ -8,7 +8,7 @@ import pytest
 
 from conftest import RevelUserFactory
 from events.models import Blacklist
-from events.service.blacklist_service import get_fuzzy_match_score
+from events.service.blacklist_fuzzy import get_fuzzy_match_score
 
 pytestmark = pytest.mark.django_db
 
