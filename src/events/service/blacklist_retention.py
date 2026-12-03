@@ -98,14 +98,19 @@ def _lock_entries_and_organizations(user: RevelUser) -> list[Blacklist]:
     in the same order as every other writer. Both kinds are locked with one ``FOR UPDATE``, ordered by
     ``created_at`` and ``pk``. Only the entries linked to ``user`` are returned.
     """
-    # ponytail: the second pass is defensive. Every writer of Blacklist.user locks the account first, so in a
-    # single-account deletion the organization set cannot grow between the passes. Only a multi-account delete in
-    # one transaction (a shell queryset.delete) reaches it. Then a later pass that finds a new organization can
-    # take locks out of the global order. Postgres aborts one transaction, and the whole deletion rolls back:
-    # nothing is written and no entry is lost. delete_user_account does not retry it. A self-service deletion comes
-    # back active and must be requested again; an admin, ban or sweep run stays inactive with the existing
-    # `account_deletion_failed` error log (no alert) until an operator queues it again. Every production path
-    # deletes one account per task. Upgrade path: lock all accounts and organizations of a bulk delete up front.
+    # ponytail: the second pass is defensive. Writers of Blacklist.user lock the account first. Writers of
+    # created_by do not: add_to_blacklist with a request user whose session started before the deletion mark, and
+    # the Django admin add, where created_by can name any account. So a concurrent add that names this account as
+    # creator can grow the organization set, and a later pass is reachable also in a single-account deletion.
+    # Then the pass can take an organization lock out of the global order. The outcomes are rollback-safe:
+    # - Postgres may abort one transaction as a deadlock. The whole deletion rolls back and nothing is written.
+    #   delete_user_account does not retry it. A self-service deletion comes back active and must be requested
+    #   again; an admin, ban or sweep run stays inactive with the existing `account_deletion_failed` error log
+    #   (no alert) until an operator queues it again.
+    # - A deferred foreign key check can fail at commit on the hard delete. One side rolls back.
+    # - On the erase path, a created_by can still point at the anonymised account. It holds no personal data.
+    # Upgrade path: lock the created_by account in the adds too (two account locks, in pk order), or lock all
+    # accounts and organizations of a bulk delete up front.
     related = Q(user=user) | Q(created_by=user)
     locked: set[t.Any] = set()
     while True:
