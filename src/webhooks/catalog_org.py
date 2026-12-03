@@ -114,9 +114,9 @@ class TicketRefundedPayload(_AttendeeFields):
 
 
 class PaymentDisputedPayload(pydantic.BaseModel):
-    """A payment dispute was opened or closed."""
+    """A payment dispute was opened, escalated from an inquiry to a full dispute, or closed."""
 
-    phase: t.Literal["opened", "closed"]
+    phase: t.Literal["opened", "escalated", "closed"]
     status: str
     reason: str
     amount: decimal.Decimal

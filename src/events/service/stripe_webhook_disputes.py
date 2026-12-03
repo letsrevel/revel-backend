@@ -110,7 +110,7 @@ class DisputeHandlersMixin:
             org_events.emit_payment_disputed(dispute, "closed")
         elif not dispute.is_closed and (created or escalated or org_resolved_late):
             send_payment_disputed(dispute=dispute, outcome="opened")
-            org_events.emit_payment_disputed(dispute, "opened")
+            org_events.emit_payment_disputed(dispute, "escalated" if escalated else "opened")
 
         logger.info("stripe_dispute_recorded", dispute_id=dispute_id, status=dispute.status, created=created)
 

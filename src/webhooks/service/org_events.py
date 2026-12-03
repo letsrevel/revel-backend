@@ -239,7 +239,7 @@ def emit_offline_ticket_refunded(ticket: "Ticket", amount: Decimal | None) -> No
 
 
 @_when_enabled
-def emit_payment_disputed(dispute: "Dispute", phase: t.Literal["opened", "closed"]) -> None:
+def emit_payment_disputed(dispute: "Dispute", phase: t.Literal["opened", "escalated", "closed"]) -> None:
     """Emit ``payment.disputed``. Nothing is emitted when the dispute has no organization."""
     organization = dispute.organization
     if organization is None:
