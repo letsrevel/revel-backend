@@ -269,6 +269,17 @@ class TestTicketSold:
         assert sold.payload["source"] == "offline"
         assert Decimal(str(sold.payload["total"])) == Decimal("15.00")
 
+    def test_confirming_an_at_the_door_ticket_names_the_source_at_the_door(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        tier = tier_factory(payment_method=TicketTier.PaymentMethod.AT_THE_DOOR, price=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.PENDING)
+
+        ticket_service.confirm_ticket_payment(ticket)
+
+        (sold,) = _events("ticket.sold")
+        assert sold.payload["source"] == "at_the_door"
+
     def test_checking_in_a_pending_offline_ticket_emits_the_sale_once(
         self,
         ticket_factory: t.Callable[..., Ticket],

@@ -281,7 +281,7 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
         update_fields.append("price_paid")
 
     ticket.save(update_fields=update_fields)
-    org_events.emit_tickets_sold([ticket], "offline")
+    org_events.emit_tickets_sold([ticket], ticket.tier.payment_method)  # "offline" or "at_the_door"
 
     # Re-fetch with full() to include all related objects for serialization
     return Ticket.objects.full().get(pk=ticket.pk)
