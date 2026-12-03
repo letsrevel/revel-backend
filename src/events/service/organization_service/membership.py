@@ -49,6 +49,7 @@ from events.service import blacklist_service, member_register_service
 from events.service.subscription.offline import open_offline_subscription
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
+from webhooks.service import org_events
 
 # Tier-delete refusals (#804). Rendered by ``MembershipTierInUseError`` → 409.
 TIER_HAS_APPLICATIONS_MESSAGE = _(
@@ -104,6 +105,7 @@ def create_membership_request(
     )
     if not created:
         raise PendingMembershipRequestExistsError
+    org_events.emit_membership_request_created(application)
     return application
 
 

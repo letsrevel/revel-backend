@@ -41,6 +41,7 @@ from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.currency import to_stripe_amount
 from events.utils.erased_holder import stripe_payload_to_store
 from notifications.signals.series_pass import send_series_pass_purchased
+from webhooks.service import org_events
 from webhooks.service.operator_events import emit_fee_collected
 
 logger = structlog.get_logger(__name__)
@@ -456,6 +457,9 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             payments, tickets_by_id, payment_intent_id, raw_response, session_id
         )
         _emit_session_fee(moved, tickets_by_id, session_id, connected=bool(self._event_account()))
+        org_events.emit_tickets_sold(
+            [tickets_by_id[p.ticket_id] for p in moved if p.status == Payment.PaymentStatus.SUCCEEDED], "online"
+        )
         if late_payment_ids:
             transaction.on_commit(refund_service.late_payment_refund_dispatch(late_payment_ids))
 
@@ -727,6 +731,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         )
         for held_pass in HeldSeriesPass.objects.filter(id__in=activated_pass_ids).select_related("series_pass", "user"):
             backfill_missing_tickets(held_pass)
+            org_events.emit_series_pass_sold(held_pass)
         for held_pass_id in activated_pass_ids:
             transaction.on_commit(functools.partial(send_series_pass_purchased, held_pass_id))
 

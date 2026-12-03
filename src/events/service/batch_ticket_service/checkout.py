@@ -19,6 +19,7 @@ from events.models import Ticket, TicketTier, VenueSeat
 from events.service.batch_ticket_service.context import CartGroup
 from events.service.batch_ticket_service.tickets import TicketWriterMixin
 from events.service.seating.pricing import ZERO, BatchPricing, TicketPrice
+from webhooks.service import org_events
 
 if t.TYPE_CHECKING:
     from events.schema.ticket import BuyerBillingInfoSchema
@@ -181,6 +182,7 @@ class CheckoutMixin(TicketWriterMixin):
 
         # Trigger side effects that bulk_create doesn't handle — once for the whole cart
         self.trigger_bulk_create_side_effects(tickets)
+        org_events.emit_tickets_sold(tickets, "at_the_door")
 
         return tickets
 
@@ -227,5 +229,6 @@ class CheckoutMixin(TicketWriterMixin):
 
         # Trigger side effects that bulk_create doesn't handle — once for the whole cart
         self.trigger_bulk_create_side_effects(tickets)
+        org_events.emit_tickets_sold(tickets, "free")
 
         return tickets

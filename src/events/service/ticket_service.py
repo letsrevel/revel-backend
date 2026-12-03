@@ -42,6 +42,7 @@ from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.coverage_lock import lock_rows
 from events.utils.tier_pricing import ONLINE_MINIMUM
 from events.utils.vat_category import ZERO_RATE_RULE_FIELDS, effective_vat_exemption_reason, is_paid_online
+from webhooks.service import org_events
 
 if t.TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import ManyRelatedManager
@@ -280,6 +281,7 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
         update_fields.append("price_paid")
 
     ticket.save(update_fields=update_fields)
+    org_events.emit_tickets_sold([ticket], "offline")
 
     # Re-fetch with full() to include all related objects for serialization
     return Ticket.objects.full().get(pk=ticket.pk)
@@ -715,12 +717,7 @@ def lock_tier_then_ticket(tickets: QuerySet[Ticket]) -> list[Ticket]:
     return list(tickets.select_for_update(of=("self",)).order_by("pk"))
 
 
-def _cancel_offline_ticket_core(
-    ticket: Ticket,
-    *,
-    cancelled_by: RevelUser,
-    reason: str,
-) -> None:
+def _cancel_offline_ticket_core(ticket: Ticket, *, cancelled_by: RevelUser, reason: str) -> None:
     """Apply the shared cancellation primitive: tier decrement + ticket cancel fields + waitlist enqueue.
 
     This mutates ``ticket`` in place (status, cancelled_at, cancelled_by, cancellation_source,
@@ -756,6 +753,7 @@ def _cancel_offline_ticket_core(
         discount_code_service.release_discount_uses([ticket.discount_code_id])
 
     enqueue_waitlist_processing(ticket.event_id)
+    org_events.emit_ticket_cancelled(ticket, "organizer")
 
 
 @transaction.atomic
@@ -925,6 +923,7 @@ def mark_offline_ticket_refunded(
         locked_payment.refund_status = Payment.RefundStatus.SUCCEEDED
         locked_payment.refunded_at = timezone.now()
         locked_payment.save(update_fields=["status", "refund_amount", "refund_status", "refunded_at"])
+        org_events.emit_offline_ticket_refunded(locked_payment)
 
     return Ticket.objects.full().get(pk=locked_ticket.pk)
 

@@ -37,6 +37,7 @@ from events.service.series_pass_questionnaires import check_series_questionnaire
 from events.service.series_pass_service import SeriesPassQuote
 from events.utils.membership_access import is_eligible_member
 from notifications.signals.series_pass import send_series_pass_purchased
+from webhooks.service import org_events
 
 if t.TYPE_CHECKING:
     from events.schema.ticket import BuyerBillingInfoSchema
@@ -378,6 +379,7 @@ class SeriesPassPurchaseService:
             # bulk_create skips post_save: rebuild attendee flags for the ACTIVE tickets.
             series_pass_service.rebuild_attendee_visibility(ticket.event_id for ticket in tickets)
             transaction.on_commit(lambda: send_series_pass_purchased(held_pass.id))
+            org_events.emit_series_pass_sold(held_pass)
             return held_pass
         if method == TicketTier.PaymentMethod.OFFLINE:
             return held_pass

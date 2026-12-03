@@ -16,6 +16,7 @@ from decimal import Decimal
 
 import stripe
 import structlog
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -27,6 +28,7 @@ from events.utils.currency import from_stripe_amount, to_stripe_amount
 from events.utils.erased_holder import holder_email, stripe_payload_to_store
 from notifications.signals.payment import send_refund_failed, send_refund_unmatched, send_ticket_refund_failed
 from notifications.signals.ticket import staff_holder_name
+from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
 
@@ -423,6 +425,13 @@ class TicketRefundHandlersMixin:
 
         result = batch.result
         self._report_failed_refunds(result.failures, payment_intent_id)
+        # The totals are synced, so ``partial`` is right. A replay moves no row, so it emits nothing new.
+        if settings.WEBHOOKS_ORG_ENABLED and result.newly_refund_row_ids:
+            succeeded = Refund.objects.filter(pk__in=result.newly_refund_row_ids).select_related(
+                "payment__ticket__tier"
+            )
+            for row in succeeded:
+                org_events.emit_ticket_refunded(row)
         return result
 
     def _sync_batch_totals(self, batch: _RefundBatch, raw_response: dict[str, t.Any]) -> None:
