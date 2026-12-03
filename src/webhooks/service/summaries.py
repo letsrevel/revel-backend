@@ -1,8 +1,9 @@
-"""Periodic operator summaries: the platform recap, sent to the operator destinations that ask for it.
+"""Periodic summaries: the platform recap for operator destinations, a counts-only summary for organization ones.
 
-A summary is an ``operator.summary`` outbox event with one delivery for one destination. It is created already
-fanned out, so the relay never sends it to the destinations that subscribe by ``event_types``. The dedup key
-holds the destination, the cadence and the period, so a repeated run of the beat task never sends a period twice.
+A summary is an ``operator.summary`` or ``organization.summary`` outbox event with one delivery for one
+destination. It is created already fanned out, so the relay never sends it to the destinations that subscribe
+by ``event_types``. The dedup key holds the destination, the cadence and the period, so a repeated run of the
+beat task never sends a period twice.
 """
 
 import datetime
@@ -10,12 +11,17 @@ import zoneinfo
 from dataclasses import dataclass
 
 import structlog
+from django.conf import settings
 from django.db import transaction
+from pydantic import BaseModel
 
+from common.models import SiteSettings
 from common.utils import on_commit_independent
 from events.service import admin_recap_service
 from webhooks.catalog_operator import OPERATOR_SUMMARY, OperatorSummaryPayload
+from webhooks.catalog_org import ORGANIZATION_SUMMARY, OrganizationSummaryPayload
 from webhooks.models import Delivery, Destination, OutboundEvent
+from webhooks.service import org_summary
 
 logger = structlog.get_logger(__name__)
 
@@ -66,26 +72,55 @@ def _dedup_key(destination: Destination, due: DuePeriod) -> str:
     return f"summary:{destination.pk}:{destination.summary_cadence}:{start}"
 
 
+def _operator_event(destination: Destination, due: DuePeriod) -> tuple[str, BaseModel] | None:
+    recap = admin_recap_service.build_daily_recap(start=due.period_start, end=due.period_end)
+    if admin_recap_service.is_empty(recap) and not destination.send_empty_summary:
+        return None
+    return OPERATOR_SUMMARY, OperatorSummaryPayload(
+        cadence=Destination.SummaryCadence(destination.summary_cadence),
+        period_start=due.period_start,
+        period_end=due.period_end,
+        text=admin_recap_service.format_daily_recap(recap, label=destination.summary_cadence),
+    )
+
+
+def _organization_event(
+    destination: Destination, due: DuePeriod, now: datetime.datetime
+) -> tuple[str, BaseModel] | None:
+    organization = destination.organization
+    if organization is None:
+        return None
+    summary = org_summary.build_org_summary(organization, due.period_start, due.period_end, now)
+    if org_summary.is_empty(summary) and not destination.send_empty_summary:
+        return None
+    base_url = SiteSettings.get_solo().frontend_base_url.rstrip("/")
+    return ORGANIZATION_SUMMARY, OrganizationSummaryPayload(
+        cadence=Destination.SummaryCadence(destination.summary_cadence),
+        period_start=due.period_start,
+        period_end=due.period_end,
+        timezone=destination.timezone,
+        dashboard_url=f"{base_url}/org/{organization.slug}/admin",
+        **vars(summary),
+    )
+
+
 def send_summary(destination: Destination, due: DuePeriod, now: datetime.datetime) -> bool:
     """Create the summary event and its delivery, and start a drain after commit.
 
     Returns:
-        True when a summary was queued. False when the recap is empty (and the destination wants no empty
+        True when a summary was queued. False when the summary is empty (and the destination wants no empty
         summary) or when the period was already sent.
     """
-    recap = admin_recap_service.build_daily_recap(start=due.period_start, end=due.period_end)
-    if admin_recap_service.is_empty(recap) and not destination.send_empty_summary:
+    if destination.scope == Destination.Scope.ORGANIZATION:
+        built = _organization_event(destination, due, now)
+    else:
+        built = _operator_event(destination, due)
+    if built is None:
         return False
-    text = admin_recap_service.format_daily_recap(recap, label=destination.summary_cadence)
-    payload = OperatorSummaryPayload(
-        cadence=Destination.SummaryCadence(destination.summary_cadence),
-        period_start=due.period_start,
-        period_end=due.period_end,
-        text=text,
-    )
+    event_type, payload = built
     event = OutboundEvent(
-        type=OPERATOR_SUMMARY,
-        organization=None,
+        type=event_type,
+        organization=destination.organization,
         payload=payload.model_dump(mode="json"),
         dedup_key=_dedup_key(destination, due),
         fanned_out_at=now,
@@ -107,13 +142,17 @@ def send_summary(destination: Destination, due: DuePeriod, now: datetime.datetim
 
 
 def dispatch_due_summaries(now: datetime.datetime | None = None) -> int:
-    """Send the due summary to each operator destination that has a cadence. Return the number sent.
+    """Send the due summary to each destination that has a cadence. Return the number sent.
+
+    Organization destinations are included only when ``WEBHOOKS_ORG_ENABLED`` is on.
 
     One failing destination is logged and does not stop the others.
     """
     now = now or datetime.datetime.now(datetime.UTC)
-    # ponytail: only operator destinations get summaries. Organization summaries are task 08 of epic #1677.
-    destinations = Destination.objects.filter(scope=Destination.Scope.OPERATOR, enabled=True).exclude(
+    scopes = [Destination.Scope.OPERATOR]
+    if settings.WEBHOOKS_ORG_ENABLED:
+        scopes.append(Destination.Scope.ORGANIZATION)
+    destinations = Destination.objects.filter(scope__in=scopes, enabled=True).exclude(
         summary_cadence=Destination.SummaryCadence.OFF
     )
     sent = 0

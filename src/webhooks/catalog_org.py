@@ -180,6 +180,7 @@ class OrganizationSummaryPayload(pydantic.BaseModel):
     membership_requests: int
     pending_evaluations: int
     upcoming: list[UpcomingEvent]
+    upcoming_total: int = 0
     dashboard_url: str
 
 
@@ -353,8 +354,9 @@ def _summary_text(data: dict[str, t.Any]) -> str:
             capacity = "-" if event["capacity"] is None else event["capacity"]
             starts = _local(event["starts_at"], zone)
             lines.append(f"{event['name']}, {starts:%Y-%m-%d}, {event['attending']}/{capacity}")
-        if len(upcoming) > MAX_UPCOMING_LINES:
-            lines.append(f"and {len(upcoming) - MAX_UPCOMING_LINES} more")
+        more = max(data.get("upcoming_total", 0), len(upcoming)) - MAX_UPCOMING_LINES
+        if more > 0:
+            lines.append(f"and {more} more")
     return "\n".join(lines)
 
 
