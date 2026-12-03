@@ -100,4 +100,4 @@ def test_sidebar_link_points_at_delivery_admin() -> None:
     links = _sidebar_links()
 
     assert ("Webhook Deliveries", reverse(CHANGELIST)) in links
-    assert not any("integrations/webhookdelivery" in link for _title, link in links)
+    assert [link for title, link in links if title == "Webhook Deliveries"] == [reverse(CHANGELIST)]

@@ -19,9 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deployment
 
-- Upgrade from 3.5.0 or later. Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.
+- Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.
 - Remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
-- Messages that a 3.6.x release left in the queue for the removed task names are dropped.
+- Messages that a 3.5.x or 3.6.x release left in the queue for the removed task names are dropped.
 - Migration `common` 0028 drops three columns of `SiteSettings`. Old containers fail on `SiteSettings` reads until they stop, so keep the rollout short.
 
 ## [3.6.1] - 2026-12-03

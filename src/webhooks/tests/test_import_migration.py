@@ -2,6 +2,7 @@
 
 import importlib
 import typing as t
+from types import SimpleNamespace
 
 import pytest
 from django.apps.registry import Apps
@@ -136,6 +137,19 @@ def test_import_reads_the_environment_when_the_settings_are_gone(
 
     assert Destination.objects.get(provider="discord").get_credentials()["url"] == DISCORD_URL
     assert Destination.objects.get(provider="pushover").target_hint.endswith("WXYZ")
+
+
+def _fake_apps(site: t.Any) -> t.Any:
+    model = SimpleNamespace(objects=SimpleNamespace(first=lambda: site))
+    return SimpleNamespace(get_model=lambda app, name: model)
+
+
+def test_flag_reader_returns_the_columns_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The autouse stub hides ``_flags``. Pin its tuple order with a fake historical model (no column needed)."""
+    monkeypatch.undo()
+    site = SimpleNamespace(notify_user_joined=True, notify_guest_user_joined=False, notify_organization_created=None)
+    assert migration._flags(_fake_apps(site)) == (True, False, None)
+    assert migration._flags(_fake_apps(None)) == (False, False, False)
 
 
 def test_nothing_configured_creates_no_destination(settings: t.Any) -> None:
