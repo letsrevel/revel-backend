@@ -11,7 +11,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin, TabularInline
 from unfold.contrib.forms.widgets import WysiwygWidget
-from unfold.widgets import CHECKBOX_CLASSES, UnfoldAdminTextInputWidget
+from unfold.widgets import UnfoldAdminTextInputWidget, UnfoldBooleanWidget
 
 from notifications.models import EmailSuppression, Notification, NotificationDelivery, NotificationPreference
 from notifications.service import system_announcement
@@ -36,12 +36,12 @@ class SystemAnnouncementForm(forms.Form):
     )
     include_guests = forms.BooleanField(
         required=False,
-        widget=forms.CheckboxInput(attrs={"class": " ".join(CHECKBOX_CLASSES)}),
+        widget=UnfoldBooleanWidget(),
         help_text="Include guest users (default: non-guest active users only).",
     )
     owners_only = forms.BooleanField(
         required=False,
-        widget=forms.CheckboxInput(attrs={"class": " ".join(CHECKBOX_CLASSES)}),
+        widget=UnfoldBooleanWidget(),
         help_text="Send only to organization owners (guest owners also need 'Include guest users').",
     )
 

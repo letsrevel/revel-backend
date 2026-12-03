@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Django admin forms now use the Unfold widgets for every declared field. Their inputs had no outline on the dark theme. The credential fields still never show a stored value.
+- The webhook destination admin shows only the credential fields of the selected provider. The provider of an existing destination is fixed: its select is disabled.
+
 ## [3.6.0] - 2026-12-03
 
 ### Added

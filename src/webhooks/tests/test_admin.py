@@ -1,6 +1,7 @@
 """Tests for the webhook destination admin and its services."""
 
 import typing as t
+from html import unescape as html_unescape
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +16,13 @@ from common.models import SiteSettings
 from common.safe_http import SafeNetworkError
 from events.models import Organization
 from notifications.enums import NotificationType
+from webhooks.admin import (
+    CLEAR_THREAD_FIELD,
+    CREDENTIAL_FIELDS,
+    PROVIDER_FIELDS,
+    DestinationAdmin,
+    DestinationAdminForm,
+)
 from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
@@ -83,6 +91,38 @@ def _form(destination: Destination, **overrides: t.Any) -> dict[str, t.Any]:
 
 def _post(client: Client, destination: Destination, **overrides: t.Any) -> t.Any:
     return client.post(reverse(CHANGE, args=[destination.pk]), _form(destination, **overrides))
+
+
+class TestFormWidgets:
+    def test_secret_widgets_never_render_a_value(self) -> None:
+        fields = DestinationAdminForm().fields
+        for name in ("discord_url", "pushover_app_token", "pushover_user_key", "slack_url"):
+            widget = fields[name].widget
+            assert widget.render_value is False, name
+            assert SECRET not in widget.render(name, SECRET), name
+
+    def test_conditional_fields_cover_every_credential_field(self) -> None:
+        conditions = DestinationAdmin.conditional_fields
+        assert set(conditions) == set(CREDENTIAL_FIELDS)
+        for provider, names in PROVIDER_FIELDS.items():
+            for name in names:
+                assert conditions[name] == f"provider === '{provider.value}'", name
+        assert conditions[CLEAR_THREAD_FIELD] == "provider === 'discord'"
+
+    @NO_MANIFEST_STORAGE
+    def test_add_page_shows_each_provider_condition(self, admin_client: Client) -> None:
+        html = html_unescape(admin_client.get(reverse("admin:webhooks_destination_add")).content.decode())
+        for provider in Destination.Provider:
+            assert f"provider === '{provider.value}'" in html
+
+    @NO_MANIFEST_STORAGE
+    def test_provider_is_fixed_after_creation(self, admin_client: Client) -> None:
+        dest = mk()
+        assert DestinationAdminForm(instance=dest).fields["provider"].disabled
+        assert _post(admin_client, dest, provider="pushover", name="renamed").status_code == 302
+        dest.refresh_from_db()
+        assert dest.provider == Destination.Provider.DISCORD
+        assert dest.name == "renamed"
 
 
 class TestPages:

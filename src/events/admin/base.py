@@ -16,7 +16,7 @@ from django.utils.translation import gettext_lazy as _
 from unfold.admin import TabularInline
 from unfold.contrib.filters.admin import RangeDateFilter
 from unfold.utils import parse_date_str
-from unfold.widgets import CHECKBOX_CLASSES
+from unfold.widgets import UnfoldBooleanWidget
 
 from common.models import SiteSettings
 from events import models
@@ -321,7 +321,7 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
         locals()[f"default_{key}"] = forms.BooleanField(
             label=key.replace("_", " ").title(),
             required=False,
-            widget=forms.CheckboxInput(attrs={"class": CHECKBOX_CLASSES}),
+            widget=UnfoldBooleanWidget(),
         )
 
     class Meta:

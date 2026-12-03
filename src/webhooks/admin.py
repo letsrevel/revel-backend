@@ -19,6 +19,13 @@ from django.utils.safestring import SafeString
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin
 from unfold.decorators import action
+from unfold.widgets import (
+    UnfoldAdminCheckboxSelectMultipleWidget,
+    UnfoldAdminIntegerFieldWidget,
+    UnfoldAdminPasswordWidget,
+    UnfoldAdminTextInputWidget,
+    UnfoldBooleanWidget,
+)
 
 from common.safe_http import SafeHTTPError
 from events.admin.base import EditGuardForm
@@ -45,9 +52,22 @@ PROVIDER_FIELDS = {
 RECENT_DELIVERIES = 20
 
 
+def _shown_for(provider: Destination.Provider, names: t.Iterable[str]) -> dict[str, str]:
+    """Map each credential field to the Alpine condition that shows it for ``provider``."""
+    return dict.fromkeys(names, f"provider === '{provider.value}'")
+
+
+# Unfold shows a credential row only when the provider select (in the same form) has its provider.
+PROVIDER_CONDITIONS = {
+    **_shown_for(Destination.Provider.DISCORD, (*DISCORD_FIELDS, CLEAR_THREAD_FIELD)),
+    **_shown_for(Destination.Provider.PUSHOVER, PUSHOVER_FIELDS),
+    **_shown_for(Destination.Provider.SLACK, SLACK_FIELDS),
+}
+
+
 def _secret_field(label: "StrPromise") -> forms.CharField:
     return forms.CharField(
-        label=label, required=False, widget=forms.PasswordInput(render_value=False), help_text=KEEP_HELP
+        label=label, required=False, widget=UnfoldAdminPasswordWidget(render_value=False), help_text=KEEP_HELP
     )
 
 
@@ -59,19 +79,28 @@ class DestinationAdminForm(EditGuardForm):
     """
 
     discord_url = _secret_field(_("Discord webhook URL"))
-    discord_thread_id = forms.CharField(label=_("Discord thread id"), required=False, help_text=KEEP_HELP)
-    discord_clear_thread_id = forms.BooleanField(label=_("Clear the Discord thread id"), required=False)
+    discord_thread_id = forms.CharField(
+        label=_("Discord thread id"), required=False, widget=UnfoldAdminTextInputWidget(), help_text=KEEP_HELP
+    )
+    discord_clear_thread_id = forms.BooleanField(
+        label=_("Clear the Discord thread id"), required=False, widget=UnfoldBooleanWidget()
+    )
     pushover_app_token = _secret_field(_("Pushover app token"))
     pushover_user_key = _secret_field(_("Pushover user key"))
     pushover_priority = forms.IntegerField(
-        label=_("Pushover priority"), required=False, min_value=-2, max_value=1, help_text=KEEP_HELP
+        label=_("Pushover priority"),
+        required=False,
+        min_value=-2,
+        max_value=1,
+        widget=UnfoldAdminIntegerFieldWidget(),
+        help_text=KEEP_HELP,
     )
     slack_url = _secret_field(_("Slack webhook URL"))
     event_types = forms.MultipleChoiceField(
         label=_("Event types"),
         required=False,
         choices=[(name, name) for name in SUBSCRIBABLE_OPERATOR_TYPES],
-        widget=forms.CheckboxSelectMultiple,
+        widget=UnfoldAdminCheckboxSelectMultipleWidget(),
     )
 
     class Meta:
@@ -93,10 +122,13 @@ class DestinationAdminForm(EditGuardForm):
         return {name: f for name, f in super()._guarded_fields().items() if name not in CREDENTIAL_FIELDS}
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
-        """Drop every field for an organization destination."""
+        """Drop every field for an organization destination. Disable the provider of an existing destination."""
         super().__init__(*args, **kwargs)
         if self.instance.scope == Destination.Scope.ORGANIZATION:
             self.fields.clear()  # View-only: the admin makes every field read-only.
+        elif not self.instance._state.adding and "provider" in self.fields:  # Absent when the user cannot change it.
+            # Fixed after creation. Disabled, not readonly: Unfold builds its Alpine conditions from the form inputs.
+            self.fields["provider"].disabled = True
 
     def clean_timezone(self) -> str:
         """Refuse a name that is not an IANA time zone: the summary task could not compute its periods."""
@@ -160,6 +192,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         "paused_until",
         "recent_deliveries",
     ]
+    conditional_fields = PROVIDER_CONDITIONS
     fieldsets = [
         (None, {"fields": ("name", "provider", "enabled")}),
         (_("Credentials"), {"fields": (*CREDENTIAL_FIELDS, "target_hint")}),
@@ -235,11 +268,10 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         ]
 
     def get_readonly_fields(self, request: HttpRequest, obj: Destination | None = None) -> list[str]:
-        """The provider is fixed after creation. An organization destination is entirely read-only."""
+        """An organization destination is entirely read-only."""
         if self._is_org(obj):
             return [f for _title, options in self.get_fieldsets(request, obj) for f in options["fields"]]
-        base = list(self.readonly_fields)
-        return [*base, "provider"] if obj is not None and obj.pk else base
+        return list(self.readonly_fields)
 
     def save_model(self, request: HttpRequest, obj: Destination, form: forms.ModelForm, change: bool) -> None:  # type: ignore[type-arg]
         """Create operator destinations only. Route an ``enabled`` toggle through the service."""
