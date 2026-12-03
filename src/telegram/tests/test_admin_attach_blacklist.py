@@ -206,3 +206,26 @@ def test_a_save_of_a_row_that_was_deleted_meanwhile_says_it_is_gone(
     messages_text = [str(m) for m in get_messages(response.wsgi_request)]
     assert any("no longer exists" in m for m in messages_text)
     assert not any(_LINKED_ELSEWHERE in m for m in messages_text)
+
+
+def test_a_flag_only_save_does_not_write_back_a_user_that_was_detached_meanwhile(
+    admin_client: Client, target: RevelUser
+) -> None:
+    """The row is detached after this POST loaded it. A save that changes only a flag must not write ``user``."""
+    from telegram.admin import TelegramUserAdmin
+
+    tg = TelegramUser.objects.create(telegram_id=424248, telegram_username="flaghandle", user=target)
+    load = TelegramUserAdmin.get_object
+
+    def load_then_detach(self: TelegramUserAdmin, *args: t.Any, **kwargs: t.Any) -> t.Any:
+        obj = load(self, *args, **kwargs)
+        TelegramUser.objects.filter(pk=tg.pk).update(user=None)
+        return obj
+
+    with patch.object(TelegramUserAdmin, "get_object", load_then_detach):
+        response = _post_change(admin_client, tg, was_welcomed="on")
+
+    assert response.status_code == 302, response.content[:500]
+    tg.refresh_from_db()
+    assert tg.was_welcomed is True
+    assert tg.user_id is None

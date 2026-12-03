@@ -53,7 +53,7 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
         that Django loaded at the start of the ``POST`` can be stale. Without that rule, a move and an account
         deletion lock the account and the row in opposite orders. A change between the ``GET`` and the ``POST`` is
         not detected: this form has no hidden initial values, so a detach made meanwhile looks like a new attach,
-        which still passes every attach check.
+        which still passes every attach check. A save that only detaches is not checked.
         """
         user, handle = obj.user, obj.telegram_username
         changed = set(form.changed_data) if change else set()
@@ -62,6 +62,11 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
         needs_check = change and user is not None and "user" in changed
         needs_link = bool(user and handle and (not change or {"user", "telegram_username"} & changed))
         if not (needs_check or needs_link):
+            if change and "user" not in changed:
+                # Write only the edited columns: a full save would write back a user that changed after the load.
+                concrete = {f.name for f in obj._meta.concrete_fields}
+                obj.save(update_fields=[name for name in form.changed_data if name in concrete] + ["updated_at"])
+                return
             super().save_model(request, obj, form, change)
             return
 
