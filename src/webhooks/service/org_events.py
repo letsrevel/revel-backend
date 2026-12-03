@@ -285,7 +285,6 @@ def emit_series_pass_sold(held_pass: "HeldSeriesPass") -> None:
             currency=series_pass.currency,
             ticket_count=held_pass.tickets.count(),
             dashboard_url=_url(series.organization, "/event-series"),
-            **_who(held_pass.user, held_pass.created_at),
         ),
         f"{co.SERIES_PASS_SOLD}:{held_pass.id}",
     )
@@ -342,7 +341,6 @@ def emit_membership_request_created(request: "OrganizationMembershipRequest") ->
         lambda: co.MembershipRequestCreatedPayload(
             tier=request.tier.name if request.tier else None,
             dashboard_url=_url(organization, "/members/requests"),
-            **_who(request.user, request.created_at),
         ),
         f"{co.MEMBERSHIP_REQUEST_CREATED}:{request.id}",
     )
@@ -357,7 +355,6 @@ def emit_contact_message_received(message: "OrganizationContactMessage") -> None
         organization,
         lambda: co.ContactMessageReceivedPayload(
             dashboard_url=_url(organization, ""),
-            **_who(message.sender, message.created_at),
         ),
         f"{co.CONTACT_MESSAGE_RECEIVED}:{message.id}",
     )

@@ -72,7 +72,7 @@ PAYLOADS: dict[str, dict[str, t.Any]] = {
         "dashboard_url": "https://app.example/dash",
     },
     catalog_org.SERIES_PASS_SOLD: {
-        **ATTENDEE,
+        "dashboard_url": "https://app.example/dash",
         "series_name": "Series",
         "pass_name": "Season",
         "amount": "99.00",
@@ -80,8 +80,8 @@ PAYLOADS: dict[str, dict[str, t.Any]] = {
         "ticket_count": 5,
     },
     catalog_org.RSVP_UPDATED: {**ATTENDEE, "event": EVENT, "status": "yes", "previous_status": "maybe"},
-    catalog_org.MEMBERSHIP_REQUEST_CREATED: {**ATTENDEE, "tier": "Gold"},
-    catalog_org.CONTACT_MESSAGE_RECEIVED: {**ATTENDEE},
+    catalog_org.MEMBERSHIP_REQUEST_CREATED: {"dashboard_url": "https://app.example/dash", "tier": "Gold"},
+    catalog_org.CONTACT_MESSAGE_RECEIVED: {"dashboard_url": "https://app.example/dash"},
     catalog_org.ORGANIZATION_SUMMARY: {
         "cadence": "weekly",
         "period_start": "2026-12-01T23:00:00+00:00",

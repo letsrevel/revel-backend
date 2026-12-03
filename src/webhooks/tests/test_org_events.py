@@ -73,6 +73,12 @@ def _no_email(event: OutboundEvent) -> None:
     assert not any("email" in key for key in event.payload)
 
 
+def _no_attendee_data(event: OutboundEvent) -> None:
+    """The type carries no name, no user id and no registration time (#1683)."""
+    for key in ("attendee_name", "user_id", "registered_at"):
+        assert key not in event.payload
+
+
 @pytest.fixture
 def pending_payment(
     ticket_factory: t.Callable[..., Ticket],
@@ -712,6 +718,7 @@ class TestSeriesPassSold:
         assert sold.dedup_key == f"series_pass.sold:{held.id}"  # type: ignore[union-attr]
         assert sold.payload["pass_name"] == series_pass.name
         assert sold.payload["ticket_count"] == 2
+        _no_attendee_data(sold)
         assert sold.payload["dashboard_url"].endswith("/admin/event-series")
         assert _events("ticket.sold") == []
         _no_email(sold)
@@ -807,6 +814,7 @@ class TestMembershipRequestCreated:
         assert event.dedup_key == f"membership.request_created:{request.id}"
         assert event.payload["tier"] is None
         assert "please" not in str(event.payload)
+        _no_attendee_data(event)
         assert event.payload["dashboard_url"].endswith("/admin/members/requests")
         _no_email(event)
 
@@ -839,8 +847,28 @@ class TestContactMessageReceived:
 
         (event,) = _events("contact_message.received")
         assert event.dedup_key == f"contact_message.received:{message.id}"
-        assert event.payload["user_id"] == str(public_user.id)
+        _no_attendee_data(event)
         assert "Secret" not in str(event.payload)
         assert event.payload["dashboard_url"].endswith(f"/org/{organization.slug}/admin")
         _no_email(event)
         assert OrganizationContactMessage.objects.count() == 1
+
+
+def test_a_destination_for_only_the_three_nameless_types_does_not_show_the_notice(
+    organization: Organization, settings: t.Any
+) -> None:
+    from webhooks.service.attendee_names import organization_shares_attendee_names
+    from webhooks.tests.helpers import make_destination
+
+    settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE = timezone.now() - timedelta(days=1)
+    dest = make_destination(
+        scope=Destination.Scope.ORGANIZATION,
+        organization=organization,
+        event_types=["contact_message.received", "membership.request_created", "series_pass.sold"],
+        include_pii=True,
+        attendee_names_enabled_at=timezone.now(),
+        attendee_names_terms_version=settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION,
+    )
+    assert organization_shares_attendee_names(organization.id) is False
+    Destination.objects.filter(pk=dest.pk).update(event_types=["rsvp.updated"])
+    assert organization_shares_attendee_names(organization.id) is True

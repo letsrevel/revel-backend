@@ -1,6 +1,7 @@
 """Organization-scope event types (#1683).
 
-The payloads hold no attendee data by default. ``attendee_name`` is the only PII field and goes out only under
+The payloads hold no attendee data by default. ``series_pass.sold``, ``membership.request_created`` and
+``contact_message.received`` never hold any. ``attendee_name`` is the only PII field and goes out only under
 the opt-in gate (``webhooks.attendee_names``). ``user_id`` and ``registered_at`` are internal: erasure and the
 gate use them, and no destination ever receives them. Email, phone, questionnaire answers, dietary data and
 free text are never in a payload.
@@ -126,8 +127,14 @@ class PaymentDisputedPayload(pydantic.BaseModel):
     dashboard_url: str
 
 
-class SeriesPassSoldPayload(_AttendeeFields):
-    """A series pass was sold."""
+class _NoAttendeeFields(pydantic.BaseModel):
+    """Types sent without any attendee data: the person never saw the attendee notice (#1683)."""
+
+    dashboard_url: str
+
+
+class SeriesPassSoldPayload(_NoAttendeeFields):
+    """A series pass was sold. It holds no name of the buyer."""
 
     series_name: str
     pass_name: str
@@ -144,14 +151,14 @@ class RsvpUpdatedPayload(_AttendeeFields):
     previous_status: str | None = None
 
 
-class MembershipRequestCreatedPayload(_AttendeeFields):
-    """Someone asked to join the organization."""
+class MembershipRequestCreatedPayload(_NoAttendeeFields):
+    """Someone asked to join the organization. It holds no name."""
 
     tier: str | None = None
 
 
-class ContactMessageReceivedPayload(_AttendeeFields):
-    """A contact message arrived. ``attendee_name`` is the sender. The subject and the body are never in it."""
+class ContactMessageReceivedPayload(_NoAttendeeFields):
+    """A contact message arrived. The sender, the subject and the body are never in it."""
 
 
 class UpcomingEvent(pydantic.BaseModel):
@@ -270,7 +277,7 @@ def _render_series_pass_discord(envelope: Envelope) -> RenderedItem:
     data = envelope["data"]
     text = (
         f"🎫 Series pass sold: **{data['pass_name']}** for {data['series_name']} "
-        f"({data['ticket_count']} tickets): {_amount(data['amount'], data['currency'])}{_buyer(data)}"
+        f"({data['ticket_count']} tickets): {_amount(data['amount'], data['currency'])}"
     )
     return _item("Series pass sold", text, envelope)
 
@@ -279,7 +286,7 @@ def _render_series_pass_pushover(envelope: Envelope) -> RenderedItem:
     data = envelope["data"]
     text = (
         f"Series pass sold: {data['pass_name']} for {data['series_name']} "
-        f"({data['ticket_count']} tickets): {_amount(data['amount'], data['currency'])}{_buyer(data)}"
+        f"({data['ticket_count']} tickets): {_amount(data['amount'], data['currency'])}"
     )
     return _item("Series pass sold", text, envelope)
 
@@ -303,8 +310,7 @@ def _render_rsvp_pushover(envelope: Envelope) -> RenderedItem:
 
 def _membership_text(data: dict[str, t.Any]) -> str:
     tier = f" for {data['tier']}" if data.get("tier") else ""
-    name = data.get("attendee_name")
-    return f"New membership request{tier}" + (f" from {name}" if name else "")
+    return f"New membership request{tier}"
 
 
 def _render_membership_discord(envelope: Envelope) -> RenderedItem:
@@ -316,8 +322,7 @@ def _render_membership_pushover(envelope: Envelope) -> RenderedItem:
 
 
 def _contact_text(data: dict[str, t.Any]) -> str:
-    name = data.get("attendee_name")
-    return "New contact message" + (f" from {name}" if name else "")
+    return "New contact message"
 
 
 def _render_contact_discord(envelope: Envelope) -> RenderedItem:
@@ -417,8 +422,6 @@ for _spec in (
         type=SERIES_PASS_SOLD,
         scopes=ORG,
         payload_schema=SeriesPassSoldPayload,
-        pii_fields=PII,
-        internal_fields=INTERNAL,
         renderers=_renderers(_render_series_pass_discord, _render_series_pass_pushover),
     ),
     EventSpec(
@@ -433,16 +436,12 @@ for _spec in (
         type=MEMBERSHIP_REQUEST_CREATED,
         scopes=ORG,
         payload_schema=MembershipRequestCreatedPayload,
-        pii_fields=PII,
-        internal_fields=INTERNAL,
         renderers=_renderers(_render_membership_discord, _render_membership_pushover),
     ),
     EventSpec(
         type=CONTACT_MESSAGE_RECEIVED,
         scopes=ORG,
         payload_schema=ContactMessageReceivedPayload,
-        pii_fields=PII,
-        internal_fields=INTERNAL,
         renderers=_renderers(_render_contact_discord, _render_contact_pushover),
     ),
     EventSpec(

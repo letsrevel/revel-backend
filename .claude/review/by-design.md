@@ -189,7 +189,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: owner decision 2026-11-29 (#1627, #1644): rollback only for the unhandled 500; `get_object_or_404` at the locked re-read sites, no global `DoesNotExist` map.
 
 ## Organization webhook events differ from the staff pings
-- behaviour: `ticket.sold` is sent when tickets become ACTIVE (paid or confirmed), not at a PENDING offline or at-the-door reservation. The event-cancellation sweep sends no `ticket.cancelled` (the summary counts those tickets). Partial refunds send `ticket.refunded`. `payment.disputed` carries no name and `event: null`. `contact_message.received` never carries the subject or the body. Series-pass tickets send no `ticket.*` event.
+- behaviour: `ticket.sold` is sent when tickets become ACTIVE (paid or confirmed), not at a PENDING offline or at-the-door reservation. The event-cancellation sweep sends no `ticket.cancelled` (the summary counts those tickets). Partial refunds send `ticket.refunded`. `payment.disputed` carries no name and `event: null`. `contact_message.received` never carries the sender, the subject or the body. `series_pass.sold` and `membership.request_created` never carry a name, `user_id` or `registered_at`: the person never saw the attendee notice, which shows only on the event page (owner decision Q4, option a). Series-pass tickets send no `ticket.*` event.
 - boundary: a ticket, refund, RSVP or membership-request entry point that does not emit and is not in this list is a valid finding. A payload that carries an email, a phone number, answers or free text is a valid finding.
 - reference: owner decisions Q2-Q5 on the #1683 plan (2026-12-03).
 

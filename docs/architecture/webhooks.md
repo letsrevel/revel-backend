@@ -217,10 +217,10 @@ emit never rolls back the ticket, payment or RSVP write.
 | `ticket.cancelled` | A user cancels a ticket, or an organizer cancels one. `source` is `user` or `organizer`. Cancelling a pending reservation that was never paid sends nothing, because no `ticket.sold` was sent for it. The event-cancellation sweep sends nothing (the summary counts these tickets). | `ticket.cancelled:<ticket id>` |
 | `ticket.refunded` | A Stripe `Refund` row becomes succeeded (partial refunds too), or an organizer marks an offline payment as refunded. The event-cancellation sweep (refund rows with `source` `event_cancellation`) sends nothing. The summary counts these refunds. | `ticket.refunded:<refund id>`, `ticket.refunded:offline:<ticket id>` |
 | `payment.disputed` | A Stripe dispute is opened, escalated from an inquiry to a full dispute (`phase` `escalated`), or closed. It never has a name, and `event` is `null`. | `payment.disputed:<Stripe dispute id>:<opened, escalated or closed>` |
-| `series_pass.sold` | A series pass becomes active (free, online or offline). | `series_pass.sold:<held pass id>` |
+| `series_pass.sold` | A series pass becomes active (free, online or offline). It never has a name. | `series_pass.sold:<held pass id>` |
 | `rsvp.updated` | The status of an RSVP changes (by the attendee or by staff), or staff deletes an RSVP. A note-only change sends nothing. | `rsvp.updated:<rsvp id>:<status>:<updated_at in µs>`, `rsvp.updated:<rsvp id>:deleted` |
-| `membership.request_created` | Someone asks to join the organization. | `membership.request_created:<request id>` |
-| `contact_message.received` | A contact message arrives. The subject and the body are never sent: the message links to the inbox. | `contact_message.received:<message id>` |
+| `membership.request_created` | Someone asks to join the organization. It never has a name. | `membership.request_created:<request id>` |
+| `contact_message.received` | A contact message arrives. The sender, the subject and the body are never sent: the message links to the inbox. | `contact_message.received:<message id>` |
 
 Series-pass tickets send no `ticket.*` event: the pass has its own event. Each key names one real change, so a
 Stripe retry or a second call for the same change does nothing.
@@ -234,6 +234,10 @@ decimal strings with the currency, and `dashboard_url` (the organization admin p
 `attendee_name` is the only PII field of the organization types. Two more fields, `user_id` and `registered_at`,
 are `internal_fields`: `build_envelope` removes them for every destination. They exist so that the name gate can
 compare the registration time, and so that erasure can find the events of a user.
+
+`series_pass.sold`, `membership.request_created` and `contact_message.received` carry none of the three fields. The
+person never saw the attendee notice (it shows only on the event page). A destination that subscribes only to these
+types does not make the notice show.
 
 The API calls the destination's `include_pii` column `include_attendee_names`. A name goes to a destination only
 when `webhooks.attendee_names.may_share_attendee_name` returns true. All of these must hold:
