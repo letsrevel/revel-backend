@@ -91,22 +91,31 @@ def _merge_into_unlinked(entry: Blacklist, holders: list[Blacklist]) -> bool:
 
 
 def _lock_entries_and_organizations(user: RevelUser) -> list[Blacklist]:
-    """Lock the organizations of the linked entries (pk order), then the entries, until the set is stable."""
-    # ponytail: a bulk delete of several accounts, or a later pass that finds a new organization, can take locks
-    # out of the global order. Postgres then aborts one transaction, and the whole deletion rolls back: nothing is
-    # written and no entry is lost. delete_user_account does not retry it. A self-service deletion comes back
-    # active and must be requested again; an admin, ban or sweep run stays inactive with the existing
+    """Lock the organizations (pk order), then the entries, until the set is stable. Return the linked entries.
+
+    The organization set comes from the entries that are linked to ``user`` or created by ``user``. The deletion
+    sets ``created_by`` to NULL on the second kind, so it must hold their locks (and their organizations) first,
+    in the same order as every other writer. Both kinds are locked with one ``FOR UPDATE``, ordered by
+    ``created_at`` and ``pk``. Only the entries linked to ``user`` are returned.
+    """
+    # ponytail: the second pass is defensive. Every writer of Blacklist.user locks the account first, so in a
+    # single-account deletion the organization set cannot grow between the passes. Only a multi-account delete in
+    # one transaction (a shell queryset.delete) reaches it. Then a later pass that finds a new organization can
+    # take locks out of the global order. Postgres aborts one transaction, and the whole deletion rolls back:
+    # nothing is written and no entry is lost. delete_user_account does not retry it. A self-service deletion comes
+    # back active and must be requested again; an admin, ban or sweep run stays inactive with the existing
     # `account_deletion_failed` error log (no alert) until an operator queues it again. Every production path
     # deletes one account per task. Upgrade path: lock all accounts and organizations of a bulk delete up front.
+    related = Q(user=user) | Q(created_by=user)
     locked: set[t.Any] = set()
     while True:
-        new_ids = set(Blacklist.objects.filter(user=user).values_list("organization_id", flat=True)) - locked
+        new_ids = set(Blacklist.objects.filter(related).values_list("organization_id", flat=True)) - locked
         for organization in Organization.objects.filter(pk__in=new_ids).order_by("pk"):
             lock_organization_for_staff_changes(organization)
         locked |= new_ids
-        entries = list(Blacklist.objects.select_for_update().filter(user=user).order_by("created_at", "pk"))
+        entries = list(Blacklist.objects.select_for_update().filter(related).order_by("created_at", "pk"))
         if {e.organization_id for e in entries} <= locked:
-            return entries
+            return [e for e in entries if e.user_id == user.pk]
 
 
 def _current_identifiers(user: RevelUser) -> _Identifiers:
@@ -217,8 +226,10 @@ def detach_blacklist_entries_of_account(user: RevelUser) -> None:
     (see "Lock order" in ``docs/engineering-notes.md``). The organizations of the entries are locked one at a
     time in ascending pk order with ``lock_organization_for_staff_changes``. It is the lock that
     ``add_to_blacklist`` takes, so a concurrent manual add or a second deletion in the same organization waits.
-    The entries are read under lock after the organizations. If an entry then belongs to an organization that
-    is not locked yet, that organization is locked and the entries are read again, until the set is stable.
+    The entries that the account is linked to, and the entries that it created, are read under lock after the
+    organizations. The deletion sets ``created_by`` to NULL on the second kind, so they are locked too. If an
+    entry then belongs to an organization that is not locked yet, that organization is locked and the entries
+    are read again, until the set is stable.
     Only then the holders are read.
 
     Writes use queryset updates and ``bulk_create``, so no model save logic runs.
