@@ -59,7 +59,10 @@ unless an inner `@transaction.atomic` around the raise rolled its own savepoint 
   `get_object_or_404(Model.objects.select_for_update(), pk=...)`; the static `Http404` handler answers "Not found.".
   There is deliberately no global `ObjectDoesNotExist` → 404 map: it would turn real bugs (a missing one-to-one row,
   a bad internal lookup) into 404s that the 500 alerts do not see. A code path that only Celery runs keeps
-  `DoesNotExist`.
+  `DoesNotExist`. A function that a task shares with the API
+  converts at the re-read when the task holds the lock first (`send_announcement`) or catches neither exception
+  (`generate_series_events`, `duplicate_event`). Otherwise the API-facing wrapper converts (`claim_invite` maps the
+  `DoesNotExist` of `link_record` to its "not found" result).
 
 ## Celery Task Names (always pin `name=`)
 
@@ -318,9 +321,10 @@ same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the commit
   change reads the links again after the tier lock and locks that pass then, after the tier. Postgres stops a
   deadlock with it; the rule check stays correct. The event admin change view has the same case. The API answers a
   deadlock (SQLSTATE `40P01`, any path) with a retryable 409 and the code `concurrent_change`
-  (`api.exception_handlers.handle_operational_error`); any other `OperationalError` stays a logged 500, which also rolls the request back (#1627). Ninja
-  handles the error inside the view, so the `ATOMIC_REQUESTS` block would still commit; the handler calls
-  `transaction.set_rollback(True)`, so the earlier writes of the request and its `on_commit` callbacks are dropped.
+  (`api.exception_handlers.handle_operational_error`). Any other `OperationalError` stays a logged 500. That 500
+  also rolls the request back (#1627). Ninja handles the error inside the view, so the `ATOMIC_REQUESTS` block would
+  still commit. The handler calls `transaction.set_rollback(True)`. The earlier writes of the request and its
+  `on_commit` callbacks are then dropped.
 - The event admin change view locks only for a user with change permission on the event.
 - The Django admin event change view (`EventAdmin.changeform_view`) locks the event's passes, its tiers and the
   event before it validates a submit, because the submit writes the event and then its tier inlines.
