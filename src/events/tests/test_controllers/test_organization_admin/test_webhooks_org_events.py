@@ -15,7 +15,9 @@ from ninja_jwt.tokens import RefreshToken
 from accounts.models import RevelUser
 from events.models import Event, Organization
 from geo.models import City
+from webhooks.attendee_names import may_share_attendee_name
 from webhooks.models import AttendeeNameObjection, Destination
+from webhooks.service.attendee_names import organization_shares_attendee_names
 from webhooks.tests.helpers import make_destination
 
 pytestmark = pytest.mark.django_db
@@ -258,6 +260,48 @@ def test_names_update_off_then_on(
     assert reloaded.attendee_names_enabled_at is None
 
 
+def test_terms_bump_pauses_names_and_reaccept_resumes(
+    organization_owner_client: Client,
+    organization_owner_user: RevelUser,
+    settings: t.Any,
+    base: str,
+    destination: Destination,
+) -> None:
+    url = f"{base}/destinations/{destination.pk}"
+    accept = {"include_attendee_names": True, "accept_attendee_names_terms_version": TERMS}
+    assert _patch(organization_owner_client, url, accept).json()["attendee_names_terms_current"] is True
+    destination.refresh_from_db()
+    first_stamp = destination.attendee_names_enabled_at
+    payload = {"registered_at": timezone.now().isoformat(), "user_id": str(organization_owner_user.pk)}
+    assert may_share_attendee_name(destination, payload) is True
+
+    settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION = "2027-01"
+    paused = organization_owner_client.get(f"{base}/destinations/{destination.pk}").json()
+    assert paused["include_attendee_names"] is True
+    assert paused["attendee_names_terms_current"] is False
+    assert may_share_attendee_name(destination, payload) is False
+    assert organization_shares_attendee_names(destination.organization_id) is False
+
+    # A stale version is refused and changes nothing.
+    stale = _patch(organization_owner_client, url, {**accept, "accept_attendee_names_terms_version": TERMS})
+    assert stale.status_code == 400
+    assert stale.json()["code"] == "attendee_names_terms_required"
+    destination.refresh_from_db()
+    assert destination.attendee_names_enabled_at == first_stamp
+
+    # The current version re-stamps the acceptance even though names are on.
+    again = _patch(organization_owner_client, url, {**accept, "accept_attendee_names_terms_version": "2027-01"})
+    assert again.status_code == 200, again.content
+    assert again.json()["attendee_names_terms_current"] is True
+    destination.refresh_from_db()
+    assert destination.attendee_names_terms_version == "2027-01"
+    assert first_stamp is not None and destination.attendee_names_enabled_at is not None
+    assert destination.attendee_names_enabled_at > first_stamp
+    later = {"registered_at": timezone.now().isoformat(), "user_id": str(organization_owner_user.pk)}
+    assert may_share_attendee_name(destination, later) is True
+    assert organization_shares_attendee_names(destination.organization_id) is True
+
+
 # --- objection ----------------------------------------------------------------------------------------------
 
 OBJECTION_URL = "/api/me/attendee-name-sharing"
@@ -318,6 +362,7 @@ def _names_destination(organization: Organization, **kwargs: t.Any) -> Destinati
         "event_types": ["ticket.sold"],
         "include_pii": True,
         "attendee_names_enabled_at": timezone.now(),
+        "attendee_names_terms_version": TERMS,
     }
     fields.update(kwargs)
     return make_destination(Destination.Scope.ORGANIZATION, organization, **fields)
@@ -340,6 +385,7 @@ def test_attendee_names_shared_false_without_destination(organization_owner_clie
         {"enabled": False},
         {"include_pii": False},
         {"attendee_names_enabled_at": None},
+        {"attendee_names_terms_version": "2025-01"},
         {"event_types": ["payment.disputed"]},
         {"event_types": []},
     ],

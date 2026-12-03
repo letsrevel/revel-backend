@@ -38,7 +38,8 @@ def organization_shares_attendee_names(organization_id: UUID | str) -> bool:
     """Return True when the organization can receive attendee names, so the attendee notice must show.
 
     All of these must hold: organization webhooks are on, the attendee notice is live, and an enabled
-    destination of the organization has names turned on and subscribes to a type that can carry a name.
+    destination of the organization has names turned on (with the current terms version) and subscribes to a
+    type that can carry a name.
     """
     if not settings.WEBHOOKS_ORG_ENABLED or settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE is None:
         return False
@@ -48,5 +49,6 @@ def organization_shares_attendee_names(organization_id: UUID | str) -> bool:
         enabled=True,
         include_pii=True,
         attendee_names_enabled_at__isnull=False,
+        attendee_names_terms_version=settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION,
         event_types__overlap=_name_bearing_types(),
     ).exists()

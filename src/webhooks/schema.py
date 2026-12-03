@@ -10,6 +10,7 @@ from uuid import UUID
 from ninja import Field, FilterSchema, ModelSchema, Schema
 from pydantic import AwareDatetime, field_validator
 
+from webhooks.attendee_names import attendee_names_terms_current
 from webhooks.models import DeliveryStatus, Destination
 
 
@@ -124,8 +125,18 @@ class DestinationSchema(ModelSchema):
     paused_until: AwareDatetime | None = None
     include_attendee_names: bool = Field(..., alias="include_pii")
     attendee_names_enabled_at: AwareDatetime | None = None
+    attendee_names_terms_current: bool = Field(
+        default=False,
+        description="True when the accepted attendee names terms version is the current one. "
+        "When include_attendee_names is true and this is false, names are paused until the terms are accepted again.",
+    )
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+    @staticmethod
+    def resolve_attendee_names_terms_current(obj: Destination) -> bool:
+        """Compare the stored terms version with the current one."""
+        return attendee_names_terms_current(obj)
 
     class Meta:
         model = Destination

@@ -117,6 +117,7 @@ def _dest(organization: Organization, provider: str = Destination.Provider.DISCO
         "name": "d",
         "include_pii": True,
         "attendee_names_enabled_at": ENABLED,
+        "attendee_names_terms_version": "2026-12",
     }
     fields.update(kwargs)
     return Destination(**fields)
@@ -212,9 +213,14 @@ def _objection(settings: t.Any, dest: dict[str, t.Any], payload: dict[str, t.Any
     AttendeeNameObjection.objects.create(user=user)
 
 
+def _stale_terms(settings: t.Any, dest: dict[str, t.Any], payload: dict[str, t.Any], user: RevelUser) -> None:
+    settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION = "2027-01"
+
+
 @pytest.mark.parametrize(
     "breaker",
     [
+        _stale_terms,
         _no_flag,
         _no_notice,
         _no_pii,

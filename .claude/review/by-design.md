@@ -194,7 +194,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: owner decisions Q2-Q5 on the #1683 plan (2026-12-03).
 
 ## Attendee names in organization webhooks: the gate and its limits
-- behaviour: an attendee name goes to an organization destination only through `may_share_attendee_name` (flag on, notice date set, destination opted in with the current terms version, registration at or after the later of the opt-in and the notice date, no objection). Earlier registrations are never back-filled. A name that contains `@` is dropped at emit time, because an account name or a box-office guest name can be an email address. The legal basis is legitimate interest with a notice (owner decision): there is no per-attendee consent checkbox.
+- behaviour: an attendee name goes to an organization destination only through `may_share_attendee_name` (flag on, notice date set, destination opted in with the current terms version (a version bump pauses names until the organization accepts the new version), registration at or after the later of the opt-in and the notice date, no objection). Earlier registrations are never back-filled. A name that contains `@` is dropped at emit time, because an account name or a box-office guest name can be an email address. The legal basis is legitimate interest with a notice (owner decision): there is no per-attendee consent checkbox.
 - boundary: a path that sends `attendee_name`, `user_id` or `registered_at` to a destination without this gate, or that sends a name of a user who objected, is a valid finding.
 - reference: owner decision D5 on the #1683 plan (2026-12-03).
 
@@ -202,3 +202,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: while `WEBHOOKS_ORG_ENABLED` is off, every organization webhooks route answers 404 `org_webhooks_disabled` (after auth, so anonymous callers get 401), nothing is emitted, the fan-out skips organization destinations and the summaries are operator-only. Existing organization destination rows stay and resume when the flag goes on. `/api/me/attendee-name-sharing` works with the flag off on purpose.
 - boundary: an organization-scope event or summary that reaches a destination while the flag is off is a valid finding.
 - reference: owner decision D5b on the #1683 plan (2026-12-03).
+
+## Event-cancellation refunds (webhooks)
+- behaviour: `ticket.refunded` is not sent for refund rows with `source=event_cancellation`. The event-cancellation sweep can refund hundreds of tickets, and the organization summary counts them.
+- boundary: a missing per-ticket refund event for the event-cancellation sweep is not a finding; a missing one for any other refund source is.
+- reference: lead decision, Option A on sibling-6 of the #1683 review (2026-12-03).

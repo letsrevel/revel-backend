@@ -239,7 +239,8 @@ The API calls the destination's `include_pii` column `include_attendee_names`. A
 when `webhooks.attendee_names.may_share_attendee_name` returns true. All of these must hold:
 
 1. `WEBHOOKS_ORG_ENABLED` is on and `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` is set.
-2. The destination has `include_attendee_names` and `attendee_names_enabled_at`.
+2. The destination has `include_attendee_names` and `attendee_names_enabled_at`, and its
+   `attendee_names_terms_version` equals the current `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`.
 3. The registration time is at or after the later of `attendee_names_enabled_at` and the notice date. Names of
    earlier registrations are never sent (no back-fill).
 4. The attendee has no `AttendeeNameObjection`.
@@ -254,11 +255,18 @@ be an email address.
   `attendee_names_terms_required`. The opt-in stores `attendee_names_enabled_at`, `attendee_names_enabled_by` and
   `attendee_names_terms_version`. Turning names off clears `attendee_names_enabled_at`. The history table keeps
   the record.
+- **Terms bump.** When an operator changes `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`, names stop for every
+  organization at once (also for events already queued). They resume only after the organization sends a PATCH
+  with `accept_attendee_names_terms_version` set to the new version. That PATCH stamps `attendee_names_enabled_at`
+  and `attendee_names_enabled_by` again, so names of registrations made before it are not sent. A PATCH with an old
+  version is `400` `attendee_names_terms_required`. The destination response has `attendee_names_terms_current`:
+  when `include_attendee_names` is true and it is false, names are paused. The attendee notice
+  (`attendee_names_shared`) is hidden while terms are not current.
 - **Objection.** `GET` and `PUT /api/me/attendee-name-sharing` (`{"shared": bool}`, session only) read and set the
   user's objection (GDPR Art. 21). `shared: false` creates an `AttendeeNameObjection`. This endpoint does not
   depend on the flag.
 - **Notice.** `EventDetailSchema.attendee_names_shared` is true when the flag is on, the notice date is set, and
-  an enabled destination of the organization has names on and subscribes to a type that can carry a name. The
+  an enabled destination of the organization has names on (with the current terms version) and subscribes to a type that can carry a name. The
   frontend then shows the attendee notice.
 - **Erasure.** `redact_user_payloads` removes the PII and the internal fields of the user's events.
 

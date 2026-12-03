@@ -149,6 +149,9 @@ def _apply_summary_and_names(
     names_on = destination.include_pii and destination.attendee_names_enabled_at is not None
     if include_attendee_names is True and not names_on:
         fields += _turn_attendee_names_on(destination, terms_version, actor)
+    elif include_attendee_names is not False and names_on and terms_version is not None:
+        # Accept the terms again (after a version bump, names stay paused until this): stamp who and when anew.
+        fields += _turn_attendee_names_on(destination, terms_version, actor)
     elif include_attendee_names is False and (destination.include_pii or destination.attendee_names_enabled_at):
         fields += _turn_attendee_names_off(destination)
     return fields
