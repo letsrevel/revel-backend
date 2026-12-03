@@ -49,9 +49,11 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
         Same order as ``connect_accounts``: the account row is locked first (lock order: RevelUser ->
         Organization -> Blacklist), then the row is saved, then the entries are linked. An account that is gone,
         erased or being deleted is refused: nothing is saved. The admin may set ``user`` only on a row that has no
-        user (a move is a detach, then an attach). The stored value is re-read under the row lock, because a form
-        can be stale. Without that rule, a move and an account deletion lock the account and the row in opposite
-        orders.
+        user (a move is a detach, then an attach). The stored value is re-read under the row lock, because the object
+        that Django loaded at the start of the ``POST`` can be stale. Without that rule, a move and an account
+        deletion lock the account and the row in opposite orders. A change between the ``GET`` and the ``POST`` is
+        not detected: this form has no hidden initial values, so a detach made meanwhile looks like a new attach,
+        which still passes every attach check.
         """
         user, handle = obj.user, obj.telegram_username
         changed = set(form.changed_data) if change else set()

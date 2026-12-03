@@ -10,6 +10,7 @@ connection on its own thread: a probe with ``NOWAIT`` shows which rows the first
 
 import threading
 import typing as t
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -89,10 +90,12 @@ def _two_orgs_with_linked_and_created_entry(
     """A leaving user, two organizations in ascending pk order, and the one that holds only a created entry."""
     owner = django_user_model.objects.create_user(username="oo1653", email="oo1653@example.com", password="x")
     leaving = django_user_model.objects.create_user(username="ll1653", email="ll1653@example.com", password="x")
-    orgs = sorted(
-        (Organization.objects.create(name=f"Order {i} 1653", slug=f"order-{i}-1653", owner=owner) for i in range(2)),
-        key=lambda org: org.pk.hex,
-    )
+    # Created in descending pk order, so a lock query without ORDER BY pk would most likely return them reversed.
+    created = [
+        Organization.objects.create(id=uuid.UUID(int=n), name=f"Order {n} 1653", slug=f"order-{n}-1653", owner=owner)
+        for n in (2, 1)
+    ]
+    orgs = sorted(created, key=lambda org: org.pk.hex)
     # The created entry is in the first organization and the linked entry in the second, so a pass that
     # visited entries before organizations would touch them in a different order than the pk order.
     Blacklist.objects.create(organization=orgs[1], user=leaving, email="c1653@example.com")
@@ -116,6 +119,14 @@ def test_lock_helper_locks_organizations_in_pk_order_before_the_entries(django_u
     assert locked_pks == [o.pk.hex for o in orgs]
     assert set(kinds[:first_entry]) == {"organization"}
     assert "FOR UPDATE" in statements[first_entry][1]
+    # A primary-key index scan can return pk order without ORDER BY, so pin the query that picks the organizations.
+    picks = [
+        q["sql"]
+        for q in ctx.captured_queries
+        if q["sql"].startswith('SELECT "events_organization"') and '"events_organization"."id" IN (' in q["sql"]
+    ]
+    assert picks
+    assert all('ORDER BY "events_organization"."id" ASC' in sql for sql in picks)
 
 
 @pytest.mark.django_db

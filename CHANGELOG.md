@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - In the Django admin, only the reason of an existing entry can be changed. The organization, the linked account, the identifiers and the names are read-only.
   - An entry that is gone when the edit is saved gives a message (admin) or a 404 (API). An API delete of an entry that is gone gives a 404. An admin delete of an entry that is gone succeeds without a message.
   - Connecting a Telegram account no longer links blacklist entries to an account that is being deleted.
-  - Adding an entry that links an account (through the API or the Django admin) no longer links an account that is being deleted. A quick add of such an account is refused. A manual add then creates an unlinked entry.
+  - Adding an entry that links an account (through the API or the Django admin) no longer links an account that is being deleted. A quick add of such an account is refused. A manual add then creates an unlinked entry. In the Django admin, the add is refused.
   - In the Django admin, attaching a Telegram account to a user now links that user's matching blacklist entries and applies their consequences. Attaching it to an account that is being deleted is refused. A Telegram account that belongs to a user can no longer be moved to another user in one step: detach it first, then attach it.
   - A Telegram connect code can no longer move a Telegram account that already belongs to a user.
 - Blacklist: a new task runs every 15 minutes and links the entries of verified accounts that the link after the email verification missed, with its consequences (#1622).
