@@ -209,7 +209,7 @@ The operator scope does not use the flag.
 
 Each event is emitted by the service that makes the change, through `webhooks.service.org_events`. Each helper
 builds the payload and calls `emit` in its own savepoint and logs an error (`org_event_emit_failed`). A failed
-emit never rolls back the ticket, payment or RSVP write.
+emit never rolls back the ticket, payment or RSVP write. Best-effort: a failed emit is logged and the event is lost; nothing re-emits it.
 
 | Type | Sent when | Dedup key |
 |---|---|---|
@@ -282,11 +282,12 @@ cannot object. Only the name of the account holder is sent.
 `organization.summary` is sent by cadence, like `operator.summary` (same schedule, same dedup key, same
 empty-period rule). An organization cannot subscribe to it. It is a standalone item on Pushover.
 `webhooks.service.org_summary.build_org_summary` counts, for the organization and the local period:
-tickets sold and the gross per currency (succeeded ticket payments), tickets cancelled with the event
-(`event_cancellations`), refunds and the refunded amount per
-currency, RSVPs by status, membership requests, questionnaire evaluations that wait for a review (at send
+tickets sold in the period that are still valid when the summary is sent (`tickets_sold`), the gross per
+currency (succeeded ticket payments), tickets cancelled with the event (`event_cancellations`, counted
+separately), refunds and the refunded amount per currency, RSVPs by status, membership requests, questionnaire evaluations that wait for a review (at send
 time), and the events of the next 7 days with their attendance and capacity. It holds counts and amounts
-only: no name, no email, no user id. A period with no ticket, event-cancellation, refund, RSVP or membership request activity is
+only: no name, no email, no user id. The money fields (`gross`, `refunded`) hold online payments only; offline
+amounts are not included. A period with no ticket, event-cancellation, refund, RSVP or membership request activity is
 empty.
 
 ## Settings

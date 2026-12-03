@@ -1183,7 +1183,7 @@ and RSVPs. Two rules keep that safe:
 
 1. **A savepoint per emit.** Each helper builds the payload and calls `emit` inside `transaction.atomic()` and
    logs an error (`org_event_emit_failed`). A payload bug or a database error in the outbox insert rolls back
-   only that savepoint. The caller's write stays. The same pattern is in `operator_events.emit_platform_fee_collected`.
+   only that savepoint. The caller's write stays. Best-effort: a failed emit is logged and the event is lost; nothing re-emits it. The same pattern is in `operator_events.emit_platform_fee_collected`.
 2. **No query while the flag is off.** Each public helper has the `_when_enabled` decorator. It returns before the
    payload is built, so a call site that runs on every checkout costs nothing while `WEBHOOKS_ORG_ENABLED` is off.
    A call site that needs an extra query only for the event (for example the previous RSVP status, or the

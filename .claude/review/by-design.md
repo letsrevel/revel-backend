@@ -199,6 +199,11 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: the flag off/on window is handled operationally, not in code. While `WEBHOOKS_ORG_ENABLED` is off no organization shows the attendee notice, so names could flow on switch-on for people who registered while it was off. The operator closes this by setting `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` to the switch-on time when the flag goes on again. A missing code guard for this is not a finding.
 - reference: owner decision D5 on the #1683 plan (2026-12-03).
 
+## Organization webhook emits are best-effort
+- behaviour: a failed organization emit is logged (`org_event_emit_failed`) and the event is lost. Nothing re-emits it. The caller's write stays. The summary `tickets_sold` counts tickets sold in the period that are still valid when it is sent, and `event_cancellations` is separate. The summary money fields hold online payments only; offline amounts are not included.
+- boundary: an emit failure that rolls back the caller's write is a valid finding. A lost event after a logged emit failure, a summary that omits cancelled sales from `tickets_sold`, or missing offline amounts in the summary are not.
+- reference: owner decisions D1 and D2 on the #1710 review (2026-12-03).
+
 ## Organization webhooks answer 404 while the flag is off
 - behaviour: while `WEBHOOKS_ORG_ENABLED` is off, every organization webhooks route answers 404 `org_webhooks_disabled` (after auth, so anonymous callers get 401), nothing is emitted, the fan-out skips organization destinations and the summaries are operator-only. Existing organization destination rows stay and resume when the flag goes on. `/api/me/attendee-name-sharing` works with the flag off on purpose.
 - boundary: an organization-scope event or summary that reaches a destination while the flag is off is a valid finding.
