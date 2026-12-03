@@ -269,6 +269,38 @@ class TestTicketSold:
         assert sold.payload["source"] == "offline"
         assert Decimal(str(sold.payload["total"])) == Decimal("15.00")
 
+    def test_checking_in_a_pending_offline_ticket_emits_the_sale_once(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+    ) -> None:
+        from events.service import check_in_service
+
+        tier = tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.PENDING)
+
+        check_in_service.check_in_ticket(ticket.event, ticket.id, organization_owner_user)
+
+        (sold,) = _events("ticket.sold")
+        assert sold.dedup_key == f"ticket.sold:{ticket.id}"
+        assert sold.payload["source"] == "offline"
+
+    def test_checking_in_an_active_ticket_emits_no_sale(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+    ) -> None:
+        from events.service import check_in_service
+
+        tier = tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.ACTIVE)
+
+        check_in_service.check_in_ticket(ticket.event, ticket.id, organization_owner_user)
+
+        assert _events("ticket.sold") == []
+
     def test_the_box_office_emits_a_sale_and_a_comp(
         self, event: Event, member_user: RevelUser, django_user_model: t.Any
     ) -> None:

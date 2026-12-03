@@ -26,6 +26,7 @@ from events.service import day_membership_service
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
 from events.service.ticket_service import lock_tier_then_ticket
+from webhooks.service import org_events
 
 
 def _format_in_event_tz(dt: datetime, event: Event) -> str:
@@ -239,11 +240,14 @@ def check_in_ticket(
             raise Http404("Ticket not found.")
         ticket.status = locked[0].status
         _ensure_status_allows_check_in(ticket)
+        was_pending = ticket.status == Ticket.TicketStatus.PENDING
 
         ticket.status = Ticket.TicketStatus.CHECKED_IN
         ticket.checked_in_at = timezone.now()
         ticket.checked_in_by = checked_in_by
         ticket.save(update_fields=update_fields)
+        if was_pending:  # Checking in an unconfirmed offline ticket confirms the sale (same key as the confirm).
+            org_events.emit_tickets_sold([ticket], ticket.tier.payment_method)
 
     # After the transition, so a PENDING -> CHECKED_IN day-membership grant is already visible. Read by
     # ``CheckInResponseSchema.membership``.
