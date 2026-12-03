@@ -310,8 +310,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         # An organization enables its own destinations. Here a superuser only lifts an admin disable.
         lifted = Q(scope=Destination.Scope.ORGANIZATION, disabled_reason=destination_service.DISABLED_BY_ADMIN)
         for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted):
-            destination_service.set_enabled(destination, True)
-            count += 1
+            count += destination_service.enable_by_admin(destination)
         self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)
 
     @action(description=_("Send a test notification"), permissions=["change"])  # type: ignore[untyped-decorator]

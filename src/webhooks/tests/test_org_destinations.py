@@ -210,6 +210,28 @@ def test_disable_by_admin_does_not_notify_twice_for_a_stale_copy(organization: O
     notify.assert_not_called()
 
 
+def test_enable_by_admin_keeps_an_org_disable_set_meanwhile(organization: Organization) -> None:
+    dest = _create(organization)
+    _lock_behind(dest)
+    dest.refresh_from_db()
+    # After the admin action read the row, the lock was lifted and the organization disabled it.
+    Destination.objects.filter(pk=dest.pk).update(disabled_reason=destination_service.DISABLED_BY_ORGANIZATION)
+    assert destination_service.enable_by_admin(dest) is False
+    dest.refresh_from_db()
+    assert dest.enabled is False
+    assert dest.disabled_reason == destination_service.DISABLED_BY_ORGANIZATION
+
+
+def test_enable_by_admin_lifts_the_admin_lock(organization: Organization) -> None:
+    dest = _create(organization)
+    _lock_behind(dest)
+    dest.refresh_from_db()
+    assert destination_service.enable_by_admin(dest) is True
+    dest.refresh_from_db()
+    assert dest.enabled is True
+    assert dest.disabled_reason == ""
+
+
 def test_send_test_passes_timeout_and_keeps_counters() -> None:
     dest = make_destination(consecutive_failures=3)
     with patch("webhooks.service.test_send.safe_request", return_value=response(500)) as request:

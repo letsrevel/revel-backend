@@ -67,6 +67,20 @@ def disable_by_admin(destination: Destination) -> None:
         notify_destination_disabled(destination, DISABLED_BY_ADMIN)
 
 
+def enable_by_admin(destination: Destination) -> bool:
+    """Enable a destination as a Revel admin. Return True when it was enabled.
+
+    An organization enables its own destinations, so an organization destination is enabled here only while its
+    reason, read on the locked row, is still the admin lock.
+    """
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        if destination.scope == Destination.Scope.ORGANIZATION and destination.disabled_reason != DISABLED_BY_ADMIN:
+            return False
+        set_enabled(destination, True)
+    return True
+
+
 def apply_credentials(destination: Destination, submitted: dict[str, t.Any], clear: Iterable[str] = ()) -> None:
     """Merge the non-blank submitted values over the stored credentials and validate the result.
 
