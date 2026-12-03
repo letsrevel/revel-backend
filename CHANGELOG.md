@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Settings `DISCORD_ADMIN_WEBHOOK_URL`, `PUSHOVER_USER_KEY` and `PUSHOVER_APP_TOKEN`. The admin pings use Webhook Destinations only.
-- `SiteSettings` fields `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created` (migration `common` 0028).
+- `SiteSettings` fields `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created`. Migration `common` 0028 removes them from the model only. The columns stay in the database with a default of false, so old containers keep working. A later release drops the columns (phase 2 of #1685).
 - The old Celery task names of the admin pings and the daily recap (`accounts.tasks.notify_admin_new_*`, `events.tasks.notify_admin_new_organization_*`, `events.tasks.send_admin_recap_*`, `events.tasks.send_daily_admin_recap`).
 
 ### Added
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.
 - Remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
 - Messages that a 3.5.x or 3.6.x release left in the queue for the removed task names are dropped.
-- Migration `common` 0028 drops three columns of `SiteSettings`. Old containers fail on `SiteSettings` reads until they stop, so keep the rollout short.
+- Migration `common` 0028 does not drop columns. It sets a database default on three `SiteSettings` columns and removes the fields from the model state. Old containers and a rollback to 3.6.x keep working.
 
 ## [3.6.1] - 2026-12-03
 

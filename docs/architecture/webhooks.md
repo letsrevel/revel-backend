@@ -144,8 +144,9 @@ RSVPs, payments and platform fees).
 
 The migration reads the old environment values and `SiteSettings` flags once, at migrate time. The settings
 were removed in #1685, so the migration reads `DISCORD_ADMIN_WEBHOOK_URL`, `PUSHOVER_APP_TOKEN` and
-`PUSHOVER_USER_KEY` from the environment when no setting exists. Migration `common/0028` drops the flags
-after `webhooks/0003` has read them.
+`PUSHOVER_USER_KEY` from the environment when no setting exists. Migration `common/0028` removes the flags
+from the model after `webhooks/0003` has read them. It keeps the columns, with a database default, so a rollback
+still works. A later release drops the columns.
 
 | Old setting | Destination |
 |---|---|
