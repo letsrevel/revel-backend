@@ -69,6 +69,82 @@ def test_deletion_locks_created_entries_and_their_organizations(django_user_mode
         assert _locked_by_other_transaction(org, org_created.pk)
 
 
+def _lock_statements(queries: list[dict[str, str]]) -> list[tuple[str, str]]:
+    """The locking selects of organizations and blacklist entries, in order, as ``(table, sql)`` pairs."""
+    found = []
+    for query in queries:
+        sql = query["sql"]
+        if not sql.startswith("SELECT") or "FOR NO KEY UPDATE" not in sql and "FOR UPDATE" not in sql:
+            continue
+        if 'FROM "events_organization"' in sql and "FOR NO KEY UPDATE" in sql:
+            found.append(("organization", sql))
+        elif 'FROM "events_blacklist"' in sql:
+            found.append(("blacklist", sql))
+    return found
+
+
+def _two_orgs_with_linked_and_created_entry(
+    django_user_model: type[RevelUser],
+) -> tuple[RevelUser, list[Organization], Organization]:
+    """A leaving user, two organizations in ascending pk order, and the one that holds only a created entry."""
+    owner = django_user_model.objects.create_user(username="oo1653", email="oo1653@example.com", password="x")
+    leaving = django_user_model.objects.create_user(username="ll1653", email="ll1653@example.com", password="x")
+    orgs = sorted(
+        (Organization.objects.create(name=f"Order {i} 1653", slug=f"order-{i}-1653", owner=owner) for i in range(2)),
+        key=lambda org: org.pk.hex,
+    )
+    # The created entry is in the first organization and the linked entry in the second, so a pass that
+    # visited entries before organizations would touch them in a different order than the pk order.
+    Blacklist.objects.create(organization=orgs[1], user=leaving, email="c1653@example.com")
+    Blacklist.objects.create(organization=orgs[0], created_by=leaving, email="d1653@example.com")
+    return leaving, orgs, orgs[0]
+
+
+@pytest.mark.django_db
+def test_lock_helper_locks_organizations_in_pk_order_before_the_entries(django_user_model: type[RevelUser]) -> None:
+    leaving, orgs, _ = _two_orgs_with_linked_and_created_entry(django_user_model)
+
+    with CaptureQueriesContext(connection) as ctx:
+        _lock_entries_and_organizations(leaving)
+
+    statements = _lock_statements(ctx.captured_queries)
+    kinds = [kind for kind, _sql in statements]
+    first_entry = kinds.index("blacklist")
+    org_sql = [sql for kind, sql in statements[:first_entry] if kind == "organization"]
+    assert len(org_sql) == 2
+    locked_pks = [next(pk for pk in (o.pk.hex for o in orgs) if pk in sql) for sql in org_sql]
+    assert locked_pks == [o.pk.hex for o in orgs]
+    assert set(kinds[:first_entry]) == {"organization"}
+    assert "FOR UPDATE" in statements[first_entry][1]
+
+
+@pytest.mark.django_db
+def test_user_delete_locks_the_organization_of_a_created_entry_before_nulling_created_by(
+    django_user_model: type[RevelUser],
+) -> None:
+    leaving, _orgs, created_org = _two_orgs_with_linked_and_created_entry(django_user_model)
+    created = Blacklist.objects.get(created_by=leaving)
+
+    with CaptureQueriesContext(connection) as ctx:
+        leaving.delete()
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    org_lock = next(
+        i
+        for i, sql in enumerate(sqls)
+        if sql.startswith("SELECT")
+        and 'FROM "events_organization"' in sql
+        and "FOR NO KEY UPDATE" in sql
+        and created_org.pk.hex in sql
+    )
+    null_created_by = next(
+        i for i, sql in enumerate(sqls) if sql.startswith('UPDATE "events_blacklist" SET "created_by_id" = NULL')
+    )
+    assert org_lock < null_created_by
+    created.refresh_from_db()
+    assert created.created_by_id is None
+
+
 @pytest.fixture
 def member_with_subscription(organization: Organization, nonmember_user: RevelUser) -> RevelUser:
     """A member who holds a live (offline) subscription."""

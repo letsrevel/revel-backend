@@ -72,7 +72,7 @@ def test_connect_accounts_links_blacklist_entries_of_a_live_account() -> None:
 
 
 def test_connect_accounts_refuses_an_otp_whose_row_already_has_a_user() -> None:
-    """An admin attached the row while its OTP was live. Another account must not take it over (a move)."""
+    """The lookup filter (user__isnull=True) finds no row when the row already has a user."""
     from ninja.errors import HttpError
 
     first = RevelUser.objects.create_user(username="otp_first", email="otp_first@example.com", password="pw")
@@ -81,6 +81,32 @@ def test_connect_accounts_refuses_an_otp_whose_row_already_has_a_user() -> None:
     otp = AccountOTP.objects.create(tg_user=tg_user)
 
     with patch.object(service, "send_message_task"), pytest.raises(HttpError) as exc:
+        service.connect_accounts(second, otp.otp)
+
+    assert exc.value.status_code == 400
+    tg_user.refresh_from_db()
+    assert tg_user.user_id == first.pk
+
+
+def test_connect_accounts_rechecks_the_row_under_lock() -> None:
+    """An admin attaches the row after the lookup and before the lock. The in-lock re-check refuses the move."""
+    from ninja.errors import HttpError
+
+    first = RevelUser.objects.create_user(username="race_first", email="race_first@example.com", password="pw")
+    second = RevelUser.objects.create_user(username="race_second", email="race_second@example.com", password="pw")
+    tg_user = TelegramUser.objects.create(telegram_id=555000114, telegram_username="race_tg")
+    otp = AccountOTP.objects.create(tg_user=tg_user)
+
+    def attach_then_report_not_banned(username: str) -> bool:
+        # Runs after the lookup and before the transaction that holds the lock.
+        TelegramUser.objects.filter(pk=tg_user.pk).update(user=first)
+        return False
+
+    with (
+        patch.object(service, "send_message_task"),
+        patch.object(service, "is_telegram_globally_banned", side_effect=attach_then_report_not_banned),
+        pytest.raises(HttpError) as exc,
+    ):
         service.connect_accounts(second, otp.otp)
 
     assert exc.value.status_code == 400
