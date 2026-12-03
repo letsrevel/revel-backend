@@ -17,6 +17,7 @@ from django.db import transaction
 
 from common.models import SiteSettings
 from webhooks import catalog_org as co
+from webhooks.models import OutboundEvent
 from webhooks.service.emit import emit
 
 logger = structlog.get_logger(__name__)
@@ -141,6 +142,14 @@ def emit_tickets_sold(tickets: Sequence["Ticket"], source: str) -> None:
             functools.partial(_tickets_sold_payload, group, first, event, source),
             f"{co.TICKET_SOLD}:{first.id}",
         )
+
+
+def was_sold(ticket: "Ticket") -> bool:
+    """Return True when a ``ticket.sold`` was emitted for the ticket (a PENDING ticket can be un-confirmed)."""
+    return (
+        settings.WEBHOOKS_ORG_ENABLED
+        and OutboundEvent.objects.filter(dedup_key=f"{co.TICKET_SOLD}:{ticket.id}").exists()
+    )
 
 
 def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event", source: str) -> co.TicketSoldPayload:

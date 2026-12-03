@@ -752,7 +752,7 @@ def _cancel_offline_ticket_core(ticket: Ticket, *, cancelled_by: RevelUser, reas
         discount_code_service.release_discount_uses([ticket.discount_code_id])
 
     enqueue_waitlist_processing(ticket.event_id)
-    if not was_pending:  # A never-paid reservation was never sold: no ticket.cancelled.
+    if not was_pending or org_events.was_sold(ticket):  # Never sold: no ticket.cancelled.
         org_events.emit_ticket_cancelled(ticket, "organizer")
 
 

@@ -442,6 +442,35 @@ class TestTicketCancelled:
         assert Ticket.objects.filter(status=Ticket.TicketStatus.CANCELLED).count() == 2
         assert _events("ticket.cancelled") == []
 
+    @pytest.mark.parametrize("by_organizer", [True, False])
+    def test_cancelling_a_ticket_that_was_confirmed_then_unconfirmed_still_emits(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+        event: Event,
+        by_organizer: bool,
+    ) -> None:
+        """The ticket.sold went out on confirm, so the cancel of the un-confirmed (PENDING) ticket must follow."""
+        event.start = timezone.now() + timedelta(hours=72)
+        event.end = event.start + timedelta(hours=1)
+        event.save(update_fields=["start", "end"])
+        tier = tier_factory(
+            payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"), allow_user_cancellation=True
+        )
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.PENDING)
+
+        ticket_service.confirm_ticket_payment(ticket)
+        ticket = ticket_service.unconfirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=ticket.pk))
+        assert ticket.status == Ticket.TicketStatus.PENDING
+        if by_organizer:
+            ticket_service.cancel_offline_ticket(ticket, cancelled_by=organization_owner_user)
+        else:
+            cancellation_service.cancel_ticket_by_user(ticket, ticket.user, reason="moved", now=timezone.now())
+
+        assert len(_events("ticket.sold")) == 1
+        assert len(_events("ticket.cancelled")) == 1
+
     def test_an_online_refund_cancel_by_the_organizer_carries_the_refund(self, paid: Payment) -> None:
         from events.service import refund_service
 

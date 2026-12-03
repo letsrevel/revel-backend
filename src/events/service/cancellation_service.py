@@ -529,5 +529,5 @@ def _finalize_cancellation(
 
     enqueue_waitlist_processing(locked_ticket.event_id)
     refunded = refund_amount > _ZERO
-    if not was_pending:  # A never-paid reservation was never sold: no ticket.cancelled.
+    if not was_pending or org_events.was_sold(locked_ticket):  # Never sold: no ticket.cancelled.
         org_events.emit_ticket_cancelled(locked_ticket, "user", refund_amount if refunded else None, currency)
