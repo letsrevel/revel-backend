@@ -32,7 +32,7 @@ def delete_recovery_task(apps: t.Any, schema_editor: t.Any) -> None:
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("events", "0159_alter_blacklist_user"),
+        ("events", "0163_backfill_organization_milestones"),
         ("django_celery_beat", "0019_alter_periodictasks_options"),
     ]
 
