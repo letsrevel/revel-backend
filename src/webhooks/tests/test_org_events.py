@@ -271,6 +271,7 @@ class TestTicketSold:
         settings.WEBHOOKS_ORG_ENABLED = False
         with django_assert_num_queries(0):
             org_events.emit_tickets_sold([ticket], "free")
+            org_events.emit_tickets_sold([ticket])  # no source: the tier is not read while the flag is off
             org_events.emit_ticket_cancelled(ticket, "user")
 
     def test_offline_confirm_emits_but_the_reservation_does_not(

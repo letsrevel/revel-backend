@@ -247,7 +247,7 @@ def check_in_ticket(
         ticket.checked_in_by = checked_in_by
         ticket.save(update_fields=update_fields)
         if was_pending:  # Checking in an unconfirmed offline ticket confirms the sale (same key as the confirm).
-            org_events.emit_tickets_sold([ticket], ticket.tier.payment_method)
+            org_events.emit_tickets_sold([ticket])
 
     # After the transition, so a PENDING -> CHECKED_IN day-membership grant is already visible. Read by
     # ``CheckInResponseSchema.membership``.

@@ -122,13 +122,15 @@ def _ticket_amounts(tickets: Sequence["Ticket"]) -> dict[t.Any, tuple[Decimal, s
 
 
 @_when_enabled
-def emit_tickets_sold(tickets: Sequence["Ticket"], source: str) -> None:
+def emit_tickets_sold(tickets: Sequence["Ticket"], source: str | None = None) -> None:
     """Emit ``ticket.sold``: one event for each event in the cart. Series-pass tickets are skipped.
 
     Args:
         tickets: The tickets that became active in one checkout. The tier and the user should be loaded.
         source: For example ``online``, ``free``, ``offline``, ``at_the_door``, ``box_office`` or ``comp``.
+            None: the payment method of the tier of the first ticket (read only while the flag is on).
     """
+    source = source or tickets[0].tier.payment_method
     by_event: dict[t.Any, list[Ticket]] = defaultdict(list)
     for ticket in tickets:
         if ticket.held_pass_id is None:
