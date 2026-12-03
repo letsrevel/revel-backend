@@ -27,6 +27,7 @@ from accounts.utils.email_normalization import (
     normalize_telegram_for_matching,
 )
 from accounts.validators import normalize_phone_number, validate_phone_number
+from common.email_backend import is_erased_address
 from common.fields import (
     ALLOWED_IMAGE_EXTENSIONS,
     MarkdownField,
@@ -671,9 +672,13 @@ class ReferralApplication(TimeStampedModel):
             raise ValidationError({"note": _("A note is required.")})
 
     def save(self, *args: t.Any, **kwargs: t.Any) -> None:
-        """Lowercase the email and derive ``normalized_email`` before validation runs."""
+        """Lowercase the email and derive ``normalized_email`` before validation runs.
+
+        An erased row keeps its ``normalized_email``: for a blocked row it is the block key (#1689).
+        """
         self.email = self.email.strip().lower()
-        self.normalized_email = normalize_email_for_matching(self.email)
+        if not (self.normalized_email and is_erased_address(self.email)):
+            self.normalized_email = normalize_email_for_matching(self.email)
         super().save(*args, **kwargs)
 
 

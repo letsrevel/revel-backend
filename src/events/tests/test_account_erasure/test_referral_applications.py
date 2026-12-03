@@ -147,7 +147,9 @@ def test_tagged_email_of_the_user_spares_the_row_of_the_same_mailbox_on_another_
     revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
 ) -> None:
     """The guard compares normalized addresses: foo+x@ on the erased user, foo@ on another live account."""
-    erased = revel_user_factory.create_user(username="foo+x@example.com", email="foo+x@example.com")
+    erased = revel_user_factory.create_user(
+        username="foo+x@example.com", email="foo+x@example.com", email_verified=True
+    )
     revel_user_factory.create_user(username="foo@example.com", email="foo@example.com")
     application = _apply("foo@example.com", "MAILBOX1")
 
@@ -282,6 +284,28 @@ def test_gmail_dot_variant_is_blanked(revel_user_factory: t.Any, django_capture_
     _assert_blanked(application)
 
 
+def test_application_webhook_payload_of_a_row_spared_by_the_live_account_guard_stays_unredacted(
+    revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The row belongs to another live account, so its webhook payload keeps the address."""
+    erased = revel_user_factory.create_user(
+        username="foo+x@example.com", email="foo+x@example.com", email_verified=True
+    )
+    revel_user_factory.create_user(username="foo@example.com", email="foo@example.com")
+    application = _apply("foo@example.com", "SPARED01")
+    event = OutboundEvent.objects.create(
+        type="referral.application_submitted",
+        payload={"application_id": str(application.id), "email": application.email, "note": application.note},
+        dedup_key="app-spared",
+    )
+
+    _erase(erased, django_capture_on_commit_callbacks)
+
+    event.refresh_from_db()
+    assert event.payload["email"] == "foo@example.com"
+    assert event.payload["note"] == application.note
+
+
 def _blocked_application(holder: RevelUser) -> ReferralApplication:
     return _apply(holder.email, "BLOCKED1", status=ReferralApplication.Status.BLOCKED)
 
@@ -310,6 +334,26 @@ def test_blocked_row_keeps_the_block_key(
         referral_application_service.create_invite(
             email=address, code="AGAIN002", revenue_share_percent=Decimal("10"), note="", actor=admin
         )
+
+
+def test_saving_an_erased_blocked_row_keeps_the_block_key(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """An admin Save on the erased row must not reset the block key to the placeholder."""
+    site = SiteSettings.get_solo()
+    site.referral_applications_enabled = True
+    site.save(update_fields=["referral_applications_enabled"])
+    application = _blocked_application(holder)
+    address = holder.email
+    _erase(holder, django_capture_on_commit_callbacks)
+
+    application.refresh_from_db()
+    application.note = "added by an admin"  # a blank note would fail full_clean() before the key is touched
+    application.save()
+
+    application.refresh_from_db()
+    assert application.normalized_email == address
+    assert referral_application_service.submit_application(email=address, code="AGAIN003", note="hi") is None
 
 
 def test_erasure_locks_the_mailbox_and_the_application_rows(
