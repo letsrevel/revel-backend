@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-04
+
 ### Removed
 
 - Settings `DISCORD_ADMIN_WEBHOOK_URL`, `PUSHOVER_USER_KEY` and `PUSHOVER_APP_TOKEN`. The admin pings use Webhook Destinations only.
@@ -28,20 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - API: a request that fails with an unexpected error (500) now saves nothing. Its earlier changes are undone, and the emails and background tasks that it queued to run after the save are not sent.
   - An error that the API answers with a defined status (for example 400, 409, 502 or 503) works as before.
 - API: a change to an item that someone deletes at the same moment now answers 404, not 500.
-
-### Deployment
-
-- Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.
-- After the upgrade has run migration `webhooks` 0003, remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
-- Messages that a 3.5.x or 3.6.x release left in the queue for the removed task names are dropped.
-- Migration `common` 0028 does not drop columns. It sets a database default on three `SiteSettings` columns and removes the fields from the model state. Old containers and a rollback to 3.6.x keep working.
-- **Organization webhooks (#1683): keep `WEBHOOKS_ORG_ENABLED` off in production until the updated Terms of Service and privacy policy are live.** This release can deploy with the flag off. Set `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` only when the frontend attendee notice is live: until then, attendee names cannot be turned on.
-- Migration `webhooks` 0006 adds nullable columns (or columns with a database default) to the destination tables and a new `AttendeeNameObjection` table. A rolling deploy is safe.
-- The frontend must regenerate its API client (`pnpm generate:api`) for the new fields and endpoints.
-- New beat task `events.recover_blacklist_links`, every 15 minutes. The data migration `events` 0164 adds its row. An old worker may log one unregistered-task error during the rollout. Check after the deploy that the `Recover blacklist links` beat row exists and is enabled.
-
-### Fixed
-
 - Blacklist: an account no longer becomes the linked holder of an entry through a phone number that nobody verified. An entry still blocks every account with that phone number. At registration, only a verified email or a connected Telegram account links an entry (#1605).
 - Blacklist: Telegram usernames now match without regard to case on every path, also for an entry that was stored in mixed case (#1606).
 - Blacklist: an edit or a delete of an entry at the same moment as an account deletion no longer loses or restores an identifier, and no longer fails with an error (#1616).
@@ -53,6 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A Telegram connect code can no longer move a Telegram account that already belongs to a user.
 - Blacklist: a new task runs every 15 minutes and links the entries of verified accounts that the link after the email verification missed, with its consequences (#1622).
 - Blacklist and members: a ban, a member removal or an account deletion at the same moment as a payment, a member edit or another account deletion no longer fails with a database error (#1653).
+
+### Deployment
+
+- Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.
+- After the upgrade has run migration `webhooks` 0003, remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
+- Messages that a 3.5.x or 3.6.x release left in the queue for the removed task names are dropped.
+- Migration `common` 0028 does not drop columns. It sets a database default on three `SiteSettings` columns and removes the fields from the model state. Old containers and a rollback to 3.6.x keep working.
+- **Organization webhooks (#1683): keep `WEBHOOKS_ORG_ENABLED` off in production until the updated Terms of Service and privacy policy are live.** This release can deploy with the flag off. Set `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` only when the frontend attendee notice is live: until then, attendee names cannot be turned on.
+- Migration `webhooks` 0006 adds nullable columns (or columns with a database default) to the destination tables and a new `AttendeeNameObjection` table. A rolling deploy is safe.
+- The frontend must regenerate its API client (`pnpm generate:api`) for the new fields and endpoints.
+- New beat task `events.recover_blacklist_links`, every 15 minutes. The data migration `events` 0164 adds its row. An old worker may log one unregistered-task error during the rollout. Check after the deploy that the `Recover blacklist links` beat row exists and is enabled.
+- Migrations in this release: `common` 0028 (state-only field removal; the columns stay until #1705), `events` 0164 (beat row) and `webhooks` 0006 (additive). Rollback to 3.6.1 is safe. No migration is a restore-only marker.
+- Do not deploy between 09:00 and 09:10 Europe/Vienna: the daily recap of that day can be skipped.
+- After the deploy, open the webhooks admin and check that the 2 operator destinations are still enabled.
 
 ## [3.6.1] - 2026-12-03
 
