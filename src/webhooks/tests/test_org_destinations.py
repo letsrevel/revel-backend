@@ -1,5 +1,6 @@
 """Tests for the organization destination services, the exception handler and the test-send timeout."""
 
+import datetime
 import json
 import typing as t
 from unittest.mock import patch
@@ -7,8 +8,10 @@ from unittest.mock import patch
 import pytest
 from django.http import HttpRequest
 from django.test import RequestFactory, override_settings
+from django.utils import timezone
 
 from events.models import Organization
+from webhooks.attendee_names import may_share_attendee_name
 from webhooks.exception_handlers import handle_webhook_error
 from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
@@ -304,3 +307,63 @@ def test_discord_thread_id_change_is_a_target_change(organization: Organization)
     with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
         assert org_destinations.update_destination(dest, credentials={"thread_id": "12345"}) is True
     notify.assert_called_once()
+
+
+# --- attendee names: the window restarts when the destination starts to count for the notice (gen-5) ---------
+
+NAMES_TERMS = "2026-12"
+NOT_NAME_BEARING = "payment.disputed"
+
+
+@pytest.fixture
+def names_settings(settings: t.Any) -> None:
+    settings.WEBHOOKS_ORG_ENABLED = True
+    settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
+    settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION = NAMES_TERMS
+
+
+def _payload_for(destination: Destination, registered_at: datetime.datetime) -> dict[str, t.Any]:
+    return {"registered_at": registered_at.isoformat(), "user_id": "11111111-1111-1111-1111-111111111111"}
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_adding_a_name_bearing_type_later_does_not_back_fill(organization: Organization) -> None:
+    dest = _create(
+        organization,
+        event_types=[NOT_NAME_BEARING],
+        include_attendee_names=True,
+        accept_attendee_names_terms_version=NAMES_TERMS,
+    )
+    opted_in_at = dest.attendee_names_enabled_at
+    assert opted_in_at is not None
+    registered = timezone.now()  # after the opt-in, while the destination did not count for the notice
+    assert may_share_attendee_name(dest, _payload_for(dest, registered)) is True  # the old gate alone would pass
+    org_destinations.update_destination(dest, event_types=[ORG_TYPE, NOT_NAME_BEARING])
+    dest.refresh_from_db()
+    assert dest.attendee_names_enabled_at is not None and dest.attendee_names_enabled_at > registered
+    assert may_share_attendee_name(dest, _payload_for(dest, registered)) is False
+    assert may_share_attendee_name(dest, _payload_for(dest, timezone.now())) is True
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_re_enabling_does_not_back_fill(organization: Organization) -> None:
+    dest = _create(
+        organization,
+        include_attendee_names=True,
+        accept_attendee_names_terms_version=NAMES_TERMS,
+    )
+    org_destinations.disable_destination(dest)
+    registered = timezone.now()  # the notice was hidden while the destination was disabled
+    org_destinations.enable_destination(dest)
+    dest.refresh_from_db()
+    assert dest.enabled is True
+    assert may_share_attendee_name(dest, _payload_for(dest, registered)) is False
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_no_restamp_when_the_destination_counted_before(organization: Organization) -> None:
+    dest = _create(organization, include_attendee_names=True, accept_attendee_names_terms_version=NAMES_TERMS)
+    stamp = dest.attendee_names_enabled_at
+    org_destinations.update_destination(dest, name="renamed", event_types=[ORG_TYPE, "ticket.refunded"])
+    dest.refresh_from_db()
+    assert dest.attendee_names_enabled_at == stamp

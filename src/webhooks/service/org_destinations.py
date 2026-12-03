@@ -14,6 +14,7 @@ from accounts.models import RevelUser
 from common.safe_http import SafeHTTPError
 from events.models import Organization
 from webhooks import catalog_org
+from webhooks.attendee_names import attendee_names_terms_current
 from webhooks.exceptions import (
     AttendeeNamesTermsError,
     AttendeeNamesUnavailableError,
@@ -26,6 +27,7 @@ from webhooks.exceptions import (
 )
 from webhooks.models import Destination
 from webhooks.schema import AttendeeNamesTermsSchema
+from webhooks.service.attendee_names import _name_bearing_types
 from webhooks.service.destinations import (
     DISABLED_BY_ADMIN,
     DISABLED_BY_ORGANIZATION,
@@ -125,6 +127,29 @@ def _turn_attendee_names_off(destination: Destination) -> list[str]:
     destination.include_pii = False
     destination.attendee_names_enabled_at = None
     return ["include_pii", "attendee_names_enabled_at"]
+
+
+def _counts_for_notice(destination: Destination) -> bool:
+    """Return True when the destination makes the attendee notice show (the python twin of the notice query)."""
+    return (
+        destination.enabled
+        and destination.include_pii
+        and destination.attendee_names_enabled_at is not None
+        and attendee_names_terms_current(destination)
+        and bool(set(destination.event_types) & set(_name_bearing_types()))
+    )
+
+
+def _restamp_if_notice_starts(destination: Destination, counted_before: bool) -> list[str]:
+    """Restart the name window when the destination starts to count for the attendee notice.
+
+    The notice is shown only while a destination counts. Attendees who registered while it did not count saw
+    no notice, so their names must not go out later. Return the changed field names.
+    """
+    if counted_before or not _counts_for_notice(destination):
+        return []
+    destination.attendee_names_enabled_at = timezone.now()
+    return ["attendee_names_enabled_at"]
 
 
 def _apply_summary_and_names(
@@ -246,6 +271,7 @@ def update_destination(
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     fields = ["updated_at"]
+    counted_before = _counts_for_notice(destination)
     if name is not None:
         destination.name = name
         fields.append("name")
@@ -264,6 +290,7 @@ def update_destination(
         terms_version=accept_attendee_names_terms_version,
         actor=actor,
     )
+    fields += _restamp_if_notice_starts(destination, counted_before)
     target_changed = False
     if credentials is not None:
         snapshot = destination.get_credentials()
@@ -295,7 +322,10 @@ def enable_destination(destination: Destination) -> None:
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        counted_before = _counts_for_notice(destination)
         set_enabled(destination, True)
+        if _restamp_if_notice_starts(destination, counted_before):
+            destination.save(update_fields=["attendee_names_enabled_at", "updated_at"])
 
 
 def disable_destination(destination: Destination) -> None:
