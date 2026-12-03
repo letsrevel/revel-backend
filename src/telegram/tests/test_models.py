@@ -7,6 +7,7 @@ from telegram.models import TelegramUser
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.django_db(transaction=True)
 def test_telegram_user_creation(django_user: RevelUser) -> None:
     """Test that a TelegramUser can be created successfully."""
     tg_user = TelegramUser.objects.get(user=django_user)

@@ -1,4 +1,8 @@
 # src/telegram/tests/conftest.py
+# Async ORM calls under plain ``django_db`` run on another thread and connection, so they
+# autocommit outside the test transaction. Tests that use them (async tests or the async
+# fixtures below) need ``django_db(transaction=True)``. Otherwise their signal side effects
+# (for example webhooks ``OutboundEvent`` rows) leak into later tests on the same worker.
 import random
 import typing as t
 from datetime import timedelta

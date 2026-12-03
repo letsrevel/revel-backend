@@ -42,6 +42,7 @@ async def _feed(dispatcher: Dispatcher, bot: Bot, update: Update) -> list[str]:
     return [m.text for m in methods if isinstance(m, SendMessage)]
 
 
+@pytest.mark.django_db(transaction=True)
 class TestUnsubscribeThroughDispatcher:
     @pytest.mark.asyncio
     async def test_linked_user_is_unsubscribed(
@@ -78,6 +79,7 @@ class TestUnsubscribeThroughDispatcher:
         assert "/connect" in sent[0]
 
 
+@pytest.mark.django_db(transaction=True)
 class TestUnflaggedCommonCommandsPassThrough:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("command", ["/start", "/connect", "/toc", "/privacy", "/cancel"])

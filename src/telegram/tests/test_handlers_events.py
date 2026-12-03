@@ -19,7 +19,7 @@ from telegram.routers.events import (
     cb_handle_whitelist_request_reject,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 # ── helpers ──────────────────────────────────────────────────────────

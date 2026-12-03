@@ -12,7 +12,7 @@ from events.models import Event, EventInvitationRequest, Organization, Organizat
 from telegram.middleware import AuthorizationMiddleware
 from telegram.models import TelegramUser
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 # ── helpers ──────────────────────────────────────────────────────────

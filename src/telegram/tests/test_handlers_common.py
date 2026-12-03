@@ -42,6 +42,7 @@ async def _get_unlinked_tg_user(telegram_id: int) -> TelegramUser:
 # ── handle_start ─────────────────────────────────────────────────────
 
 
+@pytest.mark.django_db(transaction=True)
 class TestHandleStart:
     @staticmethod
     def _set_frontend_base_url(url: str) -> None:
@@ -143,6 +144,7 @@ class TestHandleStart:
 # ── handle_cancel ────────────────────────────────────────────────────
 
 
+@pytest.mark.django_db(transaction=True)
 class TestHandleCancel:
     @pytest.mark.asyncio
     async def test_cancel_with_active_state(
@@ -178,6 +180,7 @@ class TestHandleCancel:
 # ── handle_toc ───────────────────────────────────────────────────────
 
 
+@pytest.mark.django_db(transaction=True)
 class TestHandleToc:
     @staticmethod
     def _set_legal_toc(text: str) -> None:
@@ -219,6 +222,7 @@ class TestHandleToc:
 # ── handle_privacy ───────────────────────────────────────────────────
 
 
+@pytest.mark.django_db(transaction=True)
 class TestHandlePrivacy:
     @staticmethod
     def _set_legal_privacy(text: str) -> None:
@@ -260,6 +264,7 @@ class TestHandlePrivacy:
 # ── handle_connect ───────────────────────────────────────────────────
 
 
+@pytest.mark.django_db(transaction=True)
 class TestHandleConnect:
     @pytest.mark.asyncio
     async def test_already_linked(
@@ -361,6 +366,7 @@ class TestHandleConnect:
 # ── handle_unsubscribe ───────────────────────────────────────────────
 
 
+@pytest.mark.django_db(transaction=True)
 class TestHandleUnsubscribe:
     @pytest.mark.asyncio
     async def test_unsubscribe_recreates_missing_prefs_with_defaults(

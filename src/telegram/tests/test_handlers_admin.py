@@ -13,7 +13,7 @@ from telegram.routers.admin import (
     router,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 # ── helpers ──────────────────────────────────────────────────────────
