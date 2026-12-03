@@ -32,9 +32,10 @@ def may_share_attendee_name(destination: Destination, payload: t.Mapping[str, t.
     """Return True when the attendee name of the event may go to the organization destination.
 
     Legal reason: an organization may receive a name only after the attendees were told about it and the
-    organization accepted the current terms (a version bump pauses names until it accepts again). So the name goes only for a registration made at or after the later of the
-    date the organization turned names on and the date the attendee notice went live (no back-fill of people who
-    registered earlier). A user who objected (GDPR Art. 21) never has the name sent.
+    organization accepted the current terms (a version bump pauses names until it accepts again). So the name
+    goes only for a registration made at or after the later of the date the organization turned names on and the
+    date the attendee notice went live (no back-fill of people who registered earlier). A user who objected
+    (GDPR Art. 21) never has the name sent.
 
     All of these must hold:
         - ``WEBHOOKS_ORG_ENABLED`` is on and ``WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE`` is set.

@@ -268,6 +268,7 @@ def test_terms_bump_pauses_names_and_reaccept_resumes(
     organization_owner_user: RevelUser,
     settings: t.Any,
     base: str,
+    organization: Organization,
     destination: Destination,
 ) -> None:
     url = f"{base}/destinations/{destination.pk}"
@@ -283,7 +284,7 @@ def test_terms_bump_pauses_names_and_reaccept_resumes(
     assert paused["include_attendee_names"] is True
     assert paused["attendee_names_terms_current"] is False
     assert may_share_attendee_name(destination, payload) is False
-    assert organization_shares_attendee_names(destination.organization_id) is False
+    assert organization_shares_attendee_names(organization.pk) is False
 
     # A stale version is refused and changes nothing.
     stale = _patch(organization_owner_client, url, {**accept, "accept_attendee_names_terms_version": TERMS})
@@ -302,7 +303,7 @@ def test_terms_bump_pauses_names_and_reaccept_resumes(
     assert destination.attendee_names_enabled_at > first_stamp
     later = {"registered_at": timezone.now().isoformat(), "user_id": str(organization_owner_user.pk)}
     assert may_share_attendee_name(destination, later) is True
-    assert organization_shares_attendee_names(destination.organization_id) is True
+    assert organization_shares_attendee_names(organization.pk) is True
 
 
 # --- objection ----------------------------------------------------------------------------------------------
