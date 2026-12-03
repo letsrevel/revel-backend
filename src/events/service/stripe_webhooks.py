@@ -448,6 +448,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         tickets_by_id = {
             ticket.pk: ticket
             for ticket in Ticket.objects.select_for_update(of=("self",))
+            .select_related("tier", "user", "event__organization")
             .filter(pk__in=[p.ticket_id for p in payments])
             .order_by("pk")
         }
