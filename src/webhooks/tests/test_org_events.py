@@ -431,6 +431,20 @@ class TestTicketCancelled:
         assert Ticket.objects.filter(status=Ticket.TicketStatus.CANCELLED).count() == 2
         assert _events("ticket.cancelled") == []
 
+    def test_an_online_refund_cancel_by_the_organizer_carries_the_refund(self, paid: Payment) -> None:
+        from events.service import refund_service
+
+        organizer = paid.ticket.event.organization.owner
+        with mock.patch("stripe.Refund.create") as create:
+            create.return_value.id = "re_admin"
+            refund_service.admin_cancel_ticket(
+                paid.ticket, cancelled_by=organizer, reason="x", refund_amount=Decimal("40.00")
+            )
+
+        (cancelled,) = _events("ticket.cancelled")
+        assert Decimal(str(cancelled.payload["refund_amount"])) == Decimal("40.00")
+        assert cancelled.payload["currency"] == paid.currency
+
     def test_a_pending_online_payment_that_is_cancelled_by_stripe_emits_nothing(self, pending_payment: Payment) -> None:
         Payment.objects.filter(pk=pending_payment.pk).update(stripe_payment_intent_id="pi_gone")
         handle_event(_stripe_event("payment_intent.canceled", {"id": "pi_gone"}, "evt_pi"))

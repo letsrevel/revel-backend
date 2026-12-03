@@ -174,6 +174,9 @@ def emit_ticket_cancelled(
     """Emit ``ticket.cancelled``. A series-pass ticket is skipped."""
     if ticket.held_pass_id is not None:
         return
+    hint = getattr(ticket, "_refund_amount", None)  # The pre-save hint of the organizer's cancel with a refund.
+    if refund_amount is None and hint is not None:
+        refund_amount, currency = Decimal(hint), getattr(ticket, "_refund_currency", None)
     event = ticket.event
     _safe_emit(
         co.TICKET_CANCELLED,
