@@ -923,7 +923,7 @@ def mark_offline_ticket_refunded(
         locked_payment.refund_status = Payment.RefundStatus.SUCCEEDED
         locked_payment.refunded_at = timezone.now()
         locked_payment.save(update_fields=["status", "refund_amount", "refund_status", "refunded_at"])
-        org_events.emit_offline_ticket_refunded(locked_payment)
+    org_events.emit_offline_ticket_refunded(locked_ticket, resolved_refund)
 
     return Ticket.objects.full().get(pk=locked_ticket.pk)
 

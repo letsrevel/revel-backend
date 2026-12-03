@@ -33,7 +33,6 @@ if t.TYPE_CHECKING:
         Organization,
         OrganizationContactMessage,
         OrganizationMembershipRequest,
-        Payment,
         Refund,
         Ticket,
     )
@@ -194,8 +193,7 @@ def emit_ticket_cancelled(
     )
 
 
-def _refunded(payment: "Payment", amount: Decimal, key: str) -> None:
-    ticket = payment.ticket
+def _refunded(ticket: "Ticket", amount: Decimal, currency: str, partial: bool, key: str) -> None:
     if ticket.held_pass_id is not None:
         return  # A series-pass refund has one pass-level notice.
     event = ticket.event
@@ -206,8 +204,8 @@ def _refunded(payment: "Payment", amount: Decimal, key: str) -> None:
             event=_event_ref(event),
             tier=ticket.tier.name,
             amount=amount,
-            currency=payment.currency,
-            partial=(payment.refund_amount or Decimal(0)) < payment.amount,
+            currency=currency,
+            partial=partial,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
             **_who(
                 ticket.user, ticket.created_at, ticket.guest_name, event.organization if _staff_sold(ticket) else None
@@ -220,13 +218,21 @@ def _refunded(payment: "Payment", amount: Decimal, key: str) -> None:
 @_when_enabled
 def emit_ticket_refunded(refund: "Refund") -> None:
     """Emit ``ticket.refunded`` for a Stripe refund row that is SUCCEEDED. Call it after the payment totals sync."""
-    _refunded(refund.payment, refund.amount, f"{co.TICKET_REFUNDED}:{refund.id}")
+    payment = refund.payment
+    partial = (payment.refund_amount or Decimal(0)) < payment.amount
+    _refunded(payment.ticket, refund.amount, payment.currency, partial, f"{co.TICKET_REFUNDED}:{refund.id}")
 
 
 @_when_enabled
-def emit_offline_ticket_refunded(payment: "Payment") -> None:
-    """Emit ``ticket.refunded`` for an offline refund that the organizer marked."""
-    _refunded(payment, payment.refund_amount or payment.amount, f"{co.TICKET_REFUNDED}:offline:{payment.id}")
+def emit_offline_ticket_refunded(ticket: "Ticket", amount: Decimal | None) -> None:
+    """Emit ``ticket.refunded`` for an offline refund that the organizer marked. Nothing when ``amount`` is 0 or None.
+
+    An offline ticket has no ``Payment`` row, so the amount comes from the refund the organizer recorded.
+    """
+    if not amount:
+        return
+    paid, currency = _ticket_amounts([ticket])[ticket.id]
+    _refunded(ticket, amount, currency, amount < paid, f"{co.TICKET_REFUNDED}:offline:{ticket.id}")
 
 
 @_when_enabled

@@ -467,20 +467,50 @@ class TestTicketRefunded:
     def test_an_offline_refund_emits_once(
         self,
         ticket_factory: t.Callable[..., Ticket],
-        payment_factory: t.Callable[..., Payment],
         tier_factory: t.Callable[..., TicketTier],
         organization_owner_user: RevelUser,
     ) -> None:
+        """An offline ticket has no Payment row. The refund still emits, with the recorded amount."""
         tier = tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"))
-        ticket = ticket_factory(tier=tier)
-        payment = payment_factory(ticket, amount=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.ACTIVE)
+        assert not Payment.objects.filter(ticket=ticket).exists()
 
         ticket_service.mark_offline_ticket_refunded(ticket, cancelled_by=organization_owner_user)
 
         (event,) = _events("ticket.refunded")
-        assert event.dedup_key == f"ticket.refunded:offline:{payment.id}"
+        assert event.dedup_key == f"ticket.refunded:offline:{ticket.id}"
         assert event.payload["partial"] is False
+        assert Decimal(str(event.payload["amount"])) == Decimal("15.00")
         assert len(_events("ticket.cancelled")) == 1
+
+    def test_a_partial_offline_refund_is_marked_partial(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+    ) -> None:
+        tier = tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.ACTIVE)
+
+        ticket_service.mark_offline_ticket_refunded(
+            ticket, cancelled_by=organization_owner_user, refund_amount=Decimal("5.00")
+        )
+
+        (event,) = _events("ticket.refunded")
+        assert event.payload["partial"] is True
+
+    def test_an_offline_cancel_without_a_refund_emits_no_refund(
+        self,
+        ticket_factory: t.Callable[..., Ticket],
+        tier_factory: t.Callable[..., TicketTier],
+        organization_owner_user: RevelUser,
+    ) -> None:
+        tier = tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("15.00"))
+        ticket = ticket_factory(tier=tier, status=Ticket.TicketStatus.PENDING)  # never paid
+
+        ticket_service.mark_offline_ticket_refunded(ticket, cancelled_by=organization_owner_user)
+
+        assert _events("ticket.refunded") == []
 
     def test_a_series_pass_payment_is_skipped(self, paid: Payment, event: Event, event_series: EventSeries) -> None:
         series_pass = _make_pass(event.organization, event_series, TicketTier.PaymentMethod.ONLINE, "rf")
