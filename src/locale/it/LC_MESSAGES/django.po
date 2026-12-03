@@ -9273,3 +9273,15 @@ msgstr "Destinazione webhook modificata"
 
 msgid "Webhook destination disabled"
 msgstr "Destinazione webhook disattivata"
+
+#: events/admin/blacklist.py events/service/blacklist_service.py
+msgid "This blacklist entry no longer exists."
+msgstr "Questa voce della lista nera non esiste più."
+
+#: telegram/admin.py
+msgid "This Telegram account is linked to another user. Detach it first, then attach it."
+msgstr "Questo account Telegram è collegato a un altro utente. Scollegalo prima, poi collegalo."
+
+#: telegram/admin.py
+msgid "This Telegram account no longer exists."
+msgstr "Questo account Telegram non esiste più."

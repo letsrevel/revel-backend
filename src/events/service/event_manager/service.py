@@ -333,10 +333,8 @@ class EligibilityService:
         While we prefer zero-query checks, blacklist checking requires some queries
         that cannot be efficiently prefetched in the main event query.
         """
-        from events.service.blacklist_service import (
-            check_user_hard_blacklisted,
-            get_fuzzy_blacklist_matches,
-        )
+        from events.service.blacklist_fuzzy import get_fuzzy_blacklist_matches
+        from events.service.blacklist_service import check_user_hard_blacklisted
         from events.service.whitelist_service import (
             get_whitelist_request,
             is_user_whitelisted,

@@ -3,6 +3,12 @@
 This module provides functions for managing organization blacklists,
 including adding/removing entries, checking blacklist status, and
 performing fuzzy name matching.
+
+Lock order
+----------
+``RevelUser`` -> ``Organization`` (``lock_organization_for_staff_changes``) -> ``Blacklist`` rows. A path that holds
+an organization or blacklist lock must never lock a ``RevelUser`` afterwards. See "Lock order" in
+``docs/engineering-notes.md``.
 """
 
 from uuid import UUID
@@ -12,7 +18,6 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
-from rapidfuzz import fuzz
 
 from accounts.models import RevelUser
 from accounts.utils.email_normalization import normalize_telegram_for_matching
@@ -20,13 +25,9 @@ from accounts.validators import normalize_phone_number
 from events.models import Blacklist, Organization, OrganizationMember, OrganizationStaff
 from events.service import day_membership_service
 from events.service.holder_visibility import is_known_holder
-from events.utils.blacklist import users_matching_entries
+from events.utils.blacklist import telegram_username_match, users_matching_entries
 
 logger = structlog.get_logger(__name__)
-
-# Default threshold for fuzzy name matching (0-100 scale)
-# 85% provides a good balance between catching variations and avoiding false positives
-DEFAULT_FUZZY_MATCH_THRESHOLD = 85
 
 
 def _normalize_telegram_username(username: str | None) -> str | None:
@@ -46,7 +47,11 @@ def ban_existing_member(user: RevelUser, organization: Organization) -> None:
     member-register mirror, and the day-membership revoke for an existing member. A day membership granted
     concurrently is swept by the on-commit revoke in :func:`apply_blacklist_consequences`.
     """
+    from events.service.organization_service.membership import lock_live_subscriptions  # lazy: circular import
+
     with transaction.atomic():
+        # Lock order: subscription -> member (see "Lock order" in docs/engineering-notes.md).
+        lock_live_subscriptions(user.id, organization.id)
         for member in (
             OrganizationMember.objects.select_for_update()
             .filter(organization=organization, user=user)
@@ -332,6 +337,54 @@ def _link_candidate_entry(
     return entry
 
 
+def lock_open_account(user_id: UUID) -> bool:
+    """Lock the account row and tell whether it is still open (not erased, no deletion requested).
+
+    Lock order: this account lock comes before ``lock_organization_for_staff_changes``. It is ``FOR NO KEY
+    UPDATE``, so it does not conflict with the ``FOR KEY SHARE`` that a deferred foreign-key check takes.
+    Call it inside a transaction.
+
+    Args:
+        user_id: The primary key of the account.
+
+    Returns:
+        False when the row is gone, erased or has a deletion request; True otherwise.
+    """
+    state = (
+        RevelUser.objects.select_for_update(no_key=True)
+        .filter(pk=user_id)
+        .values_list("erased_at", "deletion_requested_at")
+        .first()
+    )
+    return state is not None and not any(state)
+
+
+def _lock_account_to_link(user: RevelUser | None, *, manual_mode: bool, email: str | None = None) -> RevelUser | None:
+    """Lock the account that an add links, or drop it when it is closing (see :func:`lock_open_account`).
+
+    Quick mode refuses (400) an account that is closing. Manual mode links no account then: the entry stays
+    unlinked with the typed identifiers, as if no verified-email match existed. After the lock, quick mode
+    re-reads the fields that the add uses. Manual mode checks that ``email`` still matches the account (verified,
+    active, non-guest), and links no account when it does not.
+    """
+    if user is None:
+        return None
+    if not lock_open_account(user.pk):
+        if not manual_mode:
+            raise HttpError(400, str(_("This account is being deleted.")))
+        return None
+    # The account was read before the lock: re-read what the add uses, so a concurrent change is not lost.
+    if not manual_mode:
+        user.refresh_from_db(
+            fields=["email", "email_verified", "guest", "phone_number", "first_name", "last_name", "preferred_name"]
+        )
+        return user
+    still_matches = RevelUser.objects.filter(
+        pk=user.pk, email__iexact=email, email_verified=True, is_active=True, guest=False
+    ).exists()
+    return user if still_matches else None
+
+
 @transaction.atomic
 def add_to_blacklist(
     organization: Organization,
@@ -396,23 +449,8 @@ def add_to_blacklist(
         HttpError: If no identifiers provided or the user or an identifier is already blacklisted (400), or
             if the entry matches a current staff member and ``created_by`` is not the organization owner (403)
     """
-    lock_organization_for_staff_changes(organization)
-
     manual_mode = user is None
-    if user:
-        # Quick mode - populate from user. The profile is copied only for an account that acted toward the
-        # organization; a stranger's entry keeps the email alone (ADR-0020).
-        email = user.email
-        if is_known_holder(organization, user):
-            phone_number = user.phone_number
-            first_name = user.first_name
-            last_name = user.last_name
-            preferred_name = user.preferred_name
-
-            # Get telegram username if connected
-            if tg_user := user.telegram_users.first():
-                telegram_username = tg_user.telegram_username
-    else:
+    if manual_mode:
         # Manual mode - validate we have at least one identifier or name
         has_hard_id = any([email, telegram_username, phone_number])
         has_name = any([first_name, last_name, preferred_name])
@@ -425,6 +463,26 @@ def add_to_blacklist(
 
         # Link an account only on an exact verified-email match.
         user = find_user_by_verified_email(email)
+
+    # Account row first (lock order: RevelUser -> Organization -> Blacklist), so a concurrent account deletion
+    # cannot leave an entry linked to an erased account.
+    user = _lock_account_to_link(user, manual_mode=manual_mode, email=email)
+
+    lock_organization_for_staff_changes(organization)
+
+    if user is not None and not manual_mode:
+        # Quick mode - populate from user. The profile is copied only for an account that acted toward the
+        # organization; a stranger's entry keeps the email alone (ADR-0020).
+        email = user.email
+        if is_known_holder(organization, user):
+            phone_number = user.phone_number
+            first_name = user.first_name
+            last_name = user.last_name
+            preferred_name = user.preferred_name
+
+            # Get telegram username if connected
+            if tg_user := user.telegram_users.first():
+                telegram_username = tg_user.telegram_username
 
     # Normalize identifiers
     email = _normalize_email(email)
@@ -532,8 +590,15 @@ def remove_from_blacklist(entry: Blacklist) -> None:
 
     Args:
         entry: The Blacklist entry to remove
+
+    Raises:
+        HttpError: 404 if a concurrent change already removed the entry.
     """
     organization = entry.organization
+    lock_organization_for_staff_changes(organization)
+    if not (locked := Blacklist.objects.select_for_update().filter(pk=entry.pk).first()):
+        raise HttpError(404, str(_("This blacklist entry no longer exists.")))
+    entry = locked
     # The entry may have banned holders it matched before it was linked to an account (or while unlinked);
     # collect them before the entry is gone, together with its linked user.
     holders = {
@@ -613,29 +678,23 @@ def update_blacklist_entry(
 
     Returns:
         Updated Blacklist entry
+
+    Raises:
+        HttpError: 404 if a concurrent change already removed the entry.
     """
-    update_fields = []
+    with transaction.atomic():
+        lock_organization_for_staff_changes(entry.organization)
+        if not (locked := Blacklist.objects.select_for_update().filter(pk=entry.pk).first()):
+            raise HttpError(404, str(_("This blacklist entry no longer exists.")))
 
-    if reason is not None:
-        entry.reason = reason
-        update_fields.append("reason")
+        changes = {"reason": reason, "first_name": first_name, "last_name": last_name, "preferred_name": preferred_name}
+        update_fields = [field for field, value in changes.items() if value is not None]
+        for field in update_fields:
+            setattr(locked, field, changes[field])
+        if update_fields:
+            locked.save(update_fields=update_fields)
 
-    if first_name is not None:
-        entry.first_name = first_name
-        update_fields.append("first_name")
-
-    if last_name is not None:
-        entry.last_name = last_name
-        update_fields.append("last_name")
-
-    if preferred_name is not None:
-        entry.preferred_name = preferred_name
-        update_fields.append("preferred_name")
-
-    if update_fields:
-        entry.save(update_fields=update_fields)
-
-    return entry
+    return locked
 
 
 def check_user_hard_blacklisted(user: RevelUser, organization: Organization) -> bool:
@@ -661,9 +720,8 @@ def check_user_hard_blacklisted(user: RevelUser, organization: Organization) -> 
     if user.phone_number:
         q |= Q(phone_number=user.phone_number)
 
-    # Telegram match
-    if telegram_usernames := list(user.telegram_users.values_list("telegram_username", flat=True)):
-        q |= Q(telegram_username__in=[u.lower() for u in telegram_usernames if u])
+    # Telegram match, ignoring case
+    q |= telegram_username_match(user)
 
     return Blacklist.objects.filter(organization=organization).filter(q).exists()
 
@@ -672,107 +730,6 @@ def check_user_hard_blacklisted(user: RevelUser, organization: Organization) -> 
 # Canonical location is ``events.utils.blacklist`` because model managers must
 # not import from ``events.service`` (see CLAUDE.md).
 from events.utils.blacklist import get_hard_blacklisted_org_ids as get_hard_blacklisted_org_ids  # noqa: E402
-
-
-def _get_name_variants(
-    first_name: str | None,
-    last_name: str | None,
-    preferred_name: str | None,
-) -> list[str]:
-    """Build list of name variants for fuzzy matching.
-
-    Args:
-        first_name: First name
-        last_name: Last name
-        preferred_name: Preferred/nick name
-
-    Returns:
-        List of lowercase name variants to match against
-    """
-    variants = []
-
-    if first_name:
-        variants.append(first_name.lower())
-    if last_name:
-        variants.append(last_name.lower())
-    if preferred_name:
-        variants.append(preferred_name.lower())
-    if first_name and last_name:
-        variants.append(f"{first_name} {last_name}".lower())
-
-    return variants
-
-
-def get_fuzzy_match_score(
-    user: RevelUser, entry: Blacklist, threshold: int = DEFAULT_FUZZY_MATCH_THRESHOLD
-) -> int | None:
-    """Calculate fuzzy match score between user and blacklist entry.
-
-    Cross-matches all name variants using rapidfuzz.
-
-    Args:
-        user: The user to check
-        entry: The blacklist entry to match against
-        threshold: Minimum score to consider a match (0-100)
-
-    Returns:
-        Highest match score if above threshold, None otherwise
-    """
-    user_variants = _get_name_variants(
-        user.first_name,
-        user.last_name,
-        user.preferred_name,
-    )
-
-    blacklist_variants = _get_name_variants(
-        entry.first_name,
-        entry.last_name,
-        entry.preferred_name,
-    )
-
-    if not user_variants or not blacklist_variants:
-        return None
-
-    best_score: float = 0.0
-    for user_name in user_variants:
-        for bl_name in blacklist_variants:
-            score = fuzz.ratio(user_name, bl_name)
-            best_score = max(best_score, score)
-
-            # Early exit on perfect match
-            if score == 100:
-                return 100
-
-    return int(best_score) if best_score >= threshold else None
-
-
-def get_fuzzy_blacklist_matches(
-    user: RevelUser,
-    organization: Organization,
-    threshold: int = DEFAULT_FUZZY_MATCH_THRESHOLD,
-) -> list[tuple[Blacklist, int]]:
-    """Get blacklist entries that fuzzy-match the user's name.
-
-    Only checks unlinked entries (entries without a user FK).
-
-    Args:
-        user: The user to check
-        organization: The organization to check against
-        threshold: Minimum score to consider a match (0-100)
-
-    Returns:
-        List of (Blacklist, score) tuples, sorted by score descending
-    """
-    # Only check unlinked entries that have name fields
-    entries = Blacklist.objects.filter(
-        organization=organization,
-        user__isnull=True,
-    ).filter(Q(first_name__isnull=False) | Q(last_name__isnull=False) | Q(preferred_name__isnull=False))
-
-    matches = [(entry, score) for entry in entries if (score := get_fuzzy_match_score(user, entry, threshold))]
-
-    # Sort by score descending
-    return sorted(matches, key=lambda x: x[1], reverse=True)
 
 
 def _link_matching_entries(user: RevelUser, match: Q) -> int:
@@ -840,8 +797,9 @@ def link_blacklist_entries_for_user(user: RevelUser) -> int:
     Called after user registration and email verification to link
     the existing blacklist entries that match the user's identifiers.
     The email matches only when the account is verified and is not a guest. An unverified email is only the
-    account's claim. The receiver for a verified email links the email entries later. Phone and Telegram
-    always match. Telegram connect uses :func:`link_blacklist_entries_by_telegram` instead.
+    account's claim. The receiver for a verified email links the email entries later. Telegram always
+    matches (Telegram vouches for the handle). A phone number never links, because nothing verifies it.
+    Telegram connect uses :func:`link_blacklist_entries_by_telegram` instead.
     At most one entry per organization is linked (see :func:`_link_matching_entries`).
     Also applies blacklist consequences (removes from staff, sets membership to BANNED).
 
@@ -857,13 +815,9 @@ def link_blacklist_entries_for_user(user: RevelUser) -> int:
     if user.email and user.email_verified and not user.guest:
         q |= Q(email__iexact=user.email)
 
-    # Phone match
-    if user.phone_number:
-        q |= Q(phone_number=user.phone_number)
-
-    # Telegram match
-    if telegram_usernames := list(user.telegram_users.values_list("telegram_username", flat=True)):
-        q |= Q(telegram_username__in=[u.lower() for u in telegram_usernames if u])
+    # Telegram match, ignoring case. A phone number never links: nothing verifies it (#1605). The hard-ban
+    # check still matches the phone, so enforcement does not change.
+    q |= telegram_username_match(user)
 
     if not q:
         return 0

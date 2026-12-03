@@ -115,7 +115,8 @@ def link_blacklist_entries_on_verified_email(
 ) -> None:
     """Link blacklist entries that match a user who just became verified (#1553).
 
-    The entries that match the account's identifiers (email, phone, Telegram) are linked, not only by email.
+    The entries that match the account's verified email or Telegram username are linked, not only by email.
+    A phone number never links (#1605).
     Creation is handled by ``handle_user_creation``. A manual entry made while the email was unverified
     stays unlinked until now. The link runs after commit (see the comment below).
     """
@@ -134,8 +135,7 @@ def link_blacklist_entries_on_verified_email(
         try:
             link_blacklist_entries_for_user_task.delay(user_id)
         except Exception:  # the broker is down: link now, after commit, so the consequences are not lost
-            # ponytail: if this inline link fails too, it is only logged; no sweep finds it again yet.
-            # Upgrade path: the recovery sweep in #1622.
+            # If this inline link fails too, the sweep events.recover_blacklist_links finds the account again.
             logger.exception("blacklist_link_task_not_queued", user_id=user_id)
             link_after_verification(user_id)
 

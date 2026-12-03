@@ -514,10 +514,10 @@ class TestRegistrationLinksOnlyVerifiedEmail:
         entry.refresh_from_db()
         assert entry.user is None
 
-    def test_unverified_registration_still_links_phone_entry(
+    def test_registration_with_a_typed_phone_does_not_link_but_is_still_blocked(
         self, blacklist_org: Organization, blacklist_admin: RevelUser, django_user_model: type[RevelUser]
     ) -> None:
-        """Phone matching is unchanged for an unverified account."""
+        """Nothing verifies a typed phone, so it never links an entry (#1605). The hard-ban check still matches it."""
         entry = Blacklist.objects.create(
             organization=blacklist_org, phone_number="+393331112222", created_by=blacklist_admin
         )
@@ -525,9 +525,12 @@ class TestRegistrationLinksOnlyVerifiedEmail:
         user = django_user_model.objects.create_user(
             username="newbie", email="new@example.com", phone_number="+393331112222"
         )
+        _verify(user)
+        assert blacklist_service.link_blacklist_entries_for_user(user) == 0
 
         entry.refresh_from_db()
-        assert entry.user == user
+        assert entry.user is None
+        assert blacklist_service.check_user_hard_blacklisted(user, blacklist_org)
 
 
 class TestLinkOneEntryPerOrganization:
@@ -536,24 +539,25 @@ class TestLinkOneEntryPerOrganization:
     def test_registration_with_two_matching_entries_links_one(
         self, blacklist_org: Organization, blacklist_admin: RevelUser, django_user_model: type[RevelUser]
     ) -> None:
-        """Email entry and phone entry both match a new user: no IntegrityError, the earliest created_at is linked."""
+        """Email entry and Telegram entry both match a user: no IntegrityError, the earliest created_at is linked."""
         by_email = Blacklist.objects.create(
             organization=blacklist_org, email="new@example.com", created_by=blacklist_admin
         )
-        by_phone = Blacklist.objects.create(
-            organization=blacklist_org, phone_number="+393331112222", created_by=blacklist_admin
+        by_telegram = Blacklist.objects.create(
+            organization=blacklist_org, telegram_username="newbie_tg", created_by=blacklist_admin
         )
-        # The oldest created_at wins, not the insertion order: make the phone entry the older one.
-        Blacklist.objects.filter(pk=by_phone.pk).update(created_at=timezone.now() - datetime.timedelta(days=1))
+        # The oldest created_at wins, not the insertion order: make the Telegram entry the older one.
+        Blacklist.objects.filter(pk=by_telegram.pk).update(created_at=timezone.now() - datetime.timedelta(days=1))
 
-        # Verified, so both entries are candidates and the ordering decides.
-        user = django_user_model.objects.create_user(
-            username="newbie", email="new@example.com", phone_number="+393331112222", email_verified=True
-        )
+        # Unverified at creation, so nothing links yet. Then verified with a handle: both entries are candidates.
+        user = django_user_model.objects.create_user(username="newbie", email="new@example.com")
+        TelegramUser.objects.create(user=user, telegram_id=7303, telegram_username="newbie_tg")
+        _verify(user)
+        blacklist_service.link_blacklist_entries_for_user(user)
 
         by_email.refresh_from_db()
-        by_phone.refresh_from_db()
-        assert by_phone.user == user
+        by_telegram.refresh_from_db()
+        assert by_telegram.user == user
         assert by_email.user is None
         assert Blacklist.objects.filter(organization=blacklist_org, user=user).count() == 1
 
@@ -928,3 +932,55 @@ def test_a_link_fills_a_blank_phone_and_telegram(
         "+393337770001",
         "blank_handle",
     )
+
+
+class TestTelegramMatchIgnoresStoredCase:
+    """An entry whose handle was stored in mixed case (a write that skips save) still matches (#1606)."""
+
+    @pytest.fixture
+    def mixed_case_entry(self, blacklist_org: Organization, blacklist_admin: RevelUser) -> Blacklist:
+        entry = Blacklist.objects.create(
+            organization=blacklist_org, telegram_username="foobar", created_by=blacklist_admin
+        )
+        Blacklist.objects.filter(pk=entry.pk).update(telegram_username="FooBar")  # skips the lowercasing save
+        entry.refresh_from_db()
+        assert entry.telegram_username == "FooBar"
+        return entry
+
+    @pytest.fixture
+    def connected_user(self, django_user_model: type[RevelUser]) -> RevelUser:
+        user = django_user_model.objects.create_user(username="tg@example.com", email="tg@example.com")
+        TelegramUser.objects.create(user=user, telegram_id=7301, telegram_username="foobar")
+        return user
+
+    def test_registration_link_matches(self, mixed_case_entry: Blacklist, connected_user: RevelUser) -> None:
+        assert blacklist_service.link_blacklist_entries_for_user(connected_user) == 1
+        mixed_case_entry.refresh_from_db()
+        assert mixed_case_entry.user == connected_user
+
+    def test_hard_ban_check_matches(
+        self, mixed_case_entry: Blacklist, connected_user: RevelUser, blacklist_org: Organization
+    ) -> None:
+        assert blacklist_service.check_user_hard_blacklisted(connected_user, blacklist_org)
+
+    def test_hard_blacklisted_org_ids_match(
+        self, mixed_case_entry: Blacklist, connected_user: RevelUser, blacklist_org: Organization
+    ) -> None:
+        from events.utils.blacklist import get_hard_blacklisted_org_ids
+
+        assert blacklist_org.pk in set(get_hard_blacklisted_org_ids(connected_user))
+
+    def test_users_matching_entries_match(self, mixed_case_entry: Blacklist, connected_user: RevelUser) -> None:
+        from events.utils.blacklist import users_matching_entries
+
+        entries = Blacklist.objects.filter(pk=mixed_case_entry.pk)
+        assert connected_user.pk in set(users_matching_entries(entries).values_list("pk", flat=True))
+
+    def test_mixed_case_handle_on_the_account_side_matches(
+        self, blacklist_org: Organization, blacklist_admin: RevelUser, django_user_model: type[RevelUser]
+    ) -> None:
+        Blacklist.objects.create(organization=blacklist_org, telegram_username="bazqux", created_by=blacklist_admin)
+        user = django_user_model.objects.create_user(username="tg2@example.com", email="tg2@example.com")
+        TelegramUser.objects.create(user=user, telegram_id=7302, telegram_username="BazQux")
+
+        assert blacklist_service.check_user_hard_blacklisted(user, blacklist_org)

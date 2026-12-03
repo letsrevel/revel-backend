@@ -3,12 +3,14 @@
 
 import typing as t
 
-from django.contrib import admin
-from django.db.models import Count
-from django.http import HttpRequest
+from django.contrib import admin, messages
+from django.db import transaction
+from django.db.models import Count, QuerySet
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
 
@@ -18,6 +20,18 @@ from events.admin.base import (
     OrganizationLinkMixin,
     UserLinkMixin,
 )
+
+_VANISHED_ATTR = "_blacklist_entry_vanished"
+_ACCOUNT_CLOSING_ATTR = "_blacklist_account_closing"
+
+
+def _flatten(fields: t.Iterable[t.Any]) -> t.Iterator[str]:
+    """Flatten the (possibly nested) field names of a fieldset."""
+    for field in fields:
+        if isinstance(field, (list, tuple)):
+            yield from _flatten(field)
+        else:
+            yield field
 
 
 @admin.register(models.Blacklist)
@@ -57,17 +71,85 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
         ("Metadata", {"fields": [("created_at", "updated_at")]}),
     ]
 
+    def get_readonly_fields(self, request: HttpRequest, obj: models.Blacklist | None = None) -> t.Sequence[str]:
+        """On an existing entry only ``reason`` is editable; every identifier, name and link is read-only."""
+        if obj is None:
+            return self.readonly_fields
+        editable = {"reason"}
+        fields = [f for _name, options in t.cast(list[t.Any], self.fieldsets) for f in _flatten(options["fields"])]
+        return [f for f in fields if f not in editable]
+
     def save_model(self, request: HttpRequest, obj: models.Blacklist, form: t.Any, change: bool) -> None:
         """Take the organization lock first, like a manual add and the entries kept after an account deletion.
 
-        So an admin save cannot insert an identifier between their check and their write.
+        So an admin save cannot insert an identifier between their check and their write. On a change the row is
+        then re-read under lock and only ``reason`` is written, so a concurrent account deletion (which can move
+        identifiers, clear names or delete the row) is never overwritten with the values loaded before the lock.
         """
+        from events.service.blacklist_service import lock_open_account, lock_organization_for_staff_changes
+
+        # Account row first (lock order: RevelUser -> Organization -> Blacklist). An entry is never linked to an
+        # account that is gone, erased or being deleted.
+        if not change and obj.user_id and not lock_open_account(obj.user_id):
+            setattr(request, _ACCOUNT_CLOSING_ATTR, True)
+            return
+        lock_organization_for_staff_changes(obj.organization)
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        locked = models.Blacklist.objects.select_for_update().filter(pk=obj.pk).first()
+        if locked is None:
+            setattr(request, _VANISHED_ATTR, True)
+            return
+        locked.reason = obj.reason
+        locked.save(update_fields=["reason", "updated_at"])
+
+    def log_addition(self, request: HttpRequest, obj: models.Blacklist, message: t.Any) -> t.Any:
+        """Write no history entry for an add that was refused because the account is being deleted."""
+        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            return None
+        return super().log_addition(request, obj, message)
+
+    def response_add(
+        self, request: HttpRequest, obj: models.Blacklist, post_url_continue: str | None = None
+    ) -> HttpResponse:
+        """Tell the admin that the account is being deleted, and go to the changelist."""
+        if getattr(request, _ACCOUNT_CLOSING_ATTR, False):
+            self.message_user(request, str(_("This account is being deleted.")), messages.ERROR)
+            return HttpResponseRedirect(reverse("admin:events_blacklist_changelist"))
+        return t.cast(HttpResponse, super().response_add(request, obj, post_url_continue))
+
+    def log_change(self, request: HttpRequest, obj: models.Blacklist, message: t.Any) -> t.Any:
+        """Write no history entry for a change that found the entry gone."""
+        if getattr(request, _VANISHED_ATTR, False):
+            return None
+        return super().log_change(request, obj, message)
+
+    def response_change(self, request: HttpRequest, obj: models.Blacklist) -> HttpResponse:
+        """Tell the admin that the entry is gone, and go to the changelist (an ``Http404`` text is hidden)."""
+        if getattr(request, _VANISHED_ATTR, False):
+            self.message_user(request, str(_("This blacklist entry no longer exists.")), messages.ERROR)
+            return HttpResponseRedirect(reverse("admin:events_blacklist_changelist"))
+        return t.cast(HttpResponse, super().response_change(request, obj))
+
+    def delete_model(self, request: HttpRequest, obj: models.Blacklist) -> None:
+        """Lock the organization, then delete. An entry that is already gone is not an error."""
         from events.service.blacklist_service import lock_organization_for_staff_changes
 
-        # ponytail: an admin change is last-write-wins: it saves the row as loaded before this lock.
-        # Upgrade path in #1616 (read-only identifiers, a row lock and a version check, a narrow save).
         lock_organization_for_staff_changes(obj.organization)
-        super().save_model(request, obj, form, change)
+        models.Blacklist.objects.filter(pk=obj.pk).delete()
+
+    def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.Blacklist]) -> None:
+        """Lock the organizations of the entries in pk order, then delete."""
+        from events.service.blacklist_service import lock_organization_for_staff_changes
+
+        # The locks need a transaction of their own: the admin action is not atomic by itself.
+        with transaction.atomic():
+            for organization in models.Organization.objects.filter(
+                pk__in=queryset.values_list("organization_id", flat=True)
+            ).order_by("pk"):
+                lock_organization_for_staff_changes(organization)
+            queryset.delete()
 
     @admin.display(description="User")
     def user_link(self, obj: models.Blacklist) -> str | None:

@@ -512,10 +512,10 @@ class TestBlacklistLinkingOnUserCreation:
         entry.refresh_from_db()
         assert entry.user == user
 
-    def test_links_blacklist_entry_by_phone_on_registration(
+    def test_registration_with_matching_phone_does_not_link(
         self, organization: t.Any, django_user_model: type[RevelUser]
     ) -> None:
-        """Test that blacklist entry is linked when new user's phone matches."""
+        """A typed phone that matches an entry does not link it at registration (#1605)."""
         from events.models import Blacklist
 
         # Create unlinked blacklist entry
@@ -526,16 +526,16 @@ class TestBlacklistLinkingOnUserCreation:
         )
 
         # Create user with matching phone
-        user = django_user_model.objects.create_user(
+        django_user_model.objects.create_user(
             username="phone_user",
             email="phone@example.com",
             password="pass",
             phone_number="+1234567890",
         )
 
-        # Entry should be linked
+        # Nothing verifies the phone, so the entry stays unlinked
         entry.refresh_from_db()
-        assert entry.user == user
+        assert entry.user is None
 
     def test_links_multiple_blacklist_entries_on_registration(
         self, organization: t.Any, django_user_model: type[RevelUser]

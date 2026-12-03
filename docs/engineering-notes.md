@@ -250,8 +250,23 @@ nothing. The data-export task takes the same lock for the whole export.
   The link at email verification runs after commit (`transaction.on_commit`). The verification, password-reset
   and email-change paths lock the account row `FOR UPDATE`, and a blacklist add that holds an `Organization` lock
   needs `FOR KEY SHARE` on that row at commit. Linking inside their transaction could deadlock.
-  Telegram connect saves only the `TelegramUser` row first. It does not hold the account row before it locks the
-  `Organization` rows. A path that holds an `Organization` lock must not update a `RevelUser` row afterwards.
+  Telegram connect locks the account row first (`FOR NO KEY UPDATE`), then saves the `TelegramUser` row, then locks
+  the `Organization` rows through the blacklist link. A path that holds an `Organization` lock must not update a
+  `RevelUser` row afterwards.
+- The blacklist paths follow `RevelUser` → `Organization` → `Blacklist` rows (#1616). They are: the deletion
+  retention (`detach_blacklist_entries_of_account`), `add_to_blacklist`, `update_blacklist_entry`,
+  `remove_from_blacklist`, the admin save and delete of a `Blacklist` entry, and the blacklist link at Telegram
+  connect (which locks the account row first, and skips the link when the account is erased or being deleted).
+  Each takes `lock_organization_for_staff_changes` first. `update_blacklist_entry`, `remove_from_blacklist` and the
+  admin save then re-read the entry `FOR UPDATE`, and an entry that is gone answers 404 (API) or a message and a
+  redirect (admin save). The admin writes only `reason` of an existing entry. `add_to_blacklist` creates a row and
+  locks the link candidates. The admin delete locks the organizations and deletes without a re-read. Telegram
+  connect locks the organizations and the candidate rows through `_link_matching_entries`.
+- A deletion locks the organizations of the entries that the account is linked to, or created, then locks both sets
+  of entries `FOR UPDATE` in `created_at`, `pk` order (#1653). The deletion sets `created_by` to NULL, so it must
+  hold the rows that it updates.
+- A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
+  `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
 - The lock is on one account: two checkouts of the same buyer wait for each other, and so does the buyer's own
   token refresh. Checkouts of different buyers do not.
 - Not serialized: tickets that a kept series pass gets later (`series_pass_holder_service.materialize_tickets` from a
@@ -847,7 +862,9 @@ database. Examples: `account_deletion_dispatch` in `accounts/tasks/gdpr.py`, and
 `common/service/upload_service.py` with the `rescan_pending_uploads` sweep (#1446), and the series
 pass holder materialization with the `reconcile_series_pass_tickets` sweep (#1536), and the attendee
 rebuild after a bulk ticket create (`series_pass_holder_service.rebuild_attendee_visibility`) with the
-`reconcile_attendee_counts` sweep (#1568). That sweep compares the stored `attendee_count` of each event
+`reconcile_attendee_counts` sweep (#1568), and the blacklist link after an email verification (`_dispatch` in
+`events/signals/user.py`) with the `recover_blacklist_links` sweep (#1622). The `reconcile_attendee_counts` sweep
+compares the stored `attendee_count` of each event
 with a ticket or RSVP written in the last 24 hours (minus a 5-minute grace for a rebuild that is only
 queued) with its live count: a lost rebuild usually leaves the count stale. It finds only a write that stamps
 `updated_at`, so a `bulk_update` on that path lists `updated_at` by hand. Accepted limit (owner decision,

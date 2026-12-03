@@ -436,7 +436,11 @@ def remove_member(organization: Organization, user: RevelUser) -> None:
     re-creates the deleted member as ACTIVE, silently undoing the removal while
     Stripe keeps billing (see ``cancel_subscriptions_for_membership_loss``).
     """
-    member = get_object_or_404(OrganizationMember, organization=organization, user=user)
+    # Lock order: subscription -> member -> record (see "Lock order" in docs/engineering-notes.md).
+    lock_live_subscriptions(user.pk, organization.pk)
+    member = get_object_or_404(
+        OrganizationMember.objects.select_for_update(of=("self",)), organization=organization, user=user
+    )
     from events.service.subscription import lifecycle as subscription_lifecycle  # lazy: avoid cycle
 
     # Close first: the subscription cancel below would otherwise close the record as CANCELLED.

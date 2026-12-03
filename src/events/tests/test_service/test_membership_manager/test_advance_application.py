@@ -210,7 +210,7 @@ def test_pending_with_pending_whitelist_request_stays_pending(
     with (
         patch("events.service.blacklist_service.check_user_hard_blacklisted", return_value=False),
         patch(
-            "events.service.blacklist_service.get_fuzzy_blacklist_matches",
+            "events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches",
             return_value=[(Blacklist(organization=organization, first_name="Jane", last_name="Doe"), 90)],
         ),
         patch("events.service.whitelist_service.is_user_whitelisted", return_value=False),

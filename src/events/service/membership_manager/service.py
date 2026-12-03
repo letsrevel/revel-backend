@@ -169,10 +169,8 @@ class MembershipEligibilityService:
     @functools.cached_property
     def _blacklist_state(self) -> _BlacklistState:
         """Compute the user's blacklist/whitelist standing once, cache the result."""
-        from events.service.blacklist_service import (
-            check_user_hard_blacklisted,
-            get_fuzzy_blacklist_matches,
-        )
+        from events.service.blacklist_fuzzy import get_fuzzy_blacklist_matches
+        from events.service.blacklist_service import check_user_hard_blacklisted
         from events.service.whitelist_service import (
             get_whitelist_request,
             is_user_whitelisted,

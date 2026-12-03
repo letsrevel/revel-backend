@@ -13,7 +13,7 @@ from events.tasks.attendees import (
     send_guest_rsvp_confirmation,
     send_guest_ticket_confirmation,
 )
-from events.tasks.blacklist import link_blacklist_entries_for_user_task
+from events.tasks.blacklist import link_blacklist_entries_for_user_task, recover_blacklist_links
 from events.tasks.custom_domains import (
     delete_organization_cloudflare_hostnames,
     notify_custom_domain_problem,
@@ -73,6 +73,7 @@ from events.tasks.waitlist import (
 
 __all__ = [
     "link_blacklist_entries_for_user_task",
+    "recover_blacklist_links",
     "auto_link_member_records",
     "send_member_register_invite",
     "build_attendee_visibility_flags",
