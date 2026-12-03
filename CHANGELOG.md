@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-03
+
 ### Added
 
 - Organization webhook destinations API under `/organization-admin/{slug}/webhooks/`. An organization can list, create, read, update and delete destinations, enable and disable them, send a test and read the delivery log. `GET .../event-types` lists the event types a destination can subscribe to. `POST .../destinations/{id}/test` waits at most 5 seconds and is limited to 10 requests per hour for each user. `GET .../destinations/{id}/deliveries` is paged and has a `status` filter. Credentials are write-only: a response shows only `target_hint` (the host and the last 4 characters). An update merges the credential fields you send over the stored ones, and the provider cannot change. An organization can have at most `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` destinations (default 10). A `400` error body has a stable `code`: `invalid_credentials`, `invalid_event_types`, `destination_limit_reached` or `provider_mismatch`. `credentials_check_unavailable` comes with a `503` when Pushover cannot be reached to check the credentials. `destination_changed` comes with a `409` when another update changed the credentials at the same time. A destination that a Revel admin disabled stays off: the organization's enable, update and test answer `400` with `disabled_by_operator`, and the owner gets a `webhook_destination_disabled` notice when the admin disables it. The frontend must run `pnpm generate:api`.
@@ -23,9 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deployment
 
-- Migrations `notifications` 0044 (two new notification types) and `webhooks` 0005 (the Slack provider choice). A rolling deploy is safe.
-- Organization destinations send only when the `celery_webhooks` worker runs, so start it before you let organizations create destinations in production.
-- Migrations `events` 0162 (new table `OrganizationMilestone`), `events` 0163 (backfill of that table) and `webhooks` 0004 (subscribes the operator destinations to `platform.fee_collected`). A rolling deploy is safe. A post-deploy task (`backfill-organization-milestones-1681`) runs the same backfill again after the web rollout, so an event that an old container publishes during the deploy does not cause a second "first" event later.
+- Migrations `events` 0162 (new table `OrganizationMilestone`), `events` 0163 (backfill of that table), `webhooks` 0004 (subscribes the operator destinations to `platform.fee_collected`), `webhooks` 0005 (the Slack provider choice) and `notifications` 0044 (two new notification types). A rolling deploy is safe.
+- A post-deploy task (`backfill-organization-milestones-1681`) runs the milestone backfill again after the web rollout, so an event that an old container publishes during the deploy does not cause a second "first" event later. Check its status after the deploy.
+- Organization destinations send only when the `celery_webhooks` worker runs AND the producers have `WEBHOOKS_QUEUE=webhooks`. The infra repo (infra#101) starts `celery_webhooks` and sets `WEBHOOKS_QUEUE=webhooks` in `docker-compose.yml` on `web`, `celery_default`, `beat`, `telegram`, `post_deploy` and `celery_webhooks`. Pull infra#101 and start `celery_webhooks` before the deploy. Without `WEBHOOKS_QUEUE` the deliveries go to the default queue and are still sent. The worker size variables `WEBHOOKS_CONCURRENCY`, `WEBHOOKS_MEM_LIMIT` and `WEBHOOKS_CPU_LIMIT` are for compose only.
+- Do not deploy between 09:00 and 09:10 Europe/Vienna: the daily recap of that day can be skipped.
+- Frontend: run `pnpm generate:api` to use the new API (new `409` code `destination_changed` and new `400` code `disabled_by_operator`).
 
 ## [3.5.0] - 2026-12-02
 
