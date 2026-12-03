@@ -339,9 +339,16 @@ class EventDetailSchema(EventBaseSchema):
     )
 
     @staticmethod
-    def resolve_attendee_names_shared(obj: Event) -> bool:
-        """One query: does an enabled destination of the organization carry attendee names?"""
-        return organization_shares_attendee_names(obj.organization_id)
+    def resolve_attendee_names_shared(obj: Event, context: t.Any) -> bool:
+        """Does an enabled destination of the organization carry attendee names?
+
+        One query per organization and request: a list of events of one organization asks once.
+        """
+        request = context["request"]
+        cache: dict[t.Any, bool] = request.__dict__.setdefault("_attendee_names_shared", {})
+        if obj.organization_id not in cache:
+            cache[obj.organization_id] = organization_shares_attendee_names(obj.organization_id)
+        return cache[obj.organization_id]
 
     @staticmethod
     def resolve_compliance(obj: Event) -> EventComplianceSchema:

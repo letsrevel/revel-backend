@@ -2,18 +2,21 @@
 
 import datetime
 import typing as t
+from unittest.mock import patch
 from uuid import uuid4
 
 import orjson
 import pytest
 from django.contrib.gis.geos import Point
+from django.db import connection
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from events.models import Event, Organization
+from events.models import Event, EventSeries, Organization
 from geo.models import City
 from webhooks.attendee_names import may_share_attendee_name
 from webhooks.models import AttendeeNameObjection, Destination
@@ -412,3 +415,32 @@ def test_attendee_names_shared_ignores_other_organizations(
     other = Organization.objects.create(name="Other", slug=f"other-{uuid4().hex[:6]}", owner=organization_owner_user)
     _names_destination(other)
     assert _shared(organization_owner_client, event) is False
+
+
+def test_attendee_names_shared_is_one_query_per_organization_in_a_list(
+    organization_owner_client: Client, organization: Organization, event_series: EventSeries
+) -> None:
+    """A list of events of one organization asks the destination table once, not once per event (gen-13)."""
+    _names_destination(organization)
+    events = [
+        Event.objects.create(
+            organization=organization,
+            event_series=event_series,
+            name=f"Occurrence {i}",
+            slug=f"occurrence-{i}",
+            start=timezone.now() + datetime.timedelta(days=i + 1),
+        )
+        for i in range(3)
+    ]
+    url = reverse("api:generate_series_events", kwargs={"slug": organization.slug, "series_id": event_series.pk})
+    counts = []
+    for subset in (events[:1], events):
+        with (
+            patch("events.service.recurrence_service.generate_series_events", return_value=subset),
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            response = organization_owner_client.post(url, content_type=JSON)
+        assert response.status_code == 200, response.content
+        assert all(e["attendee_names_shared"] is True for e in response.json())
+        counts.append(sum('FROM "webhooks_destination"' in q["sql"] for q in ctx.captured_queries))
+    assert counts == [1, 1]
