@@ -191,6 +191,17 @@ class TestTicketSold:
         assert "user_id" not in data
         assert "registered_at" not in data
 
+    def test_a_guest_name_typed_by_the_buyer_is_never_sent(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        ticket = ticket_factory(tier=tier_factory(), guest_name="Typed By Buyer")
+        org_events.emit_tickets_sold([ticket], "free")
+        org_events.emit_ticket_cancelled(ticket, "user")
+        for type_ in ("ticket.sold", "ticket.cancelled"):
+            (event,) = _events(type_)
+            assert "Typed By Buyer" not in str(event.payload)
+            assert event.payload["attendee_name"] == ticket.user.get_display_name()
+
     def test_an_email_shaped_name_is_dropped(
         self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
     ) -> None:

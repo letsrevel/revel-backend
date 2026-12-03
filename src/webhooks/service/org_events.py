@@ -60,11 +60,12 @@ def _event_ref(event: "Event") -> co.EventRef:
 
 
 def _who(
-    user: "RevelUser | None", registered_at: t.Any, guest_name: str = "", staff_made_in: "Organization | None" = None
+    user: "RevelUser | None", registered_at: t.Any, staff_made_in: "Organization | None" = None
 ) -> dict[str, t.Any]:
     """The attendee fields. ``user`` can be None for a deleted sender.
 
-    A name that holds ``@`` is dropped: an account name or a box-office name can be an email address.
+    Only the account holder's name is sent. A guest name typed by a buyer for a third party is never sent: that
+    person never saw the notice and cannot object. A name that holds ``@`` is dropped.
     ``staff_made_in`` is the organization of a staff-made row (a box-office ticket, a staff RSVP). Such a row
     shows staff only what staff supplied (ADR-0020), so the account's own name is used only when the holder is
     known to that organization through their own acts.
@@ -75,9 +76,8 @@ def _who(
 
         if not is_known_holder(staff_made_in, user):
             account_name = ""
-    names = [n for n in (guest_name, account_name) if n and "@" not in n]
     return {
-        "attendee_name": names[0] if names else None,
+        "attendee_name": account_name if account_name and "@" not in account_name else None,
         "user_id": str(user.id) if user else None,
         "registered_at": registered_at,
     }
@@ -170,7 +170,6 @@ def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event"
         **_who(
             first.user,
             min(tk.created_at for tk in group),
-            first.guest_name if len(group) == 1 else "",
             event.organization if _staff_sold(first) else None,
         ),
     )
@@ -197,9 +196,7 @@ def emit_ticket_cancelled(
             refund_amount=refund_amount,
             currency=currency,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
-            **_who(
-                ticket.user, ticket.created_at, ticket.guest_name, event.organization if _staff_sold(ticket) else None
-            ),
+            **_who(ticket.user, ticket.created_at, event.organization if _staff_sold(ticket) else None),
         ),
         f"{co.TICKET_CANCELLED}:{ticket.id}",
     )
@@ -219,9 +216,7 @@ def _refunded(ticket: "Ticket", amount: Decimal, currency: str, partial: bool, k
             currency=currency,
             partial=partial,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
-            **_who(
-                ticket.user, ticket.created_at, ticket.guest_name, event.organization if _staff_sold(ticket) else None
-            ),
+            **_who(ticket.user, ticket.created_at, event.organization if _staff_sold(ticket) else None),
         ),
         key,
     )

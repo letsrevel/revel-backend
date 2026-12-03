@@ -252,8 +252,9 @@ when `webhooks.attendee_names.may_share_attendee_name` returns true. All of thes
 4. The attendee has no `AttendeeNameObjection`.
 
 The check runs when the message is rendered, so an objection or a switch-off also covers queued events.
-A name that contains `@` is dropped when the event is emitted: an account name or a box-office guest name can
-be an email address.
+A name that contains `@` is dropped when the event is emitted: an account name can be an email address.
+The `guest_name` of a ticket is never sent: the buyer types it for a third party who never saw the notice and
+cannot object. Only the name of the account holder is sent.
 
 - **Opt-in.** To turn names on, the create or PATCH body sends `include_attendee_names: true` and
   `accept_attendee_names_terms_version` equal to `WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION`. Without the notice
