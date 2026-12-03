@@ -518,6 +518,28 @@ class TestTicketRefunded:
         assert event.payload["partial"] is True
         assert Decimal(str(event.payload["amount"])) == Decimal("15.00")
 
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [(Refund.Source.EVENT_CANCELLATION, 0), (Refund.Source.ORGANIZER_API, 1)],
+    )
+    def test_the_event_cancellation_sweep_sends_no_ticket_refunded(
+        self, paid: Payment, source: str, expected: int
+    ) -> None:
+        """The summary counts the sweep's refunds. A normal refund still sends one event."""
+        Refund.objects.create(
+            payment=paid,
+            amount=Decimal("40.00"),
+            currency=paid.currency,
+            status=Refund.RefundStatus.PENDING,
+            source=source,
+            stripe_refund_id="re_1",
+        )
+
+        handle_event(_charge_refunded("evt_sweep", 4000))
+
+        assert Refund.objects.get(payment=paid).status == Refund.RefundStatus.SUCCEEDED
+        assert len(_events("ticket.refunded")) == expected
+
     def test_a_pending_refund_emits_nothing_until_it_succeeds(self, paid: Payment) -> None:
         handle_event(_charge_refunded("evt_pend", 4000, status="pending"))
         assert _events("ticket.refunded") == []

@@ -427,8 +427,11 @@ class TicketRefundHandlersMixin:
         self._report_failed_refunds(result.failures, payment_intent_id)
         # The totals are synced, so ``partial`` is right. A replay moves no row, so it emits nothing new.
         if settings.WEBHOOKS_ORG_ENABLED and result.newly_refund_row_ids:
-            succeeded = Refund.objects.filter(pk__in=result.newly_refund_row_ids).select_related(
-                "payment__ticket__tier"
+            # The event-cancellation sweep sends no ticket.refunded: the summary counts these tickets.
+            succeeded = (
+                Refund.objects.filter(pk__in=result.newly_refund_row_ids)
+                .exclude(source=Refund.Source.EVENT_CANCELLATION)
+                .select_related("payment__ticket__tier")
             )
             for row in succeeded:
                 org_events.emit_ticket_refunded(row)
