@@ -10,6 +10,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django_celery_beat.models import PeriodicTask
 
+from common.models import SiteSettings
 from webhooks.models import Destination
 
 pytestmark = pytest.mark.django_db
@@ -30,22 +31,14 @@ def _run() -> None:
     migration.import_operator_config(_historical_apps(), None)
 
 
-_FLAG_VALUES: list[tuple[bool, bool, bool]] = [(False, False, False)]
-
-
-@pytest.fixture(autouse=True)
-def _stub_flag_columns(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The ``notify_*`` columns are gone from the test DB (common/0028), so the migration cannot read them.
-
-    The migration's own ``_flags`` reads a historical model that no longer matches the table. The tests feed it
-    the values a pre-0028 database would hold.
-    """
-    _FLAG_VALUES[0] = (False, False, False)
-    monkeypatch.setattr(migration, "_flags", lambda apps: _FLAG_VALUES[0])
-
-
 def _flags(user: bool, guest: bool, org: bool) -> None:
-    _FLAG_VALUES[0] = (user, guest, org)
+    """Store the old flags through the historical model, as a database that ran the old code holds them.
+
+    ``common/0028`` keeps the columns (phase 1 of #1685), so the real ``migration._flags`` can read them.
+    """
+    SiteSettings.get_solo()  # make sure the singleton row exists
+    historical: t.Any = _historical_apps().get_model("common", "SiteSettings")
+    historical.objects.update(notify_user_joined=user, notify_guest_user_joined=guest, notify_organization_created=org)
 
 
 @pytest.fixture
@@ -139,14 +132,26 @@ def test_import_reads_the_environment_when_the_settings_are_gone(
     assert Destination.objects.get(provider="pushover").target_hint.endswith("WXYZ")
 
 
+def test_each_flag_maps_to_its_own_event_type(configured: t.Any) -> None:
+    """Only the user flag is on: it must not turn on the guest or organization event types."""
+    _flags(user=True, guest=False, org=False)
+
+    _run()
+
+    assert Destination.objects.get(provider="discord").event_types == ["user.registered"]
+    assert Destination.objects.get(provider="pushover").event_types == [
+        "user.registered",
+        "referral.application_submitted",
+    ]
+
+
 def _fake_apps(site: t.Any) -> t.Any:
     model = SimpleNamespace(objects=SimpleNamespace(first=lambda: site))
     return SimpleNamespace(get_model=lambda app, name: model)
 
 
-def test_flag_reader_returns_the_columns_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The autouse stub hides ``_flags``. Pin its tuple order with a fake historical model (no column needed)."""
-    monkeypatch.undo()
+def test_flag_reader_returns_the_columns_in_order() -> None:
+    """Pin the tuple order of ``_flags`` with a fake historical model."""
     site = SimpleNamespace(notify_user_joined=True, notify_guest_user_joined=False, notify_organization_created=None)
     assert migration._flags(_fake_apps(site)) == (True, False, None)
     assert migration._flags(_fake_apps(None)) == (False, False, False)

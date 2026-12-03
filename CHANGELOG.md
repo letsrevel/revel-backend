@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deployment
 
 - Migration `webhooks` 0003 still imports the old Discord and Pushover values once. It reads them from the environment now, so a self-hoster who skipped 3.5 and 3.6 also keeps the pings. Check the admin after upgrading.
-- Remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
+- After the upgrade has run migration `webhooks` 0003, remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
 - Messages that a 3.5.x or 3.6.x release left in the queue for the removed task names are dropped.
 - Migration `common` 0028 does not drop columns. It sets a database default on three `SiteSettings` columns and removes the fields from the model state. Old containers and a rollback to 3.6.x keep working.
 
