@@ -11,6 +11,7 @@ from django.db.models.functions import Coalesce
 
 from webhooks.models import Delivery, Destination
 from webhooks.service import limits
+from webhooks.service.org_notifications import notify_destination_disabled
 from webhooks.types import Outcome
 
 logger = structlog.get_logger(__name__)
@@ -64,7 +65,9 @@ def fail_rows(ids: t.Iterable[UUID], error_class: str) -> None:
 
 def disable_destination(destination: Destination, reason: str, state: DrainState) -> None:
     """Disable the destination and skip its open deliveries. The reason never contains a URL."""
-    Destination.objects.filter(pk=destination.pk).update(enabled=False, disabled_reason=reason)
+    changed = Destination.objects.filter(pk=destination.pk, enabled=True).update(enabled=False, disabled_reason=reason)
+    if changed and destination.scope == Destination.Scope.ORGANIZATION:
+        notify_destination_disabled(destination, reason)
     Delivery.objects.filter(destination_id=destination.pk, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
     state.stop = True
     logger.warning(

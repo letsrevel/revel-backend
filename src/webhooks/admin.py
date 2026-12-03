@@ -10,7 +10,7 @@ import zoneinfo
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -34,9 +34,14 @@ if t.TYPE_CHECKING:
 KEEP_HELP = _("Leave empty to keep the stored value.")
 DISCORD_FIELDS = {"discord_url": "url", "discord_thread_id": "thread_id"}
 PUSHOVER_FIELDS = {"pushover_app_token": "app_token", "pushover_user_key": "user_key", "pushover_priority": "priority"}
+SLACK_FIELDS = {"slack_url": "url"}
 CLEAR_THREAD_FIELD = "discord_clear_thread_id"
-CREDENTIAL_FIELDS = (*DISCORD_FIELDS, CLEAR_THREAD_FIELD, *PUSHOVER_FIELDS)
-PROVIDER_FIELDS = {Destination.Provider.DISCORD: DISCORD_FIELDS, Destination.Provider.PUSHOVER: PUSHOVER_FIELDS}
+CREDENTIAL_FIELDS = (*DISCORD_FIELDS, CLEAR_THREAD_FIELD, *PUSHOVER_FIELDS, *SLACK_FIELDS)
+PROVIDER_FIELDS = {
+    Destination.Provider.DISCORD: DISCORD_FIELDS,
+    Destination.Provider.PUSHOVER: PUSHOVER_FIELDS,
+    Destination.Provider.SLACK: SLACK_FIELDS,
+}
 RECENT_DELIVERIES = 20
 
 
@@ -61,6 +66,7 @@ class DestinationAdminForm(EditGuardForm):
     pushover_priority = forms.IntegerField(
         label=_("Pushover priority"), required=False, min_value=-2, max_value=1, help_text=KEEP_HELP
     )
+    slack_url = _secret_field(_("Slack webhook URL"))
     event_types = forms.MultipleChoiceField(
         label=_("Event types"),
         required=False,
@@ -294,17 +300,17 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     def disable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
         for destination in queryset:
-            destination_service.set_enabled(destination, False)
+            destination_service.disable_by_admin(destination)
             count += 1
         self.message_user(request, str(_("{} destinations disabled.")).format(count), messages.SUCCESS)
 
     @action(description=_("Enable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
     def enable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
-        # Organization destinations are disable-only here: their organization enables them.
-        for destination in queryset.filter(scope=Destination.Scope.OPERATOR):
-            destination_service.set_enabled(destination, True)
-            count += 1
+        # An organization enables its own destinations. Here a superuser only lifts an admin disable.
+        lifted = Q(scope=Destination.Scope.ORGANIZATION, disabled_reason=destination_service.DISABLED_BY_ADMIN)
+        for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted):
+            count += destination_service.enable_by_admin(destination)
         self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)
 
     @action(description=_("Send a test notification"), permissions=["change"])  # type: ignore[untyped-decorator]

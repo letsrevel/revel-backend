@@ -462,3 +462,25 @@ def test_garbage_response_maps_to_safe_network_error(make_env: t.Callable[..., E
     make_env(b"this is not http\r\n\r\n")
     with pytest.raises(SafeNetworkError):
         safe_request("GET", URL)
+
+
+@pytest.mark.parametrize(("total_timeout", "expected"), [(2.0, 2.0), (None, 10.0), (60.0, 10.0)])
+def test_total_timeout_only_lowers_the_budget(
+    make_env: t.Callable[..., Env],
+    monkeypatch: pytest.MonkeyPatch,
+    total_timeout: float | None,
+    expected: float,
+) -> None:
+    """The deadline is ``min(total_timeout, TOTAL_TIMEOUT)``: a larger value is clamped."""
+    make_env(http_response(200, b"ok"))
+    deadlines: list[float] = []
+    real_backend = safe_http._PinnedBackend
+
+    def spy(target: t.Any, deadline: float) -> t.Any:
+        deadlines.append(deadline)
+        return real_backend(target, deadline)
+
+    monkeypatch.setattr(safe_http, "_monotonic", lambda: 100.0)
+    monkeypatch.setattr(safe_http, "_PinnedBackend", spy)
+    safe_request("GET", URL, total_timeout=total_timeout)
+    assert deadlines == [100.0 + expected]

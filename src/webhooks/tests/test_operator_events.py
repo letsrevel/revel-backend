@@ -15,6 +15,7 @@ from accounts.tasks import (
 from common.models import SiteSettings
 from events.models import Organization
 from events.tasks import notify_admin_new_organization_discord, notify_admin_new_organization_pushover
+from webhooks import catalog
 from webhooks import catalog_operator as co
 from webhooks.catalog import render
 from webhooks.models import Destination, OutboundEvent
@@ -361,3 +362,18 @@ def test_render_discord_organization() -> None:
     assert _render(DISCORD)(_event(co.ORGANIZATION_CREATED, payload))[1] == (
         "🏛️ New organization created: **Acme** (owner: o@b.c). We now have 4 organizations."
     )
+
+
+def test_every_operator_spec_has_a_renderer_for_each_provider() -> None:
+    """A missing renderer falls back to the raw-data default renderer, which can show emails."""
+    specs = [s for s in catalog.CATALOG.values() if Destination.Scope.OPERATOR in s.scopes]
+    assert specs
+    for spec in specs:
+        missing = {p.value for p in Destination.Provider} - {str(k) for k in spec.renderers}
+        assert not missing, f"{spec.type} has no renderer for {missing}"
+
+
+def test_render_slack_user_never_shows_an_email() -> None:
+    item = render(_event(co.USER_REGISTERED, USER_PAYLOAD), _dest(Destination.Provider.SLACK))
+    assert item.description == "🎉 A new user joined! We now have 3 users."
+    assert "@" not in repr(item)

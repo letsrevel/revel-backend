@@ -14,6 +14,7 @@ from accounts.models import RevelUser
 from common.models import SiteSettings
 from common.safe_http import SafeNetworkError
 from events.models import Organization
+from notifications.enums import NotificationType
 from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
@@ -29,6 +30,8 @@ NO_MANIFEST_STORAGE = override_settings(
     }
 )
 NEW_URL = "https://discord.com/api/webhooks/777/NEWSECRETtoken9"
+SLACK_URL = "https://hooks.slack.com/services/T1/B2/SLACKsecret1"
+NEW_SLACK_URL = "https://hooks.slack.com/services/T1/B2/NEWtoken9999"
 APP_TOKEN = "a" * 30
 USER_KEY = "u" * 30
 OTHER_KEY = "v" * 30
@@ -135,6 +138,21 @@ class TestCredentialEditing:
         dest.refresh_from_db()
         assert dest.get_credentials()["url"] == NEW_URL
         assert dest.target_hint.endswith("ken9")
+
+    @NO_MANIFEST_STORAGE
+    def test_slack_url_round_trip(self, admin_client: Client) -> None:
+        dest = make_destination(provider=Destination.Provider.SLACK, event_types=["user.registered"], name="slack-dest")
+        dest.set_credentials({"url": SLACK_URL})
+        dest.save()
+        html = admin_client.get(reverse(CHANGE, args=[dest.pk])).content.decode()
+        assert "SLACKsecret" not in html
+        assert _post(admin_client, dest, name="renamed").status_code == 302  # blank keeps the stored URL
+        dest.refresh_from_db()
+        assert dest.get_credentials()["url"] == SLACK_URL
+        assert _post(admin_client, dest, slack_url=NEW_SLACK_URL).status_code == 302
+        dest.refresh_from_db()
+        assert dest.get_credentials()["url"] == NEW_SLACK_URL
+        assert dest.target_hint == "hooks.slack.com …9999"
 
     @NO_MANIFEST_STORAGE
     def test_invalid_discord_url_is_form_error_and_stores_nothing(self, admin_client: Client) -> None:
@@ -281,6 +299,72 @@ class TestEnableDisable:
         dest = Destination.objects.get(pk=dest.pk)  # a fresh object resets mypy's narrowing
         assert dest.enabled
         assert dest.consecutive_failures == 0
+
+    @NO_MANIFEST_STORAGE
+    def test_superuser_disable_action_on_org_destination(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        pending = make_delivery(org)
+        res = admin_client.post(
+            reverse(CHANGELIST), {"action": "disable_destinations", "_selected_action": [str(org.pk)]}, follow=True
+        )
+        assert "1 destinations disabled." in res.content.decode()
+        org.refresh_from_db()
+        pending.refresh_from_db()
+        assert not org.enabled
+        assert pending.status == Delivery.Status.SKIPPED
+
+    @NO_MANIFEST_STORAGE
+    def test_disable_action_notifies_the_owner_once(
+        self, admin_client: Client, organization: Organization, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        operator = mk()
+        data = {"action": "disable_destinations", "_selected_action": [str(org.pk), str(operator.pk)]}
+        with patch("notifications.service.notification_helpers.notify_org_staff") as notify:
+            with django_capture_on_commit_callbacks(execute=True):
+                admin_client.post(reverse(CHANGELIST), data)
+            # Already locked by an admin: no second notice. The operator destination never notifies.
+            with django_capture_on_commit_callbacks(execute=True):
+                admin_client.post(reverse(CHANGELIST), data)
+        org.refresh_from_db()
+        assert org.disabled_reason == destination_service.DISABLED_BY_ADMIN
+        assert notify.call_count == 1
+        kwargs = notify.call_args.kwargs
+        assert kwargs["notification_type"] == NotificationType.WEBHOOK_DESTINATION_DISABLED
+        assert kwargs["recipients"] == [organization.owner]
+        assert kwargs["context"]["reason_code"] == "other"
+
+    @NO_MANIFEST_STORAGE
+    def test_enable_action_lifts_only_the_admin_lock_on_org_destinations(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        by_admin = mk(
+            scope=Destination.Scope.ORGANIZATION,
+            organization=organization,
+            enabled=False,
+            disabled_reason=destination_service.DISABLED_BY_ADMIN,
+        )
+        by_org = mk(
+            scope=Destination.Scope.ORGANIZATION,
+            organization=organization,
+            enabled=False,
+            disabled_reason=destination_service.DISABLED_BY_ORGANIZATION,
+        )
+        selected = [str(by_admin.pk), str(by_org.pk)]
+        admin_client.post(reverse(CHANGELIST), {"action": "enable_destinations", "_selected_action": selected})
+        by_admin.refresh_from_db()
+        by_org.refresh_from_db()
+        assert by_admin.enabled
+        assert not by_org.enabled
+
+    @NO_MANIFEST_STORAGE
+    def test_enable_action_ignores_org_destination(self, admin_client: Client, organization: Organization) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization, enabled=False)
+        admin_client.post(reverse(CHANGELIST), {"action": "enable_destinations", "_selected_action": [str(org.pk)]})
+        org.refresh_from_db()
+        assert not org.enabled
 
     @NO_MANIFEST_STORAGE
     def test_toggle_in_change_form(self, admin_client: Client) -> None:

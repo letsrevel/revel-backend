@@ -627,6 +627,7 @@ PermissionKey = t.Literal[
     "send_announcements",
     "manage_subscriptions",
     "manage_polls",
+    "manage_webhooks",
 ]
 
 
@@ -654,6 +655,7 @@ class PermissionMap(BaseModel):
     send_announcements: bool = False
     manage_subscriptions: bool = True
     manage_polls: bool = False
+    manage_webhooks: bool = False  # Organization webhook destinations (session-only, no OAuth scope)
 
 
 class PermissionsSchema(BaseModel):

@@ -1,0 +1,12 @@
+{% extends "emails/base.html" %}
+{% load i18n %}
+{% block content %}
+<p>{% trans "Hello" %} {{ user.display_name }},</p>
+{% if context.action == "created" %}
+<p>{% blocktranslate with name=context.destination_name provider=context.provider_label org=context.organization_name hint=context.target_hint %}A {{ provider }} webhook destination called "{{ name }}" was added to {{ org }}. Its target is {{ hint }}.{% endblocktranslate %}</p>
+{% else %}
+<p>{% blocktranslate with name=context.destination_name provider=context.provider_label org=context.organization_name hint=context.target_hint %}The target of the {{ provider }} webhook destination "{{ name }}" of {{ org }} was changed. Its target is now {{ hint }}.{% endblocktranslate %}</p>
+{% endif %}
+<p>{% trans "Revel sends event data of your organization to this target. If you did not expect this change, review your webhook destinations now." %}</p>
+<center><a href="{{ context.action_url }}" class="button">{% trans "Review webhook destinations" %}</a></center>
+{% endblock %}

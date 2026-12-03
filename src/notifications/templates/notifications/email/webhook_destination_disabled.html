@@ -1,0 +1,9 @@
+{% extends "emails/base.html" %}
+{% load i18n %}
+{% block content %}
+<p>{% trans "Hello" %} {{ user.display_name }},</p>
+<p>{% blocktranslate with name=context.destination_name provider=context.provider_label org=context.organization_name %}Revel disabled the {{ provider }} webhook destination "{{ name }}" of {{ org }}.{% endblocktranslate %}</p>
+<p>{% if context.reason_code == "gone" %}{% trans "The provider says this target no longer exists." %}{% elif context.reason_code == "failing" %}{% trans "Deliveries failed for more than 24 hours." %}{% else %}{% trans "Revel disabled this destination." %}{% endif %}</p>
+<p>{% if context.reason_code == "other" %}{% trans "Revel sends no more events to this destination. Contact Revel support to enable it again." %}{% else %}{% trans "Revel sends no more events to this destination. Fix the target, then enable the destination again." %}{% endif %}</p>
+<center><a href="{{ context.action_url }}" class="button">{% trans "Review webhook destinations" %}</a></center>
+{% endblock %}

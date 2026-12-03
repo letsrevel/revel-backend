@@ -9,16 +9,19 @@ from webhooks.models import Delivery, Destination
 from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
 from webhooks.service.delivery_outcome import ACTIVE
+from webhooks.service.org_notifications import notify_destination_disabled
 
 DISABLED_BY_ADMIN = "disabled by an admin"
+DISABLED_BY_ORGANIZATION = "disabled by the organization"
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
 
 
-def set_enabled(destination: Destination, enabled: bool) -> None:
+def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABLED_BY_ADMIN) -> None:
     """Enable or disable a destination.
 
-    Disabling skips the open deliveries, so they are not sent after a later enable. Enabling clears the
-    failure counters and the pause. The write goes through ``save(update_fields=...)`` so the history keeps a row.
+    Disabling skips the open deliveries, so they are not sent after a later enable. ``reason`` is stored when disabling.
+    Enabling clears the failure counters and the pause.
+    The write goes through ``save(update_fields=...)`` so the history keeps a row.
     """
     with transaction.atomic():
         destination.enabled = enabled
@@ -28,7 +31,7 @@ def set_enabled(destination: Destination, enabled: bool) -> None:
             destination.paused_until = None
             destination.disabled_reason = ""
         else:
-            destination.disabled_reason = DISABLED_BY_ADMIN
+            destination.disabled_reason = reason
             Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
         destination.save(
             update_fields=[
@@ -40,6 +43,42 @@ def set_enabled(destination: Destination, enabled: bool) -> None:
                 "updated_at",
             ]
         )
+
+
+def lock_enabled_state(destination: Destination) -> None:
+    """Lock the destination row and reload ``enabled`` and ``disabled_reason`` into ``destination``.
+
+    Call it inside a transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
+    """
+    locked = Destination.objects.select_for_update().only("enabled", "disabled_reason").get(pk=destination.pk)
+    destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
+
+
+def disable_by_admin(destination: Destination) -> None:
+    """Disable a destination as a Revel admin. Its organization cannot enable it again.
+
+    The owner of an organization destination is told once, when the admin lock starts.
+    """
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        newly_locked = destination.enabled or destination.disabled_reason != DISABLED_BY_ADMIN
+        set_enabled(destination, False, reason=DISABLED_BY_ADMIN)
+    if newly_locked and destination.scope == Destination.Scope.ORGANIZATION:
+        notify_destination_disabled(destination, DISABLED_BY_ADMIN)
+
+
+def enable_by_admin(destination: Destination) -> bool:
+    """Enable a destination as a Revel admin. Return True when it was enabled.
+
+    An organization enables its own destinations, so an organization destination is enabled here only while its
+    reason, read on the locked row, is still the admin lock.
+    """
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        if destination.scope == Destination.Scope.ORGANIZATION and destination.disabled_reason != DISABLED_BY_ADMIN:
+            return False
+        set_enabled(destination, True)
+    return True
 
 
 def apply_credentials(destination: Destination, submitted: dict[str, t.Any], clear: Iterable[str] = ()) -> None:

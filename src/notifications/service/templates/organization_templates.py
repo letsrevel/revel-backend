@@ -108,6 +108,38 @@ class OrgCustomDomainFailedTemplate(NotificationTemplate):
         return _("%(hostname)s could not be activated for %(org)s") % params
 
 
+class WebhookDestinationChangedTemplate(NotificationTemplate):
+    """Template for WEBHOOK_DESTINATION_CHANGED (to the org owner, #1682); copy branches on ``context.action``."""
+
+    def get_in_app_title(self, notification: Notification) -> str:
+        """Get title for in-app display."""
+        return self.get_email_subject(notification)
+
+    def get_email_subject(self, notification: Notification) -> str:
+        """Get email subject."""
+        ctx = notification.context
+        params = {"name": ctx.get("destination_name", ""), "org": ctx.get("organization_name", "")}
+        if ctx.get("action") == "created":
+            return _('Webhook destination "%(name)s" was added to %(org)s') % params
+        return _('The target of webhook destination "%(name)s" changed for %(org)s') % params
+
+
+class WebhookDestinationDisabledTemplate(NotificationTemplate):
+    """Template for WEBHOOK_DESTINATION_DISABLED (to the org owner, #1682)."""
+
+    def get_in_app_title(self, notification: Notification) -> str:
+        """Get title for in-app display."""
+        return self.get_email_subject(notification)
+
+    def get_email_subject(self, notification: Notification) -> str:
+        """Get email subject."""
+        ctx = notification.context
+        return _('Webhook destination "%(name)s" was disabled for %(org)s') % {
+            "name": ctx.get("destination_name", ""),
+            "org": ctx.get("organization_name", ""),
+        }
+
+
 class FiscalDocumentSkippedTemplate(NotificationTemplate):
     """Template for FISCAL_DOCUMENT_SKIPPED (daily digest to the owner and ticket staff, #1073)."""
 
@@ -133,3 +165,5 @@ register_template(NotificationType.ORG_SETUP_NUDGE, OrgSetupNudgeTemplate())
 register_template(NotificationType.FISCAL_DOCUMENT_SKIPPED, FiscalDocumentSkippedTemplate())
 register_template(NotificationType.ORG_CUSTOM_DOMAIN_ACTIVE, OrgCustomDomainActiveTemplate())
 register_template(NotificationType.ORG_CUSTOM_DOMAIN_FAILED, OrgCustomDomainFailedTemplate())
+register_template(NotificationType.WEBHOOK_DESTINATION_CHANGED, WebhookDestinationChangedTemplate())
+register_template(NotificationType.WEBHOOK_DESTINATION_DISABLED, WebhookDestinationDisabledTemplate())

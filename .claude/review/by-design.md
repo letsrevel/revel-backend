@@ -177,3 +177,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: `common.safe_http` starts its total deadline after the host is resolved. Name resolution uses the system resolver (`getaddrinfo`), which has no timeout argument, so a slow resolver can add its own timeout to a request. The module docstring lists this as a residual risk.
 - boundary: a slow connect, a slow header phase or a slow body that runs past the total deadline is a valid finding.
 - reference: lead plan approval for #1678 (2026-12-01).
+
+## The admin lock on an organization destination is per row
+- behaviour: a destination a Revel admin disabled (`disabled_reason` "disabled by an admin") cannot be enabled, edited (PATCH) or tested by its organization. The organization can still delete it and create a new destination with the same target, which is enabled at once. The lock does not follow the target. Against a determined abuser the operator suspends the organization.
+- boundary: an organization path that enables, edits or test-sends a locked row, or that overwrites the admin reason, is a valid finding.
+- reference: owner decision C and lead decision on the #1682 delta review (2026-12-02).

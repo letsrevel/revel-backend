@@ -37,6 +37,9 @@ def test_mandatory_types_contents() -> None:
         # Owner mail about a custom domain going live or failing (#1148): opt-out-able, but the owner waits on it.
         NotificationType.ORG_CUSTOM_DOMAIN_ACTIVE,
         NotificationType.ORG_CUSTOM_DOMAIN_FAILED,
+        # Owner mail about a webhook destination that was added, re-targeted or auto-disabled (#1682): opt-out-able.
+        NotificationType.WEBHOOK_DESTINATION_CHANGED,
+        NotificationType.WEBHOOK_DESTINATION_DISABLED,
         # A membership invitation expires, so it skips the digest, but the invitee can turn it off.
         NotificationType.MEMBERSHIP_INVITATION_RECEIVED,
     }
