@@ -12,6 +12,7 @@ from django.db.models import Model
 
 from accounts.models import RevelUser
 from events.models import (
+    CancellationSource,
     Event,
     EventRSVP,
     Organization,
@@ -243,6 +244,27 @@ def test_figures_match_direct_queries_and_exclude_other_orgs(org: Organization, 
         == OrganizationMembershipRequest.objects.filter(organization=org, **window).count()
     )
     assert summary.pending_evaluations == 1
+    assert not org_summary.is_empty(summary)
+
+
+def test_event_cancellations_count_only_the_sweep_inside_the_window(org: Organization, other_org: Organization) -> None:
+    event = make_event(org)
+    cancelled = Ticket.TicketStatus.CANCELLED
+    source = CancellationSource
+
+    def cancelled_ticket(on: Event, when: datetime.datetime, src: str) -> None:
+        ticket = make_ticket(on, INSIDE, status=cancelled)
+        Ticket.objects.filter(pk=ticket.pk).update(cancellation_source=src, cancelled_at=when)
+
+    cancelled_ticket(event, INSIDE, source.EVENT_CANCELLATION)
+    cancelled_ticket(event, INSIDE, source.EVENT_CANCELLATION)
+    cancelled_ticket(event, OUTSIDE, source.EVENT_CANCELLATION)  # outside the window
+    cancelled_ticket(event, INSIDE, source.USER)  # another source
+    cancelled_ticket(make_event(other_org), INSIDE, source.EVENT_CANCELLATION)  # another organization
+
+    summary = org_summary.build_org_summary(org, START, END, NOW)
+
+    assert summary.event_cancellations == 2
     assert not org_summary.is_empty(summary)
 
 

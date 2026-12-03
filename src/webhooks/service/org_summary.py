@@ -11,7 +11,16 @@ from dataclasses import dataclass
 
 from django.db.models import Count, Q, QuerySet, Sum
 
-from events.models import Event, EventRSVP, Organization, OrganizationMembershipRequest, Payment, Refund, Ticket
+from events.models import (
+    CancellationSource,
+    Event,
+    EventRSVP,
+    Organization,
+    OrganizationMembershipRequest,
+    Payment,
+    Refund,
+    Ticket,
+)
 from events.service.platform_revenue_service import COLLECTED_STATUSES
 from questionnaires.models import QuestionnaireEvaluation
 from webhooks.catalog_org import MAX_UPCOMING_LINES, CurrencyAmount, UpcomingEvent
@@ -24,6 +33,7 @@ class OrgSummary:
     """The figures of the organization summary. They match the fields of ``OrganizationSummaryPayload``."""
 
     tickets_sold: int
+    event_cancellations: int
     gross: list[CurrencyAmount]
     refunds: int
     refunded: list[CurrencyAmount]
@@ -78,6 +88,12 @@ def build_org_summary(
     tickets_sold = Ticket.objects.filter(
         event__organization=organization, status__in=Ticket.ATTENDING_STATUSES, **window
     ).count()
+    event_cancellations = Ticket.objects.filter(
+        event__organization=organization,
+        cancellation_source=CancellationSource.EVENT_CANCELLATION,
+        cancelled_at__gte=start,
+        cancelled_at__lt=end,
+    ).count()
     _, gross = _by_currency(
         Payment.objects.filter(ticket__event__organization=organization, status__in=COLLECTED_STATUSES, **window)
     )
@@ -102,6 +118,7 @@ def build_org_summary(
     upcoming, upcoming_total = _upcoming(organization, now)
     return OrgSummary(
         tickets_sold=tickets_sold,
+        event_cancellations=event_cancellations,
         gross=gross,
         refunds=refunds,
         refunded=refunded,
@@ -119,6 +136,7 @@ def is_empty(summary: OrgSummary) -> bool:
     """True when the period had no activity. The pending count and the upcoming list are snapshots."""
     return not (
         summary.tickets_sold
+        or summary.event_cancellations
         or summary.refunds
         or summary.rsvps_yes
         or summary.rsvps_no

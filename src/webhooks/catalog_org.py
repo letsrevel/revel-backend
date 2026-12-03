@@ -178,6 +178,7 @@ class OrganizationSummaryPayload(pydantic.BaseModel):
     period_end: pydantic.AwareDatetime
     timezone: str
     tickets_sold: int
+    event_cancellations: int = 0
     gross: list[CurrencyAmount]
     refunds: int
     refunded: list[CurrencyAmount]
@@ -347,6 +348,7 @@ def _summary_text(data: dict[str, t.Any]) -> str:
     lines = [
         f"Period: {start:%Y-%m-%d} to {end:%Y-%m-%d} ({data['timezone']})",
         f"Tickets sold: {data['tickets_sold']} (gross {_amounts(data['gross'])})",
+        f"Tickets cancelled with the event: {data.get('event_cancellations', 0)}",
         f"Refunds: {data['refunds']} ({_amounts(data['refunded'])})",
         f"RSVPs: {data['rsvps_yes']} yes, {data['rsvps_no']} no, {data['rsvps_maybe']} maybe",
         f"Membership requests: {data['membership_requests']}",
