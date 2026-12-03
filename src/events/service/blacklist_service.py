@@ -47,7 +47,11 @@ def ban_existing_member(user: RevelUser, organization: Organization) -> None:
     member-register mirror, and the day-membership revoke for an existing member. A day membership granted
     concurrently is swept by the on-commit revoke in :func:`apply_blacklist_consequences`.
     """
+    from events.service.organization_service.membership import lock_live_subscriptions  # lazy: circular import
+
     with transaction.atomic():
+        # Lock order: subscription -> member (see "Lock order" in docs/engineering-notes.md).
+        lock_live_subscriptions(user.id, organization.id)
         for member in (
             OrganizationMember.objects.select_for_update()
             .filter(organization=organization, user=user)

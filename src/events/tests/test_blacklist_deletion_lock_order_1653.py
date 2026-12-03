@@ -1,4 +1,7 @@
-"""An account deletion locks the entries that the account created, and their organizations, first (#1653).
+"""Lock order for an account deletion, a ban and a member removal (#1653).
+
+An account deletion locks the entries that the account created, and their organizations, first.
+A ban and a member removal lock the live subscriptions before the member row.
 
 ``Blacklist.created_by`` is set to NULL when the account is deleted. That write must find the rows and their
 organizations already locked, in the global lock order. The tests use ``transaction=True`` and a second
@@ -7,14 +10,19 @@ connection on its own thread: a probe with ``NOWAIT`` shows which rows the first
 
 import threading
 import typing as t
+from decimal import Decimal
 
 import pytest
 from django.db import close_old_connections, connection, transaction
 from django.db.utils import OperationalError
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import RevelUser
-from events.models import Blacklist, Organization
+from events.models import Blacklist, MembershipSubscriptionPlan, MembershipTier, Organization, OrganizationMember
+from events.service import blacklist_service
 from events.service.blacklist_retention import _lock_entries_and_organizations
+from events.service.subscription import plans as subscription_plans
+from events.service.subscription.offline import open_offline_subscription
 
 
 def _locked_by_other_transaction(sql: str, pk: t.Any) -> bool:
@@ -58,3 +66,38 @@ def test_deletion_locks_created_entries_and_their_organizations(django_user_mode
         assert _locked_by_other_transaction(row, created.pk)
         assert _locked_by_other_transaction(org, org_linked.pk)
         assert _locked_by_other_transaction(org, org_created.pk)
+
+
+@pytest.fixture
+def member_with_subscription(organization: Organization, nonmember_user: RevelUser) -> RevelUser:
+    """A member who holds a live (offline) subscription."""
+    tier = MembershipTier.objects.create(organization=organization, name="Gold 1653")
+    plan: MembershipSubscriptionPlan = subscription_plans.create_plan(
+        tier, name="Annual", price=Decimal("50.00"), currency="EUR", period_unit="year", period_count=1
+    )
+    open_offline_subscription(plan, nonmember_user)
+    assert OrganizationMember.objects.filter(organization=organization, user=nonmember_user).exists()
+    return nonmember_user
+
+
+def _for_update_tables(queries: list[dict[str, str]]) -> list[str]:
+    """The tables of the ``FOR UPDATE`` selects, in the order that they ran."""
+    tables = []
+    for query in queries:
+        sql = query["sql"]
+        if "FOR UPDATE" not in sql or not sql.startswith("SELECT"):
+            continue
+        for table in ("membershipsubscription", "organizationmember", "membershiprecord"):
+            if f'FROM "events_{table}"' in sql:
+                tables.append(table)
+    return tables
+
+
+def test_ban_locks_subscriptions_before_the_member(
+    organization: Organization, member_with_subscription: RevelUser
+) -> None:
+    with CaptureQueriesContext(connection) as ctx:
+        blacklist_service.ban_existing_member(member_with_subscription, organization)
+
+    tables = _for_update_tables(ctx.captured_queries)
+    assert tables.index("membershipsubscription") < tables.index("organizationmember")
