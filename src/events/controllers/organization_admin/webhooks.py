@@ -21,12 +21,14 @@ from events.controllers.permissions import OrganizationPermission
 from webhooks import schema
 from webhooks.exception_handlers import WebhookErrorSchema
 from webhooks.models import Delivery, Destination
+from webhooks.permissions import OrgWebhooksEnabled
 from webhooks.service import org_destinations
 
 from .base import OrganizationAdminBaseController
 
 ERRORS: dict[int, type[WebhookErrorSchema]] = {400: WebhookErrorSchema, 503: WebhookErrorSchema}
-WRITE_PERMISSIONS = [OrganizationPermission("manage_webhooks"), NotImpersonated]
+READ_PERMISSIONS = [OrgWebhooksEnabled(), OrganizationPermission("manage_webhooks")]
+WRITE_PERMISSIONS = [OrgWebhooksEnabled(), OrganizationPermission("manage_webhooks"), NotImpersonated]
 
 
 @api_controller(
@@ -34,7 +36,7 @@ WRITE_PERMISSIONS = [OrganizationPermission("manage_webhooks"), NotImpersonated]
     auth=I18nJWTAuth(),
     tags=["Organization Admin"],
     throttle=WriteThrottle(),
-    permissions=[OrganizationPermission("manage_webhooks")],
+    permissions=READ_PERMISSIONS,
 )
 class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     """Manage the webhook destinations of an organization."""
@@ -56,6 +58,17 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         """List the event types a destination can subscribe to."""
         self.get_one(slug)
         return sorted(org_destinations.subscribable_org_event_types())
+
+    @route.get(
+        "/attendee-names-terms",
+        url_name="get_webhook_attendee_names_terms",
+        response=schema.AttendeeNamesTermsSchema,
+        throttle=UserDefaultThrottle(),
+    )
+    def get_attendee_names_terms(self, slug: str) -> schema.AttendeeNamesTermsSchema:
+        """Get the terms version to echo when turning attendee names on, and whether names can be turned on."""
+        self.get_one(slug)
+        return org_destinations.attendee_names_terms()
 
     @route.get(
         "/destinations",
@@ -83,6 +96,13 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
             provider=payload.credentials.provider,
             event_types=payload.event_types,
             credentials=schema.credentials_dict(payload.credentials),
+            actor=self.user(),
+            summary_cadence=payload.summary_cadence,
+            summary_hour=payload.summary_hour,
+            timezone_name=payload.timezone,
+            send_empty_summary=payload.send_empty_summary,
+            include_attendee_names=payload.include_attendee_names,
+            accept_attendee_names_terms_version=payload.accept_attendee_names_terms_version,
         )
         return 201, destination
 
@@ -114,6 +134,13 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
             event_types=payload.event_types,
             credentials=schema.credentials_dict(credentials) if credentials is not None else None,
             provider=credentials.provider if credentials is not None else None,
+            actor=self.user(),
+            summary_cadence=payload.summary_cadence,
+            summary_hour=payload.summary_hour,
+            timezone_name=payload.timezone,
+            send_empty_summary=payload.send_empty_summary,
+            include_attendee_names=payload.include_attendee_names,
+            accept_attendee_names_terms_version=payload.accept_attendee_names_terms_version,
         )
         return destination
 

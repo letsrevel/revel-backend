@@ -40,6 +40,11 @@ def _throttling_disabled(settings: t.Any) -> None:
     settings.DISABLE_THROTTLING = True
 
 
+@pytest.fixture(autouse=True)
+def _org_webhooks_enabled(settings: t.Any) -> None:
+    settings.WEBHOOKS_ORG_ENABLED = True
+
+
 @pytest.fixture
 def org_event_type() -> str:
     return ORG_TYPE
@@ -91,6 +96,7 @@ def _routes(dest_id: t.Any) -> list[tuple[str, str, dict[str, t.Any] | None]]:
         ("post", f"{d}/disable", None),
         ("post", f"{d}/test", None),
         ("get", f"{d}/deliveries", None),
+        ("get", "/attendee-names-terms", None),
     ]
 
 
@@ -101,7 +107,7 @@ def _call(client: Client, method: str, url: str, body: dict[str, t.Any] | None =
     return getattr(client, method)(url, **kwargs)
 
 
-ROUTE_IDS = list(range(10))
+ROUTE_IDS = list(range(11))
 WRITE_INDEXES = [2, 4, 5, 6, 7, 8]
 
 
@@ -164,7 +170,7 @@ def test_impersonated_session_can_read(
 
 def test_controller_is_session_only() -> None:
     routes = [r for r in ROUTES if r.controller is OrganizationAdminWebhooksController]
-    assert len(routes) == 10
+    assert len(routes) == 11
     assert all(isinstance(r.auth, I18nJWTAuth) and not isinstance(r.auth, ScopedJWTAuth) for r in routes)
     assert "OrganizationAdminWebhooksController" not in APP_TOKEN_CONTROLLERS
 

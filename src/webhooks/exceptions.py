@@ -44,3 +44,22 @@ class DisabledByOperatorError(WebhookError):
     """A Revel admin disabled the destination. Only a Revel admin can enable it again."""
 
     code = "disabled_by_operator"
+
+
+class OrgWebhooksDisabledError(WebhookError):
+    """Organization webhooks are off (``WEBHOOKS_ORG_ENABLED``). Every organization webhook route answers 404."""
+
+    code = "org_webhooks_disabled"
+    status = 404
+
+
+class AttendeeNamesTermsError(WebhookError):
+    """Attendee names need the current organizer terms version, and the request did not carry it."""
+
+    code = "attendee_names_terms_required"
+
+
+class AttendeeNamesUnavailableError(WebhookError):
+    """Attendee names cannot be turned on until the attendee notice is live."""
+
+    code = "attendee_names_unavailable"

@@ -7,12 +7,16 @@ import typing as t
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from accounts.models import RevelUser
 from common.safe_http import SafeHTTPError
 from events.models import Organization
 from webhooks import catalog_org
 from webhooks.exceptions import (
+    AttendeeNamesTermsError,
+    AttendeeNamesUnavailableError,
     CredentialsCheckUnavailableError,
     DestinationChangedError,
     DestinationLimitError,
@@ -21,6 +25,7 @@ from webhooks.exceptions import (
     ProviderMismatchError,
 )
 from webhooks.models import Destination
+from webhooks.schema import AttendeeNamesTermsSchema
 from webhooks.service.destinations import (
     DISABLED_BY_ADMIN,
     DISABLED_BY_ORGANIZATION,
@@ -72,6 +77,83 @@ def _apply_credentials(destination: Destination, credentials: dict[str, t.Any]) 
         ) from None
 
 
+def default_timezone(organization: Organization) -> str:
+    """Return the timezone of the organization city, else the server timezone."""
+    city = organization.city
+    return city.timezone if city is not None and city.timezone else settings.TIME_ZONE
+
+
+def _check_attendee_names_gate(terms_version: str | None) -> str:
+    """Return the accepted terms version, or raise when names cannot be turned on.
+
+    Raises:
+        AttendeeNamesUnavailableError: The attendee notice is not live yet.
+        AttendeeNamesTermsError: The request does not carry the current terms version.
+    """
+    if settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE is None:
+        raise AttendeeNamesUnavailableError(str(_("Attendee names are not available yet.")))
+    if terms_version != settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION:
+        raise AttendeeNamesTermsError(str(_("Accept the current attendee names terms to turn attendee names on.")))
+    return settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION
+
+
+def attendee_names_terms() -> AttendeeNamesTermsSchema:
+    """Return the terms version to echo, and whether names can be turned on (the attendee notice is live)."""
+    return AttendeeNamesTermsSchema(
+        version=settings.WEBHOOKS_ATTENDEE_NAMES_TERMS_VERSION,
+        available=settings.WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE is not None,
+    )
+
+
+def _turn_attendee_names_on(destination: Destination, terms_version: str | None, actor: RevelUser | None) -> list[str]:
+    """Check the gate and stamp the opt-in on the destination. Return the changed field names."""
+    version = _check_attendee_names_gate(terms_version)
+    destination.include_pii = True
+    destination.attendee_names_enabled_at = timezone.now()
+    destination.attendee_names_enabled_by = actor
+    destination.attendee_names_terms_version = version
+    return [
+        "include_pii",
+        "attendee_names_enabled_at",
+        "attendee_names_enabled_by",
+        "attendee_names_terms_version",
+    ]
+
+
+def _turn_attendee_names_off(destination: Destination) -> list[str]:
+    """Stop sending names. The ``by`` and version stay: the history table keeps the trail."""
+    destination.include_pii = False
+    destination.attendee_names_enabled_at = None
+    return ["include_pii", "attendee_names_enabled_at"]
+
+
+def _apply_summary_and_names(
+    destination: Destination,
+    values: dict[str, t.Any],
+    *,
+    include_attendee_names: bool | None,
+    terms_version: str | None,
+    actor: RevelUser | None,
+) -> list[str]:
+    """Set the summary fields that are not None and apply the attendee names change. Return the changed fields.
+
+    Raises:
+        AttendeeNamesUnavailableError: Names are turned on and the attendee notice is not live.
+        AttendeeNamesTermsError: Names are turned on without the current terms version.
+    """
+    fields = []
+    for field, value in values.items():
+        if value is not None:
+            setattr(destination, field, value)
+            fields.append(field)
+    names_on = destination.include_pii and destination.attendee_names_enabled_at is not None
+    if include_attendee_names is True and not names_on:
+        fields += _turn_attendee_names_on(destination, terms_version, actor)
+    elif include_attendee_names is False and (destination.include_pii or destination.attendee_names_enabled_at):
+        fields += _turn_attendee_names_off(destination)
+    return fields
+
+
 def create_destination(
     organization: Organization,
     *,
@@ -79,6 +161,13 @@ def create_destination(
     provider: str,
     event_types: list[str],
     credentials: dict[str, t.Any],
+    actor: RevelUser | None = None,
+    summary_cadence: str = Destination.SummaryCadence.OFF,
+    summary_hour: int = 8,
+    timezone_name: str | None = None,
+    send_empty_summary: bool = False,
+    include_attendee_names: bool = False,
+    accept_attendee_names_terms_version: str | None = None,
 ) -> Destination:
     """Create an enabled destination for the organization.
 
@@ -87,6 +176,8 @@ def create_destination(
 
     Raises:
         InvalidEventTypesError: A type is unknown or not open to organizations.
+        AttendeeNamesUnavailableError: Names were asked for and the attendee notice is not live.
+        AttendeeNamesTermsError: Names were asked for without the current terms version.
         InvalidCredentialsError: The credentials are not valid. Nothing is saved.
         DestinationLimitError: The organization has the maximum number of destinations.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
@@ -97,7 +188,13 @@ def create_destination(
         provider=provider,
         name=name,
         event_types=validate_event_types(event_types),
+        summary_cadence=summary_cadence,
+        summary_hour=summary_hour,
+        timezone=timezone_name or default_timezone(organization),
+        send_empty_summary=send_empty_summary,
     )
+    if include_attendee_names:
+        _turn_attendee_names_on(destination, accept_attendee_names_terms_version, actor)
     _apply_credentials(destination, credentials)
     with transaction.atomic():
         Organization.objects.select_for_update().get(pk=organization.pk)
@@ -116,6 +213,13 @@ def update_destination(
     event_types: list[str] | None = None,
     credentials: dict[str, t.Any] | None = None,
     provider: str | None = None,
+    actor: RevelUser | None = None,
+    summary_cadence: str | None = None,
+    summary_hour: int | None = None,
+    timezone_name: str | None = None,
+    send_empty_summary: bool | None = None,
+    include_attendee_names: bool | None = None,
+    accept_attendee_names_terms_version: str | None = None,
 ) -> bool:
     """Update a destination. The provider never changes.
 
@@ -127,6 +231,8 @@ def update_destination(
     Raises:
         ProviderMismatchError: The credentials are for another provider. Nothing is saved.
         InvalidEventTypesError: A type is unknown or not open to organizations.
+        AttendeeNamesUnavailableError: Names are turned on and the attendee notice is not live. Nothing is saved.
+        AttendeeNamesTermsError: Names are turned on without the current terms version. Nothing is saved.
         InvalidCredentialsError: The merged credentials are not valid. Nothing is saved.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
         DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
@@ -143,6 +249,18 @@ def update_destination(
     if event_types is not None:
         destination.event_types = validate_event_types(event_types)
         fields.append("event_types")
+    fields += _apply_summary_and_names(
+        destination,
+        {
+            "summary_cadence": summary_cadence,
+            "summary_hour": summary_hour,
+            "timezone": timezone_name,
+            "send_empty_summary": send_empty_summary,
+        },
+        include_attendee_names=include_attendee_names,
+        terms_version=accept_attendee_names_terms_version,
+        actor=actor,
+    )
     target_changed = False
     if credentials is not None:
         snapshot = destination.get_credentials()

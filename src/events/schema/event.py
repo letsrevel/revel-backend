@@ -23,6 +23,7 @@ from events.models import Event, ResourceVisibility
 from events.utils.schedule import EventScheduleSession
 from events.utils.visibility_settings import EventVisibilitySettings
 from geo.schema import CitySchema
+from webhooks.service.attendee_names import organization_shares_attendee_names
 
 from .event_series import MinimalEventSeriesSchema
 from .mixins import CityEditMixin, LogoCoverArtThumbnailMixin, TaggableSchemaMixin
@@ -331,6 +332,16 @@ class EventDetailSchema(EventBaseSchema):
     )
 
     compliance: EventComplianceSchema
+    attendee_names_shared: bool = Field(
+        default=False,
+        description="True when the organization can receive attendee names in webhook messages (#1683): "
+        "the frontend then shows the attendee notice.",
+    )
+
+    @staticmethod
+    def resolve_attendee_names_shared(obj: Event) -> bool:
+        """One query: does an enabled destination of the organization carry attendee names?"""
+        return organization_shares_attendee_names(obj.organization_id)
 
     @staticmethod
     def resolve_compliance(obj: Event) -> EventComplianceSchema:

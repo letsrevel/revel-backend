@@ -58,6 +58,7 @@ class TestVersionEndpointFeatures:
             # key; the enabled half is next door in
             # ``test_oauth_provider_flag_reflects_credential_presence``.
             "oauth_provider": False,
+            "org_webhooks": False,
         }
 
     def test_oauth_provider_flag_reflects_credential_presence(
@@ -77,6 +78,11 @@ class TestVersionEndpointFeatures:
 
         assert client.get(VERSION_URL).json()["features"]["oauth_provider"] is True
 
+    def test_org_webhooks_flag_reflects_setting(self, client: Client, settings: t.Any) -> None:
+        """The org_webhooks feature follows WEBHOOKS_ORG_ENABLED."""
+        settings.WEBHOOKS_ORG_ENABLED = True
+        assert client.get(VERSION_URL).json()["features"]["org_webhooks"] is True
+
     def test_referral_applications_flag_reflects_site_settings(self, client: Client) -> None:
         """The referral-applications flag comes from SiteSettings, not Django settings."""
         site = SiteSettings.get_solo()
@@ -95,6 +101,7 @@ class TestVersionEndpointFeatures:
             "llm_evaluation",
             "referral_applications",
             "oauth_provider",
+            "org_webhooks",
         }
 
     def test_sso_providers_listed(self, client: Client, settings: t.Any) -> None:
