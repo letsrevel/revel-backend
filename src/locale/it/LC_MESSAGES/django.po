@@ -9285,3 +9285,15 @@ msgstr "Questo account Telegram è collegato a un altro utente. Scollegalo prima
 #: telegram/admin.py
 msgid "This Telegram account no longer exists."
 msgstr "Questo account Telegram non esiste più."
+
+#: webhooks/permissions.py
+msgid "Organization webhooks are not available."
+msgstr "I webhook dell'organizzazione non sono disponibili."
+
+#: webhooks/service/org_destinations.py
+msgid "Attendee names are not available yet."
+msgstr "I nomi dei partecipanti non sono ancora disponibili."
+
+#: webhooks/service/org_destinations.py
+msgid "Accept the current attendee names terms to turn attendee names on."
+msgstr "Accetta i termini attuali sui nomi dei partecipanti per attivare i nomi dei partecipanti."
