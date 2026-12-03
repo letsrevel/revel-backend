@@ -8,6 +8,7 @@ from django.db import transaction
 from webhooks.models import Delivery, Destination
 from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
+from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.delivery_outcome import ACTIVE
 from webhooks.service.org_notifications import notify_destination_disabled
 
@@ -54,6 +55,17 @@ def lock_enabled_state(destination: Destination) -> None:
     destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
 
 
+def enable_restamping(destination: Destination) -> None:
+    """Enable a destination and restart its attendee name window when it starts to count for the notice.
+
+    Every enable path uses this. Call it inside a transaction that holds the enabled-state lock.
+    """
+    counted_before = counts_for_notice(destination)
+    set_enabled(destination, True)
+    if restamp_if_notice_starts(destination, counted_before):
+        destination.save(update_fields=["attendee_names_enabled_at", "updated_at"])
+
+
 def disable_by_admin(destination: Destination) -> None:
     """Disable a destination as a Revel admin. Its organization cannot enable it again.
 
@@ -77,7 +89,7 @@ def enable_by_admin(destination: Destination) -> bool:
         lock_enabled_state(destination)
         if destination.scope == Destination.Scope.ORGANIZATION and destination.disabled_reason != DISABLED_BY_ADMIN:
             return False
-        set_enabled(destination, True)
+        enable_restamping(destination)
     return True
 
 

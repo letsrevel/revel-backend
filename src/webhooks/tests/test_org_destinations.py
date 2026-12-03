@@ -367,3 +367,24 @@ def test_no_restamp_when_the_destination_counted_before(organization: Organizati
     org_destinations.update_destination(dest, name="renamed", event_types=[ORG_TYPE, "ticket.refunded"])
     dest.refresh_from_db()
     assert dest.attendee_names_enabled_at == stamp
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_enable_by_admin_does_not_back_fill(organization: Organization) -> None:
+    dest = _create(organization, include_attendee_names=True, accept_attendee_names_terms_version=NAMES_TERMS)
+    destination_service.disable_by_admin(dest)
+    registered = timezone.now()  # a ticket is created while the admin lock hides the notice
+    assert destination_service.enable_by_admin(dest) is True
+    dest.refresh_from_db()
+    assert dest.enabled is True
+    assert may_share_attendee_name(dest, _payload_for(dest, registered)) is False
+    assert may_share_attendee_name(dest, _payload_for(dest, timezone.now())) is True
+
+
+@pytest.mark.usefixtures("names_settings")
+def test_enable_restamping_keeps_the_stamp_of_a_destination_that_counted(organization: Organization) -> None:
+    dest = _create(organization, include_attendee_names=True, accept_attendee_names_terms_version=NAMES_TERMS)
+    stamp = dest.attendee_names_enabled_at
+    destination_service.enable_restamping(dest)
+    dest.refresh_from_db()
+    assert dest.attendee_names_enabled_at == stamp
