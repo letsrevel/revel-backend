@@ -253,9 +253,9 @@ def test_names_update_off_then_on(
     off = _patch(organization_owner_client, url, {"include_attendee_names": False})
     assert off.status_code == 200
     assert off.json()["include_attendee_names"] is False
-    destination.refresh_from_db()
-    assert destination.include_pii is False
-    assert destination.attendee_names_enabled_at is None
+    reloaded = Destination.objects.get(pk=destination.pk)  # a new name: mypy keeps the narrowed include_pii
+    assert reloaded.include_pii is False
+    assert reloaded.attendee_names_enabled_at is None
 
 
 # --- objection ----------------------------------------------------------------------------------------------
