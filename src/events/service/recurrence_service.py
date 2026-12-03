@@ -159,11 +159,12 @@ def generate_series_events(
         # cannot be applied to the nullable side of an outer join"). We only
         # need to serialize on the series row; the related rows are read
         # under the same transaction but not locked.
-        locked_series = (
+        locked_series = get_object_or_404(
             # NO KEY: only non-key columns change here; a duplicate's deferred FK check (KEY SHARE) must not wait.
-            EventSeries.objects.select_for_update(of=("self",), no_key=True)
-            .select_related("recurrence_rule", "template_event")
-            .get(pk=series.pk)
+            EventSeries.objects.select_for_update(of=("self",), no_key=True).select_related(
+                "recurrence_rule", "template_event"
+            ),
+            pk=series.pk,
         )
 
         if not locked_series.is_active:
