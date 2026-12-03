@@ -16,7 +16,7 @@ from datetime import datetime
 import pyotp
 import structlog
 from django.core.files.storage import Storage
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import (
     CASCADE,
     DO_NOTHING,
@@ -173,15 +173,35 @@ def erase_referral_applications(user: RevelUser) -> set[str]:
     for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
         addresses.update((old_email, new_email))
     mailboxes = {normalize_email_for_matching(address) for address in addresses if address}
+    # Erasures of accounts that share a mailbox (foo+x@, foo+y@) must run one after the other: each reads the
+    # other as live until it commits, so two overlapping runs would both skip the same row.
+    _lock_mailboxes(mailboxes)
     rows = ReferralApplication.objects.filter(Q(user=user) | Q(user__isnull=True, normalized_email__in=mailboxes))
     taken = _mailboxes_of_other_live_accounts(user, mailboxes)
     emails: set[str] = set()
-    for application in rows.only("id", "email", "normalized_email", "user_id", "status"):
+    # The row lock keeps a concurrent admin block from changing the status between the read and the write.
+    for application in (
+        rows.select_for_update().order_by("pk").only("id", "email", "normalized_email", "user_id", "status")
+    ):
         if application.user_id is None and application.normalized_email in taken:
             continue
         ReferralApplication.objects.filter(pk=application.pk).update(**_blanked_values(application))
         emails.add(application.email)
     return emails
+
+
+# The first key of the two-key advisory lock: it keeps these locks apart from other advisory-lock users.
+_REFERRAL_MAILBOX_LOCK_CLASS = 7_314_002
+
+
+def _lock_mailboxes(mailboxes: set[str]) -> None:
+    """Take a transaction-level advisory lock for each mailbox, in the order of the keys (no deadlock)."""
+    if not mailboxes:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT DISTINCT hashtext(m) AS h FROM unnest(%s::text[]) AS m ORDER BY h", [sorted(mailboxes)])
+        for (key,) in cursor.fetchall():
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [_REFERRAL_MAILBOX_LOCK_CLASS, key])
 
 
 def _blanked_values(application: ReferralApplication) -> dict[str, str]:

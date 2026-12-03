@@ -5,6 +5,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.exceptions import ReferralApplicationConflictError
@@ -308,3 +310,20 @@ def test_blocked_row_keeps_the_block_key(
         referral_application_service.create_invite(
             email=address, code="AGAIN002", revenue_share_percent=Decimal("10"), note="", actor=admin
         )
+
+
+def test_erasure_locks_the_mailbox_and_the_application_rows(
+    holder: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The two races (alias accounts erased at once, an admin block mid-erasure) need these two locks.
+
+    The races themselves need two database sessions. This test pins that the locks are taken.
+    """
+    _apply(holder.email, "LOCKED01")
+
+    with CaptureQueriesContext(connection) as queries:
+        _erase(holder, django_capture_on_commit_callbacks)
+
+    sql = [q["sql"] for q in queries.captured_queries]
+    assert any("pg_advisory_xact_lock" in q for q in sql)
+    assert any('FROM "accounts_referralapplication"' in q and "FOR UPDATE" in q for q in sql)
