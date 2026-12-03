@@ -262,6 +262,11 @@ nothing. The data-export task takes the same lock for the whole export.
   redirect (admin save). The admin writes only `reason` of an existing entry. `add_to_blacklist` creates a row and
   locks the link candidates. The admin delete locks the organizations and deletes without a re-read. Telegram
   connect locks the organizations and the candidate rows through `_link_matching_entries`.
+- A deletion locks the organizations of the entries that the account is linked to, or created, then locks both sets
+  of entries `FOR UPDATE` in `created_at`, `pk` order (#1653). The deletion sets `created_by` to NULL, so it must
+  hold the rows that it updates.
+- A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
+  `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
 - The lock is on one account: two checkouts of the same buyer wait for each other, and so does the buyer's own
   token refresh. Checkouts of different buyers do not.
 - Not serialized: tickets that a kept series pass gets later (`series_pass_holder_service.materialize_tickets` from a

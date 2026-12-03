@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - In the Django admin, attaching a Telegram account to a user now links that user's matching blacklist entries and applies their consequences. Attaching it to an account that is being deleted is refused. A Telegram account that belongs to a user can no longer be moved to another user in one step: detach it first, then attach it.
   - A Telegram connect code can no longer move a Telegram account that already belongs to a user.
 - Blacklist: a new task runs every 15 minutes and links the entries of verified accounts that the link after the email verification missed, with its consequences (#1622).
+- Blacklist and members: a ban, a member removal or an account deletion at the same moment as a payment, a member edit or another account deletion no longer fails with a database error (#1653).
 
 ## [3.6.1] - 2026-12-03
 
