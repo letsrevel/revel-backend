@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Read-only **Webhook Deliveries** admin for the webhooks engine. The admin sidebar link opens it. The old `integrations` delivery list stays available at its URL.
+- Organization webhooks: event types for organizations (#1683). An organization destination can subscribe to `ticket.sold`, `ticket.cancelled`, `ticket.refunded`, `payment.disputed`, `series_pass.sold`, `rsvp.updated`, `membership.request_created` and `contact_message.received`. The messages carry counts, amounts and links. They never carry an email address, a phone number, answers or message text.
+  - A daily or weekly organization summary (counts only), with `summary_cadence`, `summary_hour`, `timezone` and `send_empty_summary` on the destination API.
+  - An opt-in for attendee names (`include_attendee_names`), which needs the current organizer terms version (`GET .../webhooks/attendee-names-terms`). Names go only for registrations made after the opt-in and after the attendee notice went live.
+  - `GET`/`PUT /api/me/attendee-name-sharing`: a user can object to organizations receiving their name.
+  - `features.org_webhooks` in `GET /api/version`, and `attendee_names_shared` on the event detail.
+  - All of this is behind `WEBHOOKS_ORG_ENABLED` (default off). While it is off, the organization webhooks API answers 404 and nothing is sent to organization destinations.
 
 ### Fixed
 
@@ -29,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After the upgrade has run migration `webhooks` 0003, remove `DISCORD_ADMIN_WEBHOOK_URL` from `.env`. Keep `PUSHOVER_*` only for Alertmanager.
 - Messages that a 3.5.x or 3.6.x release left in the queue for the removed task names are dropped.
 - Migration `common` 0028 does not drop columns. It sets a database default on three `SiteSettings` columns and removes the fields from the model state. Old containers and a rollback to 3.6.x keep working.
+- **Organization webhooks (#1683): keep `WEBHOOKS_ORG_ENABLED` off in production until the updated Terms of Service and privacy policy are live.** This release can deploy with the flag off. Set `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` only when the frontend attendee notice is live: until then, attendee names cannot be turned on.
+- Migration `webhooks` 0006 adds nullable columns (or columns with a database default) to the destination tables and a new `AttendeeNameObjection` table. A rolling deploy is safe.
+- The frontend must regenerate its API client (`pnpm generate:api`) for the new fields and endpoints.
 - New beat task `events.recover_blacklist_links`, every 15 minutes. The data migration `events` 0164 adds its row. An old worker may log one unregistered-task error during the rollout. Check after the deploy that the `Recover blacklist links` beat row exists and is enabled.
 
 ### Fixed
