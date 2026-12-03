@@ -157,8 +157,8 @@ def erase_referral_applications(user: RevelUser) -> set[str]:
     skipped when another live account has the same mailbox, since the row can be that person's application.
     A blanked row keeps its status, code, share and dates, for the referral records. Its email and
     ``normalized_email`` become the unique placeholder address of the row: an empty value would collide on
-    the partial unique constraint of the pending rows. A blocked row can keep its ``normalized_email`` as the
-    block key (see ``KEEP_BLOCK_KEY_ON_BLOCKED``). Call it before the account row is deleted, because
+    the partial unique constraint of the pending rows. A blocked row keeps its ``normalized_email`` as the
+    block key. Call it before the account row is deleted, because
     the delete nulls the link of the linked rows.
 
     Args:
@@ -184,17 +184,15 @@ def erase_referral_applications(user: RevelUser) -> set[str]:
     return emails
 
 
-# Owner decision pending (#1689): whether a blocked applicant stays blocked after erasure. ``True`` keeps the
-# normalized mailbox on a blocked row, as the block key (like the retained ``GlobalBan`` entries); ``False``
-# blanks it too, so that erasure lifts the block.
-KEEP_BLOCK_KEY_ON_BLOCKED = True
-
-
 def _blanked_values(application: ReferralApplication) -> dict[str, str]:
-    """The field values of a blanked application. The email and the note always go."""
+    """The field values of a blanked application. The email and the note always go.
+
+    A blocked row keeps its ``normalized_email`` as the block key (owner decision, #1689), like the retained
+    ``GlobalBan`` entries: without it, an erased applicant could sign up and apply again.
+    """
     placeholder = erased_placeholder_email(application.pk.hex)
     values = {"email": placeholder, "note": ""}
-    if not (KEEP_BLOCK_KEY_ON_BLOCKED and application.status == ReferralApplication.Status.BLOCKED):
+    if application.status != ReferralApplication.Status.BLOCKED:
         values["normalized_email"] = placeholder
     return values
 

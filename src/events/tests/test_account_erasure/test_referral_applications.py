@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from accounts.exceptions import ReferralApplicationConflictError
 from accounts.models import EmailChange, ReferralApplication, RevelUser
-from accounts.service import account_erasure, referral_application_service
+from accounts.service import referral_application_service
 from accounts.tasks import delete_user_account
 from common.email_backend import erased_placeholder_email
 from common.models import SiteSettings
@@ -284,14 +284,12 @@ def _blocked_application(holder: RevelUser) -> ReferralApplication:
     return _apply(holder.email, "BLOCKED1", status=ReferralApplication.Status.BLOCKED)
 
 
-def test_blocked_row_keeps_the_block_key_when_the_switch_is_on(
+def test_blocked_row_keeps_the_block_key(
     holder: RevelUser,
     revel_user_factory: t.Any,
-    monkeypatch: pytest.MonkeyPatch,
     django_capture_on_commit_callbacks: t.Any,
 ) -> None:
-    """Switch on: email and note go, the block stays in force for the address."""
-    monkeypatch.setattr(account_erasure, "KEEP_BLOCK_KEY_ON_BLOCKED", True)
+    """Email and note go, the block stays in force for the address."""
     site = SiteSettings.get_solo()
     site.referral_applications_enabled = True
     site.save(update_fields=["referral_applications_enabled"])
@@ -310,18 +308,3 @@ def test_blocked_row_keeps_the_block_key_when_the_switch_is_on(
         referral_application_service.create_invite(
             email=address, code="AGAIN002", revenue_share_percent=Decimal("10"), note="", actor=admin
         )
-
-
-def test_blocked_row_is_fully_blanked_when_the_switch_is_off(
-    holder: RevelUser, monkeypatch: pytest.MonkeyPatch, django_capture_on_commit_callbacks: t.Any
-) -> None:
-    """Switch off: the row is blanked like any other and the block no longer applies."""
-    monkeypatch.setattr(account_erasure, "KEEP_BLOCK_KEY_ON_BLOCKED", False)
-    application = _blocked_application(holder)
-
-    _erase(holder, django_capture_on_commit_callbacks)
-
-    _assert_blanked(application)
-    assert not ReferralApplication.objects.filter(
-        normalized_email="holder@example.com", status=ReferralApplication.Status.BLOCKED
-    ).exists()
