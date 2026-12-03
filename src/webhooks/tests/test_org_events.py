@@ -699,6 +699,12 @@ class TestPaymentDisputed:
         assert "attendee_name" not in opened.payload
         assert opened.payload["dashboard_url"].endswith("/admin/financials")
 
+    def test_a_stale_closed_event_for_an_open_dispute_emits_nothing(self, paid: Payment) -> None:
+        handle_event(_stripe_event("charge.dispute.created", self._dispute(), "evt_s1"))
+        handle_event(_stripe_event("charge.dispute.closed", self._dispute("warning_closed"), "evt_s2"))
+
+        assert {e.dedup_key for e in _events("payment.disputed")} == {"payment.disputed:dp_1:opened"}
+
     def test_an_inquiry_that_becomes_a_dispute_emits_an_escalation(self, paid: Payment) -> None:
         """The inquiry sends ``opened``. The full dispute has its own key, so the dedup does not drop it."""
         handle_event(_stripe_event("charge.dispute.created", self._dispute("warning_needs_response"), "evt_i1"))
