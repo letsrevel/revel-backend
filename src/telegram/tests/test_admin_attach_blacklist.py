@@ -163,3 +163,46 @@ def test_moving_a_row_without_a_handle_is_refused(admin_client: Client, target: 
     tg.refresh_from_db()
     assert tg.user_id == other.pk
     assert any(_LINKED_ELSEWHERE in str(m) for m in get_messages(response.wsgi_request))
+
+
+def _after_lock(action: t.Callable[[], t.Any]) -> t.Any:
+    """Run ``action`` once the account is locked: the admin has loaded the form by then, the row lock is not taken."""
+    from events.service.blacklist_service import lock_open_account
+
+    def wrapper(user_id: t.Any) -> bool:
+        result = lock_open_account(user_id)
+        action()
+        return result
+
+    return patch("events.service.blacklist_service.lock_open_account", side_effect=wrapper)
+
+
+def test_a_handle_only_save_cannot_re_attach_a_row_that_was_detached_meanwhile(
+    admin_client: Client, target: RevelUser, entry: Blacklist
+) -> None:
+    """Another admin detaches the row after this form loaded. The loaded ``user`` must not be written back."""
+    tg = TelegramUser.objects.create(telegram_id=424247, telegram_username="oldhandle", user=target)
+
+    with _after_lock(lambda: TelegramUser.objects.filter(pk=tg.pk).update(user=None)):
+        response = _post_change(admin_client, tg, telegram_username="tghandle")
+
+    assert response.status_code == 302
+    assert response["Location"] == reverse("admin:telegram_telegramuser_changelist")
+    tg.refresh_from_db()
+    assert tg.user_id is None
+    assert tg.telegram_username == "oldhandle"
+    entry.refresh_from_db()
+    assert entry.user_id is None
+    assert any(_LINKED_ELSEWHERE in str(m) for m in get_messages(response.wsgi_request))
+
+
+def test_a_save_of_a_row_that_was_deleted_meanwhile_says_it_is_gone(
+    admin_client: Client, tg_row: TelegramUser, target: RevelUser
+) -> None:
+    with _after_lock(lambda: TelegramUser.objects.filter(pk=tg_row.pk).delete()):
+        response = _post_change(admin_client, tg_row, user=str(target.pk))
+
+    assert response.status_code == 302
+    messages_text = [str(m) for m in get_messages(response.wsgi_request)]
+    assert any("no longer exists" in m for m in messages_text)
+    assert not any(_LINKED_ELSEWHERE in m for m in messages_text)

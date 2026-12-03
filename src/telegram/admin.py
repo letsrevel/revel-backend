@@ -74,7 +74,18 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
                 stored = list(
                     models.TelegramUser.objects.select_for_update().filter(pk=obj.pk).values_list("user_id", flat=True)
                 )
-                if not stored or (stored[0] is not None and stored[0] != user.pk):
+                if not stored:
+                    setattr(request, _REFUSAL_ATTR, str(_("This Telegram account no longer exists.")))
+                    return
+                # With a move, the stored user must be free or the new account. Without a move, it must still be
+                # the user that the form loaded: the form value is written back, so a detach by another admin
+                # would be undone.
+                initial = form.initial.get("user")
+                initial_pk = getattr(initial, "pk", initial)
+                stale = (
+                    stored[0] != initial_pk if "user" not in changed else stored[0] is not None and stored[0] != user.pk
+                )
+                if stale:
                     message = _("This Telegram account is linked to another user. Detach it first, then attach it.")
                     setattr(request, _REFUSAL_ATTR, str(message))
                     return

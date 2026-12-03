@@ -8997,3 +8997,7 @@ msgstr "Esta entrada da lista negra já não existe."
 #: telegram/admin.py
 msgid "This Telegram account is linked to another user. Detach it first, then attach it."
 msgstr "Esta conta do Telegram está associada a outro utilizador. Desassocia-a primeiro e depois associa-a."
+
+#: telegram/admin.py
+msgid "This Telegram account no longer exists."
+msgstr "Esta conta do Telegram já não existe."
