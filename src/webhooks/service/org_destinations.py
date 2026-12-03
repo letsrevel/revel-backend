@@ -11,7 +11,7 @@ from django.utils.translation import gettext as _
 
 from common.safe_http import SafeHTTPError
 from events.models import Organization
-from webhooks import catalog
+from webhooks import catalog_org
 from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
     DestinationChangedError,
@@ -29,7 +29,7 @@ from webhooks.service.destinations import (
     set_enabled,
 )
 from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
-from webhooks.service.test_send import TEST_TYPE, TestResult, send_test
+from webhooks.service.test_send import TestResult, send_test
 
 
 def _operator_locked() -> DisabledByOperatorError:
@@ -37,12 +37,8 @@ def _operator_locked() -> DisabledByOperatorError:
 
 
 def subscribable_org_event_types() -> frozenset[str]:
-    """Return the catalog event types an organization can subscribe to. ``test.ping`` is not one of them."""
-    return frozenset(
-        name
-        for name, spec in catalog.CATALOG.items()
-        if Destination.Scope.ORGANIZATION in spec.scopes and name != TEST_TYPE
-    )
+    """Return the event types an organization can subscribe to. ``test.ping`` and the summary are not among them."""
+    return frozenset(catalog_org.SUBSCRIBABLE_ORG_TYPES)
 
 
 def validate_event_types(types: list[str]) -> list[str]:

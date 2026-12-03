@@ -23,6 +23,11 @@ def _dest(scope: str, organization: Organization | None = None, **kwargs: t.Any)
     return dest
 
 
+@pytest.fixture(autouse=True)
+def _org_enabled(settings: t.Any) -> None:
+    settings.WEBHOOKS_ORG_ENABLED = True
+
+
 @pytest.fixture
 def other_org(organization: Organization) -> Organization:
     """A second organization with its own owner."""
@@ -51,6 +56,16 @@ def test_matches_only_the_right_destinations(organization: Organization, other_o
     }
     event.refresh_from_db()
     assert event.fanned_out_at is not None
+
+
+def test_org_destinations_get_nothing_while_the_flag_is_off(organization: Organization, settings: t.Any) -> None:
+    """With WEBHOOKS_ORG_ENABLED off the operator destination still gets the event; the organization one does not."""
+    operator = _dest(Destination.Scope.OPERATOR)
+    same_org = _dest(Destination.Scope.ORGANIZATION, organization)
+    settings.WEBHOOKS_ORG_ENABLED = False
+    assert fan_out(_event(organization, "off").id) == [operator.id]
+    settings.WEBHOOKS_ORG_ENABLED = True
+    assert set(fan_out(_event(organization, "on").id)) == {operator.id, same_org.id}
 
 
 def test_operator_event_skips_organization_destinations(organization: Organization) -> None:

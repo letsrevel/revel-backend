@@ -3,6 +3,7 @@
 import json
 import typing as t
 
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import MaxValueValidator
 from django.db import models
@@ -56,6 +57,11 @@ class Destination(TimeStampedModel):
     first_failure_at = models.DateTimeField(null=True, blank=True)
     paused_until = models.DateTimeField(null=True, blank=True)
     disabled_reason = models.CharField(max_length=200, blank=True, default="", db_default="")
+    attendee_names_enabled_at = models.DateTimeField(null=True, blank=True)
+    attendee_names_enabled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    attendee_names_terms_version = models.CharField(max_length=32, blank=True, default="", db_default="")
 
     history = HistoricalRecords(excluded_fields=["credentials"])
 
@@ -152,3 +158,17 @@ class Delivery(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.event_id} -> {self.destination_id} ({self.status})"
+
+
+class AttendeeNameObjection(TimeStampedModel):
+    """The attendee objects to organizations receiving their name through webhooks (GDPR Art. 21).
+
+    While the row exists, no name of this user is sent.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="attendee_name_objection"
+    )
+
+    def __str__(self) -> str:
+        return f"objection of user {self.user_id}"

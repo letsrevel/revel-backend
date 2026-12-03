@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import pydantic
 from django.conf import settings
 
+from webhooks import attendee_names
 from webhooks.models import Destination, OutboundEvent
 from webhooks.types import Envelope, EnvelopeOrganization, RenderedItem, Renderer
 
@@ -27,6 +28,7 @@ class EventSpec:
     payload_schema: builtins.type[pydantic.BaseModel]
     renderers: Mapping[str, Renderer] = field(default_factory=dict)
     pii_fields: frozenset[str] = frozenset()
+    internal_fields: frozenset[str] = frozenset()  # Payload keys that no destination ever receives.
     schema_version: int = 1
 
 
@@ -49,10 +51,20 @@ def get_spec(type: str) -> EventSpec:
 
 
 def build_envelope(event: OutboundEvent, destination: Destination) -> Envelope:
-    """Build the envelope for one event and one destination. PII fields stay out unless the destination opts in."""
+    """Build the envelope for one event and one destination.
+
+    Internal fields never go out. PII fields stay out unless allowed.
+
+    An operator destination keeps PII fields when it sets ``include_pii``. An organization destination keeps them
+    only when ``attendee_names.may_share_attendee_name`` allows it.
+    """
     spec = get_spec(event.type)
-    data = dict(event.payload)
-    if not destination.include_pii:
+    data = {key: value for key, value in event.payload.items() if key not in spec.internal_fields}
+    if destination.scope == Destination.Scope.ORGANIZATION:
+        keep_pii = attendee_names.may_share_attendee_name(destination, event.payload)
+    else:
+        keep_pii = destination.include_pii
+    if not keep_pii:
         data = {key: value for key, value in data.items() if key not in spec.pii_fields}
     organization: EnvelopeOrganization | None = None
     if event.organization is not None:

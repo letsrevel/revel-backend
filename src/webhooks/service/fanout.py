@@ -3,6 +3,7 @@
 from uuid import UUID
 
 import structlog
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -44,7 +45,11 @@ def _matching_destination_ids(event: OutboundEvent) -> list[UUID]:
         scope_filter = destinations.filter(scope=Destination.Scope.OPERATOR)
     else:
         scope_filter = destinations.none()
-    if Destination.Scope.ORGANIZATION in spec.scopes and event.organization_id is not None:
+    if (
+        settings.WEBHOOKS_ORG_ENABLED
+        and Destination.Scope.ORGANIZATION in spec.scopes
+        and event.organization_id is not None
+    ):
         scope_filter = scope_filter | destinations.filter(
             scope=Destination.Scope.ORGANIZATION, organization_id=event.organization_id
         )

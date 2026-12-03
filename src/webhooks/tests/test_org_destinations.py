@@ -4,13 +4,11 @@ import json
 import typing as t
 from unittest.mock import patch
 
-import pydantic
 import pytest
 from django.http import HttpRequest
 from django.test import RequestFactory, override_settings
 
 from events.models import Organization
-from webhooks import catalog
 from webhooks.exception_handlers import handle_webhook_error
 from webhooks.exceptions import (
     CredentialsCheckUnavailableError,
@@ -31,18 +29,7 @@ pytestmark = pytest.mark.django_db
 
 URL_A = "https://discord.com/api/webhooks/111/AAAAsecretAAAA"
 URL_B = "https://discord.com/api/webhooks/222/BBBBsecretBBBB"
-ORG_TYPE = "org.thing"
-
-
-class _Payload(pydantic.BaseModel):
-    pass
-
-
-@pytest.fixture(autouse=True)
-def org_event_type(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Add one organization-scoped event type to the catalog."""
-    spec = catalog.EventSpec(type=ORG_TYPE, scopes=frozenset({Destination.Scope.ORGANIZATION}), payload_schema=_Payload)
-    monkeypatch.setitem(catalog.CATALOG, ORG_TYPE, spec)
+ORG_TYPE = "ticket.sold"
 
 
 def _create(organization: Organization, **kwargs: t.Any) -> Destination:

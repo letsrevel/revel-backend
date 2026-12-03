@@ -4,7 +4,6 @@ import re
 import typing as t
 from unittest.mock import patch
 
-import pydantic
 import pytest
 from django.test.client import Client
 from django.utils import timezone
@@ -19,7 +18,6 @@ from common.throttling import WebhookTestSendThrottle
 from events.controllers.organization_admin import OrganizationAdminWebhooksController
 from events.models import Organization, OrganizationStaff, PermissionMap, PermissionsSchema
 from oauth.tests.test_scope_coverage import APP_TOKEN_CONTROLLERS, ROUTES
-from webhooks import catalog
 from webhooks.models import Delivery, Destination
 from webhooks.service.delivery import drain_destination
 from webhooks.service.destinations import DISABLED_BY_ADMIN
@@ -33,12 +31,8 @@ DISCORD_URL_2 = "https://discord.com/api/webhooks/222/OTHERSECRET456"
 SLACK_URL = "https://hooks.slack.com/services/T0001/B0002/SLACKSECRET789"
 APP_TOKEN = "a" * 30
 USER_KEY = "b" * 30
-ORG_TYPE = "org.thing"
+ORG_TYPE = "ticket.sold"
 JSON = "application/json"
-
-
-class _Payload(pydantic.BaseModel):
-    pass
 
 
 @pytest.fixture(autouse=True)
@@ -47,9 +41,7 @@ def _throttling_disabled(settings: t.Any) -> None:
 
 
 @pytest.fixture
-def org_event_type(monkeypatch: pytest.MonkeyPatch) -> str:
-    spec = catalog.EventSpec(type=ORG_TYPE, scopes=frozenset({Destination.Scope.ORGANIZATION}), payload_schema=_Payload)
-    monkeypatch.setitem(catalog.CATALOG, ORG_TYPE, spec)
+def org_event_type() -> str:
     return ORG_TYPE
 
 
@@ -272,7 +264,7 @@ def test_create_with_valid_event_type_and_listing(
     result = _call(organization_owner_client, "post", f"{base}/destinations", body)
     assert result.status_code == 201
     assert result.json()["event_types"] == [org_event_type]
-    assert organization_owner_client.get(f"{base}/event-types").json() == [org_event_type]
+    assert org_event_type in organization_owner_client.get(f"{base}/event-types").json()
 
 
 def test_event_types_is_sorted_list(organization_owner_client: Client, base: str, org_event_type: str) -> None:
