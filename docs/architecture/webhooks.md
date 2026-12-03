@@ -110,7 +110,7 @@ The #1681 events:
 `referral.*` never show an email, even when the destination keeps PII. On account deletion,
 `webhooks.service.erasure.redact_user_payloads` removes the PII fields of every event that names the user
 (by `user_id`, `referrer_id` or `owner_id`, or by an email field that equals one of the user's current or
-earlier emails, or the email of one of the user's referral applications). Deliveries store no rendered text.
+earlier emails, or the email of one of the user's referral applications, linked, or unlinked with a mailbox that the user proved). Deliveries store no rendered text.
 
 ### Summaries
 

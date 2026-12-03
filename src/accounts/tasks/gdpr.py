@@ -346,6 +346,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         delete_data_export_file_after_commit,
         delete_profile_files_after_commit,
         erase_account_keeping_holdings,
+        erase_referral_applications,
     )
     from events.service.member_register_service import suppress_mirror
     from webhooks.service.erasure import redact_user_payloads
@@ -389,7 +390,9 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
             emails.update((old_email, new_email))
         # A referral application keeps the address typed when applying, which an admin edit does not change.
+        # Blanked here, before the delete nulls the link of the linked rows; both paths below need it.
         emails.update(user.referral_applications.values_list("email", flat=True))
+        emails.update(erase_referral_applications(user))
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:

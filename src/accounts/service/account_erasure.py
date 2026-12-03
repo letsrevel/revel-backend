@@ -16,7 +16,7 @@ from datetime import datetime
 import pyotp
 import structlog
 from django.core.files.storage import Storage
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import (
     CASCADE,
     DO_NOTHING,
@@ -27,6 +27,7 @@ from django.db.models import (
     ForeignObjectRel,
     Model,
     ProtectedError,
+    Q,
     QuerySet,
 )
 from django.db.models.deletion import get_candidate_relations_to_delete
@@ -35,8 +36,9 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.jwt import blacklist_user_tokens
-from accounts.models import GlobalBan, RevelUser, UserDataExport
+from accounts.models import GlobalBan, ReferralApplication, RevelUser, UserDataExport
 from accounts.service.global_ban_service import deactivate_restored_account_if_banned, email_ban_filter
+from accounts.utils.email_normalization import normalize_email_for_matching
 from common.email_backend import erased_placeholder_email
 
 if t.TYPE_CHECKING:
@@ -144,6 +146,90 @@ def erase_account_keeping_holdings(user: RevelUser, kept: "KeptHoldings") -> Non
         kept_tickets=len(kept.ticket_ids),
         kept_passes=len(kept.pass_ids),
     )
+
+
+def erase_referral_applications(user: RevelUser) -> set[str]:
+    """Blank the applicant email and note of the referral applications of ``user`` (GDPR Art. 17).
+
+    Two kinds of row match: the rows linked to ``user``, and the unlinked rows (``user`` is null) whose
+    normalized email is the mailbox of a proven address of ``user``: the current one when it is verified,
+    or a recorded past one (``EmailChange``, which is written when a change is confirmed). An unlinked row is
+    skipped when another live account has the same mailbox, since the row can be that person's application.
+    A blanked row keeps its status, code, share and dates, for the referral records. Its email and
+    ``normalized_email`` become the unique placeholder address of the row: an empty value would collide on
+    the partial unique constraint of the pending rows. A blocked row keeps its ``normalized_email`` as the
+    block key. Call it before the account row is deleted, because
+    the delete nulls the link of the linked rows.
+
+    Args:
+        user: The account that is erased, still with its current email.
+
+    Returns:
+        The addresses that the blanked rows held, for the redaction of the outbound webhook payloads.
+    """
+    # Only an address that the account proved counts: an unverified signup at a variant of another
+    # person's address (``name+x@``) must not blank the application of that person.
+    addresses = {user.email} if user.email_verified else set()
+    for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
+        addresses.update((old_email, new_email))
+    mailboxes = {normalize_email_for_matching(address) for address in addresses if address}
+    # Erasures of accounts that share a mailbox (foo+x@, foo+y@) must run one after the other: each reads the
+    # other as live until it commits, so two overlapping runs would both skip the same row.
+    _lock_mailboxes(mailboxes)
+    rows = ReferralApplication.objects.filter(Q(user=user) | Q(user__isnull=True, normalized_email__in=mailboxes))
+    taken = _mailboxes_of_other_live_accounts(user, mailboxes)
+    emails: set[str] = set()
+    # The row lock keeps a concurrent admin block from changing the status between the read and the write.
+    for application in (
+        rows.select_for_update().order_by("pk").only("id", "email", "normalized_email", "user_id", "status")
+    ):
+        if application.user_id is None and application.normalized_email in taken:
+            continue
+        ReferralApplication.objects.filter(pk=application.pk).update(**_blanked_values(application))
+        emails.add(application.email)
+    return emails
+
+
+# The first key of the two-key advisory lock: it keeps these locks apart from other advisory-lock users.
+_REFERRAL_MAILBOX_LOCK_CLASS = 7_314_002
+
+
+def _lock_mailboxes(mailboxes: set[str]) -> None:
+    """Take a transaction-level advisory lock for each mailbox, in the order of the keys (no deadlock)."""
+    if not mailboxes:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT DISTINCT hashtext(m) AS h FROM unnest(%s::text[]) AS m ORDER BY h", [sorted(mailboxes)])
+        for (key,) in cursor.fetchall():
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [_REFERRAL_MAILBOX_LOCK_CLASS, key])
+
+
+def _blanked_values(application: ReferralApplication) -> dict[str, str]:
+    """The field values of a blanked application. The email and the note always go.
+
+    A blocked row keeps its ``normalized_email`` as the block key (owner decision, #1689), like the retained
+    ``GlobalBan`` entries: without it, an erased applicant could sign up and apply again.
+    """
+    placeholder = erased_placeholder_email(application.pk.hex)
+    values = {"email": placeholder, "note": ""}
+    if application.status != ReferralApplication.Status.BLOCKED:
+        values["normalized_email"] = placeholder
+    return values
+
+
+def _mailboxes_of_other_live_accounts(user: RevelUser, mailboxes: set[str]) -> set[str]:
+    """The given normalized mailboxes that the current email of another account (not erased) also has."""
+    # ponytail: narrows by domain and first letter, then normalizes in Python (no stored normalized
+    # user email). A very large shared domain makes this scan long; store a normalized column if it hurts.
+    narrow = Q()
+    for mailbox in mailboxes:
+        local, _, domain = mailbox.rpartition("@")
+        if local and domain:
+            narrow |= Q(email__istartswith=local[0], email__iendswith=f"@{domain}")
+    if not narrow:
+        return set()
+    others = RevelUser.objects.filter(narrow, erased_at__isnull=True).exclude(pk=user.pk)
+    return {normalize_email_for_matching(email) for email in others.values_list("email", flat=True)} & mailboxes
 
 
 def _anonymise(user: RevelUser) -> None:
