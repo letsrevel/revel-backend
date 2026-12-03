@@ -34,7 +34,7 @@ def test_connect_accounts_escapes_display_name_in_welcome_message(
 
 @pytest.mark.parametrize("field", ["deletion_requested_at", "erased_at"])
 def test_connect_accounts_does_not_link_blacklist_entries_of_a_closing_account(field: str) -> None:
-    """An account that is erased or waits for its deletion gets no blacklist entry linked (lock order, #1616)."""
+    """An account that is erased or waits for its deletion is refused: no link, no blacklist entry, OTP kept (#1616)."""
     from django.utils import timezone
 
     from events.models import Blacklist, Organization
@@ -47,11 +47,19 @@ def test_connect_accounts_does_not_link_blacklist_entries_of_a_closing_account(f
     tg_user = TelegramUser.objects.create(telegram_id=555000111, telegram_username="closing_tg")
     otp = AccountOTP.objects.create(tg_user=tg_user)
 
-    with patch.object(service, "send_message_task"):
+    from ninja.errors import HttpError
+
+    with patch.object(service, "send_message_task") as send, pytest.raises(HttpError) as exc:
         service.connect_accounts(user, otp.otp)
 
+    assert exc.value.status_code == 400
     entry.refresh_from_db()
     assert entry.user_id is None
+    tg_user.refresh_from_db()
+    assert tg_user.user_id is None
+    otp.refresh_from_db()
+    assert otp.used_at is None
+    send.delay.assert_not_called()
 
 
 def test_connect_accounts_links_blacklist_entries_of_a_live_account() -> None:

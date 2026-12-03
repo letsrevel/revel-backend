@@ -229,3 +229,15 @@ def test_a_flag_only_save_does_not_write_back_a_user_that_was_detached_meanwhile
     tg.refresh_from_db()
     assert tg.was_welcomed is True
     assert tg.user_id is None
+
+
+def test_an_add_with_an_account_being_deleted_and_no_handle_is_refused(admin_client: Client, target: RevelUser) -> None:
+    """An add that names an account is checked under the account lock, also without a handle."""
+    RevelUser.objects.filter(pk=target.pk).update(deletion_requested_at=timezone.now())
+
+    response = admin_client.post(reverse("admin:telegram_telegramuser_add"), {"user": str(target.pk)})
+
+    assert response.status_code == 302
+    assert response["Location"] == reverse("admin:telegram_telegramuser_changelist")
+    assert not TelegramUser.objects.filter(user=target).exists()
+    assert any("being deleted" in str(m) for m in get_messages(response.wsgi_request))

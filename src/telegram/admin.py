@@ -57,9 +57,9 @@ class TelegramUserAdmin(ModelAdmin):  # type: ignore[misc]
         """
         user, handle = obj.user, obj.telegram_username
         changed = set(form.changed_data) if change else set()
-        # A change of the account is checked whatever the handle is: a move without a handle can still race a
-        # deletion that collected the row by pk.
-        needs_check = change and user is not None and "user" in changed
+        # An add with an account, and a change of the account, are checked whatever the handle is: an attach
+        # without a handle can still race a deletion that collected the row by pk.
+        needs_check = user is not None and (not change or "user" in changed)
         needs_link = bool(user and handle and (not change or {"user", "telegram_username"} & changed))
         if not (needs_check or needs_link):
             if change and "user" not in changed:

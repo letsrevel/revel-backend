@@ -3,7 +3,6 @@
 
 from html import escape
 
-import structlog
 from asgiref.sync import async_to_sync
 from django.core.cache import cache
 from django.db import transaction
@@ -22,8 +21,6 @@ from telegram.models import AccountOTP, TelegramUser
 from telegram.signals import telegram_account_linked, telegram_account_unlinked
 from telegram.tasks import send_message_task
 
-logger = structlog.get_logger(__name__)
-
 
 def connect_accounts(user: RevelUser, otp: str) -> None:
     """Links Revel and Telegram accounts via OTP.
@@ -33,7 +30,7 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
         otp: 9-digit OTP code from Telegram bot.
 
     Raises:
-        HttpError: 400 if account is already connected or OTP is invalid/expired.
+        HttpError: 400 if account is already connected, OTP is invalid/expired, or the account is being deleted.
     """
     # Check if user already has a linked Telegram account
     if TelegramUser.objects.filter(user=user).exists():
@@ -70,7 +67,9 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
             .values_list("erased_at", "deletion_requested_at")
             .first()
         )
-        account_is_open = state is not None and not any(state)
+        if state is None or any(state):
+            # Erased or waiting for its deletion: attach nothing, keep the OTP unused, send no welcome.
+            raise HttpError(400, str(_("This account is being deleted.")))
         # An admin can attach the row between the lookup above and this lock; then the OTP is not valid any more.
         if not TelegramUser.objects.select_for_update().filter(pk=tg_user.pk, user__isnull=True).exists():
             raise HttpError(400, str(_("Invalid or expired OTP code.")))
@@ -78,9 +77,7 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
         AccountOTP.objects.filter(otp=otp).update(used_at=timezone.now())
 
         # Link any existing blacklist entries that match this telegram username
-        if not account_is_open:
-            logger.info("telegram_blacklist_link_skipped_account_closing", user_id=str(user.pk))
-        elif tg_user.telegram_username:
+        if tg_user.telegram_username:
             from events.service.blacklist_service import link_blacklist_entries_by_telegram
 
             link_blacklist_entries_by_telegram(user, tg_user.telegram_username)
