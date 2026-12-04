@@ -13,6 +13,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 - The `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created` columns of `common_sitesettings` and `common_historicalsitesettings` (migration `common` 0029, phase 2 of #1685). Rollback to 3.7.x is image-only. Rollback to 3.6.x reads these columns. Reversing this migration re-adds them with every flag false, so the old values come back only from a database restore (#1705).
 
+### Deployment
+
+- Migration `common` 0029 drops three columns that 3.6.x reads. **Deploy 3.7.x first, and start this release only when no 3.6.x process is running.** A 3.6.x web or Celery container that is still running when 0029 applies fails on every `SiteSettings` read. A direct upgrade from 3.6.x applies 0028 and 0029 in one run, so it has the same window. A rolling deploy from 3.7.x is safe, because 3.7.x does not read the columns.
+
 ### Changed
 
 - CI: a release that adds migrations since the previous tag must be at least a minor bump. The new `release-bump` job checks release PRs, and `release.yaml` re-checks before it tags. The `/release` command never proposes a patch bump in this case (#1712).
