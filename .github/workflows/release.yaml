@@ -56,6 +56,11 @@ jobs:
           fi
           echo "version=$BRANCH_VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Backstop - releases that add migrations must be at least a minor bump
+        # release-check.yaml gates this on the PR; this re-check runs before the tag is created.
+        # The merge commit's first parent is the previous main.
+        run: scripts/check_release_bump.sh "${{ steps.ver.outputs.version }}" "${{ github.event.pull_request.merge_commit_sha }}^1" "${{ github.event.pull_request.merge_commit_sha }}"
+
       - name: Ensure tag/release does not already exist
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

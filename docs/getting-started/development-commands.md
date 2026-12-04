@@ -190,7 +190,7 @@ All test targets depend on `make compilemessages`, because the i18n tests assert
 
 ## Releases
 
-Releases are PR-driven; `make release` is only the manual fallback. The `/release` skill reconciles `CHANGELOG.md`, bumps the version with `uv version --bump <part>` (never hand-edit `version` in `pyproject.toml`, so `uv.lock` stays in sync) and opens a `release/vX.Y.Z` PR. When that PR merges, `.github/workflows/release.yaml` tags and creates the GitHub release, which triggers `publish.yaml` to build and push the image.
+Releases are PR-driven; `make release` is only the manual fallback. The `/release` skill reconciles `CHANGELOG.md`, bumps the version with `uv version --bump <part>` (never hand-edit `version` in `pyproject.toml`, so `uv.lock` stays in sync) and opens a `release/vX.Y.Z` PR. A release that adds migration files since the previous tag must be at least a minor bump: the `release-bump` job (`release-check.yaml`, script `scripts/check_release_bump.sh`) fails a patch release that adds migrations. When that PR merges, `.github/workflows/release.yaml` tags and creates the GitHub release, which triggers `publish.yaml` to build and push the image.
 
 ## Common Workflows
 
