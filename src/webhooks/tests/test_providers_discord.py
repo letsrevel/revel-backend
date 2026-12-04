@@ -209,4 +209,20 @@ def test_escape_markdown() -> None:
 def test_truncate_never_ends_with_a_lone_backslash(text: str, expected: str) -> None:
     from webhooks.providers.base import truncate
 
-    assert truncate(text, 5) == expected
+    assert truncate(text, 5, escaped=True) == expected
+
+
+def test_truncate_keeps_a_literal_backslash_in_plain_text() -> None:
+    from webhooks.providers.base import truncate
+
+    assert truncate("abc\\*def", 5) == "abc\\…"
+
+
+def test_long_escaped_title_never_ends_with_a_lone_backslash() -> None:
+    from webhooks.providers.discord import MAX_TITLE
+
+    title = "a" * (MAX_TITLE - 2) + "\\*tail"
+    (req,) = DiscordProvider().build_requests(
+        {"url": URL}, [(uuid.uuid4(), RenderedItem(title=title, description="d"))]
+    )
+    assert json.loads(req.body)["embeds"][0]["title"] == "a" * (MAX_TITLE - 2) + "…"

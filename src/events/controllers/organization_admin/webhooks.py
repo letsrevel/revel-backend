@@ -222,7 +222,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     def rotate_destination_secret(self, slug: str, destination_id: UUID) -> schema.RotatedSecretSchema:
         """Make a new signing secret for a generic destination. This is the only time the new secret is shown.
 
-        The old secret keeps signing next to the new one for 24 hours.
+        The old secret keeps signing next to the new one for 24 hours. Only one old secret is kept: a second rotation
+        inside the 24 hours drops the oldest secret at once.
         """
         destination = self.get_destination(slug, destination_id)
         secret = org_destinations.rotate_secret(destination, self.user())

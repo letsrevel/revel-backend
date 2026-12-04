@@ -184,11 +184,20 @@ def _render_organization_created_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="New Organization", description="\n".join(lines))
 
 
+def _owner_email(email: str, esc: Escape) -> str:
+    """Show the address literally and copyable.
+
+    On Slack, a code span shows the address as it is. Slack escaping adds zero-width spaces, which break a copied
+    address, so it is only the fallback for an address that contains a backtick. Discord escapes copy cleanly.
+    """
+    if esc is escape_mrkdwn and "`" not in email:
+        return f"`{email}`"
+    return esc(email)
+
+
 def _render_organization_created_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
-    # Slack escaping adds zero-width spaces, and a copied address would then not match. Discord escapes copy cleanly.
-    owner_esc = plain if esc is escape_mrkdwn else esc
-    owner = f" (owner: {owner_esc(data['owner_email'])})" if data.get("owner_email") else ""
+    owner = f" (owner: {_owner_email(data['owner_email'], esc)})" if data.get("owner_email") else ""
     return RenderedItem(
         title="New organization",
         description=(

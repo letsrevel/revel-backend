@@ -302,8 +302,20 @@ def test_render_slack_user_never_shows_an_email() -> None:
 def test_render_slack_organization_keeps_the_owner_email_copyable() -> None:
     payload = {"organization_id": "o", "name": "Acme", "owner_email": "first_last@b.c", "organization_count": 4}
     description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
-    assert "(owner: first_last@b.c)" in description
+    assert "(owner: `first_last@b.c`)" in description
     assert "\u200b" not in description
+
+
+def test_render_slack_owner_email_with_markup_stays_literal() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "*ops*@b.c", "organization_count": 4}
+    description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
+    assert "(owner: `*ops*@b.c`)" in description
+
+
+def test_render_slack_owner_email_with_a_backtick_is_escaped() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "a`b@c.d", "organization_count": 4}
+    description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
+    assert "(owner: a`\u200bb@c.d)" in description
 
 
 def test_render_discord_organization_escapes_the_owner_email() -> None:
