@@ -392,7 +392,7 @@ def test_retries_follow_the_generic_schedule_then_fail(send: MagicMock, org_dest
             assert (delivery.status, delivery.attempts) == ("pending", attempt)
             assert delivery.next_attempt_at == now + GENERIC_RETRY_SCHEDULE[attempt - 1]
             assert delivery.error_class == "http_500"
-            now = t.cast(datetime, delivery.next_attempt_at)
+            now = delivery.next_attempt_at
             clock.move_to(now)
         drain_destination(org_destination.id)
     delivery.refresh_from_db()

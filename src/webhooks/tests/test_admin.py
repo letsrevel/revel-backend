@@ -5,6 +5,7 @@ from html import unescape as html_unescape
 from unittest.mock import patch
 
 import pytest
+from django import forms
 from django.contrib.auth.models import Permission
 from django.test import override_settings
 from django.test.client import Client
@@ -118,7 +119,8 @@ class TestFormWidgets:
     def test_generic_is_not_an_admin_choice(self) -> None:
         """Generic is for organizations. The add form never offers it (and no credential field exists for it)."""
         form = DestinationAdminForm()
-        assert Destination.Provider.GENERIC not in {value for value, _label in form.fields["provider"].choices}
+        choices = t.cast(t.Iterable[tuple[str, str]], t.cast(forms.ChoiceField, form.fields["provider"]).choices)
+        assert Destination.Provider.GENERIC not in {value for value, _label in choices}
         assert Destination.Provider.GENERIC not in PROVIDER_FIELDS
 
     @NO_MANIFEST_STORAGE
