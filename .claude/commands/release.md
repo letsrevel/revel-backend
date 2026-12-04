@@ -25,6 +25,11 @@ Bump level requested (may be empty): $ARGUMENTS
      a `Breaking`/`Removed` entry → **major**; an `Added`/`Changed` entry → **minor**;
      only `Fixed`/`Security` → **patch**. State your reasoning, propose the level, and
      **ask the user to confirm before bumping**.
+   - **Migration floor.** List migrations added since the last tag:
+     `git diff --diff-filter=A --name-only "$(git tag --merged HEAD | sort -V | tail -n1)" HEAD -- 'src/*/migrations/[0-9]*.py'`.
+     If the list is not empty, the minimum level is **minor**. Never propose `patch`. Refuse an
+     explicit `patch` and tell the user why. CI (`release-check.yaml`) fails a patch release
+     that adds migrations.
 
 4. **Compute the next version:** `uv version --bump <part> --dry-run --short` → `X.Y.Z`.
 

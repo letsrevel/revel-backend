@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CI: a release that adds migrations since the previous tag must be at least a minor bump. The new `release-bump` job checks release PRs, and `release.yaml` re-checks before it tags. The `/release` command never proposes a patch bump in this case (#1712).
+
 ## [3.7.0] - 2026-12-04
 
 ### Removed

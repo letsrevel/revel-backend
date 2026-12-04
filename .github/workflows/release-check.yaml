@@ -1,0 +1,30 @@
+name: Release check
+
+# PR-time gate for release PRs: a release that adds migrations since the previous tag must be
+# at least a minor bump (policy 2026-12-04). release.yaml re-checks this before tagging, but
+# that runs after the merge, so this job is the real gate. The job is skipped for other PRs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-bump:
+    name: release-bump
+    if: startsWith(github.head_ref, 'release/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the release branch (full history for tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Check the bump level against added migrations
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/check_release_bump.sh "${HEAD_REF#release/v}" "origin/${BASE_REF}" HEAD
