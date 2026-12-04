@@ -1,6 +1,8 @@
 """Tests for the operator-scope emitters (#1680)."""
 
+import json
 import typing as t
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,6 +15,7 @@ from webhooks import catalog
 from webhooks import catalog_operator as co
 from webhooks.catalog import render
 from webhooks.models import Destination, OutboundEvent
+from webhooks.providers.slack import SlackProvider
 from webhooks.service.operator_events import (
     emit_organization_created,
     emit_referral_application_submitted,
@@ -281,11 +284,15 @@ def test_render_discord_organization() -> None:
 
 
 def test_every_operator_spec_has_a_renderer_for_each_provider() -> None:
-    """A missing renderer falls back to the raw-data default renderer, which can show emails."""
+    """A missing renderer falls back to the raw-data default renderer, which can show emails.
+
+    The generic provider is for organizations only and sends the envelope, so it needs no renderer.
+    """
     specs = [s for s in catalog.CATALOG.values() if Destination.Scope.OPERATOR in s.scopes]
     assert specs
+    chat_providers = {p.value for p in Destination.Provider} - {Destination.Provider.GENERIC.value}
     for spec in specs:
-        missing = {p.value for p in Destination.Provider} - {str(k) for k in spec.renderers}
+        missing = chat_providers - {str(k) for k in spec.renderers}
         assert not missing, f"{spec.type} has no renderer for {missing}"
 
 
@@ -293,3 +300,36 @@ def test_render_slack_user_never_shows_an_email() -> None:
     item = render(_event(co.USER_REGISTERED, USER_PAYLOAD), _dest(Destination.Provider.SLACK))
     assert item.description == "🎉 A new user joined! We now have 3 users."
     assert "@" not in repr(item)
+
+
+def test_render_slack_organization_keeps_the_owner_email_copyable() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "first_last@b.c", "organization_count": 4}
+    description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
+    assert "(owner: `first_last@b.c`)" in description
+    assert "\u200b" not in description
+
+
+def test_render_slack_owner_email_with_markup_stays_literal() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "*ops*@b.c", "organization_count": 4}
+    description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
+    assert "(owner: `*ops*@b.c`)" in description
+
+
+@pytest.mark.parametrize(
+    ("email", "shown"),
+    [("a`b@c.d", "a`\u200bb@c.d"), ("x**ops**@b.c", "x*\u200b*\u200bops*\u200b*\u200b@b.c")],
+)
+def test_slack_owner_email_that_a_code_span_cannot_hold_is_escaped(email: str, shown: str) -> None:
+    """The Slack provider turns ``**`` into bold even in a code span, so such an address is escaped instead."""
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": email, "organization_count": 4}
+    item = render(_event(co.ORGANIZATION_CREATED, payload), _dest(Destination.Provider.SLACK))
+    (req,) = SlackProvider().build_requests(
+        {"url": "https://hooks.slack.com/services/T0001/B0002/SLACKSECRET789"}, [(uuid.uuid4(), item)]
+    )
+    section = json.loads(req.body)["blocks"][1]["text"]["text"]
+    assert f"(owner: {shown})" in section
+
+
+def test_render_discord_organization_escapes_the_owner_email() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "_a_@b.c", "organization_count": 4}
+    assert "(owner: \\_a\\_@b.c)" in _render(DISCORD)(_event(co.ORGANIZATION_CREATED, payload))[1]

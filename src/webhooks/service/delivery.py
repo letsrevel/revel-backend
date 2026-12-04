@@ -25,13 +25,14 @@ from webhooks.providers.registry import get_provider
 from webhooks.service import limits
 from webhooks.service.delivery_outcome import (
     ACTIVE,
-    RETRY_SCHEDULE,
     DrainState,
     Result,
     apply_result,
     fail_rows,
     release_unsent,
+    retry_schedule,
 )
+from webhooks.service.destinations import allow_private_targets
 from webhooks.types import Outcome, OutgoingRequest, RenderedItem
 
 logger = structlog.get_logger(__name__)
@@ -80,8 +81,8 @@ def _drain_locked(destination_id: UUID) -> tuple[int, bool]:
         ), False
     if destination.paused_until is not None and destination.paused_until > now:
         return 0, False
-    if destination.scope == Destination.Scope.ORGANIZATION and not settings.WEBHOOKS_ORG_ENABLED:
-        return 0, False  # Organization webhooks are off: queued rows wait and resume when the flag goes on.
+    if _switched_off(destination):
+        return 0, False  # Queued rows wait and resume when the flag goes on.
     provider = get_provider(destination.provider)
     state = DrainState()
     handled = 0
@@ -105,6 +106,13 @@ def _drain_locked(destination_id: UUID) -> tuple[int, bool]:
     ).exists()
 
 
+def _switched_off(destination: Destination) -> bool:
+    """Return True when a feature flag turns off the sends of this destination."""
+    if destination.scope == Destination.Scope.ORGANIZATION and not settings.WEBHOOKS_ORG_ENABLED:
+        return True
+    return destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED
+
+
 def _claim(destination: Destination, provider: Provider) -> list[Delivery]:
     """Lease the next due deliveries: status sending, one more attempt, next_attempt_at at the lease end."""
     now = timezone.now()
@@ -113,7 +121,7 @@ def _claim(destination: Destination, provider: Provider) -> list[Delivery]:
         destination_id=destination.pk,
         status=Delivery.Status.SENDING,
         next_attempt_at__lte=now,
-        attempts__gt=len(RETRY_SCHEDULE),
+        attempts__gt=len(retry_schedule(destination.provider)),
     ).update(status=Delivery.Status.FAILED, error_class="lease_expired")
     with transaction.atomic():
         rows = list(
@@ -135,7 +143,9 @@ def _process_batch(destination: Destination, provider: Provider, claimed: list[D
     if not rendered:
         return
     try:
-        credentials = destination.get_credentials()
+        # Read the credentials fresh for each batch: a secret rotation or a URL change applies at once.
+        fresh = Destination.objects.only("credentials").get(pk=destination.pk)
+        credentials = fresh.get_credentials()
         requests = provider.build_requests(credentials, list(rendered.items()))
     except Exception as exc:  # noqa: BLE001 - a bad batch must not crash the drain. Log the class only.
         fail_rows(rendered.keys(), type(exc).__name__)
@@ -198,7 +208,7 @@ def _dispatch(ctx: _Drain, request: OutgoingRequest, *, allow_split: bool) -> No
 def _send(ctx: _Drain, request: OutgoingRequest) -> Result:
     """Send one request outside any transaction and classify what comes back."""
     destination = ctx.destination
-    allow_private = bool(settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS and destination.scope == Destination.Scope.OPERATOR)
+    allow_private = allow_private_targets(destination)
     started = time.monotonic()
 
     def elapsed_ms() -> int:

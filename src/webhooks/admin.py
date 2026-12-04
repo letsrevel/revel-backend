@@ -129,6 +129,11 @@ class DestinationAdminForm(EditGuardForm):
         elif not self.instance._state.adding and "provider" in self.fields:  # Absent when the user cannot change it.
             # Fixed after creation. Disabled, not readonly: Unfold builds its Alpine conditions from the form inputs.
             self.fields["provider"].disabled = True
+        if "provider" in self.fields and self.instance.provider != Destination.Provider.GENERIC:
+            # Generic is for organizations only: an operator destination never uses it.
+            provider_field = t.cast(forms.ChoiceField, self.fields["provider"])
+            choices = t.cast(t.Iterable[tuple[str, str]], provider_field.choices)
+            provider_field.choices = [c for c in choices if c[0] != Destination.Provider.GENERIC]
 
     def clean_timezone(self) -> str:
         """Refuse a name that is not an IANA time zone: the summary task could not compute its periods."""
@@ -278,6 +283,8 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         if not change:
             obj.scope = Destination.Scope.OPERATOR
             obj.organization = None
+        elif not form.changed_data:
+            return  # Nothing to save. A full save could revert a secret rotation or counters written meanwhile.
         super().save_model(request, obj, form, change)
         if change and "enabled" in form.changed_data:
             destination_service.set_enabled(obj, obj.enabled)
@@ -331,7 +338,8 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     @action(description=_("Disable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
     def disable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
-        for destination in queryset:
+        # The admin request is one transaction (ATOMIC_REQUESTS), so the row locks add up: lock in pk order (#1696).
+        for destination in queryset.order_by("pk"):
             destination_service.disable_by_admin(destination)
             count += 1
         self.message_user(request, str(_("{} destinations disabled.")).format(count), messages.SUCCESS)
@@ -341,7 +349,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         count = 0
         # An organization enables its own destinations. Here a superuser only lifts an admin disable.
         lifted = Q(scope=Destination.Scope.ORGANIZATION, disabled_reason=destination_service.DISABLED_BY_ADMIN)
-        for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted):
+        for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted).order_by("pk"):
             count += destination_service.enable_by_admin(destination)
         self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)
 

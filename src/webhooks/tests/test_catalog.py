@@ -93,11 +93,14 @@ def test_render_uses_provider_renderer_and_default(temp_spec: EventSpec) -> None
 
 
 def test_ping_renderer() -> None:
-    """test.ping renders the message for both providers."""
+    """test.ping renders the message for each chat provider. The generic provider gets the envelope."""
     event = OutboundEvent.objects.create(type="test.ping", payload={"message": "yo"}, dedup_key="k5")
-    for provider in Destination.Provider:
+    for provider in set(Destination.Provider) - {Destination.Provider.GENERIC}:
         item = render(event, _destination(provider))
         assert (item.title, item.description) == ("Revel test notification", "yo")
+    generic = render(event, _destination(Destination.Provider.GENERIC))
+    assert generic.envelope is not None
+    assert (generic.envelope["type"], generic.envelope["data"]) == ("test.ping", {"message": "yo"})
 
 
 def test_default_renderer_lines() -> None:

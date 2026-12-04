@@ -5,6 +5,7 @@ from html import unescape as html_unescape
 from unittest.mock import patch
 
 import pytest
+from django import forms
 from django.contrib.auth.models import Permission
 from django.test import override_settings
 from django.test.client import Client
@@ -112,8 +113,15 @@ class TestFormWidgets:
     @NO_MANIFEST_STORAGE
     def test_add_page_shows_each_provider_condition(self, admin_client: Client) -> None:
         html = html_unescape(admin_client.get(reverse("admin:webhooks_destination_add")).content.decode())
-        for provider in Destination.Provider:
+        for provider in PROVIDER_FIELDS:
             assert f"provider === '{provider.value}'" in html
+
+    def test_generic_is_not_an_admin_choice(self) -> None:
+        """Generic is for organizations. The add form never offers it (and no credential field exists for it)."""
+        form = DestinationAdminForm()
+        choices = t.cast(t.Iterable[tuple[str, str]], t.cast(forms.ChoiceField, form.fields["provider"]).choices)
+        assert Destination.Provider.GENERIC not in {value for value, _label in choices}
+        assert Destination.Provider.GENERIC not in PROVIDER_FIELDS
 
     @NO_MANIFEST_STORAGE
     def test_provider_is_fixed_after_creation(self, admin_client: Client) -> None:
@@ -603,6 +611,17 @@ class TestPermissions:
         assert org.organization == organization
 
     @NO_MANIFEST_STORAGE
+    def test_unchanged_post_on_org_destination_saves_nothing(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        """A POST with no changed field must not write the row, or it could revert a concurrent engine write."""
+        org = mk(name="org-dest", scope=Destination.Scope.ORGANIZATION, organization=organization)
+        with patch.object(Destination, "save") as save:
+            res = _post(admin_client, org)
+        assert res.status_code == 302
+        save.assert_not_called()
+
+    @NO_MANIFEST_STORAGE
     def test_superuser_can_disable_org_destination_but_not_delete(
         self, admin_client: Client, organization: Organization
     ) -> None:
@@ -668,3 +687,46 @@ class TestPermissions:
         assert res.status_code == 302
         assert not Organization.objects.filter(pk=organization.pk).exists()
         assert not Destination.objects.filter(pk=org.pk).exists()
+
+
+class TestEnableDisableConcurrency:
+    """#1696: a disable keeps counters written meanwhile, locks skip KEY SHARE waits, bulk actions lock in pk order."""
+
+    def test_disable_keeps_failure_counters_written_meanwhile(self) -> None:
+        dest = mk()
+        stale = Destination.objects.get(pk=dest.pk)
+        failed_at = timezone.now()
+        Destination.objects.filter(pk=dest.pk).update(consecutive_failures=7, first_failure_at=failed_at)
+        destination_service.set_enabled(stale, False)
+        fresh = Destination.objects.get(pk=dest.pk)
+        assert not fresh.enabled
+        assert (fresh.consecutive_failures, fresh.first_failure_at) == (7, failed_at)
+
+    def test_lock_enabled_state_takes_a_no_key_lock(self) -> None:
+        from django.db import connection, transaction
+        from django.test.utils import CaptureQueriesContext
+
+        dest = mk()
+        with transaction.atomic(), CaptureQueriesContext(connection) as ctx:
+            destination_service.lock_enabled_state(dest)
+        assert any("FOR NO KEY UPDATE" in q["sql"] for q in ctx.captured_queries)
+
+    @NO_MANIFEST_STORAGE
+    @pytest.mark.parametrize(
+        ("action", "service_name"),
+        [("disable_destinations", "disable_by_admin"), ("enable_destinations", "enable_by_admin")],
+    )
+    def test_bulk_actions_visit_rows_in_pk_order(self, admin_client: Client, action: str, service_name: str) -> None:
+        dests = [mk(name=f"d{i}", enabled=False) for i in range(8)]
+        seen: list[t.Any] = []
+
+        def record(destination: Destination) -> bool:
+            seen.append(destination.pk)
+            return True
+
+        with patch.object(destination_service, service_name, side_effect=record):
+            admin_client.post(
+                reverse(CHANGELIST), {"action": action, "_selected_action": [str(d.pk) for d in reversed(dests)]}
+            )
+        assert len(seen) == 8
+        assert seen == sorted(seen)

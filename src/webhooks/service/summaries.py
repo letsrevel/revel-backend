@@ -22,6 +22,7 @@ from webhooks.catalog_operator import OPERATOR_SUMMARY, OperatorSummaryPayload
 from webhooks.catalog_org import ORGANIZATION_SUMMARY, OrganizationSummaryPayload
 from webhooks.models import Delivery, Destination, OutboundEvent
 from webhooks.service import org_summary
+from webhooks.service.destinations import exclude_switched_off_providers
 
 logger = structlog.get_logger(__name__)
 
@@ -145,6 +146,7 @@ def dispatch_due_summaries(now: datetime.datetime | None = None) -> int:
     """Send the due summary to each destination that has a cadence. Return the number sent.
 
     Organization destinations are included only when ``WEBHOOKS_ORG_ENABLED`` is on.
+    Generic destinations are included only when ``WEBHOOKS_GENERIC_ENABLED`` is on.
 
     One failing destination is logged and does not stop the others.
     """
@@ -152,8 +154,10 @@ def dispatch_due_summaries(now: datetime.datetime | None = None) -> int:
     scopes = [Destination.Scope.OPERATOR]
     if settings.WEBHOOKS_ORG_ENABLED:
         scopes.append(Destination.Scope.ORGANIZATION)
-    destinations = Destination.objects.filter(scope__in=scopes, enabled=True).exclude(
-        summary_cadence=Destination.SummaryCadence.OFF
+    destinations = exclude_switched_off_providers(
+        Destination.objects.filter(scope__in=scopes, enabled=True).exclude(
+            summary_cadence=Destination.SummaryCadence.OFF
+        )
     )
     sent = 0
     for destination in destinations:

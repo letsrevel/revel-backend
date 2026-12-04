@@ -186,3 +186,43 @@ def test_classify_429() -> None:
     assert provider.classify(429, httpx.Headers(), b"\xff\xfe").outcome == Outcome.RATE_LIMITED
     huge = b'{"retry_after": 1' + b"0" * 400 + b"}"  # too big for a float: fall back to the header
     assert provider.classify(429, httpx.Headers({"Retry-After": "9"}), huge).retry_after == 9.0
+
+
+def test_escape_markdown() -> None:
+    from webhooks.providers.discord import escape_markdown
+
+    assert escape_markdown("[a](b) **x** _y_ ~z~ `c` > # - <@1> :e: \\") == (
+        "\\[a\\]\\(b\\) \\*\\*x\\*\\* \\_y\\_ \\~z\\~ \\`c\\` \\> \\# \\- \\<@1\\> \\:e\\: \\\\"
+    )
+    assert escape_markdown("plain 123") == "plain 123"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ab\\\\cdef", "ab\\\\…"),  # an even run of backslashes stays
+        ("abc\\*def", "abc…"),  # an odd trailing backslash is dropped
+        ("a\\\\\\*def", "a\\\\…"),  # three backslashes: one is dropped
+        ("ab \\xyz", "ab…"),  # no space is left before the ellipsis
+    ],
+)
+def test_truncate_never_ends_with_a_lone_backslash(text: str, expected: str) -> None:
+    from webhooks.providers.base import truncate
+
+    assert truncate(text, 5, escaped=True) == expected
+
+
+def test_truncate_keeps_a_literal_backslash_in_plain_text() -> None:
+    from webhooks.providers.base import truncate
+
+    assert truncate("abc\\*def", 5) == "abc\\…"
+
+
+def test_long_escaped_title_never_ends_with_a_lone_backslash() -> None:
+    from webhooks.providers.discord import MAX_TITLE
+
+    title = "a" * (MAX_TITLE - 2) + "\\*tail"
+    (req,) = DiscordProvider().build_requests(
+        {"url": URL}, [(uuid.uuid4(), RenderedItem(title=title, description="d"))]
+    )
+    assert json.loads(req.body)["embeds"][0]["title"] == "a" * (MAX_TITLE - 2) + "…"

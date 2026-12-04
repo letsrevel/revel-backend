@@ -11,13 +11,19 @@ USER_AGENT = "Revel-Webhooks/1"
 ELLIPSIS = "…"
 
 
-def truncate(text: str, limit: int) -> str:
-    """Cut ``text`` to ``limit`` characters. A cut ends with an ellipsis that counts in the limit."""
+def truncate(text: str, limit: int, *, escaped: bool = False) -> str:
+    """Cut ``text`` to ``limit`` characters. A cut ends with an ellipsis that counts in the limit.
+
+    Set ``escaped`` for backslash-escaped Markdown: the cut then never ends with a lone backslash.
+    """
     if len(text) <= limit:
         return text
     if limit <= 0:
         return ""
-    return text[: limit - 1].rstrip() + ELLIPSIS
+    cut = text[: limit - 1].rstrip()
+    if escaped and (len(cut) - len(cut.rstrip("\\"))) % 2:
+        cut = cut[:-1].rstrip()  # An odd trailing backslash would escape the ellipsis or the markup after it.
+    return cut + ELLIPSIS
 
 
 def fixed_headers(content_type: str) -> dict[str, str]:

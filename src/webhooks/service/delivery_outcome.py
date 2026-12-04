@@ -23,11 +23,26 @@ RETRY_SCHEDULE = (
     timedelta(hours=1),
     timedelta(hours=6),
 )
+# The generic provider retries for about 22 h, because a customer endpoint may be down for a while.
+GENERIC_RETRY_SCHEDULE = (
+    timedelta(seconds=30),
+    timedelta(minutes=2),
+    timedelta(minutes=10),
+    timedelta(hours=1),
+    timedelta(hours=3),
+    timedelta(hours=6),
+    timedelta(hours=12),
+)
 AUTO_DISABLE_FAILURES = 15
 AUTO_DISABLE_AGE = timedelta(hours=24)
 DEFAULT_RETRY_AFTER = 60
 MAX_RETRY_AFTER = 6 * 3600
 ACTIVE = (Delivery.Status.PENDING, Delivery.Status.SENDING)
+
+
+def retry_schedule(provider_key: str) -> tuple[timedelta, ...]:
+    """Return the back-off delays of a provider. A delivery is tried once more than this tuple is long."""
+    return GENERIC_RETRY_SCHEDULE if provider_key == Destination.Provider.GENERIC else RETRY_SCHEDULE
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,16 +107,17 @@ def _record_failure(destination: Destination, now: datetime, state: DrainState) 
         disable_destination(destination, f"failing: {AUTO_DISABLE_FAILURES} consecutive failures over 24 h", state)
 
 
-def _schedule_retries(ids: tuple[UUID, ...], fields: dict[str, t.Any], now: datetime) -> None:
+def _schedule_retries(destination: Destination, ids: tuple[UUID, ...], fields: dict[str, t.Any], now: datetime) -> None:
     """Back off each delivery by its own attempt count. ``attempts`` already counts this try."""
+    schedule = retry_schedule(destination.provider)
     by_attempts: dict[int, list[UUID]] = {}
     rows = Delivery.objects.filter(id__in=ids, status=Delivery.Status.SENDING).values_list("id", "attempts")
     for delivery_id, attempts in rows:
         by_attempts.setdefault(attempts, []).append(delivery_id)
     for attempts, group in by_attempts.items():
         guarded = Delivery.objects.filter(id__in=group, status=Delivery.Status.SENDING)
-        if attempts <= len(RETRY_SCHEDULE):
-            guarded.update(status=Delivery.Status.PENDING, next_attempt_at=now + RETRY_SCHEDULE[attempts - 1], **fields)
+        if attempts <= len(schedule):
+            guarded.update(status=Delivery.Status.PENDING, next_attempt_at=now + schedule[attempts - 1], **fields)
         else:
             guarded.update(status=Delivery.Status.FAILED, **fields)
 
@@ -123,7 +139,7 @@ def apply_result(
         ).update(consecutive_failures=0, first_failure_at=None)
         limits.clear_rate_limited(destination.pk)
     elif result.outcome is Outcome.RETRY:
-        _schedule_retries(ids, fields, now)
+        _schedule_retries(destination, ids, fields, now)
         _record_failure(destination, now, state)
     elif result.outcome is Outcome.RATE_LIMITED:
         streak = limits.note_rate_limited(destination.pk)

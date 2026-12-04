@@ -1,6 +1,6 @@
 # Outbound Webhooks
 
-The `webhooks` app sends platform events to external destinations: Discord, Pushover and Slack.
+The `webhooks` app sends platform events to external destinations: Discord, Pushover, Slack and generic signed webhooks (an HTTPS endpoint of the organization).
 It is separate from `notifications`, which sends messages to users. The operator scope (the platform pings
 and the operator summary, managed in Django admin) is live. The organization destinations API is live
 (#1682, see [Organization scope](#organization-scope)). The organization events, the organization summary and
@@ -10,7 +10,7 @@ the attendee-name opt-in (#1683) are behind the flag `WEBHOOKS_ORG_ENABLED`, whi
 
 | Model | Purpose |
 |---|---|
-| `Destination` | A Discord webhook, a Slack incoming webhook or a Pushover user. `scope` is `operator` (no organization) or `organization` (an organization is required). A check constraint enforces this pair. The credentials are in an encrypted field (`credentials`, a JSON string). `target_hint` holds the host and the last 4 characters for display. The history table does not store the credentials. |
+| `Destination` | A Discord webhook, a Slack incoming webhook, a Pushover user or a generic signed HTTPS endpoint. `scope` is `operator` (no organization) or `organization` (an organization is required). A check constraint enforces this pair. The credentials are in an encrypted field (`credentials`, a JSON string). `target_hint` holds the host and the last 4 characters for display. The history table does not store the credentials. |
 | `OutboundEvent` | The outbox. One row per event. `dedup_key` is unique. `fanned_out_at` is set when the deliveries exist. |
 | `Delivery` | One event for one destination (unique pair). It holds the status, the attempt count, `next_attempt_at`, the last HTTP status, the error class and the duration. |
 
@@ -38,7 +38,7 @@ Tasks take IDs only and return counts only, because `CELERY_RESULT_EXTENDED` sto
 | Response | Result |
 |---|---|
 | 2xx | Succeeded. The failure counters of the destination are reset. |
-| Timeout, network error, host that does not resolve, 5xx | Retried after 30 s, 2 min, 10 min, 1 h and 6 h, then failed. |
+| Timeout, network error, host that does not resolve, 5xx | Retried after 30 s, 2 min, 10 min, 1 h and 6 h, then failed. A generic destination has its own schedule (see [Generic signed webhooks](#generic-signed-webhooks)). |
 | 429 | The destination is paused for `retry_after` (Pushover: `Retry-After`, else `X-Limit-App-Reset`). The pause is 1 s to 6 h. Without a value, the pause starts at 60 s and doubles for each 429 in a row, up to 6 h. A success resets it. The attempt is not counted, and it is not a failure. |
 | Other 4xx, refused target, redirect | Failed. A batch that gets a 400 or 413 is sent again one delivery at a time. |
 | Gone (Discord 401/404, Slack 403/404/410, Pushover invalid token or user) | The destination is disabled at once. Its open deliveries are skipped. |
@@ -51,9 +51,12 @@ All requests go through `common.safe_http.safe_request` with a fixed set of head
 
 - **Discord:** the host must be `discord.com` or `discordapp.com` (or their `ptb.` and `canary.` variants). The path must be `/api[/vN]/webhooks/<id>/<token>`. Mentions are disabled. A thread id is optional.
 - **Slack:** the URL must be `https://hooks.slack.com/services/<id>/<id>/<token>`, with no port, user information, query or fragment. One request is sent for each event. The body has Block Kit blocks (header, sections, an optional "Open" link) and a plain-text `text` fallback. `&`, `<` and `>` are escaped, so `<!channel>` and `<@U123>` do nothing. Sections set `verbatim`, so a bare `@here` or `@channel` is not turned into a mention. A 429 answer uses `Retry-After`. The target hint is `hooks.slack.com …<last 4 of the token>`.
+- **Generic:** a signed JSON POST to an HTTPS URL of the organization. See [Generic signed webhooks](#generic-signed-webhooks).
 - **Pushover:** the destination brings its own app token and user or group key. The priority is -2 to 1. `validate_pushover_credentials()` checks them with Pushover.
 
-`WEBHOOKS_ALLOW_PRIVATE_TARGETS` lets operator destinations reach private addresses (local development). It never applies to organization destinations.
+`WEBHOOKS_ALLOW_PRIVATE_TARGETS` lets operator destinations reach private addresses (local development). It never applies to organization destinations or to the generic provider.
+
+User-supplied text (organization, event, tier and attendee names) is escaped for each chat format before it goes into a message. Discord gets a backslash before each Markdown character. Slack gets a zero-width space after `*`, `_`, `~` and `` ` `` (mrkdwn has no escape), and the provider escapes `&`, `<` and `>`. Pushover messages are plain text and are not changed.
 
 ## Secrets
 
@@ -182,8 +185,9 @@ An organization manages its own destinations through `/api/organization-admin/{s
   - `GET`, `POST /destinations`; `GET`, `PATCH`, `DELETE /destinations/{id}`.
   - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization". A destination a Revel admin disabled cannot be enabled here: enable answers `400` with the code `disabled_by_operator`, and disable keeps the admin reason. PATCH answers `400` `disabled_by_operator` too. The lock is per row: the organization can still delete the destination and create a new one with the same target. The operator's tool against a determined abuser is an organization-level suspension, not this lock.
   - `POST /destinations/{id}/test`: sends `test.ping` now with a total budget of 5 s. It returns `ok`, `error_class` and `status`. It writes no delivery and changes no counter. Limit: 10 per hour for each user (`WebhookTestSendThrottle`). A destination a Revel admin disabled gets no test (400 `disabled_by_operator`).
+  - `POST /destinations/{id}/rotate-secret`: generic destinations only (another provider gets `400 provider_mismatch`). Returns the new signing secret once (see [Generic signed webhooks](#generic-signed-webhooks)). Limit: 5 per hour for each user (`WebhookSecretRotateThrottle`).
   - `GET /destinations/{id}/deliveries`: newest first, 20 for each page, filter `?status=`.
-- **Credentials.** Write-only. No response has a credentials field; `DestinationSchema` shows `target_hint`. The create body has `credentials.provider` (`discord`, `slack` or `pushover`) and the fields of that provider. A PATCH merges the fields you send over the stored ones. A PATCH with another provider is `provider_mismatch`. Pushover credentials are also checked online.
+- **Credentials.** Write-only. No response has a credentials field; `DestinationSchema` shows `target_hint`. The create body has `credentials.provider` (`discord`, `slack`, `pushover` or `generic`) and the fields of that provider. A PATCH merges the fields you send over the stored ones. A PATCH with another provider is `provider_mismatch`. Pushover credentials are also checked online.
 - **Limit.** At most `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` destinations for each organization (`destination_limit_reached`).
 - **Delivery log fields.** `id`, `event_type`, `status`, `attempts`, `last_status`, `error_class`, `duration_ms`, `created_at`, `next_attempt_at`. It holds no response body and no remote error text.
 - **Summary fields.** The create and PATCH bodies accept `summary_cadence` (`off`, `daily`, `weekly`), `summary_hour` (0-23), `timezone` (an IANA name) and `send_empty_summary`. A new destination without `timezone` gets the timezone of the organization's city, else `TIME_ZONE`.
@@ -205,6 +209,81 @@ The flag is off by default. While it is off:
 - Existing organization destinations stay as they are and send nothing. When the flag goes on, they send again.
 
 The operator scope does not use the flag.
+
+### Generic signed webhooks
+
+The `generic` provider sends each event as a signed JSON `POST` to an HTTPS URL of the organization. The signing follows
+the [Standard Webhooks](https://www.standardwebhooks.com/) specification, so its libraries can verify the requests.
+
+**Feature flag.** `WEBHOOKS_GENERIC_ENABLED` is off by default. While it is off, a create with the provider `generic`
+answers `404`, and every per-destination route answers `404` for a generic destination (the list hides them). The fan-out
+skips generic destinations, the drain sends nothing to them, and a test send is refused (`ProviderDisabled`).
+
+**URL rules.** `https` only, port 443, no user information, no fragment, no whitespace, at most 2048 characters. A query
+string is allowed. The host must resolve to public addresses only. The rules are checked when the URL is saved and again
+before each request. `WEBHOOKS_ALLOW_PRIVATE_TARGETS` never applies. There are no custom headers. The target hint is the host.
+
+**Secret.** Revel makes the secret: `whsec_` and the standard base64 (with padding) of 32 random bytes. The HMAC key is
+the decoded bytes after the prefix. The secret is in the encrypted credentials and never in a log, a task argument,
+a history row, Django admin or an error. The API returns it twice only: in the create response (`secret`) and in the
+`rotate-secret` response. Both responses have `Cache-Control: no-store`. The secret cannot be set or read in any other way.
+
+**Request.** One event for each request. The body is the [envelope](#events) as compact JSON. The headers:
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/json` |
+| `User-Agent` | `Revel-Webhooks/1` |
+| `webhook-id` | `msg_<delivery id>`. One for each event and destination. It stays the same in every retry. |
+| `webhook-timestamp` | The time of this attempt, in Unix seconds. The event time is `created_at` in the envelope. |
+| `webhook-signature` | `v1,<base64 HMAC-SHA256>`, or two signatures separated by a space during a rotation. |
+
+The signature is the HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}` with the key, encoded with standard base64.
+The body is the exact bytes that Revel sends.
+
+**Verify a request** (Python):
+
+```python
+import base64
+import hashlib
+import hmac
+import time
+
+
+def verify(secret: str, headers: dict[str, str], body: bytes, tolerance: int = 300) -> bool:
+    msg_id = headers["webhook-id"]
+    timestamp = headers["webhook-timestamp"]
+    if abs(time.time() - int(timestamp)) > tolerance:
+        return False
+    key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
+    signed = f"{msg_id}.{timestamp}.".encode() + body
+    expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+    for candidate in headers["webhook-signature"].split(" "):
+        version, _, signature = candidate.partition(",")
+        if version == "v1" and hmac.compare_digest(signature, expected):
+            return True
+    return False
+```
+
+Use the raw request body, not a parsed and serialised copy.
+
+- **Replay.** Refuse a timestamp more than 5 minutes away from your clock.
+- **Duplicates.** Delivery is at-least-once. The retry schedule spans about 22 hours of failed attempts, but a `429`
+  pause does not use an attempt, so a delivery can arrive later than that. Keep each `webhook-id` that you handled for
+  the delivery retention period (at least 8 days; `WEBHOOK_DELIVERY_RETENTION_DAYS`, default 30), and ignore a request with a known
+  id. The 5-minute tolerance alone does not stop duplicates, because each retry has a new timestamp.
+
+**Rotation.** `POST /destinations/{id}/rotate-secret` makes a new secret and returns it once. The new secret signs at once.
+The previous secret stays valid for 24 hours: during that time each request has two signatures (new first). A second
+rotation inside the 24 hours drops the oldest secret at once. The 24 hours cover only what Revel sends. If a secret
+leaked, rotate and stop accepting the old secret on your side at once.
+
+**Retries.** Up to 8 attempts: retries after 30 s, 2 min, 10 min, 1 h, 3 h, 6 h and 12 h (about 22 hours), then the
+delivery fails. The 22 hours count only failed attempts. `429` pauses the destination (`Retry-After`, as for the other
+providers), and the pause does not use an attempt. `410` disables the destination.
+Every other status and every network error is retried. The auto-disable rule is the same as for the other providers.
+
+**Delivery log.** Status code, duration and error class only. Revel never stores or shows the response body.
 
 ### Organization events
 
@@ -298,7 +377,7 @@ empty.
 | `WEBHOOKS_QUEUE` | `celery` | The Celery queue of every `webhooks.*` task. |
 | `WEBHOOK_DELIVERY_RETENTION_DAYS` | `30` | The age at which events and deliveries are deleted. The minimum is 8 days, so a weekly summary is not sent twice. |
 | `WEBHOOKS_MAX_DESTINATIONS_PER_ORG` | `10` | The destination limit for an organization (used by the organization API). |
-| `WEBHOOKS_GENERIC_ENABLED` | `false` | Turns on the generic signed webhook (later). |
+| `WEBHOOKS_GENERIC_ENABLED` | `false` | Turns on the generic signed webhook provider for organizations. Keep `SILK_PROFILER` off wherever this is on: Silk stores request and response bodies, and the create and rotate responses carry the secret. |
 | `WEBHOOKS_ALLOW_PRIVATE_TARGETS` | `false` | Lets operator destinations reach private addresses. |
 | `WEBHOOKS_ORG_ENABLED` | `false` | Turns on the organization webhooks API, the organization events and the organization summaries. |
 | `WEBHOOKS_ATTENDEE_NAMES_NOTICE_SINCE` | empty | The ISO-8601 time (with a UTC offset) when the attendee notice went live. Empty: attendee names cannot be turned on and are never sent. |

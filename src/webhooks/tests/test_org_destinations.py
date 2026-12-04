@@ -1,15 +1,18 @@
 """Tests for the organization destination services, the exception handler and the test-send timeout."""
 
+import base64
 import datetime
 import json
 import typing as t
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-from django.http import HttpRequest
+from django.http import Http404, HttpRequest
 from django.test import RequestFactory, override_settings
 from django.utils import timezone
+from freezegun import freeze_time
 
+from common.safe_http import BlockedTargetError, UnresolvableHostError
 from events.models import Organization
 from webhooks.attendee_names import may_share_attendee_name
 from webhooks.exception_handlers import handle_webhook_error
@@ -430,3 +433,226 @@ def test_update_restamps_when_the_in_memory_copy_is_stale(organization: Organiza
     stale.refresh_from_db()
     assert stale.attendee_names_enabled_at is not None and stale.attendee_names_enabled_at > registered
     assert may_share_attendee_name(stale, _payload_for(stale, registered)) is False
+
+
+# --- generic provider: secret, rotation, target check, flag ---------------------------------------------------
+
+GENERIC_URL = "https://hooks.example.com/in/abc"
+GENERIC_URL_2 = "https://hooks.example.com/in/def"
+
+
+@pytest.fixture
+def generic_on(settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+
+
+@pytest.fixture(autouse=True)
+def _resolve_ok() -> t.Iterator[MagicMock]:
+    """Do not touch DNS: the save-time target check is a mock unless a test sets its own."""
+    with patch("webhooks.service.destinations.resolve_target") as mock:
+        yield mock
+
+
+def _create_generic(organization: Organization, **kwargs: t.Any) -> Destination:
+    fields: dict[str, t.Any] = {"provider": Destination.Provider.GENERIC, "credentials": {"url": GENERIC_URL}}
+    fields.update(kwargs)
+    return _create(organization, **fields)
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_create_generic_makes_the_secret_on_the_server(organization: Organization) -> None:
+    supplied = "whsec_" + base64.b64encode(b"u" * 32).decode()
+
+    dest = _create_generic(organization, credentials={"url": GENERIC_URL, "secret": supplied})
+
+    stored = dest.get_credentials()
+    assert stored["secret"] != supplied
+    assert org_destinations.created_secret(dest) == stored["secret"]
+    assert (stored["previous_secret"], stored["previous_valid_until"]) == (None, None)
+    assert dest.target_hint == "hooks.example.com"
+    assert org_destinations.created_secret(_create(organization)) is None
+
+
+def test_create_generic_is_404_while_the_flag_is_off(organization: Organization) -> None:
+    with pytest.raises(Http404):
+        _create_generic(organization)
+    assert not organization.webhook_destinations.exists()
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_create_generic_refuses_a_private_or_unresolvable_target(
+    organization: Organization, _resolve_ok: MagicMock
+) -> None:
+    for error in (BlockedTargetError("x"), UnresolvableHostError("y")):
+        _resolve_ok.side_effect = error
+        with pytest.raises(InvalidCredentialsError) as exc:
+            _create_generic(organization)
+        assert "hooks.example.com" not in str(exc.value)
+    assert not organization.webhook_destinations.exists()
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_save_time_target_check_uses_the_default_policy(organization: Organization, _resolve_ok: MagicMock) -> None:
+    _create_generic(organization)
+    _resolve_ok.assert_called_once_with(GENERIC_URL)  # allow_private stays False
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_save_time_target_check_runs_for_real_on_loopback(organization: Organization) -> None:
+    from common.safe_http import resolve_target as real_resolve  # noqa: PLC0415
+
+    with patch("webhooks.service.destinations.resolve_target", side_effect=real_resolve):
+        with pytest.raises(InvalidCredentialsError):
+            _create_generic(organization, credentials={"url": "https://127.0.0.1/x"})
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_update_keeps_the_secret_and_ignores_server_keys(organization: Organization, _resolve_ok: MagicMock) -> None:
+    dest = _create_generic(organization)
+    before = dest.get_credentials()["secret"]
+    forged = "whsec_" + base64.b64encode(b"f" * 32).decode()
+
+    changed = org_destinations.update_destination(
+        dest,
+        credentials={
+            "url": GENERIC_URL_2,
+            "secret": forged,
+            "previous_secret": forged,
+            "previous_valid_until": (timezone.now() + datetime.timedelta(days=1)).isoformat(),
+        },
+        provider="generic",
+    )
+
+    dest.refresh_from_db()
+    stored = dest.get_credentials()
+    assert changed is True
+    assert (stored["url"], stored["secret"]) == (GENERIC_URL_2, before)
+    assert (stored["previous_secret"], stored["previous_valid_until"]) == (None, None)
+    assert _resolve_ok.call_args.args == (GENERIC_URL_2,)
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_update_without_url_change_skips_the_dns_check(organization: Organization, _resolve_ok: MagicMock) -> None:
+    dest = _create_generic(organization)
+    _resolve_ok.reset_mock()
+    assert org_destinations.update_destination(dest, credentials={"url": GENERIC_URL}, provider="generic") is False
+    _resolve_ok.assert_not_called()
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotate_secret(organization: Organization, django_user_model: t.Any) -> None:
+    dest = _create_generic(organization)
+    old = dest.get_credentials()["secret"]
+    actor = organization.owner
+    with freeze_time("2026-12-04T12:00:00+00:00"):
+        new = org_destinations.rotate_secret(dest, actor)
+
+    stored = Destination.objects.get(pk=dest.pk).get_credentials()
+    assert new == stored["secret"] != old
+    assert stored["previous_secret"] == old
+    assert stored["previous_valid_until"] == "2026-12-05T12:00:00+00:00"
+    latest = Destination.history.filter(id=dest.id).order_by("-history_id").first()  # history_date is frozen
+    assert latest is not None
+    assert latest.history_change_reason == "secret rotated"
+    dump = " ".join(str(row.__dict__) for row in Destination.history.filter(id=dest.id))
+    assert old not in dump
+    assert new not in dump
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_second_rotation_keeps_only_one_previous_secret(organization: Organization) -> None:
+    dest = _create_generic(organization)
+    first = dest.get_credentials()["secret"]
+    second = org_destinations.rotate_secret(dest, None)
+    third = org_destinations.rotate_secret(dest, None)
+
+    stored = Destination.objects.get(pk=dest.pk).get_credentials()
+    assert (stored["secret"], stored["previous_secret"]) == (third, second)
+    assert first not in json.dumps(stored)
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotate_reads_the_locked_row(organization: Organization) -> None:
+    """A stale in-memory instance cannot undo a change that was saved in between."""
+    dest = _create_generic(organization)
+    stale = Destination.objects.get(pk=dest.pk)
+    mid = org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), None)
+
+    final = org_destinations.rotate_secret(stale, None)
+
+    stored = Destination.objects.get(pk=dest.pk).get_credentials()
+    assert (stored["secret"], stored["previous_secret"]) == (final, mid)
+
+
+def test_rotate_refuses_another_provider(organization: Organization) -> None:
+    with pytest.raises(ProviderMismatchError):
+        org_destinations.rotate_secret(_create(organization), None)
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotate_refuses_an_admin_disabled_destination(organization: Organization) -> None:
+    dest = _create_generic(organization)
+    destination_service.disable_by_admin(dest)
+    before = Destination.objects.get(pk=dest.pk).get_credentials()
+    with pytest.raises(DisabledByOperatorError):
+        org_destinations.rotate_secret(dest, None)
+    assert Destination.objects.get(pk=dest.pk).get_credentials() == before
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_url_patch_racing_a_rotation_cannot_bring_the_old_secret_back(organization: Organization) -> None:
+    """The PATCH merges over a snapshot. A rotation commits before the locked comparison: 409, secret survives."""
+    dest = _create_generic(organization)
+    rotated: list[str] = []
+    real_apply = org_destinations._apply_credentials
+
+    def apply_then_rotate(destination: Destination, credentials: dict[str, t.Any]) -> None:
+        real_apply(destination, credentials)  # The merge is done on the old secret.
+        rotated.append(org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), None))
+
+    with patch.object(org_destinations, "_apply_credentials", apply_then_rotate):
+        with pytest.raises(DestinationChangedError):
+            org_destinations.update_destination(dest, credentials={"url": GENERIC_URL_2}, provider="generic")
+
+    stored = Destination.objects.get(pk=dest.pk).get_credentials()
+    assert stored["secret"] == rotated[0]
+    assert stored["url"] == GENERIC_URL
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_expired_previous_secret_is_dropped_on_the_next_write(organization: Organization) -> None:
+    dest = _create_generic(organization)
+    org_destinations.rotate_secret(dest, None)
+    with freeze_time(timezone.now() + datetime.timedelta(days=2)):
+        dest = Destination.objects.get(pk=dest.pk)
+        org_destinations.update_destination(dest, credentials={"url": GENERIC_URL_2}, provider="generic")
+    stored = Destination.objects.get(pk=dest.pk).get_credentials()
+    assert (stored["previous_secret"], stored["previous_valid_until"]) == (None, None)
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_credential_edit_inside_the_window_keeps_the_previous_secret(organization: Organization) -> None:
+    dest = _create_generic(organization)
+    org_destinations.rotate_secret(dest, None)
+    dest = Destination.objects.get(pk=dest.pk)
+    org_destinations.update_destination(dest, credentials={"url": GENERIC_URL_2}, provider="generic")
+    assert Destination.objects.get(pk=dest.pk).get_credentials()["previous_secret"] is not None
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotation_and_secret_never_reach_the_owner_alert(organization: Organization) -> None:
+    dest = _create_generic(organization)
+    with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
+        org_destinations.rotate_secret(dest, None)
+    notify.assert_not_called()
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotation_log_has_ids_only(organization: Organization) -> None:
+    dest = _create_generic(organization)
+    with patch("webhooks.service.org_destinations.logger") as log:
+        secret = org_destinations.rotate_secret(dest, organization.owner)
+    log.info.assert_called_once_with(
+        "webhooks_secret_rotated", destination_id=str(dest.pk), actor_id=str(organization.owner.pk)
+    )
+    assert secret not in str(log.mock_calls)

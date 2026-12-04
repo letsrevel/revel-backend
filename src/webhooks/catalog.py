@@ -87,8 +87,12 @@ def build_envelope(event: OutboundEvent, destination: Destination) -> Envelope:
 def render(event: OutboundEvent, destination: Destination) -> RenderedItem:
     """Render an event for the destination's provider."""
     spec = get_spec(event.type)
+    envelope = build_envelope(event, destination)
+    if destination.provider == Destination.Provider.GENERIC:
+        # The generic provider sends the envelope as JSON. It needs no chat rendering.
+        return RenderedItem(title=envelope["type"], description="", envelope=envelope)
     renderer = spec.renderers.get(destination.provider, default_renderer)
-    return renderer(build_envelope(event, destination))
+    return renderer(envelope)
 
 
 class TestPingPayload(pydantic.BaseModel):

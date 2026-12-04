@@ -26,6 +26,7 @@ class Destination(TimeStampedModel):
         DISCORD = "discord", "Discord"
         PUSHOVER = "pushover", "Pushover"
         SLACK = "slack", "Slack"
+        GENERIC = "generic", "Generic"
 
     class SummaryCadence(models.TextChoices):
         OFF = "off", "Off"

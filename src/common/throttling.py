@@ -183,6 +183,13 @@ class WebhookTestSendThrottle(DisableableThrottleMixin, UserRateThrottle):
     rate = "10/hour"
 
 
+class WebhookSecretRotateThrottle(DisableableThrottleMixin, UserRateThrottle):
+    """Webhook signing secret rotations (5 requests/hour per user): each one starts a 24 h double-signing window."""
+
+    scope = "webhook_secret_rotate"
+    rate = "5/hour"
+
+
 class _IPRateThrottle:
     """Key every caller by client IP, authenticated or not.
 

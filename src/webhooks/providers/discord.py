@@ -34,7 +34,17 @@ MAX_EMBEDS = 10
 MAX_TOTAL = 6000
 _BLANK = "​"  # Discord refuses empty field names and values.
 
+_MARKDOWN = re.compile(r"([\\*_~`|>#\-\[\]()<:])")
+
 Embed = dict[str, t.Any]
+
+
+def escape_markdown(text: str) -> str:
+    """Backslash-escape the characters Discord treats as markdown, so user text cannot format or link.
+
+    Discord drops the backslash before punctuation, so the escape is harmless where it is not needed.
+    """
+    return _MARKDOWN.sub(r"\\\1", text)
 
 
 def _invalid(what: str) -> InvalidCredentialsError:
@@ -50,7 +60,7 @@ def _fit_single(embed: Embed) -> Embed:
     """Shrink one embed so that it fits the total limit: the description first, then the fields."""
     over = _embed_size(embed) - MAX_TOTAL
     if over > 0 and embed.get("description"):
-        embed["description"] = truncate(embed["description"], max(len(embed["description"]) - over, 0))
+        embed["description"] = truncate(embed["description"], max(len(embed["description"]) - over, 0), escaped=True)
         if not embed["description"]:
             del embed["description"]
     while _embed_size(embed) > MAX_TOTAL and embed["fields"]:
@@ -60,18 +70,18 @@ def _fit_single(embed: Embed) -> Embed:
 
 def _to_embed(item: RenderedItem) -> Embed:
     embed: Embed = {
-        "title": truncate(item.title, MAX_TITLE) or _BLANK,
+        "title": truncate(item.title, MAX_TITLE, escaped=True) or _BLANK,
         "fields": [
             {
-                "name": truncate(name, MAX_FIELD_NAME) or _BLANK,
-                "value": truncate(value, MAX_FIELD_VALUE) or _BLANK,
+                "name": truncate(name, MAX_FIELD_NAME, escaped=True) or _BLANK,
+                "value": truncate(value, MAX_FIELD_VALUE, escaped=True) or _BLANK,
                 "inline": False,
             }
             for name, value in item.fields[:MAX_FIELDS]
         ],
     }
     if item.description:
-        embed["description"] = truncate(item.description, MAX_DESCRIPTION)
+        embed["description"] = truncate(item.description, MAX_DESCRIPTION, escaped=True)
     if item.url:
         embed["url"] = item.url
     return _fit_single(embed)
