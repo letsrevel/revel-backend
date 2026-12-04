@@ -15,8 +15,8 @@ NEW_VERSION="${1:?usage: $0 <new_version> [base_rev] [head_rev]}"
 BASE_REV="${2:-origin/main}"
 HEAD_REV="${3:-HEAD}"
 
-if [[ ! "$NEW_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-  echo "::error::Version '$NEW_VERSION' is not X.Y.Z"; exit 1
+if [[ ! "$NEW_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo "::error::Version '$NEW_VERSION' is not a canonical X.Y.Z (no leading zeros)"; exit 1
 fi
 NEW_MAJOR="${BASH_REMATCH[1]}"; NEW_MINOR="${BASH_REMATCH[2]}"
 
