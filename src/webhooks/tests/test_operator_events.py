@@ -1,6 +1,8 @@
 """Tests for the operator-scope emitters (#1680)."""
 
+import json
 import typing as t
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,6 +15,7 @@ from webhooks import catalog
 from webhooks import catalog_operator as co
 from webhooks.catalog import render
 from webhooks.models import Destination, OutboundEvent
+from webhooks.providers.slack import SlackProvider
 from webhooks.service.operator_events import (
     emit_organization_created,
     emit_referral_application_submitted,
@@ -312,10 +315,19 @@ def test_render_slack_owner_email_with_markup_stays_literal() -> None:
     assert "(owner: `*ops*@b.c`)" in description
 
 
-def test_render_slack_owner_email_with_a_backtick_is_escaped() -> None:
-    payload = {"organization_id": "o", "name": "Acme", "owner_email": "a`b@c.d", "organization_count": 4}
-    description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
-    assert "(owner: a`\u200bb@c.d)" in description
+@pytest.mark.parametrize(
+    ("email", "shown"),
+    [("a`b@c.d", "a`\u200bb@c.d"), ("x**ops**@b.c", "x*\u200b*\u200bops*\u200b*\u200b@b.c")],
+)
+def test_slack_owner_email_that_a_code_span_cannot_hold_is_escaped(email: str, shown: str) -> None:
+    """The Slack provider turns ``**`` into bold even in a code span, so such an address is escaped instead."""
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": email, "organization_count": 4}
+    item = render(_event(co.ORGANIZATION_CREATED, payload), _dest(Destination.Provider.SLACK))
+    (req,) = SlackProvider().build_requests(
+        {"url": "https://hooks.slack.com/services/T0001/B0002/SLACKSECRET789"}, [(uuid.uuid4(), item)]
+    )
+    section = json.loads(req.body)["blocks"][1]["text"]["text"]
+    assert f"(owner: {shown})" in section
 
 
 def test_render_discord_organization_escapes_the_owner_email() -> None:

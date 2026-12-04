@@ -188,9 +188,10 @@ def _owner_email(email: str, esc: Escape) -> str:
     """Show the address literally and copyable.
 
     On Slack, a code span shows the address as it is. Slack escaping adds zero-width spaces, which break a copied
-    address, so it is only the fallback for an address that contains a backtick. Discord escapes copy cleanly.
+    address, so it is only the fallback for an address that contains a backtick or ``**`` (the Slack provider turns
+    ``**`` into bold, also in a code span). Discord escapes copy cleanly.
     """
-    if esc is escape_mrkdwn and "`" not in email:
+    if esc is escape_mrkdwn and "`" not in email and "**" not in email:
         return f"`{email}`"
     return esc(email)
 
