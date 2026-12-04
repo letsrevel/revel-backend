@@ -14,7 +14,9 @@ TABLES = ("common_sitesettings", "common_historicalsitesettings")
 
 
 def _drop_sql() -> str:
-    return "\n".join(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {flag};" for table in TABLES for flag in FLAGS)
+    # DROP COLUMN takes an ACCESS EXCLUSIVE lock. Fail fast instead of queueing every reader of the table behind it.
+    drops = "\n".join(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {flag};" for table in TABLES for flag in FLAGS)
+    return f"SET LOCAL lock_timeout = '5s';\n{drops}"
 
 
 def _restore_sql() -> str:

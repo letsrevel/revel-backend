@@ -11,7 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Removed
 
-- The `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created` columns of `common_sitesettings` and `common_historicalsitesettings` (migration `common` 0029, phase 2 of #1685). Rollback to 3.7.x is image-only. Rollback to 3.6.x reads these columns and needs a database restore (#1705).
+- The `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created` columns of `common_sitesettings` and `common_historicalsitesettings` (migration `common` 0029, phase 2 of #1685). Rollback to 3.7.x is image-only. Rollback to 3.6.x reads these columns. Reversing this migration re-adds them with every flag false, so the old values come back only from a database restore (#1705).
 
 ### Changed
 
