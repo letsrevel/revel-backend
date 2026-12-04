@@ -146,7 +146,8 @@ The migration reads the old environment values and `SiteSettings` flags once, at
 were removed in #1685, so the migration reads `DISCORD_ADMIN_WEBHOOK_URL`, `PUSHOVER_APP_TOKEN` and
 `PUSHOVER_USER_KEY` from the environment when no setting exists. Migration `common/0028` removes the flags
 from the model after `webhooks/0003` has read them. It keeps the columns, with a database default, so a rollback
-still works. A later release drops the columns.
+still works. Migration `common/0029` (phase 2, #1705) drops the columns from `common_sitesettings` and
+`common_historicalsitesettings`. Rollback to 3.7.x is image-only. Rollback to 3.6.x needs a database restore.
 
 | Old setting | Destination |
 |---|---|

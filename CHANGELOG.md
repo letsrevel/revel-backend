@@ -5,7 +5,17 @@ All notable changes to the Revel Backend are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Release authors: a release that the previous release's code cannot run against needs a `Restore-only` marker. See "Restore-only releases" in [CONTRIBUTING.md](CONTRIBUTING.md#restore-only-releases).
+
 ## [Unreleased]
+
+### Removed
+
+- The `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created` columns of `common_sitesettings` and `common_historicalsitesettings` (migration `common` 0029, phase 2 of #1685). Rollback to 3.7.x is image-only. Rollback to 3.6.x reads these columns. Reversing this migration re-adds them with every flag false, so the old values come back only from a database restore (#1705).
+
+### Deployment
+
+- Migration `common` 0029 drops three columns that 3.6.x reads. **Deploy 3.7.x first, and start this release only when no 3.6.x process is running.** A 3.6.x web or Celery container that is still running when 0029 applies fails on every `SiteSettings` read. A direct upgrade from 3.6.x applies 0028 and 0029 in one run, so it has the same window. A rolling deploy from 3.7.x is safe, because 3.7.x does not read the columns.
 
 ### Changed
 
