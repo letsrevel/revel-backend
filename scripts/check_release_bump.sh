@@ -28,11 +28,15 @@ fi
 [[ "$PREV_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]
 PREV_MAJOR="${BASH_REMATCH[1]}"; PREV_MINOR="${BASH_REMATCH[2]}"
 
+if [ "$(printf '%s\n' "${PREV_TAG#v}" "$NEW_VERSION" | sort -V | tail -n1)" != "$NEW_VERSION" ] || [ "${PREV_TAG#v}" = "$NEW_VERSION" ]; then
+  echo "::error::v$NEW_VERSION is not higher than the latest tag $PREV_TAG."; exit 1
+fi
+
 if [ "$NEW_MAJOR" != "$PREV_MAJOR" ] || [ "$NEW_MINOR" != "$PREV_MINOR" ]; then
   echo "v$NEW_VERSION is a major or minor bump over $PREV_TAG: OK."; exit 0
 fi
 
-ADDED="$(git diff --diff-filter=A --name-only "$PREV_TAG" "$HEAD_REV" -- 'src/*/migrations/[0-9]*.py')"
+ADDED="$(git diff --no-renames --diff-filter=A --name-only "$PREV_TAG" "$HEAD_REV" -- 'src/*/migrations/[0-9]*.py')"
 if [ -n "$ADDED" ]; then
   echo "::error::v$NEW_VERSION is a patch bump over $PREV_TAG, but the release adds migrations. Use at least a minor bump."
   echo "Added migration files since $PREV_TAG:"

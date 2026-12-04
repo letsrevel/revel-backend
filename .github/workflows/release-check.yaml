@@ -17,10 +17,11 @@ jobs:
     if: startsWith(github.head_ref, 'release/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout the release branch (full history for tags)
+      # The default ref is the PR merge result, so a migration that landed on main after the
+      # release branch was cut is counted too (the squash merge would include it).
+      - name: Checkout the merge result (full history for tags)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
       - name: Check the bump level against added migrations
