@@ -1,6 +1,6 @@
 # Outbound Webhooks
 
-The `webhooks` app sends platform events to external destinations: Discord, Pushover and Slack.
+The `webhooks` app sends platform events to external destinations: Discord, Pushover, Slack and generic signed webhooks (an HTTPS endpoint of the organization).
 It is separate from `notifications`, which sends messages to users. The operator scope (the platform pings
 and the operator summary, managed in Django admin) is live. The organization destinations API is live
 (#1682, see [Organization scope](#organization-scope)). The organization events, the organization summary and
@@ -10,7 +10,7 @@ the attendee-name opt-in (#1683) are behind the flag `WEBHOOKS_ORG_ENABLED`, whi
 
 | Model | Purpose |
 |---|---|
-| `Destination` | A Discord webhook, a Slack incoming webhook or a Pushover user. `scope` is `operator` (no organization) or `organization` (an organization is required). A check constraint enforces this pair. The credentials are in an encrypted field (`credentials`, a JSON string). `target_hint` holds the host and the last 4 characters for display. The history table does not store the credentials. |
+| `Destination` | A Discord webhook, a Slack incoming webhook, a Pushover user or a generic signed HTTPS endpoint. `scope` is `operator` (no organization) or `organization` (an organization is required). A check constraint enforces this pair. The credentials are in an encrypted field (`credentials`, a JSON string). `target_hint` holds the host and the last 4 characters for display. The history table does not store the credentials. |
 | `OutboundEvent` | The outbox. One row per event. `dedup_key` is unique. `fanned_out_at` is set when the deliveries exist. |
 | `Delivery` | One event for one destination (unique pair). It holds the status, the attempt count, `next_attempt_at`, the last HTTP status, the error class and the duration. |
 
