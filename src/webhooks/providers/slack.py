@@ -15,6 +15,7 @@ HOST = "hooks.slack.com"
 ALLOWED_HOSTS = frozenset({HOST})
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _MRKDWN = re.compile(r"([*_~`])")
+_LEADING_QUOTE = re.compile(r"^>", re.MULTILINE)
 _ZWSP = "​"  # U+200B
 PATH_PATTERN = re.compile(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+")
 _CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
@@ -40,8 +41,9 @@ def escape_mrkdwn(text: str) -> str:
 
     Slack mrkdwn has no escape syntax. The provider already escapes ``& < >``, which stops links and mentions.
     The zero-width space also keeps the ``**bold**`` conversion from matching inside a name.
+    A zero-width space before a ``>`` at the start of a line stops a block quote.
     """
-    return _MRKDWN.sub("\\1" + _ZWSP, text)
+    return _LEADING_QUOTE.sub(_ZWSP + ">", _MRKDWN.sub("\\1" + _ZWSP, text))
 
 
 def _description(text: str) -> str:

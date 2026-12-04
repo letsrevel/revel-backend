@@ -195,3 +195,17 @@ def test_escape_markdown() -> None:
         "\\[a\\]\\(b\\) \\*\\*x\\*\\* \\_y\\_ \\~z\\~ \\`c\\` \\> \\# \\- \\<@1\\> \\:e\\: \\\\"
     )
     assert escape_markdown("plain 123") == "plain 123"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ab\\\\cdef", "ab\\\\…"),  # an even run of backslashes stays
+        ("abc\\*def", "abc…"),  # an odd trailing backslash is dropped
+        ("a\\\\\\*def", "a\\\\…"),  # three backslashes: one is dropped
+    ],
+)
+def test_truncate_never_ends_with_a_lone_backslash(text: str, expected: str) -> None:
+    from webhooks.providers.base import truncate
+
+    assert truncate(text, 5) == expected

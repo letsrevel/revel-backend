@@ -11,7 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- Webhooks: organizations can add a `generic` destination that receives each event as a signed JSON POST at their own HTTPS endpoint. Requests follow the Standard Webhooks signing scheme. The signing secret is shown once, at creation and at rotation; after a rotation the previous secret stays valid for 24 hours. Failed requests are retried 7 times over about 22 hours. The feature is off until `WEBHOOKS_GENERIC_ENABLED` is set (#1684).
+- Webhooks: organizations can add a `generic` destination that receives each event as a signed JSON POST at their own HTTPS endpoint. Requests follow the Standard Webhooks signing scheme. The signing secret is shown once, at creation and at rotation; after a rotation the previous secret stays valid for 24 hours. Failed requests are retried 7 times over about 22 hours (429 pauses are not counted). The feature is off until `WEBHOOKS_GENERIC_ENABLED` is set (#1684).
 
 ### Removed
 

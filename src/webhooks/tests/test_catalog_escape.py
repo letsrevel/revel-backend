@@ -11,6 +11,7 @@ from webhooks.providers.slack import SlackProvider
 from webhooks.types import Envelope, RenderedItem
 
 HOSTILE = "[click](https://evil.example) **x** _y_"
+SLACK_ESCAPED = "[click](https://evil.example) *\u200b*\u200bx*\u200b*\u200b _\u200by_\u200b"
 DISCORD = Destination.Provider.DISCORD
 SLACK = Destination.Provider.SLACK
 PUSHOVER = Destination.Provider.PUSHOVER
@@ -78,7 +79,8 @@ def test_discord_escapes_markdown() -> None:
 
 def test_discord_keeps_own_bold() -> None:
     text = _text(_render(catalog_org.TICKET_SOLD, DISCORD, TICKET_SOLD))
-    assert text.startswith("🎟️ 1 ticket sold for **\\[click") or "**\\[click" in text
+    escaped = "\\[click\\]\\(https\\://evil.example\\) \\*\\*x\\*\\* \\_y\\_"
+    assert text.startswith(f"Tickets sold\n🎟️ 1 ticket sold for **{escaped}** (1× ")
 
 
 def test_slack_neutralises_markdown() -> None:
@@ -87,7 +89,7 @@ def test_slack_neutralises_markdown() -> None:
         assert "<https://evil" not in text
         assert "*x*" not in text
         assert "_y_" not in text
-        assert "*​*x" in text or "*​" in text
+        assert SLACK_ESCAPED in text
 
 
 def test_pushover_keeps_raw_text() -> None:

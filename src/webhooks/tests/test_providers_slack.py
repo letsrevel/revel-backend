@@ -178,3 +178,10 @@ def test_escape_mrkdwn() -> None:
 
     assert escape_mrkdwn("*a* _b_ ~c~ `d` plain") == "*​a*​ _​b_​ ~​c~​ `​d`​ plain"
     assert "*x*" not in _body(RenderedItem(title="t", description=f"**{escape_mrkdwn('**x**')}**"))["text"]
+
+
+def test_escape_mrkdwn_stops_a_leading_block_quote() -> None:
+    from webhooks.providers.slack import escape_mrkdwn
+
+    assert escape_mrkdwn("> quoted\nline\n>also") == "​> quoted\nline\n​>also"
+    assert escape_mrkdwn("a > b") == "a > b"

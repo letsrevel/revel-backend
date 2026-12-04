@@ -75,3 +75,11 @@ class Classified:
 
 class InvalidCredentialsError(Exception):
     """Credentials or target do not pass validation. The message never contains the credential."""
+
+
+Escape = Callable[[str], str]
+
+
+def plain(text: str) -> str:
+    """Leave the text as it is (Pushover is plain text)."""
+    return text

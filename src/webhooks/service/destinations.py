@@ -3,7 +3,9 @@
 import typing as t
 from collections.abc import Iterable
 
+from django.conf import settings
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from common.safe_http import SafeHTTPError, resolve_target
@@ -21,6 +23,32 @@ DISABLED_BY_ORGANIZATION = "disabled by the organization"
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
 # Keys the server owns. A caller cannot set them; only the service writes them.
 SERVER_OWNED_KEYS = frozenset({"secret", "previous_secret", "previous_valid_until"})
+
+
+def allow_private_targets(destination: Destination) -> bool:
+    """Return True if a request to the destination may reach a private address.
+
+    Only an operator destination that is not generic may do it, and only when the setting allows it.
+    A customer URL never reaches a private address.
+    """
+    return bool(
+        settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS
+        and destination.scope == Destination.Scope.OPERATOR
+        and destination.provider != Destination.Provider.GENERIC
+    )
+
+
+_Row = t.TypeVar("_Row", Destination, Delivery)
+
+
+def exclude_switched_off_providers(rows: QuerySet[_Row], *, field: str = "provider") -> QuerySet[_Row]:
+    """Leave out the generic destinations while ``WEBHOOKS_GENERIC_ENABLED`` is off.
+
+    ``field`` is the lookup path of the provider column, for a query that starts from a related model.
+    """
+    if settings.WEBHOOKS_GENERIC_ENABLED:
+        return rows
+    return rows.exclude(**{field: Destination.Provider.GENERIC})
 
 
 def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABLED_BY_ADMIN) -> None:

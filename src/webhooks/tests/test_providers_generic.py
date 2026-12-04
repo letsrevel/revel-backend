@@ -501,6 +501,38 @@ def test_flag_off_fan_out_skips_generic(
     assert org_destination.id in fan_out(event2.id)
 
 
+def test_flag_off_relay_does_not_return_a_generic_destination(org_destination: Destination, settings: t.Any) -> None:
+    from webhooks.service.relay import due_destination_ids
+
+    make_delivery(org_destination)
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+    assert org_destination.id not in due_destination_ids(now)
+
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    assert org_destination.id in due_destination_ids(now)
+
+
+def test_flag_off_summary_is_not_dispatched_to_a_generic_destination(
+    organization: Organization, settings: t.Any
+) -> None:
+    from webhooks.service.summaries import dispatch_due_summaries
+
+    destination = _generic_destination(
+        organization, summary_cadence=Destination.SummaryCadence.DAILY, send_empty_summary=True, event_types=[]
+    )
+    Destination.objects.filter(pk=destination.pk).update(created_at=datetime(2026, 1, 1, tzinfo=UTC))
+    now = datetime(2026, 3, 11, 9, 0, tzinfo=UTC)
+
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+    assert dispatch_due_summaries(now) == 0
+    assert not OutboundEvent.objects.filter(type="organization.summary").exists()
+
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    with patch("webhooks.tasks.drain.delay"):
+        assert dispatch_due_summaries(now) == 1
+
+
 def test_flag_off_test_send_is_refused(org_destination: Destination, settings: t.Any) -> None:
     settings.WEBHOOKS_GENERIC_ENABLED = False
     with patch("webhooks.service.test_send.safe_request") as request:
@@ -518,6 +550,17 @@ def test_test_send_signs_and_never_private(org_destination: Destination) -> None
     assert kwargs["allow_private"] is False
     assert _verify(kwargs["headers"], kwargs["content"], secret)
     assert kwargs["headers"]["webhook-id"].startswith("msg_")
+
+
+def test_test_send_envelope_names_the_organization(org_destination: Destination) -> None:
+    with patch("webhooks.service.test_send.safe_request", return_value=response(200)) as request:
+        assert send_test(org_destination).ok
+    envelope = json.loads(request.call_args.kwargs["content"])
+    assert envelope["organization"] == {
+        "id": str(org_destination.organization_id),
+        "slug": org_destination.organization.slug,  # type: ignore[union-attr]
+        "name": org_destination.organization.name,  # type: ignore[union-attr]
+    }
 
 
 def test_test_send_error_class_only(org_destination: Destination) -> None:

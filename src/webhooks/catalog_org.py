@@ -20,7 +20,7 @@ from webhooks.catalog import EventSpec, register
 from webhooks.models import Destination
 from webhooks.providers.discord import escape_markdown
 from webhooks.providers.slack import escape_mrkdwn
-from webhooks.types import Envelope, RenderedItem
+from webhooks.types import Envelope, Escape, RenderedItem, plain
 
 ORG = frozenset({Destination.Scope.ORGANIZATION})
 DISCORD = Destination.Provider.DISCORD
@@ -51,13 +51,6 @@ SUBSCRIBABLE_ORG_TYPES = (
 PII = frozenset({"attendee_name"})
 INTERNAL = frozenset({"user_id", "registered_at"})
 MAX_UPCOMING_LINES = 10
-
-Escape = t.Callable[[str], str]
-
-
-def _plain(text: str) -> str:
-    """Leave the text as it is (Pushover is plain text)."""
-    return text
 
 
 class EventRef(pydantic.BaseModel):
@@ -205,7 +198,7 @@ def _amount(amount: t.Any, currency: t.Any) -> str:
     return f"{amount} {currency}"
 
 
-def _buyer(data: dict[str, t.Any], label: str = "Buyer", esc: Escape = _plain) -> str:
+def _buyer(data: dict[str, t.Any], label: str = "Buyer", esc: Escape = plain) -> str:
     name = data.get("attendee_name")
     return f"\n{label}: {esc(str(name))}" if name else ""
 
@@ -249,7 +242,7 @@ def _render_ticket_cancelled_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Ticket cancelled", text + _buyer(data, "Attendee"), envelope)
 
 
-def _refund_text(data: dict[str, t.Any], bold: str, esc: Escape = _plain) -> str:
+def _refund_text(data: dict[str, t.Any], bold: str, esc: Escape = plain) -> str:
     kind = "Partial refund" if data["partial"] else "Refund"
     event = data.get("event")
     where = f" for {bold}{esc(event['name'])}{bold}" if event else ""
@@ -265,7 +258,7 @@ def _render_ticket_refunded_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Ticket refunded", _refund_text(envelope["data"], ""), envelope)
 
 
-def _dispute_text(data: dict[str, t.Any], bold: str, esc: Escape = _plain) -> str:
+def _dispute_text(data: dict[str, t.Any], bold: str, esc: Escape = plain) -> str:
     text = f"Dispute {data['phase']} ({data['status']}): {_amount(data['amount'], data['currency'])}, {data['reason']}"
     if data.get("event"):
         text += f", {bold}{esc(data['event']['name'])}{bold}"
@@ -301,7 +294,7 @@ def _render_series_pass_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Series pass sold", text, envelope)
 
 
-def _rsvp_text(data: dict[str, t.Any], bold: str, esc: Escape = _plain) -> str:
+def _rsvp_text(data: dict[str, t.Any], bold: str, esc: Escape = plain) -> str:
     name = esc(data["event"]["name"])
     if data["status"] == "deleted":
         text = f"RSVP removed for {bold}{name}{bold}"
@@ -318,7 +311,7 @@ def _render_rsvp_pushover(envelope: Envelope) -> RenderedItem:
     return _item("RSVP", _rsvp_text(envelope["data"], ""), envelope)
 
 
-def _membership_text(data: dict[str, t.Any], esc: Escape = _plain) -> str:
+def _membership_text(data: dict[str, t.Any], esc: Escape = plain) -> str:
     tier = f" for {esc(data['tier'])}" if data.get("tier") else ""
     return f"New membership request{tier}"
 
@@ -351,7 +344,7 @@ def _amounts(items: list[dict[str, t.Any]]) -> str:
     return ", ".join(_amount(i["amount"], i["currency"]) for i in items) or "0"
 
 
-def _summary_text(data: dict[str, t.Any], esc: Escape = _plain) -> str:
+def _summary_text(data: dict[str, t.Any], esc: Escape = plain) -> str:
     zone = zoneinfo.ZoneInfo(data["timezone"])
     start, end = _local(data["period_start"], zone), _local(data["period_end"], zone)
     lines = [

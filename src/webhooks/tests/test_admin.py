@@ -611,6 +611,17 @@ class TestPermissions:
         assert org.organization == organization
 
     @NO_MANIFEST_STORAGE
+    def test_unchanged_post_on_org_destination_saves_nothing(
+        self, admin_client: Client, organization: Organization
+    ) -> None:
+        """A POST with no changed field must not write the row, or it could revert a concurrent engine write."""
+        org = mk(name="org-dest", scope=Destination.Scope.ORGANIZATION, organization=organization)
+        with patch.object(Destination, "save") as save:
+            res = _post(admin_client, org)
+        assert res.status_code == 302
+        save.assert_not_called()
+
+    @NO_MANIFEST_STORAGE
     def test_superuser_can_disable_org_destination_but_not_delete(
         self, admin_client: Client, organization: Organization
     ) -> None:

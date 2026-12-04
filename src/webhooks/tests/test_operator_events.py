@@ -297,3 +297,10 @@ def test_render_slack_user_never_shows_an_email() -> None:
     item = render(_event(co.USER_REGISTERED, USER_PAYLOAD), _dest(Destination.Provider.SLACK))
     assert item.description == "🎉 A new user joined! We now have 3 users."
     assert "@" not in repr(item)
+
+
+def test_render_slack_organization_keeps_the_owner_email_copyable() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "first_last@b.c", "organization_count": 4}
+    description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
+    assert "(owner: first_last@b.c)" in description
+    assert "​" not in description

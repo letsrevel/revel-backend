@@ -283,6 +283,8 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         if not change:
             obj.scope = Destination.Scope.OPERATOR
             obj.organization = None
+        elif not form.changed_data:
+            return  # Nothing to save. A full save could revert a secret rotation or counters written meanwhile.
         super().save_model(request, obj, form, change)
         if change and "enabled" in form.changed_data:
             destination_service.set_enabled(obj, obj.enabled)

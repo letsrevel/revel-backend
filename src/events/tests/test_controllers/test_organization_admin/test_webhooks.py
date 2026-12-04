@@ -98,6 +98,7 @@ def _routes(dest_id: t.Any) -> list[tuple[str, str, dict[str, t.Any] | None]]:
         ("post", f"{d}/test", None),
         ("get", f"{d}/deliveries", None),
         ("get", "/attendee-names-terms", None),
+        ("post", f"{d}/rotate-secret", None),
     ]
 
 
@@ -108,8 +109,8 @@ def _call(client: Client, method: str, url: str, body: dict[str, t.Any] | None =
     return getattr(client, method)(url, **kwargs)
 
 
-ROUTE_IDS = list(range(11))
-WRITE_INDEXES = [2, 4, 5, 6, 7, 8]
+ROUTE_IDS = list(range(12))
+WRITE_INDEXES = [2, 4, 5, 6, 7, 8, 11]
 
 
 # --- access -------------------------------------------------------------------------------------------------
@@ -195,7 +196,7 @@ def test_test_send_has_its_own_throttle() -> None:
     assert any(isinstance(throttle, WebhookTestSendThrottle) for throttle in operations[0].throttle_objects)
 
 
-@pytest.mark.parametrize("index", [3, 4, 5, 6, 7, 8, 9])
+@pytest.mark.parametrize("index", [3, 4, 5, 6, 7, 8, 9, 11])
 def test_other_organizations_destination_is_404(
     organization_owner_client: Client, base: str, other_destination: Destination, index: int
 ) -> None:
@@ -767,4 +768,18 @@ def test_rotate_secret_refused_without_permission_or_when_impersonated(
     result = impersonated_client(organization_owner_user, superuser).post(url)
     assert result.status_code == 403
     assert result.json()["code"] == "impersonated_session"
+    assert Destination.objects.get(pk=destination.pk).get_credentials()["secret"] == secret
+
+
+def test_rotate_secret_of_another_organizations_generic_destination_is_404(
+    generic_on: None, organization_owner_client: Client, base: str, organization_owner_user: RevelUser
+) -> None:
+    other = Organization.objects.create(name="Other", slug="other", owner=organization_owner_user)
+    destination = make_destination(Destination.Scope.ORGANIZATION, other, event_types=[])
+    secret = new_secret()
+    destination.provider = Destination.Provider.GENERIC
+    destination.set_credentials({"url": GENERIC_URL, "secret": secret})
+    destination.save()
+    result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/rotate-secret")
+    assert result.status_code == 404
     assert Destination.objects.get(pk=destination.pk).get_credentials()["secret"] == secret

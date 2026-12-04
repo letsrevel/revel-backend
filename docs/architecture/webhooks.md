@@ -268,9 +268,10 @@ def verify(secret: str, headers: dict[str, str], body: bytes, tolerance: int = 3
 Use the raw request body, not a parsed and serialised copy.
 
 - **Replay.** Refuse a timestamp more than 5 minutes away from your clock.
-- **Duplicates.** Delivery is at-least-once, and the retries span about 22 hours. Keep each `webhook-id` that you handled
-  for longer than that (more than 24 hours), and ignore a request with a known id. The 5-minute tolerance alone does not
-  stop duplicates, because each retry has a new timestamp.
+- **Duplicates.** Delivery is at-least-once. The retry schedule spans about 22 hours of failed attempts, but a `429`
+  pause does not use an attempt, so a delivery can arrive later than that. Keep each `webhook-id` that you handled for
+  the delivery retention period (`WEBHOOK_DELIVERY_RETENTION_DAYS`, default 30 days), and ignore a request with a known
+  id. The 5-minute tolerance alone does not stop duplicates, because each retry has a new timestamp.
 
 **Rotation.** `POST /destinations/{id}/rotate-secret` makes a new secret and returns it once. The new secret signs at once.
 The previous secret stays valid for 24 hours: during that time each request has two signatures (new first). A second
@@ -278,7 +279,8 @@ rotation inside the 24 hours drops the oldest secret at once. The 24 hours cover
 leaked, rotate and stop accepting the old secret on your side at once.
 
 **Retries.** Up to 8 attempts: retries after 30 s, 2 min, 10 min, 1 h, 3 h, 6 h and 12 h (about 22 hours), then the
-delivery fails. `429` pauses the destination (`Retry-After`, as for the other providers). `410` disables the destination.
+delivery fails. The 22 hours count only failed attempts. `429` pauses the destination (`Retry-After`, as for the other
+providers), and the pause does not use an attempt. `410` disables the destination.
 Every other status and every network error is retried. The auto-disable rule is the same as for the other providers.
 
 **Delivery log.** Status code, duration and error class only. Revel never stores or shows the response body.

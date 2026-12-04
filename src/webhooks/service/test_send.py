@@ -11,6 +11,7 @@ from common.safe_http import SafeHTTPError, safe_request
 from webhooks import catalog
 from webhooks.models import Destination, OutboundEvent
 from webhooks.providers.registry import get_provider
+from webhooks.service.destinations import allow_private_targets
 from webhooks.types import InvalidCredentialsError, Outcome
 
 logger = structlog.get_logger(__name__)
@@ -39,16 +40,17 @@ def send_test(destination: Destination, *, total_timeout: float | None = None) -
     """
     if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
         return TestResult(ok=False, error_class="ProviderDisabled")
-    event = OutboundEvent(type=TEST_TYPE, payload={"message": TEST_MESSAGE}, created_at=timezone.now())
+    event = OutboundEvent(
+        type=TEST_TYPE,
+        payload={"message": TEST_MESSAGE},
+        organization=destination.organization,
+        created_at=timezone.now(),
+    )
     try:
         provider = get_provider(destination.provider)
         item = catalog.render(event, destination)
         request = provider.build_requests(destination.get_credentials(), [(uuid.uuid4(), item)])[0]
-        allow_private = bool(
-            settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS
-            and destination.scope == Destination.Scope.OPERATOR
-            and destination.provider != Destination.Provider.GENERIC
-        )
+        allow_private = allow_private_targets(destination)
         response = safe_request(
             "POST",
             request.url,

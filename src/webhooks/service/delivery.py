@@ -32,6 +32,7 @@ from webhooks.service.delivery_outcome import (
     release_unsent,
     retry_schedule,
 )
+from webhooks.service.destinations import allow_private_targets
 from webhooks.types import Outcome, OutgoingRequest, RenderedItem
 
 logger = structlog.get_logger(__name__)
@@ -207,11 +208,7 @@ def _dispatch(ctx: _Drain, request: OutgoingRequest, *, allow_split: bool) -> No
 def _send(ctx: _Drain, request: OutgoingRequest) -> Result:
     """Send one request outside any transaction and classify what comes back."""
     destination = ctx.destination
-    allow_private = bool(
-        settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS
-        and destination.scope == Destination.Scope.OPERATOR
-        and destination.provider != Destination.Provider.GENERIC  # A customer URL never reaches a private address.
-    )
+    allow_private = allow_private_targets(destination)
     started = time.monotonic()
 
     def elapsed_ms() -> int:

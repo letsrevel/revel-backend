@@ -18,7 +18,7 @@ from webhooks.catalog import EventSpec, register
 from webhooks.models import Destination
 from webhooks.providers.discord import escape_markdown
 from webhooks.providers.slack import escape_mrkdwn
-from webhooks.types import Envelope, RenderedItem
+from webhooks.types import Envelope, Escape, RenderedItem, plain
 
 OPERATOR = frozenset({Destination.Scope.OPERATOR})
 DISCORD = Destination.Provider.DISCORD
@@ -47,13 +47,6 @@ SUBSCRIBABLE_OPERATOR_TYPES = (
     PLATFORM_FEE_COLLECTED,
 )
 REFERRAL_NOTE_LIMIT = 500
-
-Escape = t.Callable[[str], str]
-
-
-def _plain(text: str) -> str:
-    """Leave the text as it is (Pushover is plain text)."""
-    return text
 
 
 class UserRegisteredPayload(pydantic.BaseModel):
@@ -193,7 +186,8 @@ def _render_organization_created_pushover(envelope: Envelope) -> RenderedItem:
 
 def _render_organization_created_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
-    owner = f" (owner: {esc(data['owner_email'])})" if data.get("owner_email") else ""
+    # Not escaped: Slack escaping adds zero-width spaces, and a copied address would then not match.
+    owner = f" (owner: {data['owner_email']})" if data.get("owner_email") else ""
     return RenderedItem(
         title="New organization",
         description=(
@@ -249,7 +243,7 @@ def _render_stripe_disconnected_chat(envelope: Envelope, esc: Escape) -> Rendere
     )
 
 
-def _fee_text(envelope: Envelope, esc: Escape = _plain) -> str:
+def _fee_text(envelope: Envelope, esc: Escape = plain) -> str:
     data = envelope["data"]
     amounts = " + ".join(f"{a['amount']} {a['currency']}" for a in data["amounts"])
     return f"Fee collected: {amounts} from {esc(data['organization_name'])} ({data['source']})"

@@ -17,7 +17,10 @@ def truncate(text: str, limit: int) -> str:
         return text
     if limit <= 0:
         return ""
-    return text[: limit - 1].rstrip() + ELLIPSIS
+    cut = text[: limit - 1].rstrip()
+    if (len(cut) - len(cut.rstrip("\\"))) % 2:
+        cut = cut[:-1]  # An odd trailing backslash would escape the ellipsis or the markup after it.
+    return cut + ELLIPSIS
 
 
 def fixed_headers(content_type: str) -> dict[str, str]:
