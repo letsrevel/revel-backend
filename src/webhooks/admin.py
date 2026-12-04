@@ -331,7 +331,8 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     @action(description=_("Disable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
     def disable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
-        for destination in queryset:
+        # The admin request is one transaction (ATOMIC_REQUESTS), so the row locks add up: take them in pk order (#1696).
+        for destination in queryset.order_by("pk"):
             destination_service.disable_by_admin(destination)
             count += 1
         self.message_user(request, str(_("{} destinations disabled.")).format(count), messages.SUCCESS)
@@ -341,7 +342,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         count = 0
         # An organization enables its own destinations. Here a superuser only lifts an admin disable.
         lifted = Q(scope=Destination.Scope.ORGANIZATION, disabled_reason=destination_service.DISABLED_BY_ADMIN)
-        for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted):
+        for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted).order_by("pk"):
             count += destination_service.enable_by_admin(destination)
         self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)
 

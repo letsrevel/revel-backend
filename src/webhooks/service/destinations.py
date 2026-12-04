@@ -22,28 +22,22 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
 
     Disabling skips the open deliveries, so they are not sent after a later enable. ``reason`` is stored when disabling.
     Enabling clears the failure counters and the pause.
-    The write goes through ``save(update_fields=...)`` so the history keeps a row.
+    The write goes through ``save(update_fields=...)`` so the history keeps a row. Only the changed fields are saved,
+    so a disable does not overwrite failure counters that the delivery engine wrote meanwhile (#1696).
     """
     with transaction.atomic():
         destination.enabled = enabled
+        fields = ["enabled", "disabled_reason", "updated_at"]
         if enabled:
             destination.consecutive_failures = 0
             destination.first_failure_at = None
             destination.paused_until = None
             destination.disabled_reason = ""
+            fields += ["consecutive_failures", "first_failure_at", "paused_until"]
         else:
             destination.disabled_reason = reason
             Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
-        destination.save(
-            update_fields=[
-                "enabled",
-                "consecutive_failures",
-                "first_failure_at",
-                "paused_until",
-                "disabled_reason",
-                "updated_at",
-            ]
-        )
+        destination.save(update_fields=fields)
 
 
 def lock_enabled_state(destination: Destination) -> Destination:
@@ -51,10 +45,11 @@ def lock_enabled_state(destination: Destination) -> Destination:
 
     Reloaded: ``enabled``, ``disabled_reason`` and the inputs of the attendee notice (``include_pii``,
     ``attendee_names_enabled_at``, ``attendee_names_terms_version``, ``event_types``). Call it inside a
-    transaction, before a check on the admin lock, so a concurrent change cannot slip in between.
+    transaction, before a check on the admin lock, so a concurrent change cannot slip in between. The lock is
+    ``FOR NO KEY UPDATE``: the primary key never changes, so delivery inserts (KEY SHARE) do not wait for it.
     """
     locked = (
-        Destination.objects.select_for_update()
+        Destination.objects.select_for_update(no_key=True)
         .only(
             "enabled",
             "disabled_reason",
