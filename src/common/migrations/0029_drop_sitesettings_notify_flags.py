@@ -17,12 +17,21 @@ def _drop_sql() -> str:
     return "\n".join(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {flag};" for table in TABLES for flag in FLAGS)
 
 
+def _restore_sql() -> str:
+    """Add the columns back as 0028 left them. The values are not restored: every row reads false."""
+    return "\n".join(
+        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {flag} boolean NOT NULL DEFAULT false;"
+        for table in TABLES
+        for flag in FLAGS
+    )
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("common", "0028_retire_sitesettings_notify_flags"),
     ]
 
     operations = [
-        # Not reversible: the dropped values cannot come back.
-        migrations.RunSQL(sql=_drop_sql(), reverse_sql=migrations.RunSQL.noop),
+        # The reverse restores the schema (so 0028 and older stay consistent), not the data: values come back false.
+        migrations.RunSQL(sql=_drop_sql(), reverse_sql=_restore_sql()),
     ]
