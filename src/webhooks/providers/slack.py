@@ -14,6 +14,8 @@ from webhooks.types import Classified, InvalidCredentialsError, Outcome, Outgoin
 HOST = "hooks.slack.com"
 ALLOWED_HOSTS = frozenset({HOST})
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+_MRKDWN = re.compile(r"([*_~`])")
+_ZWSP = "​"  # U+200B
 PATH_PATTERN = re.compile(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+")
 _CONTROL = re.compile(r"[\s\x00-\x1f\x7f]")
 _PARTIAL_ENTITY = re.compile(r"&[a-z]*$")
@@ -31,6 +33,15 @@ def _invalid(what: str) -> InvalidCredentialsError:
 def _escape(text: str) -> str:
     """Escape the three characters Slack treats as control characters. This also defuses <!channel> and <@U123>."""
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def escape_mrkdwn(text: str) -> str:
+    """Stop user text from opening Slack formatting: put a zero-width space after each of ``* _ ~`` and a backtick.
+
+    Slack mrkdwn has no escape syntax. The provider already escapes ``& < >``, which stops links and mentions.
+    The zero-width space also keeps the ``**bold**`` conversion from matching inside a name.
+    """
+    return _MRKDWN.sub("\\1" + _ZWSP, text)
 
 
 def _description(text: str) -> str:

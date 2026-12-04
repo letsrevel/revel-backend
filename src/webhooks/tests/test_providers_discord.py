@@ -186,3 +186,12 @@ def test_classify_429() -> None:
     assert provider.classify(429, httpx.Headers(), b"\xff\xfe").outcome == Outcome.RATE_LIMITED
     huge = b'{"retry_after": 1' + b"0" * 400 + b"}"  # too big for a float: fall back to the header
     assert provider.classify(429, httpx.Headers({"Retry-After": "9"}), huge).retry_after == 9.0
+
+
+def test_escape_markdown() -> None:
+    from webhooks.providers.discord import escape_markdown
+
+    assert escape_markdown("[a](b) **x** _y_ ~z~ `c` > # - <@1> :e: \\") == (
+        "\\[a\\]\\(b\\) \\*\\*x\\*\\* \\_y\\_ \\~z\\~ \\`c\\` \\> \\# \\- \\<@1\\> \\:e\\: \\\\"
+    )
+    assert escape_markdown("plain 123") == "plain 123"

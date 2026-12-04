@@ -16,6 +16,8 @@ import pydantic
 
 from webhooks.catalog import EventSpec, register
 from webhooks.models import Destination
+from webhooks.providers.discord import escape_markdown
+from webhooks.providers.slack import escape_mrkdwn
 from webhooks.types import Envelope, RenderedItem
 
 OPERATOR = frozenset({Destination.Scope.OPERATOR})
@@ -45,6 +47,13 @@ SUBSCRIBABLE_OPERATOR_TYPES = (
     PLATFORM_FEE_COLLECTED,
 )
 REFERRAL_NOTE_LIMIT = 500
+
+Escape = t.Callable[[str], str]
+
+
+def _plain(text: str) -> str:
+    """Leave the text as it is (Pushover is plain text)."""
+    return text
 
 
 class UserRegisteredPayload(pydantic.BaseModel):
@@ -154,7 +163,7 @@ def _render_user_registered_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="New User", description="\n".join(lines))
 
 
-def _render_user_registered_discord(envelope: Envelope) -> RenderedItem:
+def _render_user_registered_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     count = envelope["data"]["registered_user_count"]
     return RenderedItem(title="New user", description=f"🎉 A new user joined! We now have {count} users.")
 
@@ -169,7 +178,7 @@ def _render_guest_created_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="New Guest User", description="\n".join(lines))
 
 
-def _render_guest_created_discord(envelope: Envelope) -> RenderedItem:
+def _render_guest_created_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     return RenderedItem(title="New guest user", description="👤 A new guest user was created.")
 
 
@@ -182,13 +191,13 @@ def _render_organization_created_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="New Organization", description="\n".join(lines))
 
 
-def _render_organization_created_discord(envelope: Envelope) -> RenderedItem:
+def _render_organization_created_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
-    owner = f" (owner: {data['owner_email']})" if data.get("owner_email") else ""
+    owner = f" (owner: {esc(data['owner_email'])})" if data.get("owner_email") else ""
     return RenderedItem(
         title="New organization",
         description=(
-            f"🏛️ New organization created: **{data['name']}**{owner}. "
+            f"🏛️ New organization created: **{esc(data['name'])}**{owner}. "
             f"We now have {data['organization_count']} organizations."
         ),
     )
@@ -202,11 +211,13 @@ def _render_first_event_pushover(envelope: Envelope) -> RenderedItem:
     )
 
 
-def _render_first_event_discord(envelope: Envelope) -> RenderedItem:
+def _render_first_event_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
     return RenderedItem(
         title="First event published",
-        description=f"🎪 **{data['organization_name']}** published its first event: **{data['event_name']}**.",
+        description=(
+            f"🎪 **{esc(data['organization_name'])}** published its first event: **{esc(data['event_name'])}**."
+        ),
     )
 
 
@@ -216,11 +227,11 @@ def _render_stripe_connected_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="Stripe connected", description=f"{data['organization_name']} connected Stripe {when}.")
 
 
-def _render_stripe_connected_discord(envelope: Envelope) -> RenderedItem:
+def _render_stripe_connected_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
     when = "for the first time" if data.get("first") else "again"
     return RenderedItem(
-        title="Stripe connected", description=f"💳 **{data['organization_name']}** connected Stripe {when}."
+        title="Stripe connected", description=f"💳 **{esc(data['organization_name'])}** connected Stripe {when}."
     )
 
 
@@ -231,25 +242,25 @@ def _render_stripe_disconnected_pushover(envelope: Envelope) -> RenderedItem:
     )
 
 
-def _render_stripe_disconnected_discord(envelope: Envelope) -> RenderedItem:
+def _render_stripe_disconnected_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
     return RenderedItem(
-        title="Stripe disconnected", description=f"⚠️ **{data['organization_name']}** can no longer take payments."
+        title="Stripe disconnected", description=f"⚠️ **{esc(data['organization_name'])}** can no longer take payments."
     )
 
 
-def _fee_text(envelope: Envelope) -> str:
+def _fee_text(envelope: Envelope, esc: Escape = _plain) -> str:
     data = envelope["data"]
     amounts = " + ".join(f"{a['amount']} {a['currency']}" for a in data["amounts"])
-    return f"Fee collected: {amounts} from {data['organization_name']} ({data['source']})"
+    return f"Fee collected: {amounts} from {esc(data['organization_name'])} ({data['source']})"
 
 
 def _render_fee_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="Fee collected", description=_fee_text(envelope))
 
 
-def _render_fee_discord(envelope: Envelope) -> RenderedItem:
-    return RenderedItem(title="Fee collected", description=f"💰 {_fee_text(envelope)}")
+def _render_fee_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
+    return RenderedItem(title="Fee collected", description=f"💰 {_fee_text(envelope, esc)}")
 
 
 def _render_referral_pushover(envelope: Envelope) -> RenderedItem:
@@ -261,9 +272,9 @@ def _render_referral_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title="New referral application", description=message)
 
 
-def _render_referral_discord(envelope: Envelope) -> RenderedItem:
+def _render_referral_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     return RenderedItem(
-        title="New referral application", description=f"Someone wants referral code '{envelope['data']['code']}'."
+        title="New referral application", description=f"Someone wants referral code '{esc(envelope['data']['code'])}'."
     )
 
 
@@ -279,9 +290,17 @@ def _render_summary_pushover(envelope: Envelope) -> RenderedItem:
     return RenderedItem(title=_summary_title(envelope), description=envelope["data"]["text"], standalone=True)
 
 
-def _render_summary_discord(envelope: Envelope) -> RenderedItem:
+def _render_summary_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     head, _, rest = str(envelope["data"]["text"]).partition("\n")
-    return RenderedItem(title=head or _summary_title(envelope), description=rest)
+    return RenderedItem(title=esc(head) or _summary_title(envelope), description=esc(rest))
+
+
+def _chat(render: t.Callable[[Envelope, Escape], RenderedItem]) -> dict[str, t.Any]:
+    """Return the Discord and Slack renderers: the chat renderer with the escape filter of each format."""
+    return {
+        DISCORD: lambda envelope: render(envelope, escape_markdown),
+        SLACK: lambda envelope: render(envelope, escape_mrkdwn),
+    }
 
 
 for _spec in (
@@ -292,8 +311,7 @@ for _spec in (
         pii_fields=frozenset({"email", "referrer_email"}),
         renderers={
             PUSHOVER: _render_user_registered_pushover,
-            DISCORD: _render_user_registered_discord,
-            SLACK: _render_user_registered_discord,
+            **_chat(_render_user_registered_chat),
         },
     ),
     EventSpec(
@@ -303,8 +321,7 @@ for _spec in (
         pii_fields=frozenset({"email", "referrer_email"}),
         renderers={
             PUSHOVER: _render_guest_created_pushover,
-            DISCORD: _render_guest_created_discord,
-            SLACK: _render_guest_created_discord,
+            **_chat(_render_guest_created_chat),
         },
     ),
     EventSpec(
@@ -314,8 +331,7 @@ for _spec in (
         pii_fields=frozenset({"owner_email"}),
         renderers={
             PUSHOVER: _render_organization_created_pushover,
-            DISCORD: _render_organization_created_discord,
-            SLACK: _render_organization_created_discord,
+            **_chat(_render_organization_created_chat),
         },
     ),
     EventSpec(
@@ -325,8 +341,7 @@ for _spec in (
         pii_fields=frozenset({"email", "note"}),
         renderers={
             PUSHOVER: _render_referral_pushover,
-            DISCORD: _render_referral_discord,
-            SLACK: _render_referral_discord,
+            **_chat(_render_referral_chat),
         },
     ),
     EventSpec(
@@ -335,8 +350,7 @@ for _spec in (
         payload_schema=OrganizationFirstEventPublishedPayload,
         renderers={
             PUSHOVER: _render_first_event_pushover,
-            DISCORD: _render_first_event_discord,
-            SLACK: _render_first_event_discord,
+            **_chat(_render_first_event_chat),
         },
     ),
     EventSpec(
@@ -345,8 +359,7 @@ for _spec in (
         payload_schema=OrganizationStripeConnectedPayload,
         renderers={
             PUSHOVER: _render_stripe_connected_pushover,
-            DISCORD: _render_stripe_connected_discord,
-            SLACK: _render_stripe_connected_discord,
+            **_chat(_render_stripe_connected_chat),
         },
     ),
     EventSpec(
@@ -355,15 +368,14 @@ for _spec in (
         payload_schema=OrganizationStripeDisconnectedPayload,
         renderers={
             PUSHOVER: _render_stripe_disconnected_pushover,
-            DISCORD: _render_stripe_disconnected_discord,
-            SLACK: _render_stripe_disconnected_discord,
+            **_chat(_render_stripe_disconnected_chat),
         },
     ),
     EventSpec(
         type=PLATFORM_FEE_COLLECTED,
         scopes=OPERATOR,
         payload_schema=PlatformFeeCollectedPayload,
-        renderers={PUSHOVER: _render_fee_pushover, DISCORD: _render_fee_discord, SLACK: _render_fee_discord},
+        renderers={PUSHOVER: _render_fee_pushover, **_chat(_render_fee_chat)},
     ),
     EventSpec(
         type=OPERATOR_SUMMARY,
@@ -371,8 +383,7 @@ for _spec in (
         payload_schema=OperatorSummaryPayload,
         renderers={
             PUSHOVER: _render_summary_pushover,
-            DISCORD: _render_summary_discord,
-            SLACK: _render_summary_discord,
+            **_chat(_render_summary_chat),
         },
     ),
 ):

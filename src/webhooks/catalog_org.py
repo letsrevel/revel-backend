@@ -18,6 +18,8 @@ import pydantic
 
 from webhooks.catalog import EventSpec, register
 from webhooks.models import Destination
+from webhooks.providers.discord import escape_markdown
+from webhooks.providers.slack import escape_mrkdwn
 from webhooks.types import Envelope, RenderedItem
 
 ORG = frozenset({Destination.Scope.ORGANIZATION})
@@ -49,6 +51,13 @@ SUBSCRIBABLE_ORG_TYPES = (
 PII = frozenset({"attendee_name"})
 INTERNAL = frozenset({"user_id", "registered_at"})
 MAX_UPCOMING_LINES = 10
+
+Escape = t.Callable[[str], str]
+
+
+def _plain(text: str) -> str:
+    """Leave the text as it is (Pushover is plain text)."""
+    return text
 
 
 class EventRef(pydantic.BaseModel):
@@ -196,22 +205,22 @@ def _amount(amount: t.Any, currency: t.Any) -> str:
     return f"{amount} {currency}"
 
 
-def _buyer(data: dict[str, t.Any], label: str = "Buyer") -> str:
+def _buyer(data: dict[str, t.Any], label: str = "Buyer", esc: Escape = _plain) -> str:
     name = data.get("attendee_name")
-    return f"\n{label}: {name}" if name else ""
+    return f"\n{label}: {esc(str(name))}" if name else ""
 
 
 def _item(title: str, text: str, envelope: Envelope) -> RenderedItem:
     return RenderedItem(title=title, description=text, url=envelope["data"]["dashboard_url"])
 
 
-def _render_ticket_sold_discord(envelope: Envelope) -> RenderedItem:
+def _render_ticket_sold_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
-    lines = ", ".join(f"{line['quantity']}× {line['tier']}" for line in data["lines"])
+    lines = ", ".join(f"{line['quantity']}× {esc(line['tier'])}" for line in data["lines"])
     noun = "ticket" if data["quantity"] == 1 else "tickets"
     text = (
-        f"🎟️ {data['quantity']} {noun} sold for **{data['event']['name']}** ({lines}): "
-        f"{_amount(data['total'], data['currency'])}{_buyer(data)}"
+        f"🎟️ {data['quantity']} {noun} sold for **{esc(data['event']['name'])}** ({lines}): "
+        f"{_amount(data['total'], data['currency'])}{_buyer(data, esc=esc)}"
     )
     return _item("Tickets sold", text, envelope)
 
@@ -226,11 +235,11 @@ def _render_ticket_sold_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Tickets sold", text, envelope)
 
 
-def _render_ticket_cancelled_discord(envelope: Envelope) -> RenderedItem:
+def _render_ticket_cancelled_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
     refund = f", refund {_amount(data['refund_amount'], data['currency'])}" if data.get("refund_amount") else ""
-    text = f"❌ Ticket cancelled for **{data['event']['name']}** ({data['tier']}, {data['source']}){refund}"
-    return _item("Ticket cancelled", text + _buyer(data, "Attendee"), envelope)
+    text = f"❌ Ticket cancelled for **{esc(data['event']['name'])}** ({esc(data['tier'])}, {data['source']}){refund}"
+    return _item("Ticket cancelled", text + _buyer(data, "Attendee", esc), envelope)
 
 
 def _render_ticket_cancelled_pushover(envelope: Envelope) -> RenderedItem:
@@ -240,44 +249,44 @@ def _render_ticket_cancelled_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Ticket cancelled", text + _buyer(data, "Attendee"), envelope)
 
 
-def _refund_text(data: dict[str, t.Any], bold: str) -> str:
+def _refund_text(data: dict[str, t.Any], bold: str, esc: Escape = _plain) -> str:
     kind = "Partial refund" if data["partial"] else "Refund"
     event = data.get("event")
-    where = f" for {bold}{event['name']}{bold}" if event else ""
-    tier = f" ({data['tier']})" if data.get("tier") else ""
-    return f"{kind}{where}{tier}: {_amount(data['amount'], data['currency'])}{_buyer(data, 'Attendee')}"
+    where = f" for {bold}{esc(event['name'])}{bold}" if event else ""
+    tier = f" ({esc(data['tier'])})" if data.get("tier") else ""
+    return f"{kind}{where}{tier}: {_amount(data['amount'], data['currency'])}{_buyer(data, 'Attendee', esc)}"
 
 
-def _render_ticket_refunded_discord(envelope: Envelope) -> RenderedItem:
-    return _item("Ticket refunded", "💸 " + _refund_text(envelope["data"], "**"), envelope)
+def _render_ticket_refunded_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
+    return _item("Ticket refunded", "💸 " + _refund_text(envelope["data"], "**", esc), envelope)
 
 
 def _render_ticket_refunded_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Ticket refunded", _refund_text(envelope["data"], ""), envelope)
 
 
-def _dispute_text(data: dict[str, t.Any], bold: str) -> str:
+def _dispute_text(data: dict[str, t.Any], bold: str, esc: Escape = _plain) -> str:
     text = f"Dispute {data['phase']} ({data['status']}): {_amount(data['amount'], data['currency'])}, {data['reason']}"
     if data.get("event"):
-        text += f", {bold}{data['event']['name']}{bold}"
+        text += f", {bold}{esc(data['event']['name'])}{bold}"
     if data.get("evidence_due_by"):
         due = datetime.datetime.fromisoformat(data["evidence_due_by"])
         text += f"\nEvidence due by {due.astimezone(datetime.UTC):%Y-%m-%d %H:%M} UTC"
     return text
 
 
-def _render_dispute_discord(envelope: Envelope) -> RenderedItem:
-    return _item("Payment dispute", "⚠️ " + _dispute_text(envelope["data"], "**"), envelope)
+def _render_dispute_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
+    return _item("Payment dispute", "⚠️ " + _dispute_text(envelope["data"], "**", esc), envelope)
 
 
 def _render_dispute_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Payment dispute", _dispute_text(envelope["data"], ""), envelope)
 
 
-def _render_series_pass_discord(envelope: Envelope) -> RenderedItem:
+def _render_series_pass_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
     text = (
-        f"🎫 Series pass sold: **{data['pass_name']}** for {data['series_name']} "
+        f"🎫 Series pass sold: **{esc(data['pass_name'])}** for {esc(data['series_name'])} "
         f"({data['ticket_count']} tickets): {_amount(data['amount'], data['currency'])}"
     )
     return _item("Series pass sold", text, envelope)
@@ -292,30 +301,30 @@ def _render_series_pass_pushover(envelope: Envelope) -> RenderedItem:
     return _item("Series pass sold", text, envelope)
 
 
-def _rsvp_text(data: dict[str, t.Any], bold: str) -> str:
-    name = data["event"]["name"]
+def _rsvp_text(data: dict[str, t.Any], bold: str, esc: Escape = _plain) -> str:
+    name = esc(data["event"]["name"])
     if data["status"] == "deleted":
         text = f"RSVP removed for {bold}{name}{bold}"
     else:
         text = f"RSVP {data['status']} for {bold}{name}{bold}"
-    return text + _buyer(data, "Attendee")
+    return text + _buyer(data, "Attendee", esc)
 
 
-def _render_rsvp_discord(envelope: Envelope) -> RenderedItem:
-    return _item("RSVP", "✅ " + _rsvp_text(envelope["data"], "**"), envelope)
+def _render_rsvp_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
+    return _item("RSVP", "✅ " + _rsvp_text(envelope["data"], "**", esc), envelope)
 
 
 def _render_rsvp_pushover(envelope: Envelope) -> RenderedItem:
     return _item("RSVP", _rsvp_text(envelope["data"], ""), envelope)
 
 
-def _membership_text(data: dict[str, t.Any]) -> str:
-    tier = f" for {data['tier']}" if data.get("tier") else ""
+def _membership_text(data: dict[str, t.Any], esc: Escape = _plain) -> str:
+    tier = f" for {esc(data['tier'])}" if data.get("tier") else ""
     return f"New membership request{tier}"
 
 
-def _render_membership_discord(envelope: Envelope) -> RenderedItem:
-    return _item("Membership request", "🙋 " + _membership_text(envelope["data"]), envelope)
+def _render_membership_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
+    return _item("Membership request", "🙋 " + _membership_text(envelope["data"], esc), envelope)
 
 
 def _render_membership_pushover(envelope: Envelope) -> RenderedItem:
@@ -326,7 +335,7 @@ def _contact_text(data: dict[str, t.Any]) -> str:
     return "New contact message"
 
 
-def _render_contact_discord(envelope: Envelope) -> RenderedItem:
+def _render_contact_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     return _item("Contact message", "✉️ " + _contact_text(envelope["data"]), envelope)
 
 
@@ -342,7 +351,7 @@ def _amounts(items: list[dict[str, t.Any]]) -> str:
     return ", ".join(_amount(i["amount"], i["currency"]) for i in items) or "0"
 
 
-def _summary_text(data: dict[str, t.Any]) -> str:
+def _summary_text(data: dict[str, t.Any], esc: Escape = _plain) -> str:
     zone = zoneinfo.ZoneInfo(data["timezone"])
     start, end = _local(data["period_start"], zone), _local(data["period_end"], zone)
     lines = [
@@ -360,7 +369,7 @@ def _summary_text(data: dict[str, t.Any]) -> str:
         for event in upcoming[:MAX_UPCOMING_LINES]:
             capacity = "-" if event["capacity"] is None else event["capacity"]
             starts = _local(event["starts_at"], zone)
-            lines.append(f"{event['name']}, {starts:%Y-%m-%d}, {event['attending']}/{capacity}")
+            lines.append(f"{esc(event['name'])}, {starts:%Y-%m-%d}, {event['attending']}/{capacity}")
         more = max(data.get("upcoming_total", 0), len(upcoming)) - MAX_UPCOMING_LINES
         if more > 0:
             lines.append(f"and {more} more")
@@ -371,10 +380,13 @@ def _summary_title(data: dict[str, t.Any]) -> str:
     return "Weekly summary" if data["cadence"] == Destination.SummaryCadence.WEEKLY else "Daily summary"
 
 
-def _render_summary_discord(envelope: Envelope) -> RenderedItem:
+def _render_summary_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
     return RenderedItem(
-        title=f"📊 {_summary_title(data)}", description=_summary_text(data), url=data["dashboard_url"], standalone=True
+        title=f"📊 {_summary_title(data)}",
+        description=_summary_text(data, esc),
+        url=data["dashboard_url"],
+        standalone=True,
     )
 
 
@@ -385,8 +397,15 @@ def _render_summary_pushover(envelope: Envelope) -> RenderedItem:
     )
 
 
-def _renderers(discord: t.Any, pushover: t.Any) -> dict[str, t.Any]:
-    return {DISCORD: discord, SLACK: discord, PUSHOVER: pushover}
+def _renderers(
+    chat: t.Callable[[Envelope, Escape], RenderedItem], pushover: t.Callable[[Envelope], RenderedItem]
+) -> dict[str, t.Any]:
+    """Register the chat renderer for Discord and Slack, each with the escape filter of its format."""
+    return {
+        DISCORD: lambda envelope: chat(envelope, escape_markdown),
+        SLACK: lambda envelope: chat(envelope, escape_mrkdwn),
+        PUSHOVER: pushover,
+    }
 
 
 for _spec in (
@@ -396,7 +415,7 @@ for _spec in (
         payload_schema=TicketSoldPayload,
         pii_fields=PII,
         internal_fields=INTERNAL,
-        renderers=_renderers(_render_ticket_sold_discord, _render_ticket_sold_pushover),
+        renderers=_renderers(_render_ticket_sold_chat, _render_ticket_sold_pushover),
     ),
     EventSpec(
         type=TICKET_CANCELLED,
@@ -404,7 +423,7 @@ for _spec in (
         payload_schema=TicketCancelledPayload,
         pii_fields=PII,
         internal_fields=INTERNAL,
-        renderers=_renderers(_render_ticket_cancelled_discord, _render_ticket_cancelled_pushover),
+        renderers=_renderers(_render_ticket_cancelled_chat, _render_ticket_cancelled_pushover),
     ),
     EventSpec(
         type=TICKET_REFUNDED,
@@ -412,19 +431,19 @@ for _spec in (
         payload_schema=TicketRefundedPayload,
         pii_fields=PII,
         internal_fields=INTERNAL,
-        renderers=_renderers(_render_ticket_refunded_discord, _render_ticket_refunded_pushover),
+        renderers=_renderers(_render_ticket_refunded_chat, _render_ticket_refunded_pushover),
     ),
     EventSpec(
         type=PAYMENT_DISPUTED,
         scopes=ORG,
         payload_schema=PaymentDisputedPayload,
-        renderers=_renderers(_render_dispute_discord, _render_dispute_pushover),
+        renderers=_renderers(_render_dispute_chat, _render_dispute_pushover),
     ),
     EventSpec(
         type=SERIES_PASS_SOLD,
         scopes=ORG,
         payload_schema=SeriesPassSoldPayload,
-        renderers=_renderers(_render_series_pass_discord, _render_series_pass_pushover),
+        renderers=_renderers(_render_series_pass_chat, _render_series_pass_pushover),
     ),
     EventSpec(
         type=RSVP_UPDATED,
@@ -432,25 +451,25 @@ for _spec in (
         payload_schema=RsvpUpdatedPayload,
         pii_fields=PII,
         internal_fields=INTERNAL,
-        renderers=_renderers(_render_rsvp_discord, _render_rsvp_pushover),
+        renderers=_renderers(_render_rsvp_chat, _render_rsvp_pushover),
     ),
     EventSpec(
         type=MEMBERSHIP_REQUEST_CREATED,
         scopes=ORG,
         payload_schema=MembershipRequestCreatedPayload,
-        renderers=_renderers(_render_membership_discord, _render_membership_pushover),
+        renderers=_renderers(_render_membership_chat, _render_membership_pushover),
     ),
     EventSpec(
         type=CONTACT_MESSAGE_RECEIVED,
         scopes=ORG,
         payload_schema=ContactMessageReceivedPayload,
-        renderers=_renderers(_render_contact_discord, _render_contact_pushover),
+        renderers=_renderers(_render_contact_chat, _render_contact_pushover),
     ),
     EventSpec(
         type=ORGANIZATION_SUMMARY,
         scopes=ORG,
         payload_schema=OrganizationSummaryPayload,
-        renderers=_renderers(_render_summary_discord, _render_summary_pushover),
+        renderers=_renderers(_render_summary_chat, _render_summary_pushover),
     ),
 ):
     register(_spec)

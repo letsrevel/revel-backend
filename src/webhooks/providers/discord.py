@@ -34,7 +34,17 @@ MAX_EMBEDS = 10
 MAX_TOTAL = 6000
 _BLANK = "​"  # Discord refuses empty field names and values.
 
+_MARKDOWN = re.compile(r"([\\*_~`|>#\-\[\]()<:])")
+
 Embed = dict[str, t.Any]
+
+
+def escape_markdown(text: str) -> str:
+    """Backslash-escape the characters Discord treats as markdown, so user text cannot format or link.
+
+    Discord drops the backslash before punctuation, so the escape is harmless where it is not needed.
+    """
+    return _MARKDOWN.sub(r"\\\1", text)
 
 
 def _invalid(what: str) -> InvalidCredentialsError:

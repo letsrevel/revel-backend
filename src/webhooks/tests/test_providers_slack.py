@@ -171,3 +171,10 @@ def test_discord_bold_becomes_slack_bold() -> None:
     body = _body(RenderedItem(title="t", description="New organization created: **Acme**."))
     assert body["blocks"][1]["text"]["text"] == "New organization created: *Acme*."
     assert "**" not in body["text"]
+
+
+def test_escape_mrkdwn() -> None:
+    from webhooks.providers.slack import escape_mrkdwn
+
+    assert escape_mrkdwn("*a* _b_ ~c~ `d` plain") == "*​a*​ _​b_​ ~​c~​ `​d`​ plain"
+    assert "*x*" not in _body(RenderedItem(title="t", description=f"**{escape_mrkdwn('**x**')}**"))["text"]
