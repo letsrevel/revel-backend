@@ -303,4 +303,9 @@ def test_render_slack_organization_keeps_the_owner_email_copyable() -> None:
     payload = {"organization_id": "o", "name": "Acme", "owner_email": "first_last@b.c", "organization_count": 4}
     description = _render(Destination.Provider.SLACK)(_event(co.ORGANIZATION_CREATED, payload))[1]
     assert "(owner: first_last@b.c)" in description
-    assert "​" not in description
+    assert "\u200b" not in description
+
+
+def test_render_discord_organization_escapes_the_owner_email() -> None:
+    payload = {"organization_id": "o", "name": "Acme", "owner_email": "_a_@b.c", "organization_count": 4}
+    assert "(owner: \\_a\\_@b.c)" in _render(DISCORD)(_event(co.ORGANIZATION_CREATED, payload))[1]

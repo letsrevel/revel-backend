@@ -270,7 +270,7 @@ Use the raw request body, not a parsed and serialised copy.
 - **Replay.** Refuse a timestamp more than 5 minutes away from your clock.
 - **Duplicates.** Delivery is at-least-once. The retry schedule spans about 22 hours of failed attempts, but a `429`
   pause does not use an attempt, so a delivery can arrive later than that. Keep each `webhook-id` that you handled for
-  the delivery retention period (`WEBHOOK_DELIVERY_RETENTION_DAYS`, default 30 days), and ignore a request with a known
+  the delivery retention period (at least 8 days; `WEBHOOK_DELIVERY_RETENTION_DAYS`, default 30), and ignore a request with a known
   id. The 5-minute tolerance alone does not stop duplicates, because each retry has a new timestamp.
 
 **Rotation.** `POST /destinations/{id}/rotate-secret` makes a new secret and returns it once. The new secret signs at once.

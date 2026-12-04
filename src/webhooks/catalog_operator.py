@@ -186,8 +186,9 @@ def _render_organization_created_pushover(envelope: Envelope) -> RenderedItem:
 
 def _render_organization_created_chat(envelope: Envelope, esc: Escape) -> RenderedItem:
     data = envelope["data"]
-    # Not escaped: Slack escaping adds zero-width spaces, and a copied address would then not match.
-    owner = f" (owner: {data['owner_email']})" if data.get("owner_email") else ""
+    # Slack escaping adds zero-width spaces, and a copied address would then not match. Discord escapes copy cleanly.
+    owner_esc = plain if esc is escape_mrkdwn else esc
+    owner = f" (owner: {owner_esc(data['owner_email'])})" if data.get("owner_email") else ""
     return RenderedItem(
         title="New organization",
         description=(

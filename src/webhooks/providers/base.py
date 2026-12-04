@@ -19,7 +19,7 @@ def truncate(text: str, limit: int) -> str:
         return ""
     cut = text[: limit - 1].rstrip()
     if (len(cut) - len(cut.rstrip("\\"))) % 2:
-        cut = cut[:-1]  # An odd trailing backslash would escape the ellipsis or the markup after it.
+        cut = cut[:-1].rstrip()  # An odd trailing backslash would escape the ellipsis or the markup after it.
     return cut + ELLIPSIS
 
 
