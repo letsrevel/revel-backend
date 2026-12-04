@@ -67,6 +67,22 @@ Consistency is key. We follow these standards to maintain a clean and readable c
 *   **Docstrings:** Use Google-style docstrings for all public modules, classes, functions, and methods.
 *   **Internationalization (i18n):** All user-facing strings must be wrapped with Django's translation utilities. See [i18n.md](i18n.md) for detailed guidelines on adding translatable strings and supporting new languages.
 
+## Restore-only releases
+
+`revelctl rollback` (in the infra repository) normally rolls back by image only. A release is **restore-only** when the
+previous release's code cannot run on the new schema. Examples: a migration drops or renames a column that older code
+reads, or the meaning of stored data changes. Additive migrations need no marker.
+
+To mark a release, add this bullet under `### Deployment` in the `## [X.Y.Z] - date` section of `CHANGELOG.md`:
+
+```markdown
+- **Restore-only:** <reason>
+```
+
+`revelctl` matches the line `- **Restore-only:** <reason>` (or `*` as the bullet) anywhere in the release section. The
+bold text and the wording must be exact. `revelctl` fails closed: it refuses the rollback when `CHANGELOG.md` is
+unreadable or has no `## [` section. See "Restore-only releases" in the infra `DEPLOY.md`.
+
 ## Reporting Security Vulnerabilities
 
 Please **do not** report security issues through public GitHub issues or pull

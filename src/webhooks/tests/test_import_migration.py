@@ -34,11 +34,23 @@ def _run() -> None:
 def _flags(user: bool, guest: bool, org: bool) -> None:
     """Store the old flags through the historical model, as a database that ran the old code holds them.
 
-    ``common/0028`` keeps the columns (phase 1 of #1685), so the real ``migration._flags`` can read them.
+    ``common/0029`` drops the columns (#1705); the ``legacy_flag_columns`` fixture adds them back for the test.
     """
     SiteSettings.get_solo()  # make sure the singleton row exists
     historical: t.Any = _historical_apps().get_model("common", "SiteSettings")
     historical.objects.update(notify_user_joined=user, notify_guest_user_joined=guest, notify_organization_created=org)
+
+
+@pytest.fixture(autouse=True)
+def legacy_flag_columns(db: t.Any) -> None:
+    """Recreate the flag columns that ``common/0029`` dropped, as a database at ``webhooks/0003`` holds them.
+
+    The import reads them through historical models. Postgres DDL is transactional, so the test rollback removes them.
+    """
+    with connection.cursor() as cursor:
+        for table in ("common_sitesettings", "common_historicalsitesettings"):
+            for flag in ("notify_user_joined", "notify_guest_user_joined", "notify_organization_created"):
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {flag} boolean NOT NULL DEFAULT false")
 
 
 @pytest.fixture

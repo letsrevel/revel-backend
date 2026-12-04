@@ -31,6 +31,11 @@ Bump level requested (may be empty): $ARGUMENTS
      explicit `patch` and tell the user why. CI (`release-check.yaml`) fails a patch release
      that adds migrations.
 
+   - **Restore-only check.** For each migration in that list, ask: can the previous release's code run on
+     this schema? If not (a drop or rename of something older code reads, or changed meaning of stored data),
+     the release section needs `- **Restore-only:** <reason>` under `### Deployment`. See "Restore-only
+     releases" in `CONTRIBUTING.md`. Add the marker only after the user confirms.
+
 4. **Compute the next version:** `uv version --bump <part> --dry-run --short` → `X.Y.Z`.
 
 5. **Cut the branch:** `git checkout -b release/vX.Y.Z` off the up-to-date `main`.

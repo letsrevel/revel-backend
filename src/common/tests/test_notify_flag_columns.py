@@ -1,4 +1,4 @@
-"""Phase 1 of the retirement of the SiteSettings ``notify_*`` flags (#1685, migration common/0028)."""
+"""Phase 2 of the retirement of the SiteSettings ``notify_*`` flags (#1705, migration common/0029)."""
 
 import pytest
 from django.db import connection
@@ -16,22 +16,19 @@ def test_model_no_longer_has_the_flags() -> None:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("table", TABLES)
-def test_columns_stay_with_a_database_default(table: str) -> None:
-    """Old containers still read and write the columns, and new inserts omit them: a default avoids NOT NULL errors."""
+def test_columns_are_dropped(table: str) -> None:
+    """Migration common/0029 drops the columns from both tables."""
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT column_name, column_default FROM information_schema.columns "
-            "WHERE table_name = %s AND column_name = ANY(%s)",
+            "SELECT column_name FROM information_schema.columns WHERE table_name = %s AND column_name = ANY(%s)",
             [table, list(FLAGS)],
         )
-        rows = dict(cursor.fetchall())
-    assert set(rows) == set(FLAGS)
-    assert all(default == "false" for default in rows.values())
+        assert cursor.fetchall() == []
 
 
 @pytest.mark.django_db
 def test_new_code_can_save_site_settings() -> None:
-    """The model omits the columns; the insert and the history row rely on the database default."""
+    """Saving works, including the history row, with the columns gone."""
     site = SiteSettings.get_solo()
     site.data_retention_days = 41
     site.save()
