@@ -37,13 +37,17 @@ def send_test(destination: Destination, *, total_timeout: float | None = None) -
     default time budget. ``total_timeout`` (seconds) can only lower that budget.
     The result and the logs never hold a URL, a token or a body.
     """
+    if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+        return TestResult(ok=False, error_class="ProviderDisabled")
     event = OutboundEvent(type=TEST_TYPE, payload={"message": TEST_MESSAGE}, created_at=timezone.now())
     try:
         provider = get_provider(destination.provider)
         item = catalog.render(event, destination)
         request = provider.build_requests(destination.get_credentials(), [(uuid.uuid4(), item)])[0]
         allow_private = bool(
-            settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS and destination.scope == Destination.Scope.OPERATOR
+            settings.WEBHOOKS_ALLOW_PRIVATE_TARGETS
+            and destination.scope == Destination.Scope.OPERATOR
+            and destination.provider != Destination.Provider.GENERIC
         )
         response = safe_request(
             "POST",

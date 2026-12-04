@@ -112,8 +112,14 @@ class TestFormWidgets:
     @NO_MANIFEST_STORAGE
     def test_add_page_shows_each_provider_condition(self, admin_client: Client) -> None:
         html = html_unescape(admin_client.get(reverse("admin:webhooks_destination_add")).content.decode())
-        for provider in Destination.Provider:
+        for provider in PROVIDER_FIELDS:
             assert f"provider === '{provider.value}'" in html
+
+    def test_generic_is_not_an_admin_choice(self) -> None:
+        """Generic is for organizations. The add form never offers it (and no credential field exists for it)."""
+        form = DestinationAdminForm()
+        assert Destination.Provider.GENERIC not in {value for value, _label in form.fields["provider"].choices}
+        assert Destination.Provider.GENERIC not in PROVIDER_FIELDS
 
     @NO_MANIFEST_STORAGE
     def test_provider_is_fixed_after_creation(self, admin_client: Client) -> None:

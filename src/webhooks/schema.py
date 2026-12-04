@@ -29,6 +29,13 @@ class SlackCredentialsIn(Schema):
     url: str
 
 
+class GenericCredentialsIn(Schema):
+    """Generic signed webhook credentials. Revel makes the signing secret: it cannot be sent."""
+
+    provider: t.Literal["generic"]
+    url: str
+
+
 class PushoverCredentialsIn(Schema):
     """Pushover credentials."""
 
@@ -53,6 +60,13 @@ class SlackCredentialsPatch(Schema):
     url: str | None = None
 
 
+class GenericCredentialsPatch(Schema):
+    """Partial generic credentials: a field left out keeps the stored value."""
+
+    provider: t.Literal["generic"]
+    url: str | None = None
+
+
 class PushoverCredentialsPatch(Schema):
     """Partial Pushover credentials: a field left out keeps the stored value."""
 
@@ -63,10 +77,12 @@ class PushoverCredentialsPatch(Schema):
 
 
 CredentialsIn = t.Annotated[
-    DiscordCredentialsIn | SlackCredentialsIn | PushoverCredentialsIn, Field(discriminator="provider")
+    DiscordCredentialsIn | SlackCredentialsIn | PushoverCredentialsIn | GenericCredentialsIn,
+    Field(discriminator="provider"),
 ]
 CredentialsPatch = t.Annotated[
-    DiscordCredentialsPatch | SlackCredentialsPatch | PushoverCredentialsPatch, Field(discriminator="provider")
+    DiscordCredentialsPatch | SlackCredentialsPatch | PushoverCredentialsPatch | GenericCredentialsPatch,
+    Field(discriminator="provider"),
 ]
 
 
@@ -158,6 +174,22 @@ class DestinationSchema(ModelSchema):
             "created_at",
             "updated_at",
         ]
+
+
+class DestinationCreatedSchema(DestinationSchema):
+    """The response to a create. ``secret`` is the signing secret of a generic destination. It is shown only here."""
+
+    secret: str | None = Field(
+        default=None,
+        description="The signing secret of a generic destination. This is the only time it is shown. "
+        "Null for other providers.",
+    )
+
+
+class RotatedSecretSchema(Schema):
+    """The new signing secret after a rotation. It is shown only in this response."""
+
+    secret: str
 
 
 class AttendeeNamesTermsSchema(Schema):

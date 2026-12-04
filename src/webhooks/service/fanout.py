@@ -41,6 +41,8 @@ def _matching_destination_ids(event: OutboundEvent) -> list[UUID]:
     """Return the ids of the enabled destinations that subscribe to the event and are in scope."""
     spec = CATALOG[event.type]
     destinations = Destination.objects.filter(enabled=True, event_types__contains=[event.type])
+    if not settings.WEBHOOKS_GENERIC_ENABLED:
+        destinations = destinations.exclude(provider=Destination.Provider.GENERIC)
     if Destination.Scope.OPERATOR in spec.scopes:
         scope_filter = destinations.filter(scope=Destination.Scope.OPERATOR)
     else:

@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Webhooks: organizations can add a `generic` destination that receives each event as a signed JSON POST at their own HTTPS endpoint. Requests follow the Standard Webhooks signing scheme. The signing secret is shown once, at creation and at rotation; after a rotation the previous secret stays valid for 24 hours. Failed requests are retried 7 times over about 22 hours. The feature is off until `WEBHOOKS_GENERIC_ENABLED` is set (#1684).
+
 ### Removed
 
 - The `notify_user_joined`, `notify_guest_user_joined` and `notify_organization_created` columns of `common_sitesettings` and `common_historicalsitesettings` (migration `common` 0029, phase 2 of #1685). Rollback to 3.7.x is image-only. Rollback to 3.6.x reads these columns. Reversing this migration re-adds them with every flag false, so the old values come back only from a database restore (#1705).
@@ -19,6 +23,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
+- Webhooks: Markdown in user-supplied names (organization, event, tier, attendee) no longer renders in Discord and Slack messages (#1693).
+- Webhooks: disabling a destination no longer overwrites failure counters written at the same time, and admin bulk enable/disable takes row locks in a stable order (#1696).
 - CI: a release that adds migrations since the previous tag must be at least a minor bump. The new `release-bump` job checks release PRs, and `release.yaml` re-checks before it tags. The `/release` command never proposes a patch bump in this case (#1712).
 
 ## [3.7.0] - 2026-12-04

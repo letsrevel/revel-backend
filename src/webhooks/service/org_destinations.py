@@ -3,10 +3,13 @@
 A create and a target change tell the organization owner (see ``org_notifications``).
 """
 
+import datetime
 import typing as t
 
+import structlog
 from django.conf import settings
 from django.db import transaction
+from django.http import Http404
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -25,6 +28,7 @@ from webhooks.exceptions import (
     ProviderMismatchError,
 )
 from webhooks.models import Destination
+from webhooks.providers.generic import new_secret
 from webhooks.schema import AttendeeNamesTermsSchema
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.destinations import (
@@ -37,6 +41,10 @@ from webhooks.service.destinations import (
 )
 from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
 from webhooks.service.test_send import TestResult, send_test
+
+logger = structlog.get_logger(__name__)
+
+SECRET_ROTATION_WINDOW = datetime.timedelta(hours=24)
 
 
 def _operator_locked() -> DisabledByOperatorError:
@@ -61,7 +69,7 @@ def validate_event_types(types: list[str]) -> list[str]:
 
 
 # Credential keys that are settings, not the target: changing only these raises no owner alert.
-_NON_TARGET_KEYS = frozenset({"priority"})
+_NON_TARGET_KEYS = frozenset({"priority", "secret", "previous_secret", "previous_valid_until"})
 
 
 def _target_credentials(credentials: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -211,7 +219,10 @@ def create_destination(
         InvalidCredentialsError: The credentials are not valid. Nothing is saved.
         DestinationLimitError: The organization has the maximum number of destinations.
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
+        Http404: The provider is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
+    if provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+        raise Http404
     destination = Destination(
         scope=Destination.Scope.ORGANIZATION,
         organization=organization,
@@ -225,6 +236,9 @@ def create_destination(
     )
     if include_attendee_names:
         _check_attendee_names_gate(accept_attendee_names_terms_version)  # Fail before the online credential check.
+    if provider == Destination.Provider.GENERIC:
+        # The server makes the signing secret. A caller key of that name is stripped in apply_credentials.
+        destination.set_credentials({"secret": new_secret()})
     _apply_credentials(destination, credentials)
     with transaction.atomic():
         Organization.objects.select_for_update().get(pk=organization.pk)
@@ -236,6 +250,16 @@ def create_destination(
         destination.save()
         notify_destination_changed(destination, ACTION_CREATED)
     return destination
+
+
+def created_secret(destination: Destination) -> str | None:
+    """Return the signing secret of a generic destination, or None for another provider.
+
+    Call it only to build the response of the create request: this is the one time the caller sees the secret.
+    """
+    if destination.provider != Destination.Provider.GENERIC:
+        return None
+    return t.cast(str, destination.get_credentials()["secret"])
 
 
 def update_destination(
@@ -310,6 +334,37 @@ def update_destination(
         if target_changed:
             notify_destination_changed(destination, ACTION_TARGET_CHANGED)
     return target_changed
+
+
+def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
+    """Make a new signing secret for a generic destination. Return it: the caller shows it once.
+
+    The old secret keeps signing next to the new one for 24 hours. A second rotation inside that window drops the
+    oldest secret at once. The credentials are read from the locked row, so a parallel credential update cannot
+    bring the old secret back.
+
+    Raises:
+        ProviderMismatchError: The destination is not a generic one.
+        DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+    """
+    if destination.provider != Destination.Provider.GENERIC:
+        raise ProviderMismatchError(str(_("The credentials are for another provider.")))
+    with transaction.atomic():
+        locked = lock_enabled_state(destination)
+        if locked.disabled_reason == DISABLED_BY_ADMIN:
+            raise _operator_locked()
+        credentials = locked.get_credentials()
+        secret = new_secret()
+        credentials["previous_secret"] = credentials["secret"]
+        credentials["previous_valid_until"] = (timezone.now() + SECRET_ROTATION_WINDOW).isoformat()
+        credentials["secret"] = secret
+        destination.set_credentials(credentials)
+        destination._change_reason = "secret rotated"  # type: ignore[attr-defined]  # simple_history reads it.
+        destination.save(update_fields=["credentials", "updated_at"])
+    logger.info(
+        "webhooks_secret_rotated", destination_id=str(destination.pk), actor_id=str(actor.pk) if actor else None
+    )
+    return secret
 
 
 def enable_destination(destination: Destination) -> None:

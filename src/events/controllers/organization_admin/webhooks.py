@@ -7,16 +7,19 @@ the app-token allow-list. The credentials are write-only and no response carries
 import typing as t
 from uuid import UUID
 
+from django.conf import settings
 from django.db.models import QuerySet
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from ninja import Query
 from ninja_extra import route
+from ninja_extra.context import RouteContext
 from ninja_extra.pagination import PageNumberPaginationExtra, PaginatedResponseSchema, paginate
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.permissions import NotImpersonated
-from common.throttling import UserDefaultThrottle, WebhookTestSendThrottle, WriteThrottle
+from common.throttling import UserDefaultThrottle, WebhookSecretRotateThrottle, WebhookTestSendThrottle, WriteThrottle
 from events.controllers.permissions import OrganizationPermission
 from webhooks import schema
 from webhooks.exception_handlers import WebhookErrorSchema
@@ -41,12 +44,20 @@ WRITE_PERMISSIONS = [OrgWebhooksEnabled(), OrganizationPermission("manage_webhoo
 class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     """Manage the webhook destinations of an organization."""
 
+    def _destinations(self, slug: str) -> QuerySet[Destination]:
+        """Return the organization destinations. Generic ones are hidden while ``WEBHOOKS_GENERIC_ENABLED`` is off."""
+        queryset = self.get_one(slug).webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION)
+        if not settings.WEBHOOKS_GENERIC_ENABLED:
+            queryset = queryset.exclude(provider=Destination.Provider.GENERIC)
+        return queryset
+
+    def _no_store(self) -> None:
+        """Mark the response as not cacheable: its body holds a signing secret."""
+        t.cast(HttpResponse, t.cast(RouteContext, self.context).response)["Cache-Control"] = "no-store"
+
     def get_destination(self, slug: str, destination_id: UUID) -> Destination:
         """Return an organization destination. A destination of another organization is a 404."""
-        organization = self.get_one(slug)
-        return get_object_or_404(
-            organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION), pk=destination_id
-        )
+        return get_object_or_404(self._destinations(slug), pk=destination_id)
 
     @route.get(
         "/event-types",
@@ -78,17 +89,21 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     )
     def list_destinations(self, slug: str) -> QuerySet[Destination]:
         """List the destinations of the organization (there is a small maximum, so no pagination)."""
-        organization = self.get_one(slug)
-        return organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).order_by("created_at")
+        return self._destinations(slug).order_by("created_at")
 
     @route.post(
         "/destinations",
         url_name="create_webhook_destination",
-        response={201: schema.DestinationSchema, **ERRORS},
+        response={201: schema.DestinationCreatedSchema, **ERRORS},
         permissions=WRITE_PERMISSIONS,
     )
-    def create_destination(self, slug: str, payload: schema.DestinationCreateSchema) -> tuple[int, Destination]:
-        """Create a destination. The credentials are checked first and are never returned."""
+    def create_destination(
+        self, slug: str, payload: schema.DestinationCreateSchema
+    ) -> tuple[int, schema.DestinationCreatedSchema]:
+        """Create a destination. The credentials are checked first and are never returned.
+
+        A generic destination also returns its signing secret. This is the only time the secret is shown.
+        """
         organization = self.get_one(slug)
         destination = org_destinations.create_destination(
             organization,
@@ -104,7 +119,10 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
             include_attendee_names=payload.include_attendee_names,
             accept_attendee_names_terms_version=payload.accept_attendee_names_terms_version,
         )
-        return 201, destination
+        self._no_store()
+        created = schema.DestinationCreatedSchema.model_validate(destination, from_attributes=True)
+        created.secret = org_destinations.created_secret(destination)
+        return 201, created
 
     @route.get(
         "/destinations/{destination_id}",
@@ -193,6 +211,23 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         """
         result = org_destinations.test_destination(self.get_destination(slug, destination_id))
         return schema.TestSendResultSchema(ok=result.ok, error_class=result.error_class, status=result.status)
+
+    @route.post(
+        "/destinations/{destination_id}/rotate-secret",
+        url_name="rotate_webhook_destination_secret",
+        response={200: schema.RotatedSecretSchema, 400: WebhookErrorSchema},
+        permissions=WRITE_PERMISSIONS,
+        throttle=WebhookSecretRotateThrottle(),
+    )
+    def rotate_destination_secret(self, slug: str, destination_id: UUID) -> schema.RotatedSecretSchema:
+        """Make a new signing secret for a generic destination. This is the only time the new secret is shown.
+
+        The old secret keeps signing next to the new one for 24 hours.
+        """
+        destination = self.get_destination(slug, destination_id)
+        secret = org_destinations.rotate_secret(destination, self.user())
+        self._no_store()
+        return schema.RotatedSecretSchema(secret=secret)
 
     @route.get(
         "/destinations/{destination_id}/deliveries",

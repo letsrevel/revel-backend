@@ -129,6 +129,11 @@ class DestinationAdminForm(EditGuardForm):
         elif not self.instance._state.adding and "provider" in self.fields:  # Absent when the user cannot change it.
             # Fixed after creation. Disabled, not readonly: Unfold builds its Alpine conditions from the form inputs.
             self.fields["provider"].disabled = True
+        if "provider" in self.fields and self.instance.provider != Destination.Provider.GENERIC:
+            # Generic is for organizations only: an operator destination never uses it.
+            provider_field = t.cast(forms.ChoiceField, self.fields["provider"])
+            choices = t.cast(t.Iterable[tuple[str, str]], provider_field.choices)
+            provider_field.choices = [c for c in choices if c[0] != Destination.Provider.GENERIC]
 
     def clean_timezone(self) -> str:
         """Refuse a name that is not an IANA time zone: the summary task could not compute its periods."""
@@ -331,7 +336,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     @action(description=_("Disable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
     def disable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
         count = 0
-        # The admin request is one transaction (ATOMIC_REQUESTS), so the row locks add up: take them in pk order (#1696).
+        # The admin request is one transaction (ATOMIC_REQUESTS), so the row locks add up: lock in pk order (#1696).
         for destination in queryset.order_by("pk"):
             destination_service.disable_by_admin(destination)
             count += 1

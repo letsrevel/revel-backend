@@ -4,17 +4,23 @@ import typing as t
 from collections.abc import Iterable
 
 from django.db import transaction
+from django.utils import timezone
 
+from common.safe_http import SafeHTTPError, resolve_target
 from webhooks.models import Delivery, Destination
+from webhooks.providers.generic import previous_secret_expired
 from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.delivery_outcome import ACTIVE
 from webhooks.service.org_notifications import notify_destination_disabled
+from webhooks.types import InvalidCredentialsError
 
 DISABLED_BY_ADMIN = "disabled by an admin"
 DISABLED_BY_ORGANIZATION = "disabled by the organization"
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
+# Keys the server owns. A caller cannot set them; only the service writes them.
+SERVER_OWNED_KEYS = frozenset({"secret", "previous_secret", "previous_valid_until"})
 
 
 def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABLED_BY_ADMIN) -> None:
@@ -121,12 +127,31 @@ def apply_credentials(destination: Destination, submitted: dict[str, t.Any], cle
     """
     provider = get_provider(destination.provider)
     stored: dict[str, t.Any] = destination.get_credentials() if destination.credentials else {}
-    merged = {**stored, **{key: value for key, value in submitted.items() if value not in (None, "")}}
+    accepted = {key: value for key, value in submitted.items() if key not in SERVER_OWNED_KEYS}
+    merged = {**stored, **{key: value for key, value in accepted.items() if value not in (None, "")}}
     merged.update(dict.fromkeys(clear))
+    if previous_secret_expired(merged, timezone.now()):
+        merged["previous_secret"] = merged["previous_valid_until"] = None  # Drop an expired or unreadable pair.
     normalised = provider.validate_credentials(merged)
     if destination.provider == Destination.Provider.PUSHOVER and any(
         normalised[name] != stored.get(name) for name in _ONLINE_CHECKED_FIELDS
     ):
         validate_pushover_credentials(normalised)
+    if destination.provider == Destination.Provider.GENERIC and normalised["url"] != stored.get("url"):
+        _check_generic_target(normalised["url"])
     destination.set_credentials(normalised)
     destination.target_hint = provider.target_hint(normalised)
+
+
+def _check_generic_target(url: str) -> None:
+    """Resolve the URL of a generic destination and refuse a target that policy forbids.
+
+    A refused or unresolvable target is a bad credential (400), not a provider outage.
+
+    Raises:
+        InvalidCredentialsError: The host does not resolve, or it resolves to an address that is not allowed.
+    """
+    try:
+        resolve_target(url)
+    except SafeHTTPError:
+        raise InvalidCredentialsError("Invalid generic credentials: url target is not allowed") from None

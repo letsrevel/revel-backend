@@ -37,6 +37,7 @@ class RenderedItem:
     url: str | None = None
     fields: tuple[tuple[str, str], ...] = ()
     standalone: bool = False  # Never coalesced with other items into one message (a summary keeps its body).
+    envelope: Envelope | None = field(default=None, repr=False)  # Set for the generic provider only.
 
 
 Renderer = Callable[[Envelope], RenderedItem]
@@ -48,7 +49,7 @@ class OutgoingRequest:
 
     url: str = field(repr=False)
     body: bytes = field(repr=False)
-    headers: Mapping[str, str]
+    headers: Mapping[str, str] = field(repr=False)
     delivery_ids: tuple[UUID, ...]
     allowed_hosts: Collection[str] | None = None
     path_pattern: re.Pattern[str] | None = None

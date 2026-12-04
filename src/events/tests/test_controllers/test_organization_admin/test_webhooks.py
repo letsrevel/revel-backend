@@ -14,11 +14,12 @@ from api.api import api
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.safe_http import SafeNetworkError
 from common.tests.test_not_impersonated import impersonated_client
-from common.throttling import WebhookTestSendThrottle
+from common.throttling import WebhookSecretRotateThrottle, WebhookTestSendThrottle
 from events.controllers.organization_admin import OrganizationAdminWebhooksController
 from events.models import Organization, OrganizationStaff, PermissionMap, PermissionsSchema
 from oauth.tests.test_scope_coverage import APP_TOKEN_CONTROLLERS, ROUTES
 from webhooks.models import Delivery, Destination
+from webhooks.providers.generic import new_secret
 from webhooks.service.delivery import drain_destination
 from webhooks.service.destinations import DISABLED_BY_ADMIN
 from webhooks.tests.helpers import make_delivery, make_destination, response
@@ -170,7 +171,7 @@ def test_impersonated_session_can_read(
 
 def test_controller_is_session_only() -> None:
     routes = [r for r in ROUTES if r.controller is OrganizationAdminWebhooksController]
-    assert len(routes) == 11
+    assert len(routes) == 12
     assert all(isinstance(r.auth, I18nJWTAuth) and not isinstance(r.auth, ScopedJWTAuth) for r in routes)
     assert "OrganizationAdminWebhooksController" not in APP_TOKEN_CONTROLLERS
 
@@ -613,3 +614,157 @@ def test_deliveries_query_count_is_flat(
         make_delivery(destination, f"m{i}")
     with django_assert_max_num_queries(12):
         assert organization_owner_client.get(f"{base}/destinations/{destination.pk}/deliveries").status_code == 200
+
+
+# --- generic provider: secret, rotation, flag ---------------------------------------------------------------
+
+GENERIC_URL = "https://hooks.example.com/x?token=abc"
+GENERIC_URL_2 = "https://hooks.example.com/y?token=def"
+
+
+def _generic(url: str = GENERIC_URL, **extra: t.Any) -> dict[str, t.Any]:
+    return {"provider": "generic", "url": url, **extra}
+
+
+@pytest.fixture(autouse=True)
+def _resolve_ok() -> t.Iterator[t.Any]:
+    """Do not touch DNS: the save-time target check is a mock."""
+    with patch("webhooks.service.destinations.resolve_target") as mock:
+        yield mock
+
+
+@pytest.fixture
+def generic_on(settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+
+
+@pytest.fixture
+def generic_destination(generic_on: None, organization_owner_client: Client, base: str) -> tuple[Destination, str]:
+    result = _call(organization_owner_client, "post", f"{base}/destinations", {"name": "g", "credentials": _generic()})
+    assert result.status_code == 201, result.content
+    return Destination.objects.get(pk=result.json()["id"]), result.json()["secret"]
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_create_generic_returns_the_secret_once(organization_owner_client: Client, base: str) -> None:
+    supplied = new_secret()
+    result = _call(
+        organization_owner_client,
+        "post",
+        f"{base}/destinations",
+        {"name": "g", "credentials": _generic(secret=supplied)},
+    )
+    assert result.status_code == 201, result.content
+    assert result["Cache-Control"] == "no-store"
+    secret = result.json()["secret"]
+    stored = Destination.objects.get(pk=result.json()["id"]).get_credentials()
+    assert secret.startswith("whsec_")
+    assert secret == stored["secret"]
+    assert secret != supplied  # a caller-supplied secret is ignored
+    assert "credentials" not in result.json()
+
+
+def test_create_non_generic_has_no_secret(organization_owner_client: Client, base: str) -> None:
+    result = _call(organization_owner_client, "post", f"{base}/destinations", {"name": "n", "credentials": _discord()})
+    assert result.status_code == 201, result.content
+    assert result.json()["secret"] is None
+
+
+def test_generic_secret_is_never_in_later_responses(
+    organization_owner_client: Client, base: str, generic_destination: tuple[Destination, str]
+) -> None:
+    destination, secret = generic_destination
+    url = f"{base}/destinations/{destination.pk}"
+    patched = _call(
+        organization_owner_client, "patch", url, {"credentials": {"provider": "generic", "url": GENERIC_URL_2}}
+    )
+    assert patched.status_code == 200, patched.content
+    for result in (
+        organization_owner_client.get(url),
+        organization_owner_client.get(f"{base}/destinations"),
+        patched,
+    ):
+        assert result.status_code == 200
+        assert secret not in result.content.decode()
+        assert "secret" not in str(result.json())
+    assert Destination.objects.get(pk=destination.pk).get_credentials()["secret"] == secret
+
+
+def test_rotate_secret(
+    organization_owner_client: Client, base: str, generic_destination: tuple[Destination, str]
+) -> None:
+    destination, old = generic_destination
+    result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/rotate-secret")
+    assert result.status_code == 200, result.content
+    assert result["Cache-Control"] == "no-store"
+    new = result.json()["secret"]
+    assert new.startswith("whsec_")
+    assert new != old
+    stored = Destination.objects.get(pk=destination.pk).get_credentials()
+    assert stored["secret"] == new
+    assert stored["previous_secret"] == old
+    for later in (
+        organization_owner_client.get(f"{base}/destinations/{destination.pk}"),
+        organization_owner_client.get(f"{base}/destinations"),
+    ):
+        body = later.content.decode()
+        assert old not in body
+        assert new not in body
+
+
+def test_rotate_secret_of_non_generic_is_400(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/rotate-secret")
+    assert result.status_code == 400
+    assert result.json()["code"] == "provider_mismatch"
+
+
+def test_generic_is_hidden_while_the_flag_is_off(
+    organization_owner_client: Client,
+    base: str,
+    generic_destination: tuple[Destination, str],
+    destination: Destination,
+    settings: t.Any,
+) -> None:
+    generic, _secret = generic_destination
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+    assert organization_owner_client.get(f"{base}/destinations/{generic.pk}").status_code == 404
+    assert organization_owner_client.post(f"{base}/destinations/{generic.pk}/rotate-secret").status_code == 404
+    listed = organization_owner_client.get(f"{base}/destinations").json()
+    assert [item["id"] for item in listed] == [str(destination.pk)]
+    created = _call(
+        organization_owner_client, "post", f"{base}/destinations", {"name": "g2", "credentials": _generic()}
+    )
+    assert created.status_code == 404
+    assert organization_owner_client.post(f"{base}/destinations/{destination.pk}/disable").status_code == 200
+
+
+def test_rotate_secret_has_its_own_throttle() -> None:
+    assert WebhookSecretRotateThrottle.scope == "webhook_secret_rotate"
+    operations = [
+        operation
+        for _prefix, router in api._routers  # noqa: SLF001
+        if getattr(router, "controller_class", None) is OrganizationAdminWebhooksController
+        for path, path_view in router.path_operations.items()
+        for operation in path_view.operations
+        if path.endswith("/rotate-secret")
+    ]
+    assert len(operations) == 1
+    assert any(isinstance(throttle, WebhookSecretRotateThrottle) for throttle in operations[0].throttle_objects)
+
+
+def test_rotate_secret_refused_without_permission_or_when_impersonated(
+    organization_staff_client: Client,
+    organization_owner_user: RevelUser,
+    superuser: RevelUser,
+    base: str,
+    generic_destination: tuple[Destination, str],
+) -> None:
+    destination, secret = generic_destination
+    url = f"{base}/destinations/{destination.pk}/rotate-secret"
+    assert organization_staff_client.post(url).status_code == 403
+    result = impersonated_client(organization_owner_user, superuser).post(url)
+    assert result.status_code == 403
+    assert result.json()["code"] == "impersonated_session"
+    assert Destination.objects.get(pk=destination.pk).get_credentials()["secret"] == secret
