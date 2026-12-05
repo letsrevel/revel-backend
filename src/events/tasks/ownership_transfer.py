@@ -197,12 +197,15 @@ def _addresses(transfer: OrganizationOwnershipTransfer, audience: tuple[str, ...
 
 
 def _link_lifetime(transfer: OrganizationOwnershipTransfer, purpose: str) -> timedelta:
-    """Confirm and offer links live until the step expires; cancel links until the transfer can end, plus slack."""
+    """Confirm and offer links live until the step expires (zero when it has: no link is sent).
+
+    Cancel links live until the transfer can end, plus slack.
+    """
     now = timezone.now()
     if purpose == Purpose.CANCEL:
         deadline = transfer.completes_at or transfer.expires_at or now
         return max(deadline - now, timedelta(0)) + CANCEL_LINK_SLACK
-    return max((transfer.expires_at or now) - now, timedelta(minutes=1))
+    return max((transfer.expires_at or now) - now, timedelta(0))
 
 
 def _format_values(transfer: OrganizationOwnershipTransfer) -> dict[str, str]:
@@ -250,8 +253,9 @@ def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
     base_url = SiteSettings.get_solo().frontend_base_url.rstrip("/")
     for address in _addresses(transfer, notice.audience):
         link_url = ""
-        if notice.link is not None:
-            raw = OwnershipTransferToken.issue(transfer, notice.link, _link_lifetime(transfer, notice.link))
+        lifetime = _link_lifetime(transfer, notice.link) if notice.link is not None else timedelta(0)
+        if notice.link is not None and lifetime > timedelta(0):
+            raw = OwnershipTransferToken.issue(transfer, notice.link, lifetime)
             link_url = f"{base_url}{notice.link_path}?token={raw}"
         with translation.override(recipient_language(address)):
             values = _format_values(transfer)

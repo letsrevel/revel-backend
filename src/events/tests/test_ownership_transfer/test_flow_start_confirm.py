@@ -280,6 +280,18 @@ def test_expired_confirm_token_is_refused(org: Organization) -> None:
     assert transfer.status == Status.PENDING_CONFIRMATION
 
 
+def test_confirm_after_transfer_deadline_is_refused_with_a_live_token(org: Organization) -> None:
+    transfer, raw = _pending_with_token(org)
+    OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).update(
+        expires_at=timezone.now() - timedelta(seconds=5)
+    )
+    with pytest.raises(OwnershipTransferError) as exc:
+        flow.confirm_transfer(raw)
+    assert exc.value.code == "invalid_token"
+    transfer.refresh_from_db()
+    assert transfer.status == Status.PENDING_CONFIRMATION
+
+
 def test_confirm_token_of_a_cancelled_transfer_is_refused(org: Organization) -> None:
     transfer, raw = _pending_with_token(org)
     transfer.status = Status.CANCELLED

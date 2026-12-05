@@ -181,6 +181,17 @@ def test_unverified_email_is_refused(
     assert _accept(recipient, offer_token).status == Status.ACCEPTED
 
 
+def test_accept_after_transfer_deadline_is_refused_with_a_live_token(
+    recipient: RevelUser, offered: OrganizationOwnershipTransfer, offer_token: str
+) -> None:
+    OrganizationOwnershipTransfer.objects.filter(pk=offered.pk).update(expires_at=timezone.now() - timedelta(seconds=5))
+    with pytest.raises(OwnershipTransferError) as exc:
+        _accept(recipient, offer_token)
+    assert exc.value.code == "invalid_token"
+    offered.refresh_from_db()
+    assert offered.status == Status.OFFERED
+
+
 def test_other_email_is_refused(
     django_user_model: type[RevelUser], recipient: RevelUser, offered: OrganizationOwnershipTransfer, offer_token: str
 ) -> None:

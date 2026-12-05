@@ -8,7 +8,7 @@ Password and TOTP checks run before any ``transaction.atomic`` block: their fail
 refusal. Lock order: user rows, then the organization, then the transfer row.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import structlog
@@ -202,15 +202,20 @@ def _start_locked(
     return transfer
 
 
+def _past_deadline(transfer: OrganizationOwnershipTransfer, now: datetime) -> bool:
+    """True when the step's deadline has passed, even if the expiry sweep has not run yet."""
+    return transfer.expires_at is not None and transfer.expires_at <= now
+
+
 @transaction.atomic
 def confirm_transfer(raw_token: str) -> OrganizationOwnershipTransfer:
     """The owner confirms from their mailbox: the offer goes to the recipient."""
     require_feature()
     transfer = _lock_transfer_of_link(raw_token, (Purpose.CONFIRM,))
     _take_token(raw_token, (Purpose.CONFIRM,), burn=True)
-    if transfer.status != Status.PENDING_CONFIRMATION:
-        raise _invalid_link()
     now = timezone.now()
+    if transfer.status != Status.PENDING_CONFIRMATION or _past_deadline(transfer, now):
+        raise _invalid_link()
     transfer.status = Status.OFFERED
     transfer.confirmed_at = transfer.offered_at = now
     transfer.expires_at = now + OFFER_LIFETIME
@@ -274,7 +279,7 @@ def _accept_locked(user: RevelUser, raw_token: str, disconnect_integrations: boo
     user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
     organization = Organization.objects.select_for_update().get(pk=org_id)
     transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
-    if transfer.status != Status.OFFERED:
+    if transfer.status != Status.OFFERED or _past_deadline(transfer, timezone.now()):
         raise _invalid_link()
     if not user.email_verified or user.email.lower() != transfer.recipient_email:
         raise OwnershipTransferError(

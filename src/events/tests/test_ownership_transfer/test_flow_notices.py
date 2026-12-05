@@ -2,14 +2,16 @@
 
 import re
 import typing as t
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from common.models import SiteSettings
-from events.models import Organization, OrganizationOwnershipTransfer
+from events.models import Organization, OrganizationOwnershipTransfer, OwnershipTransferToken
 from events.service.organization_service import ownership_transfer_flow as flow
 from events.tasks.ownership_transfer import NOTICE_KINDS, send_ownership_transfer_notice
 from events.tests.test_ownership_transfer.flow_helpers import Status, make_org, make_transfer, make_user
@@ -69,6 +71,25 @@ def test_offer_goes_to_recipient_only_and_its_token_previews(org: Organization) 
     mails = _send(transfer, "offer")
     assert _to(mails) == [RECIPIENT_EMAIL]
     assert flow.preview_offer(_token(mails[0])).pk == transfer.pk
+
+
+def test_link_never_outlives_the_transfer_deadline(org: Organization) -> None:
+    transfer = make_transfer(
+        org, Status.OFFERED, recipient_email=RECIPIENT_EMAIL, expires_at=timezone.now() + timedelta(seconds=20)
+    )
+    mails = _send(transfer, "offer")
+    token = OwnershipTransferToken.objects.get(transfer=transfer)
+    assert token.expires_at < timezone.now() + timedelta(seconds=30)  # not stretched to the old one-minute floor
+    assert _to(mails) == [RECIPIENT_EMAIL]
+
+
+def test_no_link_is_sent_when_the_deadline_has_passed(org: Organization) -> None:
+    transfer = make_transfer(
+        org, Status.OFFERED, recipient_email=RECIPIENT_EMAIL, expires_at=timezone.now() - timedelta(seconds=5)
+    )
+    mails = _send(transfer, "offer")
+    assert not OwnershipTransferToken.objects.filter(transfer=transfer).exists()
+    assert TOKEN_RE.search(mails[0]["body"]) is None
 
 
 def test_started_goes_to_contacts_not_recipient_and_dedupes(org: Organization, owner: RevelUser) -> None:
