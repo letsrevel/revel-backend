@@ -18,8 +18,8 @@ from events.models import (
     OrganizationToken,
 )
 from events.models.organization import PermissionMap, PermissionsSchema, _get_default_permissions
-from events.service.organization_service import tokens as token_service
 from events.service.organization_service import ownership_transfer_flow as flow
+from events.service.organization_service import tokens as token_service
 from events.tests.test_ownership_transfer.flow_helpers import (
     CaptureOnCommit,
     Role,
