@@ -1,0 +1,105 @@
+# Organization Ownership Transfer
+
+An organization has one owner (`Organization.owner`). The owner can give the organization to another person.
+A platform administrator can also move it at once from the Django admin. Both paths change the owner in one
+function, `_apply_ownership_change`, and both write an `OrganizationOwnershipTransfer` row. That row is the audit
+record. No path deletes it.
+
+Code:
+
+- `events/models/ownership_transfer.py`: the transfer row and `OwnershipTransferToken`.
+- `events/service/organization_service/ownership_transfer.py`: recipient checks, the owner change, the admin path.
+- `events/service/organization_service/ownership_transfer_flow.py`: the owner-driven flow.
+- `events/tasks/ownership_transfer.py`: the notice emails and the beat task.
+- `events/controllers/organization_admin/ownership_transfer.py`, `events/controllers/ownership_transfers.py`: the API.
+
+## Feature flag
+
+`FEATURE_ORGANIZATION_TRANSFER` (default `False`). While it is off:
+
+- Every transfer endpoint answers 404.
+- The flow sends no email.
+- The beat task `events.complete_due_ownership_transfers` returns at once.
+
+The admin path does not use the flag. Account deletion cancels open transfers also while the flag is off.
+
+## The owner-driven flow
+
+```
+pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accepted --(48 h, beat task)--> completed
+       any open state --> cancelled | expired          accepted --(a final check fails)--> failed
+```
+
+1. **Start.** The owner types the recipient's email address two times. The owner selects if they stay as staff or
+   leave. The owner enters the password, and a TOTP code when two-factor authentication is on. The owner confirms
+   that the Stripe account, the VAT number and the billing details stay with the organization. The service does not
+   look up the recipient's account at this step, so the endpoint does not tell if an address has an account.
+2. **Confirm.** A link goes to the owner's own address (valid 24 hours). The link sends the offer.
+3. **Offer.** A link goes to the recipient's address (valid 7 days). The offer page can show the offer before the
+   recipient signs in (`POST /ownership-transfers/offer`), and this does not use the link up.
+4. **Accept.** Only an account whose verified email is the offered address can accept. The match ignores case and
+   nothing else (no dot or plus folding). An account that was created from the offer link gets no rights until it
+   accepts.
+5. **Cooling-off.** The transfer completes 48 hours after the acceptance. Until then, the owner, the recipient, or
+   anyone with a cancel link from a notice can cancel it.
+6. **Completion.** The beat task (every 5 minutes) locks the rows and runs the checks again. If a check fails, the
+   transfer ends as `failed` and the owner does not change.
+
+### Rules
+
+- One open transfer for each organization (a partial unique constraint, and a check in the service).
+- Start and accept are refused for 48 hours after a change of the email, the password, the TOTP setup or a new
+  sign-in identity (`accounts.service.security_recency`), and while an email change can still be undone.
+- The recipient must not own an organization, must not be banned by this organization, must be active, must not be
+  a guest account, and must not be deleting or erased.
+- Impersonated sessions cannot start, cancel or accept.
+- The password and TOTP checks run before the database transaction, so their failure counters stay.
+
+### Tokens
+
+Each link has a random token (`secrets.token_urlsafe(32)`). The database stores only its SHA-256 hash. A token can
+be used one time. The notice task issues the tokens, so a raw token is never a task argument (task arguments are
+kept in the broker). Each email gets its own token. The links use the platform frontend, never an organization's
+custom domain, because the organization controls the DNS of that domain.
+
+Link paths (frontend): `/ownership-transfer/confirm?token=`, `/ownership-transfer/offer?token=`,
+`/ownership-transfer/cancel?token=`.
+
+## The admin path
+
+A superuser opens an organization in the Django admin and uses **Transfer ownership**. The form asks for the new
+owner (username), the role of the previous owner, the integrations choice and a reason. The reason is required and
+is stored in the transfer row. It is not in any email.
+
+- The transfer happens at once: no offer and no cooling-off.
+- The new owner may already own another organization (owner decision). All other recipient checks apply.
+- An open user-flow transfer of the organization ends as `cancelled` with the reason `superseded`.
+- The `owner` field is read-only on the change form for all users. It stays editable on the add form.
+
+## At completion
+
+In one transaction, with the user rows, the organization and the transfer row locked:
+
+1. If the organization has no pinned referral, it is pinned to the previous owner's referral. The referrer keeps
+   the payouts (#1669).
+2. The recipient becomes the owner. The recipient's staff row is deleted.
+3. The previous owner gets a staff row with the default permissions (`stay_staff`), or nothing (`leave`). A
+   membership row stays.
+4. The permission snapshots of both users are invalidated.
+
+After the commit: the connected platforms are disconnected (`integrations.disconnect_organization`) if the
+recipient asked for it, and always when the previous owner leaves. Then the notices go out.
+
+The Stripe account, the VAT number and the billing details always stay with the organization. Both sides confirm
+this. No Stripe call is made.
+
+## Notices
+
+Plain transactional emails (not the notification system), because some recipients have no account, and a security
+notice must not depend on preferences. The organization's contact address and billing address get a notice at each
+step, with a cancel link while the transfer is open. The recipient gets notices only after the offer went out.
+
+## Lock order
+
+User rows (two users in pk order, `FOR NO KEY UPDATE`) → `Organization` → `OrganizationOwnershipTransfer` →
+`OwnershipTransferToken`. See "Organization ownership" in [engineering notes](../engineering-notes.md).

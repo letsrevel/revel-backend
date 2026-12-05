@@ -268,3 +268,14 @@ def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
             html_body = render_to_string("events/emails/ownership_transfer_notice.html", context)
         send_email(to=address, subject=context["subject"], body=body, html_body=html_body)
     logger.info("ownership_transfer_notice_sent", transfer_id=transfer_id, kind=kind)
+
+
+@shared_task(name="events.complete_due_ownership_transfers")
+def complete_due_ownership_transfers() -> int:
+    """Expire unanswered transfers and complete those whose cooling-off ended (beat, every 5 minutes).
+
+    Returns at once while ``FEATURE_ORGANIZATION_TRANSFER`` is off.
+    """
+    from events.service.organization_service.ownership_transfer_flow import complete_due_transfers
+
+    return complete_due_transfers()

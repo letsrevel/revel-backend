@@ -46,5 +46,6 @@ graph LR
 | [Billing & VAT](billing-and-vat.md) | VAT calculations, VIES validation, invoice generation, PDF rendering |
 | [Membership Subscriptions](membership-subscriptions.md) | Recurring membership billing — OFFLINE/ONLINE hybrid, Stripe Connect, dunning, revival |
 | [Member Register & Day Memberships](member-register.md) | Legal register of membership periods, temporary tiers granted by tickets, private organizer notes |
+| [Ownership Transfer](ownership-transfer.md) | Owner-driven transfer with confirm, offer, 48-hour cooling-off and audit row; the admin transfer view |
 | [White-Label](white-label.md) | Tenant resolution, custom-domain lifecycle, dynamic CORS, brand-theme derivation, org-aware URLs and the account-token security rule |
 | [XLSX Exports](exports.md) | Async Excel exports with FileExport lifecycle and email delivery |
