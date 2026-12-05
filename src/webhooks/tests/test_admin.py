@@ -1,13 +1,15 @@
 """Tests for the webhook destination admin and its services."""
 
 import typing as t
+from datetime import timedelta
 from html import unescape as html_unescape
 from unittest.mock import patch
 
 import pytest
 from django import forms
+from django.contrib import admin
 from django.contrib.auth.models import Permission
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -176,7 +178,7 @@ class TestCredentialEditing:
         dest.refresh_from_db()
         assert dest.name == "renamed"
         assert dest.get_credentials()["url"] == URL
-        assert dest.target_hint.endswith("c123")
+        assert dest.target_hint == "keep"  # A name edit saves no credential field, so the hint stays as stored.
 
     @NO_MANIFEST_STORAGE
     def test_new_discord_url_replaces_and_updates_hint(self, admin_client: Client) -> None:
@@ -730,3 +732,45 @@ class TestEnableDisableConcurrency:
             )
         assert len(seen) == 8
         assert seen == sorted(seen)
+
+
+class TestSaveModelChangedFieldsOnly:
+    """#1718: an edit saves only its changed fields, so a concurrent write to other columns survives."""
+
+    @staticmethod
+    def _save_from_stale_object(dest: Destination, data: dict[str, t.Any]) -> None:
+        """Validate the form against the object loaded before a concurrent write, then save as the admin does."""
+        form = DestinationAdminForm(data=data, instance=dest)
+        assert form.is_valid(), form.errors
+        admin_site = DestinationAdmin(Destination, admin.site)
+        admin_site.save_model(RequestFactory().post("/"), dest, form, change=True)
+
+    def test_name_edit_keeps_counters_written_meanwhile(self) -> None:
+        dest = mk(name="old")
+        paused = timezone.now() + timedelta(hours=1)
+        data = _form(dest, name="renamed")
+        Destination.objects.filter(pk=dest.pk).update(consecutive_failures=7, paused_until=paused)
+        self._save_from_stale_object(dest, data)
+        dest.refresh_from_db()
+        assert dest.name == "renamed"
+        assert (dest.consecutive_failures, dest.paused_until) == (7, paused)
+
+    def test_name_edit_keeps_credentials_written_meanwhile(self) -> None:
+        dest = mk(name="old")
+        data = _form(dest, name="renamed")
+        writer = Destination.objects.get(pk=dest.pk)
+        writer.set_credentials({"url": NEW_URL})
+        writer.save(update_fields=["credentials"])
+        self._save_from_stale_object(dest, data)
+        dest.refresh_from_db()
+        assert dest.name == "renamed"
+        assert dest.get_credentials()["url"] == NEW_URL
+
+    @NO_MANIFEST_STORAGE
+    def test_credential_change_saves_credentials_and_hint(self) -> None:
+        dest = mk(name="kept")
+        self._save_from_stale_object(dest, _form(dest, discord_url=NEW_URL))
+        dest.refresh_from_db()
+        assert dest.name == "kept"
+        assert dest.get_credentials()["url"] == NEW_URL
+        assert dest.target_hint.endswith("ken9")
