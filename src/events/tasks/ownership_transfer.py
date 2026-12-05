@@ -279,7 +279,7 @@ def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
 def complete_due_ownership_transfers() -> int:
     """Expire unanswered transfers and complete those whose cooling-off ended (beat, every 5 minutes).
 
-    Returns at once while ``FEATURE_ORGANIZATION_TRANSFER`` is off.
+    While ``FEATURE_ORGANIZATION_TRANSFER`` is off, only the integrations cleanup sweep runs (admin transfers).
     """
     from events.service.organization_service.ownership_transfer_flow import complete_due_transfers
 

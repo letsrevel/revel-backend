@@ -382,10 +382,14 @@ def cancel_for_deleted_account(user: RevelUser) -> int:
 
 
 def complete_due_transfers() -> int:
-    """Expire stale offers and complete the transfers whose cooling-off ended (beat task). Returns completions."""
+    """Expire stale offers and complete the transfers whose cooling-off ended (beat task). Returns completions.
+
+    The integrations cleanup sweep runs whatever the flag is: the admin transfer is not behind the flag.
+    """
+    now = timezone.now()
+    _resend_integration_disconnects(now)
     if not settings.FEATURE_ORGANIZATION_TRANSFER:
         return 0
-    now = timezone.now()
     with transaction.atomic():
         for transfer in OrganizationOwnershipTransfer.objects.select_for_update(skip_locked=True).filter(
             status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED), expires_at__lte=now
@@ -396,9 +400,7 @@ def complete_due_transfers() -> int:
             "pk", flat=True
         )
     )
-    completed = sum(_complete_one(pk) for pk in due)
-    _resend_integration_disconnects(now)
-    return completed
+    return sum(_complete_one(pk) for pk in due)
 
 
 INTEGRATION_DISCONNECT_GRACE = timedelta(minutes=5)

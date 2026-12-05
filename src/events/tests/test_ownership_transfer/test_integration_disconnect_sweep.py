@@ -120,3 +120,16 @@ def test_sweep_sends_the_task_for_an_old_unstamped_transfer(org: Organization) -
     celery_app.send_task.assert_called_once_with(
         "integrations.disconnect_after_ownership_transfer", args=[str(transfer.pk)]
     )
+
+
+@override_settings(FEATURE_ORGANIZATION_TRANSFER=False)
+def test_sweep_runs_with_the_flag_off_for_admin_transfers(org: Organization) -> None:
+    """The admin transfer is not behind the flag, so its cleanup recovery must not be either."""
+    transfer = _completed(org, timedelta(minutes=6))
+
+    with patch(SEND_TASK) as celery_app:
+        assert flow.complete_due_transfers() == 0
+
+    celery_app.send_task.assert_called_once_with(
+        "integrations.disconnect_after_ownership_transfer", args=[str(transfer.pk)]
+    )

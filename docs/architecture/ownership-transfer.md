@@ -19,7 +19,8 @@ Code:
 
 - Every transfer endpoint answers 404.
 - The flow sends no email.
-- The beat task `events.complete_due_ownership_transfers` returns at once.
+- The beat task `events.complete_due_ownership_transfers` completes no transfer. It still sends the integrations
+  task again when a send was lost (see Integrations), because the admin path does not use the flag.
 
 The admin path does not use the flag. Account deletion cancels open transfers also while the flag is off.
 
