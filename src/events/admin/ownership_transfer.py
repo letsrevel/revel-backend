@@ -13,6 +13,7 @@ from unfold.widgets import UnfoldAdminTextareaWidget, UnfoldAdminTextInputWidget
 
 from accounts.models import RevelUser
 from events import models
+from events.admin.subscription import NoOwnDeleteMixin
 from events.service.organization_service.ownership_transfer import OwnershipTransferError, transfer_ownership_now
 
 TRANSFER_TEMPLATE = "admin/events/ownership_transfer_form.html"
@@ -91,8 +92,11 @@ def transfer_ownership_view(
 
 
 @admin.register(models.OrganizationOwnershipTransfer)
-class OrganizationOwnershipTransferAdmin(ModelAdmin):  # type: ignore[misc]
-    """Read-only audit list of ownership transfers. Token hashes are never shown."""
+class OrganizationOwnershipTransferAdmin(NoOwnDeleteMixin, ModelAdmin):  # type: ignore[misc]
+    """Read-only audit list of ownership transfers. Token hashes are never shown.
+
+    The admin offers no delete, but deleting an organization cascades to its rows.
+    """
 
     list_display = [
         "organization",
@@ -116,10 +120,4 @@ class OrganizationOwnershipTransferAdmin(ModelAdmin):  # type: ignore[misc]
         self, request: HttpRequest, obj: models.OrganizationOwnershipTransfer | None = None
     ) -> bool:
         """The audit record is immutable."""
-        return False
-
-    def has_delete_permission(
-        self, request: HttpRequest, obj: models.OrganizationOwnershipTransfer | None = None
-    ) -> bool:
-        """The audit record is never deleted from the admin."""
         return False

@@ -12,6 +12,7 @@ from accounts.models import RevelUser
 from events.admin.organization import OrganizationAdmin
 from events.admin.ownership_transfer import OrganizationOwnershipTransferAdmin
 from events.models import Organization, OrganizationOwnershipTransfer, OwnershipTransferStatus
+from events.tests.test_ownership_transfer.flow_helpers import make_transfer
 
 pytestmark = pytest.mark.django_db
 
@@ -173,4 +174,25 @@ def test_audit_admin_is_read_only(rf: RequestFactory, su: RevelUser) -> None:
     admin_instance = t.cast(OrganizationOwnershipTransferAdmin, site._registry[OrganizationOwnershipTransfer])
     assert admin_instance.has_add_permission(request) is False
     assert admin_instance.has_change_permission(request) is False
-    assert admin_instance.has_delete_permission(request) is False
+    assert "delete_selected" not in admin_instance.get_actions(request)
+
+
+def test_audit_admin_offers_no_delete_page(su_client: Client, org: Organization) -> None:
+    transfer = make_transfer(org, OwnershipTransferStatus.COMPLETED)
+    url = reverse("admin:events_organizationownershiptransfer_delete", args=[transfer.pk])
+    assert su_client.get(url).status_code == 403
+    assert su_client.post(url, {"post": "yes"}).status_code == 403
+    assert OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).exists()
+
+
+def test_superuser_can_delete_organization_with_transfer_row(su_client: Client, org: Organization) -> None:
+    """The transfer admin must not block an organization delete: the audit row goes with the organization."""
+    make_transfer(org, OwnershipTransferStatus.COMPLETED)
+    url = reverse("admin:events_organization_delete", args=[org.pk])
+
+    assert su_client.get(url).status_code == 200
+    response = su_client.post(url, {"post": "yes"})
+
+    assert response.status_code == 302
+    assert not Organization.objects.filter(pk=org.pk).exists()
+    assert not OrganizationOwnershipTransfer.objects.exists()

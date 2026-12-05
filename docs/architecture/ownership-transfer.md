@@ -3,7 +3,7 @@
 An organization has one owner (`Organization.owner`). The owner can give the organization to another person.
 A platform administrator can also move it at once from the Django admin. Both paths change the owner in one
 function, `apply_ownership_change`, and both write an `OrganizationOwnershipTransfer` row. That row is the audit
-record. No path deletes it.
+record. The admin and the API never delete it. It goes only when the organization itself is deleted.
 
 Code:
 
