@@ -18,7 +18,8 @@ Code:
 `FEATURE_ORGANIZATION_TRANSFER` (default `False`). While it is off:
 
 - Every transfer endpoint answers 404.
-- The flow sends no email.
+- The owner-driven steps send no new email. Notices that were queued before the flag went off, and their
+  retries, still go out: the notice task does not check the flag. The admin path sends its completion notice.
 - The beat task `events.complete_due_ownership_transfers` completes no transfer. It still sends the integrations
   task again when a send was lost (see Integrations), because the admin path does not use the flag.
 
@@ -31,15 +32,17 @@ complete, and their endpoints (cancel included) answer 404. They continue when t
 
 ```
 pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accepted --(48 h, beat task)--> completed
-       any open state --> cancelled | expired          accepted --(a final check fails)--> failed
+pending_confirmation | offered --> expired            accepted --(a final check fails)--> failed
+       any open state --> cancelled
 ```
 
 1. **Start.** The owner types the recipient's email address two times. The owner selects if they stay as staff or
    leave. The owner enters the password, and a TOTP code when two-factor authentication is on. The owner confirms
    that the Stripe account, the VAT number and the billing details stay with the organization. The service does not
    look up the recipient's account at this step, so the endpoint does not tell if an address has an account.
-2. **Confirm.** A link goes to the owner's own address (valid 24 hours). The link sends the offer.
-3. **Offer.** A link goes to the recipient's address (valid 7 days). The offer page can show the offer before the
+2. **Confirm.** A link goes to the owner's own address. It works until 24 hours after the start. The link sends the offer.
+3. **Offer.** A link goes to the recipient's address. It works until 7 days after the
+   offer is created, so a delayed email leaves less time. The offer page can show the offer before the
    recipient signs in (`POST /ownership-transfers/offer`), and this does not use the link up.
 4. **Accept.** Only an account whose verified email is the offered address can accept. The match ignores case and
    nothing else (no dot or plus folding). An account that was created from the offer link gets no rights until it
@@ -49,7 +52,7 @@ pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accept
    was sent. The link in the acceptance notice covers the whole cooling-off period.
 6. **Completion.** The beat task (every 5 minutes) locks the rows and runs the checks again. It completes only a
    transfer whose acceptance notice reached the previous owner (see Notices). If a check fails, the transfer ends
-   as `failed` and the owner does not change.
+   as `failed` and the owner does not change. An accepted transfer never expires.
 
 ### Rules
 
@@ -143,10 +146,11 @@ Delivery:
   previous owner's address.
 - While the stamp is missing, the beat task sends the acceptance notice again (previous owner first, as above),
   from 15 minutes after the acceptance, at most once an hour. After 24 hours it stops, logs `ownership_transfer_accepted_notice_undelivered` at
-  error level, and clears `completes_at`. The transfer then stays accepted and does not complete on its own: either
-  side can cancel it, or a platform admin acts.
+  error level, and clears `completes_at`. The transfer then stays accepted. It does not complete until either side
+  cancels it, a platform admin acts, or a late delivery of the warning stamps it (see the next item).
 - If the stamp comes more than 1 hour after the acceptance (or after the beat task stopped), the cooling-off
-  starts again from the stamp. The previous owner gets at least 47 hours after the warning. A late notice
+  starts again from the stamp. The previous owner gets about 48 hours after the warning is sent. A send that
+  stalls shortens this by the stall. A late notice
   to the previous owner shows the restarted end date, and its cancel link covers it.
 - The other notices (confirm, offer, the step notices) are best effort, like the other link emails. A lost
   confirm or offer link is recovered when the step expires (24 hours, 7 days), or when the owner cancels and
