@@ -158,6 +158,11 @@ UNFOLD = {
                         "link": reverse_lazy("admin:events_organizationmembershiprequest_changelist"),
                     },
                     {
+                        "title": _("Ownership Transfers"),
+                        "icon": "swap_horiz",
+                        "link": reverse_lazy("admin:events_organizationownershiptransfer_changelist"),
+                    },
+                    {
                         "title": _("Custom Domains"),
                         "icon": "language",
                         "link": reverse_lazy("admin:events_organizationdomain_changelist"),

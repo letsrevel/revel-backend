@@ -1,0 +1,8 @@
+{% load i18n %}{% trans "Hello," %}
+{% for paragraph in paragraphs %}
+{{ paragraph }}
+{% endfor %}{% if link_url %}
+{{ link_label }}: {{ link_url }}
+{% endif %}
+{% trans "Thank you," %}
+{% trans "The Revel Team" %}

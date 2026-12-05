@@ -46,6 +46,7 @@ from events.tasks.organization import (
     send_org_nudges,
     send_organization_contact_message_email,
 )
+from events.tasks.ownership_transfer import send_ownership_transfer_notice
 from events.tasks.payments import cleanup_expired_payments, cleanup_ticket_file_cache
 from events.tasks.recurrence import generate_recurring_events_task, generate_single_series_events_task
 from events.tasks.refunds import (
@@ -126,5 +127,6 @@ __all__ = [
     "send_scheduled_announcements",
     "send_scheduled_revenue_reports_task",
     "send_subscription_renewal_reminders",
+    "send_ownership_transfer_notice",
     "send_waitlist_offer_notification_task",
 ]

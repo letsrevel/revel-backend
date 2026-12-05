@@ -1,0 +1,398 @@
+"""Owner-driven organization ownership transfer (#1668), behind ``FEATURE_ORGANIZATION_TRANSFER``.
+
+pending_confirmation -(owner's link)-> offered -(recipient accepts)-> accepted -(48h, beat task)-> completed.
+Any open state can end as cancelled; unconfirmed or unanswered ones expire; a completion whose re-check fails ends
+as failed. Links carry single-use random tokens; only their sha256 is stored (``OwnershipTransferToken``).
+
+Password and TOTP checks run before any ``transaction.atomic`` block: their failure bookkeeping must survive the
+refusal. Lock order: user rows, then the organization, then the transfer row.
+"""
+
+from datetime import timedelta
+from uuid import UUID
+
+import structlog
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q, QuerySet
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
+
+from accounts.models import RevelUser
+from accounts.service import totp as totp_service
+from accounts.service.email_change_revert import has_live_email_revert
+from accounts.service.security_recency import changed_security_recently
+from accounts.service.totp_settings import check_password_budgeted
+from events.models import (
+    OPEN_TRANSFER_STATUSES,
+    Organization,
+    OrganizationOwnershipTransfer,
+    OwnershipTransferStatus,
+    OwnershipTransferToken,
+    hash_transfer_token,
+)
+from events.service.organization_service.ownership_transfer import (
+    OwnershipTransferError,
+    _apply_ownership_change,
+    _lock_users,
+    check_recipient,
+    notice_after_commit,
+)
+
+logger = structlog.get_logger(__name__)
+
+Status = OwnershipTransferStatus
+Purpose = OwnershipTransferToken.Purpose
+Role = OrganizationOwnershipTransfer.PreviousOwnerRole
+Ended = OrganizationOwnershipTransfer.EndedReason
+
+CONFIRM_LIFETIME = timedelta(hours=24)
+OFFER_LIFETIME = timedelta(days=7)
+COOLING_OFF = timedelta(hours=48)
+
+
+def require_feature() -> None:
+    """Answer 404 while the owner-driven transfer is switched off."""
+    if not settings.FEATURE_ORGANIZATION_TRANSFER:
+        raise HttpError(404, str(_("Not found.")))
+
+
+def _invalid_link() -> OwnershipTransferError:
+    return OwnershipTransferError("invalid_token", str(_("This link is not valid any more.")))
+
+
+def _check_reauth(user: RevelUser, password: str | None, otp: str | None) -> None:
+    """Password (budgeted) and, when two-factor authentication is on, a TOTP code. Call outside ``atomic``."""
+    if password is not None:
+        if not (user.password and user.has_usable_password()):
+            raise OwnershipTransferError("password_required", str(_("Set a password before you transfer ownership.")))
+        check_password_budgeted(user, password)
+    if user.totp_active and not (otp and totp_service.verify_totp(user, otp, reason="ownership_transfer")):
+        raise OwnershipTransferError("invalid_otp", str(_("The two-factor code is not valid.")))
+
+
+def _check_account_settled(user: RevelUser) -> None:
+    """Refuse within 48 hours of a credential change, and while an email change can still be undone."""
+    if changed_security_recently(user) or has_live_email_revert(user):
+        raise OwnershipTransferError(
+            "recently_changed",
+            str(_("Your sign-in details changed recently. You can continue 48 hours after the change.")),
+        )
+
+
+def _expire_stale(organization: Organization) -> None:
+    """Expire the organization's unconfirmed or unanswered transfer whose link ran out (the beat task may lag)."""
+    for transfer in OrganizationOwnershipTransfer.objects.select_for_update().filter(
+        organization=organization,
+        status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED),
+        expires_at__lte=timezone.now(),
+    ):
+        _end(transfer, Status.EXPIRED, Ended.EXPIRED, None)
+
+
+def _end(transfer: OrganizationOwnershipTransfer, status: str, reason: str, by: RevelUser | None) -> None:
+    """Close an open transfer (the caller holds its row lock) and tell the parties."""
+    transfer.status = status
+    transfer.ended_at = timezone.now()
+    transfer.ended_reason = reason
+    transfer.ended_by = by
+    transfer.save(update_fields=["status", "ended_at", "ended_reason", "ended_by", "updated_at"])
+    notice_after_commit(transfer, "expired" if status == Status.EXPIRED else "cancelled")
+    logger.info("ownership_transfer_ended", transfer_id=str(transfer.pk), status=status, reason=reason)
+
+
+def _take_token(raw: str, purposes: tuple[str, ...], *, burn: bool) -> OwnershipTransferToken:
+    """Lock a live token row (unused, not expired) and optionally mark it used."""
+    token = (
+        OwnershipTransferToken.objects.select_for_update()
+        .filter(
+            token_hash=hash_transfer_token(raw),
+            purpose__in=purposes,
+            used_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        )
+        .first()
+    )
+    if token is None:
+        raise _invalid_link()
+    if burn:
+        token.used_at = timezone.now()
+        token.save(update_fields=["used_at"])
+    return token
+
+
+def start_transfer(
+    owner: RevelUser,
+    organization: Organization,
+    *,
+    recipient_email: str,
+    recipient_email_confirm: str,
+    previous_owner_role: str,
+    password: str,
+    otp: str | None,
+    acknowledge: bool,
+) -> OrganizationOwnershipTransfer:
+    """Start a transfer; the owner confirms it from a link sent to their own address.
+
+    Raises:
+        HttpError: 404 while the feature is off.
+        OwnershipTransferError: see the codes in the raises below and in ``_check_reauth``.
+        PasswordLockedError, TOTPLockedError: too many wrong passwords or codes.
+    """
+    require_feature()
+    if not acknowledge:
+        raise OwnershipTransferError(
+            "acknowledgement_required", str(_("Confirm that you read what stays with the organization."))
+        )
+    email = recipient_email.strip().lower()
+    if email != recipient_email_confirm.strip().lower():
+        raise OwnershipTransferError("email_mismatch", str(_("The two email addresses are not the same.")))
+    if email == owner.email.lower():
+        raise OwnershipTransferError("already_owner", str(_("You already own this organization.")))
+    _check_reauth(owner, password, otp)
+    return _start_locked(owner, organization, email, previous_owner_role)
+
+
+@transaction.atomic
+def _start_locked(
+    owner: RevelUser, organization: Organization, email: str, previous_owner_role: str
+) -> OrganizationOwnershipTransfer:
+    owner = RevelUser.objects.select_for_update(no_key=True).get(pk=owner.pk)
+    _check_account_settled(owner)
+    organization = Organization.objects.select_for_update().get(pk=organization.pk)
+    if organization.owner_id != owner.pk:
+        raise OwnershipTransferError("forbidden", str(_("Only the owner can transfer the organization.")))
+    _expire_stale(organization)
+    if OrganizationOwnershipTransfer.objects.filter(
+        organization=organization, status__in=OPEN_TRANSFER_STATUSES
+    ).exists():
+        raise OwnershipTransferError("already_open", str(_("A transfer of this organization is already open.")))
+    now = timezone.now()
+    transfer = OrganizationOwnershipTransfer.objects.create(
+        organization=organization,
+        status=Status.PENDING_CONFIRMATION,
+        from_user=owner,
+        from_user_email=owner.email,
+        recipient_email=email,
+        previous_owner_role=previous_owner_role,
+        disconnect_integrations=previous_owner_role == Role.LEAVE,
+        owner_acknowledged_at=now,
+        expires_at=now + CONFIRM_LIFETIME,
+    )
+    notice_after_commit(transfer, "confirm")  # the task issues the link token (never a task argument)
+    notice_after_commit(transfer, "started")
+    logger.info("ownership_transfer_started", transfer_id=str(transfer.pk))
+    return transfer
+
+
+@transaction.atomic
+def confirm_transfer(raw_token: str) -> OrganizationOwnershipTransfer:
+    """The owner confirms from their mailbox: the offer goes to the recipient."""
+    require_feature()
+    token = _take_token(raw_token, (Purpose.CONFIRM,), burn=True)
+    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=token.transfer_id)
+    if transfer.status != Status.PENDING_CONFIRMATION:
+        raise _invalid_link()
+    now = timezone.now()
+    transfer.status = Status.OFFERED
+    transfer.confirmed_at = transfer.offered_at = now
+    transfer.expires_at = now + OFFER_LIFETIME
+    transfer.save(update_fields=["status", "confirmed_at", "offered_at", "expires_at", "updated_at"])
+    notice_after_commit(transfer, "offer")
+    notice_after_commit(transfer, "offered")
+    return transfer
+
+
+def preview_offer(raw_token: str) -> OrganizationOwnershipTransfer:
+    """What the offer link shows before the recipient signs in. Does not use the token up."""
+    require_feature()
+    token = (
+        OwnershipTransferToken.objects.select_related("transfer__organization", "transfer__from_user")
+        .filter(
+            token_hash=hash_transfer_token(raw_token),
+            purpose=Purpose.OFFER,
+            used_at__isnull=True,
+            expires_at__gt=timezone.now(),
+            transfer__status=Status.OFFERED,
+        )
+        .first()
+    )
+    if token is None:
+        raise _invalid_link()
+    return token.transfer
+
+
+def accept_offer(
+    user: RevelUser, raw_token: str, *, otp: str | None, acknowledge: bool, disconnect_integrations: bool
+) -> OrganizationOwnershipTransfer:
+    """The recipient accepts; the transfer completes after the cooling-off period.
+
+    Only an account whose verified email is exactly the offered address can accept. An account created from the
+    offer link has no rights in the organization until this succeeds.
+    """
+    require_feature()
+    if not acknowledge:
+        raise OwnershipTransferError(
+            "acknowledgement_required", str(_("Confirm that you read what stays with the organization."))
+        )
+    _check_reauth(user, None, otp)
+    return _accept_locked(user, raw_token, disconnect_integrations)
+
+
+@transaction.atomic
+def _accept_locked(user: RevelUser, raw_token: str, disconnect_integrations: bool) -> OrganizationOwnershipTransfer:
+    transfer_id = (
+        OwnershipTransferToken.objects.filter(token_hash=hash_transfer_token(raw_token), purpose=Purpose.OFFER)
+        .values_list("transfer_id", flat=True)
+        .first()
+    )
+    if transfer_id is None:
+        raise _invalid_link()
+    org_id = OrganizationOwnershipTransfer.objects.values_list("organization_id", flat=True).get(pk=transfer_id)
+    user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+    organization = Organization.objects.select_for_update().get(pk=org_id)
+    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
+    if transfer.status != Status.OFFERED:
+        raise _invalid_link()
+    if not user.email_verified or user.email.lower() != transfer.recipient_email:
+        raise OwnershipTransferError(
+            "email_mismatch", str(_("Sign in with the verified account of the address that got the offer."))
+        )
+    _check_account_settled(user)
+    check_recipient(user, organization, allow_other_org=False)
+    _take_token(raw_token, (Purpose.OFFER,), burn=True)
+    now = timezone.now()
+    transfer.status = Status.ACCEPTED
+    transfer.to_user = user
+    transfer.accepted_at = transfer.recipient_acknowledged_at = now
+    transfer.completes_at = now + COOLING_OFF
+    transfer.disconnect_integrations = disconnect_integrations or transfer.previous_owner_role == Role.LEAVE
+    transfer.save()
+    notice_after_commit(transfer, "accepted")
+    logger.info("ownership_transfer_accepted", transfer_id=str(transfer.pk))
+    return transfer
+
+
+@transaction.atomic
+def cancel_by_token(raw_token: str) -> None:
+    """Cancel from a notice link (any party) or decline from the offer link."""
+    require_feature()
+    token = _take_token(raw_token, (Purpose.CANCEL, Purpose.OFFER), burn=True)
+    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=token.transfer_id)
+    if not transfer.is_open:
+        raise _invalid_link()
+    _end(transfer, Status.CANCELLED, Ended.RECIPIENT if token.purpose == Purpose.OFFER else Ended.LINK, None)
+
+
+@transaction.atomic
+def cancel_by_owner(owner: RevelUser, organization: Organization) -> None:
+    """The owner cancels the organization's open transfer."""
+    require_feature()
+    transfer = (
+        OrganizationOwnershipTransfer.objects.select_for_update()
+        .filter(organization=organization, from_user=owner, status__in=OPEN_TRANSFER_STATUSES)
+        .first()
+    )
+    if transfer is None:
+        raise HttpError(404, str(_("There is no open transfer.")))
+    _end(transfer, Status.CANCELLED, Ended.OWNER, owner)
+
+
+def _incoming(user: RevelUser) -> QuerySet[OrganizationOwnershipTransfer]:
+    mine = Q(to_user=user, status=Status.ACCEPTED)
+    if user.email_verified:
+        mine |= Q(recipient_email=user.email.lower(), status=Status.OFFERED)
+    return OrganizationOwnershipTransfer.objects.filter(mine)
+
+
+@transaction.atomic
+def cancel_by_recipient(user: RevelUser, transfer_id: UUID) -> None:
+    """The recipient declines an offer or cancels during the cooling-off period."""
+    require_feature()
+    transfer = _incoming(user).select_for_update().filter(pk=transfer_id).first()
+    if transfer is None:
+        raise HttpError(404, str(_("There is no open transfer.")))
+    _end(transfer, Status.CANCELLED, Ended.RECIPIENT, user)
+
+
+def list_incoming(user: RevelUser) -> QuerySet[OrganizationOwnershipTransfer]:
+    """Open transfers offered to, or accepted by, the user."""
+    require_feature()
+    return _incoming(user).select_related("organization", "from_user")
+
+
+def get_open_transfer(organization: Organization) -> OrganizationOwnershipTransfer:
+    """The organization's open transfer, for its owner."""
+    require_feature()
+    transfer = (
+        OrganizationOwnershipTransfer.objects.filter(organization=organization, status__in=OPEN_TRANSFER_STATUSES)
+        .select_related("to_user")
+        .first()
+    )
+    if transfer is None:
+        raise HttpError(404, str(_("There is no open transfer.")))
+    return transfer
+
+
+def cancel_for_deleted_account(user: RevelUser) -> int:
+    """Cancel every open transfer the account takes part in. Call it under the user's row lock (deletion).
+
+    Not behind the flag: rows opened while it was on must not survive the account.
+    """
+    involved = Q(from_user=user) | Q(to_user=user) | Q(recipient_email=user.email.lower(), status=Status.OFFERED)
+    transfers = list(
+        OrganizationOwnershipTransfer.objects.select_for_update().filter(involved, status__in=OPEN_TRANSFER_STATUSES)
+    )
+    for transfer in transfers:
+        _end(transfer, Status.CANCELLED, Ended.ACCOUNT_DELETED, None)
+    return len(transfers)
+
+
+def complete_due_transfers() -> int:
+    """Expire stale offers and complete the transfers whose cooling-off ended (beat task). Returns completions."""
+    if not settings.FEATURE_ORGANIZATION_TRANSFER:
+        return 0
+    now = timezone.now()
+    with transaction.atomic():
+        for transfer in OrganizationOwnershipTransfer.objects.select_for_update(skip_locked=True).filter(
+            status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED), expires_at__lte=now
+        ):
+            _end(transfer, Status.EXPIRED, Ended.EXPIRED, None)
+    due = list(
+        OrganizationOwnershipTransfer.objects.filter(status=Status.ACCEPTED, completes_at__lte=now).values_list(
+            "pk", flat=True
+        )
+    )
+    return sum(_complete_one(pk) for pk in due)
+
+
+@transaction.atomic
+def _complete_one(transfer_id: UUID) -> bool:
+    """Re-check everything under the locks, then change the owner; a failed check ends the transfer as failed."""
+    snapshot = OrganizationOwnershipTransfer.objects.select_related("organization").get(pk=transfer_id)
+    if snapshot.to_user_id is None:
+        return False
+    locked = _lock_users(RevelUser(pk=snapshot.to_user_id), RevelUser(pk=snapshot.organization.owner_id))
+    organization = Organization.objects.select_for_update().get(pk=snapshot.organization_id)
+    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
+    if transfer.status != Status.ACCEPTED or transfer.completes_at is None or transfer.completes_at > timezone.now():
+        return False
+    recipient = locked.get(transfer.to_user_id)  # type: ignore[arg-type]
+    try:
+        if recipient is None or organization.owner_id != transfer.from_user_id:
+            raise OwnershipTransferError("owner_changed", "")
+        if not recipient.email_verified or recipient.email.lower() != transfer.recipient_email:
+            raise OwnershipTransferError("email_changed", "")
+        check_recipient(recipient, organization, allow_other_org=False)
+    except OwnershipTransferError as refused:
+        transfer.status = Status.FAILED
+        transfer.ended_at = timezone.now()
+        transfer.ended_reason = Ended.RECHECK_FAILED
+        transfer.failure_code = refused.code
+        transfer.save(update_fields=["status", "ended_at", "ended_reason", "failure_code", "updated_at"])
+        notice_after_commit(transfer, "failed")
+        logger.warning("ownership_transfer_failed", transfer_id=str(transfer.pk), code=refused.code)
+        return False
+    _apply_ownership_change(transfer, organization, recipient)
+    return True

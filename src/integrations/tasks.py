@@ -203,3 +203,22 @@ def prune_webhook_deliveries() -> int:
     from integrations.service import reconcile_service
 
     return reconcile_service.prune_webhook_deliveries() + reconcile_service.prune_import_jobs()
+
+
+@shared_task(name="integrations.disconnect_organization")
+def disconnect_organization(organization_id: str) -> None:
+    """Disconnect every platform connection of an organization (ownership transfer, #1668).
+
+    The previous owner connected the accounts, so the new owner starts clean. Provider errors are
+    swallowed inside ``disconnect``, so a dead token never blocks the cleanup.
+    """
+    from events.models import Organization
+    from integrations.models import PlatformConnection
+    from integrations.service import connection_service
+
+    organization = Organization.objects.filter(pk=organization_id).first()
+    if organization is None:
+        logger.warning("integration_disconnect_organization_missing", organization_id=organization_id)
+        return
+    for provider in PlatformConnection.objects.filter(organization=organization).values_list("provider", flat=True):
+        connection_service.disconnect(organization, provider)

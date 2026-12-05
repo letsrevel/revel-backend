@@ -11,12 +11,14 @@ from django.contrib import admin, messages
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, QuerySet, Subquery
 from django.db.models.functions import Coalesce
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
+from unfold.decorators import action
 
 from accounts.models import RevelUser
 from common.models import STRIPE_CONNECTED_Q
@@ -38,6 +40,7 @@ from events.admin.base import (
     frontend_url,
     view_on_revel_link,
 )
+from events.admin.ownership_transfer import transfer_ownership_view
 from events.exceptions import MembershipTierInUseError
 from events.service import custom_domain_service, pending_checkout, turnstile_hostname_service
 from events.service.organization_service import contact as contact_service
@@ -166,10 +169,22 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
         readonly = tuple(super().get_readonly_fields(request, obj))
         if not request.user.is_superuser:
             readonly = readonly + self.SUPERUSER_ONLY_FIELDS
-            if obj is not None:
-                # Ownership transfer is superuser-only; owner stays settable on create.
-                readonly = readonly + ("owner",)
+        if obj is not None:
+            # Nobody edits the owner here, superusers included: the "Transfer ownership" action is the only way
+            # (#1668). It stays settable on the add form.
+            readonly = readonly + ("owner",)
         return readonly
+
+    def has_transfer_ownership_permission(self, request: HttpRequest, object_id: t.Any = None) -> bool:
+        """Only superusers move an organization to a new owner."""
+        return bool(request.user.is_superuser)
+
+    @action(  # type: ignore[untyped-decorator]
+        description=_("Transfer ownership"), permissions=["transfer_ownership"], icon="swap_horiz"
+    )
+    def transfer_ownership(self, request: HttpRequest, object_id: t.Any) -> HttpResponse:
+        """Open the admin ownership transfer form for this organization."""
+        return transfer_ownership_view(self, request, object_id)
 
     def delete_model(self, request: HttpRequest, obj: models.Organization) -> None:
         self._lock_for_delete(models.Organization.objects.filter(pk=obj.pk))
@@ -266,6 +281,7 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
     autocomplete_fields = ["owner", "city", "staff_members", "members"]
     prepopulated_fields = {"slug": ("name",)}
     readonly_fields = ["id", "view_on_revel", "attribution", "custom_domain", "referral"]
+    actions_detail = ["transfer_ownership"]
     actions = ["bind_platform_stripe_account", "unbind_platform_stripe_account", "clear_stripe_connect_account"]
 
     tabs = [

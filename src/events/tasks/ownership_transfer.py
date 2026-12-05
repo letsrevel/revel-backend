@@ -1,0 +1,270 @@
+"""Celery task for the ownership transfer notice emails (#1668).
+
+Link tokens are issued here, not by the caller: the raw token goes into the email body only, never into a task
+argument (task arguments sit in the broker and in task monitoring). A retried task issues a second token; that is
+harmless because tokens are single use and every action re-checks that the transfer is still open.
+
+Links always use the platform frontend, never an organization's custom domain: the organization controls that
+domain's DNS, and these links act on accounts.
+"""
+
+import dataclasses
+import typing as t
+from datetime import timedelta
+
+import structlog
+from celery import shared_task
+from django.template.loader import render_to_string
+from django.utils import formats, timezone, translation
+from django.utils.functional import Promise
+from django.utils.translation import gettext_lazy as _
+
+from accounts.utils.language import recipient_language
+from common.models import SiteSettings
+from common.tasks import send_email
+from common.utils import render_plain_text
+from events.models import OrganizationOwnershipTransfer, OwnershipTransferStatus, OwnershipTransferToken
+
+logger = structlog.get_logger(__name__)
+
+Purpose = OwnershipTransferToken.Purpose
+Status = OwnershipTransferStatus
+Role = OrganizationOwnershipTransfer.PreviousOwnerRole
+
+OWNER = "owner"
+RECIPIENT = "recipient"
+CONTACTS = "contacts"  # the organization's contact and billing addresses
+CANCEL_LINK_SLACK = timedelta(days=1)
+
+STRIPE_OWNER = _(
+    "After the transfer, the new owner controls this organization, its connected Stripe account, its VAT number "
+    "and its billing details. Payouts keep going to the connected Stripe account until the new owner connects "
+    "another one."
+)
+STRIPE_RECIPIENT = _(
+    "The organization keeps its connected Stripe account, VAT number and billing details. Payouts keep going to "
+    "that Stripe account until you connect another one. You become responsible for them when the transfer "
+    "completes."
+)
+STRIPE_ALL = _(
+    "The organization keeps its connected Stripe account, VAT number and billing details. Payouts keep going to "
+    "that Stripe account until the new owner connects another one."
+)
+UNCHANGED = _("The owner did not change.")
+CANCEL_HINT = _("If you do not want this transfer, use the cancel link below.")
+
+
+@dataclasses.dataclass(frozen=True)
+class NoticeKind:
+    """How one kind of notice reads, who gets it, and which link it carries."""
+
+    subject: Promise
+    paragraphs: tuple[Promise, ...]
+    audience: tuple[str, ...]
+    link: str | None = None  # a token purpose; None means no link
+    link_label: Promise | None = None
+    link_path: str = ""
+    needs_status: tuple[str, ...] = ()  # send only in these states (a link must still work)
+
+
+NOTICE_KINDS: dict[str, NoticeKind] = {
+    "confirm": NoticeKind(
+        subject=_("Confirm the ownership transfer of {organization}"),
+        paragraphs=(
+            _("You started to transfer the ownership of {organization} to {recipient_email}."),
+            STRIPE_OWNER,
+            _("Use the button to confirm. Then we send the offer to the new owner. The link expires in 24 hours."),
+            _("If you did not start this transfer, do not use the link, and change your password."),
+        ),
+        audience=(OWNER,),
+        link=Purpose.CONFIRM,
+        link_label=_("Confirm the transfer"),
+        link_path="/ownership-transfer/confirm",
+        needs_status=(Status.PENDING_CONFIRMATION,),
+    ),
+    "started": NoticeKind(
+        subject=_("An ownership transfer of {organization} started"),
+        paragraphs=(
+            _("The owner started to transfer the ownership of {organization} to {recipient_email}."),
+            _("The owner must confirm the transfer from their mailbox."),
+            CANCEL_HINT,
+        ),
+        audience=(CONTACTS,),
+        link=Purpose.CANCEL,
+        link_label=_("Cancel the transfer"),
+        link_path="/ownership-transfer/cancel",
+        needs_status=(Status.PENDING_CONFIRMATION,),
+    ),
+    "offer": NoticeKind(
+        subject=_("You are offered the ownership of {organization}"),
+        paragraphs=(
+            _("{from_name} wants to transfer the ownership of {organization} to you."),
+            STRIPE_RECIPIENT,
+            _("To accept, sign in with a verified account for this email address. The offer expires on {expires_at}."),
+            _(
+                "After you accept, there is a waiting period of 48 hours. During this period, you or the owner can "
+                "cancel the transfer."
+            ),
+            _("If you do not want the organization, open the offer and decline it."),
+        ),
+        audience=(RECIPIENT,),
+        link=Purpose.OFFER,
+        link_label=_("View the offer"),
+        link_path="/ownership-transfer/offer",
+        needs_status=(Status.OFFERED,),
+    ),
+    "offered": NoticeKind(
+        subject=_("The ownership offer for {organization} was sent"),
+        paragraphs=(
+            _("The offer to own {organization} went to {recipient_email}. The offer expires on {expires_at}."),
+            CANCEL_HINT,
+        ),
+        audience=(OWNER, CONTACTS),
+        link=Purpose.CANCEL,
+        link_label=_("Cancel the transfer"),
+        link_path="/ownership-transfer/cancel",
+        needs_status=(Status.OFFERED,),
+    ),
+    "accepted": NoticeKind(
+        subject=_("The ownership transfer of {organization} was accepted"),
+        paragraphs=(
+            _("{recipient_email} accepted the ownership of {organization}."),
+            _("The transfer completes on {completes_at}. Until then, the owner or the new owner can cancel it."),
+            STRIPE_ALL,
+            CANCEL_HINT,
+        ),
+        audience=(OWNER, RECIPIENT, CONTACTS),
+        link=Purpose.CANCEL,
+        link_label=_("Cancel the transfer"),
+        link_path="/ownership-transfer/cancel",
+        needs_status=(Status.ACCEPTED,),
+    ),
+    "completed": NoticeKind(
+        subject=_("Ownership of {organization} changed"),
+        paragraphs=(
+            _("{new_name} is now the owner of {organization}. The previous owner was {from_name}."),
+            STRIPE_ALL,
+        ),
+        audience=(OWNER, RECIPIENT, CONTACTS),
+    ),
+    "cancelled": NoticeKind(
+        subject=_("The ownership transfer of {organization} ended"),
+        paragraphs=(_("The ownership transfer of {organization} was cancelled."), UNCHANGED),
+        audience=(OWNER, RECIPIENT, CONTACTS),
+    ),
+    "expired": NoticeKind(
+        subject=_("The ownership transfer of {organization} expired"),
+        paragraphs=(_("The ownership transfer of {organization} expired before it was answered."), UNCHANGED),
+        audience=(OWNER, RECIPIENT, CONTACTS),
+    ),
+    "failed": NoticeKind(
+        subject=_("The ownership transfer of {organization} did not complete"),
+        paragraphs=(
+            _("The ownership transfer of {organization} did not complete because a final check failed."),
+            UNCHANGED,
+        ),
+        audience=(OWNER, RECIPIENT, CONTACTS),
+    ),
+}
+
+STAYS_STAFF = _("The previous owner stays in the organization as a staff member.")
+LEAVES = _("The previous owner leaves the organization.")
+
+
+def _addresses(transfer: OrganizationOwnershipTransfer, audience: tuple[str, ...]) -> list[str]:
+    """Distinct addresses (case-insensitive, empty ones skipped) for the audience.
+
+    The recipient is included only once the offer went out: before that, the transfer is between the owner and
+    their own mailbox.
+    """
+    organization = transfer.organization
+    candidates: list[str] = []
+    if OWNER in audience:
+        candidates.append(transfer.from_user.email if transfer.from_user else transfer.from_user_email)
+    offer_went_out = transfer.offered_at is not None or transfer.to_user_id is not None
+    if RECIPIENT in audience and offer_went_out:
+        candidates.append(transfer.to_user.email if transfer.to_user else transfer.recipient_email)
+    if CONTACTS in audience:
+        candidates += [organization.contact_email or "", organization.billing_email or ""]
+    seen: set[str] = set()
+    result: list[str] = []
+    for address in candidates:
+        key = address.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            result.append(address.strip())
+    return result
+
+
+def _link_lifetime(transfer: OrganizationOwnershipTransfer, purpose: str) -> timedelta:
+    """Confirm and offer links live until the step expires; cancel links until the transfer can end, plus slack."""
+    now = timezone.now()
+    if purpose == Purpose.CANCEL:
+        deadline = transfer.completes_at or transfer.expires_at or now
+        return max(deadline - now, timedelta(0)) + CANCEL_LINK_SLACK
+    return max((transfer.expires_at or now) - now, timedelta(minutes=1))
+
+
+def _format_values(transfer: OrganizationOwnershipTransfer) -> dict[str, str]:
+    """Values for the placeholders; dates are formatted in the active language."""
+
+    def date(value: t.Any) -> str:
+        return formats.date_format(value, "DATETIME_FORMAT") if value else ""
+
+    return {
+        "organization": transfer.organization.name,
+        "recipient_email": transfer.recipient_email,
+        "from_name": transfer.from_user.display_name if transfer.from_user else transfer.from_user_email,
+        "new_name": transfer.to_user.display_name if transfer.to_user else transfer.recipient_email,
+        "expires_at": date(transfer.expires_at),
+        "completes_at": date(transfer.completes_at),
+    }
+
+
+@shared_task(name="events.send_ownership_transfer_notice")
+def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
+    """Email everyone with a stake in this step of the transfer, one message each, each with its own link.
+
+    The admin reason is never part of the email.
+
+    Args:
+        transfer_id: Primary key of the ``OrganizationOwnershipTransfer``.
+        kind: A key of ``NOTICE_KINDS``.
+    """
+    notice = NOTICE_KINDS.get(kind)
+    if notice is None:
+        logger.error("ownership_transfer_notice_unknown_kind", kind=kind)
+        return
+    transfer = (
+        OrganizationOwnershipTransfer.objects.select_related("organization", "from_user", "to_user")
+        .filter(pk=transfer_id)
+        .first()
+    )
+    if transfer is None:
+        logger.warning("ownership_transfer_notice_missing_transfer", transfer_id=transfer_id)
+        return
+    if notice.needs_status and transfer.status not in notice.needs_status:
+        # The transfer moved on before the email went out; its link would not work.
+        logger.info("ownership_transfer_notice_stale", transfer_id=transfer_id, kind=kind, status=transfer.status)
+        return
+    base_url = SiteSettings.get_solo().frontend_base_url.rstrip("/")
+    for address in _addresses(transfer, notice.audience):
+        link_url = ""
+        if notice.link is not None:
+            raw = OwnershipTransferToken.issue(transfer, notice.link, _link_lifetime(transfer, notice.link))
+            link_url = f"{base_url}{notice.link_path}?token={raw}"
+        with translation.override(recipient_language(address)):
+            values = _format_values(transfer)
+            paragraphs = [str(p).format(**values) for p in notice.paragraphs]
+            if kind in ("confirm", "completed"):
+                paragraphs.insert(1, str(STAYS_STAFF if transfer.previous_owner_role == Role.STAY_STAFF else LEAVES))
+            context = {
+                "subject": str(notice.subject).format(**values),
+                "paragraphs": paragraphs,
+                "link_url": link_url,
+                "link_label": str(notice.link_label) if notice.link_label else "",
+            }
+            body = render_plain_text("events/emails/ownership_transfer_notice.txt", context)
+            html_body = render_to_string("events/emails/ownership_transfer_notice.html", context)
+        send_email(to=address, subject=context["subject"], body=body, html_body=html_body)
+    logger.info("ownership_transfer_notice_sent", transfer_id=transfer_id, kind=kind)

@@ -52,7 +52,7 @@ def _raise_locked(unlock_at: float) -> t.NoReturn:
     raise PasswordLockedError(retry_after=min(PASSWORD_LOCK_SECONDS, max(1, math.ceil(unlock_at - time.time()))))
 
 
-def _check_password_budgeted(user: RevelUser, password: str) -> None:
+def check_password_budgeted(user: RevelUser, password: str) -> None:
     """Check ``password`` against a per-user failure budget.
 
     Raises:
@@ -119,7 +119,7 @@ def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     _require_usable_password(user)
     if user.totp_active:
         raise HttpError(400, str(_("OTP is already enabled.")))
-    _check_password_budgeted(user, password)
+    check_password_budgeted(user, password)
     if not totp_service.verify_totp(user, otp, reason="enable"):
         raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
     # A parallel GET /otp/setup can replace the secret after the code was checked. Turning 2FA on
@@ -147,7 +147,7 @@ def disable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     _require_usable_password(user)
     if not totp_service.verify_totp(user, otp, reason="disable"):
         raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
-    _check_password_budgeted(user, password)
+    check_password_budgeted(user, password)
     user.totp_active = False
     user.totp_changed_at = timezone.now()
     user.save(update_fields=["totp_active", "totp_changed_at"])
