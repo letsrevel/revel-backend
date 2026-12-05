@@ -194,6 +194,10 @@ http://localhost:8000/metrics
 
 Exposes Prometheus-format metrics from the Django application.
 
+### Telegram bot heartbeat
+
+The `telegram` container exports no metrics. The bot logs one INFO line, `telegram_bot_heartbeat`, every 5 minutes while its event loop runs (`telegram/bot.py`). A Loki rule alerts when the line is absent for 15 minutes. Keep the event name in sync with the rule in the infra repository.
+
 ### Custom Business Metrics
 
 Custom metrics live in `common/observability/metrics.py`, on the default
@@ -207,7 +211,9 @@ low-cardinality (never a session id, user id, or event id — those belong on th
 | `revel_stripe_session_paid_without_payments_total` | A session that captured money was confirmed with no `Payment` rows to confirm — charged buyer, no record. For a Revel ticket or series-pass session the full refund is automatic (`refund_eligible=true` on the log line, then `orphaned_checkout_refund_queued` and `orphaned_checkout_refunded`, or `orphaned_checkout_refund_pending` while Stripe has not finished the refund). Refund by hand in Stripe only when the line says `refund_eligible=false`, or when a refund-failure alert below fires (#1489). |
 | `revel_orphaned_checkout_refund_dispatch_failed_total` | The automatic refund of such a session could not be queued after commit. Nothing retries it: refund the payment intent by hand in Stripe, with the `session_id`, `payment_intent_id` and `organization_id` from the `orphaned_checkout_refund_dispatch_failed` ERROR line. |
 
-All are **one-occurrence incidents**, so they alert with no `for:` delay:
+| `revel_post_deploy_tasks_failed{task_id}` | Gauge. 1 when the latest run of a post-deploy task FAILED, else 0 (#1715). The `/metrics` view reads `PostDeployTaskRun` at scrape time, because the post-deploy runner is a one-shot container that Prometheus never scrapes. It is served in multiprocess mode too (`common/observability/views.py`). Alert: `max(revel_post_deploy_tasks_failed) > 0` for 10 minutes. |
+
+The first three are **one-occurrence incidents**, so they alert with no `for:` delay:
 
 ```promql
 increase(revel_stripe_session_total_mismatch_total[5m]) > 0
