@@ -90,7 +90,7 @@ class OwnershipTransferOfferSchema(Schema):
 
 
 class OwnershipTransferErrorSchema(Schema):
-    """400 or 403 body of an ownership transfer step. ``code`` is stable; ``detail`` is translated."""
+    """400 body of an ownership transfer step. ``code`` is stable; ``detail`` is translated."""
 
     detail: str
     code: str

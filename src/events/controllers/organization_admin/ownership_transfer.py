@@ -16,7 +16,7 @@ from events.service.organization_service import ownership_transfer_flow as flow
 
 from .base import OrganizationAdminBaseController
 
-ERRORS = {400: schema.OwnershipTransferErrorSchema, 403: schema.OwnershipTransferErrorSchema}
+ERRORS = {400: schema.OwnershipTransferErrorSchema}
 
 
 @api_controller(

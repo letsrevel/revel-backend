@@ -16,7 +16,7 @@ from common.throttling import AnonDefaultThrottle, UserDefaultThrottle, WriteThr
 from events import models, schema
 from events.service.organization_service import ownership_transfer_flow as flow
 
-ERRORS = {400: schema.OwnershipTransferErrorSchema, 403: schema.OwnershipTransferErrorSchema}
+ERRORS = {400: schema.OwnershipTransferErrorSchema}
 
 
 @api_controller("/ownership-transfers", auth=I18nJWTAuth(), tags=["Ownership Transfers"])
