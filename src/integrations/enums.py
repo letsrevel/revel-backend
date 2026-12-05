@@ -19,6 +19,7 @@ class IntegrationErrorCode(StrEnum):
     STATE_INVALID = "state_invalid"
     ACCOUNT_UNKNOWN = "account_unknown"
     WEBHOOK_REGISTRATION_FAILED = "webhook_registration_failed"
+    OWNERSHIP_CHANGE_PENDING = "ownership_change_pending"
     # Sync-time codes (spec §9).
     EVENT_PRIVATE = "event_private"
     EVENT_OPEN_ENDED = "event_open_ended"

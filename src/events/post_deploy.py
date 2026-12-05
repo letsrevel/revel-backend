@@ -56,7 +56,7 @@ def _pin_organization_referrals() -> str:
     from events.models import Organization
     from events.utils.referral_pin import pin_unpinned_to_owner_referral
 
-    count = pin_unpinned_to_owner_referral(Organization, Referral)
+    count = pin_unpinned_to_owner_referral(Organization, Referral, exclude_transferred=True)
     return f"Pinned {count} organization(s) to their owner's referral."
 
 

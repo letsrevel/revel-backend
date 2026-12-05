@@ -329,3 +329,28 @@ class SubscriptionPlanChangeRefusedError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class OwnershipTransferErrorCode(enum.StrEnum):
+    """Stable ``code`` of a refused ownership transfer step (#1668). The frontend switches on it.
+
+    ``recipient_gone``, ``owner_changed`` and ``email_changed`` end a transfer at completion (beat task);
+    ``reason_required`` and ``owner_changed`` also refuse the admin action. They do not reach the API.
+    """
+
+    INVALID_TOKEN = "invalid_token"
+    ACKNOWLEDGEMENT_REQUIRED = "acknowledgement_required"
+    EMAIL_MISMATCH = "email_mismatch"
+    ALREADY_OWNER = "already_owner"
+    PASSWORD_REQUIRED = "password_required"
+    INVALID_PASSWORD = "invalid_password"
+    INVALID_OTP = "invalid_otp"
+    RECENTLY_CHANGED = "recently_changed"
+    ALREADY_OPEN = "already_open"
+    CANNOT_OWN = "cannot_own"
+    BANNED = "banned"
+    FORBIDDEN = "forbidden"
+    REASON_REQUIRED = "reason_required"
+    OWNER_CHANGED = "owner_changed"
+    RECIPIENT_GONE = "recipient_gone"
+    EMAIL_CHANGED = "email_changed"

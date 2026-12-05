@@ -534,3 +534,38 @@ def test_generate_user_data_export_includes_follow_data(user: RevelUser) -> None
             assert follow_data["organization"] == str(other_org.id)
             assert follow_data["notify_new_events"] is True
             assert follow_data["is_public"] is True
+
+
+@pytest.mark.django_db
+def test_export_of_an_ownership_transfer_leaves_out_the_counterparty(django_user_model: type[RevelUser]) -> None:
+    """The recipient's export has no previous-owner data, and the owner's export has no recipient account (#1668)."""
+    from events.models import OrganizationOwnershipTransfer, OwnershipTransferStatus
+
+    owner = django_user_model.objects.create_user(username="gx_owner", email="gx_owner@example.com", password="pw")
+    recipient = django_user_model.objects.create_user(
+        username="gx_recipient", email="gx_recipient@example.com", password="pw"
+    )
+    org = Organization.objects.create(name="Gx Org", slug="gx-org", owner=owner)
+    OrganizationOwnershipTransfer.objects.create(
+        organization=org,
+        status=OwnershipTransferStatus.COMPLETED,
+        from_user=owner,
+        from_user_email=owner.email,
+        recipient_email=recipient.email,
+        to_user=recipient,
+        previous_owner_role=OrganizationOwnershipTransfer.PreviousOwnerRole.LEAVE,
+        pinned_referral_id=owner.pk,
+    )
+
+    received = orjson.loads(
+        orjson.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(recipient)), default=str)
+    )
+    (row,) = received["ownership_transfers_received"]
+    assert row["recipient_email"] == recipient.email
+    assert not {"from_user", "from_user_email", "pinned_referral_id"} & row.keys()
+    assert owner.email not in orjson.dumps(received, default=str).decode()
+
+    given = orjson.loads(orjson.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(owner)), default=str))
+    (row,) = given["ownership_transfers_given"]
+    assert "to_user" not in row
+    assert str(recipient.pk) not in orjson.dumps(given, default=str).decode()

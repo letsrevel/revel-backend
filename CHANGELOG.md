@@ -11,6 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
+- Organizations: an owner can transfer the organization to another person. The owner confirms from their own mailbox, the recipient accepts with a verified account for the offered address, and the transfer completes after 48 hours. Either side can cancel until then. The Stripe account, VAT number and billing details stay with the organization. Every transfer is kept as an audit record. The flow is off until `FEATURE_ORGANIZATION_TRANSFER` is set. In the Django admin, the owner of an existing organization is read-only; superusers use the new "Transfer ownership" view, which needs a reason. `GET /api/version` returns `features.ownership_transfer`, so clients can hide the transfer entry points while the flag is off (#1668).
 - Webhooks: organizations can add a `generic` destination that receives each event as a signed JSON POST at their own HTTPS endpoint. Requests follow the Standard Webhooks signing scheme. The signing secret is shown once, at creation and at rotation; after a rotation the previous secret stays valid for 24 hours (a second rotation in that time drops the oldest secret). Failed requests are retried 7 times over about 22 hours (429 pauses are not counted). The feature is off until `WEBHOOKS_GENERIC_ENABLED` is set (#1684).
 
 ### Changed

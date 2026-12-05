@@ -1,0 +1,73 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block extrahead %}
+    {{ block.super }}
+    {{ form.media }}
+{% endblock %}
+
+{% block bodyclass %}{{ block.super }} app-events model-organization ownership-transfer{% endblock %}
+
+{% block breadcrumbs %}
+    <nav class="flex font-medium mb-4 text-sm" aria-label="Breadcrumb">
+        <a href="{{ change_url }}" class="text-primary-600 hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-400">
+            {{ organization.name }}
+        </a>
+    </nav>
+{% endblock %}
+
+{% block content_title %}
+    <h1 class="font-semibold mb-6 text-xl text-font-important-light dark:text-font-important-dark">
+        {% translate "Transfer ownership" %}
+    </h1>
+{% endblock %}
+
+{% block content %}
+    <div class="border border-base-200 rounded-default shadow-xs dark:border-base-800">
+        <form method="post" class="p-6 space-y-6">
+            {% csrf_token %}
+
+            <p class="text-sm text-font-important-light dark:text-font-important-dark">
+                {% blocktranslate with name=organization.name owner=organization.owner.username %}The current owner of "{{ name }}" is "{{ owner }}".{% endblocktranslate %}
+            </p>
+
+            <div class="bg-amber-50 border border-amber-200 rounded-default p-4 dark:bg-amber-900/20 dark:border-amber-800">
+                <p class="text-sm text-amber-800 dark:text-amber-200">
+                    {% translate "The transfer happens at once. Nobody must accept it. The organization keeps its Stripe account, VAT number and billing details. The previous owner, the new owner and the organization contacts get an email." %}
+                </p>
+            </div>
+
+            {% if form.errors %}
+                <div class="border border-red-300 bg-red-50 rounded-default p-4 dark:border-red-800 dark:bg-red-900/20">
+                    <p class="font-semibold text-red-800 dark:text-red-200 mb-2">
+                        {% translate "Please correct the errors below." %}
+                    </p>
+                    {{ form.errors }}
+                </div>
+            {% endif %}
+
+            {% for field in form %}
+                <div class="group">
+                    <label for="{{ field.id_for_label }}" class="block font-medium text-sm text-font-important-light dark:text-font-important-dark mb-1">
+                        {{ field.label }}
+                    </label>
+                    {{ field }}
+                    {% if field.help_text %}
+                        <p class="mt-1 text-xs text-base-500 dark:text-base-400">{{ field.help_text }}</p>
+                    {% endif %}
+                </div>
+            {% endfor %}
+
+            <div class="flex items-center justify-end gap-3">
+                <a href="{{ change_url }}"
+                   class="bg-base-100 border border-base-300 font-medium px-4 py-2 rounded-default text-sm text-base-700 hover:bg-base-200 dark:bg-base-800 dark:border-base-600 dark:text-base-200 dark:hover:bg-base-700">
+                    {% translate "Cancel" %}
+                </a>
+                <button type="submit"
+                        class="bg-primary-600 border border-transparent font-medium px-4 py-2 rounded-default text-sm text-white hover:bg-primary-700">
+                    {% translate "Transfer ownership" %}
+                </button>
+            </div>
+        </form>
+    </div>
+{% endblock %}

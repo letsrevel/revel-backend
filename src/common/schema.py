@@ -171,6 +171,9 @@ class FeaturesSchema(Schema):
     #: Whether organization webhooks are on (``WEBHOOKS_ORG_ENABLED``), so clients can hide the settings page
     #: instead of linking it at 404s.
     org_webhooks: bool
+    #: Whether organization ownership transfer is on (``FEATURE_ORGANIZATION_TRANSFER``), so clients can hide its
+    #: entry points instead of linking them at 404s.
+    ownership_transfer: bool
 
 
 class SSOProviderSchema(Schema):

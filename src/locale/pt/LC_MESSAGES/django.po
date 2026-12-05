@@ -3395,6 +3395,9 @@ msgstr ""
 msgid "Unknown or disabled provider."
 msgstr "Fornecedor desconhecido ou desativado."
 
+msgid "This organization is finishing an ownership change. Try again in a few minutes."
+msgstr "Esta organização está a concluir uma mudança de proprietário. Tenta novamente dentro de alguns minutos."
+
 msgid "This platform is not connected."
 msgstr "Esta plataforma não está ligada."
 
@@ -9013,3 +9016,225 @@ msgstr "Os nomes dos participantes ainda não estão disponíveis."
 #: webhooks/service/org_destinations.py
 msgid "Accept the current attendee names terms to turn attendee names on."
 msgstr "Aceita os termos atuais sobre os nomes dos participantes para ativar os nomes dos participantes."
+
+msgid "A transfer of this organization is already open."
+msgstr "Já existe uma transferência aberta desta organização."
+
+msgid "After the transfer, the new owner controls this organization, its connected Stripe account, its VAT number and its billing details. Payouts keep going to the connected Stripe account until the new owner connects another one."
+msgstr "Após a transferência, o novo proprietário controla esta organização, a sua conta Stripe ligada, o seu número de IVA e os seus dados de faturação. Os pagamentos continuam a ir para a conta Stripe ligada até o novo proprietário ligar outra."
+
+msgid "After you accept, there is a waiting period of 48 hours. During this period, you or the owner can cancel the transfer."
+msgstr "Depois de aceitares, há um período de espera de 48 horas. Durante este período, tu ou o proprietário podem cancelar a transferência."
+
+#, python-brace-format
+msgid "An ownership transfer of {organization} started"
+msgstr "Começou uma transferência de propriedade de {organization}"
+
+msgid "Cancel the transfer"
+msgstr "Cancelar a transferência"
+
+msgid "Confirm that you read what stays with the organization."
+msgstr "Confirma que leste o que fica com a organização."
+
+#, python-brace-format
+msgid "Confirm the ownership transfer of {organization}"
+msgstr "Confirmar a transferência de propriedade de {organization}"
+
+msgid "Confirm the transfer"
+msgstr "Confirmar a transferência"
+
+msgid "Disconnect the external platforms. This always happens when the previous owner leaves."
+msgstr "Desligar as plataformas externas. Isto acontece sempre quando o proprietário anterior sai."
+
+msgid "For the audit record. It is never sent in an email."
+msgstr "Para o registo de auditoria. Nunca é enviado num e-mail."
+
+msgid "Give a reason for the transfer."
+msgstr "Indica um motivo para a transferência."
+
+msgid "Hello,"
+msgstr "Olá,"
+
+msgid "If you did not start this transfer, do not use the link, and change your password."
+msgstr "Se não iniciaste esta transferência, não uses a ligação e altera a tua palavra-passe."
+
+msgid "If you do not want the organization, open the offer and decline it."
+msgstr "Se não queres a organização, abre a oferta e recusa-a."
+
+msgid "If you do not want this transfer, use the cancel link below."
+msgstr "Se não queres esta transferência, usa a ligação de cancelamento abaixo."
+
+msgid "New owner (username)"
+msgstr "Novo proprietário (nome de utilizador)"
+
+msgid "No account has this username."
+msgstr "Nenhuma conta tem este nome de utilizador."
+
+msgid "More than one account matches this username. Enter it with the exact case."
+msgstr "Mais de uma conta corresponde a este nome de utilizador. Introduza-o com as maiúsculas e minúsculas exatas."
+
+msgid "Only platform administrators can do this."
+msgstr "Apenas os administradores da plataforma podem fazer isto."
+
+msgid "Only the owner can transfer the organization."
+msgstr "Apenas o proprietário pode transferir a organização."
+
+msgid "Ownership Transfers"
+msgstr "Transferências de propriedade"
+
+msgid "Ownership of the organization was transferred."
+msgstr "A propriedade da organização foi transferida."
+
+#, python-brace-format
+msgid "Ownership of {organization} changed"
+msgstr "A propriedade de {organization} mudou"
+
+msgid "Set a password before you transfer ownership."
+msgstr "Define uma palavra-passe antes de transferires a propriedade."
+
+msgid "Sign in with the verified account of the address that got the offer."
+msgstr "Inicia sessão com a conta verificada do endereço que recebeu a oferta."
+
+msgid "Thank you,"
+msgstr "Agradecemos,"
+
+#, python-format
+msgid "The current owner of \"%(name)s\" is \"%(owner)s\"."
+msgstr "O proprietário atual de «%(name)s» é «%(owner)s»."
+
+#, python-brace-format
+msgid "The offer to own {organization} went to {recipient_email}. The offer expires on {expires_at}."
+msgstr "A oferta para ser proprietário de {organization} foi enviada para {recipient_email}. A oferta expira em {expires_at}."
+
+msgid "The organization keeps its connected Stripe account, VAT number and billing details. Payouts keep going to that Stripe account until the new owner connects another one."
+msgstr "A organização mantém a sua conta Stripe ligada, o número de IVA e os dados de faturação. Os pagamentos continuam a ir para essa conta Stripe até o novo proprietário ligar outra."
+
+msgid "The organization keeps its connected Stripe account, VAT number and billing details. Payouts keep going to that Stripe account until you connect another one. You become responsible for them when the transfer completes."
+msgstr "A organização mantém a sua conta Stripe ligada, o número de IVA e os dados de faturação. Os pagamentos continuam a ir para essa conta Stripe até ligares outra. Passas a ser responsável quando a transferência for concluída."
+
+msgid "The owner changed meanwhile. Try again."
+msgstr "O proprietário mudou entretanto. Tenta novamente."
+
+msgid "The owner did not change."
+msgstr "O proprietário não mudou."
+
+msgid "The owner must confirm the transfer from their mailbox."
+msgstr "O proprietário tem de confirmar a transferência a partir da sua caixa de correio."
+
+#, python-brace-format
+msgid "The owner started to transfer the ownership of {organization} to {recipient_email}."
+msgstr "O proprietário iniciou a transferência da propriedade de {organization} para {recipient_email}."
+
+#, python-brace-format
+msgid "The ownership offer for {organization} was sent"
+msgstr "A oferta de propriedade de {organization} foi enviada"
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} did not complete"
+msgstr "A transferência de propriedade de {organization} não foi concluída"
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} did not complete because a final check failed."
+msgstr "A transferência de propriedade de {organization} não foi concluída porque uma verificação final falhou."
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} ended"
+msgstr "A transferência de propriedade de {organization} terminou"
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} expired"
+msgstr "A transferência de propriedade de {organization} expirou"
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} expired before it was answered."
+msgstr "A transferência de propriedade de {organization} expirou antes de ser respondida."
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} was accepted"
+msgstr "A transferência de propriedade de {organization} foi aceite"
+
+#, python-brace-format
+msgid "The ownership transfer of {organization} was cancelled."
+msgstr "A transferência de propriedade de {organization} foi cancelada."
+
+msgid "The previous owner"
+msgstr "O proprietário anterior"
+
+msgid "The previous owner leaves the organization."
+msgstr "O proprietário anterior sai da organização."
+
+msgid "The previous owner stays in the organization as a staff member."
+msgstr "O proprietário anterior permanece na organização como membro da equipa."
+
+#, python-brace-format
+msgid "The transfer completes on {completes_at}. Until then, the owner or the new owner can cancel it."
+msgstr "A transferência é concluída em {completes_at}. Até lá, o proprietário ou o novo proprietário pode cancelá-la."
+
+msgid "The transfer happens at once. Nobody must accept it. The organization keeps its Stripe account, VAT number and billing details. The previous owner, the new owner and the organization contacts get an email."
+msgstr "A transferência é feita de imediato. Ninguém tem de a aceitar. A organização mantém a sua conta Stripe, o número de IVA e os dados de faturação. O proprietário anterior, o novo proprietário e os contactos da organização recebem um e-mail."
+
+msgid "The two email addresses are not the same."
+msgstr "Os dois endereços de e-mail não são iguais."
+
+msgid "The two-factor code is not valid."
+msgstr "O código de dois fatores não é válido."
+
+msgid "The username of an existing account (case does not matter)."
+msgstr "O nome de utilizador de uma conta existente (maiúsculas e minúsculas não importam)."
+
+msgid "There is no open transfer."
+msgstr "Não existe nenhuma transferência aberta."
+
+msgid "This account cannot own an organization."
+msgstr "Esta conta não pode ser proprietária de uma organização."
+
+msgid "This link is not valid any more."
+msgstr "Esta ligação já não é válida."
+
+msgid "This person already owns an organization."
+msgstr "Esta pessoa já é proprietária de uma organização."
+
+msgid "This person already owns the organization."
+msgstr "Esta pessoa já é proprietária da organização."
+
+msgid "This person is banned by the organization."
+msgstr "Esta pessoa está banida pela organização."
+
+#, python-brace-format
+msgid "To accept, sign in with a verified account for this email address. The offer expires on {expires_at}."
+msgstr "Para aceitar, inicia sessão com uma conta verificada para este endereço de e-mail. A oferta expira em {expires_at}."
+
+msgid "Transfer ownership"
+msgstr "Transferir a propriedade"
+
+msgid "Use the button to confirm. Then we send the offer to the new owner. The link expires in 24 hours."
+msgstr "Usa o botão para confirmar. Depois enviamos a oferta ao novo proprietário. A ligação expira em 24 horas."
+
+msgid "View the offer"
+msgstr "Ver a oferta"
+
+msgid "You already own this organization."
+msgstr "Já és proprietário desta organização."
+
+#, python-brace-format
+msgid "You are offered the ownership of {organization}"
+msgstr "É-te oferecida a propriedade de {organization}"
+
+#, python-brace-format
+msgid "You started to transfer the ownership of {organization} to {recipient_email}."
+msgstr "Iniciaste a transferência da propriedade de {organization} para {recipient_email}."
+
+msgid "Your sign-in details changed recently. You can continue 48 hours after the change, when the link to undo an email change has also expired."
+msgstr "Os teus dados de início de sessão mudaram recentemente. Podes continuar 48 horas após a alteração, quando a ligação para anular uma alteração de email também tiver expirado."
+
+#, python-brace-format
+msgid "{from_name} wants to transfer the ownership of {organization} to you."
+msgstr "{from_name} quer transferir-te a propriedade de {organization}."
+
+#, python-brace-format
+msgid "{new_name} is now the owner of {organization}. The previous owner was {from_name}."
+msgstr "{new_name} é agora o proprietário de {organization}. O proprietário anterior era {from_name}."
+
+#, python-brace-format
+msgid "{recipient_email} accepted the ownership of {organization}."
+msgstr "{recipient_email} aceitou a propriedade de {organization}."

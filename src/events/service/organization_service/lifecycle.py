@@ -1,5 +1,7 @@
 """Organization lifecycle: creation and editing of the organization entity itself."""
 
+from uuid import UUID
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
@@ -40,13 +42,24 @@ _MEMBERSHIP_POLICY_FIELDS = (
 )
 
 
-def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
-    """Lock the user's row and refuse when the user may not own one more organization.
+def locked_owner_id(organization_id: UUID) -> UUID:
+    """The owner, read under the organization row lock (held until the caller's transaction ends).
 
-    A user owns at most one organization; superusers are exempt (#1669). The lock serializes every path that makes
-    the user an owner, so two concurrent calls cannot both pass the check. Call it inside a transaction, before any
-    ``Organization`` row lock: the lock order is the user row, then the organization. Organization creation and the
-    ownership transfer (#1668) both use it.
+    An ownership transfer locks the same row before it changes the owner and resets staff rows and staff links. So
+    an owner-only change is either written before the transfer (which then cleans it up), or refused here (#1668).
+    """
+    return (
+        Organization.objects.select_for_update(no_key=True).values_list("owner_id", flat=True).get(pk=organization_id)
+    )
+
+
+def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
+    """Lock the user's row (``FOR NO KEY UPDATE``) and refuse when the user may not own one more organization.
+
+    A user owns at most one organization; superusers are exempt (#1669). Organization creation uses it. The ownership
+    transfer (#1668) takes the same user-row lock through ``lock_users`` and runs its own ``check_recipient``, so two
+    paths that make the user an owner cannot both pass their check. Call it inside a transaction, before any
+    ``Organization`` row lock: the lock order is the user row, then the organization.
 
     Args:
         user: The user who is to become an owner.

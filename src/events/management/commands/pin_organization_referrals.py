@@ -2,8 +2,8 @@
 
 During a rolling deploy the old pods keep creating organizations without a pin, after migration 0161 already ran.
 The post-deploy task ``pin-organization-referrals-1669`` runs this pass automatically after the rollout. Use the
-command to run it again by hand (dry-run first), after the last old web container stopped. Do not run it after
-ownership transfers (#1668) exist: the current owner's referral is then no longer the right pin. Prints counts only.
+command to run it again by hand (dry-run first), after the last old web container stopped. Organizations that
+changed owner (#1668) are skipped: their current owner's referral is not the right pin. Prints counts only.
 """
 
 import typing as t
@@ -30,7 +30,7 @@ class Command(BaseCommand):
         dry_run: bool = options["dry_run"]
         # One predicate for both modes: a dry run runs the UPDATE and rolls it back.
         with transaction.atomic():
-            count = pin_unpinned_to_owner_referral(Organization, Referral)
+            count = pin_unpinned_to_owner_referral(Organization, Referral, exclude_transferred=True)
             if dry_run:
                 transaction.set_rollback(True)
         verb = "Would pin" if dry_run else "Pinned"

@@ -363,6 +363,9 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     def remove_staff(self, slug: str, user_id: UUID) -> tuple[int, None]:
         """Remove a staff member from an organization."""
         organization = self.get_one(slug)
+        # The stored owner under the row lock: a transfer may have committed since the permission check (#1668).
+        if organization_service.locked_owner_id(organization.pk) != self.user().pk:
+            raise HttpError(403, str(_("Only the organization owner can perform this action.")))
         user_to_remove = get_object_or_404(RevelUser, id=user_id)
         organization_service.remove_staff(organization, user_to_remove)
         return 204, None
@@ -382,7 +385,8 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     ) -> tuple[int, models.OrganizationStaff]:
         """Add a staff member to an organization."""
         organization = self.get_one(slug)
-        if organization.owner != self.user():
+        # The stored owner under the row lock: a transfer may have committed since get_one (#1668).
+        if organization_service.locked_owner_id(organization.pk) != self.user().pk:
             raise HttpError(403, str(_("Only the organization owner can create staff members.")))
         users_to_add = get_object_or_404(RevelUser, id=user_id, is_active=True)
         organization_service.require_relationship(organization, users_to_add)
@@ -404,8 +408,8 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     ) -> models.OrganizationStaff:
         """Update a staff member's permissions."""
         organization = self.get_one(slug)
-        # Check if current user is the owner
-        if organization.owner != self.user():
+        # The stored owner under the row lock: a transfer may have committed since get_one (#1668).
+        if organization_service.locked_owner_id(organization.pk) != self.user().pk:
             raise HttpError(403, str(_("Only the organization owner can change staff permissions.")))
 
         staff_member = get_object_or_404(models.OrganizationStaff, organization=organization, user_id=user_id)
