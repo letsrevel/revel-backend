@@ -11,6 +11,7 @@ from accounts import schema
 from accounts.jwt import create_token
 from accounts.models import RevelUser
 from accounts.service import account as account_service
+from accounts.tasks import delete_user_account
 from events.models import Organization, OrganizationOwnershipTransfer, OwnershipTransferStatus
 
 pytestmark = pytest.mark.django_db
@@ -113,3 +114,24 @@ def test_deleting_an_unrelated_account_leaves_open_transfers_alone(
     transfer.refresh_from_db()
     assert transfer.status == Status.OFFERED
     assert transfer.ended_reason == ""
+
+
+def test_admin_style_deletion_of_an_accepted_recipient_cancels_the_transfer(
+    org: Organization, recipient: RevelUser
+) -> None:
+    """The admin path runs the deletion task without the self-service confirm; it must end the transfer too."""
+    transfer = _transfer(
+        org,
+        Status.ACCEPTED,
+        recipient,
+        to_user=recipient,
+        accepted_at=timezone.now(),
+        completes_at=timezone.now() + timedelta(hours=48),
+    )
+
+    delete_user_account(str(recipient.pk))
+
+    assert not RevelUser.objects.filter(pk=recipient.pk).exists()
+    transfer.refresh_from_db()
+    assert transfer.status == Status.CANCELLED
+    assert transfer.ended_reason == Ended.ACCOUNT_DELETED

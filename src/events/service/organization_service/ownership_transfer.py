@@ -17,10 +17,12 @@ import structlog
 from celery import current_app
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from accounts.models import Referral, RevelUser
+from common.email_backend import erased_placeholder_email
 from events.models import (
     OPEN_TRANSFER_STATUSES,
     Organization,
@@ -164,6 +166,31 @@ def _end_open_transfers(organization: Organization, reason: str, by: RevelUser |
         organization=organization, status__in=OPEN_TRANSFER_STATUSES
     ):
         end_transfer(transfer, OwnershipTransferStatus.CANCELLED, reason, by)
+
+
+def erase_transfer_emails(user: RevelUser, addresses: set[str]) -> None:
+    """Replace the addresses of an erased account on its transfer rows with the placeholder address of the row.
+
+    A row matches by the account link, or by one of the ``addresses`` that the account proved (verified current
+    address, recorded past addresses). Call it before the account row is deleted, because the delete nulls the
+    links.
+    """
+    proven = {a.lower() for a in addresses if a}
+    rows = (
+        OrganizationOwnershipTransfer.objects.select_for_update()
+        .annotate(from_email_lower=Lower("from_user_email"))
+        .filter(Q(from_user=user) | Q(to_user=user) | Q(recipient_email__in=proven) | Q(from_email_lower__in=proven))
+        .order_by("pk")
+    )
+    for row in rows:
+        placeholder = erased_placeholder_email(row.pk.hex)
+        changes: dict[str, str] = {}
+        if row.from_user_id == user.pk or row.from_user_email.lower() in proven:
+            changes["from_user_email"] = placeholder
+        if row.to_user_id == user.pk or row.recipient_email.lower() in proven:
+            changes["recipient_email"] = placeholder
+        if changes:
+            OrganizationOwnershipTransfer.objects.filter(pk=row.pk).update(**changes)
 
 
 @transaction.atomic

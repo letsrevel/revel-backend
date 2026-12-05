@@ -320,7 +320,9 @@ def _lock_statements(queries: list[dict[str, str]]) -> list[str]:
 
 def _assert_transfer_locked_before_token(queries: list[dict[str, str]]) -> None:
     locks = _lock_statements(queries)
-    transfer_at = next(i for i, sql in enumerate(locks) if '"events_organizationownershiptransfer"' in sql.split("FROM")[1][:60])
+    transfer_at = next(
+        i for i, sql in enumerate(locks) if '"events_organizationownershiptransfer"' in sql.split("FROM")[1][:60]
+    )
     token_at = next(i for i, sql in enumerate(locks) if '"events_ownershiptransfertoken"' in sql.split("FROM")[1][:60])
     assert transfer_at < token_at, locks
 

@@ -460,9 +460,20 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "referral_applications": ExportRule(include=True, exclude_fields=("decided_by", "user")),
     # Ownership transfers (#1668): the user's own side only; the administrator, the ender and the audit
     # reason are staff data.
-    "ownership_transfers_given": ExportRule(include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason")),
+    # Each side also leaves out the other party's account and address.
+    "ownership_transfers_given": ExportRule(
+        include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason", "to_user")
+    ),
     "ownership_transfers_received": ExportRule(
-        include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason")
+        include=True,
+        exclude_fields=(
+            "initiated_by",
+            "ended_by",
+            "admin_reason",
+            "from_user",
+            "from_user_email",
+            "pinned_referral_id",
+        ),
     ),
     "ownership_transfers_initiated": ExportRule(include=False, reason=_EXCLUDED_THIRD_PARTY),
     "ownership_transfers_ended": ExportRule(include=False, reason=_EXCLUDED_THIRD_PARTY),
