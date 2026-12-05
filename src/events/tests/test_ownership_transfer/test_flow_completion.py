@@ -18,6 +18,7 @@ from events.models import (
     OrganizationToken,
 )
 from events.models.organization import PermissionMap, PermissionsSchema, _get_default_permissions
+from events.service.organization_service import ownership_transfer
 from events.service.organization_service import ownership_transfer_flow as flow
 from events.service.organization_service import tokens as token_service
 from events.tests.test_ownership_transfer.flow_helpers import (
@@ -29,6 +30,8 @@ from events.tests.test_ownership_transfer.flow_helpers import (
     make_user,
     queued_notices,
 )
+from notifications.enums import NotificationType
+from notifications.signals import notification_requested
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("flag_on")]
 
@@ -100,6 +103,70 @@ def test_not_yet_due_is_untouched(
 
 
 # ---------------------------------------------------------------- completion
+
+
+def test_a_failing_row_does_not_stop_the_next_row_or_the_cleanup_sweep(
+    org: Organization, recipient: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    """One row that raises is logged and skipped; the other due row completes and the sweep still runs."""
+    other_org = make_org(make_user(django_user_model, "tr_owner2"), slug="flow-org-2")
+    other_recipient = make_user(django_user_model, "tr_recipient2")
+    first, second = _due(org, recipient), _due(other_org, other_recipient)
+    lost = make_transfer(
+        org,
+        Status.COMPLETED,
+        disconnect_integrations=True,
+        completed_at=timezone.now() - timedelta(minutes=10),
+    )
+    real_apply = ownership_transfer.apply_ownership_change
+    calls: list[str] = []
+
+    def apply_failing_first(*args: t.Any, **kwargs: t.Any) -> None:
+        calls.append("x")
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        real_apply(*args, **kwargs)
+
+    with (
+        patch(f"{flow.__name__}.apply_ownership_change", side_effect=apply_failing_first),
+        patch(SEND_TASK) as celery_app,
+    ):
+        assert flow.complete_due_transfers() == 1
+
+    statuses = sorted(
+        OrganizationOwnershipTransfer.objects.filter(pk__in=[first.pk, second.pk]).values_list("status", flat=True)
+    )
+    assert statuses == sorted([Status.ACCEPTED, Status.COMPLETED])
+    celery_app.send_task.assert_called_once_with(
+        "integrations.disconnect_after_ownership_transfer", args=[str(lost.pk)]
+    )
+
+
+def test_previous_owner_who_stays_gets_no_promoted_to_staff_notification(
+    org: Organization,
+    owner: RevelUser,
+    recipient: RevelUser,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+) -> None:
+    """The transfer notice tells the previous owner; the staff row must not add a "promoted" notification."""
+    sent: list[t.Any] = []
+
+    def receiver(sender: t.Any, **kwargs: t.Any) -> None:
+        sent.append((kwargs["user"].pk, kwargs["notification_type"]))
+
+    _due(org, recipient)
+    notification_requested.connect(receiver, weak=False)
+    try:
+        with django_capture_on_commit_callbacks(execute=True):
+            assert flow.complete_due_transfers() == 1
+        assert OrganizationStaff.objects.filter(organization=org, user=owner).exists()
+        assert (owner.pk, NotificationType.MEMBERSHIP_PROMOTED) not in sent
+        # Control: an ordinary staff row does send it.
+        with django_capture_on_commit_callbacks(execute=True):
+            OrganizationStaff.objects.create(organization=org, user=make_user(type(owner), "tr_staff"))
+        assert [n for _, n in sent].count(NotificationType.MEMBERSHIP_PROMOTED) == 1
+    finally:
+        notification_requested.disconnect(receiver)
 
 
 def test_completion_stay_staff(

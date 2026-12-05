@@ -23,6 +23,7 @@ from django.utils.translation import gettext_lazy as _
 
 from accounts.models import Referral, RevelUser
 from common.email_backend import erased_placeholder_email
+from events.exceptions import OwnershipTransferErrorCode as Code
 from events.models import (
     OPEN_TRANSFER_STATUSES,
     Organization,
@@ -44,7 +45,7 @@ Ended = OrganizationOwnershipTransfer.EndedReason
 class OwnershipTransferError(Exception):
     """A transfer step is refused. ``code`` is stable for the frontend; the message is translated."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: Code, message: str) -> None:
         """Keep the refusal code next to the translated message."""
         super().__init__(message)
         self.code = code
@@ -73,19 +74,19 @@ def check_recipient(recipient: RevelUser, organization: Organization, *, allow_o
             ``allow_other_org`` is False), ``already_owner`` or ``banned``.
     """
     if recipient.pk == organization.owner_id:
-        raise OwnershipTransferError("already_owner", str(_("This person already owns the organization.")))
+        raise OwnershipTransferError(Code.ALREADY_OWNER, str(_("This person already owns the organization.")))
     if recipient.erased_at is not None or recipient.deletion_requested_at is not None:
-        raise OwnershipTransferError("cannot_own", str(_("This account is being deleted.")))
+        raise OwnershipTransferError(Code.CANNOT_OWN, str(_("This account is being deleted.")))
     if not recipient.is_active or recipient.guest:
-        raise OwnershipTransferError("cannot_own", str(_("This account cannot own an organization.")))
+        raise OwnershipTransferError(Code.CANNOT_OWN, str(_("This account cannot own an organization.")))
     if (
         not allow_other_org
         and not recipient.is_superuser
         and Organization.objects.filter(owner_id=recipient.pk).exists()
     ):
-        raise OwnershipTransferError("cannot_own", str(_("This person already owns an organization.")))
+        raise OwnershipTransferError(Code.CANNOT_OWN, str(_("This person already owns an organization.")))
     if is_banned_by(organization, recipient):
-        raise OwnershipTransferError("banned", str(_("This person is banned by the organization.")))
+        raise OwnershipTransferError(Code.BANNED, str(_("This person is banned by the organization.")))
 
 
 def _pin_referral(organization: Organization, previous_owner_id: UUID) -> None:
@@ -117,7 +118,9 @@ def apply_ownership_change(
     # The previous owner starts clean: any old staff row (with its own permissions) goes, STAY_STAFF gets a new one.
     OrganizationStaff.objects.filter(organization=organization, user_id=previous_owner_id).delete()
     if transfer.previous_owner_role == Role.STAY_STAFF:
-        OrganizationStaff.objects.create(organization=organization, user_id=previous_owner_id)
+        staff = OrganizationStaff(organization=organization, user_id=previous_owner_id)
+        staff.skip_promotion_notice = True  # the transfer notice tells them; no "promoted to staff" notification
+        staff.save()
 
     now = timezone.now()
     # The new owner did not issue the staff-granting links; they stop working.
@@ -243,17 +246,17 @@ def transfer_ownership_now(
         OwnershipTransferError: The admin is not a superuser, the reason is empty, or a recipient check fails.
     """
     if not admin.is_superuser:
-        raise OwnershipTransferError("forbidden", str(_("Only platform administrators can do this.")))
+        raise OwnershipTransferError(Code.FORBIDDEN, str(_("Only platform administrators can do this.")))
     reason = reason.strip()
     if not reason:
-        raise OwnershipTransferError("reason_required", str(_("Give a reason for the transfer.")))
+        raise OwnershipTransferError(Code.REASON_REQUIRED, str(_("Give a reason for the transfer.")))
 
     current = Organization.objects.only("owner_id").get(pk=organization.pk)
     locked = lock_users(recipient, RevelUser(pk=current.owner_id))
     organization = Organization.objects.select_for_update().get(pk=organization.pk)
     if organization.owner_id != current.owner_id:
         # The owner changed between the read and the lock; the caller can retry against the new owner.
-        raise OwnershipTransferError("owner_changed", str(_("The owner changed meanwhile. Try again.")))
+        raise OwnershipTransferError(Code.OWNER_CHANGED, str(_("The owner changed meanwhile. Try again.")))
     recipient = locked[recipient.pk]
     previous_owner = locked[organization.owner_id]
     check_recipient(recipient, organization, allow_other_org=True)

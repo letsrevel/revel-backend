@@ -11,12 +11,12 @@ def create_task(apps: t.Any, schema_editor: t.Any) -> None:
     PeriodicTask = apps.get_model("django_celery_beat", "PeriodicTask")
 
     every_five_minutes, _ = IntervalSchedule.objects.get_or_create(every=5, period="minutes")
-    PeriodicTask.objects.update_or_create(
+    # get_or_create, not update_or_create: re-applying must never re-enable a task an admin switched off.
+    PeriodicTask.objects.get_or_create(
         name=_NAME,
         defaults={
             "task": "events.complete_due_ownership_transfers",
             "interval": every_five_minutes,
-            "crontab": None,
             "enabled": True,
         },
     )

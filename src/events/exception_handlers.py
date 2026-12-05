@@ -45,6 +45,7 @@ from events.exceptions import (
     OrganizationTokenGrantInvariantError,
     OrganizationTokenMembershipTierRequiredError,
     OrganizationTokenStaffGrantForbidden,
+    OwnershipTransferErrorCode,
     PendingMembershipRequestExistsError,
     RefundInsufficientBalanceError,
     RevenueReportCadenceOwnerOnlyError,
@@ -267,7 +268,10 @@ def handle_ownership_transfer_error(request: HttpRequest, exc: Exception | t.Typ
     ``forbidden`` is a 403; every other refusal is a 400. The frontend branches on ``code``.
     """
     error = t.cast(OwnershipTransferError, exc)
-    return Response(status=403 if error.code == "forbidden" else 400, data={"detail": str(error), "code": error.code})
+    return Response(
+        status=403 if error.code == OwnershipTransferErrorCode.FORBIDDEN else 400,
+        data={"detail": str(error), "code": error.code},
+    )
 
 
 # Single source of truth for the exception → status mapping.

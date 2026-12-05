@@ -41,12 +41,12 @@ _MEMBERSHIP_POLICY_FIELDS = (
 
 
 def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
-    """Lock the user's row and refuse when the user may not own one more organization.
+    """Lock the user's row (``FOR NO KEY UPDATE``) and refuse when the user may not own one more organization.
 
-    A user owns at most one organization; superusers are exempt (#1669). The lock serializes every path that makes
-    the user an owner, so two concurrent calls cannot both pass the check. Call it inside a transaction, before any
-    ``Organization`` row lock: the lock order is the user row, then the organization. Organization creation and the
-    ownership transfer (#1668) both use it.
+    A user owns at most one organization; superusers are exempt (#1669). Organization creation uses it. The ownership
+    transfer (#1668) takes the same user-row lock through ``lock_users`` and runs its own ``check_recipient``, so two
+    paths that make the user an owner cannot both pass their check. Call it inside a transaction, before any
+    ``Organization`` row lock: the lock order is the user row, then the organization.
 
     Args:
         user: The user who is to become an owner.

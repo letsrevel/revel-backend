@@ -172,7 +172,7 @@ LEAVES = _("The previous owner leaves the organization.")
 
 
 def _addresses(transfer: OrganizationOwnershipTransfer, audience: tuple[str, ...]) -> list[str]:
-    """Distinct addresses (case-insensitive, empty ones skipped) for the audience.
+    """Distinct addresses (case-insensitive, empty ones skipped) for the audience. The contact address must be verified.
 
     The recipient is included only once the offer went out: before that, the transfer is between the owner and
     their own mailbox.
@@ -185,7 +185,9 @@ def _addresses(transfer: OrganizationOwnershipTransfer, audience: tuple[str, ...
     if RECIPIENT in audience and offer_went_out:
         candidates.append(transfer.to_user.email if transfer.to_user else transfer.recipient_email)
     if CONTACTS in audience:
-        candidates += [organization.contact_email or "", organization.billing_email or ""]
+        # An unverified contact address could be anyone's: it gets no notice (and no cancel link).
+        contact = organization.contact_email if organization.contact_email_verified else ""
+        candidates += [contact or "", organization.billing_email or ""]
     seen: set[str] = set()
     result: list[str] = []
     for address in candidates:

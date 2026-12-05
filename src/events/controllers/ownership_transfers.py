@@ -8,15 +8,18 @@ from uuid import UUID
 
 from ninja_extra import route
 
+from accounts.schema import LoginRateLimitSchema
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers import UserAwareController
 from common.permissions import NotImpersonated
+from common.schema import ErrorDetail
 from common.throttling import AnonDefaultThrottle, UserDefaultThrottle, WriteThrottle
 from events import models, schema
 from events.service.organization_service import ownership_transfer_flow as flow
 
-ERRORS = {400: schema.OwnershipTransferErrorSchema}
+# 403: the API-wide ErrorDetail (a refused owner check adds ``code``). 429: password or TOTP lock, or the throttle.
+ERRORS = {400: schema.OwnershipTransferErrorSchema, 403: ErrorDetail, 429: LoginRateLimitSchema}
 
 
 @api_controller("/ownership-transfers", auth=I18nJWTAuth(), tags=["Ownership Transfers"])

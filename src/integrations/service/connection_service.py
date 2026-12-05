@@ -149,7 +149,9 @@ def complete_connect(state: str, code: str) -> PlatformConnection:
         raise _provider_error(e, str(_("The platform rejected the connection."))) from e
     with transaction.atomic():
         # Lock the organization row, then re-check the owner: an ownership change commits under this lock,
-        # so after it the cleanup of the transfer is visible to the check below.
+        # so after it the cleanup of the transfer is visible to the check below. Under ATOMIC_REQUESTS the lock
+        # lives until the request ends, so it also spans the provider call in _bind_account and an ownership
+        # change waits for it. Accepted: callbacks are rare and short (docs/architecture/ownership-transfer.md).
         organization = (
             Organization.objects.select_for_update(no_key=True)
             .filter(id=payload.organization_id, owner_id=payload.user_id)

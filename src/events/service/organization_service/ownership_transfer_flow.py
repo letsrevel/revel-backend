@@ -24,6 +24,7 @@ from accounts.service import totp as totp_service
 from accounts.service.email_change_revert import has_live_email_revert
 from accounts.service.security_recency import changed_security_recently
 from accounts.service.totp_settings import check_password_budgeted
+from events.exceptions import OwnershipTransferErrorCode as Code
 from events.models import (
     OPEN_TRANSFER_STATUSES,
     Organization,
@@ -62,29 +63,31 @@ def require_feature() -> None:
 
 
 def _invalid_link() -> OwnershipTransferError:
-    return OwnershipTransferError("invalid_token", str(_("This link is not valid any more.")))
+    return OwnershipTransferError(Code.INVALID_TOKEN, str(_("This link is not valid any more.")))
 
 
 def _check_reauth(user: RevelUser, password: str | None, otp: str | None) -> None:
     """Password (budgeted) and, when two-factor authentication is on, a TOTP code. Call outside ``atomic``."""
     if password is not None:
         if not (user.password and user.has_usable_password()):
-            raise OwnershipTransferError("password_required", str(_("Set a password before you transfer ownership.")))
+            raise OwnershipTransferError(
+                Code.PASSWORD_REQUIRED, str(_("Set a password before you transfer ownership."))
+            )
         try:
             check_password_budgeted(user, password)
         except HttpError as wrong:
             if wrong.status_code != 400:
                 raise
-            raise OwnershipTransferError("invalid_password", str(_("Incorrect password."))) from wrong
+            raise OwnershipTransferError(Code.INVALID_PASSWORD, str(_("Incorrect password."))) from wrong
     if user.totp_active and not (otp and totp_service.verify_totp(user, otp, reason="ownership_transfer")):
-        raise OwnershipTransferError("invalid_otp", str(_("The two-factor code is not valid.")))
+        raise OwnershipTransferError(Code.INVALID_OTP, str(_("The two-factor code is not valid.")))
 
 
 def _check_account_settled(user: RevelUser) -> None:
     """Refuse within 48 hours of a credential change, and while an email change can still be undone."""
     if changed_security_recently(user) or has_live_email_revert(user):
         raise OwnershipTransferError(
-            "recently_changed",
+            Code.RECENTLY_CHANGED,
             str(
                 _(
                     "Your sign-in details changed recently. You can continue 48 hours after the change, "
@@ -162,13 +165,13 @@ def start_transfer(
     require_feature()
     if not acknowledge:
         raise OwnershipTransferError(
-            "acknowledgement_required", str(_("Confirm that you read what stays with the organization."))
+            Code.ACKNOWLEDGEMENT_REQUIRED, str(_("Confirm that you read what stays with the organization."))
         )
     email = recipient_email.strip().lower()
     if email != recipient_email_confirm.strip().lower():
-        raise OwnershipTransferError("email_mismatch", str(_("The two email addresses are not the same.")))
+        raise OwnershipTransferError(Code.EMAIL_MISMATCH, str(_("The two email addresses are not the same.")))
     if email == owner.email.lower():
-        raise OwnershipTransferError("already_owner", str(_("You already own this organization.")))
+        raise OwnershipTransferError(Code.ALREADY_OWNER, str(_("You already own this organization.")))
     _check_reauth(owner, password, otp)
     return _start_locked(owner, organization, email, previous_owner_role)
 
@@ -181,12 +184,12 @@ def _start_locked(
     _check_account_settled(owner)
     organization = Organization.objects.select_for_update().get(pk=organization.pk)
     if organization.owner_id != owner.pk:
-        raise OwnershipTransferError("forbidden", str(_("Only the owner can transfer the organization.")))
+        raise OwnershipTransferError(Code.FORBIDDEN, str(_("Only the owner can transfer the organization.")))
     _expire_stale(organization)
     if OrganizationOwnershipTransfer.objects.filter(
         organization=organization, status__in=OPEN_TRANSFER_STATUSES
     ).exists():
-        raise OwnershipTransferError("already_open", str(_("A transfer of this organization is already open.")))
+        raise OwnershipTransferError(Code.ALREADY_OPEN, str(_("A transfer of this organization is already open.")))
     now = timezone.now()
     transfer = OrganizationOwnershipTransfer.objects.create(
         organization=organization,
@@ -258,7 +261,7 @@ def accept_offer(
     require_feature()
     if not acknowledge:
         raise OwnershipTransferError(
-            "acknowledgement_required", str(_("Confirm that you read what stays with the organization."))
+            Code.ACKNOWLEDGEMENT_REQUIRED, str(_("Confirm that you read what stays with the organization."))
         )
     _check_reauth(user, None, otp)
     return _accept_locked(user, raw_token, disconnect_integrations)
@@ -286,7 +289,7 @@ def _accept_locked(user: RevelUser, raw_token: str, disconnect_integrations: boo
         raise _invalid_link()
     if not user.email_verified or user.email.lower() != transfer.recipient_email:
         raise OwnershipTransferError(
-            "email_mismatch", str(_("Sign in with the verified account of the address that got the offer."))
+            Code.EMAIL_MISMATCH, str(_("Sign in with the verified account of the address that got the offer."))
         )
     _check_account_settled(user)
     check_recipient(user, organization, allow_other_org=False)
@@ -387,9 +390,10 @@ def complete_due_transfers() -> int:
     The integrations cleanup sweep runs last and whatever the flag is: the admin transfer is not behind the flag.
     """
     now = timezone.now()
-    completed = _expire_and_complete_due(now) if settings.FEATURE_ORGANIZATION_TRANSFER else 0
-    _resend_integration_disconnects(now)
-    return completed
+    try:
+        return _expire_and_complete_due(now) if settings.FEATURE_ORGANIZATION_TRANSFER else 0
+    finally:
+        _resend_integration_disconnects(now)
 
 
 def _expire_and_complete_due(now: datetime) -> int:
@@ -404,7 +408,13 @@ def _expire_and_complete_due(now: datetime) -> int:
             "pk", flat=True
         )
     )
-    return sum(_complete_one(pk) for pk in due)
+    completed = 0
+    for pk in due:
+        try:
+            completed += _complete_one(pk)
+        except Exception:  # one bad row must not stall the others; its own transaction rolled back
+            logger.exception("ownership_transfer_completion_failed", transfer_id=str(pk))
+    return completed
 
 
 INTEGRATION_DISCONNECT_GRACE = timedelta(minutes=5)
@@ -435,11 +445,11 @@ def _complete_one(transfer_id: UUID) -> bool:
     try:
         if recipient is None:
             # The recipient's account is gone (the link to it was set to NULL on deletion).
-            raise OwnershipTransferError("recipient_gone", "")
+            raise OwnershipTransferError(Code.RECIPIENT_GONE, "")
         if organization.owner_id != transfer.from_user_id:
-            raise OwnershipTransferError("owner_changed", "")
+            raise OwnershipTransferError(Code.OWNER_CHANGED, "")
         if not recipient.email_verified or recipient.email.lower() != transfer.recipient_email:
-            raise OwnershipTransferError("email_changed", "")
+            raise OwnershipTransferError(Code.EMAIL_CHANGED, "")
         check_recipient(recipient, organization, allow_other_org=False)
     except OwnershipTransferError as refused:
         transfer.status = Status.FAILED

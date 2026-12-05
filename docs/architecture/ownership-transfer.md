@@ -111,14 +111,19 @@ transfer that asked for it, has no stamp and finished more than 5 minutes ago. T
 Until the stamp is set, the organization refuses to start or finish a platform connection (error code
 `ownership_change_pending`, HTTP 409). The new owner can try again after a few minutes.
 
+The connect callback locks the organization row (`FOR NO KEY UPDATE`) for the owner check. Under
+`ATOMIC_REQUESTS` the lock stays until the request ends, so it also covers the provider call that binds the account.
+An ownership change on the same organization waits for that call. This is an accepted trade-off: callbacks are rare
+and short, and the lock is what makes the owner check and the cleanup check safe.
+
 The Stripe account, the VAT number and the billing details always stay with the organization. In the owner-driven
 flow, the owner and the recipient both confirm this. The admin path has no such confirmation. No Stripe call is made.
 
 ## Notices
 
 Plain transactional emails (not the notification system), because some recipients have no account, and a security
-notice must not depend on preferences. The organization's contact address and billing address get a notice at each
-step, with a cancel link while the transfer is open. A notice is skipped if the transfer has already moved to a
+notice must not depend on preferences. The organization's contact address (only when it is verified) and billing
+address get a notice at each step, with a cancel link while the transfer is open. A notice is skipped if the transfer has already moved to a
 later step when the email task runs. In the owner-driven flow, the recipient gets notices only after the offer went
 out. In an admin transfer, the recipient gets only the completion notice.
 

@@ -95,21 +95,35 @@ def test_no_link_is_sent_when_the_deadline_has_passed(org: Organization) -> None
 def test_started_goes_to_contacts_not_recipient_and_dedupes(org: Organization, owner: RevelUser) -> None:
     transfer = make_transfer(org, Status.PENDING_CONFIRMATION, recipient_email=RECIPIENT_EMAIL)
     Organization.objects.filter(pk=org.pk).update(
-        contact_email="contact@example.com", billing_email="billing@example.com"
+        contact_email="contact@example.com", billing_email="billing@example.com", contact_email_verified=True
     )
     assert _to(_send(transfer, "started")) == ["billing@example.com", "contact@example.com"]
 
-    Organization.objects.filter(pk=org.pk).update(contact_email="Ops@Example.com", billing_email="ops@example.com")
+    Organization.objects.filter(pk=org.pk).update(
+        contact_email="Ops@Example.com", billing_email="ops@example.com", contact_email_verified=True
+    )
     mails = _send(transfer, "started")
     assert len(mails) == 1
     assert mails[0]["to"].lower() == "ops@example.com"
     assert owner.email not in _to(mails)
     # Each message carries its own cancel link.
     Organization.objects.filter(pk=org.pk).update(
-        contact_email="contact@example.com", billing_email="billing@example.com"
+        contact_email="contact@example.com", billing_email="billing@example.com", contact_email_verified=True
     )
     tokens = {_token(m) for m in _send(transfer, "started")}
     assert len(tokens) == 2
+
+
+def test_unverified_contact_address_gets_no_notice(org: Organization) -> None:
+    """An unverified contact address could belong to anyone: no notice and no cancel link go there."""
+    transfer = make_transfer(org, Status.PENDING_CONFIRMATION, recipient_email=RECIPIENT_EMAIL)
+    Organization.objects.filter(pk=org.pk).update(
+        contact_email="contact@example.com", billing_email="billing@example.com", contact_email_verified=False
+    )
+    assert _to(_send(transfer, "started")) == ["billing@example.com"]
+    # Control: the same address gets the notice once it is verified.
+    Organization.objects.filter(pk=org.pk).update(contact_email_verified=True)
+    assert _to(_send(transfer, "started")) == ["billing@example.com", "contact@example.com"]
 
 
 def test_cancelled_emails_the_recipient_only_after_the_offer_went_out(org: Organization, owner: RevelUser) -> None:
@@ -153,7 +167,7 @@ def test_links_use_the_platform_frontend_not_the_custom_domain(org: Organization
 @pytest.mark.parametrize("kind", list(NOTICE_KINDS))
 def test_admin_reason_never_appears_in_a_body(org: Organization, kind: str) -> None:
     reason = "SECRET-ADMIN-REASON-7f3a"
-    Organization.objects.filter(pk=org.pk).update(contact_email="contact@example.com")
+    Organization.objects.filter(pk=org.pk).update(contact_email="contact@example.com", contact_email_verified=True)
     transfer = make_transfer(
         org,
         Status.ACCEPTED,

@@ -5,6 +5,7 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import AwareDatetime, EmailStr, Field
 
+from events.exceptions import OwnershipTransferErrorCode
 from events.models import OrganizationOwnershipTransfer, OwnershipTransferStatus
 
 
@@ -94,7 +95,11 @@ class OwnershipTransferOfferSchema(Schema):
 
 
 class OwnershipTransferErrorSchema(Schema):
-    """400 body of an ownership transfer step. ``code`` is stable; ``detail`` is translated."""
+    """400 body of an ownership transfer step. ``code`` is stable; ``detail`` is translated.
+
+    A refused owner check answers 403 with the same body (``code`` is ``forbidden``); OpenAPI declares the API-wide
+    403 shape, which has ``detail`` only.
+    """
 
     detail: str
-    code: str
+    code: OwnershipTransferErrorCode
