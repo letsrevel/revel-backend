@@ -28,7 +28,7 @@ from notifications.service.preferences import get_or_create_preferences
 logger = structlog.get_logger(__name__)
 
 # Re-export for backward compatibility with existing imports
-__all__ = ["format_event_datetime", "get_event_timezone"]
+__all__ = ["format_event_datetime", "format_event_end", "get_event_timezone"]
 
 
 def get_event_location_for_user(event: Event, user: RevelUser | AnonymousUser) -> tuple[str, str]:
