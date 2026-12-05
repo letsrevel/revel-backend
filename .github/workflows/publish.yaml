@@ -150,7 +150,10 @@ jobs:
       # label that revelctl reads (infra#106). The script fails on a bad range.
       - name: Read frontend compatibility label
         id: compat
-        run: echo "label=$(python3 scripts/compat_range.py --label)" >> "$GITHUB_OUTPUT"
+        # Two lines: a failing $(...) inside the echo arguments would not stop bash -e.
+        run: |
+          label="$(python3 scripts/compat_range.py --label)"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
 
       - name: Build and push image by digest
         id: build
