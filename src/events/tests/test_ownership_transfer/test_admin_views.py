@@ -125,6 +125,26 @@ def test_transfer_unknown_username_shows_error(su_client: Client, org: Organizat
     assert not OrganizationOwnershipTransfer.objects.exists()
 
 
+def test_transfer_case_variant_usernames_need_the_exact_case(
+    su_client: Client, org: Organization, owner: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    lower = django_user_model.objects.create_user(username="dupname", email="dup_l@example.com", password="pw")
+    django_user_model.objects.create_user(username="DupName", email="dup_u@example.com", password="pw")
+
+    ambiguous = su_client.post(_transfer_url(org), _payload(recipient="DUPNAME"))
+
+    assert ambiguous.status_code == 200
+    assert "recipient" in ambiguous.context["form"].errors
+    org.refresh_from_db()
+    assert org.owner_id == owner.pk
+
+    exact = su_client.post(_transfer_url(org), _payload(recipient="dupname"))
+
+    assert exact.status_code == 302
+    org.refresh_from_db()
+    assert org.owner_id == lower.pk
+
+
 def test_transfer_missing_reason_is_invalid(su_client: Client, org: Organization, owner: RevelUser) -> None:
     response = su_client.post(_transfer_url(org), _payload(reason=""))
 

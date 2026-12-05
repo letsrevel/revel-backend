@@ -9391,6 +9391,9 @@ msgstr "Nouveau propriétaire (nom d'utilisateur)"
 msgid "No account has this username."
 msgstr "Aucun compte n'a ce nom d'utilisateur."
 
+msgid "More than one account matches this username. Enter it with the exact case."
+msgstr "Plusieurs comptes correspondent à ce nom d'utilisateur. Saisissez-le avec la casse exacte."
+
 msgid "Only platform administrators can do this."
 msgstr "Seuls les administrateurs de la plateforme peuvent le faire."
 
