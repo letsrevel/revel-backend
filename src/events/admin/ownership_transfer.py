@@ -46,17 +46,17 @@ class TransferOwnershipForm(forms.Form):
     def clean_recipient(self) -> RevelUser:
         """Resolve the username to one existing account. Case-only twins need the exact case."""
         username = self.cleaned_data["recipient"].strip()
+        exact = RevelUser.objects.filter(username=username).first()
+        if exact is not None:
+            return exact
         matches = list(RevelUser.objects.filter(username__iexact=username)[:2])
         if not matches:
             raise forms.ValidationError(str(_("No account has this username.")))
-        if len(matches) == 1:
-            return matches[0]
-        exact = [match for match in matches if match.username == username]
-        if len(exact) != 1:
+        if len(matches) > 1:
             raise forms.ValidationError(
                 str(_("More than one account matches this username. Enter it with the exact case."))
             )
-        return exact[0]
+        return matches[0]
 
 
 def transfer_ownership_view(

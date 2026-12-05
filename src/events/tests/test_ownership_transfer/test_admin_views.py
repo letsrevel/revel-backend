@@ -145,6 +145,20 @@ def test_transfer_case_variant_usernames_need_the_exact_case(
     assert org.owner_id == lower.pk
 
 
+def test_transfer_exact_username_wins_among_many_case_variants(
+    su_client: Client, org: Organization, django_user_model: type[RevelUser]
+) -> None:
+    for name in ("dupname", "DupName"):
+        django_user_model.objects.create_user(username=name, email=f"{name}@example.com", password="pw")
+    upper = django_user_model.objects.create_user(username="DUPNAME", email="dup_up@example.com", password="pw")
+
+    response = su_client.post(_transfer_url(org), _payload(recipient="DUPNAME"))
+
+    assert response.status_code == 302
+    org.refresh_from_db()
+    assert org.owner_id == upper.pk
+
+
 def test_transfer_missing_reason_is_invalid(su_client: Client, org: Organization, owner: RevelUser) -> None:
     response = su_client.post(_transfer_url(org), _payload(reason=""))
 

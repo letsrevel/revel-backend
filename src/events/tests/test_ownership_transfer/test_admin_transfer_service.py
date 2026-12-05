@@ -260,10 +260,10 @@ def test_referral_is_pinned_from_previous_owner(
     assert transfer.pinned_referral_id == referral.pk
 
 
-def test_first_transfer_pins_creator_referral_and_later_one_pins_nothing(
+def test_first_transfer_pins_creator_referral(
     admin: RevelUser, owner: RevelUser, recipient: RevelUser, org: Organization, django_user_model: type[RevelUser]
 ) -> None:
-    """A -> B pins A's referral; a second transfer never pins the new owner's referral."""
+    """A -> B pins A's referral (the creator's)."""
     referrer = _user(django_user_model, "tr_referrer_a")
     referral = Referral.objects.create(
         referral_code=ReferralCode.objects.create(user=referrer, code="TRA"), referred_user=owner
