@@ -40,8 +40,9 @@ pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accept
 4. **Accept.** Only an account whose verified email is the offered address can accept. The match ignores case and
    nothing else (no dot or plus folding). An account that was created from the offer link gets no rights until it
    accepts.
-5. **Cooling-off.** The transfer completes 48 hours after the acceptance. Until then, the owner, the recipient, or
-   anyone with a cancel link from a notice can cancel it.
+5. **Cooling-off.** The transfer completes 48 hours after the acceptance. Until then, the owner or the recipient
+   can cancel it. A cancel link from a notice works until one day after the end date that was known when the notice
+   was sent. The link in the acceptance notice covers the whole cooling-off period.
 6. **Completion.** The beat task (every 5 minutes) locks the rows and runs the checks again. If a check fails, the
    transfer ends as `failed` and the owner does not change.
 
@@ -50,8 +51,8 @@ pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accept
 - One open transfer for each organization (a partial unique constraint, and a check in the service).
 - Start and accept are refused for 48 hours after a change of the email, the password, the TOTP setup or a new
   sign-in identity (`accounts.service.security_recency`), and while an email change can still be undone.
-- The recipient must not own an organization, must not be banned by this organization, must be active, must not be
-  a guest account, and must not be deleting or erased.
+- The recipient must not own an organization (a platform superuser can own more than one), must not be banned by
+  this organization, must be active, must not be a guest account, and must not be deleting or erased.
 - Impersonated sessions cannot start, cancel or accept.
 - The password and TOTP checks run before the database transaction, so their failure counters stay.
 
@@ -88,17 +89,20 @@ In one transaction, with the user rows, the organization and the transfer row lo
 4. The staff-granting organization links stop working. The new owner can create new ones.
 5. The permission snapshots of both users are invalidated.
 
-After the commit: the connected platforms are disconnected (`integrations.disconnect_organization`) if the
-recipient asked for it, and always when the previous owner leaves. Then the notices go out.
+After the commit, two separate tasks start. One disconnects the connected platforms
+(`integrations.disconnect_organization`) if the recipient asked for it, and always when the previous owner leaves.
+The other sends the notices. They can finish in any order.
 
-The Stripe account, the VAT number and the billing details always stay with the organization. Both sides confirm
-this. No Stripe call is made.
+The Stripe account, the VAT number and the billing details always stay with the organization. In the owner-driven
+flow, the owner and the recipient both confirm this. The admin path has no such confirmation. No Stripe call is made.
 
 ## Notices
 
 Plain transactional emails (not the notification system), because some recipients have no account, and a security
 notice must not depend on preferences. The organization's contact address and billing address get a notice at each
-step, with a cancel link while the transfer is open. The recipient gets notices only after the offer went out.
+step, with a cancel link while the transfer is open. A notice is skipped if the transfer has already moved to a
+later step when the email task runs. In the owner-driven flow, the recipient gets notices only after the offer went
+out. In an admin transfer, the recipient gets only the completion notice.
 
 ## Lock order
 
