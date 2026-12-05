@@ -24,8 +24,8 @@ users, or change platform configuration.
 |---|---|---|
 | **Full** | view + add + change | `Organization`, `Event`, `EventSeries`, `RecurrenceRule`, `Venue`, `TicketTier`, `MembershipTier`, `EventInvitation`, `PendingEventInvitation`, `EventToken`, `OrganizationToken`, `DiscountCode`, `Tag`, `TagAssignment` |
 | **Manage** | view + change | `OrganizationMember`, `OrganizationMembershipRequest`, `EventInvitationRequest`, `EventRSVP`, `EventWaitList`, `Ticket`, `PotluckItem` |
-| **View-only** | view | All financial records (`Payment`, `*Invoice`, `*CreditNote`, referrals, billing profiles), `RevelUser`, `Announcement`, compliance models (`Blacklist`, questionnaires), system config (`SiteSettings`, `Legal`, `EmailLog`), notifications, geo, telegram |
-| **No access** | none | Security/audit (`GlobalBan`, `ImpersonationLog`, `UserDataExport`, file audit), dietary PII, user privacy preferences |
+| **View-only** | view | All financial records (`Payment`, `*Invoice`, `*CreditNote`, referrals, billing profiles), `RevelUser`, `Announcement`, compliance models (`Blacklist`, questionnaires), system config (`SiteSettings`, `Legal`), notifications, geo, telegram |
+| **No access** | none | Security/audit (`GlobalBan`, `ImpersonationLog`, `UserDataExport`, file audit), dietary PII, user privacy preferences, `EmailLog` (email logs can hold one-time link tokens; no access until they are stored redacted, #1723) |
 
 Anything not listed in `sync_sales_group.py` is **no access** by default. That currently includes
 the newer models: member register records (`MembershipRecord`), private organizer notes

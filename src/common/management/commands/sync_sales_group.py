@@ -67,7 +67,6 @@ TIER_VIEW: tuple[tuple[str, str], ...] = (
     ("events", "announcement"),
     ("common", "legal"),
     ("common", "sitesettings"),
-    ("common", "emaillog"),
     ("common", "exchangerate"),
     ("notifications", "notification"),
     ("notifications", "notificationdelivery"),

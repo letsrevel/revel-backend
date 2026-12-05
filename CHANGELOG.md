@@ -15,6 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
+- Admin: the Sales group no longer has view access to email logs (#1723).
 - Webhooks: Markdown in user-supplied names (organization, event, tier, attendee) no longer renders in Discord and Slack messages (#1693).
 - Webhooks: disabling a destination no longer overwrites failure counters written at the same time, and admin bulk enable/disable takes row locks in a stable order (#1696).
 - CI: a release that adds migrations since the previous tag must be at least a minor bump. The new `release-bump` job checks release PRs, and `release.yaml` re-checks before it tags. The `/release` command never proposes a patch bump in this case (#1712).
