@@ -258,15 +258,16 @@ def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
             paragraphs = [str(p).format(**values) for p in notice.paragraphs]
             if kind in ("confirm", "completed"):
                 paragraphs.insert(1, str(STAYS_STAFF if transfer.previous_owner_role == Role.STAY_STAFF else LEAVES))
+            subject = str(notice.subject).format(**values)
             context = {
-                "subject": str(notice.subject).format(**values),
+                "subject": subject,
                 "paragraphs": paragraphs,
                 "link_url": link_url,
                 "link_label": str(notice.link_label) if notice.link_label else "",
             }
             body = render_plain_text("events/emails/ownership_transfer_notice.txt", context)
             html_body = render_to_string("events/emails/ownership_transfer_notice.html", context)
-        send_email(to=address, subject=context["subject"], body=body, html_body=html_body)
+        send_email(to=address, subject=subject, body=body, html_body=html_body)
     logger.info("ownership_transfer_notice_sent", transfer_id=transfer_id, kind=kind)
 
 

@@ -52,7 +52,7 @@ class TransferOwnershipForm(forms.Form):
 
 
 def transfer_ownership_view(
-    model_admin: ModelAdmin,  # type: ignore[type-arg]
+    model_admin: ModelAdmin,
     request: HttpRequest,
     object_id: t.Any,
 ) -> HttpResponse:
@@ -66,7 +66,7 @@ def transfer_ownership_view(
     if request.method == "POST" and form.is_valid():
         try:
             transfer_ownership_now(
-                admin=t.cast(RevelUser, request.user),
+                admin=request.user,
                 organization=organization,
                 recipient=form.cleaned_data["recipient"],
                 previous_owner_role=form.cleaned_data["previous_owner_role"],
