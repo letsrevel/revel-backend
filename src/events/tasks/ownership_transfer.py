@@ -230,8 +230,11 @@ NOTICE_MAX_RETRIES = 3
 
 
 @shared_task(name="events.send_ownership_transfer_notice", bind=True, max_retries=NOTICE_MAX_RETRIES)
-def send_ownership_transfer_notice(  # type: ignore[type-arg]
-    self: Task, transfer_id: str, kind: str, only: list[str] | None = None
+def send_ownership_transfer_notice(
+    self: Task,  # type: ignore[type-arg]
+    transfer_id: str,
+    kind: str,
+    only: list[str] | None = None,
 ) -> None:
     """Email everyone with a stake in this step of the transfer, one message each, each with its own link.
 

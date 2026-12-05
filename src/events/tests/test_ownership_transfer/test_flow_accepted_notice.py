@@ -169,6 +169,6 @@ def test_beat_gives_up_after_a_day_and_the_transfer_never_completes(org: Organiz
     # A delivery after that restarts the full cooling-off.
     before = timezone.now()
     flow.stamp_accepted_notice(str(transfer.pk))
-    transfer.refresh_from_db()
-    assert transfer.completes_at is not None
-    assert transfer.completes_at >= before + flow.COOLING_OFF
+    revived = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
+    assert revived.completes_at is not None
+    assert revived.completes_at >= before + flow.COOLING_OFF

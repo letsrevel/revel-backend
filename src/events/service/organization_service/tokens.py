@@ -112,9 +112,8 @@ def _locked_owner_id(organization_id: UUID) -> UUID:
     An ownership transfer locks the same row before it expires the staff-granting links, so a staff link is either
     written before the transfer and expired by it, or refused here because the owner changed (#1668).
     """
-    return t.cast(
-        UUID,
-        Organization.objects.select_for_update(no_key=True).values_list("owner_id", flat=True).get(pk=organization_id),
+    return (
+        Organization.objects.select_for_update(no_key=True).values_list("owner_id", flat=True).get(pk=organization_id)
     )
 
 
