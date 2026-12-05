@@ -70,7 +70,11 @@ class OwnershipTransferOfferOrganizationSchema(OwnershipTransferOrganizationSche
 
 
 class OwnershipTransferOfferSchema(Schema):
-    """What an offer link shows before the recipient signs in. Neither email address appears here."""
+    """What an offer link shows before the recipient signs in.
+
+    No email address field is part of it. ``from_name`` is the previous owner's display name: the
+    preferred name, the full name, or the username when the owner has no name (the username can be an address).
+    """
 
     organization: OwnershipTransferOfferOrganizationSchema
     from_name: str | None = None
