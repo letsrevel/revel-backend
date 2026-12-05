@@ -136,6 +136,10 @@ sentinel = [
     "transformers>=4.55.2,<5",
 ]
 
+[tool.revel]
+# Frontend versions this backend works with. Stamped into the image label io.letsrevel.requires.frontend (infra#106).
+frontend = ">=2.44.0 <3.0.0"
+
 [tool.uv]
 # Security floors for transitive dependencies we don't import directly.
 # aiohttp is pulled in by aiogram and instructor; 3.14.3 fixes a batch of

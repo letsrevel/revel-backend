@@ -101,6 +101,12 @@ jobs:
           docker system prune -af
           df -h
 
+      # The image declares which frontend versions it works with, as an OCI
+      # label that revelctl reads (infra#106). The script fails on a bad range.
+      - name: Read frontend compatibility label
+        id: compat
+        run: echo "label=$(python3 scripts/compat_range.py --label)" >> "$GITHUB_OUTPUT"
+
       # No sbom/provenance attestations: those exist for released artifacts and
       # materially slow this loop. Release publishing keeps them.
       - name: Build and push image
@@ -109,6 +115,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          labels: ${{ steps.compat.outputs.label }}
           tags: |
             ghcr.io/letsrevel/revel:beta
             ghcr.io/letsrevel/revel:beta-${{ steps.sha.outputs.short }}

@@ -89,13 +89,17 @@ audit:
 deps-check: licensecheck audit
 
 # Combined command: Runs format, lint, mypy, migration-check, i18n-check,
-# i18n-literals, file-length, and task-names in sequence
+# i18n-literals, file-length, task-names, and compat-range in sequence
 .PHONY: check
-check: format lint mypy migration-check i18n-check i18n-literals file-length task-names
+check: format lint mypy migration-check i18n-check i18n-literals file-length task-names compat-range
 
 .PHONY: file-length
 file-length:
 	@./scripts/check-file-length.sh 1000
+
+.PHONY: compat-range
+compat-range:
+	@python3 scripts/compat_range.py
 
 .PHONY: task-names
 task-names:
