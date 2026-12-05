@@ -99,7 +99,7 @@ file-length:
 
 .PHONY: compat-range
 compat-range:
-	@python3 scripts/compat_range.py
+	@uv run python scripts/compat_range.py
 
 .PHONY: task-names
 task-names:
