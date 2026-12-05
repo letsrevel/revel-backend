@@ -385,6 +385,48 @@ def test_patch_partial_credentials_keep_stored_value(
     assert creds["thread_id"] == "12345"
 
 
+def test_patch_empty_thread_id_clears_it(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    """#1726: "" removes the stored thread id; null keeps it."""
+    url = f"{base}/destinations/{destination.pk}"
+    _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": "12345"}})
+    kept = _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": None}})
+    assert kept.status_code == 200, kept.content
+    assert Destination.objects.get(pk=destination.pk).get_credentials()["thread_id"] == "12345"
+
+    cleared = _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": ""}})
+    assert cleared.status_code == 200, cleared.content
+    creds = Destination.objects.get(pk=destination.pk).get_credentials()
+    assert not creds.get("thread_id")
+    assert creds["url"]
+
+
+def test_patch_empty_timezone_resets_to_default(
+    organization_owner_client: Client, base: str, destination: Destination, settings: t.Any
+) -> None:
+    """#1726: "" resets the timezone to the default; null and absent keep it."""
+    url = f"{base}/destinations/{destination.pk}"
+    other = "America/New_York" if settings.TIME_ZONE != "America/New_York" else "Asia/Tokyo"
+    assert _call(organization_owner_client, "patch", url, {"timezone": other}).status_code == 200
+    assert _call(organization_owner_client, "patch", url, {"timezone": None}).status_code == 200
+    assert _call(organization_owner_client, "patch", url, {"name": "x"}).status_code == 200
+    destination.refresh_from_db()
+    assert destination.timezone == other
+
+    result = _call(organization_owner_client, "patch", url, {"timezone": ""})
+    assert result.status_code == 200, result.content
+    destination.refresh_from_db()
+    assert destination.timezone == settings.TIME_ZONE  # The test organization has no city.
+
+
+def test_patch_unknown_timezone_rejected(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    result = _call(organization_owner_client, "patch", f"{base}/destinations/{destination.pk}", {"timezone": "Mars/X"})
+    assert result.status_code in (400, 422)
+
+
 def test_patch_provider_mismatch(organization_owner_client: Client, base: str, destination: Destination) -> None:
     body = {"credentials": {"provider": "pushover", "app_token": APP_TOKEN, "user_key": USER_KEY}}
     result = _call(organization_owner_client, "patch", f"{base}/destinations/{destination.pk}", body)

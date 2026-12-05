@@ -121,6 +121,8 @@ class WebhookDestinationChangedTemplate(NotificationTemplate):
         params = {"name": ctx.get("destination_name", ""), "org": ctx.get("organization_name", "")}
         if ctx.get("action") == "created":
             return _('Webhook destination "%(name)s" was added to %(org)s') % params
+        if ctx.get("action") == "secret_rotated":
+            return _('The signing secret of webhook destination "%(name)s" was replaced for %(org)s') % params
         return _('The target of webhook destination "%(name)s" changed for %(org)s') % params
 
 

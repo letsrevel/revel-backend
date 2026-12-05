@@ -15,11 +15,12 @@ from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.delivery_outcome import ACTIVE
-from webhooks.service.org_notifications import notify_destination_disabled
+from webhooks.service.org_notifications import REASON_OWNERSHIP_TRANSFER, notify_destination_disabled
 from webhooks.types import InvalidCredentialsError
 
 DISABLED_BY_ADMIN = "disabled by an admin"
 DISABLED_BY_ORGANIZATION = "disabled by the organization"
+DISABLED_BY_OWNERSHIP_TRANSFER = REASON_OWNERSHIP_TRANSFER
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
 # Keys the server owns. A caller cannot set them; only the service writes them.
 SERVER_OWNED_KEYS = frozenset({"secret", "previous_secret", "previous_valid_until"})

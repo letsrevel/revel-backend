@@ -46,11 +46,13 @@ class PushoverCredentialsIn(Schema):
 
 
 class DiscordCredentialsPatch(Schema):
-    """Partial Discord credentials: a field left out keeps the stored value."""
+    """Partial Discord credentials: a field left out (or null) keeps the stored value."""
 
     provider: t.Literal["discord"]
     url: str | None = None
-    thread_id: str | None = None
+    thread_id: str | None = Field(
+        default=None, description='Null or absent: unchanged. An empty string "" removes the stored thread id.'
+    )
 
 
 class SlackCredentialsPatch(Schema):
@@ -92,8 +94,8 @@ def credentials_dict(credentials: Schema) -> dict[str, t.Any]:
 
 
 def validate_timezone(value: str | None) -> str | None:
-    """Check a timezone name against the IANA database (None stays None)."""
-    if value is not None and value not in zoneinfo.available_timezones():
+    """Check a timezone name against the IANA database (None stays None, "" is the clear of an update)."""
+    if value and value not in zoneinfo.available_timezones():
         raise ValueError("Unknown timezone.")
     return value
 
@@ -119,14 +121,24 @@ class DestinationCreateSchema(Schema):
 
 
 class DestinationUpdateSchema(Schema):
-    """Update a destination. A field left out is unchanged. The provider cannot change."""
+    """Update a destination. A field left out (or null) is unchanged. The provider cannot change.
+
+    An optional field is cleared with an empty string ``""``: ``timezone`` goes back to the default and the
+    Discord ``credentials.thread_id`` is removed.
+    """
 
     name: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\r\n]*$")
     event_types: list[str] | None = None
     credentials: CredentialsPatch | None = None
     summary_cadence: Destination.SummaryCadence | None = None
     summary_hour: int | None = Field(default=None, ge=0, le=23)
-    timezone: str | None = None
+    timezone: str | None = Field(
+        default=None,
+        description=(
+            'IANA name. Null or absent: unchanged. An empty string "" resets it to the default: the timezone of the '
+            "organization city, else the server one."
+        ),
+    )
     send_empty_summary: bool | None = None
     include_attendee_names: bool | None = None
     accept_attendee_names_terms_version: str | None = None

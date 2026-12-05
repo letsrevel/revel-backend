@@ -15,6 +15,8 @@ from webhooks.models import Destination
 
 ACTION_CREATED = "created"
 ACTION_TARGET_CHANGED = "target_changed"
+ACTION_SECRET_ROTATED = "secret_rotated"
+REASON_OWNERSHIP_TRANSFER = "disabled after an ownership transfer"
 
 
 def _settings_url(slug: str) -> str:
@@ -28,6 +30,8 @@ def disabled_reason_code(reason: str) -> str:
         return "gone"
     if reason.startswith("failing"):
         return "failing"
+    if reason == REASON_OWNERSHIP_TRANSFER:
+        return "ownership_transfer"
     return "other"
 
 
@@ -66,7 +70,10 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
 
 
 def notify_destination_changed(destination: Destination, action: str) -> None:
-    """Tell the owner a destination was created (``created``) or got a new target (``target_changed``)."""
+    """Tell the owner a destination was created, got a new target, or got a new signing secret.
+
+    ``action`` is ``created``, ``target_changed`` or ``secret_rotated``.
+    """
     _notify_owner(
         destination,
         NotificationType.WEBHOOK_DESTINATION_CHANGED,

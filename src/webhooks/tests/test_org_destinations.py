@@ -24,11 +24,11 @@ from webhooks.exceptions import (
     InvalidEventTypesError,
     ProviderMismatchError,
 )
-from webhooks.models import Destination
+from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service import org_destinations
 from webhooks.service.test_send import send_test
-from webhooks.tests.helpers import make_destination, response
+from webhooks.tests.helpers import make_delivery, make_destination, response
 from webhooks.types import InvalidCredentialsError
 
 pytestmark = pytest.mark.django_db
@@ -606,8 +606,8 @@ def test_url_patch_racing_a_rotation_cannot_bring_the_old_secret_back(organizati
     rotated: list[str] = []
     real_apply = org_destinations._apply_credentials
 
-    def apply_then_rotate(destination: Destination, credentials: dict[str, t.Any]) -> None:
-        real_apply(destination, credentials)  # The merge is done on the old secret.
+    def apply_then_rotate(destination: Destination, credentials: dict[str, t.Any], **kwargs: t.Any) -> None:
+        real_apply(destination, credentials, **kwargs)  # The merge is done on the old secret.
         rotated.append(org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), None))
 
     with patch.object(org_destinations, "_apply_credentials", apply_then_rotate):
@@ -640,11 +640,12 @@ def test_credential_edit_inside_the_window_keeps_the_previous_secret(organizatio
 
 
 @pytest.mark.usefixtures("generic_on")
-def test_rotation_and_secret_never_reach_the_owner_alert(organization: Organization) -> None:
+def test_rotation_tells_the_owner_without_the_secret(organization: Organization) -> None:
     dest = _create_generic(organization)
     with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
-        org_destinations.rotate_secret(dest, None)
-    notify.assert_not_called()
+        secret = org_destinations.rotate_secret(dest, None)
+    notify.assert_called_once_with(dest, "secret_rotated")
+    assert secret not in str(notify.mock_calls)
 
 
 @pytest.mark.usefixtures("generic_on")
@@ -656,3 +657,73 @@ def test_rotation_log_has_ids_only(organization: Organization) -> None:
         "webhooks_secret_rotated", destination_id=str(dest.pk), actor_id=str(organization.owner.pk)
     )
     assert secret not in str(log.mock_calls)
+
+
+def _org_destination(organization: Organization, **kwargs: t.Any) -> Destination:
+    return make_destination(scope=Destination.Scope.ORGANIZATION, organization=organization, **kwargs)
+
+
+def test_disable_for_ownership_transfer_disables_and_skips_open_deliveries(organization: Organization) -> None:
+    first = _org_destination(organization, name="one")
+    second = _org_destination(organization, name="two")
+    delivery = make_delivery(first)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 2
+
+    for dest in (first, second):
+        dest.refresh_from_db()
+        assert dest.enabled is False
+        assert dest.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER
+    delivery.refresh_from_db()
+    assert delivery.status == Delivery.Status.SKIPPED
+
+
+def test_disable_for_ownership_transfer_keeps_other_reasons_and_is_idempotent(organization: Organization) -> None:
+    by_admin = _org_destination(organization, name="admin")
+    by_org = _org_destination(organization, name="org")
+    live = _org_destination(organization, name="live")
+    destination_service.set_enabled(by_admin, False, reason=destination_service.DISABLED_BY_ADMIN)
+    destination_service.set_enabled(by_org, False, reason=destination_service.DISABLED_BY_ORGANIZATION)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 1
+    assert org_destinations.disable_for_ownership_transfer(organization) == 0
+
+    by_admin.refresh_from_db()
+    by_org.refresh_from_db()
+    live.refresh_from_db()
+    assert by_admin.disabled_reason == destination_service.DISABLED_BY_ADMIN
+    assert by_org.disabled_reason == destination_service.DISABLED_BY_ORGANIZATION
+    assert live.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER
+
+
+def test_disable_for_ownership_transfer_leaves_operator_and_other_org_destinations(organization: Organization) -> None:
+    operator = make_destination()
+    other_org = Organization.objects.create(name="Other", slug="other", owner=organization.owner)
+    other = _org_destination(other_org)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 0
+
+    for dest in (operator, other):
+        dest.refresh_from_db()
+        assert dest.enabled is True
+
+
+def test_update_generic_is_404_while_the_flag_is_off(organization: Organization, settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with pytest.raises(Http404):
+        org_destinations.update_destination(dest, name="Renamed")
+    assert Destination.objects.get(pk=dest.pk).name == "n"
+
+
+def test_rotate_secret_is_404_while_the_flag_is_off(organization: Organization, settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    before = Destination.objects.get(pk=dest.pk).get_credentials()
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with pytest.raises(Http404):
+        org_destinations.rotate_secret(dest, organization.owner)
+    assert Destination.objects.get(pk=dest.pk).get_credentials() == before
