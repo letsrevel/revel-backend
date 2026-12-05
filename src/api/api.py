@@ -141,6 +141,7 @@ def _get_features(site: SiteSettings) -> FeaturesSchema:
         referral_applications=site.referral_applications_enabled,
         oauth_provider=oauth_provider_enabled(),
         org_webhooks=settings.WEBHOOKS_ORG_ENABLED,
+        ownership_transfer=settings.FEATURE_ORGANIZATION_TRANSFER,
     )
 
 
