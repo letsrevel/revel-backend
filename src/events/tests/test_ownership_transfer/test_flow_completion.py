@@ -1,0 +1,279 @@
+"""Completion, re-checks and expiry of the owner-driven ownership transfer (#1668)."""
+
+import typing as t
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from django.test import override_settings
+from django.utils import timezone
+
+from accounts.models import Referral, ReferralCode, RevelUser
+from events.models import (
+    Organization,
+    OrganizationMember,
+    OrganizationOwnershipTransfer,
+    OrganizationStaff,
+)
+from events.service.organization_service import ownership_transfer_flow as flow
+from events.tests.test_ownership_transfer.flow_helpers import (
+    CaptureOnCommit,
+    Role,
+    Status,
+    make_org,
+    make_transfer,
+    make_user,
+    queued_notices,
+)
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("flag_on")]
+
+Ended = OrganizationOwnershipTransfer.EndedReason
+SEND_TASK = "events.service.organization_service.ownership_transfer.current_app"
+
+
+@pytest.fixture
+def flag_on() -> t.Iterator[None]:
+    with override_settings(FEATURE_ORGANIZATION_TRANSFER=True):
+        yield
+
+
+@pytest.fixture
+def owner(django_user_model: type[RevelUser]) -> RevelUser:
+    return make_user(django_user_model, "tr_owner")
+
+
+@pytest.fixture
+def recipient(django_user_model: type[RevelUser]) -> RevelUser:
+    return make_user(django_user_model, "tr_recipient")
+
+
+@pytest.fixture
+def org(owner: RevelUser) -> Organization:
+    return make_org(owner)
+
+
+def _due(org: Organization, recipient: RevelUser, **fields: t.Any) -> OrganizationOwnershipTransfer:
+    fields.setdefault("completes_at", timezone.now() - timedelta(minutes=1))
+    return make_transfer(org, Status.ACCEPTED, recipient_email=recipient.email, to_user=recipient, **fields)
+
+
+def _complete(capture: CaptureOnCommit) -> tuple[int, list[str]]:
+    with queued_notices(capture) as kinds:
+        done = flow.complete_due_transfers()
+    return done, kinds
+
+
+# ---------------------------------------------------------------- flag and timing
+
+
+def test_flag_off_does_nothing(org: Organization, recipient: RevelUser) -> None:
+    transfer = _due(org, recipient)
+    with override_settings(FEATURE_ORGANIZATION_TRANSFER=False):
+        assert flow.complete_due_transfers() == 0
+    org.refresh_from_db()
+    transfer.refresh_from_db()
+    assert transfer.status == Status.ACCEPTED
+    assert org.owner_id != recipient.pk
+    # Control: the same row completes with the flag on.
+    assert flow.complete_due_transfers() == 1
+
+
+def test_not_yet_due_is_untouched(
+    org: Organization, recipient: RevelUser, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
+    transfer = _due(org, recipient, completes_at=timezone.now() + timedelta(hours=1))
+    done, kinds = _complete(django_capture_on_commit_callbacks)
+    assert (done, kinds) == (0, [])
+    transfer.refresh_from_db()
+    org.refresh_from_db()
+    assert transfer.status == Status.ACCEPTED
+    assert org.owner_id != recipient.pk
+    OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).update(
+        completes_at=timezone.now() - timedelta(seconds=1)
+    )
+    assert flow.complete_due_transfers() == 1
+
+
+# ---------------------------------------------------------------- completion
+
+
+def test_completion_stay_staff(
+    org: Organization,
+    owner: RevelUser,
+    recipient: RevelUser,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+) -> None:
+    OrganizationStaff.objects.create(organization=org, user=recipient)
+    transfer = _due(org, recipient)
+    with patch(SEND_TASK) as celery_app:
+        done, kinds = _complete(django_capture_on_commit_callbacks)
+    assert done == 1
+    org.refresh_from_db()
+    transfer.refresh_from_db()
+    assert org.owner_id == recipient.pk
+    assert transfer.status == Status.COMPLETED
+    assert transfer.completed_at is not None
+    assert OrganizationStaff.objects.filter(organization=org, user=owner).exists()
+    assert not OrganizationStaff.objects.filter(organization=org, user=recipient).exists()
+    assert kinds == ["completed"]
+    celery_app.send_task.assert_not_called()
+
+
+def test_completion_leave_removes_previous_owner_and_disconnects(
+    org: Organization,
+    owner: RevelUser,
+    recipient: RevelUser,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+) -> None:
+    _due(org, recipient, previous_owner_role=Role.LEAVE, disconnect_integrations=True)
+    with patch(SEND_TASK) as celery_app:
+        done, _kinds = _complete(django_capture_on_commit_callbacks)
+    assert done == 1
+    org.refresh_from_db()
+    assert org.owner_id == recipient.pk
+    assert not OrganizationStaff.objects.filter(organization=org, user=owner).exists()
+    celery_app.send_task.assert_called_once_with("integrations.disconnect_organization", args=[str(org.pk)])
+
+
+def test_disconnect_is_sent_for_stay_staff_only_when_asked(
+    org: Organization, recipient: RevelUser, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
+    _due(org, recipient, previous_owner_role=Role.STAY_STAFF, disconnect_integrations=True)
+    with patch(SEND_TASK) as celery_app:
+        _complete(django_capture_on_commit_callbacks)
+    celery_app.send_task.assert_called_once_with("integrations.disconnect_organization", args=[str(org.pk)])
+
+
+def test_unpinned_referral_is_pinned_from_previous_owner(
+    org: Organization, owner: RevelUser, recipient: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    referrer = make_user(django_user_model, "tr_referrer")
+    referral = Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=referrer, code="FLOWREF"), referred_user=owner
+    )
+    assert org.referral_id is None
+    transfer = _due(org, recipient)
+    assert flow.complete_due_transfers() == 1
+    org.refresh_from_db()
+    transfer.refresh_from_db()
+    assert org.referral_id == referral.pk
+    assert transfer.pinned_referral_id == referral.pk
+
+
+def test_pinned_referral_is_unchanged(
+    org: Organization, owner: RevelUser, recipient: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    r1 = make_user(django_user_model, "tr_ref1")
+    r2 = make_user(django_user_model, "tr_ref2")
+    pinned = Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=r1, code="FLOWONE"), referred_user=recipient
+    )
+    Referral.objects.create(referral_code=ReferralCode.objects.create(user=r2, code="FLOWTWO"), referred_user=owner)
+    Organization.objects.filter(pk=org.pk).update(referral=pinned)
+    transfer = _due(org, recipient)
+    assert flow.complete_due_transfers() == 1
+    org.refresh_from_db()
+    transfer.refresh_from_db()
+    assert org.referral_id == pinned.pk
+    assert transfer.pinned_referral_id == pinned.pk
+
+
+# ---------------------------------------------------------------- re-check failures
+
+
+def _break_other_org(org: Organization, recipient: RevelUser, _owner: RevelUser) -> None:
+    make_org(recipient, "tr-recipient-own")
+
+
+def _break_email_changed(org: Organization, recipient: RevelUser, _owner: RevelUser) -> None:
+    RevelUser.objects.filter(pk=recipient.pk).update(email="changed@example.com", username="changed@example.com")
+
+
+def _break_unverified(org: Organization, recipient: RevelUser, _owner: RevelUser) -> None:
+    RevelUser.objects.filter(pk=recipient.pk).update(email_verified=False)
+
+
+def _break_banned(org: Organization, recipient: RevelUser, _owner: RevelUser) -> None:
+    OrganizationMember.objects.create(
+        organization=org, user=recipient, status=OrganizationMember.MembershipStatus.BANNED
+    )
+
+
+def _break_owner_changed(org: Organization, recipient: RevelUser, _owner: RevelUser) -> None:
+    third = make_user(type(recipient), "tr_third")
+    Organization.objects.filter(pk=org.pk).update(owner=third)
+
+
+def _break_deleting(org: Organization, recipient: RevelUser, _owner: RevelUser) -> None:
+    RevelUser.objects.filter(pk=recipient.pk).update(deletion_requested_at=timezone.now())
+
+
+_BREAKERS = [
+    pytest.param(_break_other_org, "cannot_own", id="owns_another_org"),
+    pytest.param(_break_email_changed, "email_changed", id="email_changed"),
+    pytest.param(_break_unverified, "email_changed", id="email_unverified"),
+    pytest.param(_break_banned, "banned", id="banned"),
+    pytest.param(_break_owner_changed, "owner_changed", id="owner_changed"),
+    pytest.param(_break_deleting, "cannot_own", id="deletion_requested"),
+]
+
+
+@pytest.mark.parametrize(("breaker", "code"), _BREAKERS)
+def test_recheck_failure_ends_as_failed(
+    org: Organization,
+    owner: RevelUser,
+    recipient: RevelUser,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+    breaker: t.Callable[[Organization, RevelUser, RevelUser], None],
+    code: str,
+) -> None:
+    transfer = _due(org, recipient)
+    breaker(org, recipient, owner)
+    owner_before = Organization.objects.get(pk=org.pk).owner_id
+
+    done, kinds = _complete(django_capture_on_commit_callbacks)
+
+    assert done == 0
+    transfer.refresh_from_db()
+    assert transfer.status == Status.FAILED
+    assert transfer.failure_code == code
+    assert transfer.ended_reason == Ended.RECHECK_FAILED
+    assert transfer.ended_at is not None
+    assert Organization.objects.get(pk=org.pk).owner_id == owner_before
+    assert kinds == ["failed"]
+
+
+def test_unbroken_row_completes(org: Organization, recipient: RevelUser) -> None:
+    """Control for the failure cases: the same setup without a breaker completes."""
+    transfer = _due(org, recipient)
+    assert flow.complete_due_transfers() == 1
+    transfer.refresh_from_db()
+    assert transfer.status == Status.COMPLETED
+
+
+# ---------------------------------------------------------------- expiry
+
+
+@pytest.mark.parametrize("status", [Status.PENDING_CONFIRMATION, Status.OFFERED])
+def test_overdue_open_rows_expire(
+    org: Organization, status: str, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
+    transfer = make_transfer(org, status, expires_at=timezone.now() - timedelta(minutes=1))
+    done, kinds = _complete(django_capture_on_commit_callbacks)
+    assert done == 0
+    transfer.refresh_from_db()
+    assert transfer.status == Status.EXPIRED
+    assert transfer.ended_reason == Ended.EXPIRED
+    assert kinds == ["expired"]
+
+
+@pytest.mark.parametrize("status", [Status.PENDING_CONFIRMATION, Status.OFFERED])
+def test_rows_before_expiry_are_untouched(
+    org: Organization, status: str, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
+    transfer = make_transfer(org, status, expires_at=timezone.now() + timedelta(hours=1))
+    done, kinds = _complete(django_capture_on_commit_callbacks)
+    assert (done, kinds) == (0, [])
+    transfer.refresh_from_db()
+    assert transfer.status == status
