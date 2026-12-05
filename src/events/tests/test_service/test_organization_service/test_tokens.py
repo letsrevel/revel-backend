@@ -295,3 +295,19 @@ class TestStaffGrantOwnerReadUnderLock:
             organization_service.update_organization_token(
                 organization_token, requested_by=organization_owner_user, payload=payload
             )
+
+    def test_delete_refused_after_owner_changed(
+        self,
+        staff_organization_token: OrganizationToken,
+        organization_owner_user: RevelUser,
+        organization_staff_user: RevelUser,
+    ) -> None:
+        assert staff_organization_token.organization.owner_id == organization_owner_user.pk  # cache the stale copy
+        Organization.objects.filter(pk=staff_organization_token.organization_id).update(owner=organization_staff_user)
+
+        with pytest.raises(OrganizationTokenStaffGrantForbidden):
+            organization_service.delete_organization_token(
+                staff_organization_token, requested_by=organization_owner_user
+            )
+
+        assert OrganizationToken.objects.filter(pk=staff_organization_token.pk).exists()

@@ -144,9 +144,8 @@ Delivery:
   error level, and clears `completes_at`. The transfer then stays accepted and does not complete on its own: either
   side can cancel it, or a platform admin acts.
 - If the stamp comes more than 1 hour after the acceptance (or after the beat task stopped), the cooling-off
-  starts again from the stamp. The previous owner gets at least 47 hours after the warning. If the beat task
-  had stopped, the notice shows the restarted end date and its cancel link covers it. Otherwise the completion date
-  in a late notice can be earlier than the real one (the link still covers the real end).
+  starts again from the stamp. The previous owner gets at least 47 hours after the warning. A late notice
+  to the previous owner shows the restarted end date, and its cancel link covers it.
 - The other notices (confirm, offer, the step notices) are best effort, like the other link emails. A lost
   confirm or offer link is recovered when the step expires (24 hours, 7 days), or when the owner cancels and
   starts again.

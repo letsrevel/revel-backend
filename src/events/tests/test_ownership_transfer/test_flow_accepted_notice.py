@@ -216,3 +216,71 @@ def test_real_retry_resends_only_the_failed_address(org: Organization, owner: Re
     assert calls.count("billing@example.com") == 2
     assert calls.count(owner.email) == 1
     assert calls.count(recipient.email) == 1
+
+
+def test_late_notice_cancel_link_covers_the_restarted_window(org: Organization, recipient: RevelUser) -> None:
+    """A warning more than an hour late restarts the window; every cancel link must last until the new end."""
+    # Delivered by a retry just after 24 hours, before the beat task gave up: completes_at is still set.
+    transfer = _accepted(org, recipient, timedelta(hours=24, minutes=10))
+    with patch(SEND_EMAIL), patch.object(send_ownership_transfer_notice, "retry", side_effect=Retry):
+        send_ownership_transfer_notice(str(transfer.pk), "accepted")
+
+    stamped = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
+    shortest = OwnershipTransferToken.objects.filter(transfer=transfer).order_by("expires_at").first()
+    assert shortest is not None
+    assert stamped.completes_at is not None
+    assert shortest.expires_at >= stamped.completes_at
+
+
+def test_run_without_the_owner_does_not_invent_an_end_date(org: Organization, recipient: RevelUser) -> None:
+    """After the give-up, a retry for the billing address only restarts nothing; its link is not sized to 48h."""
+    transfer = _accepted(org, recipient, flow.ACCEPTED_NOTICE_GIVE_UP + timedelta(minutes=1))
+    OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).update(completes_at=None, expires_at=None)
+    with patch(SEND_EMAIL):
+        send_ownership_transfer_notice(str(transfer.pk), "accepted", only=["billing@example.com"])
+
+    still = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
+    assert still.accepted_notice_sent_at is None
+    assert still.completes_at is None
+    token = OwnershipTransferToken.objects.get(transfer=transfer)
+    assert token.expires_at < timezone.now() + flow.COOLING_OFF
+
+
+def test_broker_failure_frees_the_resend_slot_and_keeps_going(
+    org: Organization, recipient: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    first = _accepted(org, recipient, timedelta(hours=1))
+    other_org = make_org(make_user(django_user_model, "tr_owner2"), slug="flow-org-2")
+    second = _accepted(other_org, make_user(django_user_model, "tr_recipient2"), timedelta(hours=1))
+    queued: list[str] = []
+    failed: list[str] = []
+
+    def delay(transfer_id: str, kind: str, only: list[str]) -> None:
+        if not failed:  # the broker fails for the first transfer of the run
+            failed.append(transfer_id)
+            raise ConnectionError("broker down")
+        queued.append(transfer_id)
+
+    with patch(NOTICE_DELAY, side_effect=delay):
+        flow.complete_due_transfers()
+        other = ({str(first.pk), str(second.pk)} - set(failed)).pop()
+        assert queued == [other]  # the run went on after the failure
+        flow.complete_due_transfers()  # the failed slot was freed: it is queued on the next run
+
+    assert queued == [other, failed[0]]
+
+
+def test_last_retry_logs_that_it_gave_up(org: Organization, recipient: RevelUser) -> None:
+    transfer = _accepted(org, recipient, timedelta(minutes=1))
+    with (
+        patch(SEND_EMAIL, side_effect=_failing_for("billing@example.com")),
+        patch("events.tasks.ownership_transfer.logger") as log,
+    ):
+        result = send_ownership_transfer_notice.apply(
+            args=(str(transfer.pk), "accepted"), kwargs={"only": ["billing@example.com"]}, retries=3, throw=False
+        )
+
+    assert result.failed()
+    log.error.assert_any_call(
+        "ownership_transfer_notice_gave_up", transfer_id=str(transfer.pk), kind="accepted", failed=1
+    )

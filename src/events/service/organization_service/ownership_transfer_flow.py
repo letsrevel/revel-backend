@@ -424,6 +424,12 @@ def _expire_and_complete_due(now: datetime) -> int:
     return completed
 
 
+def warning_restarts_cooling_off(transfer: OrganizationOwnershipTransfer, now: datetime) -> bool:
+    """A warning delivered ``now`` restarts the cooling-off: it is late, or the beat task gave up on it."""
+    late = transfer.accepted_at is None or now - transfer.accepted_at > ACCEPTED_NOTICE_LATE
+    return late or transfer.completes_at is None
+
+
 def stamp_accepted_notice(transfer_id: str) -> None:
     """Record that the acceptance notice reached the previous owner.
 
@@ -441,8 +447,7 @@ def stamp_accepted_notice(transfer_id: str) -> None:
             return
         transfer.accepted_notice_sent_at = now
         fields = ["accepted_notice_sent_at", "updated_at"]
-        late = transfer.accepted_at is None or now - transfer.accepted_at > ACCEPTED_NOTICE_LATE
-        if late or transfer.completes_at is None:
+        if warning_restarts_cooling_off(transfer, now):
             transfer.completes_at = now + COOLING_OFF
             fields.append("completes_at")
         transfer.save(update_fields=fields)
@@ -470,8 +475,14 @@ def _resend_accepted_notices(now: datetime) -> None:
             logger.error("ownership_transfer_accepted_notice_undelivered", transfer_id=str(transfer.pk))
             continue
         # At most one resend an hour per transfer (cache.add is atomic): a resend still retrying is not doubled.
-        if cache.add(f"ownership_transfer:accepted_resend:{transfer.pk}", 1, ACCEPTED_NOTICE_RESEND_EVERY.seconds):
+        key = f"ownership_transfer:accepted_resend:{transfer.pk}"
+        if not cache.add(key, 1, int(ACCEPTED_NOTICE_RESEND_EVERY.total_seconds())):
+            continue
+        try:
             send_ownership_transfer_notice.delay(str(transfer.pk), "accepted", only=[transfer.from_address])
+        except Exception:  # broker down: free the slot for the next run, go on with the other transfers
+            cache.delete(key)
+            logger.exception("ownership_transfer_accepted_notice_resend_failed", transfer_id=str(transfer.pk))
 
 
 INTEGRATION_DISCONNECT_GRACE = timedelta(minutes=5)

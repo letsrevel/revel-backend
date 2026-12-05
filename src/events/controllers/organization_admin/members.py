@@ -363,6 +363,9 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     def remove_staff(self, slug: str, user_id: UUID) -> tuple[int, None]:
         """Remove a staff member from an organization."""
         organization = self.get_one(slug)
+        # The stored owner under the row lock: a transfer may have committed since the permission check (#1668).
+        if organization_service.locked_owner_id(organization.pk) != self.user().pk:
+            raise HttpError(403, str(_("Only the organization owner can perform this action.")))
         user_to_remove = get_object_or_404(RevelUser, id=user_id)
         organization_service.remove_staff(organization, user_to_remove)
         return 204, None

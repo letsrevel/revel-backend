@@ -212,6 +212,7 @@ def update_organization_token(
     return token
 
 
+@transaction.atomic
 def delete_organization_token(
     token: OrganizationToken,
     *,
@@ -227,7 +228,7 @@ def delete_organization_token(
         OrganizationTokenStaffGrantForbidden: When the requester is not the
             organization owner but the token grants staff status.
     """
-    if token.grants_staff_status and token.organization.owner_id != requested_by.pk:
+    if token.grants_staff_status and locked_owner_id(token.organization_id) != requested_by.pk:
         raise OrganizationTokenStaffGrantForbidden
     token.delete()
 
