@@ -1,0 +1,207 @@
+"""Organization ownership transfer (#1668).
+
+Two ways in, one way to change the owner (``_apply_ownership_change``):
+
+- ``transfer_ownership_now``: a platform administrator moves the organization at once, from the Django admin. It is
+  not behind ``FEATURE_ORGANIZATION_TRANSFER`` and, by owner decision, the recipient may already own an organization.
+- The owner-driven flow (start, confirm, offer, accept, 48h cooling-off, completion) lives in
+  ``ownership_transfer_flow`` and is behind the flag.
+
+Lock order, as everywhere since #1669: user rows first (in primary-key order when there are two), then the
+organization, then the transfer row.
+"""
+
+from uuid import UUID
+
+import structlog
+from celery import current_app
+from django.db import transaction
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+from accounts.models import Referral, RevelUser
+from events.models import (
+    OPEN_TRANSFER_STATUSES,
+    Organization,
+    OrganizationOwnershipTransfer,
+    OrganizationStaff,
+    OwnershipTransferStatus,
+)
+from events.service import permission_snapshot
+from events.utils import membership_access
+from events.utils.blacklist import get_hard_blacklisted_user_ids
+
+logger = structlog.get_logger(__name__)
+
+Role = OrganizationOwnershipTransfer.PreviousOwnerRole
+Ended = OrganizationOwnershipTransfer.EndedReason
+
+
+class OwnershipTransferError(Exception):
+    """A transfer step is refused. ``code`` is stable for the frontend; the message is translated."""
+
+    def __init__(self, code: str, message: str) -> None:
+        """Keep the refusal code next to the translated message."""
+        super().__init__(message)
+        self.code = code
+
+
+def _lock_users(*users: RevelUser) -> dict[UUID, RevelUser]:
+    """Lock the user rows in primary-key order (two transfers between the same people cannot deadlock)."""
+    ids = sorted({u.pk for u in users}, key=str)
+    locked = {u.pk: u for u in RevelUser.objects.select_for_update(no_key=True).filter(pk__in=ids).order_by("pk")}
+    return locked
+
+
+def is_banned_by(organization: Organization, user: RevelUser) -> bool:
+    """BANNED member or hard-blacklisted by the organization."""
+    return (
+        membership_access.banned_memberships().filter(organization_id=organization.pk, user_id=user.pk).exists()
+        or get_hard_blacklisted_user_ids(organization.pk).filter(pk=user.pk).exists()
+    )
+
+
+def check_recipient(recipient: RevelUser, organization: Organization, *, allow_other_org: bool) -> None:
+    """Refuse a recipient who cannot become the owner. Call it with the recipient's row locked.
+
+    Raises:
+        OwnershipTransferError: ``cannot_own`` (deleting, erased, inactive, guest, or already an owner when
+            ``allow_other_org`` is False), ``already_owner`` or ``banned``.
+    """
+    if recipient.pk == organization.owner_id:
+        raise OwnershipTransferError("already_owner", str(_("This person already owns the organization.")))
+    if recipient.erased_at is not None or recipient.deletion_requested_at is not None:
+        raise OwnershipTransferError("cannot_own", str(_("This account is being deleted.")))
+    if not recipient.is_active or recipient.guest:
+        raise OwnershipTransferError("cannot_own", str(_("This account cannot own an organization.")))
+    if (
+        not allow_other_org
+        and not recipient.is_superuser
+        and Organization.objects.filter(owner_id=recipient.pk).exists()
+    ):
+        raise OwnershipTransferError("cannot_own", str(_("This person already owns an organization.")))
+    if is_banned_by(organization, recipient):
+        raise OwnershipTransferError("banned", str(_("This person is banned by the organization.")))
+
+
+def _pin_referral(organization: Organization, previous_owner_id: UUID) -> None:
+    """Pin the referral before the owner changes: payouts stay with the original referrer (#1669)."""
+    if organization.referral_id is None:
+        organization.referral_id = (
+            Referral.objects.filter(referred_user_id=previous_owner_id).values_list("id", flat=True).first()
+        )
+
+
+def _apply_ownership_change(
+    transfer: OrganizationOwnershipTransfer, organization: Organization, recipient: RevelUser
+) -> None:
+    """Make ``recipient`` the owner. All rows (users, organization, transfer) are locked by the caller."""
+    previous_owner_id = organization.owner_id
+    _pin_referral(organization, previous_owner_id)
+    organization.owner = recipient
+    organization.save(update_fields=["owner", "referral", "updated_at"])
+
+    # The owner holds every right as owner; a staff row would only shadow it.
+    OrganizationStaff.objects.filter(organization=organization, user=recipient).delete()
+    if transfer.previous_owner_role == Role.STAY_STAFF:
+        OrganizationStaff.objects.get_or_create(organization=organization, user_id=previous_owner_id)
+
+    now = timezone.now()
+    transfer.status = OwnershipTransferStatus.COMPLETED
+    transfer.to_user = recipient
+    transfer.completed_at = now
+    transfer.ended_at = now
+    transfer.pinned_referral_id = organization.referral_id
+    transfer.save()
+
+    permission_snapshot.invalidate_my_permissions(previous_owner_id, recipient.pk)
+    transfer_id, org_id = str(transfer.pk), str(organization.pk)
+    if transfer.disconnect_integrations:
+
+        def disconnect_integrations_after_commit() -> None:
+            # By task name: events does not import integrations. The provider calls run after commit, unlocked.
+            current_app.send_task("integrations.disconnect_organization", args=[org_id])
+
+        transaction.on_commit(disconnect_integrations_after_commit, robust=True)
+    notice_after_commit(transfer, "completed")
+    logger.info("ownership_transfer_completed", transfer_id=transfer_id, organization_id=org_id)
+
+
+def notice_after_commit(transfer: OrganizationOwnershipTransfer, kind: str) -> None:
+    """Queue the ``kind`` notice of ``transfer`` once the surrounding transaction commits."""
+    transfer_id = str(transfer.pk)
+
+    def send_ownership_transfer_notice_after_commit() -> None:
+        from events.tasks.ownership_transfer import send_ownership_transfer_notice
+
+        send_ownership_transfer_notice.delay(transfer_id, kind)
+
+    transaction.on_commit(send_ownership_transfer_notice_after_commit, robust=True)
+
+
+def _end_open_transfers(organization: Organization, reason: str, by: RevelUser | None) -> None:
+    """Close the organization's open transfer (if any); its links stop working because the row is no longer open."""
+    now = timezone.now()
+    for transfer in OrganizationOwnershipTransfer.objects.select_for_update().filter(
+        organization=organization, status__in=OPEN_TRANSFER_STATUSES
+    ):
+        transfer.status = OwnershipTransferStatus.CANCELLED
+        transfer.ended_at = now
+        transfer.ended_reason = reason
+        transfer.ended_by = by
+        transfer.save(update_fields=["status", "ended_at", "ended_reason", "ended_by", "updated_at"])
+        notice_after_commit(transfer, "cancelled")
+
+
+@transaction.atomic
+def transfer_ownership_now(
+    *,
+    admin: RevelUser,
+    organization: Organization,
+    recipient: RevelUser,
+    previous_owner_role: str,
+    disconnect_integrations: bool,
+    reason: str,
+) -> OrganizationOwnershipTransfer:
+    """Move the organization to ``recipient`` at once (platform administrators, Django admin).
+
+    No offer and no cooling-off. Not behind the feature flag. The recipient may already own another organization.
+    Every other recipient check applies. Integrations are disconnected when asked, and always when the previous
+    owner leaves (they connected them).
+
+    Raises:
+        OwnershipTransferError: The admin is not a superuser, the reason is empty, or a recipient check fails.
+    """
+    if not admin.is_superuser:
+        raise OwnershipTransferError("forbidden", str(_("Only platform administrators can do this.")))
+    reason = reason.strip()
+    if not reason:
+        raise OwnershipTransferError("reason_required", str(_("Give a reason for the transfer.")))
+
+    current = Organization.objects.only("owner_id").get(pk=organization.pk)
+    locked = _lock_users(recipient, RevelUser(pk=current.owner_id))
+    organization = Organization.objects.select_for_update().get(pk=organization.pk)
+    if organization.owner_id != current.owner_id:
+        # The owner changed between the read and the lock; the caller can retry against the new owner.
+        raise OwnershipTransferError("owner_changed", str(_("The owner changed meanwhile. Try again.")))
+    recipient = locked[recipient.pk]
+    previous_owner = locked[organization.owner_id]
+    check_recipient(recipient, organization, allow_other_org=True)
+
+    _end_open_transfers(organization, Ended.SUPERSEDED, admin)
+    transfer = OrganizationOwnershipTransfer.objects.create(
+        organization=organization,
+        status=OwnershipTransferStatus.ACCEPTED,  # open for an instant; completed below in the same transaction
+        from_user=previous_owner,
+        from_user_email=previous_owner.email,
+        recipient_email=recipient.email.lower(),
+        to_user=recipient,
+        previous_owner_role=previous_owner_role,
+        disconnect_integrations=disconnect_integrations or previous_owner_role == Role.LEAVE,
+        initiated_by=admin,
+        admin_reason=reason,
+        accepted_at=timezone.now(),
+    )
+    _apply_ownership_change(transfer, organization, recipient)
+    logger.info("ownership_transfer_admin", transfer_id=str(transfer.pk), admin_id=str(admin.pk))
+    return transfer
