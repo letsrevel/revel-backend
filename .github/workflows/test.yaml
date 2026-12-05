@@ -96,6 +96,9 @@ jobs:
         working-directory: src
         run: uv run manage.py makemigrations --check --dry-run --no-input
 
+      - name: Check frontend compatibility range (infra#106)
+        run: uv run python scripts/compat_range.py
+
       - name: Check i18n catalog (keys extracted + translated)
         run: uv run python scripts/check_translations.py
 

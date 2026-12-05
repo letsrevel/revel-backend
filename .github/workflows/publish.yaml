@@ -146,6 +146,15 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: echo "pair=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
 
+      # The image declares which frontend versions it works with, as an OCI
+      # label that revelctl reads (infra#106). The script fails on a bad range.
+      - name: Read frontend compatibility label
+        id: compat
+        # Two lines: a failing $(...) inside the echo arguments would not stop bash -e.
+        run: |
+          label="$(python3 scripts/compat_range.py --label)"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+
       - name: Build and push image by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -153,6 +162,7 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
+          labels: ${{ steps.compat.outputs.label }}
           outputs: type=image,name=ghcr.io/letsrevel/revel,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
