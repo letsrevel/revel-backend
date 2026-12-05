@@ -257,6 +257,8 @@ def transfer_ownership_now(
     if organization.owner_id != current.owner_id:
         # The owner changed between the read and the lock; the caller can retry against the new owner.
         raise OwnershipTransferError(Code.OWNER_CHANGED, str(_("The owner changed meanwhile. Try again.")))
+    if recipient.pk not in locked:  # hard-deleted after the form resolved it (the owner row is PROTECTed)
+        raise OwnershipTransferError(Code.CANNOT_OWN, str(_("This account is being deleted.")))
     recipient = locked[recipient.pk]
     previous_owner = locked[organization.owner_id]
     check_recipient(recipient, organization, allow_other_org=True)

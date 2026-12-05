@@ -24,6 +24,9 @@ Code:
 
 The admin path does not use the flag. Account deletion cancels open transfers also while the flag is off.
 
+Turn the flag off only when no owner-driven transfer is open. While it is off, open transfers do not expire or
+complete, and their endpoints (cancel included) answer 404. They continue when the flag is on again.
+
 ## The owner-driven flow
 
 ```
@@ -82,8 +85,9 @@ is stored in the transfer row. It is not in any email.
 
 In one transaction, with the user rows, the organization and the transfer row locked:
 
-1. If the organization has no pinned referral, it is pinned to the previous owner's referral. The referrer keeps
-   the payouts (#1669).
+1. On the first completed transfer only, if the organization has no pinned referral, it is pinned to the previous
+   owner's (the creator's) referral. After an earlier completed transfer, a null referral stays null. The referrer
+   keeps the payouts (#1669).
 2. The recipient becomes the owner. The recipient's staff row is deleted.
 3. The previous owner gets a new staff row with the default permissions (`stay_staff`), or nothing (`leave`). Any
    old staff row is deleted first. A membership row stays.
@@ -108,8 +112,9 @@ phases loses only the remote revoke.
 The beat task `events.complete_due_ownership_transfers` also sends the integrations task again for each completed
 transfer that asked for it, has no stamp and finished more than 5 minutes ago. This covers a lost send.
 
-Until the stamp is set, the organization refuses to start or finish a platform connection (error code
-`ownership_change_pending`, HTTP 409). The new owner can try again after a few minutes.
+After a completed transfer that disconnects integrations (the recipient asked for it, or the previous owner left),
+the organization refuses to start or finish a platform connection until the stamp is set (error code
+`ownership_change_pending`, HTTP 409). A transfer that does not disconnect integrations never blocks a connection. The new owner can try again after a few minutes.
 
 The connect callback locks the organization row (`FOR NO KEY UPDATE`) for the owner check. Under
 `ATOMIC_REQUESTS` the lock stays until the request ends, so it also covers the provider call that binds the account.

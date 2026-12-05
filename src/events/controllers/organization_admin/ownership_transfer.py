@@ -18,7 +18,8 @@ from events.service.organization_service import ownership_transfer_flow as flow
 
 from .base import OrganizationAdminBaseController
 
-# 403: the API-wide ErrorDetail (a refused owner check adds ``code``). 429: password or TOTP lock, or the throttle.
+# 403: the API-wide ErrorDetail (``code`` only if the owner changed mid-request).
+# 429: password or TOTP lock, or the throttle.
 ERRORS = {400: schema.OwnershipTransferErrorSchema, 403: ErrorDetail, 429: LoginRateLimitSchema}
 
 

@@ -1,6 +1,7 @@
 """Django admin tests for the ownership transfer (#1668): read-only owner, transfer view, audit admin."""
 
 import typing as t
+from unittest.mock import MagicMock
 
 import pytest
 from django.contrib.admin.sites import site
@@ -230,3 +231,21 @@ def test_superuser_can_delete_organization_with_transfer_row(su_client: Client, 
     assert response.status_code == 302
     assert not Organization.objects.filter(pk=org.pk).exists()
     assert not OrganizationOwnershipTransfer.objects.exists()
+
+
+def test_change_save_keeps_an_owner_that_changed_after_the_read(
+    rf: RequestFactory, su: RevelUser, org: Organization, owner: RevelUser, new_owner: RevelUser
+) -> None:
+    """save() writes every column: a transfer that committed after the admin read must not be undone (#1668)."""
+    stale = Organization.objects.get(pk=org.pk)
+    Organization.objects.filter(pk=org.pk).update(owner=new_owner)
+    request = rf.post("/")
+    request.user = su
+    admin_instance = t.cast(OrganizationAdmin, site._registry[Organization])
+    stale.name = "Renamed"
+
+    admin_instance.save_model(request, stale, MagicMock(changed_data=["name"]), change=True)
+
+    org.refresh_from_db()
+    assert org.owner_id == new_owner.pk
+    assert org.name == "Renamed"

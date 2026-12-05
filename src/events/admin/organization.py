@@ -233,6 +233,12 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
                 # Same derivation as common.service.vies_service.set_vat_id. That setter (via
                 # set_org_vat_id) is not called here: it does synchronous VIES I/O and raises HttpError.
                 obj.vat_country_code = obj.vat_id[:2].upper()
+        if change:
+            # save() writes every column. An ownership transfer can commit between this request's read and its
+            # write: keep the stored owner and referral (read-only here), under the row lock (#1668).
+            obj.owner_id, obj.referral_id = (
+                models.Organization.objects.select_for_update().values_list("owner_id", "referral_id").get(pk=obj.pk)
+            )
         super().save_model(request, obj, form, change)
         if (
             obj.contact_email

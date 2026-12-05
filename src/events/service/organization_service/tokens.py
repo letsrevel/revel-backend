@@ -106,6 +106,19 @@ def _resolve_membership_tier(organization: Organization, tier_id: UUID | None) -
     return get_object_or_404(MembershipTier.objects.standard(), pk=tier_id, organization=organization)
 
 
+def _locked_owner_id(organization_id: UUID) -> UUID:
+    """The owner, read under the organization row lock (held until the caller's transaction ends).
+
+    An ownership transfer locks the same row before it expires the staff-granting links, so a staff link is either
+    written before the transfer and expired by it, or refused here because the owner changed (#1668).
+    """
+    return t.cast(
+        UUID,
+        Organization.objects.select_for_update(no_key=True).values_list("owner_id", flat=True).get(pk=organization_id),
+    )
+
+
+@transaction.atomic
 def create_organization_token_from_payload(
     *,
     organization: Organization,
@@ -131,7 +144,7 @@ def create_organization_token_from_payload(
         OrganizationTokenStaffGrantForbidden: When a non-owner tries to create
             a staff-granting token.
     """
-    if payload.grants_staff_status and organization.owner_id != requested_by.pk:
+    if payload.grants_staff_status and _locked_owner_id(organization.pk) != requested_by.pk:
         raise OrganizationTokenStaffGrantForbidden
 
     # Not ``exclude_unset``: omitted fields must take the schema's documented defaults
@@ -189,7 +202,7 @@ def update_organization_token(
         raise OrganizationTokenGrantInvariantError
 
     touches_staff_grant = token.grants_staff_status or resulting_grants_staff
-    if touches_staff_grant and token.organization.owner_id != requested_by.pk:
+    if touches_staff_grant and _locked_owner_id(token.organization_id) != requested_by.pk:
         raise OrganizationTokenStaffGrantForbidden
 
     if "membership_tier_id" in data:

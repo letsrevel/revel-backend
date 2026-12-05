@@ -97,8 +97,8 @@ class OwnershipTransferOfferSchema(Schema):
 class OwnershipTransferErrorSchema(Schema):
     """400 body of an ownership transfer step. ``code`` is stable; ``detail`` is translated.
 
-    A refused owner check answers 403 with the same body (``code`` is ``forbidden``); OpenAPI declares the API-wide
-    403 shape, which has ``detail`` only.
+    A refused permission check (not the owner, impersonated session) answers 403 with ``detail`` only, the declared
+    API-wide shape. ``code: forbidden`` comes only when the owner changed during the request.
     """
 
     detail: str

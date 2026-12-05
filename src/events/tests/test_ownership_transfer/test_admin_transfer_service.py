@@ -375,3 +375,18 @@ def test_no_side_effects_before_commit(admin: RevelUser, recipient: RevelUser, o
 
     delay.assert_not_called()
     celery_app.send_task.assert_not_called()
+
+
+def test_recipient_deleted_before_the_lock_is_a_refusal_not_a_crash(
+    admin: RevelUser, owner: RevelUser, recipient: RevelUser, org: Organization
+) -> None:
+    """The form resolved the recipient, then the account row was hard-deleted before the lock."""
+    RevelUser.objects.filter(pk=recipient.pk).delete()
+
+    with pytest.raises(OwnershipTransferError) as excinfo:
+        _transfer(admin, org, recipient)
+
+    assert excinfo.value.code == "cannot_own"
+    org.refresh_from_db()
+    assert org.owner_id == owner.pk
+    assert not OrganizationOwnershipTransfer.objects.exists()
