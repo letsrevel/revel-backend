@@ -1,0 +1,89 @@
+"""User-supplied names render as literal text in every channel (#1719)."""
+
+import typing as t
+import uuid
+
+import pytest
+
+from accounts.models import RevelUser
+from common.sanitizers import render_markdown
+from notifications.enums import NotificationType
+from notifications.models import Notification
+from notifications.service.digest import _unescape_groups
+from notifications.service.templates.registry import get_template
+from notifications.tests.test_template_registry_rendering import _sample_context
+
+pytestmark = pytest.mark.django_db
+
+LINK = "[click](https://example.com)"
+BOLD = "**bold**"
+RAW_HTML = "<b>raw</b>"
+
+
+def _notification(user: RevelUser, name: str) -> Notification:
+    context = _sample_context(NotificationType.EVENT_OPEN)
+    context.update(
+        {
+            "event_id": str(uuid.uuid4()),
+            "organization_id": str(uuid.uuid4()),
+            "event_name": name,
+            "organization_name": name,
+            "event_start": "2030-01-01T10:00:00+00:00",
+        }
+    )
+    return Notification.objects.create(user=user, notification_type=NotificationType.EVENT_OPEN, context=context)
+
+
+# What each payload would turn into if it were interpreted instead of shown.
+FORBIDDEN = {LINK: 'href="https://example.com', BOLD: "<strong>bold</strong>", RAW_HTML: "<b>raw</b>"}
+
+
+def _assert_literal(html: str, payload: str) -> None:
+    assert FORBIDDEN[payload] not in html
+
+
+@pytest.mark.parametrize("payload", [LINK, BOLD, RAW_HTML])
+def test_telegram_body_is_literal(nonmember_user: RevelUser, payload: str) -> None:
+    body = get_template(NotificationType.EVENT_OPEN).get_telegram_body(_notification(nonmember_user, payload))
+
+    _assert_literal(render_markdown(body), payload)
+
+
+@pytest.mark.parametrize("payload", [LINK, BOLD, RAW_HTML])
+def test_in_app_body_is_literal(nonmember_user: RevelUser, payload: str) -> None:
+    body = get_template(NotificationType.EVENT_OPEN).get_in_app_body(_notification(nonmember_user, payload))
+
+    _assert_literal(render_markdown(body), payload)
+
+
+@pytest.mark.parametrize("payload", [LINK, BOLD, RAW_HTML])
+def test_email_is_literal(nonmember_user: RevelUser, payload: str) -> None:
+    template = get_template(NotificationType.EVENT_OPEN)
+    notification = _notification(nonmember_user, payload)
+
+    html = template.get_email_html_body(notification)
+    text = template.get_email_text_body(notification)
+
+    _assert_literal(html, payload)
+    assert '<a href="https://example.com' not in html
+    assert payload in text or payload.replace("<", "&lt;") in text  # text part is autoescape-off: literal
+
+
+def test_literal_text_survives_rendering(nonmember_user: RevelUser) -> None:
+    """The name is still visible, not dropped."""
+    body = get_template(NotificationType.EVENT_OPEN).get_telegram_body(_notification(nonmember_user, BOLD))
+
+    assert "**bold**" in render_markdown(body)
+
+
+def test_plain_name_is_unchanged(nonmember_user: RevelUser) -> None:
+    body = get_template(NotificationType.EVENT_OPEN).get_in_app_body(_notification(nonmember_user, "Summer Party"))
+
+    assert "Summer Party" in body
+    assert "\\" not in body
+
+
+def test_digest_plain_text_drops_the_name_escapes() -> None:
+    groups: t.Any = [{"notifications": [{"body": r"\*\*bold\*\* and \[x\]"}]}]
+
+    assert _unescape_groups(groups)[0]["notifications"][0]["body"] == "**bold** and [x]"

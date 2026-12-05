@@ -1,6 +1,7 @@
 """Notification digest service for batching notifications."""
 
 import html
+import re
 import typing as t
 from datetime import datetime, timedelta
 
@@ -178,12 +179,18 @@ class NotificationDigest:
         return True
 
 
+_NAME_MARKUP_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
+
+
 def _unescape_groups(groups: list[DigestGroup]) -> list[DigestGroup]:
-    """Return copies of ``groups`` with each stored body's HTML entities decoded (plain-text use)."""
+    """Return copies of ``groups`` with each stored body's entities and name escapes decoded (plain-text use)."""
     return [
         {
             **group,
-            "notifications": [{**item, "body": html.unescape(item["body"])} for item in group["notifications"]],
+            "notifications": [
+                {**item, "body": _NAME_MARKUP_ESCAPE.sub(r"\1", html.unescape(item["body"]))}
+                for item in group["notifications"]
+            ],
         }
         for group in groups
     ]

@@ -7,7 +7,7 @@ from django.template.loader import render_to_string
 
 from common.utils import render_plain_text
 from notifications.models import Notification
-from notifications.utils import get_formatted_context_for_template
+from notifications.utils import get_formatted_context_for_template, literal_name_context
 
 
 class NotificationTemplate(ABC):
@@ -53,7 +53,7 @@ class NotificationTemplate(ABC):
             Markdown body string
         """
         template_name = f"notifications/in_app/{notification.notification_type}.md"
-        return render_to_string(template_name, self._get_template_context(notification))
+        return render_to_string(template_name, self._literal_names(self._get_template_context(notification), gfm=True))
 
     # ==================== Email Channel ====================
 
@@ -128,9 +128,14 @@ class NotificationTemplate(ABC):
             Markdown body string
         """
         template_name = f"notifications/telegram/{notification.notification_type}.md"
-        return render_to_string(template_name, self._get_template_context(notification))
+        return render_to_string(template_name, self._literal_names(self._get_template_context(notification)))
 
     # ==================== Helper Methods ====================
+
+    @staticmethod
+    def _literal_names(template_context: dict[str, t.Any], *, gfm: bool = False) -> dict[str, t.Any]:
+        """Escape user-supplied names for a markdown channel (#1719); email templates are not markdown."""
+        return {**template_context, "context": literal_name_context(template_context["context"], gfm=gfm)}
 
     def _get_template_context(self, notification: Notification) -> dict[str, t.Any]:
         """Build context for template rendering.

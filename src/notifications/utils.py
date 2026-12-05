@@ -33,6 +33,34 @@ def _escape_markdown(text: str) -> str:
     return _MARKDOWN_SPECIAL_CHARS.sub(r"\\\1", text)
 
 
+# Inline markup that can turn a user-supplied name into a link or emphasis (#1719). A narrow set on
+# purpose: every escaped character is a backslash in the digest plain-text copy (see digest.py).
+_NAME_MARKUP_CHARS = re.compile(r"([\\`*_\[\]])")
+_NAME_MARKUP_CHARS_GFM = re.compile(r"([\\`*_\[\]~])")  # in-app markdown is GFM: ``~~x~~`` strikes through
+
+
+def escape_name_markup(text: str, *, gfm: bool = False) -> str:
+    """Escape the inline markdown of a user-supplied name so it renders as literal text."""
+    return (_NAME_MARKUP_CHARS_GFM if gfm else _NAME_MARKUP_CHARS).sub(r"\\\1", text)
+
+
+def literal_name_context(context: dict[str, t.Any], *, gfm: bool = False) -> dict[str, t.Any]:
+    """Return a copy of ``context`` whose name values are safe to place in a markdown template.
+
+    Covers every key ending in ``_name`` or ``_names`` (organization, event, tier, user display names,
+    ...). HTML special characters are left to the template's autoescape.
+    """
+
+    def escape(value: t.Any) -> t.Any:
+        if isinstance(value, str):
+            return escape_name_markup(value, gfm=gfm)
+        if isinstance(value, list):
+            return [escape(item) for item in value]
+        return value
+
+    return {key: escape(value) if key.endswith(("_name", "_names")) else value for key, value in context.items()}
+
+
 TELEGRAM_MESSAGE_LIMIT = 4096
 TELEGRAM_CAPTION_LIMIT = 1024
 
