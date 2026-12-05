@@ -229,8 +229,20 @@ def _triggers_object_check(controller: type | None, func: t.Any, depth: int = 3)
     )
 
 
+def _is_owner_operand(side: ast.expr) -> bool:
+    """An ``.owner``/``.owner_id`` attribute, or a call to ``locked_owner_id`` (the row-locked owner read, #1668)."""
+    if isinstance(side, ast.Attribute):
+        return side.attr in ("owner", "owner_id")
+    if isinstance(side, ast.Call):
+        func = side.func
+        name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+        return name == "locked_owner_id"
+    return False
+
+
 def _owner_comparison_sites(func: t.Any) -> list[str]:
-    """Comparisons in ``func``'s body where either side is an ``.owner``/``.owner_id`` attribute.
+    """Comparisons in ``func``'s body where either side is an ``.owner``/``.owner_id`` attribute or a
+    ``locked_owner_id(...)`` call.
 
     This is how an owner-only rule can hide from the permission list entirely: ``add_staff`` and
     ``update_staff_permissions`` enforce owner-only with ``raise HttpError(403, ...)`` in the
@@ -247,8 +259,9 @@ def _owner_comparison_sites(func: t.Any) -> list[str]:
         if not isinstance(node, ast.Compare):
             continue
         for side in [node.left, *node.comparators]:
-            if isinstance(side, ast.Attribute) and side.attr in ("owner", "owner_id"):
+            if _is_owner_operand(side):
                 sites.append(ast.unparse(node))
+                break
     return sites
 
 
@@ -635,6 +648,6 @@ def test_owner_comparison_sites_matches_the_real_handler_it_was_written_for() ->
     from events.controllers.organization_admin.members import OrganizationAdminMembersController
 
     sites = _owner_comparison_sites(OrganizationAdminMembersController.add_staff)
-    assert sites == ["organization.owner != self.user()"], sites
+    assert sites == ["organization_service.locked_owner_id(organization.pk) != self.user().pk"], sites
     assert _owner_comparison_sites(_DetectorFixture.compares_an_owner) == ["organization.owner != self"]
     assert _owner_comparison_sites(_DetectorFixture.compares_no_owner) == []

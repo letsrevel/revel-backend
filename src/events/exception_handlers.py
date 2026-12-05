@@ -45,6 +45,7 @@ from events.exceptions import (
     OrganizationTokenGrantInvariantError,
     OrganizationTokenMembershipTierRequiredError,
     OrganizationTokenStaffGrantForbidden,
+    OwnershipTransferErrorCode,
     PendingMembershipRequestExistsError,
     RefundInsufficientBalanceError,
     RevenueReportCadenceOwnerOnlyError,
@@ -78,6 +79,7 @@ from events.service.organization_service import (
     REVENUE_CADENCE_OWNER_ONLY_MESSAGE,
     STAFF_GRANT_FORBIDDEN_MESSAGE,
 )
+from events.service.organization_service.ownership_transfer import OwnershipTransferError
 from events.service.ticket_service import (
     BILLING_INFO_REQUIRED_MESSAGE,
     STRIPE_NOT_CONNECTED_MESSAGE,
@@ -260,8 +262,21 @@ def handle_invitation_required_error(request: HttpRequest, exc: Exception | t.Ty
     )
 
 
+def handle_ownership_transfer_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a refused ownership transfer step as ``{"detail", "code"}`` (#1668).
+
+    ``forbidden`` is a 403; every other refusal is a 400. The frontend branches on ``code``.
+    """
+    error = t.cast(OwnershipTransferError, exc)
+    return Response(
+        status=403 if error.code == OwnershipTransferErrorCode.FORBIDDEN else 400,
+        data={"detail": str(error), "code": error.code},
+    )
+
+
 # Single source of truth for the exception → status mapping.
 HANDLERS: dict[type[Exception], ExceptionHandler] = {
+    OwnershipTransferError: handle_ownership_transfer_error,
     # Guest refusals the FE renders as CTAs → 400 with a stable ``code`` (#905).
     # MRO covers GuestAccountExistsError and GuestCartTooLargeError.
     GuestActionError: handle_guest_action_error,

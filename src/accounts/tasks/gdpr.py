@@ -377,6 +377,11 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
             return
         if _keeps_erased_row(user, force_full_delete):  # an overlapping run erased it while this one waited
             return
+        # Under the account row lock, once the checks above have passed: its open ownership transfers end (#1668).
+        from events.service.organization_service.ownership_transfer import erase_transfer_emails
+        from events.service.organization_service.ownership_transfer_flow import cancel_for_deleted_account
+
+        cancel_for_deleted_account(user)
         # The export row cascades on both paths below; its file does not go with the row.
         delete_data_export_file_after_commit(user)
         # Unfinished (PENDING) checkouts cascade with the account: give back their places and discount uses.
@@ -393,6 +398,11 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         # Blanked here, before the delete nulls the link of the linked rows; both paths below need it.
         emails.update(user.referral_applications.values_list("email", flat=True))
         emails.update(erase_referral_applications(user))
+        # Only an address that the account proved may blank a row; an unverified signup must not blank another person's.
+        proven = {user.email} if user.email_verified else set()
+        for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
+            proven.update((old_email, new_email))
+        erase_transfer_emails(user, proven)
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:

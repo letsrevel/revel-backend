@@ -14,6 +14,7 @@ from .member_register import OrganizationAdminMemberRegisterController
 from .member_register_linking import OrganizationAdminMemberRegisterLinkingController
 from .members import OrganizationAdminMembersController
 from .membership_requests import OrganizationAdminMembershipRequestsController
+from .ownership_transfer import OrganizationAdminOwnershipTransferController
 from .recurring_events import OrganizationAdminRecurringEventsController
 from .resources import OrganizationAdminResourcesController
 from .revenue import OrganizationAdminRevenueController
@@ -53,6 +54,7 @@ ORGANIZATION_ADMIN_CONTROLLERS: list[type] = [
     OrganizationAdminMemberRegisterLinkingController,
     OrganizationAdminMemberRegisterController,
     OrganizationAdminWebhooksController,
+    OrganizationAdminOwnershipTransferController,
 ]
 
 __all__ = [
@@ -77,6 +79,7 @@ __all__ = [
     "OrganizationAdminUserNotesController",
     "OrganizationAdminVATController",
     "OrganizationAdminVenuesController",
+    "OrganizationAdminOwnershipTransferController",
     "OrganizationAdminWebhooksController",
     "OrganizationAdminWhitelistController",
 ]

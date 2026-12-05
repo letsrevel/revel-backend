@@ -828,7 +828,6 @@ def _execute_account_deletion(token: str, user: RevelUser, force: bool, link_ema
     # The lock also keeps a deletion from overlapping an ownership change (#1669). Lock order: the user row, then
     # the organization.
     user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
-    # TODO(#1668): cancel the user's open ownership transfers here, under this lock.
     if link_email.lower() != user.email.lower():
         return False
     if has_live_email_revert(user):
@@ -866,6 +865,10 @@ def _execute_account_deletion(token: str, user: RevelUser, force: bool, link_ema
             )
             raise ReferralForfeitureConfirmationRequiredError(forfeiture)
 
+    # Under the user lock, once every refusal above has passed: the account's open ownership transfers end (#1668).
+    from events.service.organization_service.ownership_transfer_flow import cancel_for_deleted_account
+
+    cancel_for_deleted_account(user)
     logger.info("account_deletion_confirmed", user_id=str(user.id), force=force)
     blacklist_token(token)
     # Sign-in stops now, in this transaction, not only when the background task has run. Only an account

@@ -676,6 +676,9 @@ def _validate_permissions(value: dict[str, t.Any]) -> None:
 
 
 class OrganizationStaff(TimeStampedModel):
+    # Not a field. Set before save() to skip the "promoted to staff" notification (ownership transfer, #1668).
+    skip_promotion_notice: bool = False
+
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,

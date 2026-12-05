@@ -1,0 +1,20 @@
+{% extends "emails/base.html" %}
+{% load i18n %}
+
+{% block preheader %}{{ subject }}{% endblock %}
+
+{% block content %}
+<h2 style="margin-top:0;">{{ subject }}</h2>
+
+<p>{% trans "Hello," %}</p>
+
+{% for paragraph in paragraphs %}<p>{{ paragraph }}</p>
+{% endfor %}
+{% if link_url %}
+<div class="card">
+  <a href="{{ link_url }}" class="button">{{ link_label }}</a>
+  <p style="margin:16px 0 0;font-size:12px;color:#666;word-break:break-all;">{{ link_url }}</p>
+</div>
+{% endif %}
+<p>{% trans "Thank you," %}<br>{% trans "The Revel Team" %}</p>
+{% endblock %}

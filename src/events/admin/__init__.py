@@ -45,6 +45,7 @@ from events.admin.organization import (
     OrganizationTokenAdmin,
 )
 from events.admin.organization_domain import OrganizationDomainAdmin
+from events.admin.ownership_transfer import OrganizationOwnershipTransferAdmin
 from events.admin.preferences import (
     AttendeeVisibilityFlagAdmin,
     GeneralUserPreferencesAdmin,
@@ -89,6 +90,7 @@ __all__ = [
     "OrganizationMembershipRequestAdmin",
     "OrganizationTokenAdmin",
     "OrganizationDomainAdmin",
+    "OrganizationOwnershipTransferAdmin",
     # Follows
     "OrganizationFollowAdmin",
     "EventSeriesFollowAdmin",

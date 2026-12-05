@@ -144,6 +144,7 @@ KNOWN_400_COMPONENTS = {
     "LinkTokenErrorSchema",
     "MembershipApprovalRefusedSchema",
     "MembershipEligibilitySchema",
+    "OwnershipTransferErrorSchema",
     "ResponseMessage",
     "ValidationErrorResponse",
     "WebhookErrorSchema",

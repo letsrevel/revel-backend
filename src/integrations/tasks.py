@@ -203,3 +203,65 @@ def prune_webhook_deliveries() -> int:
     from integrations.service import reconcile_service
 
     return reconcile_service.prune_webhook_deliveries() + reconcile_service.prune_import_jobs()
+
+
+@shared_task(name="integrations.disconnect_after_ownership_transfer")
+def disconnect_after_ownership_transfer(transfer_id: str) -> None:
+    """Disconnect every platform connection of an organization after an ownership transfer (#1668).
+
+    The previous owner connected the accounts, so the new owner starts clean. Two phases:
+
+    1. One transaction locks the transfer, copies each connection into memory, deletes all rows of the
+       organization and stamps ``integrations_disconnected_at``. The stamp makes a repeat run do nothing,
+       so a run that comes late cannot delete a connection the new owner made after the stamp.
+    2. Without a transaction or a lock, the remote webhook and token of each copy are revoked. A failure is
+       logged and skipped.
+
+    The stamp means "the local rows are gone". It does not mean "the remote revoke worked". A crash between
+    the two phases loses only the remote revoke: the tokens are already gone on our side.
+    """
+    from django.db import transaction
+
+    from events.models import OrganizationOwnershipTransfer, OwnershipTransferStatus
+    from integrations.models import PlatformConnection
+    from integrations.service import connection_service
+
+    with transaction.atomic():
+        transfer = OrganizationOwnershipTransfer.objects.select_for_update().filter(pk=transfer_id).first()
+        if (
+            transfer is None
+            or transfer.status != OwnershipTransferStatus.COMPLETED
+            or not transfer.disconnect_integrations
+            or transfer.integrations_disconnected_at is not None
+        ):
+            logger.info("integration_disconnect_after_transfer_skipped", transfer_id=transfer_id)
+            return
+        connections = PlatformConnection.objects.filter(organization_id=transfer.organization_id)
+        remote = []
+        for pk in connections.values_list("pk", flat=True):
+            try:
+                conn = PlatformConnection.objects.get(pk=pk)
+                remote.append((conn.provider, conn.token(), conn.webhook_remote_id, str(pk)))
+            except Exception as e:  # noqa: BLE001 - an unreadable stored token must not block the delete and the stamp
+                logger.warning(
+                    "integration_disconnect_token_unreadable", connection_id=str(pk), error_type=type(e).__name__
+                )
+        connections.delete()
+        transfer.integrations_disconnected_at = timezone.now()
+        transfer.save(update_fields=["integrations_disconnected_at", "updated_at"])
+
+    for provider_key, token, webhook_remote_id, connection_id in remote:
+        provider = registry.PROVIDERS.get(provider_key)
+        if provider is None:
+            logger.warning("integration_disconnect_provider_unavailable", provider=provider_key)
+            continue
+        try:
+            connection_service.revoke_remote(provider, token, webhook_remote_id)
+        except Exception as e:  # noqa: BLE001 - the rows are gone; one dead remote must not stop the others
+            logger.warning(
+                "integration_disconnect_remote_failed",
+                provider=provider_key,
+                connection_id=connection_id,
+                error_type=type(e).__name__,
+            )
+    logger.info("integration_disconnected_after_transfer", transfer_id=transfer_id, connections=len(remote))

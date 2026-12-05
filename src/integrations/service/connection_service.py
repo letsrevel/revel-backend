@@ -5,15 +5,16 @@ from dataclasses import dataclass
 
 import structlog
 from django.conf import settings
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from accounts.models import RevelUser
-from events.models import Organization
+from events.models import Organization, pending_integration_disconnects
 from integrations import registry
 from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import IntegrationError, ProviderError
 from integrations.models import PlatformConnection
-from integrations.providers.base import ListingProvider, RemoteAccount
+from integrations.providers.base import ListingProvider, RemoteAccount, TokenSet
 from integrations.schema import ConnectionSchema, IntegrationErrorSchema
 from integrations.service import state as state_service
 
@@ -41,6 +42,19 @@ def _provider_error(e: ProviderError, message: str) -> IntegrationError:
         502 if e.code in (IntegrationErrorCode.PROVIDER_REJECTED, IntegrationErrorCode.PROVIDER_RATE_LIMITED) else 400
     )
     return IntegrationError(e.code, message, e.provider_message, status=status)
+
+
+def _refuse_while_ownership_cleanup_pending(organization_id: t.Any) -> None:
+    """Refuse a new connection until the cleanup of a finished ownership transfer is done (#1668).
+
+    The cleanup deletes every connection of the organization. A connection made before it would be deleted too.
+    """
+    if pending_integration_disconnects(organization_id).exists():
+        raise IntegrationError(
+            IntegrationErrorCode.OWNERSHIP_CHANGE_PENDING,
+            str(_("This organization is finishing an ownership change. Try again in a few minutes.")),
+            status=409,
+        )
 
 
 def get_connection(organization: Organization, provider_key: str) -> PlatformConnection:
@@ -80,6 +94,7 @@ def list_connections(organization: Organization) -> list[ConnectionSchema]:
 def begin_connect(organization: Organization, user: RevelUser, provider_key: str) -> ConnectStart:
     """Mint the state and build the provider's authorize URL. Refuses if already active."""
     provider = registry.get_provider(provider_key)
+    _refuse_while_ownership_cleanup_pending(organization.id)
     conn = PlatformConnection.objects.filter(organization=organization, provider=provider_key).first()
     if conn is not None and conn.status == PlatformConnection.Status.ACTIVE:
         raise IntegrationError(
@@ -121,31 +136,44 @@ def complete_connect(state: str, code: str) -> PlatformConnection:
     """Callback half: verify state + ownership, exchange the code, bind the account (or leave pending)."""
     payload = state_service.validate_state(state)
     provider = registry.get_provider(payload.provider)
-    organization = Organization.objects.filter(id=payload.organization_id, owner_id=payload.user_id).first()
-    if organization is None:
-        raise IntegrationError(
-            IntegrationErrorCode.STATE_INVALID,
-            str(_("The connection request is invalid or has expired. Please try again.")),
-        )
+    state_invalid = IntegrationError(
+        IntegrationErrorCode.STATE_INVALID,
+        str(_("The connection request is invalid or has expired. Please try again.")),
+    )
+    if not Organization.objects.filter(id=payload.organization_id, owner_id=payload.user_id).exists():
+        raise state_invalid
     try:
         token = provider.exchange_code(code, redirect_uri(provider.key))
         accounts = provider.list_accounts(token)
     except ProviderError as e:
         raise _provider_error(e, str(_("The platform rejected the connection."))) from e
-    conn, _created = PlatformConnection.objects.update_or_create(
-        organization=organization,
-        provider=provider.key,
-        defaults={
-            "access_token": token.access_token,
-            "refresh_token": token.refresh_token,
-            "token_expires_at": token.expires_at,
-            "status": PlatformConnection.Status.PENDING,
-            "last_error": None,
-            "remote_account_id": "",
-            "remote_account_name": "",
-            "webhook_remote_id": "",
-        },
-    )
+    with transaction.atomic():
+        # Lock the organization row, then re-check the owner: an ownership change commits under this lock,
+        # so after it the cleanup of the transfer is visible to the check below. Under ATOMIC_REQUESTS the lock
+        # lives until the request ends, so it also spans the provider call in _bind_account and an ownership
+        # change waits for it. Accepted: callbacks are rare and short (docs/architecture/ownership-transfer.md).
+        organization = (
+            Organization.objects.select_for_update(no_key=True)
+            .filter(id=payload.organization_id, owner_id=payload.user_id)
+            .first()
+        )
+        if organization is None:
+            raise state_invalid
+        _refuse_while_ownership_cleanup_pending(organization.id)
+        conn, _created = PlatformConnection.objects.update_or_create(
+            organization=organization,
+            provider=provider.key,
+            defaults={
+                "access_token": token.access_token,
+                "refresh_token": token.refresh_token,
+                "token_expires_at": token.expires_at,
+                "status": PlatformConnection.Status.PENDING,
+                "last_error": None,
+                "remote_account_id": "",
+                "remote_account_name": "",
+                "webhook_remote_id": "",
+            },
+        )
     # Runs inside the request transaction under ATOMIC_REQUESTS by accepted trade-off (see the
     # callback docstring in controllers/public.py); a failure rolls the connection row back.
     if len(accounts) == 1:
@@ -186,14 +214,19 @@ def set_auto_sync(organization: Organization, provider_key: str, auto_sync: bool
     return conn
 
 
+def revoke_remote(provider: ListingProvider, token: TokenSet, webhook_remote_id: str) -> None:
+    """Unregister the webhook and revoke the token on the platform. Takes plain values, no row needed."""
+    if webhook_remote_id:
+        provider.unregister_webhook(token, webhook_remote_id)
+    provider.revoke(token)
+
+
 def disconnect(organization: Organization, provider_key: str) -> None:
     """Unregister the webhook, revoke (provider permitting), delete the connection. Links cascade."""
     conn = get_connection(organization, provider_key)
     provider = registry.get_provider(provider_key)
     try:
-        if conn.webhook_remote_id:
-            provider.unregister_webhook(conn.token(), conn.webhook_remote_id)
-        provider.revoke(conn.token())
+        revoke_remote(provider, conn.token(), conn.webhook_remote_id)
     except ProviderError as e:  # a dead token must not block cleanup
         logger.warning("integration_disconnect_provider_error", provider=provider_key, error=e.provider_message)
     conn.delete()

@@ -234,8 +234,8 @@ def handle_membership_tier_changed(
 def handle_membership_promoted(
     sender: type[OrganizationStaff], instance: OrganizationStaff, created: bool, **kwargs: t.Any
 ) -> None:
-    """Send notification when user is promoted to staff."""
-    if not created:
+    """Send notification when user is promoted to staff (not to a previous owner who stays as staff, #1668)."""
+    if not created or getattr(instance, "skip_promotion_notice", False):
         return
 
     def send_promotion_notification() -> None:
