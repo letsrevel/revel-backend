@@ -358,7 +358,9 @@ def cancel_for_deleted_account(user: RevelUser) -> int:
 
     Not behind the flag: rows opened while it was on must not survive the account.
     """
-    involved = Q(from_user=user) | Q(to_user=user) | Q(recipient_email=user.email.lower(), status=Status.OFFERED)
+    involved = Q(from_user=user) | Q(to_user=user)
+    if user.email_verified:  # an unverified signup at the offered address must not cancel another person's offer
+        involved |= Q(recipient_email=user.email.lower(), status=Status.OFFERED)
     transfers = list(
         OrganizationOwnershipTransfer.objects.select_for_update().filter(involved, status__in=OPEN_TRANSFER_STATUSES)
     )

@@ -460,7 +460,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "referral_applications": ExportRule(include=True, exclude_fields=("decided_by", "user")),
     # Ownership transfers (#1668): the user's own side only; the administrator, the ender and the audit
     # reason are staff data.
-    # Each side also leaves out the other party's account and address.
+    # Each side also leaves out the other party's account; the giving side keeps the recipient address it typed.
     "ownership_transfers_given": ExportRule(
         include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason", "to_user")
     ),

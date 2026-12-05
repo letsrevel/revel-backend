@@ -102,6 +102,26 @@ def test_deleting_the_account_of_an_offered_address_cancels_the_transfer(
     assert transfer.ended_reason == Ended.ACCOUNT_DELETED
 
 
+def test_deleting_an_unverified_account_at_the_offered_address_leaves_the_offer_open(
+    org: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """An unverified signup at the offered address never proved it; deleting it must not cancel the offer.
+
+    The test above is the positive control: the same row is cancelled when the account is verified.
+    """
+    squatter = django_user_model.objects.create_user(
+        username="del_tr_squat@example.com", email="del_tr_squat@example.com", password="pw-del-12345"
+    )
+    assert not squatter.email_verified
+    transfer = _transfer(org, Status.OFFERED, squatter)
+
+    delete_user_account(str(squatter.pk))
+
+    transfer.refresh_from_db()
+    assert transfer.status == Status.OFFERED
+    assert transfer.recipient_email == "del_tr_squat@example.com"
+
+
 def test_deleting_an_unrelated_account_leaves_open_transfers_alone(
     org: Organization, recipient: RevelUser, django_user_model: type[RevelUser]
 ) -> None:

@@ -171,24 +171,40 @@ def _end_open_transfers(organization: Organization, reason: str, by: RevelUser |
 def erase_transfer_emails(user: RevelUser, addresses: set[str]) -> None:
     """Replace the addresses of an erased account on its transfer rows with the placeholder address of the row.
 
-    A row matches by the account link, or by one of the ``addresses`` that the account proved (verified current
-    address, recorded past addresses). Call it before the account row is deleted, because the delete nulls the
-    links.
+    A side of a row matches by the account link, or, when that side has no account link, by one of the
+    ``addresses`` that the account proved (verified current address, recorded past addresses). An address that
+    another account holds now is skipped: the row can be that person's (same rule as the referral erasure).
+    An open row whose recipient address is blanked can no longer be accepted, so it is cancelled first.
+    Call it before the account row is deleted, because the delete nulls the links.
     """
     proven = {a.lower() for a in addresses if a}
+    taken = set(
+        RevelUser.objects.annotate(email_lower=Lower("email"))
+        .filter(email_lower__in=proven)
+        .exclude(pk=user.pk)
+        .values_list("email_lower", flat=True)
+    )
+    free = proven - taken
     rows = (
         OrganizationOwnershipTransfer.objects.select_for_update()
         .annotate(from_email_lower=Lower("from_user_email"))
-        .filter(Q(from_user=user) | Q(to_user=user) | Q(recipient_email__in=proven) | Q(from_email_lower__in=proven))
+        .filter(
+            Q(from_user=user)
+            | Q(to_user=user)
+            | Q(recipient_email__in=free, to_user__isnull=True)
+            | Q(from_email_lower__in=free, from_user__isnull=True)
+        )
         .order_by("pk")
     )
     for row in rows:
         placeholder = erased_placeholder_email(row.pk.hex)
         changes: dict[str, str] = {}
-        if row.from_user_id == user.pk or row.from_user_email.lower() in proven:
+        if row.from_user_id == user.pk or (row.from_user_id is None and row.from_user_email.lower() in free):
             changes["from_user_email"] = placeholder
-        if row.to_user_id == user.pk or row.recipient_email.lower() in proven:
+        if row.to_user_id == user.pk or (row.to_user_id is None and row.recipient_email.lower() in free):
             changes["recipient_email"] = placeholder
+        if "recipient_email" in changes and row.status in OPEN_TRANSFER_STATUSES:
+            end_transfer(row, OwnershipTransferStatus.CANCELLED, Ended.ACCOUNT_DELETED, None)
         if changes:
             OrganizationOwnershipTransfer.objects.filter(pk=row.pk).update(**changes)
 
