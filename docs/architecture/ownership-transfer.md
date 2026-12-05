@@ -138,7 +138,9 @@ Delivery:
 - The notice task sends one message per address. A failed address does not stop the others. The task retries
   only the failed addresses (up to 3 times, 1 to 3 minutes apart), each time with a new link.
 - The acceptance notice is the previous owner's only warning during the cooling-off, so completion waits for it.
-  The task stamps `accepted_notice_sent_at` when the notice reached the previous owner's address.
+  The task sends it to the previous owner first and to the others only after that send worked, so no one reads an
+  end date the previous owner was not warned about. It stamps `accepted_notice_sent_at` when the notice reached the
+  previous owner's address.
 - While the stamp is missing, the beat task sends the acceptance notice again to the previous owner, from 15
   minutes after the acceptance, at most once an hour. After 24 hours it stops, logs `ownership_transfer_accepted_notice_undelivered` at
   error level, and clears `completes_at`. The transfer then stays accepted and does not complete on its own: either

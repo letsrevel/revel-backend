@@ -12,7 +12,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events.models import Organization, OrganizationOwnershipTransfer, OwnershipTransferToken
 from events.service.organization_service import ownership_transfer_flow as flow
-from events.tasks.ownership_transfer import send_ownership_transfer_notice
+from events.tasks.ownership_transfer import CANCEL_LINK_SLACK, send_ownership_transfer_notice
 from events.tests.test_ownership_transfer.flow_helpers import Status, make_org, make_transfer, make_user
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("flag_on")]
@@ -152,7 +152,7 @@ def test_late_warning_restarts_the_cooling_off(org: Organization, recipient: Rev
     """Bound 1: a warning more than an hour late still leaves the owner the full 48 hours after it."""
     transfer = _accepted(org, recipient, timedelta(hours=2))
     before = timezone.now()
-    flow.stamp_accepted_notice(str(transfer.pk))
+    flow.stamp_accepted_notice(str(transfer.pk), timezone.now())
 
     transfer.refresh_from_db()
     assert transfer.completes_at is not None
@@ -174,7 +174,7 @@ def test_beat_gives_up_after_a_day_and_the_transfer_never_completes(org: Organiz
 
     # A delivery after that restarts the full cooling-off.
     before = timezone.now()
-    flow.stamp_accepted_notice(str(transfer.pk))
+    flow.stamp_accepted_notice(str(transfer.pk), timezone.now())
     revived = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
     assert revived.completes_at is not None
     assert revived.completes_at >= before + flow.COOLING_OFF
@@ -284,3 +284,28 @@ def test_last_retry_logs_that_it_gave_up(org: Organization, recipient: RevelUser
     log.error.assert_any_call(
         "ownership_transfer_notice_gave_up", transfer_id=str(transfer.pk), kind="accepted", failed=1
     )
+
+
+def test_owner_send_failing_holds_back_the_others(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
+    """No one reads the warning's end date before the previous owner got it: the others wait for the retry."""
+    transfer = _accepted(org, recipient, timedelta(minutes=1))
+    with patch(SEND_EMAIL, side_effect=_failing_for(owner.email)) as send_email:
+        with patch.object(send_ownership_transfer_notice, "retry", side_effect=Retry) as retry, pytest.raises(Retry):
+            send_ownership_transfer_notice(str(transfer.pk), "accepted")
+
+    assert [c.kwargs["to"] for c in send_email.call_args_list] == [owner.email]
+    assert set(retry.call_args.kwargs["kwargs"]["only"]) == {owner.email, recipient.email, "billing@example.com"}
+
+
+def test_run_after_the_stamp_keeps_the_stored_end(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
+    """A second owner run (e.g. a resend racing a retry) must not render a later end than the stored one."""
+    transfer = _accepted(org, recipient, timedelta(hours=2))
+    OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).update(accepted_notice_sent_at=timezone.now())
+    stored = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk).completes_at
+    assert stored is not None
+    with patch(SEND_EMAIL):
+        send_ownership_transfer_notice(str(transfer.pk), "accepted", only=[owner.email])
+
+    token = OwnershipTransferToken.objects.get(transfer=transfer)
+    assert token.expires_at <= stored + CANCEL_LINK_SLACK + timedelta(minutes=1)
+    assert OrganizationOwnershipTransfer.objects.get(pk=transfer.pk).completes_at == stored

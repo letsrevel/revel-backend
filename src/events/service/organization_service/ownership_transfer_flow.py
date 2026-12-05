@@ -430,13 +430,12 @@ def warning_restarts_cooling_off(transfer: OrganizationOwnershipTransfer, now: d
     return late or transfer.completes_at is None
 
 
-def stamp_accepted_notice(transfer_id: str) -> None:
+def stamp_accepted_notice(transfer_id: str, now: datetime) -> None:
     """Record that the acceptance notice reached the previous owner.
 
-    A warning later than ``ACCEPTED_NOTICE_LATE`` (or after the beat task gave up) restarts the cooling-off, so the
-    owner always gets the full window after it.
+    ``now`` is when the notice task rendered the email. A warning later than ``ACCEPTED_NOTICE_LATE`` (or after the
+    beat task gave up) restarts the cooling-off from it, so the date in the email is the stored one.
     """
-    now = timezone.now()
     with transaction.atomic():
         transfer = (
             OrganizationOwnershipTransfer.objects.select_for_update()
@@ -481,6 +480,7 @@ def _resend_accepted_notices(now: datetime) -> None:
         try:
             send_ownership_transfer_notice.delay(str(transfer.pk), "accepted", only=[transfer.from_address])
         except Exception:  # broker down: free the slot for the next run, go on with the other transfers
+            # ponytail: a publish that reached the broker but timed out may send the warning twice; harmless.
             cache.delete(key)
             logger.exception("ownership_transfer_accepted_notice_resend_failed", transfer_id=str(transfer.pk))
 

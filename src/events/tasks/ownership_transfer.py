@@ -10,7 +10,7 @@ domain's DNS, and these links act on accounts.
 
 import dataclasses
 import typing as t
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import structlog
 from celery import Task, shared_task
@@ -239,7 +239,8 @@ def send_ownership_transfer_notice(
     """Email everyone with a stake in this step of the transfer, one message each, each with its own link.
 
     A failed address does not stop the others; the task retries only the failed ones, each with a new link. The
-    acceptance notice is stamped once it reaches the previous owner (completion waits for it). The admin reason is
+    acceptance notice goes to the previous owner first (the others wait if that fails) and is stamped once it
+    reaches them (completion waits for it). The admin reason is
     never part of the email.
 
     Args:
@@ -269,15 +270,19 @@ def send_ownership_transfer_notice(
     if only is not None:
         wanted = {a.strip().lower() for a in only}
         addresses = [a for a in addresses if a.lower() in wanted]
-    owner_in_run = transfer.from_address.strip().lower() in {a.lower() for a in addresses}
-    if kind == "accepted" and owner_in_run:
-        _render_restarted_end(transfer)
-    failed, last_error = _send_all(transfer, kind, notice, addresses, base_url)
-    owner_reached = owner_in_run and transfer.from_address.strip().lower() not in {a.lower() for a in failed}
-    if kind == "accepted" and owner_reached:
+    owner = transfer.from_address.strip().lower()
+    # The acceptance warning goes to the previous owner first; the others get it only once the owner did, so no one
+    # reads an end date the owner was not warned about.
+    owner_gate = kind == "accepted" and owner in {a.lower() for a in addresses}
+    now = timezone.now()
+    if owner_gate:
+        addresses.sort(key=lambda a: a.lower() != owner)
+        _render_restarted_end(transfer, now)
+    failed, last_error = _send_all(transfer, kind, notice, addresses, base_url, owner_gate=owner_gate)
+    if owner_gate and owner not in {a.lower() for a in failed}:
         from events.service.organization_service.ownership_transfer_flow import stamp_accepted_notice
 
-        stamp_accepted_notice(transfer_id)
+        stamp_accepted_notice(transfer_id, now)
     if failed:
         if self.request.retries >= NOTICE_MAX_RETRIES:
             logger.error("ownership_transfer_notice_gave_up", transfer_id=transfer_id, kind=kind, failed=len(failed))
@@ -288,30 +293,41 @@ def send_ownership_transfer_notice(
 
 
 def _send_all(
-    transfer: OrganizationOwnershipTransfer, kind: str, notice: NoticeKind, addresses: list[str], base_url: str
+    transfer: OrganizationOwnershipTransfer,
+    kind: str,
+    notice: NoticeKind,
+    addresses: list[str],
+    base_url: str,
+    *,
+    owner_gate: bool,
 ) -> tuple[list[str], Exception | None]:
-    """Send to each address on its own. Return the failed addresses and the last error (the retry re-raises it)."""
+    """Send to each address on its own. Return the failed addresses and the last error (the retry re-raises it).
+
+    With ``owner_gate`` the first address is the previous owner: if that send fails, the others wait for the retry.
+    """
     failed: list[str] = []
     last_error: Exception | None = None
-    for address in addresses:
+    for index, address in enumerate(addresses):
         try:
             _send_one(transfer, kind, notice, address, base_url)
         except Exception as error:  # one bad address must not stop the others
             logger.exception("ownership_transfer_notice_send_failed", transfer_id=str(transfer.pk), kind=kind)
+            if owner_gate and index == 0:
+                return list(addresses), error
             failed.append(address)
             last_error = error
     return failed, last_error
 
 
-def _render_restarted_end(transfer: OrganizationOwnershipTransfer) -> None:
-    """If this warning restarts the cooling-off (``stamp_accepted_notice``), render the restarted end date.
+def _render_restarted_end(transfer: OrganizationOwnershipTransfer, now: datetime) -> None:
+    """Render the restarted end date when this warning restarts the cooling-off.
 
-    The date and the cancel links then cover the real window. Not saved here.
+    ``stamp_accepted_notice`` stores the same date (same ``now``), so the email date and the cancel links cover the
+    real window. Not saved here.
     """
     from events.service.organization_service import ownership_transfer_flow as flow
 
-    now = timezone.now()
-    if flow.warning_restarts_cooling_off(transfer, now):
+    if transfer.accepted_notice_sent_at is None and flow.warning_restarts_cooling_off(transfer, now):
         transfer.completes_at = now + flow.COOLING_OFF
 
 
