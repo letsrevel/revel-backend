@@ -243,7 +243,12 @@ def accept_offer(
 @transaction.atomic
 def _accept_locked(user: RevelUser, raw_token: str, disconnect_integrations: bool) -> OrganizationOwnershipTransfer:
     transfer_id = (
-        OwnershipTransferToken.objects.filter(token_hash=hash_transfer_token(raw_token), purpose=Purpose.OFFER)
+        OwnershipTransferToken.objects.filter(
+            token_hash=hash_transfer_token(raw_token),
+            purpose=Purpose.OFFER,
+            used_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        )
         .values_list("transfer_id", flat=True)
         .first()
     )

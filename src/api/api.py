@@ -35,6 +35,7 @@ from events.controllers.me_subscriptions import MeSubscriptionsController
 from events.controllers.member_register_invites import MemberRegisterInvitesController
 from events.controllers.organization import OrganizationController
 from events.controllers.organization_admin import ORGANIZATION_ADMIN_CONTROLLERS
+from events.controllers.ownership_transfers import OwnershipTransfersController
 from events.controllers.permissions import PermissionController
 from events.controllers.potluck import PotluckController
 from events.controllers.questionnaire import QuestionnaireController
@@ -204,6 +205,7 @@ api.register_controllers(
     MeMembershipApplicationsController,
     MeMembershipQuestionnaireController,
     MemberRegisterInvitesController,
+    OwnershipTransfersController,
     StripeWebhookController,
     TlsAskController,
     ExportController,
