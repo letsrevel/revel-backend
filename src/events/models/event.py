@@ -845,7 +845,8 @@ class Event(
 
         e.name = self.name
         e.begin = self.start
-        e.end = self.end
+        if not self.is_open_ended:  # the stored end of an open-ended event is internal (#1722)
+            e.end = self.end
         e.location = (
             (self.address or (self.city.name if self.city else "See event details"))
             if include_address

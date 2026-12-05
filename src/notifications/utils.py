@@ -520,10 +520,19 @@ def _localise_event_dates(enriched: dict[str, t.Any]) -> None:
     wants_event = any(key in enriched for key in event_keys)
     if not (wants_event or wants_expiry):
         return
-    event = Event.objects.select_related("city").only("start", "end", "city__timezone").filter(pk=event_id).first()
+    event = (
+        Event.objects.select_related("city")
+        .only("start", "end", "is_open_ended", "city__timezone")
+        .filter(pk=event_id)
+        .first()
+    )
     if event is None:
         return
-    for field, value in (("event_start", event.start), ("event_end", event.end)):
+    if event.is_open_ended:
+        # Rows stored before #1722 still carry an end; never re-render the internal horizon.
+        for key in ("event_end", *(f"event_end_{kind}" for kind in ("formatted", "short"))):
+            enriched.pop(key, None)
+    for field, value in (("event_start", event.start), ("event_end", None if event.is_open_ended else event.end)):
         _render_event_date_keys(enriched, field, value, event)
     if wants_expiry:
         expires = datetime.fromisoformat(str(expires_at))

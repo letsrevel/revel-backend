@@ -227,3 +227,20 @@ def test_payload_objects_carry_powered_by_link(
     expected = {"uris": [{"id": "powered_by", "uri": "https://letsrevel.io", "description": "Powered by Revel"}]}
     assert build_ticket_payload(ticket)["eventTicketObjects"][0]["linksModuleData"] == expected
     assert build_series_pass_payload(held_pass)["eventTicketObjects"][0]["linksModuleData"] == expected
+
+
+def test_open_ended_event_class_has_no_end_time(google_wallet_configured_settings: None, ticket: Ticket) -> None:
+    """The class dateTime carries only the start for an open-ended event (#1722)."""
+    ticket.event.is_open_ended = True
+    ticket.event.save()
+
+    cls = build_ticket_payload(ticket)["eventTicketClasses"][0]
+
+    assert "start" in cls["dateTime"]
+    assert "end" not in cls["dateTime"]
+
+
+def test_timed_event_class_keeps_end_time(google_wallet_configured_settings: None, ticket: Ticket) -> None:
+    cls = build_ticket_payload(ticket)["eventTicketClasses"][0]
+
+    assert "end" in cls["dateTime"]

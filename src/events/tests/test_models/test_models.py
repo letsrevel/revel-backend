@@ -566,3 +566,15 @@ def test_organization_billing_address_text_legacy_wins() -> None:
     )
 
     assert org.billing_address_text() == "Musterstr. 1, 10115 Berlin"
+
+
+@pytest.mark.django_db
+def test_event_ics_open_ended_has_no_dtend(organization: Organization) -> None:
+    """An open-ended event exports no DTEND: its stored end is an internal horizon (#1722)."""
+    event = Event.objects.create(organization=organization, name="Open", start=timezone.now(), is_open_ended=True)
+
+    ics_str = event.ics().decode("utf-8")
+
+    assert "DTSTART" in ics_str
+    assert "DTEND" not in ics_str
+    assert "DURATION" not in ics_str

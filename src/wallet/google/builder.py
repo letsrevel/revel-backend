@@ -106,7 +106,7 @@ def _build_class(
     issuer_name: str,
     event_name: str,
     start: datetime,
-    end: datetime,
+    end: datetime | None,
     tz: ZoneInfo,
     venue_name: str | None,
     address: str | None,
@@ -121,11 +121,10 @@ def _build_class(
         "eventName": _localized(event_name),
         "reviewStatus": "UNDER_REVIEW",
         "hexBackgroundColor": background_hex,
-        "dateTime": {
-            "start": format_iso_date(start, tz=tz),
-            "end": format_iso_date(end, tz=tz),
-        },
+        "dateTime": {"start": format_iso_date(start, tz=tz)},
     }
+    if end is not None:  # None for an open-ended event: its stored end is internal (#1722)
+        cls["dateTime"]["end"] = format_iso_date(end, tz=tz)
     # Google's EventVenue requires both name and address; fall back to whichever exists.
     if venue_name or address:
         cls["venue"] = {
@@ -166,7 +165,7 @@ def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
         issuer_name=org.name,
         event_name=event.name,
         start=event.start,
-        end=event.end,
+        end=None if event.is_open_ended else event.end,
         tz=tz,
         venue_name=location.venue_name,
         address=location.address,
@@ -230,7 +229,7 @@ def build_series_pass_payload(held_pass: HeldSeriesPass) -> dict[str, t.Any]:
         issuer_name=org.name,
         event_name=series_pass.name,
         start=window.start,
-        end=window.end,
+        end=None if window.end_hidden else window.end,
         tz=window.tz,
         venue_name=window.venue_name,
         address=window.address,

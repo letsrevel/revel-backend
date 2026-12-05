@@ -937,3 +937,27 @@ class TestPassJsonFieldLayout:
             "label": "Powered by",
             "value": "Revel — https://letsrevel.io",
         }
+
+
+class TestOpenEndedEvent:
+    """An open-ended event shows no end on the pass (#1722)."""
+
+    def test_back_field_has_no_end_line(self, wallet_ticket: Ticket, mock_signer: MagicMock) -> None:
+        generator = ApplePassGenerator(signer=mock_signer)
+        wallet_ticket.event.is_open_ended = True
+        wallet_ticket.event.save()
+
+        data = generator._build_pass_data(wallet_ticket)
+        details = next(f for f in generator._build_back_fields(data) if f["key"] == "event_details")
+
+        assert data.event_end_hidden is True
+        assert "Start:" in details["value"]
+        assert "End:" not in details["value"]
+
+    def test_back_field_keeps_end_line_for_timed_event(self, wallet_ticket: Ticket, mock_signer: MagicMock) -> None:
+        generator = ApplePassGenerator(signer=mock_signer)
+
+        data = generator._build_pass_data(wallet_ticket)
+        details = next(f for f in generator._build_back_fields(data) if f["key"] == "event_details")
+
+        assert "End:" in details["value"]

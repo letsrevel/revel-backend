@@ -79,6 +79,7 @@ class SeriesWindow(t.NamedTuple):
     start: datetime
     end: datetime
     address_withheld: bool = False  # an address exists but this holder may not see it
+    end_hidden: bool = False  # the window ends with an open-ended event: show no end (#1722)
 
 
 def resolve_series_window(held_pass: HeldSeriesPass) -> SeriesWindow:
@@ -120,6 +121,7 @@ def resolve_series_window(held_pass: HeldSeriesPass) -> SeriesWindow:
             end=start,
         )
 
+    latest = max(events, key=lambda event: event.end)
     venue = representative.venue
     address = (venue.full_address() if venue else None) or representative.address or None
     can_see = bool(address) and representative.can_user_see_address(held_pass.user)
@@ -130,6 +132,7 @@ def resolve_series_window(held_pass: HeldSeriesPass) -> SeriesWindow:
         address=address if can_see else None,
         tz=get_event_timezone(representative),
         start=representative.start,
-        end=max(event.end for event in events),
+        end=latest.end,
         address_withheld=bool(address) and not can_see,
+        end_hidden=latest.is_open_ended,
     )

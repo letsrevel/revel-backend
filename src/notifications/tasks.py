@@ -478,7 +478,11 @@ def send_pending_invitation_email(self: t.Any, pending_invitation_id: str) -> No
     from common.tasks import send_email
     from events.models import PendingEventInvitation
     from notifications.service.email_policy import suppression_for
-    from notifications.service.notification_helpers import format_event_datetime, get_event_location_for_user
+    from notifications.service.notification_helpers import (
+        format_event_datetime,
+        format_event_end,
+        get_event_location_for_user,
+    )
     from notifications.service.org_sender import build_list_unsubscribe_headers, org_from_address, org_reply_to
     from notifications.service.unsubscribe import generate_email_opt_out_token
 
@@ -511,7 +515,7 @@ def send_pending_invitation_email(self: t.Any, pending_invitation_id: str) -> No
             "event_name": event.name,
             "invitation_message": pending.custom_message or "",
             "event_start_formatted": format_event_datetime(event.start, event),
-            "event_end_formatted": format_event_datetime(event.end, event),
+            "event_end_formatted": format_event_end(event),
             # No account yet: apply the anonymous address policy
             "event_location": get_event_location_for_user(event, AnonymousUser())[0],
             "organization_name": event.organization.name,

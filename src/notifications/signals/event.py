@@ -20,6 +20,7 @@ from notifications.enums import NotificationType
 from notifications.service.eligibility import get_eligible_users_for_event_notification
 from notifications.service.notification_helpers import (
     format_event_datetime,
+    format_event_end,
     get_event_location_for_user,
     notify_event_opened,
 )
@@ -165,7 +166,7 @@ def _notify_event_updated(
 ) -> None:
     """Send one recipient's EVENT_UPDATED notification (caller holds their language override)."""
     event_start_formatted = format_event_datetime(instance.start, instance)
-    event_end_formatted = format_event_datetime(instance.end, instance) or None
+    event_end_formatted = format_event_end(instance) or None
     # Check address visibility per user
     event_location, address_url = get_event_location_for_user(instance, user)
 
@@ -248,6 +249,13 @@ def _detect_field_changes(
         old_val = previous_state.get(attr_name)
         new_val = getattr(instance, attr_name)
 
+        if attr_name == "end":
+            # The stored end of an open-ended event is an internal horizon: never diff or show it (#1722).
+            if instance.is_open_ended:
+                continue
+            if previous_state.get("is_open_ended"):
+                old_val = None
+
         if old_val != new_val:
             changed_fields.append(display_name)
 
@@ -282,6 +290,7 @@ def capture_event_state(sender: type[Event], instance: Event, **kwargs: t.Any) -
                 "name": old_instance.name,
                 "start": old_instance.start,
                 "end": old_instance.end,
+                "is_open_ended": old_instance.is_open_ended,
                 "address": old_instance.address,
                 "city_id": old_instance.city_id,
             }
