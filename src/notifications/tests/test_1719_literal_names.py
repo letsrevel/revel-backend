@@ -61,7 +61,7 @@ def test_email_is_literal(nonmember_user: RevelUser, payload: str) -> None:
     template = get_template(NotificationType.EVENT_OPEN)
     notification = _notification(nonmember_user, payload)
 
-    html = template.get_email_html_body(notification)
+    html = template.get_email_html_body(notification) or ""
     text = template.get_email_text_body(notification)
 
     _assert_literal(html, payload)
