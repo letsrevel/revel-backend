@@ -33,6 +33,20 @@ OPEN_TRANSFER_STATUSES = (
 )
 
 
+def pending_integration_disconnects(organization_id: t.Any = None) -> "models.QuerySet[OrganizationOwnershipTransfer]":
+    """Completed transfers that asked to disconnect integrations and have not done so yet.
+
+    Args:
+        organization_id: When given, only the transfers of this organization.
+    """
+    qs = OrganizationOwnershipTransfer.objects.filter(
+        status=OwnershipTransferStatus.COMPLETED,
+        disconnect_integrations=True,
+        integrations_disconnected_at__isnull=True,
+    )
+    return qs.filter(organization_id=organization_id) if organization_id is not None else qs
+
+
 class OrganizationOwnershipTransfer(TimeStampedModel):
     """One ownership transfer of one organization, from the start to its end (completed or not)."""
 
@@ -98,6 +112,12 @@ class OrganizationOwnershipTransfer(TimeStampedModel):
     ended_reason = models.CharField(max_length=32, choices=EndedReason.choices, blank=True)
     failure_code = models.CharField(max_length=64, blank=True, help_text="Which completion check failed.")
     pinned_referral_id = models.UUIDField(null=True, blank=True, help_text="Organization.referral at completion.")
+    integrations_disconnected_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the platform connections of the organization were deleted after completion. "
+        "Set once. It does not prove that the remote revoke worked.",
+    )
 
     class Meta:
         ordering = ["-created_at"]

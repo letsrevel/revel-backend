@@ -130,23 +130,27 @@ def test_completion_leave_removes_previous_owner_and_disconnects(
     recipient: RevelUser,
     django_capture_on_commit_callbacks: CaptureOnCommit,
 ) -> None:
-    _due(org, recipient, previous_owner_role=Role.LEAVE, disconnect_integrations=True)
+    transfer = _due(org, recipient, previous_owner_role=Role.LEAVE, disconnect_integrations=True)
     with patch(SEND_TASK) as celery_app:
         done, _kinds = _complete(django_capture_on_commit_callbacks)
     assert done == 1
     org.refresh_from_db()
     assert org.owner_id == recipient.pk
     assert not OrganizationStaff.objects.filter(organization=org, user=owner).exists()
-    celery_app.send_task.assert_called_once_with("integrations.disconnect_organization", args=[str(org.pk)])
+    celery_app.send_task.assert_called_once_with(
+        "integrations.disconnect_after_ownership_transfer", args=[str(transfer.pk)]
+    )
 
 
 def test_disconnect_is_sent_for_stay_staff_only_when_asked(
     org: Organization, recipient: RevelUser, django_capture_on_commit_callbacks: CaptureOnCommit
 ) -> None:
-    _due(org, recipient, previous_owner_role=Role.STAY_STAFF, disconnect_integrations=True)
+    transfer = _due(org, recipient, previous_owner_role=Role.STAY_STAFF, disconnect_integrations=True)
     with patch(SEND_TASK) as celery_app:
         _complete(django_capture_on_commit_callbacks)
-    celery_app.send_task.assert_called_once_with("integrations.disconnect_organization", args=[str(org.pk)])
+    celery_app.send_task.assert_called_once_with(
+        "integrations.disconnect_after_ownership_transfer", args=[str(transfer.pk)]
+    )
 
 
 def test_unpinned_referral_is_pinned_from_previous_owner(

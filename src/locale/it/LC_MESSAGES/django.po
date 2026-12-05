@@ -3552,6 +3552,9 @@ msgstr ""
 msgid "Unknown or disabled provider."
 msgstr "Provider sconosciuto o disabilitato."
 
+msgid "This organization is finishing an ownership change. Try again in a few minutes."
+msgstr "Questa organizzazione sta completando un cambio di proprietario. Riprova tra qualche minuto."
+
 msgid "This platform is not connected."
 msgstr "Questa piattaforma non è connessa."
 

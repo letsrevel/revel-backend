@@ -59,6 +59,7 @@ from .ownership_transfer import (
     OwnershipTransferStatus,
     OwnershipTransferToken,
     hash_transfer_token,
+    pending_integration_disconnects,
 )
 from .potluck import PotluckItem
 from .preferences import (
@@ -208,4 +209,5 @@ __all__ = [
     "WaitlistOffer",
     "WhitelistRequest",
     "hash_transfer_token",
+    "pending_integration_disconnects",
 ]

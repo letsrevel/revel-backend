@@ -31,6 +31,7 @@ from events.models import (
     OwnershipTransferStatus,
     OwnershipTransferToken,
     hash_transfer_token,
+    pending_integration_disconnects,
 )
 from events.service.organization_service.ownership_transfer import (
     OwnershipTransferError,
@@ -39,6 +40,7 @@ from events.service.organization_service.ownership_transfer import (
     end_transfer,
     lock_users,
     notice_after_commit,
+    send_integration_disconnect,
 )
 
 logger = structlog.get_logger(__name__)
@@ -394,7 +396,20 @@ def complete_due_transfers() -> int:
             "pk", flat=True
         )
     )
-    return sum(_complete_one(pk) for pk in due)
+    completed = sum(_complete_one(pk) for pk in due)
+    _resend_integration_disconnects(now)
+    return completed
+
+
+INTEGRATION_DISCONNECT_GRACE = timedelta(minutes=5)
+INTEGRATION_DISCONNECT_BATCH = 100
+
+
+def _resend_integration_disconnects(now: datetime) -> None:
+    """Send the cleanup task again for completed transfers whose first send did not finish (lost dispatch)."""
+    stale = pending_integration_disconnects().filter(completed_at__lte=now - INTEGRATION_DISCONNECT_GRACE)
+    for pk in stale.values_list("pk", flat=True)[:INTEGRATION_DISCONNECT_BATCH]:
+        send_integration_disconnect(str(pk))
 
 
 @transaction.atomic

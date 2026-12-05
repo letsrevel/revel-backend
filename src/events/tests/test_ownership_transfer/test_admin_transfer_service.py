@@ -342,7 +342,9 @@ def test_disconnect_task_sent_when_disconnecting(
     ):
         transfer = _transfer(admin, org, recipient, disconnect=True)
 
-    celery_app.send_task.assert_called_once_with("integrations.disconnect_organization", args=[str(org.pk)])
+    celery_app.send_task.assert_called_once_with(
+        "integrations.disconnect_after_ownership_transfer", args=[str(transfer.pk)]
+    )
     delay.assert_called_once_with(str(transfer.pk), "completed")
 
 
@@ -356,9 +358,11 @@ def test_leave_sends_disconnect_task(
         patch(f"{SERVICE}.current_app") as celery_app,
         django_capture_on_commit_callbacks(execute=True),
     ):
-        _transfer(admin, org, recipient, role=Role.LEAVE)
+        transfer = _transfer(admin, org, recipient, role=Role.LEAVE)
 
-    celery_app.send_task.assert_called_once_with("integrations.disconnect_organization", args=[str(org.pk)])
+    celery_app.send_task.assert_called_once_with(
+        "integrations.disconnect_after_ownership_transfer", args=[str(transfer.pk)]
+    )
 
 
 def test_no_side_effects_before_commit(admin: RevelUser, recipient: RevelUser, org: Organization) -> None:

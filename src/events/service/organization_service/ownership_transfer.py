@@ -136,12 +136,19 @@ def apply_ownership_change(
     if transfer.disconnect_integrations:
 
         def disconnect_integrations_after_commit() -> None:
-            # By task name: events does not import integrations. The provider calls run after commit, unlocked.
-            current_app.send_task("integrations.disconnect_organization", args=[org_id])
+            send_integration_disconnect(transfer_id)
 
         transaction.on_commit(disconnect_integrations_after_commit, robust=True)
     notice_after_commit(transfer, "completed")
     logger.info("ownership_transfer_completed", transfer_id=transfer_id, organization_id=org_id)
+
+
+def send_integration_disconnect(transfer_id: str) -> None:
+    """Queue the integrations cleanup of a completed transfer.
+
+    The beat sweep calls this too, so a lost send is sent again. By task name: events does not import integrations.
+    """
+    current_app.send_task("integrations.disconnect_after_ownership_transfer", args=[transfer_id])
 
 
 def notice_after_commit(transfer: OrganizationOwnershipTransfer, kind: str) -> None:

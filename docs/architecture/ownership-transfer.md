@@ -90,8 +90,25 @@ In one transaction, with the user rows, the organization and the transfer row lo
 5. The permission snapshots of both users are invalidated.
 
 After the commit, two separate tasks start. One disconnects the connected platforms
-(`integrations.disconnect_organization`) if the recipient asked for it, and always when the previous owner leaves.
-The other sends the notices. They can finish in any order.
+(`integrations.disconnect_after_ownership_transfer`, with the transfer id) if the recipient asked for it, and always
+when the previous owner leaves. The other sends the notices. They can finish in any order.
+
+The integrations task works in two phases:
+
+1. In one transaction, it locks the transfer, copies the connections into memory, deletes all connection rows of the
+   organization and sets `integrations_disconnected_at` on the transfer.
+2. Without a transaction, it unregisters the webhook and revokes the token on each platform. It is best effort. A
+   failure or a missing provider is logged and skipped.
+
+The stamp means that the local rows are gone. It does not mean that the remote revoke worked. A task that runs twice
+does nothing the second time, so it cannot delete a connection the new owner made later. A crash between the two
+phases loses only the remote revoke.
+
+The beat task `events.complete_due_ownership_transfers` also sends the integrations task again for each completed
+transfer that asked for it, has no stamp and finished more than 5 minutes ago. This covers a lost send.
+
+Until the stamp is set, the organization refuses to start or finish a platform connection (error code
+`ownership_change_pending`, HTTP 409). The new owner can try again after a few minutes.
 
 The Stripe account, the VAT number and the billing details always stay with the organization. In the owner-driven
 flow, the owner and the recipient both confirm this. The admin path has no such confirmation. No Stripe call is made.
