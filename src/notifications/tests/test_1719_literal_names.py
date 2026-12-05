@@ -87,3 +87,43 @@ def test_digest_plain_text_drops_the_name_escapes() -> None:
     groups: t.Any = [{"notifications": [{"body": r"\*\*bold\*\* and \[x\]"}]}]
 
     assert _unescape_groups(groups)[0]["notifications"][0]["body"] == "**bold** and [x]"
+
+
+def test_names_inside_list_items_are_escaped() -> None:
+    """Staff notifications list names in dicts (``items``, ``candidates``); the buyer name is attendee-supplied."""
+    from notifications.utils import literal_name_context
+
+    context = {"items": [{"event_name": LINK, "buyer_name": BOLD, "amount": "**5**"}], "title": "**t**"}
+
+    result = literal_name_context(context)
+
+    assert result["items"][0]["buyer_name"] == r"\*\*bold\*\*"
+    assert result["items"][0]["event_name"].startswith("\\[click\\]")
+    assert result["items"][0]["amount"] == "**5**"  # only name keys are touched
+    assert result["title"] == "**t**"
+
+
+def test_event_update_message_is_literal() -> None:
+    from notifications.utils import literal_name_context
+
+    result = literal_name_context({"update_message": f"Name: old → {LINK}"})
+
+    assert "](" not in result["update_message"].replace("\\]", "").replace("\\[", "")
+    assert render_markdown(result["update_message"]).count("<a ") == 0
+
+
+def test_in_app_strikethrough_is_literal(nonmember_user: RevelUser) -> None:
+    from notifications.utils import escape_name_markup
+
+    assert "<del>" not in render_markdown(escape_name_markup("~~struck~~", gfm=True))
+    assert escape_name_markup("a ~ b") == "a ~ b"  # plain markdown has no strikethrough
+
+
+def test_digest_html_does_not_show_the_gfm_tilde_escape() -> None:
+    from notifications.service.digest import _drop_tilde_escape
+
+    groups: t.Any = [{"notifications": [{"body": r"Rock \~ Roll \*x\*"}]}]
+
+    body = _drop_tilde_escape(groups)[0]["notifications"][0]["body"]
+
+    assert body == r"Rock ~ Roll \*x\*"

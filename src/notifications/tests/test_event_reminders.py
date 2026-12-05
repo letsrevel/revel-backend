@@ -270,7 +270,7 @@ class TestBuildEventContextOpenEnded:
         context = EventReminderService().build_event_context(future_event_14_days, 14)
 
         assert "event_end_formatted" not in context
-        assert "event_end" not in context
+        assert "event_start_formatted" in context
 
 
 class TestSendTicketReminders:

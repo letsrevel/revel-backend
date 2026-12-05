@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 
+from common.email_redaction import redact_link_tokens
 from common.models import EmailLog, SiteSettings
 from common.tasks import to_safe_email_address
 from common.utils import with_message_id
@@ -161,9 +162,10 @@ class EmailChannel(NotificationChannel):
 
             # Create EmailLog
             email_log = EmailLog(to=recipient, subject=subject)
-            email_log.set_body(body=text_body)
+            # The log keeps no live one-time link (#1723); the message sent above is unchanged.
+            email_log.set_body(body=redact_link_tokens(text_body))
             if html_body:
-                email_log.set_html(html_body=html_body)
+                email_log.set_html(html_body=redact_link_tokens(html_body))
             email_log.save()
 
             # Update delivery record

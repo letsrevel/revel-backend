@@ -286,6 +286,6 @@ class TelegramChannel(NotificationChannel):
                 error=str(e),
             )
             # Use notification.body as fallback - render markdown to HTML
-            fallback_html = render_markdown(notification.body or "")
+            fallback_html = render_markdown((notification.body or "").replace("\\~", "~"))
             fallback_text = sanitize_for_telegram(fallback_html)
             return f"<b>{html.escape(notification.title)}</b>\n\n{fallback_text}"

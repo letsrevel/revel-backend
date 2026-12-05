@@ -106,7 +106,9 @@ class NotificationDigest:
         text_context = {**context, "notification_groups": _unescape_groups(groups)}
         text_body = render_plain_text("notifications/emails/digest.txt", text_context)
 
-        html_body = render_to_string("notifications/emails/digest.html", context)
+        # Python-Markdown has no strikethrough, so it would print the GFM ``\~`` escape as is.
+        html_context = {**context, "notification_groups": _drop_tilde_escape(groups)}
+        html_body = render_to_string("notifications/emails/digest.html", html_context)
 
         return subject, text_body, html_body
 
@@ -180,6 +182,17 @@ class NotificationDigest:
 
 
 _NAME_MARKUP_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
+
+
+def _drop_tilde_escape(groups: list[DigestGroup]) -> list[DigestGroup]:
+    """Return copies of ``groups`` whose bodies lack the GFM-only ``\\~`` escape (for Python-Markdown)."""
+    return [
+        {
+            **group,
+            "notifications": [{**item, "body": item["body"].replace("\\~", "~")} for item in group["notifications"]],
+        }
+        for group in groups
+    ]
 
 
 def _unescape_groups(groups: list[DigestGroup]) -> list[DigestGroup]:

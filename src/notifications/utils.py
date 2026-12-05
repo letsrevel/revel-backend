@@ -39,6 +39,10 @@ _NAME_MARKUP_CHARS = re.compile(r"([\\`*_\[\]])")
 _NAME_MARKUP_CHARS_GFM = re.compile(r"([\\`*_\[\]~])")  # in-app markdown is GFM: ``~~x~~`` strikes through
 
 
+_NAME_KEY_SUFFIXES = ("_name", "_names")
+_NAME_KEYS = frozenset({"update_message"})  # built from old/new names by the event-updated signal
+
+
 def escape_name_markup(text: str, *, gfm: bool = False) -> str:
     """Escape the inline markdown of a user-supplied name so it renders as literal text."""
     return (_NAME_MARKUP_CHARS_GFM if gfm else _NAME_MARKUP_CHARS).sub(r"\\\1", text)
@@ -58,7 +62,17 @@ def literal_name_context(context: dict[str, t.Any], *, gfm: bool = False) -> dic
             return [escape(item) for item in value]
         return value
 
-    return {key: escape(value) if key.endswith(("_name", "_names")) else value for key, value in context.items()}
+    def walk(value: t.Any) -> t.Any:
+        if isinstance(value, dict):
+            return {
+                key: escape(item) if key.endswith(_NAME_KEY_SUFFIXES) or key in _NAME_KEYS else walk(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [walk(item) for item in value]
+        return value
+
+    return t.cast(dict[str, t.Any], walk(context))
 
 
 TELEGRAM_MESSAGE_LIMIT = 4096

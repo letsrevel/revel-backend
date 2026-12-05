@@ -113,3 +113,21 @@ def test_event_updated_reports_end_when_open_ended_is_switched_off(open_ended_ev
 
     assert "end" in changed
     assert old["end"] is None
+
+
+def test_stored_context_of_an_open_ended_event_loses_its_end_keys(open_ended_event: Event) -> None:
+    """Rows created before the fix still carry an end; rendering drops it (legacy rows)."""
+    from notifications.utils import _localise_event_dates
+
+    enriched: dict[str, t.Any] = {
+        "event_id": str(open_ended_event.id),
+        "event_start_formatted": "old",
+        "event_end": "2030-01-02T10:00:00+00:00",
+        "event_end_formatted": "old end",
+        "event_end_short": "old end",
+    }
+
+    _localise_event_dates(enriched)
+
+    assert not [key for key in enriched if key.startswith("event_end")]
+    assert enriched["event_start_formatted"] != "old"

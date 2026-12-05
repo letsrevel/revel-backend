@@ -6,6 +6,7 @@ import pytest
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 
+from accounts.models import RevelUser
 from common.email_redaction import redact_link_tokens
 from common.models import EmailLog, SiteSettings
 from common.tasks import send_email
@@ -33,6 +34,7 @@ LINKS = {
     "member-register-invite": f"{BASE}/member-invite/{SECRET}",
     "org-membership-invite": f"{BASE}/join/org/{SECRET}",
     "event-claim-invitation": f"{BASE}/claim-invitation/{SECRET}",
+    "signed-download": f"{BASE}/media/protected/export.zip?exp=1900000000&sig={SECRET}",
 }
 
 
@@ -65,3 +67,35 @@ def test_text_without_links_is_unchanged() -> None:
     text = "Hello, your ticket for Summer Party is confirmed. https://app.example.test/events/123"
 
     assert redact_link_tokens(text) == text
+
+
+def test_notification_email_channel_log_has_no_raw_token() -> None:
+    """The notification email channel writes its own EmailLog; it redacts like ``send_email``."""
+    from unittest.mock import MagicMock, patch
+
+    from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
+    from notifications.models import Notification, NotificationDelivery
+    from notifications.service.channels.email import EmailChannel
+
+    regular_user = RevelUser.objects.create_user(username="u@example.com", email="u@example.com", password="x")
+    link = LINKS["org-membership-invite"]
+    template = MagicMock()
+    template.get_email_subject.return_value = "Subject"
+    template.get_email_text_body.return_value = f"Accept: {link}\nUnsubscribe: {LINKS['unsubscribe']}"
+    template.get_email_html_body.return_value = f'<a href="{link}">Accept</a>'
+    template.get_email_attachments.return_value = {}
+    notification = Notification.objects.create(
+        notification_type=NotificationType.MEMBERSHIP_INVITATION_RECEIVED, user=regular_user, context={"k": "v"}
+    )
+    delivery = NotificationDelivery.objects.create(
+        notification=notification, channel=DeliveryChannel.EMAIL, status=DeliveryStatus.PENDING
+    )
+
+    with patch("notifications.service.templates.registry.get_template", return_value=template):
+        assert EmailChannel().deliver(notification, delivery) is True
+
+    assert SECRET in mail.outbox[-1].body
+    log = EmailLog.objects.get()
+    assert log.body is not None and log.html is not None
+    assert SECRET not in log.body
+    assert SECRET not in log.html
