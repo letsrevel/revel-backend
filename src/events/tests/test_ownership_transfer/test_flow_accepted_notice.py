@@ -132,7 +132,7 @@ def test_completion_waits_for_the_warning(org: Organization, owner: RevelUser, r
     assert flow.complete_due_transfers() == 1
 
 
-def test_beat_resends_the_warning_to_the_owner_only(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
+def test_beat_resends_the_warning_once_an_hour(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
     fresh = _accepted(org, recipient, timedelta(minutes=5))  # the task's own retries may still run
     with patch(NOTICE_DELAY) as delay:
         flow.complete_due_transfers()
@@ -141,7 +141,7 @@ def test_beat_resends_the_warning_to_the_owner_only(org: Organization, owner: Re
     OrganizationOwnershipTransfer.objects.filter(pk=fresh.pk).update(accepted_at=timezone.now() - timedelta(hours=1))
     with patch(NOTICE_DELAY) as delay:
         flow.complete_due_transfers()
-    delay.assert_called_once_with(str(fresh.pk), "accepted", only=[owner.email])
+    delay.assert_called_once_with(str(fresh.pk), "accepted")
     # The next beat run within the hour does not queue it again (a resend may still be retrying).
     with patch(NOTICE_DELAY) as delay:
         flow.complete_due_transfers()
@@ -255,7 +255,7 @@ def test_broker_failure_frees_the_resend_slot_and_keeps_going(
     queued: list[str] = []
     failed: list[str] = []
 
-    def delay(transfer_id: str, kind: str, only: list[str]) -> None:
+    def delay(transfer_id: str, kind: str) -> None:
         if not failed:  # the broker fails for the first transfer of the run
             failed.append(transfer_id)
             raise ConnectionError("broker down")

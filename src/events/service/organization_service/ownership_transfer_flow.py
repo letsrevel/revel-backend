@@ -453,7 +453,7 @@ def stamp_accepted_notice(transfer_id: str, now: datetime) -> None:
 
 
 def _resend_accepted_notices(now: datetime) -> None:
-    """Send the acceptance notice again to the previous owner while it is undelivered; give up after a day.
+    """Send the acceptance notice again while it has not reached the previous owner; give up after a day.
 
     Giving up clears ``completes_at``: the transfer stays accepted and never completes on its own. Either side can
     cancel it, or a platform admin acts on the error log. A delivery after that still restarts the cooling-off.
@@ -465,7 +465,7 @@ def _resend_accepted_notices(now: datetime) -> None:
         accepted_notice_sent_at__isnull=True,
         completes_at__isnull=False,
         accepted_at__lte=now - ACCEPTED_NOTICE_RESEND_AFTER,
-    ).select_related("from_user")
+    )
     for transfer in unsent:
         if transfer.accepted_at is not None and transfer.accepted_at <= now - ACCEPTED_NOTICE_GIVE_UP:
             OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk, accepted_notice_sent_at__isnull=True).update(
@@ -478,7 +478,8 @@ def _resend_accepted_notices(now: datetime) -> None:
         if not cache.add(key, 1, int(ACCEPTED_NOTICE_RESEND_EVERY.total_seconds())):
             continue
         try:
-            send_ownership_transfer_notice.delay(str(transfer.pk), "accepted", only=[transfer.from_address])
+            # The whole audience: the task sends to the previous owner first and to the others only once that worked.
+            send_ownership_transfer_notice.delay(str(transfer.pk), "accepted")
         except Exception:  # broker down: free the slot for the next run, go on with the other transfers
             # ponytail: a publish that reached the broker but timed out may send the warning twice; harmless.
             cache.delete(key)
