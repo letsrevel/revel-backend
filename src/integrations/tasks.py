@@ -237,13 +237,15 @@ def disconnect_after_ownership_transfer(transfer_id: str) -> None:
             logger.info("integration_disconnect_after_transfer_skipped", transfer_id=transfer_id)
             return
         connections = PlatformConnection.objects.filter(organization_id=transfer.organization_id)
-        try:
-            remote = [(c.provider, c.token(), c.webhook_remote_id, str(c.pk)) for c in connections]
-        except Exception as e:  # noqa: BLE001 - an unreadable stored token must not block the delete and the stamp
-            logger.warning(
-                "integration_disconnect_tokens_unreadable", transfer_id=transfer_id, error_type=type(e).__name__
-            )
-            remote = []
+        remote = []
+        for pk in connections.values_list("pk", flat=True):
+            try:
+                conn = PlatformConnection.objects.get(pk=pk)
+                remote.append((conn.provider, conn.token(), conn.webhook_remote_id, str(pk)))
+            except Exception as e:  # noqa: BLE001 - an unreadable stored token must not block the delete and the stamp
+                logger.warning(
+                    "integration_disconnect_token_unreadable", connection_id=str(pk), error_type=type(e).__name__
+                )
         connections.delete()
         transfer.integrations_disconnected_at = timezone.now()
         transfer.save(update_fields=["integrations_disconnected_at", "updated_at"])

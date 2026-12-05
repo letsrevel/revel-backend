@@ -75,19 +75,23 @@ def test_remote_revoke_failure_does_not_stop_delete_and_stamp(
 def test_unreadable_stored_token_still_deletes_and_stamps(
     organization: Organization, fake_provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A token that cannot be read (for example after a key change) skips only the remote revoke."""
-    _connect(organization)
+    """A token that cannot be read (for example after a key change) skips only that connection's remote revoke."""
+    good = _connect(organization)
+    _connect(organization, "broken", access_token="tok-broken")
     transfer = _completed(organization)
+    readable = PlatformConnection.token
 
-    def unreadable(self: PlatformConnection) -> t.Any:
-        raise ValueError("cannot decrypt")
+    def token(self: PlatformConnection) -> t.Any:
+        if self.provider == "broken":
+            raise ValueError("cannot decrypt")
+        return readable(self)
 
-    monkeypatch.setattr(PlatformConnection, "token", unreadable)
+    monkeypatch.setattr(PlatformConnection, "token", token)
 
     disconnect_after_ownership_transfer(str(transfer.pk))
 
     assert not PlatformConnection.objects.filter(organization=organization).exists()
-    assert fake_provider.revoked == []
+    assert fake_provider.revoked == [good.access_token]
     transfer.refresh_from_db()
     assert transfer.integrations_disconnected_at is not None
 
