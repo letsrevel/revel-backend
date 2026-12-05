@@ -2,7 +2,7 @@
 
 An organization has one owner (`Organization.owner`). The owner can give the organization to another person.
 A platform administrator can also move it at once from the Django admin. Both paths change the owner in one
-function, `_apply_ownership_change`, and both write an `OrganizationOwnershipTransfer` row. That row is the audit
+function, `apply_ownership_change`, and both write an `OrganizationOwnershipTransfer` row. That row is the audit
 record. No path deletes it.
 
 Code:
@@ -57,7 +57,7 @@ pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accept
 
 ### Tokens
 
-Each link has a random token (`secrets.token_urlsafe(32)`). The database stores only its SHA-256 hash. A token can
+Each link has a random token (`secrets.token_urlsafe(32)`). The token table stores only its SHA-256 hash. A token can
 be used one time. The notice task issues the tokens, so a raw token is never a task argument (task arguments are
 kept in the broker). Each email gets its own token. The links use the platform frontend, never an organization's
 custom domain, because the organization controls the DNS of that domain.
@@ -83,9 +83,10 @@ In one transaction, with the user rows, the organization and the transfer row lo
 1. If the organization has no pinned referral, it is pinned to the previous owner's referral. The referrer keeps
    the payouts (#1669).
 2. The recipient becomes the owner. The recipient's staff row is deleted.
-3. The previous owner gets a staff row with the default permissions (`stay_staff`), or nothing (`leave`). A
-   membership row stays.
-4. The permission snapshots of both users are invalidated.
+3. The previous owner gets a new staff row with the default permissions (`stay_staff`), or nothing (`leave`). Any
+   old staff row is deleted first. A membership row stays.
+4. The staff-granting organization links stop working. The new owner can create new ones.
+5. The permission snapshots of both users are invalidated.
 
 After the commit: the connected platforms are disconnected (`integrations.disconnect_organization`) if the
 recipient asked for it, and always when the previous owner leaves. Then the notices go out.

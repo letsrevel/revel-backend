@@ -34,9 +34,10 @@ from events.models import (
 )
 from events.service.organization_service.ownership_transfer import (
     OwnershipTransferError,
-    _apply_ownership_change,
-    _lock_users,
+    apply_ownership_change,
     check_recipient,
+    end_transfer,
+    lock_users,
     notice_after_commit,
 )
 
@@ -67,7 +68,12 @@ def _check_reauth(user: RevelUser, password: str | None, otp: str | None) -> Non
     if password is not None:
         if not (user.password and user.has_usable_password()):
             raise OwnershipTransferError("password_required", str(_("Set a password before you transfer ownership.")))
-        check_password_budgeted(user, password)
+        try:
+            check_password_budgeted(user, password)
+        except HttpError as wrong:
+            if wrong.status_code != 400:
+                raise
+            raise OwnershipTransferError("invalid_password", str(_("Incorrect password."))) from wrong
     if user.totp_active and not (otp and totp_service.verify_totp(user, otp, reason="ownership_transfer")):
         raise OwnershipTransferError("invalid_otp", str(_("The two-factor code is not valid.")))
 
@@ -88,18 +94,7 @@ def _expire_stale(organization: Organization) -> None:
         status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED),
         expires_at__lte=timezone.now(),
     ):
-        _end(transfer, Status.EXPIRED, Ended.EXPIRED, None)
-
-
-def _end(transfer: OrganizationOwnershipTransfer, status: str, reason: str, by: RevelUser | None) -> None:
-    """Close an open transfer (the caller holds its row lock) and tell the parties."""
-    transfer.status = status
-    transfer.ended_at = timezone.now()
-    transfer.ended_reason = reason
-    transfer.ended_by = by
-    transfer.save(update_fields=["status", "ended_at", "ended_reason", "ended_by", "updated_at"])
-    notice_after_commit(transfer, "expired" if status == Status.EXPIRED else "cancelled")
-    logger.info("ownership_transfer_ended", transfer_id=str(transfer.pk), status=status, reason=reason)
+        end_transfer(transfer, Status.EXPIRED, Ended.EXPIRED, None)
 
 
 def _take_token(raw: str, purposes: tuple[str, ...], *, burn: bool) -> OwnershipTransferToken:
@@ -120,6 +115,23 @@ def _take_token(raw: str, purposes: tuple[str, ...], *, burn: bool) -> Ownership
         token.used_at = timezone.now()
         token.save(update_fields=["used_at"])
     return token
+
+
+def _lock_transfer_of_link(raw: str, purposes: tuple[str, ...]) -> OrganizationOwnershipTransfer:
+    """Lock the transfer row of a live link. The caller then takes the token (lock order: transfer, then token)."""
+    transfer_id = (
+        OwnershipTransferToken.objects.filter(
+            token_hash=hash_transfer_token(raw),
+            purpose__in=purposes,
+            used_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        )
+        .values_list("transfer_id", flat=True)
+        .first()
+    )
+    if transfer_id is None:
+        raise _invalid_link()
+    return OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
 
 
 def start_transfer(
@@ -190,8 +202,8 @@ def _start_locked(
 def confirm_transfer(raw_token: str) -> OrganizationOwnershipTransfer:
     """The owner confirms from their mailbox: the offer goes to the recipient."""
     require_feature()
-    token = _take_token(raw_token, (Purpose.CONFIRM,), burn=True)
-    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=token.transfer_id)
+    transfer = _lock_transfer_of_link(raw_token, (Purpose.CONFIRM,))
+    _take_token(raw_token, (Purpose.CONFIRM,), burn=True)
     if transfer.status != Status.PENDING_CONFIRMATION:
         raise _invalid_link()
     now = timezone.now()
@@ -283,11 +295,12 @@ def _accept_locked(user: RevelUser, raw_token: str, disconnect_integrations: boo
 def cancel_by_token(raw_token: str) -> None:
     """Cancel from a notice link (any party) or decline from the offer link."""
     require_feature()
-    token = _take_token(raw_token, (Purpose.CANCEL, Purpose.OFFER), burn=True)
-    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=token.transfer_id)
+    purposes = (Purpose.CANCEL, Purpose.OFFER)
+    transfer = _lock_transfer_of_link(raw_token, purposes)
+    token = _take_token(raw_token, purposes, burn=True)
     if not transfer.is_open:
         raise _invalid_link()
-    _end(transfer, Status.CANCELLED, Ended.RECIPIENT if token.purpose == Purpose.OFFER else Ended.LINK, None)
+    end_transfer(transfer, Status.CANCELLED, Ended.RECIPIENT if token.purpose == Purpose.OFFER else Ended.LINK, None)
 
 
 @transaction.atomic
@@ -301,7 +314,7 @@ def cancel_by_owner(owner: RevelUser, organization: Organization) -> None:
     )
     if transfer is None:
         raise HttpError(404, str(_("There is no open transfer.")))
-    _end(transfer, Status.CANCELLED, Ended.OWNER, owner)
+    end_transfer(transfer, Status.CANCELLED, Ended.OWNER, owner)
 
 
 def _incoming(user: RevelUser) -> QuerySet[OrganizationOwnershipTransfer]:
@@ -318,7 +331,7 @@ def cancel_by_recipient(user: RevelUser, transfer_id: UUID) -> None:
     transfer = _incoming(user).select_for_update().filter(pk=transfer_id).first()
     if transfer is None:
         raise HttpError(404, str(_("There is no open transfer.")))
-    _end(transfer, Status.CANCELLED, Ended.RECIPIENT, user)
+    end_transfer(transfer, Status.CANCELLED, Ended.RECIPIENT, user)
 
 
 def list_incoming(user: RevelUser) -> QuerySet[OrganizationOwnershipTransfer]:
@@ -350,7 +363,7 @@ def cancel_for_deleted_account(user: RevelUser) -> int:
         OrganizationOwnershipTransfer.objects.select_for_update().filter(involved, status__in=OPEN_TRANSFER_STATUSES)
     )
     for transfer in transfers:
-        _end(transfer, Status.CANCELLED, Ended.ACCOUNT_DELETED, None)
+        end_transfer(transfer, Status.CANCELLED, Ended.ACCOUNT_DELETED, None)
     return len(transfers)
 
 
@@ -363,7 +376,7 @@ def complete_due_transfers() -> int:
         for transfer in OrganizationOwnershipTransfer.objects.select_for_update(skip_locked=True).filter(
             status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED), expires_at__lte=now
         ):
-            _end(transfer, Status.EXPIRED, Ended.EXPIRED, None)
+            end_transfer(transfer, Status.EXPIRED, Ended.EXPIRED, None)
     due = list(
         OrganizationOwnershipTransfer.objects.filter(status=Status.ACCEPTED, completes_at__lte=now).values_list(
             "pk", flat=True
@@ -376,16 +389,21 @@ def complete_due_transfers() -> int:
 def _complete_one(transfer_id: UUID) -> bool:
     """Re-check everything under the locks, then change the owner; a failed check ends the transfer as failed."""
     snapshot = OrganizationOwnershipTransfer.objects.select_related("organization").get(pk=transfer_id)
-    if snapshot.to_user_id is None:
-        return False
-    locked = _lock_users(RevelUser(pk=snapshot.to_user_id), RevelUser(pk=snapshot.organization.owner_id))
+    to_lock = [RevelUser(pk=snapshot.organization.owner_id)]
+    if snapshot.to_user_id is not None:
+        to_lock.append(RevelUser(pk=snapshot.to_user_id))
+    locked = lock_users(*to_lock)
     organization = Organization.objects.select_for_update().get(pk=snapshot.organization_id)
     transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
     if transfer.status != Status.ACCEPTED or transfer.completes_at is None or transfer.completes_at > timezone.now():
         return False
-    recipient = locked.get(transfer.to_user_id)  # type: ignore[arg-type]
+    to_user_id = transfer.to_user_id
+    recipient = locked.get(to_user_id) if to_user_id is not None else None
     try:
-        if recipient is None or organization.owner_id != transfer.from_user_id:
+        if recipient is None:
+            # The recipient's account is gone (the link to it was set to NULL on deletion).
+            raise OwnershipTransferError("recipient_gone", "")
+        if organization.owner_id != transfer.from_user_id:
             raise OwnershipTransferError("owner_changed", "")
         if not recipient.email_verified or recipient.email.lower() != transfer.recipient_email:
             raise OwnershipTransferError("email_changed", "")
@@ -399,5 +417,5 @@ def _complete_one(transfer_id: UUID) -> bool:
         notice_after_commit(transfer, "failed")
         logger.warning("ownership_transfer_failed", transfer_id=str(transfer.pk), code=refused.code)
         return False
-    _apply_ownership_change(transfer, organization, recipient)
+    apply_ownership_change(transfer, organization, recipient)
     return True

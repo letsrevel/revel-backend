@@ -5,6 +5,8 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.test import override_settings
 from django.utils import timezone
 from ninja.errors import HttpError
@@ -122,9 +124,7 @@ def test_recipient_cannot_be_the_owner_own_email(owner: RevelUser, org: Organiza
 
 
 def test_wrong_password_is_refused(owner: RevelUser, org: Organization) -> None:
-    with pytest.raises(HttpError) as exc:
-        _start(owner, org, password="not-the-password")
-    assert exc.value.status_code == 400
+    assert _refused(owner, org, password="not-the-password") == "invalid_password"
     assert not OrganizationOwnershipTransfer.objects.exists()
 
 
@@ -309,3 +309,31 @@ def test_unknown_token_is_refused(org: Organization) -> None:
     with pytest.raises(OwnershipTransferError) as exc:
         flow.confirm_transfer("nope")
     assert exc.value.code == "invalid_token"
+
+
+# ---------------------------------------------------------------- lock order: transfer row before token row
+
+
+def _lock_statements(queries: list[dict[str, str]]) -> list[str]:
+    return [q["sql"] for q in queries if "FOR UPDATE" in q["sql"] or "FOR NO KEY UPDATE" in q["sql"]]
+
+
+def _assert_transfer_locked_before_token(queries: list[dict[str, str]]) -> None:
+    locks = _lock_statements(queries)
+    transfer_at = next(i for i, sql in enumerate(locks) if '"events_organizationownershiptransfer"' in sql.split("FROM")[1][:60])
+    token_at = next(i for i, sql in enumerate(locks) if '"events_ownershiptransfertoken"' in sql.split("FROM")[1][:60])
+    assert transfer_at < token_at, locks
+
+
+def test_confirm_locks_transfer_before_token(org: Organization) -> None:
+    _transfer, raw = _pending_with_token(org)
+    with CaptureQueriesContext(connection) as ctx:
+        flow.confirm_transfer(raw)
+    _assert_transfer_locked_before_token(ctx.captured_queries)
+
+
+def test_cancel_by_token_locks_transfer_before_token(org: Organization) -> None:
+    _transfer, raw = _pending_with_token(org, Purpose.CANCEL)
+    with CaptureQueriesContext(connection) as ctx:
+        flow.cancel_by_token(raw)
+    _assert_transfer_locked_before_token(ctx.captured_queries)

@@ -68,6 +68,7 @@ def test_start_by_staff_non_owner_is_403(organization_staff_user: RevelUser, sta
 def test_start_wrong_password(owner_client: Client, url: str) -> None:
     response = post(owner_client, url, {**START, "password": "wrong"})
     assert response.status_code == 400
+    assert response.json()["code"] == "invalid_password"
     assert not OrganizationOwnershipTransfer.objects.exists()
 
 

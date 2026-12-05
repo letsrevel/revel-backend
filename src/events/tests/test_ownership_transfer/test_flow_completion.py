@@ -10,11 +10,15 @@ from django.utils import timezone
 
 from accounts.models import Referral, ReferralCode, RevelUser
 from events.models import (
+    MembershipTier,
     Organization,
     OrganizationMember,
     OrganizationOwnershipTransfer,
     OrganizationStaff,
+    OrganizationToken,
 )
+from events.models.organization import PermissionMap, PermissionsSchema, _get_default_permissions
+from events.service.organization_service import tokens as token_service
 from events.service.organization_service import ownership_transfer_flow as flow
 from events.tests.test_ownership_transfer.flow_helpers import (
     CaptureOnCommit,
@@ -277,3 +281,70 @@ def test_rows_before_expiry_are_untouched(
     assert (done, kinds) == (0, [])
     transfer.refresh_from_db()
     assert transfer.status == status
+
+
+# ---------------------------------------------------------------- previous owner's staff row, links, recipient gone
+
+
+def _custom_staff_row(org: Organization, owner: RevelUser) -> None:
+    custom = PermissionsSchema(default=PermissionMap(create_event=True, edit_organization=True)).model_dump(mode="json")
+    assert custom != _get_default_permissions()
+    OrganizationStaff.objects.create(organization=org, user=owner, permissions=custom)
+
+
+def test_leave_removes_existing_staff_row_of_previous_owner(
+    org: Organization, owner: RevelUser, recipient: RevelUser
+) -> None:
+    _custom_staff_row(org, owner)
+    _due(org, recipient, previous_owner_role=Role.LEAVE, disconnect_integrations=True)
+    assert flow.complete_due_transfers() == 1
+    assert not OrganizationStaff.objects.filter(organization=org, user=owner).exists()
+
+
+def test_stay_staff_resets_existing_staff_row_to_default_permissions(
+    org: Organization, owner: RevelUser, recipient: RevelUser
+) -> None:
+    _custom_staff_row(org, owner)
+    _due(org, recipient, previous_owner_role=Role.STAY_STAFF)
+    assert flow.complete_due_transfers() == 1
+    row = OrganizationStaff.objects.get(organization=org, user=owner)
+    assert row.permissions == _get_default_permissions()
+
+
+def test_staff_links_stop_working_but_membership_links_stay(
+    org: Organization, owner: RevelUser, recipient: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    staff_link = OrganizationToken.objects.create(
+        organization=org, name="staff", issuer=owner, grants_staff_status=True, grants_membership=False
+    )
+    tier = MembershipTier.objects.get(organization=org, name="General membership")
+    member_link = OrganizationToken.objects.create(organization=org, name="member", issuer=owner, membership_tier=tier)
+    _due(org, recipient, previous_owner_role=Role.LEAVE, disconnect_integrations=True)
+    assert flow.complete_due_transfers() == 1
+    # The previous owner (now a plain user) cannot claim the staff link any more.
+    assert token_service.claim_invitation(owner, str(staff_link.pk)) is None
+    assert not OrganizationStaff.objects.filter(organization=org, user=owner).exists()
+    staff_link.refresh_from_db()
+    member_link.refresh_from_db()
+    assert staff_link.expires_at is not None and staff_link.expires_at <= timezone.now()
+    assert member_link.expires_at is None
+    assert token_service.claim_invitation(owner, str(member_link.pk)) is not None
+
+
+def test_recipient_gone_ends_as_failed(
+    org: Organization,
+    owner: RevelUser,
+    recipient: RevelUser,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+) -> None:
+    transfer = _due(org, recipient)
+    OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).update(to_user=None)
+    done, kinds = _complete(django_capture_on_commit_callbacks)
+    assert done == 0
+    transfer.refresh_from_db()
+    assert transfer.status == Status.FAILED
+    assert transfer.failure_code == "recipient_gone"
+    assert transfer.ended_reason == Ended.RECHECK_FAILED
+    assert kinds == ["failed"]
+    assert Organization.objects.get(pk=org.pk).owner_id == owner.pk
+    assert not transfer.is_open

@@ -1,6 +1,6 @@
 """Organization ownership transfer (#1668).
 
-Two ways in, one way to change the owner (``_apply_ownership_change``):
+Two ways in, one way to change the owner (``apply_ownership_change``):
 
 - ``transfer_ownership_now``: a platform administrator moves the organization at once, from the Django admin. It is
   not behind ``FEATURE_ORGANIZATION_TRANSFER`` and, by owner decision, the recipient may already own an organization.
@@ -16,6 +16,7 @@ from uuid import UUID
 import structlog
 from celery import current_app
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -25,6 +26,7 @@ from events.models import (
     Organization,
     OrganizationOwnershipTransfer,
     OrganizationStaff,
+    OrganizationToken,
     OwnershipTransferStatus,
 )
 from events.service import permission_snapshot
@@ -46,7 +48,7 @@ class OwnershipTransferError(Exception):
         self.code = code
 
 
-def _lock_users(*users: RevelUser) -> dict[UUID, RevelUser]:
+def lock_users(*users: RevelUser) -> dict[UUID, RevelUser]:
     """Lock the user rows in primary-key order (two transfers between the same people cannot deadlock)."""
     ids = sorted({u.pk for u in users}, key=str)
     locked = {u.pk: u for u in RevelUser.objects.select_for_update(no_key=True).filter(pk__in=ids).order_by("pk")}
@@ -92,7 +94,7 @@ def _pin_referral(organization: Organization, previous_owner_id: UUID) -> None:
         )
 
 
-def _apply_ownership_change(
+def apply_ownership_change(
     transfer: OrganizationOwnershipTransfer, organization: Organization, recipient: RevelUser
 ) -> None:
     """Make ``recipient`` the owner. All rows (users, organization, transfer) are locked by the caller."""
@@ -103,10 +105,16 @@ def _apply_ownership_change(
 
     # The owner holds every right as owner; a staff row would only shadow it.
     OrganizationStaff.objects.filter(organization=organization, user=recipient).delete()
+    # The previous owner starts clean: any old staff row (with its own permissions) goes, STAY_STAFF gets a new one.
+    OrganizationStaff.objects.filter(organization=organization, user_id=previous_owner_id).delete()
     if transfer.previous_owner_role == Role.STAY_STAFF:
-        OrganizationStaff.objects.get_or_create(organization=organization, user_id=previous_owner_id)
+        OrganizationStaff.objects.create(organization=organization, user_id=previous_owner_id)
 
     now = timezone.now()
+    # The new owner did not issue the staff-granting links; they stop working.
+    OrganizationToken.objects.filter(organization=organization, grants_staff_status=True).filter(
+        Q(expires_at__isnull=True) | Q(expires_at__gt=now)
+    ).update(expires_at=now)
     transfer.status = OwnershipTransferStatus.COMPLETED
     transfer.to_user = recipient
     transfer.completed_at = now
@@ -139,18 +147,23 @@ def notice_after_commit(transfer: OrganizationOwnershipTransfer, kind: str) -> N
     transaction.on_commit(send_ownership_transfer_notice_after_commit, robust=True)
 
 
+def end_transfer(transfer: OrganizationOwnershipTransfer, status: str, reason: str, by: RevelUser | None) -> None:
+    """Close an open transfer (the caller holds its row lock) and tell the parties."""
+    transfer.status = status
+    transfer.ended_at = timezone.now()
+    transfer.ended_reason = reason
+    transfer.ended_by = by
+    transfer.save(update_fields=["status", "ended_at", "ended_reason", "ended_by", "updated_at"])
+    notice_after_commit(transfer, "expired" if status == OwnershipTransferStatus.EXPIRED else "cancelled")
+    logger.info("ownership_transfer_ended", transfer_id=str(transfer.pk), status=status, reason=reason)
+
+
 def _end_open_transfers(organization: Organization, reason: str, by: RevelUser | None) -> None:
     """Close the organization's open transfer (if any); its links stop working because the row is no longer open."""
-    now = timezone.now()
     for transfer in OrganizationOwnershipTransfer.objects.select_for_update().filter(
         organization=organization, status__in=OPEN_TRANSFER_STATUSES
     ):
-        transfer.status = OwnershipTransferStatus.CANCELLED
-        transfer.ended_at = now
-        transfer.ended_reason = reason
-        transfer.ended_by = by
-        transfer.save(update_fields=["status", "ended_at", "ended_reason", "ended_by", "updated_at"])
-        notice_after_commit(transfer, "cancelled")
+        end_transfer(transfer, OwnershipTransferStatus.CANCELLED, reason, by)
 
 
 @transaction.atomic
@@ -179,7 +192,7 @@ def transfer_ownership_now(
         raise OwnershipTransferError("reason_required", str(_("Give a reason for the transfer.")))
 
     current = Organization.objects.only("owner_id").get(pk=organization.pk)
-    locked = _lock_users(recipient, RevelUser(pk=current.owner_id))
+    locked = lock_users(recipient, RevelUser(pk=current.owner_id))
     organization = Organization.objects.select_for_update().get(pk=organization.pk)
     if organization.owner_id != current.owner_id:
         # The owner changed between the read and the lock; the caller can retry against the new owner.
@@ -202,6 +215,6 @@ def transfer_ownership_now(
         admin_reason=reason,
         accepted_at=timezone.now(),
     )
-    _apply_ownership_change(transfer, organization, recipient)
+    apply_ownership_change(transfer, organization, recipient)
     logger.info("ownership_transfer_admin", transfer_id=str(transfer.pk), admin_id=str(admin.pk))
     return transfer
