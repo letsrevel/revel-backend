@@ -677,7 +677,7 @@ The old image then runs against the database that the new release migrated. Writ
   database-level default, they fail. A Python-level `default=` is not enough, because the old code does not run the new model.
 - **Data migrations must stay readable.** After the migration, the previous release must still read the data. If it
   cannot, the release is restore-only. Add `- **Restore-only:** <reason>` under `### Deployment` in the release section of
-  `CHANGELOG.md`. See "Restore-only releases" in [CONTRIBUTING.md](../CONTRIBUTING.md#restore-only-releases).
+  `CHANGELOG.md`. See "Restore-only releases" in [CONTRIBUTING.md](https://github.com/letsrevel/revel-backend/blob/main/CONTRIBUTING.md#restore-only-releases).
   `revelctl` refuses an image-only rollback for such a release.
 - **Change Celery task signatures additively.** Add new keyword arguments with defaults. Do not remove or rename
   arguments, and do not change their meaning. Messages that were queued by the old code must still run on the new code.
