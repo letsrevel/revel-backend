@@ -384,12 +384,16 @@ def cancel_for_deleted_account(user: RevelUser) -> int:
 def complete_due_transfers() -> int:
     """Expire stale offers and complete the transfers whose cooling-off ended (beat task). Returns completions.
 
-    The integrations cleanup sweep runs whatever the flag is: the admin transfer is not behind the flag.
+    The integrations cleanup sweep runs last and whatever the flag is: the admin transfer is not behind the flag.
     """
     now = timezone.now()
+    completed = _expire_and_complete_due(now) if settings.FEATURE_ORGANIZATION_TRANSFER else 0
     _resend_integration_disconnects(now)
-    if not settings.FEATURE_ORGANIZATION_TRANSFER:
-        return 0
+    return completed
+
+
+def _expire_and_complete_due(now: datetime) -> int:
+    """The flagged part of the beat task: expire unanswered steps, complete due transfers."""
     with transaction.atomic():
         for transfer in OrganizationOwnershipTransfer.objects.select_for_update(skip_locked=True).filter(
             status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED), expires_at__lte=now
