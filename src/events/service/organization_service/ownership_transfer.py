@@ -89,8 +89,15 @@ def check_recipient(recipient: RevelUser, organization: Organization, *, allow_o
 
 
 def _pin_referral(organization: Organization, previous_owner_id: UUID) -> None:
-    """Pin the referral before the owner changes: payouts stay with the original referrer (#1669)."""
-    if organization.referral_id is None:
+    """Pin the referral before the owner changes: payouts stay with the original referrer (#1669).
+
+    Only the first transfer pins, and only from the creator. After an earlier completed transfer the previous owner
+    is not the creator, so a null pin stays null.
+    """
+    if (
+        organization.referral_id is None
+        and not organization.ownership_transfers.filter(status=OwnershipTransferStatus.COMPLETED).exists()
+    ):
         organization.referral_id = (
             Referral.objects.filter(referred_user_id=previous_owner_id).values_list("id", flat=True).first()
         )

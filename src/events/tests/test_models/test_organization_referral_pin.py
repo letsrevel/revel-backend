@@ -8,7 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from accounts.models import Referral, ReferralCode, RevelUser
-from events.models import Organization
+from events.models import Organization, OrganizationOwnershipTransfer, OwnershipTransferStatus
 
 pytestmark = pytest.mark.django_db
 
@@ -102,6 +102,33 @@ def test_existing_referral_save_does_not_pin_organization_after_owner_change(
 
     org.refresh_from_db()
     assert org.referral_id is None
+
+
+def test_new_referral_does_not_pin_an_organization_that_changed_owner(
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """A referral recorded later for the new owner does not pin a transferred org, but still pins one the user created."""
+    creator = _user(django_user_model, "creator")
+    new_owner = _user(django_user_model, "new-owner")
+    transferred = Organization.objects.create(name="Transferred", owner=creator)
+    OrganizationOwnershipTransfer.objects.create(
+        organization=transferred,
+        status=OwnershipTransferStatus.COMPLETED,
+        from_user=creator,
+        from_user_email=creator.email,
+        recipient_email=new_owner.email,
+        to_user=new_owner,
+        previous_owner_role=OrganizationOwnershipTransfer.PreviousOwnerRole.STAY_STAFF,
+    )
+    Organization.objects.filter(pk=transferred.pk).update(owner=new_owner)
+    own = Organization.objects.create(name="Own", owner=new_owner)
+
+    referral = _referral(django_user_model, new_owner, "PIN6")
+
+    transferred.refresh_from_db()
+    own.refresh_from_db()
+    assert transferred.referral_id is None
+    assert own.referral_id == referral.pk
 
 
 @pytest.mark.parametrize("field", ["referred_user", "referral_code"])

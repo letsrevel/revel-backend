@@ -260,6 +260,42 @@ def test_referral_is_pinned_from_previous_owner(
     assert transfer.pinned_referral_id == referral.pk
 
 
+def test_first_transfer_pins_creator_referral_and_later_one_pins_nothing(
+    admin: RevelUser, owner: RevelUser, recipient: RevelUser, org: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """A -> B pins A's referral; a second transfer never pins the new owner's referral."""
+    referrer = _user(django_user_model, "tr_referrer_a")
+    referral = Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=referrer, code="TRA"), referred_user=owner
+    )
+
+    _transfer(admin, org, recipient)
+
+    org.refresh_from_db()
+    assert org.referral_id == referral.pk
+
+
+def test_second_transfer_does_not_pin_the_new_owner_referral(
+    admin: RevelUser, recipient: RevelUser, org: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """A (no referral) -> B (has referral) -> C leaves the organization unpinned."""
+    referrer = _user(django_user_model, "tr_referrer_b")
+    Referral.objects.create(
+        referral_code=ReferralCode.objects.create(user=referrer, code="TRB"), referred_user=recipient
+    )
+    third = _user(django_user_model, "tr_third")
+    _transfer(admin, org, recipient)
+    org.refresh_from_db()
+    assert org.referral_id is None  # a referral recorded later is covered by the signal tests
+
+    transfer = _transfer(admin, org, third)
+
+    org.refresh_from_db()
+    assert org.owner_id == third.pk
+    assert org.referral_id is None
+    assert transfer.pinned_referral_id is None
+
+
 def test_existing_referral_pin_is_unchanged(
     admin: RevelUser, owner: RevelUser, recipient: RevelUser, org: Organization, django_user_model: type[RevelUser]
 ) -> None:
