@@ -83,7 +83,11 @@ def _check_account_settled(user: RevelUser) -> None:
     if changed_security_recently(user) or has_live_email_revert(user):
         raise OwnershipTransferError(
             "recently_changed",
-            str(_("Your sign-in details changed recently. You can continue 48 hours after the change.")),
+            str(
+                _(
+                    "Your sign-in details changed recently. You can continue 48 hours after the change, when the link to undo an email change has also expired."
+                )
+            ),
         )
 
 

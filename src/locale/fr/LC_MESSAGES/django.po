@@ -9542,8 +9542,8 @@ msgstr "On vous propose la propriété de {organization}"
 msgid "You started to transfer the ownership of {organization} to {recipient_email}."
 msgstr "Vous avez lancé le transfert de la propriété de {organization} à {recipient_email}."
 
-msgid "Your sign-in details changed recently. You can continue 48 hours after the change."
-msgstr "Vos informations de connexion ont changé récemment. Vous pouvez continuer 48 heures après la modification."
+msgid "Your sign-in details changed recently. You can continue 48 hours after the change, when the link to undo an email change has also expired."
+msgstr "Vos informations de connexion ont changé récemment. Vous pouvez continuer 48 heures après la modification, lorsque le lien pour annuler un changement d’adresse e-mail a également expiré."
 
 #, python-brace-format
 msgid "{from_name} wants to transfer the ownership of {organization} to you."
