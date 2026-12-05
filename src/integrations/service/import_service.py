@@ -16,6 +16,7 @@ from markdownify import markdownify
 from common.sanitizers import sanitize_html
 from events.models import Event, Organization, TicketTier
 from events.suppression import suppress_default_tier_creation
+from events.utils.tier_pricing import ONLINE_MINIMUM
 from integrations import registry
 from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import IntegrationError, ProviderError
@@ -235,8 +236,11 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
             # Paid classes become online (Stripe) tiers. Without Stripe Connect they start paused so a
             # buyer can never reach a checkout that would refuse; the organizer resumes them after connecting.
             stripe_ready = connection.organization.is_stripe_connected
+            # A paid class below the online minimum also starts paused (#1649): resuming runs the minimum
+            # check, so the organizer raises the price first.
             for tc in remote.ticket_classes:
-                pause = not tc.is_free and not stripe_ready
+                below_minimum = not tc.is_free and tc.price < ONLINE_MINIMUM
+                pause = not tc.is_free and (not stripe_ready or below_minimum)
                 try:
                     tier = _tier_from_remote(event, tc, fallback_currency=remote.currency, pause=pause)
                 except ValidationError as e:
@@ -253,7 +257,20 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                     )
                     continue
                 tiers.append((tier, tc))
-                if pause:
+                if below_minimum:
+                    report.append(
+                        SyncReportEntry(
+                            scope="tier",
+                            tier_id=tier.id,
+                            tier_name=tier.name,
+                            code=IntegrationErrorCode.TIER_BELOW_ONLINE_MINIMUM,
+                            detail=str(
+                                _("Sales are paused because the price is below the online minimum of {}.")
+                            ).format(ONLINE_MINIMUM),
+                            provider_message=None,
+                        )
+                    )
+                elif pause:
                     report.append(
                         SyncReportEntry(
                             scope="tier",

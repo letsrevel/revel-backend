@@ -355,6 +355,59 @@ def test_paid_classes_are_not_paused_when_stripe_is_connected(connected: Platfor
     assert not [e for e in link.sync_report if e["code"] == "stripe_not_connected"]
 
 
+def _connect_stripe(connected: PlatformConnection) -> None:
+    org = connected.organization
+    org.stripe_account_id = "acct_test"
+    org.stripe_charges_enabled = True
+    org.stripe_details_submitted = True
+    org.save(update_fields=["stripe_account_id", "stripe_charges_enabled", "stripe_details_submitted"])
+
+
+def _remote_with_class(fake_provider: FakeProvider, connected: PlatformConnection, price: str) -> str:
+    ev = RemoteEvent(name="Cheap Night", start=START, end=START + timedelta(hours=2), timezone="UTC", currency="EUR")
+    ref = fake_provider.create_event(connected.token(), "acc-1", ev)
+    fake_provider.upsert_ticket_class(
+        connected.token(),
+        ref.remote_id,
+        RemoteTicketClass(
+            name="Cheap", price=Decimal(price), currency="EUR", is_free=False, quantity_total=10, sales_end=START
+        ),
+    )
+    return ref.remote_id
+
+
+def test_class_below_online_minimum_is_paused_with_a_report_entry(
+    connected: PlatformConnection, fake_provider: FakeProvider
+) -> None:
+    """#1649: with Stripe connected, a 0.50 class imports paused and reports tier_below_online_minimum."""
+    _connect_stripe(connected)
+    link = import_service.import_remote_event(connected, _remote_with_class(fake_provider, connected, "0.50"))
+    tier = link.event.ticket_tiers.get(name="Cheap")
+    assert tier.payment_method == TicketTier.PaymentMethod.ONLINE
+    assert tier.sales_paused is True
+    entries = [e for e in link.sync_report if e["code"] == "tier_below_online_minimum"]
+    assert len(entries) == 1
+    assert entries[0]["tier_id"] == str(tier.id)
+
+
+def test_class_at_online_minimum_is_not_paused(connected: PlatformConnection, fake_provider: FakeProvider) -> None:
+    """#1649: a 1.00 class meets the ONLINE minimum, so it imports unpaused with no entry."""
+    _connect_stripe(connected)
+    link = import_service.import_remote_event(connected, _remote_with_class(fake_provider, connected, "1.00"))
+    assert link.event.ticket_tiers.get(name="Cheap").sales_paused is False
+    assert not [e for e in link.sync_report if e["code"] == "tier_below_online_minimum"]
+
+
+def test_class_below_minimum_without_stripe_reports_only_the_minimum(
+    connected: PlatformConnection, fake_provider: FakeProvider
+) -> None:
+    """#1649: without Stripe, a 0.50 class gets exactly one entry for its tier, the minimum one."""
+    link = import_service.import_remote_event(connected, _remote_with_class(fake_provider, connected, "0.50"))
+    tier = link.event.ticket_tiers.get(name="Cheap")
+    entries = [e for e in link.sync_report if e.get("tier_id") == str(tier.id)]
+    assert [e["code"] for e in entries] == ["tier_below_online_minimum"]
+
+
 def test_import_never_creates_the_default_tier(connected: PlatformConnection, fake_provider: FakeProvider) -> None:
     """The post-save hook's "General Admission" tier is suppressed during import; a classless remote yields no tiers."""
     from events.models.ticket import DEFAULT_TICKET_TIER_NAME

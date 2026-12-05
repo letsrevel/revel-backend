@@ -39,4 +39,5 @@ class IntegrationErrorCode(StrEnum):
     PAUSE_FAILED = "pause_failed"
     TIER_NOT_LINKED = "tier_not_linked"
     STRIPE_NOT_CONNECTED = "stripe_not_connected"
+    TIER_BELOW_ONLINE_MINIMUM = "tier_below_online_minimum"
     IMPORT_FAILED = "import_failed"

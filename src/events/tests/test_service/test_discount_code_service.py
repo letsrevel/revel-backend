@@ -592,3 +592,49 @@ class TestDeleteDiscountCode:
         dc_percentage.refresh_from_db()
         assert dc_percentage.is_active is False
         assert dc_percentage.tickets.count() == 1
+
+
+# ===========================================================================
+# preview_discount_code — ONLINE minimum charge (#1648)
+# ===========================================================================
+
+
+class TestPreviewOnlineMinimum:
+    """#1648: the preview quotes the price checkout charges, so ONLINE is floored at 1.00."""
+
+    @pytest.mark.parametrize(
+        "method,expected",
+        [
+            (TicketTier.PaymentMethod.ONLINE, Decimal("1.00")),
+            (TicketTier.PaymentMethod.OFFLINE, Decimal("0.10")),
+        ],
+    )
+    def test_99_percent_code_on_10_eur_tier(
+        self,
+        dc_org: Organization,
+        dc_event: Event,
+        dc_owner: RevelUser,
+        method: TicketTier.PaymentMethod,
+        expected: Decimal,
+    ) -> None:
+        """#1648: 99% off 10.00 previews 1.00 ONLINE and 0.10 OFFLINE."""
+        tier = TicketTier.objects.create(
+            event=dc_event,
+            name="Ten",
+            price=Decimal("10.00"),
+            currency="EUR",
+            payment_method=method,
+            price_type=TicketTier.PriceType.FIXED,
+        )
+        DiscountCode.objects.create(
+            code="PCT99",
+            organization=dc_org,
+            discount_type=DiscountCode.DiscountType.PERCENTAGE,
+            discount_value=Decimal("99.00"),
+            is_active=True,
+            max_uses_per_user=1,
+        )
+
+        result = discount_code_service.preview_discount_code("PCT99", dc_org, tier, dc_owner)
+
+        assert result.discounted_price == expected

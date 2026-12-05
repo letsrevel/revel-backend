@@ -165,8 +165,13 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## The Django admin does not run the API-only tier rules
 - behaviour: the Django admin tier form and the tier inline on the event page save through the model only. They do not run the ONLINE price minimum (#1629) or the Stripe prerequisite check, which live in the API services. Only trusted platform staff use the admin. The minimum is not in `TicketTier.clean` on purpose: event duplication and recurring events copy tiers as new rows, and a model rule would refuse the copy of a legacy row.
-- boundary: an API, service or non-staff path that skips the minimum or the Stripe check is a valid finding.
+- boundary: an API, service or non-staff path that skips the minimum or the Stripe check when the operation needs it is a valid finding. An operation needs the check when it changes the price or the payment method, or when it resumes sales. An edit that does not touch these (for example, a rename of an ONLINE tier) skips both checks on purpose (#1654).
 - reference: review of #1602 and #1628/#1629 (2026-11-28); owner may veto.
+
+## A discount on an ONLINE ticket floors at the online minimum
+- behaviour: a discount code that takes a paid ONLINE ticket below 1.00 charges 1.00, in checkout and in both previews (`build_batch_pricing`, `preview_discount_code`). The recorded `discount_amount` is the base price minus 1.00. A discount to exactly 0.00 stays free. The floor never raises a price above its own pre-discount base. The code is not refused (owner decision, #1648). An Eventbrite class below 1.00 imports as a paused tier with a `tier_below_online_minimum` sync report entry (#1649).
+- boundary: a path that charges a paid ONLINE ticket between 0 and 1.00, or that quotes a different price than checkout charges, is a valid finding.
+- reference: owner decision 2026-12-03 (wave plan Q8) and 2026-12-06 (#1648/#1649 plan).
 
 ## A deleted confirmed ticket keeps its discount use
 - behaviour: when a confirmed (ACTIVE or CHECKED_IN) ticket goes away, its discount code use stays counted. This holds for a cancel, a refund, an admin ticket delete and a force full delete of an account (#1631). Only a PENDING checkout that ends unpaid gives its use back (`release_discount_uses`). A code with `max_uses` therefore counts every confirmed purchase, also one whose ticket no longer exists.
