@@ -309,3 +309,27 @@ def test_run_after_the_stamp_keeps_the_stored_end(org: Organization, owner: Reve
     token = OwnershipTransferToken.objects.get(transfer=transfer)
     assert token.expires_at <= stored + CANCEL_LINK_SLACK + timedelta(minutes=1)
     assert OrganizationOwnershipTransfer.objects.get(pk=transfer.pk).completes_at == stored
+
+
+def test_overlapping_late_run_extends_the_stored_end(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
+    """Run A stamps first with the original end; run B rendered later, past the 1h boundary.
+
+    B's email shows a restarted end. The stored end must move to it, or completion comes before the date B promised.
+    """
+    transfer = _accepted(org, recipient, timedelta(minutes=59))
+    original = transfer.completes_at
+    assert original is not None
+    a_now = timezone.now()
+    b_now = a_now + timedelta(minutes=2)
+    b_shown = b_now + flow.COOLING_OFF
+
+    flow.stamp_accepted_notice(str(transfer.pk), a_now, shown_end=original)
+    flow.stamp_accepted_notice(str(transfer.pk), b_now, shown_end=b_shown)
+
+    stamped = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
+    assert stamped.accepted_notice_sent_at == a_now
+    assert stamped.completes_at == b_shown
+
+    # An earlier shown end never shortens the stored one.
+    flow.stamp_accepted_notice(str(transfer.pk), b_now, shown_end=original)
+    assert OrganizationOwnershipTransfer.objects.get(pk=transfer.pk).completes_at == b_shown

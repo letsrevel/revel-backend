@@ -274,8 +274,8 @@ def send_ownership_transfer_notice(
     # The acceptance warning goes to the previous owner first; the others get it only once the owner did, so no one
     # reads an end date the owner was not warned about.
     owner_gate = kind == "accepted" and owner in {a.lower() for a in addresses}
-    # ponytail: ``now`` is read before the sends, so a stalled mail server shortens the window by the stall, and two
-    # overlapping owner runs can show dates minutes apart (the stored one is the earlier; links have a day of slack).
+    # ponytail: ``now`` is read before the sends, so a stalled mail server shortens the window by the stall. Two
+    # overlapping owner runs can show different dates; the stamp keeps the later one (see stamp_accepted_notice).
     now = timezone.now()
     if owner_gate:
         addresses.sort(key=lambda a: a.lower() != owner)
@@ -284,7 +284,7 @@ def send_ownership_transfer_notice(
     if owner_gate and owner not in {a.lower() for a in failed}:
         from events.service.organization_service.ownership_transfer_flow import stamp_accepted_notice
 
-        stamp_accepted_notice(transfer_id, now)
+        stamp_accepted_notice(transfer_id, now, shown_end=transfer.completes_at)
     if failed:
         if self.request.retries >= NOTICE_MAX_RETRIES:
             logger.error("ownership_transfer_notice_gave_up", transfer_id=transfer_id, kind=kind, failed=len(failed))

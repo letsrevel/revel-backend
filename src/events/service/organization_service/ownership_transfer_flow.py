@@ -430,19 +430,27 @@ def warning_restarts_cooling_off(transfer: OrganizationOwnershipTransfer, now: d
     return late or transfer.completes_at is None
 
 
-def stamp_accepted_notice(transfer_id: str, now: datetime) -> None:
+def stamp_accepted_notice(transfer_id: str, now: datetime, shown_end: datetime | None = None) -> None:
     """Record that the acceptance notice reached the previous owner.
 
     ``now`` is when the notice task rendered the email. A warning later than ``ACCEPTED_NOTICE_LATE`` (or after the
     beat task gave up) restarts the cooling-off from it, so the date in the email is the stored one.
+
+    ``shown_end`` is the end date the email showed. When an overlapping run stamped first, the stored end moves to
+    ``shown_end`` if that is later (never earlier), so no email promises more time than completion gives.
     """
     with transaction.atomic():
         transfer = (
             OrganizationOwnershipTransfer.objects.select_for_update()
-            .filter(pk=transfer_id, status=Status.ACCEPTED, accepted_notice_sent_at__isnull=True)
+            .filter(pk=transfer_id, status=Status.ACCEPTED)
             .first()
         )
         if transfer is None:
+            return
+        if transfer.accepted_notice_sent_at is not None:
+            if shown_end is not None and transfer.completes_at is not None and shown_end > transfer.completes_at:
+                transfer.completes_at = shown_end
+                transfer.save(update_fields=["completes_at", "updated_at"])
             return
         transfer.accepted_notice_sent_at = now
         fields = ["accepted_notice_sent_at", "updated_at"]
@@ -455,8 +463,8 @@ def stamp_accepted_notice(transfer_id: str, now: datetime) -> None:
 def _resend_accepted_notices(now: datetime) -> None:
     """Send the acceptance notice again while it has not reached the previous owner; give up after a day.
 
-    Giving up clears ``completes_at``: the transfer stays accepted and never completes on its own. Either side can
-    cancel it, or a platform admin acts on the error log. A delivery after that still restarts the cooling-off.
+    Giving up clears ``completes_at``: the transfer stays accepted and does not complete until someone acts. Either
+    side can cancel it, or a platform admin acts on the error log. A delivery after that restarts the cooling-off.
     """
     from events.tasks.ownership_transfer import send_ownership_transfer_notice
 
