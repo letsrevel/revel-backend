@@ -185,7 +185,7 @@ _NAME_MARKUP_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
 
 
 def _drop_tilde_escape(groups: list[DigestGroup]) -> list[DigestGroup]:
-    """Return copies of ``groups`` whose bodies lack the GFM-only ``\\~`` escape (for Python-Markdown)."""
+    """Return copies of ``groups`` whose bodies lack the GFM-only tilde escape (for Python-Markdown)."""
     return [
         {
             **group,
