@@ -53,6 +53,7 @@ def make_transfer(
     if status == Status.ACCEPTED:
         defaults["accepted_at"] = now
         defaults["completes_at"] = now + timedelta(hours=48)
+        defaults["accepted_notice_sent_at"] = now  # the cooling-off warning went out (completion needs it)
         defaults["expires_at"] = None
     defaults.update(fields)
     return OrganizationOwnershipTransfer.objects.create(**defaults)

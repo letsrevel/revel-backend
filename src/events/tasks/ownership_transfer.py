@@ -13,7 +13,7 @@ import typing as t
 from datetime import timedelta
 
 import structlog
-from celery import shared_task
+from celery import Task, shared_task
 from django.template.loader import render_to_string
 from django.utils import formats, timezone, translation
 from django.utils.functional import Promise
@@ -180,7 +180,7 @@ def _addresses(transfer: OrganizationOwnershipTransfer, audience: tuple[str, ...
     organization = transfer.organization
     candidates: list[str] = []
     if OWNER in audience:
-        candidates.append(transfer.from_user.email if transfer.from_user else transfer.from_user_email)
+        candidates.append(transfer.from_address)
     offer_went_out = transfer.offered_at is not None or transfer.to_user_id is not None
     if RECIPIENT in audience and offer_went_out:
         candidates.append(transfer.to_user.email if transfer.to_user else transfer.recipient_email)
@@ -226,15 +226,24 @@ def _format_values(transfer: OrganizationOwnershipTransfer) -> dict[str, str]:
     }
 
 
-@shared_task(name="events.send_ownership_transfer_notice")
-def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
+NOTICE_MAX_RETRIES = 3
+
+
+@shared_task(name="events.send_ownership_transfer_notice", bind=True, max_retries=NOTICE_MAX_RETRIES)
+def send_ownership_transfer_notice(  # type: ignore[type-arg]
+    self: Task, transfer_id: str, kind: str, only: list[str] | None = None
+) -> None:
     """Email everyone with a stake in this step of the transfer, one message each, each with its own link.
 
-    The admin reason is never part of the email.
+    A failed address does not stop the others; the task retries only the failed ones, each with a new link. The
+    acceptance notice is stamped once it reaches the previous owner (completion waits for it). The admin reason is
+    never part of the email.
 
     Args:
+        self: The bound task (for retries).
         transfer_id: Primary key of the ``OrganizationOwnershipTransfer``.
         kind: A key of ``NOTICE_KINDS``.
+        only: Send to these addresses of the audience only (a retry, or the beat task's resend).
     """
     notice = NOTICE_KINDS.get(kind)
     if notice is None:
@@ -253,28 +262,52 @@ def send_ownership_transfer_notice(transfer_id: str, kind: str) -> None:
         logger.info("ownership_transfer_notice_stale", transfer_id=transfer_id, kind=kind, status=transfer.status)
         return
     base_url = SiteSettings.get_solo().frontend_base_url.rstrip("/")
-    for address in _addresses(transfer, notice.audience):
-        link_url = ""
-        lifetime = _link_lifetime(transfer, notice.link) if notice.link is not None else timedelta(0)
-        if notice.link is not None and lifetime > timedelta(0):
-            raw = OwnershipTransferToken.issue(transfer, notice.link, lifetime)
-            link_url = f"{base_url}{notice.link_path}?token={raw}"
-        with translation.override(recipient_language(address)):
-            values = _format_values(transfer)
-            paragraphs = [str(p).format(**values) for p in notice.paragraphs]
-            if kind in ("confirm", "completed"):
-                paragraphs.insert(1, str(STAYS_STAFF if transfer.previous_owner_role == Role.STAY_STAFF else LEAVES))
-            subject = str(notice.subject).format(**values)
-            context = {
-                "subject": subject,
-                "paragraphs": paragraphs,
-                "link_url": link_url,
-                "link_label": str(notice.link_label) if notice.link_label else "",
-            }
-            body = render_plain_text("events/emails/ownership_transfer_notice.txt", context)
-            html_body = render_to_string("events/emails/ownership_transfer_notice.html", context)
-        send_email(to=address, subject=subject, body=body, html_body=html_body)
+    addresses = _addresses(transfer, notice.audience)
+    if only is not None:
+        wanted = {a.strip().lower() for a in only}
+        addresses = [a for a in addresses if a.lower() in wanted]
+    failed: list[str] = []
+    for address in addresses:
+        try:
+            _send_one(transfer, kind, notice, address, base_url)
+        except Exception:  # one bad address must not stop the others
+            logger.exception("ownership_transfer_notice_send_failed", transfer_id=transfer_id, kind=kind)
+            failed.append(address)
+    owner_reached = transfer.from_address.strip().lower() in {a.lower() for a in addresses if a not in failed}
+    if kind == "accepted" and owner_reached:
+        from events.service.organization_service.ownership_transfer_flow import stamp_accepted_notice
+
+        stamp_accepted_notice(transfer_id)
+    if failed:
+        countdown = 60 * (self.request.retries + 1)
+        raise self.retry(countdown=countdown, kwargs={"transfer_id": transfer_id, "kind": kind, "only": failed})
     logger.info("ownership_transfer_notice_sent", transfer_id=transfer_id, kind=kind)
+
+
+def _send_one(
+    transfer: OrganizationOwnershipTransfer, kind: str, notice: NoticeKind, address: str, base_url: str
+) -> None:
+    """Render and send one notice to one address, with a new single-use link when the step has one."""
+    link_url = ""
+    lifetime = _link_lifetime(transfer, notice.link) if notice.link is not None else timedelta(0)
+    if notice.link is not None and lifetime > timedelta(0):
+        raw = OwnershipTransferToken.issue(transfer, notice.link, lifetime)
+        link_url = f"{base_url}{notice.link_path}?token={raw}"
+    with translation.override(recipient_language(address)):
+        values = _format_values(transfer)
+        paragraphs = [str(p).format(**values) for p in notice.paragraphs]
+        if kind in ("confirm", "completed"):
+            paragraphs.insert(1, str(STAYS_STAFF if transfer.previous_owner_role == Role.STAY_STAFF else LEAVES))
+        subject = str(notice.subject).format(**values)
+        context = {
+            "subject": subject,
+            "paragraphs": paragraphs,
+            "link_url": link_url,
+            "link_label": str(notice.link_label) if notice.link_label else "",
+        }
+        body = render_plain_text("events/emails/ownership_transfer_notice.txt", context)
+        html_body = render_to_string("events/emails/ownership_transfer_notice.html", context)
+    send_email(to=address, subject=subject, body=body, html_body=html_body)
 
 
 @shared_task(name="events.complete_due_ownership_transfers")

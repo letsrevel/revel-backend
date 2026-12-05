@@ -47,8 +47,9 @@ pending_confirmation --(owner's link)--> offered --(recipient accepts)--> accept
 5. **Cooling-off.** The transfer completes 48 hours after the acceptance. Until then, the owner or the recipient
    can cancel it. A cancel link from a notice works until one day after the end date that was known when the notice
    was sent. The link in the acceptance notice covers the whole cooling-off period.
-6. **Completion.** The beat task (every 5 minutes) locks the rows and runs the checks again. If a check fails, the
-   transfer ends as `failed` and the owner does not change.
+6. **Completion.** The beat task (every 5 minutes) locks the rows and runs the checks again. It completes only a
+   transfer whose acceptance notice reached the previous owner (see Notices). If a check fails, the transfer ends
+   as `failed` and the owner does not change.
 
 ### Rules
 
@@ -131,6 +132,23 @@ notice must not depend on preferences. The organization's contact address (only 
 address get a notice at each step, with a cancel link while the transfer is open. A notice is skipped if the transfer has already moved to a
 later step when the email task runs. In the owner-driven flow, the recipient gets notices only after the offer went
 out. In an admin transfer, the recipient gets only the completion notice.
+
+Delivery:
+
+- The notice task sends one message per address. A failed address does not stop the others. The task retries
+  only the failed addresses (up to 3 times, 1 to 3 minutes apart), each time with a new link.
+- The acceptance notice is the previous owner's only warning during the cooling-off, so completion waits for it.
+  The task stamps `accepted_notice_sent_at` when the notice reached the previous owner's address.
+- While the stamp is missing, the beat task sends the acceptance notice again to the previous owner, from 15
+  minutes after the acceptance. After 24 hours it stops, logs `ownership_transfer_accepted_notice_undelivered` at
+  error level, and clears `completes_at`. The transfer then stays accepted and does not complete on its own: either
+  side can cancel it, or a platform admin acts.
+- If the stamp comes more than 1 hour after the acceptance (or after the beat task stopped), the cooling-off
+  starts again from the stamp. The previous owner always gets the full 48 hours after the warning. The completion
+  date in that notice can then be earlier than the real one.
+- The other notices (confirm, offer, the step notices) are best effort, like the other link emails. A lost
+  confirm or offer link is recovered when the step expires (24 hours, 7 days), or when the owner cancels and
+  starts again.
 
 ## Lock order
 

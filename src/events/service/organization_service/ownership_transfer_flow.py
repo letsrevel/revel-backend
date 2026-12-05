@@ -54,6 +54,10 @@ Ended = OrganizationOwnershipTransfer.EndedReason
 CONFIRM_LIFETIME = timedelta(hours=24)
 OFFER_LIFETIME = timedelta(days=7)
 COOLING_OFF = timedelta(hours=48)
+# The acceptance notice is the previous owner's only warning during the cooling-off: completion waits for it.
+ACCEPTED_NOTICE_LATE = timedelta(hours=1)  # a later warning restarts the cooling-off from its delivery
+ACCEPTED_NOTICE_RESEND_AFTER = timedelta(minutes=15)  # after the task's own retries
+ACCEPTED_NOTICE_GIVE_UP = timedelta(hours=24)
 
 
 def require_feature() -> None:
@@ -403,10 +407,11 @@ def _expire_and_complete_due(now: datetime) -> int:
             status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED), expires_at__lte=now
         ):
             end_transfer(transfer, Status.EXPIRED, Ended.EXPIRED, None)
+    _resend_accepted_notices(now)
     due = list(
-        OrganizationOwnershipTransfer.objects.filter(status=Status.ACCEPTED, completes_at__lte=now).values_list(
-            "pk", flat=True
-        )
+        OrganizationOwnershipTransfer.objects.filter(
+            status=Status.ACCEPTED, completes_at__lte=now, accepted_notice_sent_at__isnull=False
+        ).values_list("pk", flat=True)
     )
     completed = 0
     for pk in due:
@@ -415,6 +420,54 @@ def _expire_and_complete_due(now: datetime) -> int:
         except Exception:  # one bad row must not stall the others; its own transaction rolled back
             logger.exception("ownership_transfer_completion_failed", transfer_id=str(pk))
     return completed
+
+
+def stamp_accepted_notice(transfer_id: str) -> None:
+    """Record that the acceptance notice reached the previous owner.
+
+    A warning later than ``ACCEPTED_NOTICE_LATE`` (or after the beat task gave up) restarts the cooling-off, so the
+    owner always gets the full window after it.
+    """
+    now = timezone.now()
+    with transaction.atomic():
+        transfer = (
+            OrganizationOwnershipTransfer.objects.select_for_update()
+            .filter(pk=transfer_id, status=Status.ACCEPTED, accepted_notice_sent_at__isnull=True)
+            .first()
+        )
+        if transfer is None:
+            return
+        transfer.accepted_notice_sent_at = now
+        fields = ["accepted_notice_sent_at", "updated_at"]
+        late = transfer.accepted_at is None or now - transfer.accepted_at > ACCEPTED_NOTICE_LATE
+        if late or transfer.completes_at is None:
+            transfer.completes_at = now + COOLING_OFF
+            fields.append("completes_at")
+        transfer.save(update_fields=fields)
+
+
+def _resend_accepted_notices(now: datetime) -> None:
+    """Send the acceptance notice again to the previous owner while it is undelivered; give up after a day.
+
+    Giving up clears ``completes_at``: the transfer stays accepted and never completes on its own. Either side can
+    cancel it, or a platform admin acts on the error log. A delivery after that still restarts the cooling-off.
+    """
+    from events.tasks.ownership_transfer import send_ownership_transfer_notice
+
+    unsent = OrganizationOwnershipTransfer.objects.filter(
+        status=Status.ACCEPTED,
+        accepted_notice_sent_at__isnull=True,
+        completes_at__isnull=False,
+        accepted_at__lte=now - ACCEPTED_NOTICE_RESEND_AFTER,
+    ).select_related("from_user")
+    for transfer in unsent:
+        if transfer.accepted_at is not None and transfer.accepted_at <= now - ACCEPTED_NOTICE_GIVE_UP:
+            OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk, accepted_notice_sent_at__isnull=True).update(
+                completes_at=None
+            )
+            logger.error("ownership_transfer_accepted_notice_undelivered", transfer_id=str(transfer.pk))
+            continue
+        send_ownership_transfer_notice.delay(str(transfer.pk), "accepted", only=[transfer.from_address])
 
 
 INTEGRATION_DISCONNECT_GRACE = timedelta(minutes=5)
@@ -438,7 +491,12 @@ def _complete_one(transfer_id: UUID) -> bool:
     locked = lock_users(*to_lock)
     organization = Organization.objects.select_for_update().get(pk=snapshot.organization_id)
     transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
-    if transfer.status != Status.ACCEPTED or transfer.completes_at is None or transfer.completes_at > timezone.now():
+    if (
+        transfer.status != Status.ACCEPTED
+        or transfer.completes_at is None
+        or transfer.completes_at > timezone.now()
+        or transfer.accepted_notice_sent_at is None
+    ):
         return False
     to_user_id = transfer.to_user_id
     recipient = locked.get(to_user_id) if to_user_id is not None else None

@@ -99,6 +99,12 @@ class OrganizationOwnershipTransfer(TimeStampedModel):
     offered_at = models.DateTimeField(null=True, blank=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
     completes_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    accepted_notice_sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the acceptance notice (the cooling-off warning) reached the previous owner. "
+        "Completion waits for it.",
+    )
     completed_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
@@ -118,6 +124,11 @@ class OrganizationOwnershipTransfer(TimeStampedModel):
         help_text="When the platform connections of the organization were deleted after completion. "
         "Set once. It does not prove that the remote revoke worked.",
     )
+
+    @property
+    def from_address(self) -> str:
+        """The previous owner's current address (the snapshot once the account is gone)."""
+        return self.from_user.email if self.from_user else self.from_user_email
 
     class Meta:
         ordering = ["-created_at"]
