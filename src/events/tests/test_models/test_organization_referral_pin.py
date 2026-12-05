@@ -107,7 +107,7 @@ def test_existing_referral_save_does_not_pin_organization_after_owner_change(
 def test_new_referral_does_not_pin_an_organization_that_changed_owner(
     django_user_model: t.Type[RevelUser],
 ) -> None:
-    """A referral recorded later for the new owner does not pin a transferred org, but still pins one the user created."""
+    """A later referral for the new owner skips a transferred org but pins one the user created."""
     creator = _user(django_user_model, "creator")
     new_owner = _user(django_user_model, "new-owner")
     transferred = Organization.objects.create(name="Transferred", owner=creator)

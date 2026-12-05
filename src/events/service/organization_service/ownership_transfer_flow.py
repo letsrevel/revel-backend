@@ -85,7 +85,8 @@ def _check_account_settled(user: RevelUser) -> None:
             "recently_changed",
             str(
                 _(
-                    "Your sign-in details changed recently. You can continue 48 hours after the change, when the link to undo an email change has also expired."
+                    "Your sign-in details changed recently. You can continue 48 hours after the change, "
+                    "when the link to undo an email change has also expired."
                 )
             ),
         )
