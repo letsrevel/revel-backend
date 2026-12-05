@@ -92,7 +92,7 @@ This project uses a comprehensive Makefile.
 - `make setup` — One-time setup: venv, deps, Docker services, server.
 - `make run` — Start Django dev server (generates test JWTs first).
 - `make jwt EMAIL=user@example.com` — Get JWT access/refresh tokens for a user.
-- `make check` — All quality checks (format, lint, mypy, migration-check, i18n-check, i18n-literals, file-length, task-names).
+- `make check` — All quality checks (format, lint, mypy, migration-check, i18n-check, i18n-literals, file-length, task-names, compat-range).
 - `make test` — Parallel pytest with coverage; on failure saves the failures section to `.tests.output`.
 - `make test-linear` — Sequential tests (single process, for debugging).
 - `make test-failed` — Re-run only failed tests.
@@ -120,6 +120,13 @@ This project uses a comprehensive Makefile.
   `makemigrations`; hand-written migrations are for data migrations only. Full procedure (filename
   dependencies, `--name`, `migrate --prune`) in
   [`docs/engineering-notes.md`](docs/engineering-notes.md#migration-squashing-one-per-app-per-pr-never-hand-edit-schema-migrations).
+- **Migrations: expand/contract (infra#105).** The previous release must keep running on the new schema.
+  Rollback is image-only by default. Full rules in
+  [`docs/engineering-notes.md`](docs/engineering-notes.md#migrations-expandcontract-infra105).
+  - Drop, rename or tighten a column or table only one release AFTER the code stops using it.
+  - A new NOT NULL column needs `db_default`, so the old code's INSERTs still work.
+  - A data migration must leave data the previous release can read. Otherwise mark the release `**Restore-only:**`.
+  - Change Celery task signatures additively only: new kwargs need defaults.
 
 ### Background services
 - `make run-celery` / `make run-celery-beat` / `make run-flower` / `make run-stripe` / `make run-telegram`.

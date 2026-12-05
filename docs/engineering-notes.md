@@ -665,6 +665,28 @@ through `upload_service.safe_save_uploaded_file`, and never assign a path that a
 
 A data migration that backfills a column runs once, but during a rolling deploy the old pods keep inserting rows with the column default. Put the UPDATE in a plain idempotent function that the migration calls, and run it once after the rollout (for `Ticket.unconfirmed_guest`: `manage.py backfill_unconfirmed_guest --before <ISO time with offset>`, `--dry-run` first). Set the cutoff to the moment the last old web container stopped, not a loose "rollout finished" time: until then old containers still insert unflagged rows. Make the predicate match evidence that new rows rarely carry (here, a Payment row on an unflagged guest ticket), and still run it once: a later pass gains nothing and widens the blast radius of a predicate mistake. Know the residual: a guest who confirms by email after the tier became ONLINE gets a paid reservation with Payment rows, so such a ticket created before the cutoff is flagged too.
 
+## Migrations: expand/contract (infra#105)
+
+The previous release must keep running on the new schema. Rollback with `revelctl rollback` is image-only by default.
+The old image then runs against the database that the new release migrated. Write each migration with this in mind.
+
+- **Drop, rename or tighten one release late.** Dropping or renaming a column or table breaks the old code.
+  Tightening has the same effect: `NOT NULL`, a narrower type, or a new unique constraint. Do the change only one release
+  AFTER the code stops using the old shape. Release N stops using the column. Release N+1 drops it.
+- **New NOT NULL columns need `db_default`.** The old code does not know the column. Its INSERTs omit it. Without a
+  database-level default, they fail. A Python-level `default=` is not enough, because the old code does not run the new model.
+- **Data migrations must stay readable.** After the migration, the previous release must still read the data. If it
+  cannot, the release is restore-only. Add `- **Restore-only:** <reason>` under `### Deployment` in the release section of
+  `CHANGELOG.md`. See "Restore-only releases" in [CONTRIBUTING.md](../CONTRIBUTING.md#restore-only-releases).
+  `revelctl` refuses an image-only rollback for such a release.
+- **Change Celery task signatures additively.** Add new keyword arguments with defaults. Do not remove or rename
+  arguments, and do not change their meaning. Messages that were queued by the old code must still run on the new code.
+  The same holds the other way during a rollback.
+- **A release with migrations is a minor bump.** `scripts/check_release_bump.sh` enforces this in `release-check`. Do not
+  duplicate that check.
+
+See also "Backfills and rolling deploys" above.
+
 ## Migration Squashing (one per app per PR, never hand-edit schema migrations)
 
 Branch policy: a PR introduces at most **one schema migration per app** — iterative work
