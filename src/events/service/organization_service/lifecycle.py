@@ -1,5 +1,7 @@
 """Organization lifecycle: creation and editing of the organization entity itself."""
 
+from uuid import UUID
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
@@ -38,6 +40,17 @@ _MEMBERSHIP_POLICY_FIELDS = (
     "membership_refund_policy",
     "membership_payment_instructions",
 )
+
+
+def locked_owner_id(organization_id: UUID) -> UUID:
+    """The owner, read under the organization row lock (held until the caller's transaction ends).
+
+    An ownership transfer locks the same row before it changes the owner and resets staff rows and staff links. So
+    an owner-only change is either written before the transfer (which then cleans it up), or refused here (#1668).
+    """
+    return (
+        Organization.objects.select_for_update(no_key=True).values_list("owner_id", flat=True).get(pk=organization_id)
+    )
 
 
 def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:

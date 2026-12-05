@@ -264,18 +264,26 @@ def send_ownership_transfer_notice(
         # The transfer moved on before the email went out; its link would not work.
         logger.info("ownership_transfer_notice_stale", transfer_id=transfer_id, kind=kind, status=transfer.status)
         return
+    if transfer.status == Status.ACCEPTED and transfer.completes_at is None:
+        # The beat task gave up on this warning; its delivery restarts the cooling-off (stamp_accepted_notice).
+        # Render the restarted end date, so the date and the cancel link cover the new window. Not saved here.
+        from events.service.organization_service.ownership_transfer_flow import COOLING_OFF
+
+        transfer.completes_at = timezone.now() + COOLING_OFF
     base_url = SiteSettings.get_solo().frontend_base_url.rstrip("/")
     addresses = _addresses(transfer, notice.audience)
     if only is not None:
         wanted = {a.strip().lower() for a in only}
         addresses = [a for a in addresses if a.lower() in wanted]
     failed: list[str] = []
+    last_error: Exception | None = None
     for address in addresses:
         try:
             _send_one(transfer, kind, notice, address, base_url)
-        except Exception:  # one bad address must not stop the others
+        except Exception as error:  # one bad address must not stop the others; the retry re-raises the last one
             logger.exception("ownership_transfer_notice_send_failed", transfer_id=transfer_id, kind=kind)
             failed.append(address)
+            last_error = error
     owner_reached = transfer.from_address.strip().lower() in {a.lower() for a in addresses if a not in failed}
     if kind == "accepted" and owner_reached:
         from events.service.organization_service.ownership_transfer_flow import stamp_accepted_notice
@@ -283,7 +291,8 @@ def send_ownership_transfer_notice(
         stamp_accepted_notice(transfer_id)
     if failed:
         countdown = 60 * (self.request.retries + 1)
-        raise self.retry(countdown=countdown, kwargs={"transfer_id": transfer_id, "kind": kind, "only": failed})
+        # Replace args and kwargs: callers queue positionally, and Celery keeps request.args when args is omitted.
+        raise self.retry(exc=last_error, countdown=countdown, args=(transfer_id, kind), kwargs={"only": failed})
     logger.info("ownership_transfer_notice_sent", transfer_id=transfer_id, kind=kind)
 
 

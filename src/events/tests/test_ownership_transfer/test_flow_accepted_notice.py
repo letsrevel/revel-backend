@@ -10,7 +10,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from accounts.models import RevelUser
-from events.models import Organization, OrganizationOwnershipTransfer
+from events.models import Organization, OrganizationOwnershipTransfer, OwnershipTransferToken
 from events.service.organization_service import ownership_transfer_flow as flow
 from events.tasks.ownership_transfer import send_ownership_transfer_notice
 from events.tests.test_ownership_transfer.flow_helpers import Status, make_org, make_transfer, make_user
@@ -79,7 +79,9 @@ def test_a_failing_address_does_not_stop_the_others_and_only_it_is_retried(
 
     tried = [c.kwargs["to"] for c in send_email.call_args_list]
     assert set(tried) == {owner.email, recipient.email, "billing@example.com"}
-    assert retry.call_args.kwargs["kwargs"]["only"] == ["billing@example.com"]
+    assert retry.call_args.kwargs["args"] == (str(transfer.pk), "accepted")
+    assert retry.call_args.kwargs["kwargs"] == {"only": ["billing@example.com"]}
+    assert isinstance(retry.call_args.kwargs["exc"], ConnectionError)
 
 
 def test_a_retry_sends_only_to_the_listed_addresses(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
@@ -140,6 +142,10 @@ def test_beat_resends_the_warning_to_the_owner_only(org: Organization, owner: Re
     with patch(NOTICE_DELAY) as delay:
         flow.complete_due_transfers()
     delay.assert_called_once_with(str(fresh.pk), "accepted", only=[owner.email])
+    # The next beat run within the hour does not queue it again (a resend may still be retrying).
+    with patch(NOTICE_DELAY) as delay:
+        flow.complete_due_transfers()
+    delay.assert_not_called()
 
 
 def test_late_warning_restarts_the_cooling_off(org: Organization, recipient: RevelUser) -> None:
@@ -172,3 +178,41 @@ def test_beat_gives_up_after_a_day_and_the_transfer_never_completes(org: Organiz
     revived = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
     assert revived.completes_at is not None
     assert revived.completes_at >= before + flow.COOLING_OFF
+
+
+def test_notice_after_give_up_carries_a_cancel_link_for_the_restarted_window(
+    org: Organization, recipient: RevelUser
+) -> None:
+    """After the beat task gave up, completes_at is cleared; the late notice must still cover the new 48 hours."""
+    transfer = _accepted(org, recipient, flow.ACCEPTED_NOTICE_GIVE_UP + timedelta(minutes=1))
+    OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk).update(completes_at=None, expires_at=None)
+    before = timezone.now()
+    with patch(SEND_EMAIL), patch.object(send_ownership_transfer_notice, "retry", side_effect=Retry):
+        send_ownership_transfer_notice(str(transfer.pk), "accepted")
+
+    shortest = OwnershipTransferToken.objects.filter(transfer=transfer).order_by("expires_at").first()
+    assert shortest is not None
+    assert shortest.expires_at >= before + flow.COOLING_OFF
+    stamped = OrganizationOwnershipTransfer.objects.get(pk=transfer.pk)
+    assert stamped.completes_at is not None
+    assert shortest.expires_at >= stamped.completes_at
+
+
+def test_real_retry_resends_only_the_failed_address(org: Organization, owner: RevelUser, recipient: RevelUser) -> None:
+    """No mocked retry: the retried call must accept its own arguments (callers queue positionally)."""
+    transfer = _accepted(org, recipient, timedelta(minutes=1))
+    calls: list[str] = []
+
+    def flaky(**kwargs: t.Any) -> None:
+        calls.append(kwargs["to"])
+        if kwargs["to"] == "billing@example.com" and calls.count("billing@example.com") == 1:
+            raise ConnectionError("smtp down")
+
+    # Without throw, apply() runs the retry's own signature eagerly (a bad signature fails with TypeError).
+    with patch(SEND_EMAIL, side_effect=flaky):
+        result = send_ownership_transfer_notice.apply(args=(str(transfer.pk), "accepted"), throw=False)
+
+    assert result.successful(), result.traceback
+    assert calls.count("billing@example.com") == 2
+    assert calls.count(owner.email) == 1
+    assert calls.count(recipient.email) == 1

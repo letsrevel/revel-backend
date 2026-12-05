@@ -140,12 +140,13 @@ Delivery:
 - The acceptance notice is the previous owner's only warning during the cooling-off, so completion waits for it.
   The task stamps `accepted_notice_sent_at` when the notice reached the previous owner's address.
 - While the stamp is missing, the beat task sends the acceptance notice again to the previous owner, from 15
-  minutes after the acceptance. After 24 hours it stops, logs `ownership_transfer_accepted_notice_undelivered` at
+  minutes after the acceptance, at most once an hour. After 24 hours it stops, logs `ownership_transfer_accepted_notice_undelivered` at
   error level, and clears `completes_at`. The transfer then stays accepted and does not complete on its own: either
   side can cancel it, or a platform admin acts.
 - If the stamp comes more than 1 hour after the acceptance (or after the beat task stopped), the cooling-off
-  starts again from the stamp. The previous owner always gets the full 48 hours after the warning. The completion
-  date in that notice can then be earlier than the real one.
+  starts again from the stamp. The previous owner gets at least 47 hours after the warning. If the beat task
+  had stopped, the notice shows the restarted end date and its cancel link covers it. Otherwise the completion date
+  in a late notice can be earlier than the real one (the link still covers the real end).
 - The other notices (confirm, offer, the step notices) are best effort, like the other link emails. A lost
   confirm or offer link is recovered when the step expires (24 hours, 7 days), or when the owner cancels and
   starts again.

@@ -13,6 +13,7 @@ from uuid import UUID
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -57,6 +58,7 @@ COOLING_OFF = timedelta(hours=48)
 # The acceptance notice is the previous owner's only warning during the cooling-off: completion waits for it.
 ACCEPTED_NOTICE_LATE = timedelta(hours=1)  # a later warning restarts the cooling-off from its delivery
 ACCEPTED_NOTICE_RESEND_AFTER = timedelta(minutes=15)  # after the task's own retries
+ACCEPTED_NOTICE_RESEND_EVERY = timedelta(hours=1)
 ACCEPTED_NOTICE_GIVE_UP = timedelta(hours=24)
 
 
@@ -407,7 +409,6 @@ def _expire_and_complete_due(now: datetime) -> int:
             status__in=(Status.PENDING_CONFIRMATION, Status.OFFERED), expires_at__lte=now
         ):
             end_transfer(transfer, Status.EXPIRED, Ended.EXPIRED, None)
-    _resend_accepted_notices(now)
     due = list(
         OrganizationOwnershipTransfer.objects.filter(
             status=Status.ACCEPTED, completes_at__lte=now, accepted_notice_sent_at__isnull=False
@@ -419,6 +420,7 @@ def _expire_and_complete_due(now: datetime) -> int:
             completed += _complete_one(pk)
         except Exception:  # one bad row must not stall the others; its own transaction rolled back
             logger.exception("ownership_transfer_completion_failed", transfer_id=str(pk))
+    _resend_accepted_notices(now)
     return completed
 
 
@@ -463,11 +465,13 @@ def _resend_accepted_notices(now: datetime) -> None:
     for transfer in unsent:
         if transfer.accepted_at is not None and transfer.accepted_at <= now - ACCEPTED_NOTICE_GIVE_UP:
             OrganizationOwnershipTransfer.objects.filter(pk=transfer.pk, accepted_notice_sent_at__isnull=True).update(
-                completes_at=None
+                completes_at=None, updated_at=now
             )
             logger.error("ownership_transfer_accepted_notice_undelivered", transfer_id=str(transfer.pk))
             continue
-        send_ownership_transfer_notice.delay(str(transfer.pk), "accepted", only=[transfer.from_address])
+        # At most one resend an hour per transfer (cache.add is atomic): a resend still retrying is not doubled.
+        if cache.add(f"ownership_transfer:accepted_resend:{transfer.pk}", 1, ACCEPTED_NOTICE_RESEND_EVERY.seconds):
+            send_ownership_transfer_notice.delay(str(transfer.pk), "accepted", only=[transfer.from_address])
 
 
 INTEGRATION_DISCONNECT_GRACE = timedelta(minutes=5)
