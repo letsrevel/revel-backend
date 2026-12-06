@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-06
+
 ### Changed
 
 - Impersonated sessions: more actions return 403 with code `impersonated_session`. These are organization API token create, update and delete; adding staff and changing staff permissions; the personal data export; organization Stripe connect; and deleting, activating or uploading a logo for an OAuth app (#1671, #1674).
