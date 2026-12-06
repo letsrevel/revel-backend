@@ -21,7 +21,7 @@ from django.utils.translation import gettext as _
 from ninja.errors import HttpError
 
 from events.service.discount_code_service import calculate_discounted_unit_price
-from events.utils.tier_pricing import effective_category_price, parse_price_map
+from events.utils.tier_pricing import effective_category_price, online_quote_floor, parse_price_map
 
 if t.TYPE_CHECKING:
     from events.models import DiscountCode, TicketTier, VenueSeat
@@ -353,7 +353,10 @@ def build_batch_pricing(
         if discount_code is None:
             lines.append(TicketPrice(unit_price=base_price, discount_amount=ZERO))
             continue
-        unit_price = calculate_discounted_unit_price(base_price, discount_code)
+        # An ONLINE line is never charged between 0 and the online minimum (#1648); 0 stays free.
+        # min(): the floor never raises a line above its own pre-discount price.
+        discounted = calculate_discounted_unit_price(base_price, discount_code)
+        unit_price = min(online_quote_floor(discounted, tier.payment_method), base_price).quantize(Decimal("0.01"))
         lines.append(TicketPrice(unit_price=unit_price, discount_amount=base_price - unit_price))
 
     return BatchPricing(lines=lines, total=sum((line.unit_price for line in lines), ZERO))

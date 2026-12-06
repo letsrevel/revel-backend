@@ -104,3 +104,41 @@ def test_flat_tier_still_quotes_the_discounted_price(
     assert result.valid is True
     assert result.discounted_price == Decimal("45.00")
     assert result.discounted_price == build_batch_pricing(tier, [None], discount_code=pct10).total
+
+
+def test_vat_preview_quotes_the_online_minimum_on_a_flat_tier(
+    seated_event: Event,
+    seated_org: Organization,
+    member_user: RevelUser,
+) -> None:
+    """#1648: a 99% code on a 10.00 ONLINE tier shows a 1.00 gross unit price in the VAT preview."""
+    from events.schema import BuyerBillingInfoSchema, VATPreviewItemSchema
+    from events.service.attendee_vat_service import calculate_vat_preview
+
+    seated_org.vat_country_code = "AT"
+    seated_org.vat_rate = Decimal("22.00")
+    seated_org.save()
+    tier = TicketTier.objects.create(
+        event=seated_event,
+        name="Ten",
+        price=Decimal("10.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.ONLINE,
+        total_quantity=50,
+        max_tickets_per_user=5,
+    )
+    DiscountCode.objects.create(
+        code="PCT99",
+        organization=seated_org,
+        discount_type=DiscountCode.DiscountType.PERCENTAGE,
+        discount_value=Decimal("99.00"),
+        currency="EUR",
+        max_uses_per_user=10,
+    )
+    billing = BuyerBillingInfoSchema(billing_name="Mario Rossi", vat_country_code="AT")  # type: ignore[call-arg]
+    item = VATPreviewItemSchema(tier_id=tier.pk, count=1, seat_ids=[], price_category_id=None)
+
+    result = calculate_vat_preview(seated_event, billing, [item], discount_code="PCT99")
+
+    assert [li.unit_price_gross for li in result.line_items] == [Decimal("1.00")]
+    assert result.total_gross == Decimal("1.00")

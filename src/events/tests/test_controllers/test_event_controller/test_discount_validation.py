@@ -267,3 +267,45 @@ class TestValidateDiscountEndpoint:
         assert response.status_code == 200
         data = orjson.loads(response.content)
         assert data["valid"] is False
+
+
+class TestValidateDiscountOnlineMinimum:
+    """#1648: the validate endpoint quotes the ONLINE minimum charge."""
+
+    @pytest.mark.parametrize(
+        "method,expected",
+        [
+            (TicketTier.PaymentMethod.ONLINE, "1.00"),
+            (TicketTier.PaymentMethod.OFFLINE, "0.10"),
+        ],
+    )
+    def test_99_percent_code_on_10_eur_tier(
+        self,
+        authenticated_client: Client,
+        organization: Organization,
+        dc_event: Event,
+        method: TicketTier.PaymentMethod,
+        expected: str,
+    ) -> None:
+        """#1648: 99% off 10.00 returns discounted_price 1.00 ONLINE and 0.10 OFFLINE."""
+        tier = TicketTier.objects.create(
+            event=dc_event,
+            name="Ten",
+            price=Decimal("10.00"),
+            currency="EUR",
+            payment_method=method,
+            price_type=TicketTier.PriceType.FIXED,
+        )
+        DiscountCode.objects.create(
+            code="PCT99",
+            organization=organization,
+            discount_type=DiscountCode.DiscountType.PERCENTAGE,
+            discount_value=Decimal("99.00"),
+            is_active=True,
+        )
+        url = reverse("api:validate_discount_code", kwargs={"event_id": dc_event.pk, "tier_id": tier.pk})
+
+        response = authenticated_client.post(url, data=orjson.dumps({"code": "PCT99"}), content_type="application/json")
+
+        assert response.status_code == 200
+        assert response.json()["discounted_price"] == expected

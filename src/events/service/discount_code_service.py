@@ -19,6 +19,7 @@ from accounts.models import RevelUser
 from events.exceptions import DuplicateDiscountCodeError
 from events.models import Event, EventSeries, Organization, Payment, Ticket, TicketTier
 from events.models.discount_code import DiscountCode
+from events.utils.tier_pricing import online_quote_floor
 
 if t.TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -525,7 +526,12 @@ def preview_discount_code(
 
     # Truthiness, not parse_price_map: this must not start raising on a legacy malformed
     # map (same reasoning as `should_stamp_price_paid`).
-    discounted_price = None if tier.category_prices else calculate_discounted_price(tier, dc)
+    discounted_price = None
+    if not tier.category_prices:
+        # The same ONLINE floor checkout applies in build_batch_pricing (#1648).
+        discounted_price = min(
+            online_quote_floor(calculate_discounted_price(tier, dc), tier.payment_method), tier.price
+        ).quantize(Decimal("0.01"))
     return schema.DiscountCodeValidationResponse(
         valid=True,
         discount_type=DiscountCode.DiscountType(dc.discount_type),

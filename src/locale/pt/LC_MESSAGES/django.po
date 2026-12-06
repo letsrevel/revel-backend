@@ -3447,6 +3447,13 @@ msgid "Sales are paused until Stripe is connected; resume the tier afterwards."
 msgstr ""
 "As vendas estão em pausa até ligares o Stripe; retoma a categoria depois."
 
+#, python-brace-format
+msgid ""
+"Sales are paused because the price is below the online minimum of {}. The "
+"ticket class is also hidden on the platform at the next sync."
+msgstr ""
+"As vendas estão em pausa porque o preço está abaixo do mínimo online de {}. A classe de bilhetes também fica oculta na plataforma na próxima sincronização."
+
 msgid "Only public events can be listed on external platforms."
 msgstr "Só os eventos públicos podem ser publicados em plataformas externas."
 

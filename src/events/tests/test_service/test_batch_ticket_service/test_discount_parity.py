@@ -693,3 +693,81 @@ class TestGuestConfirmParity:
         assert result.requires_payment is False
         assert len(result.tickets) == 2
         assert not Payment.objects.filter(ticket__tier=offline_tier).exists()
+
+
+# ---------------------------------------------------------------------------
+# #1648 — a paid ONLINE ticket is never charged between 0 and 1.00
+# ---------------------------------------------------------------------------
+
+
+class TestOnlineMinimumPricing:
+    """#1648: discounted ONLINE prices in (0, 1) are raised to 1.00; OFFLINE is untouched."""
+
+    @pytest.mark.parametrize(
+        "method,price,kind,value,expected_unit,expected_discount",
+        [
+            (TicketTier.PaymentMethod.ONLINE, "10.00", DiscountCode.DiscountType.PERCENTAGE, "99.00", "1.00", "9.00"),
+            (TicketTier.PaymentMethod.ONLINE, "10.00", DiscountCode.DiscountType.FIXED_AMOUNT, "9.50", "1.00", "9.00"),
+            (TicketTier.PaymentMethod.ONLINE, "1.00", DiscountCode.DiscountType.PERCENTAGE, "50.00", "1.00", "0.00"),
+            (TicketTier.PaymentMethod.ONLINE, "10.00", DiscountCode.DiscountType.PERCENTAGE, "100.00", "0.00", "10.00"),
+            (TicketTier.PaymentMethod.OFFLINE, "10.00", DiscountCode.DiscountType.PERCENTAGE, "99.00", "0.10", "9.90"),
+        ],
+    )
+    def test_build_batch_pricing_floor(
+        self,
+        parity_event: Event,
+        parity_org: Organization,
+        method: TicketTier.PaymentMethod,
+        price: str,
+        kind: DiscountCode.DiscountType,
+        value: str,
+        expected_unit: str,
+        expected_discount: str,
+    ) -> None:
+        """#1648: build_batch_pricing floors ONLINE lines at 1.00 and keeps discount_amount consistent."""
+        from events.service.seating.pricing import build_batch_pricing
+
+        tier = _make_tier(parity_event, method, price=Decimal(price))
+        code = _make_code(parity_org, "MINCODE", kind, value)
+
+        pricing = build_batch_pricing(tier, [None, None], discount_code=code)
+
+        assert [line.unit_price for line in pricing.lines] == [Decimal(expected_unit)] * 2
+        assert [line.discount_amount for line in pricing.lines] == [Decimal(expected_discount)] * 2
+
+    def test_build_batch_pricing_never_raises_a_sub_minimum_price(
+        self, parity_event: Event, parity_org: Organization
+    ) -> None:
+        """#1648: an ONLINE tier priced 0.50 with a 10% code stays 0.50; the floor never raises a line."""
+        from events.service.seating.pricing import build_batch_pricing
+
+        tier = _make_tier(parity_event, TicketTier.PaymentMethod.ONLINE, price=Decimal("0.50"))
+        code = _make_code(parity_org, "CLAMP10", DiscountCode.DiscountType.PERCENTAGE, "10.00")
+
+        pricing = build_batch_pricing(tier, [None, None], discount_code=code)
+
+        assert [line.unit_price for line in pricing.lines] == [Decimal("0.50")] * 2
+        assert [line.discount_amount for line in pricing.lines] == [Decimal("0.00")] * 2
+
+    def test_online_99_percent_checkout_charges_the_minimum(
+        self, buyer_client: Client, parity_event: Event, parity_org: Organization
+    ) -> None:
+        """#1648: a 99% code on a 10.00 ONLINE tier creates 1.00 Payments and stamps discount 9.00."""
+        tier = _make_tier(parity_event, TicketTier.PaymentMethod.ONLINE, price=Decimal("10.00"))
+        code = _make_code(parity_org, "PCT99", DiscountCode.DiscountType.PERCENTAGE, "99.00")
+
+        response = _checkout(buyer_client, parity_event, tier, code=code.code)
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert body["requires_payment"] is True
+        payments = list(Payment.objects.filter(reservation_id=body["reservation_id"]))
+        assert [p.amount for p in payments] == [Decimal("1.00")] * 2
+        assert all(p.status == Payment.PaymentStatus.PENDING for p in payments)
+        tickets = list(Ticket.objects.filter(id__in=[p.ticket_id for p in payments]))
+        _assert_tickets(
+            tickets,
+            status=Ticket.TicketStatus.PENDING,
+            price_paid=None,
+            discount_amount=Decimal("9.00"),
+        )
