@@ -13,7 +13,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Impersonated sessions: more actions return 403 with code `impersonated_session`. These are organization API token create, update and delete; adding staff and changing staff permissions; the personal data export; organization Stripe connect; and deleting, activating or uploading a logo for an OAuth app (#1671, #1674).
 - Email-change undo: a refusal with `email_taken` no longer uses up the undo link. The owner can retry with the same link once the address is free, until the link expires (#1674).
-- Admin: the event token and organization token admins refuse states that the token API refuses. An event token cannot hold tiers of another event. The invitee fields of an organization token are read-only, and so are the grants of a personal invitation. A new or changed organization token must grant membership or staff status (#1637).
+- Admin: the event token and organization token admins refuse states that the token API refuses. An event token cannot hold tiers of another event. The invitee fields of an organization token are read-only, and so are the grants of a personal invitation. A new organization token, or a change to its grants, must grant membership or staff status (#1637).
 
 ### Fixed
 

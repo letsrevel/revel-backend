@@ -331,3 +331,24 @@ def test_org_token_legacy_no_grant_row_can_still_expire(
     organization_token.refresh_from_db()
     assert organization_token.expires_at is not None
     assert organization_token.grants_membership is False
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_org_token_invitation_with_a_moved_tier_shows_the_error_instead_of_failing(
+    client: Client, superuser: RevelUser, invitation: OrganizationToken, organization_owner_user: RevelUser
+) -> None:
+    """A model error on a read-only field (the invitation's tier, moved to another organization) is shown, not a 500."""
+    other = Organization.objects.create(name="Other", slug="other-1637", owner=organization_owner_user)
+    assert invitation.membership_tier is not None
+    MembershipTier.objects.filter(pk=invitation.membership_tier.pk).update(organization=other, name="Moved")
+    client.force_login(superuser)
+    url = reverse("admin:events_organizationtoken_change", args=[invitation.pk])
+
+    response = _post_change(client, url, {"expires_at_0": ["2030-01-01"], "expires_at_1": ["10:00:00"]})
+
+    assert response.status_code == 200
+    assert "Membership tier must belong to the same organization as the token." in str(
+        response.context["adminform"].form.non_field_errors()
+    )
+    invitation.refresh_from_db()
+    assert invitation.expires_at is None or invitation.expires_at.year != 2030

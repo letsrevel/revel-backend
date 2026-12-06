@@ -8,6 +8,7 @@ from datetime import datetime
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, QuerySet, Subquery
 from django.db.models.functions import Coalesce
@@ -738,6 +739,16 @@ class OrganizationTokenForm(EditGuardForm):
         if touched and not cleaned_data["grants_membership"] and not cleaned_data["grants_staff_status"]:
             self.add_error("grants_membership", GRANT_INVARIANT_MESSAGE)
         return cleaned_data
+
+    def _update_errors(self, errors: ValidationError) -> None:
+        """Show a model error on a read-only field (a personal invitation's tier) as a form error, not a 500.
+
+        Django raises ``ValueError`` for a model error keyed to a field the form does not have.
+        """
+        if hasattr(errors, "error_dict"):
+            for name in [n for n in errors.error_dict if n != NON_FIELD_ERRORS and n not in self.fields]:
+                errors.error_dict.setdefault(NON_FIELD_ERRORS, []).extend(errors.error_dict.pop(name))
+        super()._update_errors(errors)  # type: ignore[misc]  # a private ModelForm hook, absent from django-stubs
 
 
 @admin.register(models.OrganizationToken)
