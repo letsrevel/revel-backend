@@ -65,7 +65,7 @@ def map_outside_code_spans(text: str, fn: t.Callable[[str], str]) -> str:
 
 
 def drop_gfm_tilde_escape(text: str) -> str:
-    """Remove the GFM-only ``\\~`` name escape for Python-Markdown (no strikethrough), keeping code spans."""
+    """Remove the GFM-only tilde name escape for Python-Markdown (no strikethrough), keeping code spans."""
     return map_outside_code_spans(text, lambda chunk: chunk.replace("\\~", "~"))
 
 
