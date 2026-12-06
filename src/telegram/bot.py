@@ -63,6 +63,20 @@ def _get_redis_storage() -> RedisStorage:
     )
 
 
+HEARTBEAT_INTERVAL_SECONDS = 300
+
+
+async def heartbeat(interval: float = HEARTBEAT_INTERVAL_SECONDS) -> None:
+    """Log one INFO line each ``interval`` seconds while the bot loop runs.
+
+    The bot exports no metrics and logs nothing when idle. A Loki absence rule on this line
+    (infra: ``TelegramBotNoHeartbeat``) is the only liveness signal. Keep the event name in sync with it.
+    """
+    while True:
+        logger.info("telegram_bot_heartbeat")
+        await asyncio.sleep(interval)
+
+
 def run_bot(bot: Bot, dispatcher: Dispatcher) -> None:
     """Run the bot."""
 
@@ -80,10 +94,12 @@ def run_bot(bot: Bot, dispatcher: Dispatcher) -> None:
         # Start polling
         logger.debug("deleting_webhook")
         await bot.delete_webhook(drop_pending_updates=True)
+        heartbeat_task = asyncio.create_task(heartbeat())
         try:
             logger.debug("starting_bot")
             await dispatcher.start_polling(bot, allowed_updates=dispatcher.resolve_used_update_types())
         finally:
+            heartbeat_task.cancel()
             if settings.DEBUG and isinstance(dispatcher.storage, RedisStorage):
                 logger.debug("flushing_redis_storage")
                 await dispatcher.storage.redis.flushall()  # Clear Redis storage when in DEBUG

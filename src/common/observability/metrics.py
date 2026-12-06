@@ -18,7 +18,14 @@ Every metric defined here must therefore be alert-on-any-occurrence shaped
 never registers as an increase.
 """
 
-from prometheus_client import Counter
+from collections.abc import Iterator
+
+import structlog
+from prometheus_client import REGISTRY, Counter
+from prometheus_client.core import GaugeMetricFamily
+from prometheus_client.registry import Collector
+
+logger = structlog.get_logger(__name__)
 
 # One occurrence is an incident, not a rate: Stripe's session total disagreed
 # with sum(Payment.amount). At the "webhook" call site the buyer has already
@@ -103,3 +110,55 @@ SUBSCRIPTION_CHECKOUT_PAID_BUT_UNLINKED = Counter(
     "revel_subscription_checkout_paid_but_unlinked",
     "A completed subscription Checkout Session was still unlinked a day later.",
 )
+
+
+class PostDeployTasksFailedCollector(Collector):
+    """Gauge ``revel_post_deploy_tasks_failed``, computed from the database at scrape time (#1715).
+
+    The post-deploy runner is a one-shot container, so a gauge set there would never be scraped.
+    ``PostDeployTaskRun`` holds one row per task, so the value is 1 for a FAILED row and 0 otherwise.
+    A SKIPPED row reads 0: SKIPPED means a precondition is missing and the task does not apply
+    (ADR-0021), and ``post_deploy_status --check`` treats it as done.
+    Two rows read 0 although the status is FAILED, as in ``post_deploy_status``: a row with no
+    ``finished_at`` (the runner writes it as a placeholder and is still running, or crashed), and a
+    row for a task that is no longer registered (no runner retries it, so it could never clear).
+    The table has one row per registered task, so the query is cheap. A database error drops the
+    samples and never fails the scrape: the other metrics must still be served.
+    """
+
+    @staticmethod
+    def _family() -> GaugeMetricFamily:
+        return GaugeMetricFamily(
+            "revel_post_deploy_tasks_failed",
+            "1 when the latest run of a post-deploy task FAILED, else 0.",
+            labels=["task_id"],
+        )
+
+    def describe(self) -> Iterator[GaugeMetricFamily]:
+        """Declare the metric without a query: registering a collector without ``describe`` calls ``collect``."""
+        yield self._family()
+
+    def collect(self) -> Iterator[GaugeMetricFamily]:
+        """Yield one sample per recorded task."""
+        from django.db import DatabaseError
+
+        from common.models import PostDeployTaskRun
+        from common.post_deploy import registered
+
+        family = self._family()
+        try:
+            rows = list(PostDeployTaskRun.objects.values_list("task_id", "status", "finished_at"))
+        except DatabaseError:
+            logger.warning("post_deploy_metric_query_failed", exc_info=True)
+            rows = []
+        known = {task.id for task in registered()}
+        for task_id, status, finished_at in rows:
+            failed = status == PostDeployTaskRun.Status.FAILED and finished_at is not None and task_id in known
+            family.add_metric([task_id], 1.0 if failed else 0.0)
+        yield family
+
+
+POST_DEPLOY_TASKS_FAILED = PostDeployTasksFailedCollector()
+# The default registry serves the plain /metrics view. The multiprocess view builds a fresh registry and
+# registers the collector itself (see ``common.observability.views``).
+REGISTRY.register(POST_DEPLOY_TASKS_FAILED)

@@ -23,6 +23,7 @@ from django.shortcuts import redirect
 from django.urls import include, path, reverse
 
 from api.api import api
+from common.observability.views import metrics_view
 
 admin.site.name = f"{settings.SITE_NAME} v{settings.VERSION}"
 admin.site.index_title = f"Welcome to {settings.SITE_NAME} v{settings.VERSION} Admin"
@@ -40,15 +41,17 @@ urlpatterns = [
     # provider being off is a 404 rather than an absent URLconf.
     path("", include("oauth.urls")),
     path("google_sso/", include("django_google_sso.urls", namespace="django_google_sso")),
-    path("", include("django_prometheus.urls")),  # Prometheus metrics endpoint at /metrics Caddy will return 404
+    # Prometheus metrics endpoint. Caddy returns 404 on the public domain.
+    # Same route name as django_prometheus, which the alert rules exclude by view name.
+    path("metrics", metrics_view, name="prometheus-django-metrics"),
 ]
 
 if settings.ADMIN_URL:  # pragma: no cover
     urlpatterns.insert(1, path(settings.ADMIN_URL, admin.site.urls))
 
 if settings.DEBUG:
-    urlpatterns.insert(1, path("", redirect_to_docs, name="redirect_to_docs"))  # type: ignore[arg-type]
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)  # type: ignore[arg-type]
+    urlpatterns.insert(1, path("", redirect_to_docs, name="redirect_to_docs"))
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 
 if settings.SILK_PROFILER:

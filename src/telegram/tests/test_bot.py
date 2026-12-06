@@ -1,6 +1,7 @@
 # src/telegram/tests/test_bot.py
 import typing as t
 
+import pytest
 from aiogram.fsm.storage.redis import RedisStorage
 
 from telegram.bot import _get_redis_storage
@@ -20,3 +21,25 @@ class TestRedisStorage:
         assert isinstance(storage, RedisStorage)
         assert storage.state_ttl == 3600
         assert storage.data_ttl == 3600
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_logs_one_info_line_per_interval() -> None:
+    """The Loki absence rule TelegramBotNoHeartbeat depends on this exact event name."""
+    import asyncio
+
+    from structlog.testing import capture_logs
+
+    from telegram.bot import heartbeat
+
+    with capture_logs() as logs:
+        task = asyncio.create_task(heartbeat(interval=0.01))
+        try:
+            async with asyncio.timeout(5):  # generous bound: a slow runner must not fail a correct heartbeat
+                while sum(log["event"] == "telegram_bot_heartbeat" for log in logs) < 2:
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+    beats = [log for log in logs if log["event"] == "telegram_bot_heartbeat"]
+    assert len(beats) >= 2
+    assert all(log["log_level"] == "info" for log in beats)

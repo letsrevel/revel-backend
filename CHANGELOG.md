@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Observability: the `/metrics` endpoint now exports `revel_post_deploy_tasks_failed{task_id}`, a gauge that is 1 when the latest run of a post-deploy task failed (#1715). The Telegram bot now logs a `telegram_bot_heartbeat` line every 5 minutes, so an alert can detect a stopped bot (infra#114).
+
 ### Fixed
 
 - Notifications: an open-ended event no longer shows an end time in the app, email, Telegram, the calendar file or the Apple and Google wallet passes (#1722).
