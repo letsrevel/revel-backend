@@ -467,7 +467,8 @@ class EventTokenForm(EditGuardForm):
         """On the change page, list the tiers of the token's event, of a newly chosen event and the linked tiers.
 
         The linked tiers stay listed so that a legacy tier of another event is refused by ``clean`` with a message,
-        not dropped in silence; the posted event's tiers let an event change pick its tiers in the same save.
+        not dropped in silence. The tiers of a newly chosen event are accepted on submit, and the picker lists
+        them once the form re-renders (it does not reload when the event changes).
         """
         super().__init__(*args, **kwargs)
         if self.instance._state.adding or "ticket_tiers" not in self.fields:
