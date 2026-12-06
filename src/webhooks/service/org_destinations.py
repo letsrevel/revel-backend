@@ -327,7 +327,8 @@ def update_destination(
     _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
-    _require_owner_review(destination, actor)  # Before the online credential check.
+    if credentials is not None:
+        _require_owner_review(destination, actor)  # Refuse before the online credential check.
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     new_event_types = validate_event_types(event_types) if event_types is not None else None
@@ -341,7 +342,7 @@ def update_destination(
         locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
-        _require_owner_review(destination, actor)  # Again on the locked row: a transfer may have ended meanwhile.
+        _require_owner_review(destination, actor)  # On the locked row: a transfer may have started meanwhile.
         if credentials is not None:
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
@@ -467,7 +468,10 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
     """
     _require_generic_enabled(destination)
     # Read the committed reason without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
-    destination.disabled_reason = Destination.objects.values_list("disabled_reason", flat=True).get(pk=destination.pk)
+    reason = Destination.objects.filter(pk=destination.pk).values_list("disabled_reason", flat=True).first()
+    if reason is None:  # Deleted meanwhile.
+        raise Http404
+    destination.disabled_reason = reason
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
     _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.

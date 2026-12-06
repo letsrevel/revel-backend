@@ -550,6 +550,17 @@ def test_enable_after_a_transfer_is_for_the_owner_only(
     assert Destination.objects.get(pk=destination.pk).enabled is True
 
 
+def test_staff_can_delete_a_destination_under_owner_review(
+    webhook_staff_client: Client, base: str, organization: Organization, destination: Destination
+) -> None:
+    """A delete sends nothing anywhere, so it stays open to staff during the owner's review (#1725)."""
+    from webhooks.service.org_destinations import disable_for_ownership_transfer
+
+    disable_for_ownership_transfer(organization)
+    assert webhook_staff_client.delete(f"{base}/destinations/{destination.pk}").status_code == 204
+    assert not Destination.objects.filter(pk=destination.pk).exists()
+
+
 @pytest.mark.parametrize("client_fixture", ["organization_owner_client", "webhook_staff_client"])
 def test_enable_refused_when_an_admin_disabled_it(
     request: pytest.FixtureRequest, client_fixture: str, base: str, destination: Destination

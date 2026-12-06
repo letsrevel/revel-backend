@@ -818,3 +818,17 @@ def test_rotate_under_owner_review_is_for_the_owner_only(
 
     new = org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), organization.owner)
     assert Destination.objects.get(pk=dest.pk).get_credentials()["secret"] == new
+
+
+def test_update_rechecks_the_owner_review_on_the_locked_row(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """A transfer that commits after the caller read the row still stops a staff change (no credentials)."""
+    dest = _org_destination(organization, name="before")
+    stale = Destination.objects.get(pk=dest.pk)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff4", email="s4@example.com", password="x")
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.update_destination(stale, name="after", actor=staff)
+    assert Destination.objects.get(pk=dest.pk).name == "before"
