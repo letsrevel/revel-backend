@@ -7,7 +7,7 @@ from django.template.loader import render_to_string
 
 from common.utils import render_plain_text
 from notifications.models import Notification
-from notifications.utils import get_formatted_context_for_template, literal_name_context
+from notifications.utils import decode_entities, get_formatted_context_for_template, literal_name_context
 
 
 class NotificationTemplate(ABC):
@@ -53,7 +53,8 @@ class NotificationTemplate(ABC):
             Markdown body string
         """
         template_name = f"notifications/in_app/{notification.notification_type}.md"
-        return render_to_string(template_name, self._literal_names(self._get_template_context(notification), gfm=True))
+        body = render_to_string(template_name, self._literal_names(self._get_template_context(notification), gfm=True))
+        return decode_entities(body)
 
     # ==================== Email Channel ====================
 
