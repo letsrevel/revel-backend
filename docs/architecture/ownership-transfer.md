@@ -97,7 +97,8 @@ In one transaction, with the user rows, the organization and the transfer row lo
    event data goes. A destination that was already disabled gets the same reason. Destinations a Revel admin
    disabled keep that lock. Nothing is enabled again automatically, and only the owner can enable a destination
    with this reason (staff get `403 owner_review_required`). The new owner gets one `webhook_destination_disabled`
-   notice for each destination that was enabled, after the commit (#1725).
+   notice for each destination that was enabled, after the commit (#1725). A generic destination is disabled
+   without a notice while `WEBHOOKS_GENERIC_ENABLED` is off, because the owner cannot see it.
 3. The previous owner gets a new staff row with the default permissions (`stay_staff`), or nothing (`leave`). Any
    old staff row is deleted first. A membership row stays.
 4. The staff-granting organization links stop working. The new owner can create new ones.

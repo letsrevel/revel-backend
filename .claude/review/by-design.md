@@ -216,7 +216,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## Owner review after an ownership transfer (webhooks)
 - behaviour: a transfer marks every organization destination that a Revel admin did not lock with the reason "disabled after an ownership transfer". Until the owner enables it, only the owner can enable, test, PATCH or rotate it; staff can view, disable (the mark stays) and delete. A superuser can still replace the mark with the admin lock and lift it (operator trust). Staff can create new destinations; the owner gets the "created" notice.
-- boundary: a test-send that read the row before a transfer committed can still send one `test.ping` (no event data) during the 5 s send; no row lock is held across the outbound call on purpose (ATOMIC_REQUESTS). Any path that sends event data, or changes target, secret, event types or attendee names under the mark without the owner, is a valid finding.
+- boundary: a test-send that read the row before a transfer committed can still send one `test.ping` (no event data) during the 5 s send; no row lock is held across the outbound call on purpose (ATOMIC_REQUESTS). A drain batch that was claimed before the transfer committed can still be sent (one batch, events emitted before the transfer only); this is the race every disable path has, tracked in #1746. Any path that sends event data, or changes target, secret, event types or attendee names under the mark without the owner, is a valid finding.
 - reference: owner decision (option A) on #1725 (2026-12-06).
 
 ## Event-cancellation refunds (webhooks)

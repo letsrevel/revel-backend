@@ -51,12 +51,14 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
         **extra,
     }
     organization_id = organization.pk
-    owner_id = organization.owner_id
 
     def send() -> None:
         from notifications.service.notification_helpers import notify_org_staff
 
-        owner = RevelUser.objects.select_related("notification_preferences").get(pk=owner_id)
+        # Read the owner after commit, not from the instance the request loaded: a transfer may have committed since.
+        owner = RevelUser.objects.select_related("notification_preferences").get(
+            owned_organizations__pk=organization_id
+        )
         notify_org_staff(
             organization_id=organization_id,
             notification_type=notification_type,

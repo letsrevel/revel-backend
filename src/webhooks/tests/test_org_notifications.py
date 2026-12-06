@@ -267,3 +267,22 @@ def test_closing_sentence_depends_on_the_reason(
     for body in bodies:
         assert ("Contact Revel support" in body) is contact_support
         assert ("then enable the destination again" in body) is not contact_support
+
+
+def test_notice_goes_to_the_owner_at_send_time(
+    organization: Organization,
+    notify: MagicMock,
+    django_capture_on_commit_callbacks: t.Any,
+    django_user_model: type[RevelUser],
+) -> None:
+    """A transfer that committed after the request loaded the organization: the new owner gets the notice."""
+    dest = Destination.objects.select_related("organization").get(pk=_create(organization).pk)
+    new_owner = django_user_model.objects.create_user(username="later_owner", email="lo@example.com", password="x")
+    Organization.objects.filter(pk=organization.pk).update(owner=new_owner)  # dest.organization is now stale.
+    notify.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        org_destinations.update_destination(dest, credentials={"url": SLACK_URL + "X"}, actor=new_owner)
+
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["recipients"] == [new_owner]
