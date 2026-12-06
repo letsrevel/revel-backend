@@ -172,8 +172,8 @@ skip the digest) but **not** mandatory: the recipient can opt out of them.
 | `org_setup_nudge` | Capped reminder to the owner of a stalled organization (forgotten draft, private profile, no events, check-in, gone quiet). Opt-out-able. See [Org setup nudges](email-sending.md#org-setup-nudges) |
 | `org_custom_domain_active` | The organization's white-label custom domain went live (PENDING to ACTIVE). To the owner only; opt-out-able and transactional (skips the digest). See [White-Label](white-label.md) |
 | `org_custom_domain_failed` | The custom domain failed (PENDING or ACTIVE to FAILED), with Cloudflare's messages and DNS hints. To the owner only; opt-out-able and transactional. The settings link always points to the platform |
-| `webhook_destination_changed` | An organization webhook destination was created or got a new target. To the owner only; opt-out-able and transactional. Shows the target hint, never the credentials. See [Outbound Webhooks](webhooks.md#organization-scope) |
-| `webhook_destination_disabled` | The webhooks engine disabled an organization destination (gone or failing). To the owner only; opt-out-able and transactional |
+| `webhook_destination_changed` | An organization webhook destination was created, got a new target, or got a new signing secret. To the owner only; opt-out-able and transactional. Shows the target hint, never the credentials. See [Outbound Webhooks](webhooks.md#organization-scope) |
+| `webhook_destination_disabled` | An organization destination was disabled: by the webhooks engine (gone or failing), by a Revel admin, or by an ownership change (to the new owner). To the owner only; opt-out-able and transactional |
 | `org_contact_message_received` | A contact-form submission for the organization (org admins) |
 | `fiscal_document_skipped` | Daily digest of invoices or credit notes a country policy made Revel skip (staff only). See [Compliance](../compliance/index.md) |
 

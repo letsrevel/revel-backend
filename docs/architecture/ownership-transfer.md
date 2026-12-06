@@ -92,7 +92,10 @@ In one transaction, with the user rows, the organization and the transfer row lo
 1. On the first completed transfer only, if the organization has no pinned referral, it is pinned to the previous
    owner's (the creator's) referral. After an earlier completed transfer, a null referral stays null. The referrer
    keeps the payouts (#1669).
-2. The recipient becomes the owner. The recipient's staff row is deleted.
+2. The recipient becomes the owner. The recipient's staff row is deleted. Every enabled webhook destination of the
+   organization is disabled (reason "disabled after an ownership transfer"), so the new owner reviews where the
+   event data goes. Destinations a Revel admin disabled keep that lock. Nothing is enabled again automatically. The
+   new owner gets one `webhook_destination_disabled` notice for each destination, after the commit (#1725).
 3. The previous owner gets a new staff row with the default permissions (`stay_staff`), or nothing (`leave`). Any
    old staff row is deleted first. A membership row stays.
 4. The staff-granting organization links stop working. The new owner can create new ones.
