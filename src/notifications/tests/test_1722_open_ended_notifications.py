@@ -143,4 +143,27 @@ def test_event_updated_reports_removal_of_a_fixed_end(public_event: Event) -> No
 
     assert "end" in changed
     assert new["end"] is None
-    assert old["end"] == str(previous["end"]) or old["end"] == previous["end"]
+    assert old["end"] == previous["end"]  # a datetime, formatted per recipient later, not a raw string
+
+
+def test_event_updated_reports_a_new_fixed_end_on_an_open_ended_event(open_ended_event: Event) -> None:
+    """Open-ended -> timed shows the new end; the old horizon is not shown."""
+    previous = {"end": open_ended_event.end, "is_open_ended": True, "start": open_ended_event.start}
+    open_ended_event.is_open_ended = False
+    open_ended_event.end = open_ended_event.start + timedelta(hours=2)
+
+    changed, old, new = _detect_field_changes(open_ended_event, previous)
+
+    assert "end" in changed
+    assert old["end"] is None
+    assert new["end"] == open_ended_event.end
+
+
+def test_event_updated_stays_silent_when_only_the_horizon_changes(open_ended_event: Event) -> None:
+    """The stored end of an open-ended event is internal: editing it is not a visible change."""
+    previous = {"end": open_ended_event.end, "is_open_ended": True, "start": open_ended_event.start}
+    open_ended_event.end = open_ended_event.end + timedelta(hours=5)
+
+    changed, _old, _new = _detect_field_changes(open_ended_event, previous)
+
+    assert "end" not in changed

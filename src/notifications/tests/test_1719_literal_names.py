@@ -141,3 +141,12 @@ def test_digest_keeps_literal_backslashes_inside_code_spans() -> None:
 
     assert plain == r"Pay to `acct\_01` or `C:\~archive`, name: a_b ~c"
     assert html_body == r"Pay to `acct\_01` or `C:\~archive`, name: a\_b ~c"
+
+
+def test_code_span_detection_ignores_a_lone_backtick_run_and_stops_at_blank_lines() -> None:
+    """A run with no closing run of the same length is literal, and a span never crosses a paragraph."""
+    from notifications.utils import drop_gfm_tilde_escape
+
+    assert drop_gfm_tilde_escape(r"``a` \~x") == r"``a` ~x"
+    assert drop_gfm_tilde_escape("a ` \\~x\n\nb \\~y `") == "a ` ~x\n\nb ~y `"
+    assert drop_gfm_tilde_escape(r"keep `a\~b` but \~c") == r"keep `a\~b` but ~c"

@@ -262,7 +262,8 @@ def _detect_field_changes(
             changed_fields.append(display_name)
 
             # Format values for display
-            if attr_name in ("start", "end") and new_val:
+            if attr_name in ("start", "end"):
+                # ``end`` is None when it is removed (open-ended); the old value stays a datetime.
                 new_values[display_name] = new_val
                 old_values[display_name] = old_val or None
             elif attr_name == "city_id":

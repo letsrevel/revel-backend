@@ -49,7 +49,8 @@ def escape_name_markup(text: str, *, gfm: bool = False) -> str:
 
 
 # A code span: an unescaped run of backticks, up to the next run of the same length.
-_CODE_SPAN = re.compile(r"(?<!\\)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
+# It starts at the beginning of a run (not inside one) and stops at a blank line, like CommonMark.
+_CODE_SPAN = re.compile(r"(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
 
 
 def map_outside_code_spans(text: str, fn: t.Callable[[str], str]) -> str:
