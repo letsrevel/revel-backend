@@ -126,6 +126,9 @@ def disable_by_admin(destination: Destination) -> None:
     """Disable a destination as a Revel admin. Its organization cannot enable it again.
 
     The owner of an organization destination is told once, when the admin lock starts.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
     """
     with transaction.atomic():
         lock_enabled_state(destination)
@@ -140,6 +143,9 @@ def enable_by_admin(destination: Destination) -> bool:
 
     An organization enables its own destinations, so an organization destination is enabled here only while its
     reason, read on the locked row, is still the admin lock.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
     """
     with transaction.atomic():
         lock_enabled_state(destination)

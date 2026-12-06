@@ -851,3 +851,18 @@ def test_a_destination_deleted_meanwhile_is_404(organization: Organization) -> N
 
     with pytest.raises(Http404):
         org_destinations.enable_destination(stale, organization.owner)
+
+
+@pytest.mark.usefixtures("generic_on")
+@pytest.mark.parametrize("call", ["update", "rotate", "disable"])
+def test_writes_to_a_destination_deleted_meanwhile_are_404(organization: Organization, call: str) -> None:
+    stale = _create_generic(organization)
+    Destination.objects.filter(pk=stale.pk).delete()
+
+    with pytest.raises(Http404):
+        if call == "update":
+            org_destinations.update_destination(stale, name="x", actor=organization.owner)
+        elif call == "rotate":
+            org_destinations.rotate_secret(stale, organization.owner)
+        else:
+            org_destinations.disable_destination(stale)

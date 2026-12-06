@@ -322,7 +322,7 @@ def update_destination(
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
         OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
             Nothing is saved.
-        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
     _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
@@ -384,7 +384,7 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
         ProviderMismatchError: The destination is not a generic one.
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
         OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
-        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
     _require_generic_enabled(destination)
     if destination.provider != Destination.Provider.GENERIC:
@@ -433,7 +433,7 @@ def enable_destination(destination: Destination, actor: RevelUser | None = None)
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
         OwnerReviewRequiredError: An ownership transfer disabled it and ``actor`` is not the owner. Nothing is saved.
-        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
     _require_generic_enabled(destination)
     with transaction.atomic():
@@ -449,6 +449,9 @@ def disable_destination(destination: Destination) -> None:
 
     A destination a Revel admin disabled, or one waiting for the owner's review after a transfer, keeps that reason,
     so the organization cannot lift the lock by disabling first.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
     """
     with transaction.atomic():
         lock_enabled_state(destination)
@@ -463,7 +466,7 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is sent.
         OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
-        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
     _require_generic_enabled(destination)
     # Read the committed reason without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
