@@ -170,7 +170,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## A discount on an ONLINE ticket floors at the online minimum
 - behaviour: a discount code that takes a paid ONLINE ticket below 1.00 charges 1.00, in checkout and in both previews (`build_batch_pricing`, `preview_discount_code`). The recorded `discount_amount` is the base price minus 1.00. A discount to exactly 0.00 stays free. The floor never raises a price above its own pre-discount base. The code is not refused (owner decision, #1648). An Eventbrite class below 1.00 imports as a paused tier with a `tier_below_online_minimum` sync report entry, and a pause hides the class on the platform at the next push (ADR-0017 rule; owner accepted 2026-12-06). Event duplication and recurrence keep such a tier paused (#1649). The floor applies to the gross unit price: for a reverse-charge buyer the charged net amount can be below 1.00, the same as for a tier priced 1.00 without a code.
-- boundary: a path that prices a paid ONLINE ticket between 0 and 1.00 gross is a valid finding, unless the pre-discount price is itself below 1.00 and the charged price does not exceed it. A path that quotes a different price than checkout charges is a valid finding. A reverse-charge net amount below 1.00 is not.
+- boundary: a path that prices a paid ONLINE ticket between 0 and 1.00 gross is a valid finding, unless the pre-discount price is itself below 1.00 and the charged price equals it. A path that quotes a different price than checkout charges is a valid finding. A reverse-charge net amount below 1.00 is not.
 - reference: owner decision 2026-12-03 (wave plan Q8) and 2026-12-06 (#1648/#1649 plan).
 
 ## A deleted confirmed ticket keeps its discount use
