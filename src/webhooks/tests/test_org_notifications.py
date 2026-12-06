@@ -286,3 +286,17 @@ def test_notice_goes_to_the_owner_at_send_time(
 
     notify.assert_called_once()
     assert notify.call_args.kwargs["recipients"] == [new_owner]
+
+
+def test_notice_for_an_organization_deleted_meanwhile_is_dropped(
+    organization: Organization, notify: MagicMock, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    dest = _create(organization)
+    notify.reset_mock()
+
+    with patch("common.utils.logger") as log, django_capture_on_commit_callbacks(execute=True):
+        disable_destination(dest, "gone: http_404", DrainState())
+        Organization.objects.filter(pk=organization.pk).delete()
+
+    notify.assert_not_called()
+    log.error.assert_not_called()  # A normal race, not a failed notice.

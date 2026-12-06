@@ -513,7 +513,7 @@ def disable_for_ownership_transfer(organization: Organization) -> int:
         disabled += 1
         if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
             continue
-        destination.organization = organization  # The notice reads the new owner from this instance.
+        destination.organization = organization  # Saves a query for the notice context; send() reads the owner.
         notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)
     logger.info("webhooks_disabled_for_ownership_transfer", disabled=disabled)
     return disabled

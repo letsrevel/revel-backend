@@ -56,9 +56,13 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
         from notifications.service.notification_helpers import notify_org_staff
 
         # Read the owner after commit, not from the instance the request loaded: a transfer may have committed since.
-        owner = RevelUser.objects.select_related("notification_preferences").get(
-            owned_organizations__pk=organization_id
+        owner = (
+            RevelUser.objects.select_related("notification_preferences")
+            .filter(owned_organizations__pk=organization_id)
+            .first()
         )
+        if owner is None:  # The organization was deleted meanwhile: nobody to tell.
+            return
         notify_org_staff(
             organization_id=organization_id,
             notification_type=notification_type,
