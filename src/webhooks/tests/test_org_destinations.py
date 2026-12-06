@@ -23,6 +23,7 @@ from webhooks.exceptions import (
     DestinationLimitError,
     DisabledByOperatorError,
     InvalidEventTypesError,
+    OwnerReviewRequiredError,
     ProviderMismatchError,
 )
 from webhooks.models import Delivery, Destination
@@ -679,7 +680,9 @@ def test_disable_for_ownership_transfer_disables_and_skips_open_deliveries(organ
     assert delivery.status == Delivery.Status.SKIPPED
 
 
-def test_disable_for_ownership_transfer_keeps_other_reasons_and_is_idempotent(organization: Organization) -> None:
+def test_disable_for_ownership_transfer_marks_disabled_ones_keeps_admin_lock_and_is_idempotent(
+    organization: Organization,
+) -> None:
     by_admin = _org_destination(organization, name="admin")
     by_org = _org_destination(organization, name="org")
     live = _org_destination(organization, name="live")
@@ -693,7 +696,8 @@ def test_disable_for_ownership_transfer_keeps_other_reasons_and_is_idempotent(or
     by_org.refresh_from_db()
     live.refresh_from_db()
     assert by_admin.disabled_reason == destination_service.DISABLED_BY_ADMIN
-    assert by_org.disabled_reason == destination_service.DISABLED_BY_ORGANIZATION
+    assert by_org.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER  # Owner review, no notice.
+    assert by_org.enabled is False
     assert live.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER
 
 
@@ -775,3 +779,25 @@ def test_create_tells_the_current_owner_when_the_owner_changed_meanwhile(
     notify.assert_called_once()
     assert notify.call_args.args[0].organization.owner_id == new_owner.pk
     assert dest.organization_id == organization.pk
+
+
+def test_after_a_transfer_only_the_owner_can_enable(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    dest = _org_destination(organization)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff2", email="s2@example.com", password="x")
+
+    for actor in (staff, None):
+        with pytest.raises(OwnerReviewRequiredError):
+            org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), actor)
+        assert Destination.objects.get(pk=dest.pk).enabled is False
+
+    org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), organization.owner)
+    dest.refresh_from_db()
+    assert dest.enabled is True
+    assert dest.disabled_reason == ""
+    # After the owner's review the usual staff rules apply again.
+    org_destinations.disable_destination(dest)
+    org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), staff)
+    assert Destination.objects.get(pk=dest.pk).enabled is True

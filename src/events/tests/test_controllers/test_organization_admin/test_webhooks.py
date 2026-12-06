@@ -488,6 +488,29 @@ def test_enable_resets_failures(organization_owner_client: Client, base: str, de
     assert destination.disabled_reason == ""
 
 
+def test_enable_after_a_transfer_is_for_the_owner_only(
+    organization_owner_client: Client,
+    webhook_staff_client: Client,
+    base: str,
+    organization: Organization,
+    destination: Destination,
+) -> None:
+    """#1725: staff with manage_webhooks get 403 owner_review_required; the owner can enable."""
+    from webhooks.service.org_destinations import disable_for_ownership_transfer
+
+    disable_for_ownership_transfer(organization)
+    url = f"{base}/destinations/{destination.pk}/enable"
+
+    refused = webhook_staff_client.post(url)
+    assert refused.status_code == 403, refused.content
+    assert refused.json()["code"] == "owner_review_required"
+    assert Destination.objects.get(pk=destination.pk).enabled is False
+
+    allowed = organization_owner_client.post(url)
+    assert allowed.status_code == 200, allowed.content
+    assert Destination.objects.get(pk=destination.pk).enabled is True
+
+
 @pytest.mark.parametrize("client_fixture", ["organization_owner_client", "webhook_staff_client"])
 def test_enable_refused_when_an_admin_disabled_it(
     request: pytest.FixtureRequest, client_fixture: str, base: str, destination: Destination

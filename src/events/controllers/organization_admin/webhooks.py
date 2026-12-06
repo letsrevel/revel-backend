@@ -176,13 +176,16 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/enable",
         url_name="enable_webhook_destination",
-        response={200: schema.DestinationSchema, 400: WebhookErrorSchema},
+        response={200: schema.DestinationSchema, 400: WebhookErrorSchema, 403: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
     )
     def enable_destination(self, slug: str, destination_id: UUID) -> Destination:
-        """Enable a destination and clear its failure counters. A destination a Revel admin disabled stays off."""
+        """Enable a destination and clear its failure counters. A destination a Revel admin disabled stays off.
+
+        After an ownership transfer only the owner can enable a destination (403 ``owner_review_required``).
+        """
         destination = self.get_destination(slug, destination_id)
-        org_destinations.enable_destination(destination)
+        org_destinations.enable_destination(destination, self.user())
         return destination
 
     @route.post(

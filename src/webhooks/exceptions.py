@@ -46,6 +46,13 @@ class DisabledByOperatorError(WebhookError):
     code = "disabled_by_operator"
 
 
+class OwnerReviewRequiredError(WebhookError):
+    """An ownership transfer disabled the destination. Only the current owner can enable it again (#1725)."""
+
+    code = "owner_review_required"
+    status = 403
+
+
 class OrgWebhooksDisabledError(WebhookError):
     """Organization webhooks are off (``WEBHOOKS_ORG_ENABLED``). Every organization webhook route answers 404."""
 

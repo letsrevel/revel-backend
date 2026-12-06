@@ -5,6 +5,7 @@ A create and a target change tell the organization owner (see ``org_notification
 
 import datetime
 import typing as t
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -25,6 +26,7 @@ from webhooks.exceptions import (
     DestinationLimitError,
     DisabledByOperatorError,
     InvalidEventTypesError,
+    OwnerReviewRequiredError,
     ProviderMismatchError,
 )
 from webhooks.models import Destination
@@ -401,11 +403,15 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
     return secret
 
 
-def enable_destination(destination: Destination) -> None:
+def enable_destination(destination: Destination, actor: RevelUser | None = None) -> None:
     """Enable a destination for its organization and clear its failure counters and pause.
+
+    After an ownership transfer only the current owner may enable it (the reason is checked on the locked row).
+    Once enabled, the reason is cleared and the usual staff rules apply again.
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        OwnerReviewRequiredError: An ownership transfer disabled it and ``actor`` is not the owner. Nothing is saved.
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
@@ -413,6 +419,14 @@ def enable_destination(destination: Destination) -> None:
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        if destination.disabled_reason == DISABLED_BY_OWNERSHIP_TRANSFER:
+            owner_id = Organization.objects.values_list("owner_id", flat=True).get(
+                pk=t.cast(UUID, destination.organization_id)
+            )
+            if actor is None or actor.pk != owner_id:
+                raise OwnerReviewRequiredError(
+                    str(_("The organization owner must review this destination and enable it after the transfer."))
+                )
         enable_restamping(destination)
 
 
@@ -447,13 +461,15 @@ def delete_destination(destination: Destination) -> None:
 
 
 def disable_for_ownership_transfer(organization: Organization) -> int:
-    """Disable every enabled organization destination after the owner changed. Return the count disabled.
+    """Put every organization destination under the review of the new owner. Return the count disabled.
 
     Call it inside the transaction that saves the new owner. All destinations of the organization are locked in one
     query, in primary-key order, so a concurrent enable or delete either finishes first or waits for the transfer.
-    The new owner gets one notice for each disabled destination. A generic destination that is hidden
-    (``WEBHOOKS_GENERIC_ENABLED`` off) is disabled without a notice: the owner cannot see it yet.
-    A destination a Revel admin disabled keeps that reason. This never enables a destination.
+    An enabled destination is disabled, and the new owner gets one notice for each. A destination that was already
+    disabled (not by a Revel admin) gets the transfer reason without a notice, so only the owner can enable it
+    (``enable_destination``). A generic destination that is hidden (``WEBHOOKS_GENERIC_ENABLED`` off) is disabled
+    without a notice: the owner cannot see it yet. A destination a Revel admin disabled keeps that reason.
+    This never enables a destination.
     """
     locked = (
         Destination.objects.select_for_update(no_key=True)
@@ -462,7 +478,11 @@ def disable_for_ownership_transfer(organization: Organization) -> int:
     )
     disabled = 0
     for destination in locked:
-        if not destination.enabled or destination.disabled_reason == DISABLED_BY_ADMIN:
+        if destination.disabled_reason in (DISABLED_BY_ADMIN, DISABLED_BY_OWNERSHIP_TRANSFER):
+            continue
+        if not destination.enabled:
+            destination.disabled_reason = DISABLED_BY_OWNERSHIP_TRANSFER
+            destination.save(update_fields=["disabled_reason", "updated_at"])
             continue
         set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)
         disabled += 1

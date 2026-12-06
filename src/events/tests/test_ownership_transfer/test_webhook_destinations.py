@@ -62,7 +62,7 @@ def _assert_disabled_and_new_owner_told(
     assert destinations["live"].enabled is False
     assert destinations["live"].disabled_reason == "disabled after an ownership transfer"
     assert destinations["by_admin"].disabled_reason == DISABLED_BY_ADMIN
-    assert destinations["by_org"].disabled_reason == DISABLED_BY_ORGANIZATION
+    assert destinations["by_org"].disabled_reason == "disabled after an ownership transfer"  # No notice for it.
     assert not any(dest.enabled for dest in destinations.values())
     rows = Notification.objects.filter(notification_type=NotificationType.WEBHOOK_DESTINATION_DISABLED)
     assert [(row.user_id, row.context["reason_code"]) for row in rows] == [(recipient.pk, "ownership_transfer")]
