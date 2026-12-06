@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from django.conf import settings
 from django.db import transaction
 from django.db.models import QuerySet
+from django.http import Http404
 from django.utils import timezone
 
 from common.safe_http import SafeHTTPError, resolve_target
@@ -15,11 +16,12 @@ from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.delivery_outcome import ACTIVE
-from webhooks.service.org_notifications import notify_destination_disabled
+from webhooks.service.org_notifications import REASON_OWNERSHIP_TRANSFER, notify_destination_disabled
 from webhooks.types import InvalidCredentialsError
 
 DISABLED_BY_ADMIN = "disabled by an admin"
 DISABLED_BY_ORGANIZATION = "disabled by the organization"
+DISABLED_BY_OWNERSHIP_TRANSFER = REASON_OWNERSHIP_TRANSFER
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
 # Keys the server owns. A caller cannot set them; only the service writes them.
 SERVER_OWNED_KEYS = frozenset({"secret", "previous_secret", "previous_valid_until"})
@@ -81,8 +83,11 @@ def lock_enabled_state(destination: Destination) -> Destination:
     ``attendee_names_enabled_at``, ``attendee_names_terms_version``, ``event_types``). Call it inside a
     transaction, before a check on the admin lock, so a concurrent change cannot slip in between. The lock is
     ``FOR NO KEY UPDATE``: the primary key never changes, so delivery inserts (KEY SHARE) do not wait for it.
+
+    Raises:
+        Http404: The destination was deleted since the caller loaded it.
     """
-    locked = (
+    rows = (
         Destination.objects.select_for_update(no_key=True)
         .only(
             "enabled",
@@ -93,8 +98,11 @@ def lock_enabled_state(destination: Destination) -> Destination:
             "event_types",
             "credentials",
         )
-        .get(pk=destination.pk)
+        .filter(pk=destination.pk)
     )
+    locked = rows.first()
+    if locked is None:  # Deleted since the caller loaded it.
+        raise Http404
     destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
     destination.include_pii = locked.include_pii
     destination.attendee_names_enabled_at = locked.attendee_names_enabled_at
@@ -118,6 +126,9 @@ def disable_by_admin(destination: Destination) -> None:
     """Disable a destination as a Revel admin. Its organization cannot enable it again.
 
     The owner of an organization destination is told once, when the admin lock starts.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
     """
     with transaction.atomic():
         lock_enabled_state(destination)
@@ -132,6 +143,9 @@ def enable_by_admin(destination: Destination) -> bool:
 
     An organization enables its own destinations, so an organization destination is enabled here only while its
     reason, read on the locked row, is still the admin lock.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
     """
     with transaction.atomic():
         lock_enabled_state(destination)

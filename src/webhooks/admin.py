@@ -279,14 +279,26 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         return list(self.readonly_fields)
 
     def save_model(self, request: HttpRequest, obj: Destination, form: forms.ModelForm, change: bool) -> None:  # type: ignore[type-arg]
-        """Create operator destinations only. Route an ``enabled`` toggle through the service."""
+        """Create operator destinations only. Save just the changed fields of an edit (#1718).
+
+        A full save could revert the engine counters, or a credential, written by another process since the form
+        loaded. ``enabled`` and ``provider`` are not saved here: ``enabled`` goes through the service.
+        """
         if not change:
             obj.scope = Destination.Scope.OPERATOR
             obj.organization = None
-        elif not form.changed_data:
+            super().save_model(request, obj, form, change)
+            return
+        if not form.changed_data:
             return  # Nothing to save. A full save could revert a secret rotation or counters written meanwhile.
-        super().save_model(request, obj, form, change)
-        if change and "enabled" in form.changed_data:
+        names = [
+            n for n in form.changed_data if n in DestinationAdminForm.Meta.fields and n not in {"enabled", "provider"}
+        ]
+        if any(n in form.changed_data for n in CREDENTIAL_FIELDS):
+            names += ["credentials", "target_hint"]  # The form's clean() wrote both on the instance.
+        if names:
+            obj.save(update_fields=[*names, "updated_at"])
+        if "enabled" in form.changed_data:
             destination_service.set_enabled(obj, obj.enabled)
 
     @admin.display(description=_("Recent deliveries"))

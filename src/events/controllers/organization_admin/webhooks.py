@@ -143,7 +143,10 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     def update_destination(
         self, slug: str, destination_id: UUID, payload: schema.DestinationUpdateSchema
     ) -> Destination:
-        """Update a destination. Submitted credential fields are merged over the stored ones."""
+        """Update a destination. Submitted credential fields are merged over the stored ones.
+
+        After an ownership transfer only the owner can change the destination (403 ``owner_review_required``).
+        """
         destination = self.get_destination(slug, destination_id)
         credentials = payload.credentials
         org_destinations.update_destination(
@@ -180,9 +183,12 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         permissions=WRITE_PERMISSIONS,
     )
     def enable_destination(self, slug: str, destination_id: UUID) -> Destination:
-        """Enable a destination and clear its failure counters. A destination a Revel admin disabled stays off."""
+        """Enable a destination and clear its failure counters. A destination a Revel admin disabled stays off.
+
+        After an ownership transfer only the owner can enable a destination (403 ``owner_review_required``).
+        """
         destination = self.get_destination(slug, destination_id)
-        org_destinations.enable_destination(destination)
+        org_destinations.enable_destination(destination, self.user())
         return destination
 
     @route.post(
@@ -207,9 +213,10 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     def test_destination(self, slug: str, destination_id: UUID) -> schema.TestSendResultSchema:
         """Send a test notification now. No delivery row is written and no failure counter changes.
 
-        A destination a Revel admin disabled gets no test.
+        A destination a Revel admin disabled gets no test. After an ownership transfer only the owner can test it
+        (403 ``owner_review_required``).
         """
-        result = org_destinations.test_destination(self.get_destination(slug, destination_id))
+        result = org_destinations.test_destination(self.get_destination(slug, destination_id), self.user())
         return schema.TestSendResultSchema(ok=result.ok, error_class=result.error_class, status=result.status)
 
     @route.post(
@@ -223,7 +230,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         """Make a new signing secret for a generic destination. This is the only time the new secret is shown.
 
         The old secret keeps signing next to the new one for 24 hours. Only one old secret is kept: a second rotation
-        inside the 24 hours drops the oldest secret at once.
+        inside the 24 hours drops the oldest secret at once. After an ownership transfer only the owner can rotate
+        (403 ``owner_review_required``).
         """
         destination = self.get_destination(slug, destination_id)
         secret = org_destinations.rotate_secret(destination, self.user())

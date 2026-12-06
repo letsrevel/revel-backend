@@ -7,14 +7,20 @@ credentials or the full URL. Dispatch happens after commit, and a failed dispatc
 
 import typing as t
 
+import structlog
+
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from common.utils import on_commit_independent
 from notifications.enums import NotificationType
 from webhooks.models import Destination
 
+logger = structlog.get_logger(__name__)
+
 ACTION_CREATED = "created"
 ACTION_TARGET_CHANGED = "target_changed"
+ACTION_SECRET_ROTATED = "secret_rotated"
+REASON_OWNERSHIP_TRANSFER = "disabled after an ownership transfer"
 
 
 def _settings_url(slug: str) -> str:
@@ -28,6 +34,8 @@ def disabled_reason_code(reason: str) -> str:
         return "gone"
     if reason.startswith("failing"):
         return "failing"
+    if reason == REASON_OWNERSHIP_TRANSFER:
+        return "ownership_transfer"
     return "other"
 
 
@@ -47,12 +55,19 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
         **extra,
     }
     organization_id = organization.pk
-    owner_id = organization.owner_id
 
     def send() -> None:
         from notifications.service.notification_helpers import notify_org_staff
 
-        owner = RevelUser.objects.select_related("notification_preferences").get(pk=owner_id)
+        # Read the owner after commit, not from the instance the request loaded: a transfer may have committed since.
+        owner = (
+            RevelUser.objects.select_related("notification_preferences")
+            .filter(owned_organizations__pk=organization_id)
+            .first()
+        )
+        if owner is None:  # The organization was deleted meanwhile: nobody to tell.
+            logger.info("webhooks_owner_notification_skipped", organization_id=str(organization_id))
+            return
         notify_org_staff(
             organization_id=organization_id,
             notification_type=notification_type,
@@ -66,7 +81,10 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
 
 
 def notify_destination_changed(destination: Destination, action: str) -> None:
-    """Tell the owner a destination was created (``created``) or got a new target (``target_changed``)."""
+    """Tell the owner a destination was created, got a new target, or got a new signing secret.
+
+    ``action`` is ``created``, ``target_changed`` or ``secret_rotated``.
+    """
     _notify_owner(
         destination,
         NotificationType.WEBHOOK_DESTINATION_CHANGED,

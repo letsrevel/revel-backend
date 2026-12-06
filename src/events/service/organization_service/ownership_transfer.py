@@ -112,6 +112,10 @@ def apply_ownership_change(
     _pin_referral(organization, previous_owner_id)
     organization.owner = recipient
     organization.save(update_fields=["owner", "referral", "updated_at"])
+    # The new owner reviews each webhook destination first: the old owner chose where the event data goes.
+    from webhooks.service.org_destinations import disable_for_ownership_transfer  # webhooks imports events models
+
+    disable_for_ownership_transfer(organization)
 
     # The owner holds every right as owner; a staff row would only shadow it.
     OrganizationStaff.objects.filter(organization=organization, user=recipient).delete()

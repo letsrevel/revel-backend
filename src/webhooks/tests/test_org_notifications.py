@@ -14,6 +14,7 @@ from notifications.service.templates.registry import get_template
 from webhooks.models import Delivery, Destination
 from webhooks.service import org_destinations
 from webhooks.service.delivery_outcome import DrainState, disable_destination
+from webhooks.service.org_notifications import REASON_OWNERSHIP_TRANSFER, disabled_reason_code
 from webhooks.tests.helpers import SECRET, make_delivery, make_destination
 
 pytestmark = pytest.mark.django_db
@@ -155,6 +156,35 @@ def test_owner_gets_notification_rows(organization: Organization, django_capture
     assert [row.user_id for row in rows] == [organization.owner_id]
 
 
+def test_ownership_transfer_reason_code() -> None:
+    assert disabled_reason_code(REASON_OWNERSHIP_TRANSFER) == "ownership_transfer"
+    assert disabled_reason_code("disabled by an admin") == "other"
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotate_secret_notifies_owner(
+    organization: Organization, notify: MagicMock, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    dest = make_destination(scope=Destination.Scope.ORGANIZATION, organization=organization, provider="generic")
+    dest.set_credentials({"url": "https://hooks.example.com/in/abc", "secret": "whsec_old"})
+    dest.save()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        org_destinations.rotate_secret(dest, organization.owner)
+
+    notify.assert_called_once()
+    kwargs = notify.call_args.kwargs
+    assert kwargs["notification_type"] == NotificationType.WEBHOOK_DESTINATION_CHANGED
+    assert kwargs["recipients"] == [organization.owner]
+    assert kwargs["context"]["action"] == "secret_rotated"
+    assert "whsec_" not in repr(kwargs["context"])
+
+
+@pytest.fixture
+def generic_on(settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+
+
 @pytest.mark.parametrize(
     "notification_type,context",
     [
@@ -166,7 +196,12 @@ def test_owner_gets_notification_rows(organization: Organization, django_capture
             NotificationType.WEBHOOK_DESTINATION_CHANGED,
             {"action": "target_changed", "target_hint": "…/xyz"},
         ),
+        (
+            NotificationType.WEBHOOK_DESTINATION_CHANGED,
+            {"action": "secret_rotated", "target_hint": "hooks.example.com"},
+        ),
         (NotificationType.WEBHOOK_DESTINATION_DISABLED, {"reason_code": "failing"}),
+        (NotificationType.WEBHOOK_DESTINATION_DISABLED, {"reason_code": "ownership_transfer"}),
     ],
 )
 def test_templates_render(
@@ -196,13 +231,22 @@ def test_templates_render(
             template.get_telegram_body(notification),
         ):
             assert "Alerts" in body and "admin/webhooks" in body
-        marker = context.get("target_hint") or "Deliveries failed for more than 24 hours."
+        markers = {
+            "secret_rotated": "was replaced",
+            "ownership_transfer": "The owner of this organization changed.",
+        }
+        marker = (
+            markers.get(context.get("action", ""))
+            or markers.get(context.get("reason_code", ""))
+            or context.get("target_hint")
+            or "Deliveries failed for more than 24 hours."
+        )
         assert marker in html
 
 
 @pytest.mark.parametrize(
     "reason_code,contact_support",
-    [("other", True), ("gone", False), ("failing", False)],
+    [("other", True), ("gone", False), ("failing", False), ("ownership_transfer", False)],
 )
 def test_closing_sentence_depends_on_the_reason(
     organization: Organization, reason_code: str, contact_support: bool
@@ -223,3 +267,41 @@ def test_closing_sentence_depends_on_the_reason(
     for body in bodies:
         assert ("Contact Revel support" in body) is contact_support
         assert ("then enable the destination again" in body) is not contact_support
+
+
+def test_notice_goes_to_the_owner_at_send_time(
+    organization: Organization,
+    notify: MagicMock,
+    django_capture_on_commit_callbacks: t.Any,
+    django_user_model: type[RevelUser],
+) -> None:
+    """A transfer that committed after the request loaded the organization: the new owner gets the notice."""
+    dest = Destination.objects.select_related("organization").get(pk=_create(organization).pk)
+    new_owner = django_user_model.objects.create_user(username="later_owner", email="lo@example.com", password="x")
+    Organization.objects.filter(pk=organization.pk).update(owner=new_owner)  # dest.organization is now stale.
+    notify.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        org_destinations.update_destination(dest, credentials={"url": SLACK_URL + "X"}, actor=new_owner)
+
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["recipients"] == [new_owner]
+
+
+def test_notice_for_an_organization_deleted_meanwhile_is_dropped(
+    organization: Organization, notify: MagicMock, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    dest = _create(organization)
+    notify.reset_mock()
+
+    with (
+        patch("common.utils.logger") as log,
+        patch("webhooks.service.org_notifications.logger") as skip_log,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        disable_destination(dest, "gone: http_404", DrainState())
+        Organization.objects.filter(pk=organization.pk).delete()
+
+    notify.assert_not_called()
+    log.error.assert_not_called()  # A normal race, not a failed notice.
+    skip_log.info.assert_called_once_with("webhooks_owner_notification_skipped", organization_id=str(organization.pk))

@@ -35,6 +35,8 @@ GENERIC_RETRY_SCHEDULE = (
 )
 AUTO_DISABLE_FAILURES = 15
 AUTO_DISABLE_AGE = timedelta(hours=24)
+# A delivery older than this fails on a 429 instead of waiting for another pause.
+RATE_LIMITED_MAX_AGE = timedelta(hours=24)
 DEFAULT_RETRY_AFTER = 60
 MAX_RETRY_AFTER = 6 * 3600
 ACTIVE = (Delivery.Status.PENDING, Delivery.Status.SENDING)
@@ -151,6 +153,8 @@ def apply_result(
         seconds = min(max(seconds, 1), MAX_RETRY_AFTER)
         state.resume_at = now + timedelta(seconds=seconds)
         state.stop = True
+        # Fail the old rows first, so the give-back below skips them (it filters on SENDING).
+        guarded.filter(created_at__lte=now - RATE_LIMITED_MAX_AGE).update(status=Delivery.Status.FAILED, **fields)
         guarded.update(
             status=Delivery.Status.PENDING,
             attempts=F("attempts") - 1,

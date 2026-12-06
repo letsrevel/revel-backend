@@ -22,6 +22,7 @@ from webhooks.models import Delivery, Destination
 from webhooks.providers.generic import new_secret
 from webhooks.service.delivery import drain_destination
 from webhooks.service.destinations import DISABLED_BY_ADMIN
+from webhooks.service.test_send import TestResult
 from webhooks.tests.helpers import make_delivery, make_destination, response
 
 pytestmark = pytest.mark.django_db
@@ -385,6 +386,48 @@ def test_patch_partial_credentials_keep_stored_value(
     assert creds["thread_id"] == "12345"
 
 
+def test_patch_empty_thread_id_clears_it(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    """#1726: "" removes the stored thread id; null keeps it."""
+    url = f"{base}/destinations/{destination.pk}"
+    _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": "12345"}})
+    kept = _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": None}})
+    assert kept.status_code == 200, kept.content
+    assert Destination.objects.get(pk=destination.pk).get_credentials()["thread_id"] == "12345"
+
+    cleared = _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": ""}})
+    assert cleared.status_code == 200, cleared.content
+    creds = Destination.objects.get(pk=destination.pk).get_credentials()
+    assert creds.get("thread_id") is None  # Removed, not stored as "".
+    assert creds["url"]
+
+
+def test_patch_empty_timezone_resets_to_default(
+    organization_owner_client: Client, base: str, destination: Destination, settings: t.Any
+) -> None:
+    """#1726: "" resets the timezone to the default; null and absent keep it."""
+    url = f"{base}/destinations/{destination.pk}"
+    other = "America/New_York" if settings.TIME_ZONE != "America/New_York" else "Asia/Tokyo"
+    assert _call(organization_owner_client, "patch", url, {"timezone": other}).status_code == 200
+    assert _call(organization_owner_client, "patch", url, {"timezone": None}).status_code == 200
+    assert _call(organization_owner_client, "patch", url, {"name": "x"}).status_code == 200
+    destination.refresh_from_db()
+    assert destination.timezone == other
+
+    result = _call(organization_owner_client, "patch", url, {"timezone": ""})
+    assert result.status_code == 200, result.content
+    destination.refresh_from_db()
+    assert destination.timezone == settings.TIME_ZONE  # The test organization has no city.
+
+
+def test_patch_unknown_timezone_rejected(
+    organization_owner_client: Client, base: str, destination: Destination
+) -> None:
+    result = _call(organization_owner_client, "patch", f"{base}/destinations/{destination.pk}", {"timezone": "Mars/X"})
+    assert result.status_code in (400, 422)
+
+
 def test_patch_provider_mismatch(organization_owner_client: Client, base: str, destination: Destination) -> None:
     body = {"credentials": {"provider": "pushover", "app_token": APP_TOKEN, "user_key": USER_KEY}}
     result = _call(organization_owner_client, "patch", f"{base}/destinations/{destination.pk}", body)
@@ -444,6 +487,78 @@ def test_enable_resets_failures(organization_owner_client: Client, base: str, de
     assert destination.first_failure_at is None
     assert destination.paused_until is None
     assert destination.disabled_reason == ""
+
+
+def test_enable_after_a_transfer_is_for_the_owner_only(
+    organization_owner_client: Client,
+    webhook_staff_client: Client,
+    base: str,
+    organization: Organization,
+    destination: Destination,
+) -> None:
+    """#1725: staff with manage_webhooks get 403 owner_review_required; the owner can enable."""
+    from webhooks.service.org_destinations import disable_for_ownership_transfer
+
+    disable_for_ownership_transfer(organization)
+    url = f"{base}/destinations/{destination.pk}/enable"
+
+    refused = webhook_staff_client.post(url)
+    assert refused.status_code == 403, refused.content
+    assert refused.json()["code"] == "owner_review_required"
+    assert Destination.objects.get(pk=destination.pk).enabled is False
+
+    # Disabling first must not swap the reason and so lift the owner-review lock.
+    disabled = webhook_staff_client.post(f"{base}/destinations/{destination.pk}/disable")
+    assert disabled.status_code == 200, disabled.content
+    again = webhook_staff_client.post(url)
+    assert again.status_code == 403, again.content
+    assert again.json()["code"] == "owner_review_required"
+
+    assert Destination.objects.get(pk=destination.pk).disabled_reason == "disabled after an ownership transfer"
+
+    with patch("webhooks.service.org_destinations.send_test") as send:
+        tested = webhook_staff_client.post(f"{base}/destinations/{destination.pk}/test")
+    assert tested.status_code == 403, tested.content
+    assert tested.json()["code"] == "owner_review_required"
+    send.assert_not_called()
+
+    # Under review, staff change nothing: not the target, not the data it gets.
+    detail = f"{base}/destinations/{destination.pk}"
+    stored = Destination.objects.get(pk=destination.pk)
+    for body in (
+        {"credentials": _discord(DISCORD_URL_2)},
+        {"event_types": [ORG_TYPE]},
+        {"name": "Renamed"},
+    ):
+        refused_patch = _call(webhook_staff_client, "patch", detail, body)
+        assert refused_patch.status_code == 403, refused_patch.content
+        assert refused_patch.json()["code"] == "owner_review_required"
+    after = Destination.objects.get(pk=destination.pk)
+    assert (after.name, after.event_types, after.get_credentials()["url"]) == (
+        stored.name,
+        stored.event_types,
+        stored.get_credentials()["url"],
+    )
+    assert _call(organization_owner_client, "patch", detail, {"name": "Reviewed"}).status_code == 200
+
+    with patch("webhooks.service.org_destinations.send_test", return_value=TestResult(ok=True, status=200)) as send:
+        assert organization_owner_client.post(f"{base}/destinations/{destination.pk}/test").status_code == 200
+    send.assert_called_once()
+
+    allowed = organization_owner_client.post(url)
+    assert allowed.status_code == 200, allowed.content
+    assert Destination.objects.get(pk=destination.pk).enabled is True
+
+
+def test_staff_can_delete_a_destination_under_owner_review(
+    webhook_staff_client: Client, base: str, organization: Organization, destination: Destination
+) -> None:
+    """A delete sends nothing anywhere, so it stays open to staff during the owner's review (#1725)."""
+    from webhooks.service.org_destinations import disable_for_ownership_transfer
+
+    disable_for_ownership_transfer(organization)
+    assert webhook_staff_client.delete(f"{base}/destinations/{destination.pk}").status_code == 204
+    assert not Destination.objects.filter(pk=destination.pk).exists()
 
 
 @pytest.mark.parametrize("client_fixture", ["organization_owner_client", "webhook_staff_client"])

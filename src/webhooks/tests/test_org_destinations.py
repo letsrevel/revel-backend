@@ -12,6 +12,7 @@ from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from freezegun import freeze_time
 
+from accounts.models import RevelUser
 from common.safe_http import BlockedTargetError, UnresolvableHostError
 from events.models import Organization
 from webhooks.attendee_names import may_share_attendee_name
@@ -22,13 +23,14 @@ from webhooks.exceptions import (
     DestinationLimitError,
     DisabledByOperatorError,
     InvalidEventTypesError,
+    OwnerReviewRequiredError,
     ProviderMismatchError,
 )
-from webhooks.models import Destination
+from webhooks.models import Delivery, Destination
 from webhooks.service import destinations as destination_service
 from webhooks.service import org_destinations
 from webhooks.service.test_send import send_test
-from webhooks.tests.helpers import make_destination, response
+from webhooks.tests.helpers import make_delivery, make_destination, response
 from webhooks.types import InvalidCredentialsError
 
 pytestmark = pytest.mark.django_db
@@ -606,8 +608,8 @@ def test_url_patch_racing_a_rotation_cannot_bring_the_old_secret_back(organizati
     rotated: list[str] = []
     real_apply = org_destinations._apply_credentials
 
-    def apply_then_rotate(destination: Destination, credentials: dict[str, t.Any]) -> None:
-        real_apply(destination, credentials)  # The merge is done on the old secret.
+    def apply_then_rotate(destination: Destination, credentials: dict[str, t.Any], **kwargs: t.Any) -> None:
+        real_apply(destination, credentials, **kwargs)  # The merge is done on the old secret.
         rotated.append(org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), None))
 
     with patch.object(org_destinations, "_apply_credentials", apply_then_rotate):
@@ -640,11 +642,12 @@ def test_credential_edit_inside_the_window_keeps_the_previous_secret(organizatio
 
 
 @pytest.mark.usefixtures("generic_on")
-def test_rotation_and_secret_never_reach_the_owner_alert(organization: Organization) -> None:
+def test_rotation_tells_the_owner_without_the_secret(organization: Organization) -> None:
     dest = _create_generic(organization)
     with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
-        org_destinations.rotate_secret(dest, None)
-    notify.assert_not_called()
+        secret = org_destinations.rotate_secret(dest, None)
+    notify.assert_called_once_with(dest, "secret_rotated")
+    assert secret not in str(notify.mock_calls)
 
 
 @pytest.mark.usefixtures("generic_on")
@@ -656,3 +659,210 @@ def test_rotation_log_has_ids_only(organization: Organization) -> None:
         "webhooks_secret_rotated", destination_id=str(dest.pk), actor_id=str(organization.owner.pk)
     )
     assert secret not in str(log.mock_calls)
+
+
+def _org_destination(organization: Organization, **kwargs: t.Any) -> Destination:
+    return make_destination(scope=Destination.Scope.ORGANIZATION, organization=organization, **kwargs)
+
+
+def test_disable_for_ownership_transfer_disables_and_skips_open_deliveries(organization: Organization) -> None:
+    first = _org_destination(organization, name="one")
+    second = _org_destination(organization, name="two")
+    delivery = make_delivery(first)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 2
+
+    for dest in (first, second):
+        dest.refresh_from_db()
+        assert dest.enabled is False
+        assert dest.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER
+    delivery.refresh_from_db()
+    assert delivery.status == Delivery.Status.SKIPPED
+
+
+def test_disable_for_ownership_transfer_marks_disabled_ones_keeps_admin_lock_and_is_idempotent(
+    organization: Organization,
+) -> None:
+    by_admin = _org_destination(organization, name="admin")
+    by_org = _org_destination(organization, name="org")
+    live = _org_destination(organization, name="live")
+    destination_service.set_enabled(by_admin, False, reason=destination_service.DISABLED_BY_ADMIN)
+    destination_service.set_enabled(by_org, False, reason=destination_service.DISABLED_BY_ORGANIZATION)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 1
+    assert org_destinations.disable_for_ownership_transfer(organization) == 0
+
+    by_admin.refresh_from_db()
+    by_org.refresh_from_db()
+    live.refresh_from_db()
+    assert by_admin.disabled_reason == destination_service.DISABLED_BY_ADMIN
+    assert by_org.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER  # Owner review, no notice.
+    assert by_org.enabled is False
+    assert live.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER
+
+
+def test_disable_for_ownership_transfer_leaves_operator_and_other_org_destinations(organization: Organization) -> None:
+    operator = make_destination()
+    other_org = Organization.objects.create(name="Other", slug="other", owner=organization.owner)
+    other = _org_destination(other_org)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 0
+
+    for dest in (operator, other):
+        dest.refresh_from_db()
+        assert dest.enabled is True
+
+
+def test_update_generic_is_404_while_the_flag_is_off(organization: Organization, settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with pytest.raises(Http404):
+        org_destinations.update_destination(dest, name="Renamed")
+    assert Destination.objects.get(pk=dest.pk).name == "n"
+
+
+def test_rotate_secret_is_404_while_the_flag_is_off(organization: Organization, settings: t.Any) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    before = Destination.objects.get(pk=dest.pk).get_credentials()
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with pytest.raises(Http404):
+        org_destinations.rotate_secret(dest, organization.owner)
+    assert Destination.objects.get(pk=dest.pk).get_credentials() == before
+
+
+@pytest.mark.parametrize("call", ["enable", "test"])
+def test_enable_and_test_generic_are_404_while_the_flag_is_off(
+    organization: Organization, settings: t.Any, call: str
+) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    org_destinations.disable_destination(dest)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with patch.object(org_destinations, "send_test") as send:
+        with pytest.raises(Http404):
+            if call == "enable":
+                org_destinations.enable_destination(dest)
+            else:
+                org_destinations.test_destination(dest)
+    send.assert_not_called()
+    assert Destination.objects.get(pk=dest.pk).enabled is False
+
+
+def test_transfer_disables_a_hidden_generic_destination_without_a_notice(
+    organization: Organization, settings: t.Any
+) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with patch.object(org_destinations, "notify_destination_disabled") as notify:
+        assert org_destinations.disable_for_ownership_transfer(organization) == 1
+    notify.assert_not_called()
+    assert Destination.objects.get(pk=dest.pk).enabled is False
+
+
+def test_create_tells_the_current_owner_when_the_owner_changed_meanwhile(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """A create that read the organization before a transfer committed notifies the new owner, not the old one."""
+    stale = Organization.objects.get(pk=organization.pk)
+    new_owner = django_user_model.objects.create_user(username="new_owner", email="new@example.com", password="x")
+    Organization.objects.filter(pk=organization.pk).update(owner=new_owner)
+
+    with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
+        dest = _create(stale)
+    notify.assert_called_once()
+    assert notify.call_args.args[0].organization.owner_id == new_owner.pk
+    assert dest.organization_id == organization.pk
+
+
+def test_after_a_transfer_only_the_owner_can_enable(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    dest = _org_destination(organization)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff2", email="s2@example.com", password="x")
+
+    for actor in (staff, None):
+        with pytest.raises(OwnerReviewRequiredError):
+            org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), actor)
+        assert Destination.objects.get(pk=dest.pk).enabled is False
+
+    org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), organization.owner)
+    dest.refresh_from_db()
+    assert dest.enabled is True
+    assert dest.disabled_reason == ""
+    # After the owner's review the usual staff rules apply again.
+    org_destinations.disable_destination(dest)
+    org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), staff)
+    assert Destination.objects.get(pk=dest.pk).enabled is True
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotate_under_owner_review_is_for_the_owner_only(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    dest = _create_generic(organization)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff3", email="s3@example.com", password="x")
+    before = Destination.objects.get(pk=dest.pk).get_credentials()["secret"]
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), staff)
+    assert Destination.objects.get(pk=dest.pk).get_credentials()["secret"] == before
+
+    new = org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), organization.owner)
+    assert Destination.objects.get(pk=dest.pk).get_credentials()["secret"] == new
+
+
+def test_update_rechecks_the_owner_review_on_the_locked_row(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """A transfer that commits after the caller read the row still stops a staff change (no credentials)."""
+    dest = _org_destination(organization, name="before")
+    stale = Destination.objects.get(pk=dest.pk)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff4", email="s4@example.com", password="x")
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.update_destination(stale, name="after", actor=staff)
+    assert Destination.objects.get(pk=dest.pk).name == "before"
+
+
+def test_staff_patch_under_owner_review_is_403_before_validation(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    dest = _org_destination(organization)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff5", email="s5@example.com", password="x")
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.update_destination(Destination.objects.get(pk=dest.pk), event_types=["bogus"], actor=staff)
+
+
+def test_a_destination_deleted_meanwhile_is_404(organization: Organization) -> None:
+    stale = _org_destination(organization)
+    Destination.objects.filter(pk=stale.pk).delete()
+
+    with pytest.raises(Http404):
+        org_destinations.enable_destination(stale, organization.owner)
+
+
+@pytest.mark.usefixtures("generic_on")
+@pytest.mark.parametrize("call", ["update", "rotate", "disable"])
+def test_writes_to_a_destination_deleted_meanwhile_are_404(organization: Organization, call: str) -> None:
+    stale = _create_generic(organization)
+    Destination.objects.filter(pk=stale.pk).delete()
+
+    with pytest.raises(Http404):
+        if call == "update":
+            org_destinations.update_destination(stale, name="x", actor=organization.owner)
+        elif call == "rotate":
+            org_destinations.rotate_secret(stale, organization.owner)
+        else:
+            org_destinations.disable_destination(stale)

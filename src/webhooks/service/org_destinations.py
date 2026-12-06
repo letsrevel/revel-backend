@@ -5,6 +5,7 @@ A create and a target change tell the organization owner (see ``org_notification
 
 import datetime
 import typing as t
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -25,6 +26,7 @@ from webhooks.exceptions import (
     DestinationLimitError,
     DisabledByOperatorError,
     InvalidEventTypesError,
+    OwnerReviewRequiredError,
     ProviderMismatchError,
 )
 from webhooks.models import Destination
@@ -34,12 +36,19 @@ from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice
 from webhooks.service.destinations import (
     DISABLED_BY_ADMIN,
     DISABLED_BY_ORGANIZATION,
+    DISABLED_BY_OWNERSHIP_TRANSFER,
     apply_credentials,
     enable_restamping,
     lock_enabled_state,
     set_enabled,
 )
-from webhooks.service.org_notifications import ACTION_CREATED, ACTION_TARGET_CHANGED, notify_destination_changed
+from webhooks.service.org_notifications import (
+    ACTION_CREATED,
+    ACTION_SECRET_ROTATED,
+    ACTION_TARGET_CHANGED,
+    notify_destination_changed,
+    notify_destination_disabled,
+)
 from webhooks.service.test_send import TestResult, send_test
 
 logger = structlog.get_logger(__name__)
@@ -49,6 +58,12 @@ SECRET_ROTATION_WINDOW = datetime.timedelta(hours=24)
 
 def _operator_locked() -> DisabledByOperatorError:
     return DisabledByOperatorError(str(_("A Revel admin disabled this destination. Contact Revel support.")))
+
+
+def _require_generic_enabled(destination: Destination) -> None:
+    """Raise Http404 for a generic destination while ``WEBHOOKS_GENERIC_ENABLED`` is off."""
+    if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+        raise Http404
 
 
 def subscribable_org_event_types() -> frozenset[str]:
@@ -77,10 +92,18 @@ def _target_credentials(credentials: dict[str, t.Any]) -> dict[str, t.Any]:
     return {k: v for k, v in credentials.items() if k not in _NON_TARGET_KEYS}
 
 
-def _apply_credentials(destination: Destination, credentials: dict[str, t.Any]) -> None:
-    """Run ``apply_credentials``; a Pushover that cannot be reached becomes a 503 with a stable code."""
+# Optional credential keys that an empty string clears on update (#1726). A blank required key keeps its value.
+_CLEARABLE_KEYS = frozenset({"thread_id"})
+
+
+def _apply_credentials(destination: Destination, credentials: dict[str, t.Any], *, clearable: bool = False) -> None:
+    """Run ``apply_credentials``; a Pushover that cannot be reached becomes a 503 with a stable code.
+
+    With ``clearable``, an empty string for an optional key (``thread_id``) removes the stored value.
+    """
+    clear = [key for key in _CLEARABLE_KEYS if credentials.get(key) == ""] if clearable else []
     try:
-        apply_credentials(destination, credentials)
+        apply_credentials(destination, credentials, clear=clear)
     except SafeHTTPError:
         raise CredentialsCheckUnavailableError(
             str(_("The provider could not be reached to check the credentials. Try again later."))
@@ -241,7 +264,8 @@ def create_destination(
         destination.set_credentials({"secret": new_secret()})
     _apply_credentials(destination, credentials)
     with transaction.atomic():
-        Organization.objects.select_for_update().get(pk=organization.pk)
+        # The locked row carries the current owner: a transfer that committed meanwhile must get the notice.
+        destination.organization = Organization.objects.select_for_update().get(pk=organization.pk)
         count = organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).count()
         if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
             raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))
@@ -282,6 +306,9 @@ def update_destination(
     Submitted credentials are merged over the stored ones. Return True when the credentials (so the target)
     changed after normalisation.
 
+    None leaves a field unchanged. An empty string clears an optional field (#1726): ``timezone_name`` goes back to
+    ``default_timezone`` and a Discord ``thread_id`` is removed.
+
     ``provider`` is the provider the submitted credentials are for, when the caller knows it.
 
     Raises:
@@ -293,9 +320,14 @@ def update_destination(
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
         DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
+            Nothing is saved.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
+    _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
+    _require_owner_review(destination, actor)  # First: before validation and the online credential check.
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     new_event_types = validate_event_types(event_types) if event_types is not None else None
@@ -303,12 +335,13 @@ def update_destination(
     if credentials is not None:
         snapshot = destination.get_credentials()
         # The online Pushover check runs here, outside the row lock.
-        _apply_credentials(destination, credentials)
+        _apply_credentials(destination, credentials, clearable=True)
         target_changed = _target_credentials(destination.get_credentials()) != _target_credentials(snapshot)
     with transaction.atomic():
         locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        _require_owner_review(destination, actor)  # On the locked row: a transfer may have started meanwhile.
         if credentials is not None:
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
@@ -321,7 +354,11 @@ def update_destination(
             values={
                 "summary_cadence": summary_cadence,
                 "summary_hour": summary_hour,
-                "timezone": timezone_name,
+                "timezone": (
+                    default_timezone(t.cast(Organization, destination.organization))
+                    if timezone_name == ""
+                    else timezone_name
+                ),
                 "send_empty_summary": send_empty_summary,
             },
             include_attendee_names=include_attendee_names,
@@ -346,13 +383,17 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
     Raises:
         ProviderMismatchError: The destination is not a generic one.
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
+    _require_generic_enabled(destination)
     if destination.provider != Destination.Provider.GENERIC:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     with transaction.atomic():
         locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        _require_owner_review(destination, actor)
         credentials = locked.get_credentials()
         secret = new_secret()
         credentials["previous_secret"] = credentials["secret"]
@@ -361,48 +402,118 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
         destination.set_credentials(credentials)
         destination._change_reason = "secret rotated"  # type: ignore[attr-defined]  # simple_history reads it.
         destination.save(update_fields=["credentials", "updated_at"])
+        notify_destination_changed(destination, ACTION_SECRET_ROTATED)
     logger.info(
         "webhooks_secret_rotated", destination_id=str(destination.pk), actor_id=str(actor.pk) if actor else None
     )
     return secret
 
 
-def enable_destination(destination: Destination) -> None:
+def _require_owner_review(destination: Destination, actor: RevelUser | None) -> None:
+    """Refuse anyone but the current owner while an ownership transfer holds the destination for review.
+
+    Raises:
+        OwnerReviewRequiredError: The transfer reason is set and ``actor`` is not the owner.
+    """
+    if destination.disabled_reason != DISABLED_BY_OWNERSHIP_TRANSFER:
+        return
+    owner_id = Organization.objects.values_list("owner_id", flat=True).get(pk=t.cast(UUID, destination.organization_id))
+    if actor is None or actor.pk != owner_id:
+        raise OwnerReviewRequiredError(
+            str(_("The organization owner must review this destination and enable it after the transfer."))
+        )
+
+
+def enable_destination(destination: Destination, actor: RevelUser | None = None) -> None:
     """Enable a destination for its organization and clear its failure counters and pause.
+
+    After an ownership transfer only the current owner may enable it (the reason is checked on the locked row).
+    Once enabled, the reason is cleared and the usual staff rules apply again.
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        OwnerReviewRequiredError: An ownership transfer disabled it and ``actor`` is not the owner. Nothing is saved.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
+    _require_generic_enabled(destination)
     with transaction.atomic():
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        _require_owner_review(destination, actor)
         enable_restamping(destination)
 
 
 def disable_destination(destination: Destination) -> None:
     """Disable a destination for its organization. Its open deliveries are skipped.
 
-    A destination a Revel admin disabled keeps that reason, so the organization cannot lift the lock.
+    A destination a Revel admin disabled, or one waiting for the owner's review after a transfer, keeps that reason,
+    so the organization cannot lift the lock by disabling first.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
     """
     with transaction.atomic():
         lock_enabled_state(destination)
-        if destination.disabled_reason == DISABLED_BY_ADMIN:
+        if destination.disabled_reason in (DISABLED_BY_ADMIN, DISABLED_BY_OWNERSHIP_TRANSFER):
             return
         set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
 
 
-def test_destination(destination: Destination) -> TestResult:
+def test_destination(destination: Destination, actor: RevelUser | None = None) -> TestResult:
     """Send a test notification now, with a total budget of 5 s.
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is sent.
+        OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
+    _require_generic_enabled(destination)
+    # Read the committed reason without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
+    reason = Destination.objects.filter(pk=destination.pk).values_list("disabled_reason", flat=True).first()
+    if reason is None:  # Deleted meanwhile.
+        raise Http404
+    destination.disabled_reason = reason
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
+    _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.
     return send_test(destination, total_timeout=5.0)
 
 
 def delete_destination(destination: Destination) -> None:
     """Delete a destination. Its deliveries go with it (cascade) and the history keeps a row."""
     destination.delete()
+
+
+def disable_for_ownership_transfer(organization: Organization) -> int:
+    """Put every organization destination under the review of the new owner. Return the count disabled.
+
+    Call it inside the transaction that saves the new owner. All destinations of the organization are locked in one
+    query, in primary-key order, so a concurrent enable or delete either finishes first or waits for the transfer.
+    An enabled destination is disabled, and the new owner gets one notice for each. A destination that was already
+    disabled (not by a Revel admin) gets the transfer reason without a notice, so only the owner can enable it
+    (``enable_destination``). A generic destination that is hidden (``WEBHOOKS_GENERIC_ENABLED`` off) is disabled
+    without a notice: the owner cannot see it yet. A destination a Revel admin disabled keeps that reason.
+    This never enables a destination.
+    """
+    locked = (
+        Destination.objects.select_for_update(no_key=True)
+        .filter(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        .order_by("pk")
+    )
+    disabled = 0
+    for destination in locked:
+        if destination.disabled_reason in (DISABLED_BY_ADMIN, DISABLED_BY_OWNERSHIP_TRANSFER):
+            continue
+        if not destination.enabled:
+            destination.disabled_reason = DISABLED_BY_OWNERSHIP_TRANSFER
+            destination.save(update_fields=["disabled_reason", "updated_at"])
+            continue
+        set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)
+        disabled += 1
+        if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+            continue
+        destination.organization = organization  # Saves a query for the notice context; send() reads the owner.
+        notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)
+    logger.info("webhooks_disabled_for_ownership_transfer", disabled=disabled)
+    return disabled

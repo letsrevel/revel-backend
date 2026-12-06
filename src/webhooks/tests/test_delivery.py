@@ -14,7 +14,7 @@ from common.safe_http import BlockedTargetError, SafeNetworkError, SafeTimeoutEr
 from webhooks.models import Delivery, Destination
 from webhooks.providers.registry import get_provider
 from webhooks.service.delivery import _Drain, drain_destination
-from webhooks.service.delivery_outcome import RETRY_SCHEDULE, DrainState, Result, apply_result
+from webhooks.service.delivery_outcome import RATE_LIMITED_MAX_AGE, RETRY_SCHEDULE, DrainState, Result, apply_result
 from webhooks.tests.helpers import SECRET, URL, embeds, make_deliveries, make_delivery, make_destination, response
 from webhooks.types import Outcome, RenderedItem
 
@@ -251,6 +251,26 @@ def test_rate_limit_stops_the_rest_of_the_drain(send: MagicMock) -> None:
 
     assert send.call_count == 1
     assert Delivery.objects.filter(status="pending", attempts=0).count() == 12
+
+
+def test_rate_limited_fails_deliveries_older_than_a_day_and_gives_back_the_rest(send: MagicMock) -> None:
+    """A 429 fails a delivery older than 24 h and keeps its attempt. A young one is given back. The pause applies."""
+    dest = make_destination()
+    old = make_delivery(dest, "old", status="sending", attempts=3)
+    young = make_delivery(dest, "young", status="sending", attempts=1)
+    Delivery.objects.filter(pk=old.pk).update(created_at=T0 - RATE_LIMITED_MAX_AGE)
+    state = DrainState()
+
+    apply_result(dest, (old.id, young.id), Result(Outcome.RATE_LIMITED, 429, "http_429", 1, 5), state, T0)
+
+    old.refresh_from_db()
+    young.refresh_from_db()
+    dest.refresh_from_db()
+    assert (old.status, old.attempts, old.error_class) == ("failed", 3, "http_429")
+    assert (young.status, young.attempts, young.next_attempt_at) == ("pending", 0, T0 + timedelta(seconds=5))
+    assert (state.stop, state.resume_at) == (True, T0 + timedelta(seconds=5))
+    assert dest.paused_until == T0 + timedelta(seconds=5)
+    assert (dest.consecutive_failures, dest.first_failure_at) == (0, None)
 
 
 def test_gone_disables_the_destination_and_skips_open_deliveries(send: MagicMock) -> None:
