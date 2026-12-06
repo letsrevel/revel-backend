@@ -1,5 +1,6 @@
 """Offline join: member withdraw, staff notice on direct joins, and the never-paid cancel notification."""
 
+import re
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
@@ -249,7 +250,8 @@ def test_offline_joined_renders_in_every_channel(
     assert "awaiting payment" in title
     assert org.name in subject
     for channel, body in bodies.items():
-        assert nonmember_user.display_name in body, channel
+        # Markdown channels escape the name's markup characters (#1719); compare the text a reader sees.
+        assert nonmember_user.display_name in re.sub(r"\\([\\`*_\[\]~])", r"\1", body), channel
         assert "tab=subscriptions" in body.replace("&amp;", "&"), channel
         assert "awaiting payment" in body, channel
 

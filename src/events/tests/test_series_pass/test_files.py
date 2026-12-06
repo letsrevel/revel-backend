@@ -164,6 +164,14 @@ class TestComputeContentHash:
         held_pass.user.language = "en"
         assert series_pass_file_service.compute_content_hash(held_pass) == hash_en
 
+    def test_changes_when_a_covered_event_becomes_open_ended(self, held_pass: HeldSeriesPass) -> None:
+        """A pass cached before the end was hidden (#1722) must be regenerated, with no timestamp bump."""
+        hash_before = series_pass_file_service.compute_content_hash(held_pass)
+
+        Event.objects.filter(pk__in=held_pass.series_pass.tier_links.values("event_id")).update(is_open_ended=True)
+
+        assert series_pass_file_service.compute_content_hash(held_pass) != hash_before
+
     def test_returns_deterministic_hex_string(self, held_pass: HeldSeriesPass) -> None:
         """Hash should be deterministic for the same held pass state."""
         hash1 = series_pass_file_service.compute_content_hash(held_pass)

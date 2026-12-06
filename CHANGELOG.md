@@ -9,6 +9,12 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Notifications: an open-ended event no longer shows an end time in the app, email, Telegram, the calendar file or the Apple and Google wallet passes (#1722).
+- Notifications: user-supplied names (organization, event, series, tier, user) show as plain text in the app, email and Telegram. Markdown, links and HTML in a name no longer take effect (#1719).
+- Email log: the stored copy of an email no longer holds the secret part of one-time links, such as reset, verification, invitation, unsubscribe and ownership-transfer links. The email that is sent is unchanged (#1723).
+
 ## [3.8.0] - 2026-12-06
 
 ### Added

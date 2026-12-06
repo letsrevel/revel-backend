@@ -227,3 +227,34 @@ def test_payload_objects_carry_powered_by_link(
     expected = {"uris": [{"id": "powered_by", "uri": "https://letsrevel.io", "description": "Powered by Revel"}]}
     assert build_ticket_payload(ticket)["eventTicketObjects"][0]["linksModuleData"] == expected
     assert build_series_pass_payload(held_pass)["eventTicketObjects"][0]["linksModuleData"] == expected
+
+
+def test_open_ended_event_class_has_no_end_time(google_wallet_configured_settings: None, ticket: Ticket) -> None:
+    """The class dateTime carries only the start for an open-ended event (#1722)."""
+    ticket.event.is_open_ended = True
+    ticket.event.save()
+
+    cls = build_ticket_payload(ticket)["eventTicketClasses"][0]
+
+    assert "start" in cls["dateTime"]
+    assert "end" not in cls["dateTime"]
+
+
+def test_timed_event_class_keeps_end_time(google_wallet_configured_settings: None, ticket: Ticket) -> None:
+    cls = build_ticket_payload(ticket)["eventTicketClasses"][0]
+
+    assert "end" in cls["dateTime"]
+
+
+def test_open_ended_ticket_uses_its_own_class_and_object_ids(
+    google_wallet_configured_settings: None, ticket: Ticket
+) -> None:
+    """Google serves a saved ID unchanged, so a changed end display needs new IDs (#1722); timed IDs stay."""
+    timed = build_ticket_payload(ticket)
+    ticket.event.is_open_ended = True
+    ticket.event.save()
+    open_ended = build_ticket_payload(ticket)
+
+    assert open_ended["eventTicketClasses"][0]["id"] == timed["eventTicketClasses"][0]["id"] + "-open"
+    assert open_ended["eventTicketObjects"][0]["id"] == timed["eventTicketObjects"][0]["id"] + "-open"
+    assert open_ended["eventTicketObjects"][0]["classId"] == open_ended["eventTicketClasses"][0]["id"]

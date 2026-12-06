@@ -13,7 +13,7 @@ from django.db import transaction
 
 from accounts.models import RevelUser
 from events.models import Event, EventSeries
-from events.utils import format_event_datetime, get_event_timezone
+from events.utils import format_event_datetime, format_event_end, get_event_timezone
 from events.utils.frontend_urls import frontend_base_url_for
 from events.utils.membership_access import visible_member_user_ids
 from notifications.enums import NotificationType
@@ -28,7 +28,7 @@ from notifications.service.preferences import get_or_create_preferences
 logger = structlog.get_logger(__name__)
 
 # Re-export for backward compatibility with existing imports
-__all__ = ["format_event_datetime", "get_event_timezone"]
+__all__ = ["format_event_datetime", "format_event_end", "get_event_timezone"]
 
 
 def get_event_location_for_user(event: Event, user: RevelUser | AnonymousUser) -> tuple[str, str]:
@@ -128,7 +128,7 @@ def notify_event_opened(event: Event) -> int:
 
     # Format dates in event's timezone
     event_start_formatted = format_event_datetime(event.start, event)
-    event_end_formatted = format_event_datetime(event.end, event)
+    event_end_formatted = format_event_end(event)
 
     # Format registration opens date if available
     registration_opens_at = None
@@ -163,7 +163,6 @@ def notify_event_opened(event: Event) -> int:
             "event_description": event.description or "",
             "event_start": event.start.isoformat() if event.start else "",
             "event_start_formatted": event_start_formatted,
-            "event_end": event.end.isoformat() if event.end else "",
             "event_location": event_location,
             "event_url": frontend_url,
             "organization_id": str(event.organization.id),
@@ -174,6 +173,7 @@ def notify_event_opened(event: Event) -> int:
         }
 
         if event_end_formatted:
+            context["event_end"] = event.end.isoformat()
             context["event_end_formatted"] = event_end_formatted
         if registration_opens_at:
             context["registration_opens_at"] = registration_opens_at

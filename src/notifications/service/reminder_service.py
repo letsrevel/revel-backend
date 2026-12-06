@@ -13,7 +13,11 @@ from events.models import Event, EventRSVP, Ticket
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.enums import NotificationType
 from notifications.models import Notification
-from notifications.service.notification_helpers import format_event_datetime, get_event_location_for_user
+from notifications.service.notification_helpers import (
+    format_event_datetime,
+    format_event_end,
+    get_event_location_for_user,
+)
 from notifications.service.preferences import get_or_create_preferences
 from notifications.signals import notification_requested
 
@@ -109,7 +113,7 @@ class EventReminderService:
         """
         event_url = f"{self.frontend_base_url or frontend_base_url_for(event.organization)}/events/{event.id}"
         event_start_formatted = format_event_datetime(event.start, event)
-        event_end_formatted = format_event_datetime(event.end, event) or None
+        event_end_formatted = format_event_end(event) or None
 
         context: dict[str, t.Any] = {
             "event_id": str(event.id),

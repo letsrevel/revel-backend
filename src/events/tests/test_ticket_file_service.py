@@ -83,6 +83,15 @@ def ticket_with_tier(future_event: Event, owner: RevelUser, tier: TicketTier) ->
 class TestComputeContentHash:
     """Tests for ticket_file_service.compute_content_hash."""
 
+    def test_changes_when_event_becomes_open_ended_without_a_timestamp_bump(self, ticket_with_tier: Ticket) -> None:
+        """A pass cached before the end was hidden (#1722) must be regenerated; timed hashes stay valid."""
+        before = ticket_file_service.compute_content_hash(ticket_with_tier)
+
+        Event.objects.filter(pk=ticket_with_tier.event_id).update(is_open_ended=True)
+        ticket_with_tier.event.refresh_from_db()
+
+        assert ticket_file_service.compute_content_hash(ticket_with_tier) != before
+
     def test_returns_deterministic_hex_string(self, ticket_with_tier: Ticket) -> None:
         """Hash should be deterministic for the same ticket state."""
         hash1 = ticket_file_service.compute_content_hash(ticket_with_tier)

@@ -14,6 +14,7 @@ from events.utils.frontend_urls import frontend_base_url_for
 from notifications.enums import NotificationType
 from notifications.service.notification_helpers import (
     format_event_datetime,
+    format_event_end,
     get_event_location_for_user,
     notify_org_staff,
 )
@@ -42,26 +43,30 @@ def handle_invitation_save(
         frontend_base_url = frontend_base_url_for(event.organization)
         frontend_url = f"{frontend_base_url}/events/{event.id}"
 
+        context: dict[str, t.Any] = {
+            "invitation_id": str(instance.id),
+            "event_id": str(event.id),
+            "event_name": event.name,
+            "invitation_message": instance.custom_message or "",
+            "event_start": event.start.isoformat() if event.start else "",
+            "event_start_formatted": format_event_datetime(event.start, event),
+            "event_location": event_location,
+            "organization_id": str(event.organization.id),
+            "organization_name": event.organization.name,
+            "rsvp_required": not event.requires_ticket,
+            "tickets_required": event.requires_ticket,
+            "event_url": frontend_url,
+        }
+        # An open-ended event has no end to show: leave the keys out (#1722).
+        if event_end_formatted := format_event_end(event):
+            context["event_end"] = event.end.isoformat()
+            context["event_end_formatted"] = event_end_formatted
+
         notification_requested.send(
             sender=sender,
             user=instance.user,
             notification_type=NotificationType.INVITATION_RECEIVED,
-            context={
-                "invitation_id": str(instance.id),
-                "event_id": str(event.id),
-                "event_name": event.name,
-                "invitation_message": instance.custom_message or "",
-                "event_start": event.start.isoformat() if event.start else "",
-                "event_end": event.end.isoformat() if event.end else "",
-                "event_start_formatted": format_event_datetime(event.start, event),
-                "event_end_formatted": format_event_datetime(event.end, event),
-                "event_location": event_location,
-                "organization_id": str(event.organization.id),
-                "organization_name": event.organization.name,
-                "rsvp_required": not event.requires_ticket,
-                "tickets_required": event.requires_ticket,
-                "event_url": frontend_url,
-            },
+            context=context,
         )
 
     transaction.on_commit(send_invitation_notification)

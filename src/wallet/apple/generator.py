@@ -99,6 +99,7 @@ class PassData:
     venue_name: str | None = None  # Venue name for front of pass
     sector_name: str | None = None
     seat_label: str | None = None
+    event_end_hidden: bool = False  # open-ended event: the back field shows no end (#1722)
     # Fiscal lines from the organizer's country policy (EU layer 1); tickets only.
     compliance_fields: list[TicketComplianceField] = field(default_factory=list)
 
@@ -330,6 +331,7 @@ class ApplePassGenerator:
             event_name=series_pass.name,
             event_start=window.start,
             event_end=window.end,
+            event_end_hidden=window.end_hidden,
             event_tz=window.tz,
             address=window.address,
             ticket_tier=_("Series Pass"),
@@ -366,6 +368,7 @@ class ApplePassGenerator:
             event_name=event.name,
             event_start=event.start,
             event_end=event.end,
+            event_end_hidden=event.is_open_ended,
             event_tz=get_event_timezone(event),
             address=location.address,
             ticket_tier=ticket.tier.name,
@@ -535,6 +538,16 @@ class ApplePassGenerator:
 
         return json.dumps(pass_dict, indent=2).encode("utf-8")
 
+    @staticmethod
+    def _event_times_text(data: PassData) -> str:
+        """Return the back-field time lines; an open-ended event has no end line."""
+        text = _("Start: {start}\nEnd: {end}").format(
+            start=format_date_full(data.event_start, tz=data.event_tz),
+            end=format_date_full(data.event_end, tz=data.event_tz),
+        )
+        # Reuse the existing two-line msgid and keep line one: no new catalog entry (the end is internal, #1722).
+        return text.split("\n", 1)[0] if data.event_end_hidden else text
+
     def _build_back_fields(self, data: PassData) -> list[dict[str, str]]:
         """Build the back fields for the pass."""
         fields: list[dict[str, str]] = [
@@ -549,13 +562,7 @@ class ApplePassGenerator:
             {
                 "key": "event_details",
                 "label": _("Event Details"),
-                "value": (
-                    f"{data.event_name}\n\n"
-                    + _("Start: {start}\nEnd: {end}").format(
-                        start=format_date_full(data.event_start, tz=data.event_tz),
-                        end=format_date_full(data.event_end, tz=data.event_tz),
-                    )
-                ),
+                "value": f"{data.event_name}\n\n" + self._event_times_text(data),
             }
         )
 

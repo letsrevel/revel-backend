@@ -153,6 +153,17 @@ def format_event_datetime(
         return date_format(dt_in_event_tz, fmt or default_date_format())
 
 
+def format_event_end(event: "models.Event", fmt: str | None = None) -> str:
+    """Format the event end for display, or return an empty string when it must not be shown.
+
+    An open-ended event stores an internal ``end`` (start + 24 h) that is only an operational
+    horizon. It must never reach attendees, so this returns ``""`` for it (#1722).
+    """
+    if event.is_open_ended:
+        return ""
+    return format_event_datetime(event.end, event, fmt)
+
+
 def format_organization_datetime(
     dt: datetime | None,
     org: "Organization",

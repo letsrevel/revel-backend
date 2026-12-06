@@ -28,6 +28,7 @@ from django.utils.translation import gettext_lazy as _
 
 from accounts.models import RevelUser
 from common.email_backend import is_erased_address
+from common.email_redaction import redact_link_tokens
 from common.models import EmailLog, FileExport, FileUploadAudit, QuarantinedFile, SiteSettings
 from common.thumbnails.config import THUMBNAIL_CONFIGS
 from common.thumbnails.files import delete_unreferenced_files_after_commit, detach_image_everywhere, named_paths
@@ -225,9 +226,10 @@ def send_email(
         email_logs: list[EmailLog] = []
         for recipient in recipients:
             el = EmailLog(to=recipient, subject=subject)
-            el.set_body(body=body)
+            # The log keeps no live one-time link (#1723); the message sent above is unchanged.
+            el.set_body(body=redact_link_tokens(body))
             if html_body:  # pragma: no branch
-                el.set_html(html_body=html_body)
+                el.set_html(html_body=redact_link_tokens(html_body))
             email_logs.append(el)
         EmailLog.objects.bulk_create(email_logs)
 

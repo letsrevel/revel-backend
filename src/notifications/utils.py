@@ -33,6 +33,70 @@ def _escape_markdown(text: str) -> str:
     return _MARKDOWN_SPECIAL_CHARS.sub(r"\\\1", text)
 
 
+# Inline markup that can turn a user-supplied name into a link or emphasis (#1719). A narrow set on
+# purpose: every escaped character is a backslash in the digest plain-text copy (see digest.py).
+_NAME_MARKUP_CHARS = re.compile(r"([\\`*_\[\]])")
+_NAME_MARKUP_CHARS_GFM = re.compile(r"([\\`*_\[\]~])")  # in-app markdown is GFM: ``~~x~~`` strikes through
+
+
+_NAME_KEY_SUFFIXES = ("_name", "_names")
+_NAME_KEYS = frozenset({"update_message"})  # built from old/new names by the event-updated signal
+
+
+def escape_name_markup(text: str, *, gfm: bool = False) -> str:
+    """Escape the inline markdown of a user-supplied name so it renders as literal text."""
+    return (_NAME_MARKUP_CHARS_GFM if gfm else _NAME_MARKUP_CHARS).sub(r"\\\1", text)
+
+
+# A code span: an unescaped run of backticks, up to the next run of the same length.
+# It starts at the beginning of a run (not inside one) and stops at a blank line, like CommonMark.
+_CODE_SPAN = re.compile(r"(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
+
+
+def map_outside_code_spans(text: str, fn: t.Callable[[str], str]) -> str:
+    """Apply ``fn`` to ``text`` except inside markdown code spans, where backslashes are literal."""
+    parts: list[str] = []
+    pos = 0
+    for match in _CODE_SPAN.finditer(text):
+        parts.append(fn(text[pos : match.start()]))
+        parts.append(match.group())
+        pos = match.end()
+    parts.append(fn(text[pos:]))
+    return "".join(parts)
+
+
+def drop_gfm_tilde_escape(text: str) -> str:
+    """Remove the GFM-only tilde name escape for Python-Markdown (no strikethrough), keeping code spans."""
+    return map_outside_code_spans(text, lambda chunk: chunk.replace("\\~", "~"))
+
+
+def literal_name_context(context: dict[str, t.Any], *, gfm: bool = False) -> dict[str, t.Any]:
+    """Return a copy of ``context`` whose name values are safe to place in a markdown template.
+
+    Covers every key ending in ``_name`` or ``_names`` (organization, event, tier, user display names,
+    ...). HTML special characters are left to the template's autoescape.
+    """
+
+    def escape(value: t.Any) -> t.Any:
+        if isinstance(value, str):
+            return escape_name_markup(value, gfm=gfm)
+        if isinstance(value, list):
+            return [escape(item) for item in value]
+        return value
+
+    def walk(value: t.Any) -> t.Any:
+        if isinstance(value, dict):
+            return {
+                key: escape(item) if key.endswith(_NAME_KEY_SUFFIXES) or key in _NAME_KEYS else walk(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [walk(item) for item in value]
+        return value
+
+    return t.cast(dict[str, t.Any], walk(context))
+
+
 TELEGRAM_MESSAGE_LIMIT = 4096
 TELEGRAM_CAPTION_LIMIT = 1024
 
@@ -520,10 +584,19 @@ def _localise_event_dates(enriched: dict[str, t.Any]) -> None:
     wants_event = any(key in enriched for key in event_keys)
     if not (wants_event or wants_expiry):
         return
-    event = Event.objects.select_related("city").only("start", "end", "city__timezone").filter(pk=event_id).first()
+    event = (
+        Event.objects.select_related("city")
+        .only("start", "end", "is_open_ended", "city__timezone")
+        .filter(pk=event_id)
+        .first()
+    )
     if event is None:
         return
-    for field, value in (("event_start", event.start), ("event_end", event.end)):
+    if event.is_open_ended:
+        # Rows stored before #1722 still carry an end; never re-render the internal horizon.
+        for key in ("event_end", *(f"event_end_{kind}" for kind in ("formatted", "short"))):
+            enriched.pop(key, None)
+    for field, value in (("event_start", event.start), ("event_end", None if event.is_open_ended else event.end)):
         _render_event_date_keys(enriched, field, value, event)
     if wants_expiry:
         expires = datetime.fromisoformat(str(expires_at))

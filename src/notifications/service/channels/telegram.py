@@ -16,6 +16,7 @@ from notifications.service.templates.registry import get_template
 from notifications.utils import (
     TELEGRAM_CAPTION_LIMIT,
     TELEGRAM_MESSAGE_LIMIT,
+    drop_gfm_tilde_escape,
     sanitize_for_telegram,
     truncate_telegram_html,
 )
@@ -286,6 +287,6 @@ class TelegramChannel(NotificationChannel):
                 error=str(e),
             )
             # Use notification.body as fallback - render markdown to HTML
-            fallback_html = render_markdown(notification.body or "")
+            fallback_html = render_markdown(drop_gfm_tilde_escape(notification.body or ""))
             fallback_text = sanitize_for_telegram(fallback_html)
             return f"<b>{html.escape(notification.title)}</b>\n\n{fallback_text}"

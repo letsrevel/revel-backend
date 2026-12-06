@@ -306,7 +306,7 @@ class EventOpenContext(BaseNotificationContext):
     event_name: str
     event_description: str
     event_start: str
-    event_end: str
+    event_end: t.NotRequired[str]
     event_location: str
     event_image_url: t.NotRequired[str]
     organization_id: str
@@ -463,7 +463,7 @@ class InvitationReceivedContext(BaseNotificationContext):
     event_name: str
     invitation_message: str
     event_start: str  # ISO format
-    event_end: str  # ISO format
+    event_end: t.NotRequired[str]  # ISO format; absent for an open-ended event
     event_start_formatted: str  # User-friendly format, in event TZ
     event_end_formatted: t.NotRequired[str]  # User-friendly format, in event TZ
     event_location: str

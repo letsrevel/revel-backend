@@ -1,6 +1,7 @@
 """Notification digest service for batching notifications."""
 
 import html
+import re
 import typing as t
 from datetime import datetime, timedelta
 
@@ -15,6 +16,7 @@ from common.utils import render_plain_text
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
+from notifications.utils import drop_gfm_tilde_escape, map_outside_code_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -105,7 +107,9 @@ class NotificationDigest:
         text_context = {**context, "notification_groups": _unescape_groups(groups)}
         text_body = render_plain_text("notifications/emails/digest.txt", text_context)
 
-        html_body = render_to_string("notifications/emails/digest.html", context)
+        # Python-Markdown has no strikethrough, so it would print the GFM ``\~`` escape as is.
+        html_context = {**context, "notification_groups": _drop_tilde_escape(groups)}
+        html_body = render_to_string("notifications/emails/digest.html", html_context)
 
         return subject, text_body, html_body
 
@@ -178,12 +182,33 @@ class NotificationDigest:
         return True
 
 
-def _unescape_groups(groups: list[DigestGroup]) -> list[DigestGroup]:
-    """Return copies of ``groups`` with each stored body's HTML entities decoded (plain-text use)."""
+_NAME_MARKUP_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
+
+
+def _unescape_names(body: str) -> str:
+    """Remove the name escapes outside code spans, where instruction text keeps its literal backslashes."""
+    return map_outside_code_spans(body, lambda chunk: _NAME_MARKUP_ESCAPE.sub(r"\1", chunk))
+
+
+def _drop_tilde_escape(groups: list[DigestGroup]) -> list[DigestGroup]:
+    """Return copies of ``groups`` whose bodies lack the GFM-only tilde escape (for Python-Markdown)."""
     return [
         {
             **group,
-            "notifications": [{**item, "body": html.unescape(item["body"])} for item in group["notifications"]],
+            "notifications": [{**item, "body": drop_gfm_tilde_escape(item["body"])} for item in group["notifications"]],
+        }
+        for group in groups
+    ]
+
+
+def _unescape_groups(groups: list[DigestGroup]) -> list[DigestGroup]:
+    """Return copies of ``groups`` with each stored body's entities and name escapes decoded (plain-text use)."""
+    return [
+        {
+            **group,
+            "notifications": [
+                {**item, "body": _unescape_names(html.unescape(item["body"]))} for item in group["notifications"]
+            ],
         }
         for group in groups
     ]

@@ -259,6 +259,20 @@ class TestBuildEventContext:
         assert context["days_until"] == days
 
 
+class TestBuildEventContextOpenEnded:
+    """An open-ended event has no end to show (#1722)."""
+
+    def test_open_ended_event_has_no_end_keys(self, future_event_14_days: Event) -> None:
+        """The internal end horizon never reaches the context."""
+        future_event_14_days.is_open_ended = True
+        future_event_14_days.save()
+
+        context = EventReminderService().build_event_context(future_event_14_days, 14)
+
+        assert "event_end_formatted" not in context
+        assert "event_start_formatted" in context
+
+
 class TestSendTicketReminders:
     """Test ticket reminder sending."""
 
