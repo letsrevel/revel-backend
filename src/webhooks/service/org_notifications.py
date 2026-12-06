@@ -7,11 +7,15 @@ credentials or the full URL. Dispatch happens after commit, and a failed dispatc
 
 import typing as t
 
+import structlog
+
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from common.utils import on_commit_independent
 from notifications.enums import NotificationType
 from webhooks.models import Destination
+
+logger = structlog.get_logger(__name__)
 
 ACTION_CREATED = "created"
 ACTION_TARGET_CHANGED = "target_changed"
@@ -62,6 +66,7 @@ def _notify_owner(destination: Destination, notification_type: NotificationType,
             .first()
         )
         if owner is None:  # The organization was deleted meanwhile: nobody to tell.
+            logger.info("webhooks_owner_notification_skipped", organization_id=str(organization_id))
             return
         notify_org_staff(
             organization_id=organization_id,

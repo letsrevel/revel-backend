@@ -294,9 +294,14 @@ def test_notice_for_an_organization_deleted_meanwhile_is_dropped(
     dest = _create(organization)
     notify.reset_mock()
 
-    with patch("common.utils.logger") as log, django_capture_on_commit_callbacks(execute=True):
+    with (
+        patch("common.utils.logger") as log,
+        patch("webhooks.service.org_notifications.logger") as skip_log,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         disable_destination(dest, "gone: http_404", DrainState())
         Organization.objects.filter(pk=organization.pk).delete()
 
     notify.assert_not_called()
     log.error.assert_not_called()  # A normal race, not a failed notice.
+    skip_log.info.assert_called_once_with("webhooks_owner_notification_skipped", organization_id=str(organization.pk))
