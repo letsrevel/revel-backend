@@ -11,6 +11,7 @@ from ninja_extra import route
 from accounts.schema import LinkTokenErrorSchema, VerifyEmailSchema
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
+from common.permissions import NotImpersonated
 from common.schema import EmailSchema, ErrorDetail, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDefaultThrottle, WriteThrottle
@@ -204,7 +205,7 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         # does not promise this, and no scope in the registry honestly covers it, so the route
         # stays session-only rather than being gated by a scope that understates it (R-93).
         auth=I18nJWTAuth(),
-        permissions=[IsOrganizationOwner()],
+        permissions=[IsOrganizationOwner(), NotImpersonated],
     )
     def stripe_connect(self, slug: str, payload: schema.StripeConnectSchema) -> schema.StripeOnboardingLinkSchema:
         """Get a link to onboard the organization to Stripe.
@@ -221,6 +222,8 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
 
         **Permissions:**
         - Requires organization owner permission
+
+        Refused (403) in an impersonated session.
         """
         organization = self.get_one(slug)
         # Scoped to this organization, before any Stripe call: a foreign or unknown event is the same 404.

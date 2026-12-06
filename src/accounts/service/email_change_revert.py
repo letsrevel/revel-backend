@@ -87,9 +87,11 @@ def _lock_down(user: RevelUser, change: EmailChange, now: t.Any) -> None:
 def revert_email_change(token: str) -> RevelUser:
     """Undo an email change: restore the old address and lock the account down for its owner.
 
-    The link is single use. A password reset does not void it (an intruder holding the new address
-    could otherwise kill the undo). A later email change does not either: the link restores the
-    address it was minted for, and voids the undo links of the later changes.
+    The link is single use. Every refusal burns it except ``email_taken``: that one leaves the link
+    usable, so the owner can retry once the address is free, until the link expires. A password
+    reset does not void the link (an intruder holding the new address could otherwise kill the
+    undo). A later email change does not either: the link restores the address it was minted for,
+    and voids the undo links of the later changes.
 
     Args:
         token: The undo JWT mailed to the old address.
@@ -100,7 +102,8 @@ def revert_email_change(token: str) -> RevelUser:
     Raises:
         LinkTokenError: 400 if the link is invalid, expired, voided or its account is gone.
         HttpError: 401 if the link was already used or refused (a blacklisted token).
-        EmailChangeError: 400 ``email_taken`` if an account that verified the old address holds it.
+        EmailChangeError: 400 ``email_taken`` if an account that verified the old address holds it;
+            the link stays usable.
     """
     payload = token_to_payload(token, schema.EmailChangeRevertJWTPayloadSchema)
     check_blacklist(payload.jti)
@@ -129,10 +132,13 @@ def revert_email_change(token: str) -> RevelUser:
             request_password_reset(change.old_email)
     except _RevertRefusedError as e:
         # Burn the token outside the rolled-back block so a refused link cannot be retried.
-        blacklist_token(token)
+        # ``email_taken`` is the exception: the holder may free the address, and the link only
+        # restores it, so the rolled-back block leaves the link usable until it expires.
+        if not (isinstance(e.error, EmailChangeError) and e.error.code == EmailChangeErrorCode.EMAIL_TAKEN):
+            blacklist_token(token)
         raise e.error
     except IntegrityError:
-        blacklist_token(token)
+        # Same as ``email_taken`` above: the rollback also undid the burn, so the link stays usable.
         logger.warning("email_change_revert_race_loss", user_id=str(payload.user_id))
         raise EmailChangeError(EmailChangeErrorCode.EMAIL_TAKEN, str(_("This email is already in use.")))
     logger.info("email_change_reverted", user_id=str(user.id))

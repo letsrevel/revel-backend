@@ -16,6 +16,7 @@ ROUTES: list[tuple[str, dict[str, t.Any]]] = [
     ("/api/oauth/authorize", {"allow": False}),
     ("/api/oauth/apps/", CREATE),
     ("/api/oauth/apps/00000000-0000-4000-8000-000000000000/rotate-secret", {}),
+    ("/api/oauth/apps/00000000-0000-4000-8000-000000000000/activate", {}),
 ]
 
 
@@ -65,3 +66,30 @@ def test_impersonated_token_is_refused_on_auto_approved_authorize(
     allowed = normal_client(user).get("/api/oauth/authorize", query)
     assert allowed.status_code == 200, allowed.content
     assert "code=" in allowed.json()["redirect_to"]
+
+
+APP_ID = "00000000-0000-4000-8000-000000000000"
+
+
+def test_impersonated_token_is_refused_on_app_delete(user: RevelUser, superuser: RevelUser) -> None:
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    response = impersonated_client(user, superuser).delete(f"/api/oauth/apps/{APP_ID}")
+    assert response.status_code == 403, response.content
+    assert response.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
+
+
+def test_impersonated_token_is_refused_on_logo_upload(user: RevelUser, superuser: RevelUser) -> None:
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    response = impersonated_client(user, superuser).post(f"/api/oauth/apps/{APP_ID}/logo")
+    assert response.status_code == 403, response.content
+    assert response.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
+
+
+def test_normal_token_is_not_refused_on_app_delete(user: RevelUser) -> None:
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    response = normal_client(user).delete(f"/api/oauth/apps/{APP_ID}")
+    assert GUARD_MESSAGE not in response.content.decode()
+    assert response.status_code == 404

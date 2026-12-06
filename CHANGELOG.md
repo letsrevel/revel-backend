@@ -38,6 +38,9 @@ Release authors: a release that the previous release's code cannot run against n
 ### Changed
 
 - Admin: the Sales group no longer has view access to email logs (#1723).
+- Impersonated sessions: more actions return 403 with code `impersonated_session`. These are organization API token create, update and delete; adding staff and changing staff permissions; the personal data export; organization Stripe connect; and deleting, activating or uploading a logo for an OAuth app (#1671, #1674).
+- Email-change undo: a refusal with `email_taken` no longer uses up the undo link. The owner can retry with the same link once the address is free, until the link expires (#1674).
+- Admin: the event token and organization token admins refuse states that the token API refuses. An event token cannot hold tiers of another event. The invitee fields of an organization token are read-only, and so are the grants of a personal invitation. A new or changed organization token must grant membership or staff status (#1637).
 - Webhooks: Markdown in user-supplied names (organization, event, tier, attendee) no longer renders in Discord and Slack messages (#1693).
 - Webhooks: disabling a destination no longer overwrites failure counters written at the same time, and admin bulk enable/disable takes row locks in a stable order (#1696).
 - Deploy: the image label `io.letsrevel.requires.frontend` carries the frontend version range this backend works with (`[tool.revel].frontend` in `pyproject.toml`, checked by `scripts/compat_range.py`) (infra#106).

@@ -11,6 +11,7 @@ from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
+from common.tests.test_not_impersonated import GUARD_MESSAGE, impersonated_client
 from events.models import (
     MembershipTier,
     Organization,
@@ -446,3 +447,47 @@ def test_create_token_applies_documented_schema_defaults(
     assert token.max_uses == 1
     assert token.expires_at is not None
     assert timezone.now() + timedelta(hours=23) < token.expires_at < timezone.now() + timedelta(hours=25)
+
+
+# --- Impersonated sessions may not mint, edit or delete invitation links ---
+
+
+def test_token_writes_are_refused_in_an_impersonated_session(
+    organization: Organization,
+    organization_owner_user: RevelUser,
+    superuser: RevelUser,
+    organization_token: OrganizationToken,
+) -> None:
+    """Create, update and delete answer 403 for an impersonation token, and change nothing."""
+    client = impersonated_client(organization_owner_user, superuser)
+    slug = organization.slug
+    default_tier = MembershipTier.objects.get(organization=organization, name="General membership")
+    before = OrganizationToken.objects.count()
+
+    created = client.post(
+        reverse("api:create_organization_token", kwargs={"slug": slug}),
+        data=orjson.dumps({"name": "Nope", "membership_tier_id": str(default_tier.id)}),
+        content_type="application/json",
+    )
+    updated = client.put(
+        reverse("api:edit_organization_token", kwargs={"slug": slug, "token_id": organization_token.id}),
+        data=orjson.dumps({"name": "Renamed"}),
+        content_type="application/json",
+    )
+    deleted = client.delete(
+        reverse("api:delete_organization_token", kwargs={"slug": slug, "token_id": organization_token.id})
+    )
+
+    for response in (created, updated, deleted):
+        assert response.status_code == 403, response.content
+        assert response.json() == {"detail": GUARD_MESSAGE, "code": "impersonated_session"}
+    assert OrganizationToken.objects.count() == before
+    organization_token.refresh_from_db()
+    assert organization_token.name != "Renamed"
+
+
+def test_token_list_is_allowed_in_an_impersonated_session(
+    organization: Organization, organization_owner_user: RevelUser, superuser: RevelUser
+) -> None:
+    client = impersonated_client(organization_owner_user, superuser)
+    assert client.get(reverse("api:list_organization_tokens", kwargs={"slug": organization.slug})).status_code == 200

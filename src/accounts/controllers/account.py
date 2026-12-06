@@ -44,8 +44,9 @@ class AccountController(UserAwareController):
 
     @route.post(
         "/export-data",
-        response={200: ResponseMessage},
+        response={200: ResponseMessage, 403: ErrorDetail},
         url_name="export-data",
+        permissions=[NotImpersonated],
         throttle=UserDataExportThrottle(),
     )
     def export_data(self) -> ResponseMessage:
@@ -53,7 +54,7 @@ class AccountController(UserAwareController):
 
         Initiates an asynchronous export of all user data including profile, events, tickets,
         and submissions. The export will be emailed to the user when ready. Rate-limited to
-        prevent abuse.
+        prevent abuse. Refused (403) in an impersonated session.
         """
         account_service.start_data_export(self.user())
         return ResponseMessage(message=str(_("Your data export has been initiated.")))
@@ -366,7 +367,8 @@ class AccountController(UserAwareController):
         are removed. A password reset link is then sent to the restored address. The link is
         single use and expires after a set period (72 hours by default). Returns 401 for a link that was
         already used or refused, 400 for an invalid or expired link, and 400 with code `email_taken`
-        if another account that verified the old address holds it.
+        if another account that verified the old address holds it. An `email_taken` refusal leaves the
+        link usable: retry once the address is free, until the link expires.
         """
         email_change_revert_service.revert_email_change(payload.token)
         return ResponseMessage(

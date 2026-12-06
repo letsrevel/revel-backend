@@ -19,6 +19,23 @@ from events.service.holder_visibility import is_known_holder_id
 from events.utils import get_invitation_message
 
 
+def foreign_tier_ids(event_id: UUID, tier_ids: t.Iterable[UUID]) -> list[UUID]:
+    """Return the tier IDs that do not belong to the event, in input order.
+
+    Args:
+        event_id: The ID of the event the tiers must belong to.
+        tier_ids: The tier IDs to check.
+
+    Returns:
+        The IDs that are not tiers of the event (unknown IDs included).
+    """
+    unique_ids = list(dict.fromkeys(tier_ids))
+    if not unique_ids:
+        return []
+    owned = set(TicketTier.objects.filter(pk__in=unique_ids, event_id=event_id).values_list("pk", flat=True))
+    return [tid for tid in unique_ids if tid not in owned]
+
+
 def _validate_tier_ownership(event: Event, tier_ids: t.Sequence[UUID]) -> list[TicketTier]:
     """Validate that all provided tier IDs belong to the given event.
 
@@ -35,10 +52,8 @@ def _validate_tier_ownership(event: Event, tier_ids: t.Sequence[UUID]) -> list[T
     unique_ids = list(dict.fromkeys(tier_ids))
     if not unique_ids:
         return []
-    tiers = list(TicketTier.objects.filter(pk__in=unique_ids, event=event))
-    if len(tiers) != len(unique_ids):
-        found_ids = {tier.pk for tier in tiers}
-        missing = [str(tid) for tid in unique_ids if tid not in found_ids]
+    missing = [str(tid) for tid in foreign_tier_ids(event.pk, unique_ids)]
+    if missing:
         # Raised as HttpError (not a bare ``TicketTier.DoesNotExist``) so the two
         # token controllers no longer need a try/except to translate it — the 404
         # and its message are exactly what they already produced. Note this keeps
@@ -46,7 +61,7 @@ def _validate_tier_ownership(event: Event, tier_ids: t.Sequence[UUID]) -> list[T
         # through ``make_static_handler(404, "Not found.")`` and would discard the
         # offending ids the organizer needs.
         raise HttpError(404, str(_("Ticket tiers not found: %(ids)s")) % {"ids": ", ".join(missing)})
-    return tiers
+    return list(TicketTier.objects.filter(pk__in=unique_ids, event=event))
 
 
 def create_event_token(

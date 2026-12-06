@@ -13,6 +13,7 @@ from django.urls import reverse
 
 from accounts.models import RevelUser
 from accounts.service.impersonation import create_impersonation_request
+from common.tests.test_not_impersonated import impersonated_client, normal_client
 
 pytestmark = pytest.mark.django_db
 
@@ -195,3 +196,22 @@ class TestImpersonationAuditLog:
         assert log.target_user == user
         assert log.ip_address == "10.0.0.1"
         assert log.user_agent == "Test/1.0"
+
+
+class TestExportDataGuard:
+    """POST /api/account/export-data is refused in an impersonated session."""
+
+    def test_refused_in_an_impersonated_session(self, superuser: RevelUser, user: RevelUser) -> None:
+        with patch("accounts.service.account.start_data_export") as export:
+            response = impersonated_client(user, superuser).post(reverse("api:export-data"))
+
+        assert response.status_code == 403, response.content
+        assert response.json()["code"] == "impersonated_session"
+        export.assert_not_called()
+
+    def test_allowed_in_a_normal_session(self, user: RevelUser) -> None:
+        with patch("accounts.service.account.start_data_export") as export:
+            response = normal_client(user).post(reverse("api:export-data"))
+
+        assert response.status_code == 200, response.content
+        export.assert_called_once()

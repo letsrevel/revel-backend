@@ -45,6 +45,7 @@ from events.exceptions import MembershipTierInUseError
 from events.service import custom_domain_service, pending_checkout, turnstile_hostname_service
 from events.service.organization_service import contact as contact_service
 from events.service.organization_service import membership as membership_service
+from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
 from events.service.tenant_service import invalidate_tenant_cache
 
 
@@ -721,6 +722,24 @@ class OrganizationMembershipRequestAdmin(ModelAdmin, UserLinkMixin, Organization
         return format_html('<a href="{}">{}</a>', url, obj.decided_by.username)
 
 
+class OrganizationTokenForm(EditGuardForm):
+    """Keep the grants of an organization token valid, as the token API does (#1637)."""
+
+    def clean(self) -> dict[str, t.Any] | None:
+        """Refuse a token that grants nothing.
+
+        The check runs on add, or when a grant field changed. A legacy row with both grants off stays editable
+        (for example to expire it), as ``OrganizationToken.clean`` does not check this.
+        """
+        cleaned_data = super().clean()
+        if cleaned_data is None or not {"grants_membership", "grants_staff_status"} <= cleaned_data.keys():
+            return cleaned_data
+        touched = self.instance._state.adding or {"grants_membership", "grants_staff_status"} & set(self.changed_data)
+        if touched and not cleaned_data["grants_membership"] and not cleaned_data["grants_staff_status"]:
+            self.add_error("grants_membership", GRANT_INVARIANT_MESSAGE)
+        return cleaned_data
+
+
 @admin.register(models.OrganizationToken)
 class OrganizationTokenAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationToken model.
@@ -729,7 +748,7 @@ class OrganizationTokenAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, O
     fields, and ``EditGuardForm`` refuses a save over a value that changed after the page opened (#1633).
     """
 
-    form = EditGuardForm
+    form = OrganizationTokenForm
 
     list_display = [
         "name",
@@ -753,8 +772,24 @@ class OrganizationTokenAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, O
     list_filter_submit = True
     search_fields = ["name", "organization__name", "issuer__username"]
     autocomplete_fields = ["organization", "issuer", "membership_tier"]
-    readonly_fields = ["id", "uses", "created_at", "updated_at"]
+    readonly_fields = ["id", "uses", "invitee", "invitation_notified_at", "created_at", "updated_at"]
     date_hierarchy = "created_at"
+
+    # A personal invitation comes only from ``invite_member``; its grants cannot change afterwards (#1637).
+    invitation_locked_fields = (
+        "grants_membership",
+        "grants_staff_status",
+        "membership_tier",
+        "max_uses",
+        "organization",
+    )
+
+    def get_readonly_fields(self, request: HttpRequest, obj: models.OrganizationToken | None = None) -> t.Sequence[str]:
+        """Make the grant fields of a personal invitation read-only."""
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.invitee_id:
+            readonly.extend(self.invitation_locked_fields)
+        return readonly
 
     @admin.display(description="Tier")
     def tier_name(self, obj: models.OrganizationToken) -> str:

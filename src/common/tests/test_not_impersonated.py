@@ -35,6 +35,7 @@ ROUTES: list[tuple[str, str, dict[str, t.Any] | None]] = [
     ("post", "/api/otp/disable", {"otp": "123456", "password": "x"}),
     ("post", "/api/account/email-change-request", {"new_email": "new@example.com", "password": "x"}),
     ("post", "/api/account/delete-request", None),
+    ("post", "/api/account/export-data", None),
     ("delete", "/api/account/identities/google", None),
     ("post", "/api/telegram/connect", {"otp": "123456789"}),
     ("post", "/api/telegram/disconnect", None),

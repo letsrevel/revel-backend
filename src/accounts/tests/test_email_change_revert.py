@@ -8,6 +8,7 @@ import orjson
 import pyotp
 import pytest
 from django.conf import settings
+from django.db import IntegrityError
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -209,6 +210,10 @@ class TestRevert:
         assert exc.value.code == LinkTokenErrorCode.TOKEN_EXPIRED
         user.refresh_from_db()
         assert user.email == NEW
+        # Any refusal other than email_taken burns the link.
+        with pytest.raises(HttpError) as burned:
+            revert_service.revert_email_change(token)
+        assert burned.value.status_code == 401
 
     def test_link_is_single_use(self, user: RevelUser, django_capture_on_commit_callbacks: t.Any) -> None:
         token = _confirm(user, NEW, django_capture_on_commit_callbacks)
@@ -252,7 +257,7 @@ class TestRevert:
         user.refresh_from_db()
         assert user.email == OLD
 
-    def test_old_address_held_by_verified_account_refused_and_token_burned(
+    def test_old_address_held_by_verified_account_refused_and_link_stays_usable(
         self, user: RevelUser, django_user_model: t.Type[RevelUser], django_capture_on_commit_callbacks: t.Any
     ) -> None:
         token = _confirm(user, NEW, django_capture_on_commit_callbacks)
@@ -263,9 +268,39 @@ class TestRevert:
         user.refresh_from_db()
         assert user.email == NEW
         assert EmailChange.objects.get(user=user).reverted_at is None
-        with pytest.raises(HttpError) as burned:
+        # Not burned: the same link answers email_taken again, not 401.
+        with pytest.raises(EmailChangeError) as again:
             revert_service.revert_email_change(token)
-        assert burned.value.status_code == 401
+        assert again.value.code == EmailChangeErrorCode.EMAIL_TAKEN
+
+    def test_retry_succeeds_after_the_holder_frees_the_address(
+        self, user: RevelUser, django_user_model: t.Type[RevelUser], django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        holder = django_user_model.objects.create_user(
+            username=OLD, email=OLD, password="x-strong-pass-1!", email_verified=True
+        )
+        with pytest.raises(EmailChangeError):
+            revert_service.revert_email_change(token)
+        RevelUser.objects.filter(pk=holder.pk).update(username="freed@example.com", email="freed@example.com")
+        _revert(token, django_capture_on_commit_callbacks)
+        user.refresh_from_db()
+        assert user.email == OLD
+        with pytest.raises(HttpError) as used:
+            revert_service.revert_email_change(token)
+        assert used.value.status_code == 401
+
+    def test_race_loss_on_the_address_leaves_the_link_usable(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        with patch.object(revert_service, "_lock_down", side_effect=IntegrityError):
+            with pytest.raises(EmailChangeError) as exc:
+                revert_service.revert_email_change(token)
+        assert exc.value.code == EmailChangeErrorCode.EMAIL_TAKEN
+        _revert(token, django_capture_on_commit_callbacks)
+        user.refresh_from_db()
+        assert user.email == OLD
 
     def test_old_address_held_by_newer_unverified_guest_displaces_it(
         self, user: RevelUser, django_user_model: t.Type[RevelUser], django_capture_on_commit_callbacks: t.Any
