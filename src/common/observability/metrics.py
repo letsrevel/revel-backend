@@ -117,6 +117,9 @@ class PostDeployTasksFailedCollector(Collector):
 
     The post-deploy runner is a one-shot container, so a gauge set there would never be scraped.
     ``PostDeployTaskRun`` holds one row per task, so the value is 1 for a FAILED row and 0 otherwise.
+    Two rows read 0 although the status is FAILED, as in ``post_deploy_status``: a row with no
+    ``finished_at`` (the runner writes it as a placeholder and is still running, or crashed), and a
+    row for a task that is no longer registered (no runner retries it, so it could never clear).
     The table has one row per registered task, so the query is cheap. A database error drops the
     samples and never fails the scrape: the other metrics must still be served.
     """
@@ -138,15 +141,18 @@ class PostDeployTasksFailedCollector(Collector):
         from django.db import DatabaseError
 
         from common.models import PostDeployTaskRun
+        from common.post_deploy import registered
 
         family = self._family()
         try:
-            rows = list(PostDeployTaskRun.objects.values_list("task_id", "status"))
+            rows = list(PostDeployTaskRun.objects.values_list("task_id", "status", "finished_at"))
         except DatabaseError:
             logger.warning("post_deploy_metric_query_failed", exc_info=True)
             rows = []
-        for task_id, status in rows:
-            family.add_metric([task_id], 1.0 if status == PostDeployTaskRun.Status.FAILED else 0.0)
+        known = {task.id for task in registered()}
+        for task_id, status, finished_at in rows:
+            failed = status == PostDeployTaskRun.Status.FAILED and finished_at is not None and task_id in known
+            family.add_metric([task_id], 1.0 if failed else 0.0)
         yield family
 
 

@@ -10,8 +10,11 @@ import typing as t
 from pathlib import Path
 
 import pytest
+from django.utils import timezone
 
+from common import post_deploy
 from common.models import PostDeployTaskRun
+from common.post_deploy import PostDeployTask
 
 Status = PostDeployTaskRun.Status
 NAME = "revel_post_deploy_tasks_failed"
@@ -20,6 +23,22 @@ NAME = "revel_post_deploy_tasks_failed"
 def _sample(body: str, task_id: str) -> float | None:
     match = re.search(rf'^{NAME}{{task_id="{re.escape(task_id)}"}} (\S+)$', body, re.M)
     return float(match.group(1)) if match else None
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, PostDeployTask]:
+    """Use an empty registry and register the task ids that the tests use."""
+    fresh: dict[str, PostDeployTask] = {}
+    monkeypatch.setattr(post_deploy, "_REGISTRY", fresh)
+    for task_id in ("broken", "fine", "later", "flaky", "running"):
+        fresh[task_id] = PostDeployTask(id=task_id, release="1.0.0", description="t", run=lambda: "")
+    return fresh
+
+
+def _create(task_id: str, status: str, finished: bool = True) -> PostDeployTaskRun:
+    return PostDeployTaskRun.objects.create(
+        task_id=task_id, release="1.0.0", status=status, finished_at=timezone.now() if finished else None
+    )
 
 
 @pytest.fixture(params=["default", "multiprocess"])
@@ -41,9 +60,9 @@ def metrics_body(
 
 @pytest.mark.django_db
 def test_failed_row_is_one_and_succeeded_row_is_zero(metrics_body: t.Callable[[], str]) -> None:
-    PostDeployTaskRun.objects.create(task_id="broken", release="1.0.0", status=Status.FAILED)
-    PostDeployTaskRun.objects.create(task_id="fine", release="1.0.0", status=Status.SUCCEEDED)
-    PostDeployTaskRun.objects.create(task_id="later", release="1.0.0", status=Status.SKIPPED)
+    _create("broken", Status.FAILED)
+    _create("fine", Status.SUCCEEDED)
+    _create("later", Status.SKIPPED)
     body = metrics_body()
     assert _sample(body, "broken") == 1.0
     assert _sample(body, "fine") == 0.0
@@ -52,11 +71,23 @@ def test_failed_row_is_one_and_succeeded_row_is_zero(metrics_body: t.Callable[[]
 
 @pytest.mark.django_db
 def test_recovered_task_clears_the_gauge(metrics_body: t.Callable[[], str]) -> None:
-    run = PostDeployTaskRun.objects.create(task_id="flaky", release="1.0.0", status=Status.FAILED)
+    run = _create("flaky", Status.FAILED)
     assert _sample(metrics_body(), "flaky") == 1.0
     run.status = Status.SUCCEEDED
     run.save()
     assert _sample(metrics_body(), "flaky") == 0.0
+
+
+@pytest.mark.django_db
+def test_unfinished_placeholder_row_is_zero(metrics_body: t.Callable[[], str]) -> None:
+    _create("running", Status.FAILED, finished=False)
+    assert _sample(metrics_body(), "running") == 0.0
+
+
+@pytest.mark.django_db
+def test_failed_row_of_unregistered_task_is_zero(metrics_body: t.Callable[[], str]) -> None:
+    _create("removed-task", Status.FAILED)
+    assert _sample(metrics_body(), "removed-task") == 0.0
 
 
 @pytest.mark.django_db
