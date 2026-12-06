@@ -117,6 +117,8 @@ class PostDeployTasksFailedCollector(Collector):
 
     The post-deploy runner is a one-shot container, so a gauge set there would never be scraped.
     ``PostDeployTaskRun`` holds one row per task, so the value is 1 for a FAILED row and 0 otherwise.
+    A SKIPPED row reads 0: SKIPPED means a precondition is missing and the task does not apply
+    (ADR-0021), and ``post_deploy_status --check`` treats it as done.
     Two rows read 0 although the status is FAILED, as in ``post_deploy_status``: a row with no
     ``finished_at`` (the runner writes it as a placeholder and is still running, or crashed), and a
     row for a task that is no longer registered (no runner retries it, so it could never clear).

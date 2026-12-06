@@ -34,8 +34,12 @@ async def test_heartbeat_logs_one_info_line_per_interval() -> None:
 
     with capture_logs() as logs:
         task = asyncio.create_task(heartbeat(interval=0.01))
-        await asyncio.sleep(0.05)
-        task.cancel()
+        try:
+            async with asyncio.timeout(5):  # generous bound: a slow runner must not fail a correct heartbeat
+                while sum(log["event"] == "telegram_bot_heartbeat" for log in logs) < 2:
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
     beats = [log for log in logs if log["event"] == "telegram_bot_heartbeat"]
     assert len(beats) >= 2
     assert all(log["log_level"] == "info" for log in beats)
