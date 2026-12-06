@@ -2,18 +2,21 @@
 """Admin classes for Event and related models."""
 
 import typing as t
+import uuid
 
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.utils import unquote
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, IntegerField, OuterRef, QuerySet, Subquery
+from django.db.models import Count, IntegerField, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
 
@@ -48,6 +51,7 @@ from events.service import (
     pending_checkout,
     series_pass_service,
 )
+from events.service.tokens import foreign_tier_ids
 
 
 class EventOriginFilter(admin.SimpleListFilter):
@@ -456,6 +460,44 @@ class PendingEventInvitationAdmin(ModelAdmin, EventLinkMixin):  # type: ignore[m
         return ", ".join(names) if names else "—"
 
 
+class EventTokenForm(EditGuardForm):
+    """Keep the tiers of an event token on the event of the token, as the token API does (#1637)."""
+
+    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """On the change page, list the tiers of the token's event, of a newly chosen event and the linked tiers.
+
+        The linked tiers stay listed so that a legacy tier of another event is refused by ``clean`` with a message,
+        not dropped in silence. The tiers of a newly chosen event are accepted on submit, and the picker lists
+        them once the form re-renders (it does not reload when the event changes).
+        """
+        super().__init__(*args, **kwargs)
+        if self.instance._state.adding or "ticket_tiers" not in self.fields:
+            return
+        event_ids = {self.instance.event_id}
+        posted_event = self.data.get(self.add_prefix("event")) if self.is_bound else None
+        try:
+            event_ids.add(uuid.UUID(str(posted_event)))
+        except ValueError:
+            pass  # no or a malformed event: the ``event`` field reports it
+        field = t.cast("forms.ModelMultipleChoiceField[models.TicketTier]", self.fields["ticket_tiers"])
+        field.queryset = models.TicketTier.objects.filter(
+            Q(event_id__in=event_ids) | Q(pk__in=self.instance.ticket_tiers.values("pk"))
+        ).distinct()
+
+    def clean(self) -> dict[str, t.Any] | None:
+        """Refuse a tier that belongs to another event. The form posts the full tier set, so an event change counts."""
+        cleaned_data = super().clean()
+        if cleaned_data is None or "ticket_tiers" not in cleaned_data:
+            return cleaned_data
+        event = cleaned_data.get("event")
+        event_id = event.pk if event else self.instance.event_id
+        foreign = foreign_tier_ids(event_id, [tier.pk for tier in cleaned_data["ticket_tiers"]]) if event_id else []
+        if foreign:
+            # The token API's message (``_validate_tier_ownership``): it names the tiers to remove.
+            self.add_error("ticket_tiers", _("Ticket tiers not found: %(ids)s") % {"ids": ", ".join(map(str, foreign))})
+        return cleaned_data
+
+
 @admin.register(models.EventToken)
 class EventTokenAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
     """Admin for EventToken model.
@@ -464,7 +506,7 @@ class EventTokenAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLin
     fields, and ``EditGuardForm`` refuses a save over a value that changed after the page opened (#1633).
     """
 
-    form = EditGuardForm
+    form = EventTokenForm
 
     list_display = ["__str__", "name", "event_link", "issuer_link", "uses_display", "expires_at", "created_at"]
     list_select_related = ["event", "issuer"]

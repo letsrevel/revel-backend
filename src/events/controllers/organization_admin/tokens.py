@@ -9,6 +9,7 @@ from ninja_extra.searching import Searching, searching
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
+from common.permissions import NotImpersonated
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import OrganizationPermission
@@ -114,6 +115,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         "/tokens",
         url_name="create_organization_token",
         response=schema.OrganizationTokenSchema,
+        # A route's ``permissions`` replace the controller's, so repeat ``manage_members``.
+        permissions=[OrganizationPermission("manage_members"), NotImpersonated],
     )
     def create_organization_token(
         self, slug: str, payload: schema.OrganizationTokenCreateSchema
@@ -215,6 +218,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         **Error Cases:**
         - 403: User lacks "manage_members" permission
         - 404: Organization slug not found or user lacks access
+
+        Refused (403) in an impersonated session.
         """
         organization = self.get_one(slug)
         return organization_service.create_organization_token_from_payload(
@@ -225,6 +230,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         "/tokens/{token_id}",
         url_name="edit_organization_token",
         response=schema.OrganizationTokenSchema,
+        # A route's ``permissions`` replace the controller's, so repeat ``manage_members``.
+        permissions=[OrganizationPermission("manage_members"), NotImpersonated],
     )
     def update_organization_token(
         self, slug: str, token_id: str, payload: schema.OrganizationTokenUpdateSchema
@@ -313,6 +320,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         **Error Cases:**
         - 403: User lacks "manage_members" permission
         - 404: Token ID not found or doesn't belong to this organization
+
+        Refused (403) in an impersonated session.
         """
         organization = self.get_one(slug)
         token = get_object_or_404(
@@ -327,6 +336,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         "/tokens/{token_id}",
         url_name="delete_organization_token",
         response={204: None},
+        # A route's ``permissions`` replace the controller's, so repeat ``manage_members``.
+        permissions=[OrganizationPermission("manage_members"), NotImpersonated],
     )
     def delete_organization_token(self, slug: str, token_id: str) -> tuple[int, None]:
         """Permanently delete an organization token and invalidate all links using it.
@@ -407,6 +418,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         - 403: User lacks "manage_members" permission
         - 403: Only the organization owner can delete staff-granting tokens
         - 404: Token ID not found or doesn't belong to this organization
+
+        Refused (403) in an impersonated session.
         """
         organization = self.get_one(slug)
         token = get_object_or_404(

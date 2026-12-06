@@ -119,9 +119,19 @@ class OAuthAppController(UserAwareController):
         app = self.get_one(app_id)
         return app_service.update_app(app, data) if data else app
 
-    @route.delete("/{app_id}", url_name="oauth_apps_delete", response={204: None}, throttle=WriteThrottle())
+    @route.delete(
+        "/{app_id}",
+        url_name="oauth_apps_delete",
+        response={204: None, 403: ErrorDetail},
+        throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
+    )
     def delete_app(self, app_id: uuid.UUID) -> tuple[int, None]:
-        """Delete one of your apps, along with every token it was issued."""
+        """Delete one of your apps, along with every token it was issued.
+
+        Refused (403) in an impersonated session.
+        """
         app_service.delete_app(self.get_one(app_id))
         return 204, None
 
@@ -154,13 +164,28 @@ class OAuthAppController(UserAwareController):
         return app_service.set_active(self.get_one(app_id), False)
 
     @route.post(
-        "/{app_id}/activate", url_name="oauth_apps_activate", response=schema.OAuthAppSchema, throttle=WriteThrottle()
+        "/{app_id}/activate",
+        url_name="oauth_apps_activate",
+        response={200: schema.OAuthAppSchema, 403: ErrorDetail},
+        throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
     )
     def activate(self, app_id: uuid.UUID) -> OAuthApplication:
-        """Switch an app back on. Its users have to authorize it again."""
+        """Switch an app back on. Its users have to authorize it again.
+
+        Refused (403) in an impersonated session.
+        """
         return app_service.set_active(self.get_one(app_id), True)
 
-    @route.post("/{app_id}/logo", url_name="oauth_apps_logo", response=schema.OAuthAppSchema, throttle=WriteThrottle())
+    @route.post(
+        "/{app_id}/logo",
+        url_name="oauth_apps_logo",
+        response={200: schema.OAuthAppSchema, 403: ErrorDetail},
+        throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
+        permissions=[ProviderEnabled(), NotImpersonated],
+    )
     def upload_logo(self, app_id: uuid.UUID, logo: File[UploadedFile]) -> OAuthApplication:
         """Upload the logo the consent screen shows.
 
@@ -168,5 +193,7 @@ class OAuthAppController(UserAwareController):
         dispatch site for ``THUMBNAIL_CONFIGS`` (R-35), so it is what makes ``logo_thumbnail``
         — the field the consent card and the connections list both render — exist at all. It also
         carries the malware scan, the field validators and the old-file cleanup.
+
+        Refused (403) in an impersonated session.
         """
         return safe_save_uploaded_file(instance=self.get_one(app_id), field="logo", file=logo, uploader=self.user())
