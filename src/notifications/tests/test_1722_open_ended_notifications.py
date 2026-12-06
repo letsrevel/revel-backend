@@ -131,3 +131,16 @@ def test_stored_context_of_an_open_ended_event_loses_its_end_keys(open_ended_eve
 
     assert not [key for key in enriched if key.startswith("event_end")]
     assert enriched["event_start_formatted"] != "old"
+
+
+def test_event_updated_reports_removal_of_a_fixed_end(public_event: Event) -> None:
+    """Timed -> open-ended is visible to attendees (the end disappears); the horizon is not shown."""
+    previous = {"end": public_event.end, "is_open_ended": False, "start": public_event.start}
+    public_event.is_open_ended = True
+    public_event.end = public_event.start + timedelta(hours=24)
+
+    changed, old, new = _detect_field_changes(public_event, previous)
+
+    assert "end" in changed
+    assert new["end"] is None
+    assert old["end"] == str(previous["end"]) or old["end"] == previous["end"]

@@ -250,11 +250,13 @@ def _detect_field_changes(
         new_val = getattr(instance, attr_name)
 
         if attr_name == "end":
-            # The stored end of an open-ended event is an internal horizon: never diff or show it (#1722).
-            if instance.is_open_ended:
-                continue
+            # The stored end of an open-ended event is an internal horizon: never show it (#1722).
+            # Compare what attendees see (``None`` for open-ended), so a fixed end that is removed is
+            # reported and a horizon-only edit stays silent.
             if previous_state.get("is_open_ended"):
                 old_val = None
+            if instance.is_open_ended:
+                new_val = None
 
         if old_val != new_val:
             changed_fields.append(display_name)

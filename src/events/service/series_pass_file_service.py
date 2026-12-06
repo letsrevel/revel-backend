@@ -47,6 +47,8 @@ def compute_content_hash(held_pass: HeldSeriesPass) -> str:
     for link in links:
         # Status by value (#1494): a cancel saves with update_fields, so updated_at does not change.
         parts.append(f"{link.event_id}:{link.event.updated_at.isoformat()}:{link.event.status}")
+        if link.event.is_open_ended:  # hides the end (#1722); older caches of timed events stay valid
+            parts.append(f"{link.event_id}:open-ended")
     # Brand colors (#1157): hashed by value, only when set, so a branding change invalidates the
     # cache while unbranded hashes stay valid.
     if brand := get_pass_brand_colors(held_pass.series_pass.event_series.organization):

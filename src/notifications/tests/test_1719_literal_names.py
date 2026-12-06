@@ -127,3 +127,17 @@ def test_digest_html_does_not_show_the_gfm_tilde_escape() -> None:
     body = _drop_tilde_escape(groups)[0]["notifications"][0]["body"]
 
     assert body == r"Rock ~ Roll \*x\*"
+
+
+def test_digest_keeps_literal_backslashes_inside_code_spans() -> None:
+    """Instruction text is not name-escaped: `acct\\_01` and `C:\\~archive` keep their backslash (review)."""
+    from notifications.service.digest import _drop_tilde_escape, _unescape_groups
+
+    body = r"Pay to `acct\_01` or `C:\~archive`, name: a\_b \~c"
+    groups: t.Any = [{"notifications": [{"body": body}]}]
+
+    plain = _unescape_groups(groups)[0]["notifications"][0]["body"]
+    html_body = _drop_tilde_escape(groups)[0]["notifications"][0]["body"]
+
+    assert plain == r"Pay to `acct\_01` or `C:\~archive`, name: a_b ~c"
+    assert html_body == r"Pay to `acct\_01` or `C:\~archive`, name: a\_b ~c"

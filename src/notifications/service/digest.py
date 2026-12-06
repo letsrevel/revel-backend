@@ -16,6 +16,7 @@ from common.utils import render_plain_text
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
+from notifications.utils import drop_gfm_tilde_escape, map_outside_code_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -184,12 +185,17 @@ class NotificationDigest:
 _NAME_MARKUP_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
 
 
+def _unescape_names(body: str) -> str:
+    """Remove the name escapes outside code spans, where instruction text keeps its literal backslashes."""
+    return map_outside_code_spans(body, lambda chunk: _NAME_MARKUP_ESCAPE.sub(r"\1", chunk))
+
+
 def _drop_tilde_escape(groups: list[DigestGroup]) -> list[DigestGroup]:
     """Return copies of ``groups`` whose bodies lack the GFM-only tilde escape (for Python-Markdown)."""
     return [
         {
             **group,
-            "notifications": [{**item, "body": item["body"].replace("\\~", "~")} for item in group["notifications"]],
+            "notifications": [{**item, "body": drop_gfm_tilde_escape(item["body"])} for item in group["notifications"]],
         }
         for group in groups
     ]
@@ -201,8 +207,7 @@ def _unescape_groups(groups: list[DigestGroup]) -> list[DigestGroup]:
         {
             **group,
             "notifications": [
-                {**item, "body": _NAME_MARKUP_ESCAPE.sub(r"\1", html.unescape(item["body"]))}
-                for item in group["notifications"]
+                {**item, "body": _unescape_names(html.unescape(item["body"]))} for item in group["notifications"]
             ],
         }
         for group in groups

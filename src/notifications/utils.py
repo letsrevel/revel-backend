@@ -48,6 +48,27 @@ def escape_name_markup(text: str, *, gfm: bool = False) -> str:
     return (_NAME_MARKUP_CHARS_GFM if gfm else _NAME_MARKUP_CHARS).sub(r"\\\1", text)
 
 
+# A code span: an unescaped run of backticks, up to the next run of the same length.
+_CODE_SPAN = re.compile(r"(?<!\\)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
+
+
+def map_outside_code_spans(text: str, fn: t.Callable[[str], str]) -> str:
+    """Apply ``fn`` to ``text`` except inside markdown code spans, where backslashes are literal."""
+    parts: list[str] = []
+    pos = 0
+    for match in _CODE_SPAN.finditer(text):
+        parts.append(fn(text[pos : match.start()]))
+        parts.append(match.group())
+        pos = match.end()
+    parts.append(fn(text[pos:]))
+    return "".join(parts)
+
+
+def drop_gfm_tilde_escape(text: str) -> str:
+    """Remove the GFM-only ``\\~`` name escape for Python-Markdown (no strikethrough), keeping code spans."""
+    return map_outside_code_spans(text, lambda chunk: chunk.replace("\\~", "~"))
+
+
 def literal_name_context(context: dict[str, t.Any], *, gfm: bool = False) -> dict[str, t.Any]:
     """Return a copy of ``context`` whose name values are safe to place in a markdown template.
 

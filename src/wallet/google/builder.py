@@ -30,6 +30,17 @@ def _pass_id(kind: str, entity_id: t.Any) -> str:
     return f"{settings.GOOGLE_WALLET_ISSUER_ID}.{settings.GOOGLE_WALLET_CLASS_PREFIX}.{kind}.{entity_id}"
 
 
+def _open_ended_suffix(end_hidden: bool) -> str:
+    """``-open`` for a pass whose end is hidden (#1722), else ``""``.
+
+    Google serves an already saved class or object ID without updating it. An open-ended pass
+    therefore gets its own class and object IDs: a pass saved while the event had a fixed end
+    cannot keep that end, and a later change to or from open-ended cannot be ignored. Timed
+    passes keep their existing IDs.
+    """
+    return "-open" if end_hidden else ""
+
+
 def _brand_suffix(org: Organization) -> str:
     """Short stable fingerprint of the organization's pass colors, or ``""`` when unbranded.
 
@@ -158,7 +169,7 @@ def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
     tz = get_event_timezone(event)
 
     location = resolve_ticket_location(ticket)
-    brand_suffix = _brand_suffix(org)
+    brand_suffix = _brand_suffix(org) + _open_ended_suffix(event.is_open_ended)
 
     cls = _build_class(
         class_id=_pass_id("event", f"{event.id}{brand_suffix}{_address_suffix(location.address_withheld)}"),
@@ -222,7 +233,7 @@ def build_series_pass_payload(held_pass: HeldSeriesPass) -> dict[str, t.Any]:
 
     window = resolve_series_window(held_pass)
     hero_url = _event_cover_url(window.representative_event) if window.representative_event else None
-    brand_suffix = _brand_suffix(org)
+    brand_suffix = _brand_suffix(org) + _open_ended_suffix(window.end_hidden)
 
     cls = _build_class(
         class_id=_pass_id("series", f"{series_pass.id}{brand_suffix}{_address_suffix(window.address_withheld)}"),
