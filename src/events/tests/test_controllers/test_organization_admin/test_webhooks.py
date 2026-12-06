@@ -506,6 +506,18 @@ def test_enable_after_a_transfer_is_for_the_owner_only(
     assert refused.json()["code"] == "owner_review_required"
     assert Destination.objects.get(pk=destination.pk).enabled is False
 
+    # Disabling first must not swap the reason and so lift the owner-review lock.
+    disabled = webhook_staff_client.post(f"{base}/destinations/{destination.pk}/disable")
+    assert disabled.status_code == 200, disabled.content
+    again = webhook_staff_client.post(url)
+    assert again.status_code == 403, again.content
+    assert again.json()["code"] == "owner_review_required"
+
+    with patch("webhooks.service.org_destinations.send_test") as send:
+        tested = webhook_staff_client.post(f"{base}/destinations/{destination.pk}/test")
+    assert tested.status_code == 403, tested.content
+    send.assert_not_called()
+
     allowed = organization_owner_client.post(url)
     assert allowed.status_code == 200, allowed.content
     assert Destination.objects.get(pk=destination.pk).enabled is True

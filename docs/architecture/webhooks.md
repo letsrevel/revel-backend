@@ -184,7 +184,7 @@ An organization manages its own destinations through `/api/organization-admin/{s
   - `GET /event-types`: the types an organization can subscribe to (see [Organization events](#organization-events)).
   - `GET /attendee-names-terms`: `version` (the terms version to echo) and `available` (false until the attendee notice is live).
   - `GET`, `POST /destinations`; `GET`, `PATCH`, `DELETE /destinations/{id}`.
-  - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization". A destination a Revel admin disabled cannot be enabled here: enable answers `400` with the code `disabled_by_operator`, and disable keeps the admin reason. PATCH answers `400` `disabled_by_operator` too. After an ownership transfer, only the current owner can enable a destination the transfer marked: anyone else gets `403` `owner_review_required`. After that enable, the usual staff rules apply again. The lock is per row: the organization can still delete the destination and create a new one with the same target. The operator's tool against a determined abuser is an organization-level suspension, not this lock.
+  - `POST /destinations/{id}/enable` and `/disable`. Enable clears the failure counters and the pause. Disable skips the open deliveries and sets the reason "disabled by the organization". A destination a Revel admin disabled cannot be enabled here: enable answers `400` with the code `disabled_by_operator`, and disable keeps the admin reason. PATCH answers `400` `disabled_by_operator` too. After an ownership transfer, only the current owner can enable a destination the transfer marked: anyone else gets `403` `owner_review_required`. Until then a test from anyone else gets the same `403`, and a disable keeps the reason. After that enable, the usual staff rules apply again. The lock is per row: the organization can still delete the destination and create a new one with the same target. The operator's tool against a determined abuser is an organization-level suspension, not this lock.
   - `POST /destinations/{id}/test`: sends `test.ping` now with a total budget of 5 s. It returns `ok`, `error_class` and `status`. It writes no delivery and changes no counter. Limit: 10 per hour for each user (`WebhookTestSendThrottle`). A destination a Revel admin disabled gets no test (400 `disabled_by_operator`).
   - `POST /destinations/{id}/rotate-secret`: generic destinations only (another provider gets `400 provider_mismatch`). Returns the new signing secret once (see [Generic signed webhooks](#generic-signed-webhooks)). Limit: 5 per hour for each user (`WebhookSecretRotateThrottle`). The owner gets a `webhook_destination_changed` notice with `action=secret_rotated`.
   - `GET /destinations/{id}/deliveries`: newest first, 20 for each page, filter `?status=`.
@@ -270,8 +270,8 @@ Use the raw request body, not a parsed and serialised copy.
 
 - **Replay.** Refuse a timestamp more than 5 minutes away from your clock.
 - **Duplicates.** Delivery is at-least-once. The retry schedule spans about 22 hours of failed attempts, but a `429`
-  pause does not use an attempt, so a delivery can arrive later than that (up to 24 hours after it was created; an
-  older one fails on its next `429`). Keep each `webhook-id` that you handled for
+  pause does not use an attempt, so a delivery can arrive later than that. A delivery that is 24 hours old or older
+  fails on its next `429`, but a pause that started before can still end later. Keep each `webhook-id` that you handled for
   the delivery retention period (at least 8 days; `WEBHOOK_DELIVERY_RETENTION_DAYS`, default 30), and ignore a request with a known
   id. The 5-minute tolerance alone does not stop duplicates, because each retry has a new timestamp.
 

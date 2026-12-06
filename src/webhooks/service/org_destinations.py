@@ -403,6 +403,21 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
     return secret
 
 
+def _require_owner_review(destination: Destination, actor: RevelUser | None) -> None:
+    """Refuse anyone but the current owner while an ownership transfer holds the destination for review.
+
+    Raises:
+        OwnerReviewRequiredError: The transfer reason is set and ``actor`` is not the owner.
+    """
+    if destination.disabled_reason != DISABLED_BY_OWNERSHIP_TRANSFER:
+        return
+    owner_id = Organization.objects.values_list("owner_id", flat=True).get(pk=t.cast(UUID, destination.organization_id))
+    if actor is None or actor.pk != owner_id:
+        raise OwnerReviewRequiredError(
+            str(_("The organization owner must review this destination and enable it after the transfer."))
+        )
+
+
 def enable_destination(destination: Destination, actor: RevelUser | None = None) -> None:
     """Enable a destination for its organization and clear its failure counters and pause.
 
@@ -419,39 +434,35 @@ def enable_destination(destination: Destination, actor: RevelUser | None = None)
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
-        if destination.disabled_reason == DISABLED_BY_OWNERSHIP_TRANSFER:
-            owner_id = Organization.objects.values_list("owner_id", flat=True).get(
-                pk=t.cast(UUID, destination.organization_id)
-            )
-            if actor is None or actor.pk != owner_id:
-                raise OwnerReviewRequiredError(
-                    str(_("The organization owner must review this destination and enable it after the transfer."))
-                )
+        _require_owner_review(destination, actor)
         enable_restamping(destination)
 
 
 def disable_destination(destination: Destination) -> None:
     """Disable a destination for its organization. Its open deliveries are skipped.
 
-    A destination a Revel admin disabled keeps that reason, so the organization cannot lift the lock.
+    A destination a Revel admin disabled, or one waiting for the owner's review after a transfer, keeps that reason,
+    so the organization cannot lift the lock by disabling first.
     """
     with transaction.atomic():
         lock_enabled_state(destination)
-        if destination.disabled_reason == DISABLED_BY_ADMIN:
+        if destination.disabled_reason in (DISABLED_BY_ADMIN, DISABLED_BY_OWNERSHIP_TRANSFER):
             return
         set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
 
 
-def test_destination(destination: Destination) -> TestResult:
+def test_destination(destination: Destination, actor: RevelUser | None = None) -> TestResult:
     """Send a test notification now, with a total budget of 5 s.
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is sent.
+        OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
+    _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.
     return send_test(destination, total_timeout=5.0)
 
 

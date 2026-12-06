@@ -203,7 +203,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/test",
         url_name="test_webhook_destination",
-        response={200: schema.TestSendResultSchema, 400: WebhookErrorSchema},
+        response={200: schema.TestSendResultSchema, 400: WebhookErrorSchema, 403: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
         throttle=WebhookTestSendThrottle(),
     )
@@ -212,7 +212,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
 
         A destination a Revel admin disabled gets no test.
         """
-        result = org_destinations.test_destination(self.get_destination(slug, destination_id))
+        result = org_destinations.test_destination(self.get_destination(slug, destination_id), self.user())
         return schema.TestSendResultSchema(ok=result.ok, error_class=result.error_class, status=result.status)
 
     @route.post(
