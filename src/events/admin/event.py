@@ -466,9 +466,8 @@ class EventTokenForm(EditGuardForm):
         """On the change page, list only the tiers of the token's event."""
         super().__init__(*args, **kwargs)
         if not self.instance._state.adding and "ticket_tiers" in self.fields:
-            t.cast(
-                forms.ModelMultipleChoiceField, self.fields["ticket_tiers"]
-            ).queryset = models.TicketTier.objects.filter(event_id=self.instance.event_id)
+            field = t.cast("forms.ModelMultipleChoiceField[models.TicketTier]", self.fields["ticket_tiers"])
+            field.queryset = models.TicketTier.objects.filter(event_id=self.instance.event_id)
 
     def clean(self) -> dict[str, t.Any] | None:
         """Refuse a tier that belongs to another event. The form posts the full tier set, so an event change counts."""
