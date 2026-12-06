@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from django.conf import settings
 from django.db import transaction
 from django.db.models import QuerySet
+from django.http import Http404
 from django.utils import timezone
 
 from common.safe_http import SafeHTTPError, resolve_target
@@ -82,8 +83,11 @@ def lock_enabled_state(destination: Destination) -> Destination:
     ``attendee_names_enabled_at``, ``attendee_names_terms_version``, ``event_types``). Call it inside a
     transaction, before a check on the admin lock, so a concurrent change cannot slip in between. The lock is
     ``FOR NO KEY UPDATE``: the primary key never changes, so delivery inserts (KEY SHARE) do not wait for it.
+
+    Raises:
+        Http404: The destination was deleted since the caller loaded it.
     """
-    locked = (
+    rows = (
         Destination.objects.select_for_update(no_key=True)
         .only(
             "enabled",
@@ -94,8 +98,11 @@ def lock_enabled_state(destination: Destination) -> Destination:
             "event_types",
             "credentials",
         )
-        .get(pk=destination.pk)
+        .filter(pk=destination.pk)
     )
+    locked = rows.first()
+    if locked is None:  # Deleted since the caller loaded it.
+        raise Http404
     destination.enabled, destination.disabled_reason = locked.enabled, locked.disabled_reason
     destination.include_pii = locked.include_pii
     destination.attendee_names_enabled_at = locked.attendee_names_enabled_at

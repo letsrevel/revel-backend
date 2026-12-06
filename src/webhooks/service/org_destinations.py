@@ -327,8 +327,7 @@ def update_destination(
     _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
-    if credentials is not None:
-        _require_owner_review(destination, actor)  # Refuse before the online credential check.
+    _require_owner_review(destination, actor)  # First: before validation and the online credential check.
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     new_event_types = validate_event_types(event_types) if event_types is not None else None

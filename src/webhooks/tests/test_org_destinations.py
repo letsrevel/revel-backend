@@ -832,3 +832,22 @@ def test_update_rechecks_the_owner_review_on_the_locked_row(
     with pytest.raises(OwnerReviewRequiredError):
         org_destinations.update_destination(stale, name="after", actor=staff)
     assert Destination.objects.get(pk=dest.pk).name == "before"
+
+
+def test_staff_patch_under_owner_review_is_403_before_validation(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    dest = _org_destination(organization)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff5", email="s5@example.com", password="x")
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.update_destination(Destination.objects.get(pk=dest.pk), event_types=["bogus"], actor=staff)
+
+
+def test_a_destination_deleted_meanwhile_is_404(organization: Organization) -> None:
+    stale = _org_destination(organization)
+    Destination.objects.filter(pk=stale.pk).delete()
+
+    with pytest.raises(Http404):
+        org_destinations.enable_destination(stale, organization.owner)
