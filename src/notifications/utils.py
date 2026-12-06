@@ -70,6 +70,28 @@ def drop_gfm_tilde_escape(text: str) -> str:
     return map_outside_code_spans(text, lambda chunk: chunk.replace("\\~", "~"))
 
 
+_ENTITY = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+_MARKUP_ENTITIES = {"<": "&lt;", ">": "&gt;"}
+
+
+def decode_entities(text: str, *, keep_amp: bool = False) -> str:
+    """Decode HTML entities (``&nbsp;``, ``&#39;``, ``&amp;``, ...) into characters for a non-HTML channel.
+
+    ``<`` and ``>`` stay escaped, so decoding never creates markup. With ``keep_amp`` a decoded ``&``
+    also stays ``&amp;`` (Telegram HTML parse mode needs it). Unknown entities are left as they are.
+    """
+
+    def decode(match: re.Match[str]) -> str:
+        char = html.unescape(match.group())
+        if char == match.group():
+            return char
+        if char == "&" and keep_amp:
+            return "&amp;"
+        return _MARKUP_ENTITIES.get(char, char)
+
+    return _ENTITY.sub(decode, text)
+
+
 def literal_name_context(context: dict[str, t.Any], *, gfm: bool = False) -> dict[str, t.Any]:
     """Return a copy of ``context`` whose name values are safe to place in a markdown template.
 
@@ -281,6 +303,9 @@ def sanitize_for_telegram(content_html: str) -> str:
 
     # Clean up excessive newlines
     result = re.sub(r"\n{3,}", "\n\n", result)
+
+    # Telegram knows only &lt; &gt; &amp; &quot;: decode every other entity (&nbsp;, &#39;, ...).
+    result = decode_entities(result, keep_amp=True)
 
     # Strip leading/trailing whitespace
     result = result.strip()

@@ -252,7 +252,9 @@ def test_offline_joined_renders_in_every_channel(
     for channel, body in bodies.items():
         # Markdown channels escape the name's markup characters (#1719); compare the text a reader sees.
         assert nonmember_user.display_name in re.sub(r"\\([\\`*_\[\]~])", r"\1", body), channel
-        assert "tab=subscriptions" in body.replace("&amp;", "&"), channel
+        assert "tab=subscriptions&status=pending" in body or channel in ("html", "telegram"), channel
+        if channel in ("html", "telegram"):  # HTML-based channels correctly keep &amp;
+            assert "tab=subscriptions&amp;status=pending" in body, channel
         assert "awaiting payment" in body, channel
 
 
