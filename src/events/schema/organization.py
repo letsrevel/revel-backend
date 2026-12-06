@@ -517,11 +517,20 @@ class MembershipRequestPlanSchema(ModelSchema):
         fields = ["id", "name", "price", "currency", "period_count", "calendar_start_month"]
 
 
+class MembershipTierSchema(ModelSchema):
+    description: str | None = None
+    kind: models.MembershipTierKind
+
+    class Meta:
+        model = models.MembershipTier
+        fields = ["id", "name", "description", "display_order", "kind"]
+
+
 class OrganizationMembershipRequestRetrieve(ModelSchema):
     user: MinimalRevelUserSchema
     plan: MembershipRequestPlanSchema | None = None
     status: MembershipRequestStatus
-    tier: "MembershipTierSchema | None" = None
+    tier: MembershipTierSchema | None = None
     questionnaire_submission: MembershipApplicationSubmissionInfo | None = None
 
     class Meta:
@@ -609,15 +618,6 @@ class ApproveMembershipRequestSchema(Schema):
         default=None,
         description="Link this unlinked register entry to the applicant instead of opening a new one.",
     )
-
-
-class MembershipTierSchema(ModelSchema):
-    description: str | None = None
-    kind: models.MembershipTierKind
-
-    class Meta:
-        model = models.MembershipTier
-        fields = ["id", "name", "description", "display_order", "kind"]
 
 
 class MembershipTierAdminSchema(MembershipTierSchema):

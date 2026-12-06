@@ -163,7 +163,10 @@ class AdminTicketSchema(ModelSchema):
         memberships = getattr(obj.user, "org_membership_list", None)
         return memberships[0] if memberships else None
 
-    resolve_series_pass: t.ClassVar = staticmethod(_resolve_ticket_series_pass)
+    @staticmethod
+    def resolve_series_pass(obj: Ticket) -> TicketSeriesPassSchema | None:
+        """Resolve the series pass this ticket was issued under."""
+        return _resolve_ticket_series_pass(obj)
 
     @staticmethod
     def resolve_user(obj: Ticket) -> StaffViewUserSchema:
@@ -276,7 +279,10 @@ class UserTicketSchema(ModelSchema):
             return obj.compliance_lines
         return [TicketComplianceLineSchema(key=f.key, label=f.label, value=f.value) for f in ticket_fields(obj)]
 
-    resolve_series_pass: t.ClassVar = staticmethod(_resolve_ticket_series_pass)
+    @staticmethod
+    def resolve_series_pass(obj: Ticket) -> TicketSeriesPassSchema | None:
+        """Resolve the series pass this ticket was issued under."""
+        return _resolve_ticket_series_pass(obj)
 
 
 class CheckInMembershipSchema(Schema):
