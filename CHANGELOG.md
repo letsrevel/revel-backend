@@ -9,6 +9,12 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Notifications: an open-ended event no longer shows an end time in the app, email, Telegram, the calendar file or the Apple and Google wallet passes (#1722).
+- Notifications: user-supplied names (organization, event, series, tier, user) show as plain text in the app, email and Telegram. Markdown, links and HTML in a name no longer take effect (#1719).
+- Email log: the stored copy of an email no longer holds the secret part of one-time links, such as reset, verification, invitation, unsubscribe and ownership-transfer links. The email that is sent is unchanged (#1723).
+
 ## [3.8.0] - 2026-12-06
 
 ### Added
@@ -24,12 +30,6 @@ Release authors: a release that the previous release's code cannot run against n
 - Deploy: the image label `io.letsrevel.requires.frontend` carries the frontend version range this backend works with (`[tool.revel].frontend` in `pyproject.toml`, checked by `scripts/compat_range.py`) (infra#106).
 - OpenAPI: with pydantic 2.14, Decimal fields no longer carry a string `pattern` in the JSON schema. Validation is unchanged. Clients should regenerate their API client (#1737).
 - CI: a release that adds migrations since the previous tag must be at least a minor bump. The new `release-bump` job checks release PRs, and `release.yaml` re-checks before it tags. The `/release` command never proposes a patch bump in this case (#1712).
-
-### Fixed
-
-- Notifications: an open-ended event no longer shows an end time in the app, email, Telegram, the calendar file or the Apple and Google wallet passes (#1722).
-- Notifications: user-supplied names (organization, event, series, tier, user) show as plain text in the app, email and Telegram. Markdown, links and HTML in a name no longer take effect (#1719).
-- Email log: the stored copy of an email no longer holds the secret part of one-time links, such as reset, verification, invitation, unsubscribe and ownership-transfer links. The email that is sent is unchanged (#1723).
 
 ### Removed
 
