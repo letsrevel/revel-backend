@@ -22,6 +22,7 @@ from webhooks.models import Delivery, Destination
 from webhooks.providers.generic import new_secret
 from webhooks.service.delivery import drain_destination
 from webhooks.service.destinations import DISABLED_BY_ADMIN
+from webhooks.service.test_send import TestResult
 from webhooks.tests.helpers import make_delivery, make_destination, response
 
 pytestmark = pytest.mark.django_db
@@ -513,10 +514,26 @@ def test_enable_after_a_transfer_is_for_the_owner_only(
     assert again.status_code == 403, again.content
     assert again.json()["code"] == "owner_review_required"
 
+    assert Destination.objects.get(pk=destination.pk).disabled_reason == "disabled after an ownership transfer"
+
     with patch("webhooks.service.org_destinations.send_test") as send:
         tested = webhook_staff_client.post(f"{base}/destinations/{destination.pk}/test")
     assert tested.status_code == 403, tested.content
+    assert tested.json()["code"] == "owner_review_required"
     send.assert_not_called()
+
+    # Staff may rename, but not re-target, a destination under review.
+    detail = f"{base}/destinations/{destination.pk}"
+    stored_url = Destination.objects.get(pk=destination.pk).get_credentials()["url"]
+    retarget = _call(webhook_staff_client, "patch", detail, {"credentials": _discord(DISCORD_URL_2)})
+    assert retarget.status_code == 403, retarget.content
+    assert retarget.json()["code"] == "owner_review_required"
+    assert Destination.objects.get(pk=destination.pk).get_credentials()["url"] == stored_url
+    assert _call(webhook_staff_client, "patch", detail, {"name": "Renamed"}).status_code == 200
+
+    with patch("webhooks.service.org_destinations.send_test", return_value=TestResult(ok=True, status=200)) as send:
+        assert organization_owner_client.post(f"{base}/destinations/{destination.pk}/test").status_code == 200
+    send.assert_called_once()
 
     allowed = organization_owner_client.post(url)
     assert allowed.status_code == 200, allowed.content

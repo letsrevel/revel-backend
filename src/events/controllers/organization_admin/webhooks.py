@@ -137,7 +137,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.patch(
         "/destinations/{destination_id}",
         url_name="update_webhook_destination",
-        response={200: schema.DestinationSchema, **ERRORS, 409: WebhookErrorSchema},
+        response={200: schema.DestinationSchema, **ERRORS, 403: WebhookErrorSchema, 409: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
     )
     def update_destination(
@@ -210,7 +210,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     def test_destination(self, slug: str, destination_id: UUID) -> schema.TestSendResultSchema:
         """Send a test notification now. No delivery row is written and no failure counter changes.
 
-        A destination a Revel admin disabled gets no test.
+        A destination a Revel admin disabled gets no test. After an ownership transfer only the owner can test it
+        (403 ``owner_review_required``).
         """
         result = org_destinations.test_destination(self.get_destination(slug, destination_id), self.user())
         return schema.TestSendResultSchema(ok=result.ok, error_class=result.error_class, status=result.status)
@@ -218,7 +219,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/rotate-secret",
         url_name="rotate_webhook_destination_secret",
-        response={200: schema.RotatedSecretSchema, 400: WebhookErrorSchema},
+        response={200: schema.RotatedSecretSchema, 400: WebhookErrorSchema, 403: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
         throttle=WebhookSecretRotateThrottle(),
     )

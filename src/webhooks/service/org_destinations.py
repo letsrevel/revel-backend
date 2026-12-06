@@ -320,6 +320,8 @@ def update_destination(
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
         DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        OwnerReviewRequiredError: New credentials while an ownership transfer holds it for review, from someone who
+            is not the owner. Nothing is saved.
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
@@ -339,6 +341,7 @@ def update_destination(
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
         if credentials is not None:
+            _require_owner_review(destination, actor)  # The owner reviews the target that is stored.
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
                 raise DestinationChangedError(str(_("The destination was changed meanwhile. Reload and try again.")))
@@ -379,6 +382,7 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
     Raises:
         ProviderMismatchError: The destination is not a generic one.
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
@@ -388,6 +392,7 @@ def rotate_secret(destination: Destination, actor: RevelUser | None) -> str:
         locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        _require_owner_review(destination, actor)
         credentials = locked.get_credentials()
         secret = new_secret()
         credentials["previous_secret"] = credentials["secret"]
@@ -460,6 +465,8 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
+    with transaction.atomic():
+        lock_enabled_state(destination)  # Read the reason as committed, so a transfer that just ended counts.
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
     _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.

@@ -801,3 +801,20 @@ def test_after_a_transfer_only_the_owner_can_enable(
     org_destinations.disable_destination(dest)
     org_destinations.enable_destination(Destination.objects.get(pk=dest.pk), staff)
     assert Destination.objects.get(pk=dest.pk).enabled is True
+
+
+@pytest.mark.usefixtures("generic_on")
+def test_rotate_under_owner_review_is_for_the_owner_only(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    dest = _create_generic(organization)
+    org_destinations.disable_for_ownership_transfer(organization)
+    staff = django_user_model.objects.create_user(username="wh_staff3", email="s3@example.com", password="x")
+    before = Destination.objects.get(pk=dest.pk).get_credentials()["secret"]
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), staff)
+    assert Destination.objects.get(pk=dest.pk).get_credentials()["secret"] == before
+
+    new = org_destinations.rotate_secret(Destination.objects.get(pk=dest.pk), organization.owner)
+    assert Destination.objects.get(pk=dest.pk).get_credentials()["secret"] == new
