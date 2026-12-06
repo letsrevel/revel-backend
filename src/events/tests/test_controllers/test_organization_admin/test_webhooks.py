@@ -398,7 +398,7 @@ def test_patch_empty_thread_id_clears_it(
     cleared = _call(organization_owner_client, "patch", url, {"credentials": {"provider": "discord", "thread_id": ""}})
     assert cleared.status_code == 200, cleared.content
     creds = Destination.objects.get(pk=destination.pk).get_credentials()
-    assert not creds.get("thread_id")
+    assert creds.get("thread_id") is None  # Removed, not stored as "".
     assert creds["url"]
 
 

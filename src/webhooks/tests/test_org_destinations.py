@@ -12,6 +12,7 @@ from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from freezegun import freeze_time
 
+from accounts.models import RevelUser
 from common.safe_http import BlockedTargetError, UnresolvableHostError
 from events.models import Organization
 from webhooks.attendee_names import may_share_attendee_name
@@ -727,3 +728,50 @@ def test_rotate_secret_is_404_while_the_flag_is_off(organization: Organization, 
     with pytest.raises(Http404):
         org_destinations.rotate_secret(dest, organization.owner)
     assert Destination.objects.get(pk=dest.pk).get_credentials() == before
+
+
+@pytest.mark.parametrize("call", ["enable", "test"])
+def test_enable_and_test_generic_are_404_while_the_flag_is_off(
+    organization: Organization, settings: t.Any, call: str
+) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    org_destinations.disable_destination(dest)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with patch.object(org_destinations, "send_test") as send:
+        with pytest.raises(Http404):
+            if call == "enable":
+                org_destinations.enable_destination(dest)
+            else:
+                org_destinations.test_destination(dest)
+    send.assert_not_called()
+    assert Destination.objects.get(pk=dest.pk).enabled is False
+
+
+def test_transfer_disables_a_hidden_generic_destination_without_a_notice(
+    organization: Organization, settings: t.Any
+) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _create_generic(organization)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+
+    with patch.object(org_destinations, "notify_destination_disabled") as notify:
+        assert org_destinations.disable_for_ownership_transfer(organization) == 1
+    notify.assert_not_called()
+    assert Destination.objects.get(pk=dest.pk).enabled is False
+
+
+def test_create_tells_the_current_owner_when_the_owner_changed_meanwhile(
+    organization: Organization, django_user_model: type[RevelUser]
+) -> None:
+    """A create that read the organization before a transfer committed notifies the new owner, not the old one."""
+    stale = Organization.objects.get(pk=organization.pk)
+    new_owner = django_user_model.objects.create_user(username="new_owner", email="new@example.com", password="x")
+    Organization.objects.filter(pk=organization.pk).update(owner=new_owner)
+
+    with patch("webhooks.service.org_destinations.notify_destination_changed") as notify:
+        dest = _create(stale)
+    notify.assert_called_once()
+    assert notify.call_args.args[0].organization.owner_id == new_owner.pk
+    assert dest.organization_id == organization.pk

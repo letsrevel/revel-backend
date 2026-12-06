@@ -262,7 +262,8 @@ def create_destination(
         destination.set_credentials({"secret": new_secret()})
     _apply_credentials(destination, credentials)
     with transaction.atomic():
-        Organization.objects.select_for_update().get(pk=organization.pk)
+        # The locked row carries the current owner: a transfer that committed meanwhile must get the notice.
+        destination.organization = Organization.objects.select_for_update().get(pk=organization.pk)
         count = organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).count()
         if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
             raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))
@@ -405,7 +406,9 @@ def enable_destination(destination: Destination) -> None:
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
+    _require_generic_enabled(destination)
     with transaction.atomic():
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN:
@@ -430,7 +433,9 @@ def test_destination(destination: Destination) -> TestResult:
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is sent.
+        Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
+    _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
     return send_test(destination, total_timeout=5.0)
@@ -444,25 +449,26 @@ def delete_destination(destination: Destination) -> None:
 def disable_for_ownership_transfer(organization: Organization) -> int:
     """Disable every enabled organization destination after the owner changed. Return the count disabled.
 
-    Call it inside the transaction that saves the new owner. The new owner gets one notice for each destination.
+    Call it inside the transaction that saves the new owner. All destinations of the organization are locked in one
+    query, in primary-key order, so a concurrent enable or delete either finishes first or waits for the transfer.
+    The new owner gets one notice for each disabled destination. A generic destination that is hidden
+    (``WEBHOOKS_GENERIC_ENABLED`` off) is disabled without a notice: the owner cannot see it yet.
     A destination a Revel admin disabled keeps that reason. This never enables a destination.
-    Generic destinations are included, whatever ``WEBHOOKS_GENERIC_ENABLED`` says.
     """
-    ids = list(
-        Destination.objects.filter(
-            scope=Destination.Scope.ORGANIZATION, organization=organization, enabled=True
-        ).values_list("pk", flat=True)
+    locked = (
+        Destination.objects.select_for_update(no_key=True)
+        .filter(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        .order_by("pk")
     )
     disabled = 0
-    for pk in ids:
-        with transaction.atomic():
-            destination = Destination.objects.get(pk=pk)
-            lock_enabled_state(destination)
-            if not destination.enabled or destination.disabled_reason == DISABLED_BY_ADMIN:
-                continue
-            set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)
-            destination.organization = organization  # The notice reads the new owner from this instance.
-            notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)
-            disabled += 1
-    logger.info("webhooks_disabled_for_ownership_transfer", found=len(ids), disabled=disabled)
+    for destination in locked:
+        if not destination.enabled or destination.disabled_reason == DISABLED_BY_ADMIN:
+            continue
+        set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)
+        disabled += 1
+        if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+            continue
+        destination.organization = organization  # The notice reads the new owner from this instance.
+        notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)
+    logger.info("webhooks_disabled_for_ownership_transfer", disabled=disabled)
     return disabled

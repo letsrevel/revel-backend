@@ -114,14 +114,16 @@ def test_completed_flow_disables_the_destinations(
     _assert_disabled_and_new_owner_told(destinations, owner, recipient)
 
 
-def test_a_transfer_never_enables_a_destination(
+def test_a_later_transfer_never_enables_a_destination(
     org: Organization,
     recipient: RevelUser,
     django_user_model: type[RevelUser],
     destinations: dict[str, Destination],
     django_capture_on_commit_callbacks: CaptureOnCommit,
 ) -> None:
+    """A to B, then B to C: the destination the first transfer disabled stays off, and nobody is told again."""
     admin = make_user(django_user_model, "tr_admin", is_superuser=True, is_staff=True)
+    third = make_user(django_user_model, "tr_third")
     kwargs: dict[str, t.Any] = {
         "admin": admin,
         "previous_owner_role": Role.LEAVE,
@@ -130,5 +132,13 @@ def test_a_transfer_never_enables_a_destination(
     }
     with django_capture_on_commit_callbacks(execute=True):
         transfer_ownership_now(organization=org, recipient=recipient, **kwargs)
+    org.refresh_from_db()
+    with django_capture_on_commit_callbacks(execute=True):
+        transfer_ownership_now(organization=org, recipient=third, **kwargs)
 
+    live = Destination.objects.get(pk=destinations["live"].pk)
+    assert live.enabled is False
+    assert live.disabled_reason == "disabled after an ownership transfer"
     assert Destination.objects.filter(organization=org, enabled=True).count() == 0
+    rows = Notification.objects.filter(notification_type=NotificationType.WEBHOOK_DESTINATION_DISABLED)
+    assert [row.user_id for row in rows] == [recipient.pk]
