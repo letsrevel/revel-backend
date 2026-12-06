@@ -9569,3 +9569,20 @@ msgstr "{new_name} est maintenant le propriétaire de {organization}. L'ancien p
 #, python-brace-format
 msgid "{recipient_email} accepted the ownership of {organization}."
 msgstr "{recipient_email} a accepté la propriété de {organization}."
+
+msgid "Revel sends no more events to this destination. Check the target, then enable the destination again if you want to keep it."
+msgstr "Revel n'envoie plus d'événements à cette destination. Vérifiez la cible, puis réactivez la destination si vous souhaitez la conserver."
+
+msgid "The owner of this organization changed. Revel disabled the destination so that the new owner can review it."
+msgstr "Le propriétaire de cette organisation a changé. Revel a désactivé la destination pour que le nouveau propriétaire puisse la vérifier."
+
+#, python-format
+msgid "The signing secret of the %(provider)s webhook destination \"%(name)s\" of %(org)s was replaced. The old secret stays valid for 24 hours."
+msgstr "Le secret de signature de la destination de webhook %(provider)s « %(name)s » de %(org)s a été remplacé. L'ancien secret reste valide pendant 24 heures."
+
+#, python-format
+msgid "The signing secret of webhook destination \"%(name)s\" was replaced for %(org)s"
+msgstr "Le secret de signature de la destination de webhook « %(name)s » a été remplacé pour %(org)s"
+
+msgid "The organization owner must review this destination and enable it after the transfer."
+msgstr "Le propriétaire de l'organisation doit vérifier cette destination et l'activer après le transfert."
