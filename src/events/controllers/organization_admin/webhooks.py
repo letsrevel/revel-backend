@@ -137,7 +137,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.patch(
         "/destinations/{destination_id}",
         url_name="update_webhook_destination",
-        response={200: schema.DestinationSchema, **ERRORS, 403: WebhookErrorSchema, 409: WebhookErrorSchema},
+        response={200: schema.DestinationSchema, **ERRORS, 409: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
     )
     def update_destination(
@@ -179,7 +179,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/enable",
         url_name="enable_webhook_destination",
-        response={200: schema.DestinationSchema, 400: WebhookErrorSchema, 403: WebhookErrorSchema},
+        response={200: schema.DestinationSchema, 400: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
     )
     def enable_destination(self, slug: str, destination_id: UUID) -> Destination:
@@ -206,7 +206,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/test",
         url_name="test_webhook_destination",
-        response={200: schema.TestSendResultSchema, 400: WebhookErrorSchema, 403: WebhookErrorSchema},
+        response={200: schema.TestSendResultSchema, 400: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
         throttle=WebhookTestSendThrottle(),
     )
@@ -222,7 +222,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     @route.post(
         "/destinations/{destination_id}/rotate-secret",
         url_name="rotate_webhook_destination_secret",
-        response={200: schema.RotatedSecretSchema, 400: WebhookErrorSchema, 403: WebhookErrorSchema},
+        response={200: schema.RotatedSecretSchema, 400: WebhookErrorSchema},
         permissions=WRITE_PERMISSIONS,
         throttle=WebhookSecretRotateThrottle(),
     )
