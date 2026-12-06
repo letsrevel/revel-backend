@@ -143,7 +143,10 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
     def update_destination(
         self, slug: str, destination_id: UUID, payload: schema.DestinationUpdateSchema
     ) -> Destination:
-        """Update a destination. Submitted credential fields are merged over the stored ones."""
+        """Update a destination. Submitted credential fields are merged over the stored ones.
+
+        After an ownership transfer only the owner can change the destination (403 ``owner_review_required``).
+        """
         destination = self.get_destination(slug, destination_id)
         credentials = payload.credentials
         org_destinations.update_destination(
@@ -227,7 +230,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         """Make a new signing secret for a generic destination. This is the only time the new secret is shown.
 
         The old secret keeps signing next to the new one for 24 hours. Only one old secret is kept: a second rotation
-        inside the 24 hours drops the oldest secret at once.
+        inside the 24 hours drops the oldest secret at once. After an ownership transfer only the owner can rotate
+        (403 ``owner_review_required``).
         """
         destination = self.get_destination(slug, destination_id)
         secret = org_destinations.rotate_secret(destination, self.user())

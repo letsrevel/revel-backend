@@ -522,14 +522,24 @@ def test_enable_after_a_transfer_is_for_the_owner_only(
     assert tested.json()["code"] == "owner_review_required"
     send.assert_not_called()
 
-    # Staff may rename, but not re-target, a destination under review.
+    # Under review, staff change nothing: not the target, not the data it gets.
     detail = f"{base}/destinations/{destination.pk}"
-    stored_url = Destination.objects.get(pk=destination.pk).get_credentials()["url"]
-    retarget = _call(webhook_staff_client, "patch", detail, {"credentials": _discord(DISCORD_URL_2)})
-    assert retarget.status_code == 403, retarget.content
-    assert retarget.json()["code"] == "owner_review_required"
-    assert Destination.objects.get(pk=destination.pk).get_credentials()["url"] == stored_url
-    assert _call(webhook_staff_client, "patch", detail, {"name": "Renamed"}).status_code == 200
+    stored = Destination.objects.get(pk=destination.pk)
+    for body in (
+        {"credentials": _discord(DISCORD_URL_2)},
+        {"event_types": [ORG_TYPE]},
+        {"name": "Renamed"},
+    ):
+        refused_patch = _call(webhook_staff_client, "patch", detail, body)
+        assert refused_patch.status_code == 403, refused_patch.content
+        assert refused_patch.json()["code"] == "owner_review_required"
+    after = Destination.objects.get(pk=destination.pk)
+    assert (after.name, after.event_types, after.get_credentials()["url"]) == (
+        stored.name,
+        stored.event_types,
+        stored.get_credentials()["url"],
+    )
+    assert _call(organization_owner_client, "patch", detail, {"name": "Reviewed"}).status_code == 200
 
     with patch("webhooks.service.org_destinations.send_test", return_value=TestResult(ok=True, status=200)) as send:
         assert organization_owner_client.post(f"{base}/destinations/{destination.pk}/test").status_code == 200

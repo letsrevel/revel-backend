@@ -320,13 +320,14 @@ def update_destination(
         CredentialsCheckUnavailableError: The online Pushover check could not reach Pushover.
         DestinationChangedError: Another update saved new credentials meanwhile. Nothing is saved.
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
-        OwnerReviewRequiredError: New credentials while an ownership transfer holds it for review, from someone who
-            is not the owner. Nothing is saved.
+        OwnerReviewRequiredError: An ownership transfer holds it for review and ``actor`` is not the owner.
+            Nothing is saved.
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
+    _require_owner_review(destination, actor)  # Before the online credential check.
     if credentials is not None and provider is not None and provider != destination.provider:
         raise ProviderMismatchError(str(_("The credentials are for another provider.")))
     new_event_types = validate_event_types(event_types) if event_types is not None else None
@@ -340,8 +341,8 @@ def update_destination(
         locked = lock_enabled_state(destination)
         if locked.disabled_reason == DISABLED_BY_ADMIN:
             raise _operator_locked()
+        _require_owner_review(destination, actor)  # Again on the locked row: a transfer may have ended meanwhile.
         if credentials is not None:
-            _require_owner_review(destination, actor)  # The owner reviews the target that is stored.
             # The merge used the credentials read at request start: refuse if another update saved new ones.
             if locked.get_credentials() != snapshot:
                 raise DestinationChangedError(str(_("The destination was changed meanwhile. Reload and try again.")))
@@ -465,8 +466,8 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off.
     """
     _require_generic_enabled(destination)
-    with transaction.atomic():
-        lock_enabled_state(destination)  # Read the reason as committed, so a transfer that just ended counts.
+    # Read the committed reason without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
+    destination.disabled_reason = Destination.objects.values_list("disabled_reason", flat=True).get(pk=destination.pk)
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
     _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.
