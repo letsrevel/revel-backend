@@ -10,6 +10,7 @@ from django.http import Http404
 from events.models import Event, PotluckItem, TicketTier
 from events.models.mixins import IMAGE_PATH_FIELDS
 from events.suppression import suppress_default_tier_creation
+from events.utils.tier_pricing import is_below_online_minimum
 
 # Fields that are NOT copied from the template. These fall into three groups:
 # 1. Primary key / timestamps — auto-managed by Django.
@@ -220,7 +221,8 @@ def _duplicate_ticket_tiers(
         copy_kwargs["sales_start_at"] = shift_date(tier.sales_start_at)
         copy_kwargs["sales_end_at"] = shift_date(tier.sales_end_at)
         # A pause answers the source event's sales situation; the copy starts fresh, like quantity_sold.
-        copy_kwargs["sales_paused"] = False
+        # Except an ONLINE price below the minimum: it must not go on sale until it is raised (#1649).
+        copy_kwargs["sales_paused"] = is_below_online_minimum(tier.price, tier.payment_method)
         # A FREE tier never charges, so the copy gets price 0 even when the source kept a legacy price (#1602).
         if tier.payment_method == TicketTier.PaymentMethod.FREE:
             copy_kwargs["price"] = Decimal("0.00")

@@ -35,6 +35,13 @@ def online_quote_floor(price: Decimal, payment_method: str) -> Decimal:
     return price
 
 
+def is_below_online_minimum(price: Decimal, payment_method: str) -> bool:
+    """Is this an ONLINE price that cannot go on sale (below ``ONLINE_MINIMUM``, #1649)?"""
+    from events.models import TicketTier
+
+    return payment_method == TicketTier.PaymentMethod.ONLINE and price < ONLINE_MINIMUM
+
+
 def _fail(message: str) -> t.NoReturn:
     raise DjangoValidationError({FIELD: message})
 

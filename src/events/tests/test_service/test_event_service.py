@@ -1,6 +1,7 @@
 """Tests for the event service."""
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
@@ -566,6 +567,35 @@ class TestDuplicateEvent:
 
         early_bird_tier = next(tier for tier in new_event.ticket_tiers.all() if tier.name == "Early Bird")
         assert early_bird_tier.sales_paused is False
+
+    @pytest.mark.parametrize(
+        "price,source_paused,expected_paused",
+        [
+            (Decimal("0.50"), False, True),
+            (Decimal("10.00"), True, False),
+        ],
+    )
+    def test_duplicate_event_pauses_sub_minimum_online_tier(
+        self, public_event: Event, price: Decimal, source_paused: bool, expected_paused: bool
+    ) -> None:
+        """#1649: the copy of an ONLINE tier under the minimum starts paused; other pauses still reset."""
+        TicketTier.objects.create(
+            event=public_event,
+            name="Online",
+            price=price,
+            payment_method=TicketTier.PaymentMethod.ONLINE,
+            total_quantity=50,
+            sales_paused=source_paused,
+        )
+
+        new_event = event_service.duplicate_event(
+            template_event=public_event,
+            new_name="Duplicated Event",
+            new_start=public_event.start + timedelta(days=30),
+        )
+
+        copy = next(tier for tier in new_event.ticket_tiers.all() if tier.name == "Online")
+        assert copy.sales_paused is expected_paused
 
     def test_duplicate_event_copies_all_potluck_items_without_assignments(
         self, organization: Organization, public_user: RevelUser

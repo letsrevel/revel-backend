@@ -12,7 +12,8 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - Checkout: a discount code no longer takes a paid online ticket below 1.00. The ticket costs 1.00, and the code preview and the VAT preview show the same price. A discount to 0.00 stays free (#1648).
-- Integrations: an Eventbrite ticket class priced below 1.00 now imports as a paused tier with a sync report entry (`tier_below_online_minimum`). Raise the price to resume sales (#1649).
+- Integrations: an Eventbrite ticket class priced below 1.00 now imports as a paused tier with a sync report entry (`tier_below_online_minimum`). A paused tier is hidden on Eventbrite at the next sync. Raise the price to resume sales; an organization without Stripe also gets the `stripe_not_connected` entry (#1649).
+- Events: a duplicated or recurring event keeps an online tier priced below 1.00 paused, so the copy does not go on sale below the minimum (#1649).
 
 ## [3.8.1] - 2026-12-06
 

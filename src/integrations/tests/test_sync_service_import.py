@@ -398,14 +398,14 @@ def test_class_at_online_minimum_is_not_paused(connected: PlatformConnection, fa
     assert not [e for e in link.sync_report if e["code"] == "tier_below_online_minimum"]
 
 
-def test_class_below_minimum_without_stripe_reports_only_the_minimum(
+def test_class_below_minimum_without_stripe_reports_minimum_and_stripe(
     connected: PlatformConnection, fake_provider: FakeProvider
 ) -> None:
-    """#1649: without Stripe, a 0.50 class gets exactly one entry for its tier, the minimum one."""
+    """#1649: without Stripe, a 0.50 class gets both entries for its tier: the minimum and Stripe not connected."""
     link = import_service.import_remote_event(connected, _remote_with_class(fake_provider, connected, "0.50"))
     tier = link.event.ticket_tiers.get(name="Cheap")
     entries = [e for e in link.sync_report if e.get("tier_id") == str(tier.id)]
-    assert [e["code"] for e in entries] == ["tier_below_online_minimum"]
+    assert sorted(e["code"] for e in entries) == ["stripe_not_connected", "tier_below_online_minimum"]
 
 
 def test_import_never_creates_the_default_tier(connected: PlatformConnection, fake_provider: FakeProvider) -> None:
