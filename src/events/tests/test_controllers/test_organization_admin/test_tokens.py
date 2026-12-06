@@ -11,10 +11,11 @@ from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from common.tests.test_not_impersonated import GUARD_MESSAGE, impersonated_client
+from common.tests.test_not_impersonated import GUARD_MESSAGE, impersonated_client, normal_client
 from events.models import (
     MembershipTier,
     Organization,
+    OrganizationMember,
     OrganizationStaff,
     OrganizationToken,
     PermissionMap,
@@ -491,3 +492,65 @@ def test_token_list_is_allowed_in_an_impersonated_session(
 ) -> None:
     client = impersonated_client(organization_owner_user, superuser)
     assert client.get(reverse("api:list_organization_tokens", kwargs={"slug": organization.slug})).status_code == 200
+
+
+# --- Tokens: writes need manage_members in a normal session ---
+
+
+@pytest.mark.parametrize("actor", ["plain_member", "staff_without_manage_members"])
+def test_token_writes_are_refused_without_manage_members(
+    organization: Organization,
+    organization_token: OrganizationToken,
+    member_user: RevelUser,
+    organization_staff_user: RevelUser,
+    actor: str,
+) -> None:
+    """A member or a staff member without manage_members cannot create, edit or delete tokens.
+
+    The session is a normal one, so only the manage_members permission refuses these calls.
+    """
+    if actor == "plain_member":
+        OrganizationMember.objects.create(organization=organization, user=member_user)
+        client = normal_client(member_user)
+    else:
+        OrganizationStaff.objects.create(
+            organization=organization,
+            user=organization_staff_user,
+            permissions=PermissionsSchema(default=PermissionMap(manage_members=False)).model_dump(mode="json"),
+        )
+        client = normal_client(organization_staff_user)
+
+    slug = organization.slug
+    default_tier = MembershipTier.objects.get(organization=organization, name="General membership")
+    tokens_before = OrganizationToken.objects.count()
+    name_before = organization_token.name
+
+    created = client.post(
+        reverse("api:create_organization_token", kwargs={"slug": slug}),
+        data=orjson.dumps(
+            {
+                "name": "Unauthorised Token",
+                "duration": 60,
+                "grants_membership": True,
+                "membership_tier_id": str(default_tier.id),
+                "max_uses": 1,
+            }
+        ),
+        content_type="application/json",
+    )
+    updated = client.put(
+        reverse("api:edit_organization_token", kwargs={"slug": slug, "token_id": organization_token.id}),
+        data=orjson.dumps({"name": "Renamed By Non Manager"}),
+        content_type="application/json",
+    )
+    deleted = client.delete(
+        reverse("api:delete_organization_token", kwargs={"slug": slug, "token_id": organization_token.id})
+    )
+
+    # Each refused call answers 403, not 404: both actors can see the organization.
+    for response in (created, updated, deleted):
+        assert response.status_code == 403, response.content
+    assert OrganizationToken.objects.count() == tokens_before
+    organization_token.refresh_from_db()
+    assert organization_token.name == name_before
+    assert OrganizationToken.objects.filter(pk=organization_token.pk).exists()

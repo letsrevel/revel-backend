@@ -116,8 +116,43 @@ def test_event_token_change_refuses_a_foreign_tier(
     response = _post_change(client, url, {"ticket_tiers": [str(other_tier.pk)]})
 
     assert response.status_code == 200
-    assert "ticket_tiers" in response.context["adminform"].form.errors
+    # Not listed on the picker, so the field refuses it before ``clean`` runs.
+    assert "Select a valid choice" in str(response.context["adminform"].form.errors["ticket_tiers"])
     assert not event_token.ticket_tiers.exists()
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_event_token_change_refuses_a_linked_legacy_foreign_tier_instead_of_dropping_it(
+    client: Client, superuser: RevelUser, event_token: EventToken, event_ticket_tier: TicketTier, other_tier: TicketTier
+) -> None:
+    """A tier of another event linked before #1637 is listed and refused with the parity message, not dropped."""
+    event_token.ticket_tiers.add(event_ticket_tier, other_tier)
+    client.force_login(superuser)
+    url = reverse("admin:events_eventtoken_change", args=[event_token.pk])
+
+    response = _post_change(client, url, {"name": ["renamed"]})
+
+    assert response.status_code == 200
+    errors = str(response.context["adminform"].form.errors["ticket_tiers"])
+    assert "Ticket tiers not found" in errors
+    assert str(other_tier.pk) in errors
+    assert set(event_token.ticket_tiers.all()) == {event_ticket_tier, other_tier}
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_event_token_change_can_move_to_another_event_with_its_tiers_in_one_save(
+    client: Client, superuser: RevelUser, event_token: EventToken, event_ticket_tier: TicketTier, other_tier: TicketTier
+) -> None:
+    event_token.ticket_tiers.add(event_ticket_tier)
+    client.force_login(superuser)
+    url = reverse("admin:events_eventtoken_change", args=[event_token.pk])
+
+    response = _post_change(client, url, {"event": [str(other_tier.event_id)], "ticket_tiers": [str(other_tier.pk)]})
+
+    assert response.status_code == 302, response.context["adminform"].form.errors
+    event_token.refresh_from_db()
+    assert event_token.event_id == other_tier.event_id
+    assert list(event_token.ticket_tiers.all()) == [other_tier]
 
 
 @pytest.mark.usefixtures("no_manifest_storage")

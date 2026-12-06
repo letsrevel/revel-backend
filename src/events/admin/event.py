@@ -2,13 +2,14 @@
 """Admin classes for Event and related models."""
 
 import typing as t
+import uuid
 
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.utils import unquote
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, IntegerField, OuterRef, QuerySet, Subquery
+from django.db.models import Count, IntegerField, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest
 from django.urls import reverse
@@ -463,11 +464,24 @@ class EventTokenForm(EditGuardForm):
     """Keep the tiers of an event token on the event of the token, as the token API does (#1637)."""
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
-        """On the change page, list only the tiers of the token's event."""
+        """On the change page, list the tiers of the token's event, of a newly chosen event and the linked tiers.
+
+        The linked tiers stay listed so that a legacy tier of another event is refused by ``clean`` with a message,
+        not dropped in silence; the posted event's tiers let an event change pick its tiers in the same save.
+        """
         super().__init__(*args, **kwargs)
-        if not self.instance._state.adding and "ticket_tiers" in self.fields:
-            field = t.cast("forms.ModelMultipleChoiceField[models.TicketTier]", self.fields["ticket_tiers"])
-            field.queryset = models.TicketTier.objects.filter(event_id=self.instance.event_id)
+        if self.instance._state.adding or "ticket_tiers" not in self.fields:
+            return
+        event_ids = {self.instance.event_id}
+        posted_event = self.data.get(self.add_prefix("event")) if self.is_bound else None
+        try:
+            event_ids.add(uuid.UUID(str(posted_event)))
+        except ValueError:
+            pass  # no or a malformed event: the ``event`` field reports it
+        field = t.cast("forms.ModelMultipleChoiceField[models.TicketTier]", self.fields["ticket_tiers"])
+        field.queryset = models.TicketTier.objects.filter(
+            Q(event_id__in=event_ids) | Q(pk__in=self.instance.ticket_tiers.values("pk"))
+        ).distinct()
 
     def clean(self) -> dict[str, t.Any] | None:
         """Refuse a tier that belongs to another event. The form posts the full tier set, so an event change counts."""

@@ -218,3 +218,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: `ticket.refunded` is not sent for refund rows with `source=event_cancellation`. The event-cancellation sweep can refund hundreds of tickets, and the organization summary counts them.
 - boundary: a missing per-ticket refund event for the event-cancellation sweep is not a finding; a missing one for any other refund source is.
 - reference: lead decision, Option A on sibling-6 of the #1683 review (2026-12-03).
+
+## Impersonated sessions: which writes are refused
+- behaviour: `NotImpersonated` refuses actions that issue a credential, grant staff, change a factor or identity, start a payout account, or delete irreversibly (list in `docs/architecture/auth-sessions.md`). Routine organization work and protective actions stay open in an impersonated session: event invitation tokens, personal member invitations, member register linking, staff removal, OAuth app deactivate, OAuth connection revoke, organization Stripe account verify, and all read routes (including `GET /tokens`).
+- boundary: an unguarded route that issues a credential, grants staff, changes a factor or identity, or moves money to a new destination is still a finding, as is a guarded route that loses a permission it had before (route `permissions` replace the controller's). `NotImpersonated` must not be added to a route that app tokens reach (`ScopedJWTAuth`) without a principal check.
+- reference: #1667, #1671, #1674; owner decision 2026-12-06.
