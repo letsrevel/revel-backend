@@ -320,7 +320,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     @admin.display(description=_("Owner review required"), boolean=True)
     def owner_review(self, obj: Destination | None) -> bool:
         """Show the same review rule the API and the enable check use, not the raw column."""
-        return obj is not None and under_owner_review(obj)
+        return obj is not None and obj.scope == Destination.Scope.ORGANIZATION and under_owner_review(obj)
 
     @admin.display(description=_("Recent deliveries"))
     def recent_deliveries(self, obj: Destination | None) -> str | SafeString:

@@ -579,3 +579,5 @@ def test_admin_shows_the_review_rule_not_the_raw_column(organization: Organizati
 
     assert model_admin.owner_review(_reload(reason_only)) is True
     assert model_admin.owner_review(_reload(stale)) is False
+    operator = make_destination(enabled=False, disabled_reason=TRANSFER, owner_review_required=True)
+    assert model_admin.owner_review(_reload(operator)) is False  # Only organization destinations get the review.
