@@ -173,6 +173,9 @@ class OrganizationMemberManager(models.Manager["OrganizationMember"]):
 
 
 class OrganizationMember(TimeStampedModel):
+    # Not a field. Set before save() by a caller that sends MEMBERSHIP_GRANTED for a reactivation: skips the card update (#1502).
+    skip_card_update_notice: bool = False
+
     class MembershipStatus(models.TextChoices):
         ACTIVE = "active"
         PAUSED = "paused"

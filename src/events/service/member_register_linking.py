@@ -105,6 +105,7 @@ def _make_access_row_agree(
     if member.status == Status.CANCELLED:
         member.status = Status.ACTIVE
         member.tier = record.tier
+        member.skip_card_update_notice = True  # MEMBERSHIP_GRANTED below is the one message (#1502)
         member.save(update_fields=["status", "tier", "updated_at"])
         if not is_membership_granted_suppressed():
             transaction.on_commit(lambda: notify_membership_granted(member))

@@ -11,7 +11,9 @@ from events.models import Organization, OrganizationToken
 pytestmark = pytest.mark.django_db
 
 
-def test_clean_refuses_token_that_grants_nothing(organization: Organization, organization_owner_user: RevelUser) -> None:
+def test_clean_refuses_token_that_grants_nothing(
+    organization: Organization, organization_owner_user: RevelUser
+) -> None:
     """A new token with neither grant fails validation."""
     token = OrganizationToken(
         organization=organization, issuer=organization_owner_user, grants_membership=False, grants_staff_status=False

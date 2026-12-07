@@ -248,7 +248,7 @@ class OrganizationSeeder(BaseSeeder):
 
             for _ in range(num_tokens):
                 grants_membership = self.random_bool(0.7)
-                grants_staff = self.random_bool(0.2) if not grants_membership else False
+                grants_staff = not grants_membership  # a token must grant something (#1735)
 
                 # Determine tier (required if grants_membership)
                 tier = None

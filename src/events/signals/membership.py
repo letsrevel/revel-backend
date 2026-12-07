@@ -206,8 +206,8 @@ def handle_membership_tier_changed(
     old_status = getattr(instance, "_old_member_status", None)
     if is_awaiting_payment_status(instance.status) or is_awaiting_payment_status(old_status):
         return  # no card yet; on activation MEMBERSHIP_GRANTED is the notification
-    if old_status == OrganizationMember.MembershipStatus.CANCELLED:
-        return  # a reactivation: MEMBERSHIP_GRANTED is the one message (#1502)
+    if getattr(instance, "skip_card_update_notice", False):
+        return  # the caller sends MEMBERSHIP_GRANTED for this reactivation: the one message (#1502)
     from events.suppression import is_membership_granted_suppressed
 
     if is_membership_granted_suppressed():  # an auto-link reactivation: MEMBER_RECORD_LINKED is the one message

@@ -100,10 +100,31 @@ def test_awaiting_member_still_gets_follower_notifications(
     assert awaiting.user_id in notified
 
 
-def test_reactivating_a_cancelled_member_sends_no_card_update(
+def test_reactivation_by_a_caller_that_sends_granted_sends_no_card_update(
     organization: Organization, member_user: RevelUser
 ) -> None:
-    """A reactivation (cancelled -> active with a new tier) is announced by MEMBERSHIP_GRANTED only (#1502)."""
+    """A reactivation whose caller sends MEMBERSHIP_GRANTED is not also announced as a card update (#1502)."""
+    old = MembershipTier.objects.create(organization=organization, name="Silver")
+    new = MembershipTier.objects.create(organization=organization, name="Gold")
+    member = OrganizationMember.objects.create(
+        organization=organization, user=member_user, tier=old, status=S.CANCELLED
+    )
+    with (
+        patch("events.signals.membership.notification_requested.send") as send,
+        patch("events.signals.membership.transaction.on_commit", side_effect=lambda fn: fn()),
+    ):
+        member = OrganizationMember.objects.get(pk=member.pk)
+        member.tier = new
+        member.status = S.ACTIVE
+        member.skip_card_update_notice = True
+        member.save()
+    send.assert_not_called()
+
+
+def test_reactivation_by_a_caller_without_a_granted_message_still_sends_a_card_update(
+    organization: Organization, member_user: RevelUser
+) -> None:
+    """Staff, subscription and Stripe reactivations send no MEMBERSHIP_GRANTED, so the card update stays."""
     old = MembershipTier.objects.create(organization=organization, name="Silver")
     new = MembershipTier.objects.create(organization=organization, name="Gold")
     member = OrganizationMember.objects.create(
@@ -117,7 +138,7 @@ def test_reactivating_a_cancelled_member_sends_no_card_update(
         member.tier = new
         member.status = S.ACTIVE
         member.save()
-    send.assert_not_called()
+    send.assert_called_once()
 
 
 def test_a_tier_change_on_an_active_member_still_sends_a_card_update(

@@ -39,4 +39,3 @@ def test_organization_is_editable_on_add(rf: t.Any, superuser: RevelUser) -> Non
     model_admin = site._registry[models.MembershipTier]
 
     assert "organization" not in model_admin.get_readonly_fields(_request(rf, superuser), None)
-
