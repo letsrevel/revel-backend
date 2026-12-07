@@ -194,7 +194,7 @@ both directions (`src/oauth/tests/test_scope_docs.py`).
 | `GET /organization-admin/{slug}` | Returns the organization's financial identity (Stripe, VAT), which `org:read` does not promise |
 | `POST /organization-admin/{slug}/verify-contact-email` | Changes a verified identity |
 | `POST /organization-admin/{slug}/update-contact-email` | Redirects where the organization's contact mail goes and sends a verification email |
-| `PUT /organization-admin/{slug}` | Returns billing, tax and Stripe identity and sets membership policy; app tokens use `PATCH /organization-admin/{slug}/profile` (profile fields only) |
+| `PUT /organization-admin/{slug}` | Returns billing, tax and Stripe identity and sets membership policy; app tokens edit the profile through its `/profile` sub-route (profile fields only) |
 | `POST /organization-admin/{slug}/stripe/connect`, `POST /organization-admin/{slug}/stripe/account/verify` | Owner-only Stripe onboarding |
 | `POST /organization-admin/{slug}/staff/{user_id}`, `DELETE /organization-admin/{slug}/staff/{user_id}`, `PUT /organization-admin/{slug}/staff/{user_id}/permissions` | Owner-only; granting or changing staff powers |
 | `PUT /account/me`, `PUT /account/language`, `POST /account/me/upload-profile-picture`, `DELETE /account/me/delete-profile-picture` | Account writes; `me:read` only reads your profile |
