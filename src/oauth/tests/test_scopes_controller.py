@@ -17,7 +17,7 @@ def test_lists_every_scope_in_registry_order(session_client: Client) -> None:
     assert response.status_code == 200, response.content
     rows = response.json()
     assert [row["name"] for row in rows] == list(SCOPES)
-    assert len(rows) == 14
+    assert len(rows) == 15
     for row in rows:
         assert isinstance(row["label"], str) and row["label"]
         assert row["group"] == SCOPES[row["name"]].group

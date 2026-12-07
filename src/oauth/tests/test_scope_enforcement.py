@@ -78,6 +78,8 @@ def _cases(
             {"name": "Duplicate", "start": (timezone.now() + dt.timedelta(days=7)).isoformat()},
             200,
         ),
+        # OrganizationPermission("edit_organization") — the organization profile.
+        "org:settings": Case("PUT", f"/api/organization-admin/{slug}", {"visibility": "public"}, 200),
         # EventPermission("manage_tickets").
         "org:tickets": Case("GET", f"/api/event-admin/{event_id}/tickets", None, 200),
         # OrganizationPermission("check_in_attendees") — a real membership card scan.
@@ -305,3 +307,40 @@ def test_series_pass_admin_needs_org_tickets_as_well(
 
     assert _request(owner, oauth_app, "org:read org:events org:tickets", case).status_code == 200
     assert session_client.get(case.path).status_code == 200
+
+
+def test_org_settings_creates_a_venue_and_requires_the_scope(
+    organization: Organization, oauth_app: OAuthApplication
+) -> None:
+    """``org:settings`` reaches the venues controller; without it the route is 403 ``insufficient_scope``."""
+    case = Case("POST", f"/api/organization-admin/{organization.slug}/venues", {"name": "Hall"}, 201)
+    denied = _request(organization.owner, oauth_app, "org:read", case)
+    assert denied.status_code == 403, denied.content
+    assert 'scope="org:settings"' in denied["WWW-Authenticate"], denied["WWW-Authenticate"]
+    granted = _request(organization.owner, oauth_app, "org:read org:settings", case)
+    assert granted.status_code == 201, granted.content
+    assert organization.venues.filter(name="Hall").exists()
+
+
+def test_update_contact_email_refuses_app_tokens(organization: Organization, oauth_app: OAuthApplication) -> None:
+    """Redirecting the organization's contact mail is session-only, even with every scope."""
+    case = Case(
+        "POST", f"/api/organization-admin/{organization.slug}/update-contact-email", {"email": "x@example.com"}, 200
+    )
+    response = _request(organization.owner, oauth_app, " ".join(sorted(SCOPES)), case)
+    assert response.status_code == 401, response.content
+
+
+def test_get_event_admin_needs_org_events_for_an_app_token(
+    organization: Organization, oauth_app: OAuthApplication, oauth_event: t.Any
+) -> None:
+    """``GET /event-admin/{id}`` is gated by ``invite_to_event`` (``org:events``) on top of ``org:read``."""
+    case = Case("GET", f"/api/event-admin/{oauth_event.id}", None, 200)
+    owner = organization.owner
+    denied = _request(owner, oauth_app, "org:read org:tickets", case)
+    assert denied.status_code == 403, denied.content
+    assert 'scope="org:events"' in denied["WWW-Authenticate"], denied["WWW-Authenticate"]
+
+    granted = _request(owner, oauth_app, "org:read org:events", case)
+    assert granted.status_code == 200, granted.content
+    assert granted.json()["id"] == str(oauth_event.id)

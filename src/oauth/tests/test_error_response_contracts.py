@@ -36,10 +36,13 @@ from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from common.auth_base import PermissionDenied
-from common.authentication import InvalidBearerToken, ScopedJWTAuth
+from common.authentication import InvalidBearerToken, OAuthPrincipal, ScopedJWTAuth
+from events.controllers.permissions import scope_allows
 from events.models import Organization
 from oauth.exception_handlers import HANDLERS
+from oauth.exceptions import InsufficientScopeError
 from oauth.models import OAuthApplication
+from oauth.scopes import SCOPES
 from oauth.service import authorize_service
 from oauth.tests.test_auth_class import make_access_token
 from oauth.tests.test_flow import authorize_query, authorize_url, describe_consent, pkce
@@ -50,8 +53,6 @@ pytestmark = pytest.mark.django_db
 # token holding only ``org:read`` is refused by the scope gate rather than by the org
 # permission map (see ``test_scope_enforcement.py`` for the full route table).
 MEMBERS_ROUTE = "/api/organization-admin/{slug}/staff"
-# ``edit_organization`` is the one key in ``UNSCOPED_KEYS``; this is its wire-reachable route.
-UNSCOPED_ROUTE = "/api/organization-admin/{slug}/delete-logo"
 
 
 def assert_authorization_error_body(response: t.Any, error: str) -> dict[str, t.Any]:
@@ -191,19 +192,22 @@ class TestInsufficientScopeContracts:
         assert_detail_only_body(response, 403)
         assert response["WWW-Authenticate"] == 'Bearer error="insufficient_scope", scope="org:members"'
 
-    def test_unscoped_key_omits_the_scope_parameter(
-        self, organization: Organization, oauth_app: OAuthApplication
-    ) -> None:
-        """R-27: ``edit_organization`` maps to no scope, so the challenge names none.
+    def test_unscoped_key_omits_the_scope_parameter(self, user: RevelUser) -> None:
+        """R-27: a key in ``UNSCOPED_KEYS`` maps to no scope, so the challenge names none.
 
-        ``oauth_app`` is granted *every* scope in the vocabulary and the caller owns the
-        organization, so the only thing that can refuse this request is the unscoped-key
-        short-circuit — which makes the absent ``scope=`` parameter the assertion's subject
-        rather than a side effect of a narrow token.
+        No route on the switched surface carries an unscoped key any more (``manage_webhooks``
+        lives on a session-only controller), so the gate and the handler are driven directly:
+        the token holds every scope, and only the unscoped-key short-circuit can refuse it.
         """
-        client = _app_client(organization.owner, oauth_app, " ".join(sorted(oauth_app.allowed_scopes)))
-        response = client.delete(UNSCOPED_ROUTE.format(slug=organization.slug))
-        assert_detail_only_body(response, 403)
+        principal = OAuthPrincipal(client_id="c", scopes=frozenset(SCOPES))
+        request = RequestFactory().get("/api/x")
+        request.user = user
+        request.auth = principal  # type: ignore[attr-defined]
+        with pytest.raises(InsufficientScopeError) as exc:
+            scope_allows(t.cast(t.Any, request), "manage_webhooks")
+        response = HANDLERS[InsufficientScopeError](HttpRequest(), exc.value)
+        assert response.status_code == 403
+        assert set(json.loads(response.content)) == {"detail"}
         assert response["WWW-Authenticate"] == 'Bearer error="insufficient_scope"'
         assert "scope=" not in response["WWW-Authenticate"]
 

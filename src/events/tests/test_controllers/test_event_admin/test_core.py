@@ -7,10 +7,12 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.client import Client
 from django.urls import reverse
+from ninja_jwt.tokens import RefreshToken
 from PIL import Image
 
+from accounts.models import RevelUser
 from common.utils import assert_image_equal
-from events.models import Event, Organization, OrganizationStaff
+from events.models import Event, Organization, OrganizationStaff, PermissionMap, PermissionsSchema
 
 pytestmark = pytest.mark.django_db
 
@@ -656,3 +658,65 @@ def test_edit_slug_by_unauthorized_users(
     response = client.patch(url, data=orjson.dumps(payload), content_type="application/json")
 
     assert response.status_code == expected_status_code
+
+
+# --- Tests for GET /event-admin/{event_id} ---
+
+
+def test_get_event_admin_returns_a_draft_to_staff(organization_staff_client: Client, event: Event) -> None:
+    """Staff with ``invite_to_event`` read an event that the public route would hide."""
+    Event.objects.filter(pk=event.pk).update(status=Event.EventStatus.DRAFT)
+    url = reverse("api:get_event_admin", kwargs={"event_id": event.pk})
+
+    response = organization_staff_client.get(url)
+
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert data["id"] == str(event.pk)
+    assert data["status"] == "draft"
+
+
+def test_get_event_admin_returns_a_draft_to_owner(organization_owner_client: Client, event: Event) -> None:
+    """The owner reads a draft event with the full detail representation."""
+    Event.objects.filter(pk=event.pk).update(status=Event.EventStatus.DRAFT)
+    url = reverse("api:get_event_admin", kwargs={"event_id": event.pk})
+
+    response = organization_owner_client.get(url)
+
+    assert response.status_code == 200, response.content
+    assert response.json()["name"] == event.name
+
+
+def test_get_event_admin_refuses_staff_without_invite_to_event(
+    organization: Organization, organization_staff_user: RevelUser, event: Event
+) -> None:
+    """The class-level ``invite_to_event`` permission applies to the new route."""
+    OrganizationStaff.objects.create(
+        organization=organization,
+        user=organization_staff_user,
+        permissions=PermissionsSchema(default=PermissionMap(invite_to_event=False)).model_dump(mode="json"),
+    )
+    client = Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(organization_staff_user).access_token!s}")  # type: ignore[attr-defined]
+    url = reverse("api:get_event_admin", kwargs={"event_id": event.pk})
+
+    response = client.get(url)
+
+    assert response.status_code == 403, response.content
+
+
+def test_get_event_admin_refuses_a_non_staff_user(nonmember_client: Client, event: Event) -> None:
+    """A user who is not staff of the organization does not get the admin view."""
+    url = reverse("api:get_event_admin", kwargs={"event_id": event.pk})
+
+    response = nonmember_client.get(url)
+
+    assert response.status_code in (403, 404), response.content
+
+
+def test_get_event_admin_requires_authentication(client: Client, event: Event) -> None:
+    """An anonymous request is 401."""
+    url = reverse("api:get_event_admin", kwargs={"event_id": event.pk})
+
+    response = client.get(url)
+
+    assert response.status_code == 401, response.content

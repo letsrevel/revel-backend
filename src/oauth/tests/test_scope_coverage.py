@@ -271,8 +271,9 @@ def _effective_scope_gate(route: Route) -> tuple[frozenset[str], bool]:
     Returns:
         ``(scopes, closed)``. ``closed`` is True when the route carries a keyed permission class
         whose key is in ``UNSCOPED_KEYS`` — ``scope_allows`` then raises for *every* app token, so
-        the route is the safest case rather than a read-gated one. Getting this wrong is what made
-        my first sweep flag ~25 ``edit_organization`` routes that are in fact unreachable.
+        the route is the safest case rather than a read-gated one. Today no switched route carries
+        an unscoped key (``manage_webhooks`` lives on a session-only controller), but the branch
+        stays so a future unscoped key is not flagged as read-gated.
     """
     required = {p.scope for p in route.permissions if isinstance(p, RequireScope)}
     keyed = tuple(KEYED_PERMISSION_CLASSES)

@@ -125,7 +125,10 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         "/update-contact-email",
         url_name="update_contact_email",
         response={200: schema.OrganizationRetrieveSchema},
-        permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
+        # Session-only: this redirects where the organization's contact mail goes and sends a
+        # verification email. ``org:settings`` is an integration scope; this is not an app-token action.
+        auth=I18nJWTAuth(),
+        permissions=[OrganizationPermission("edit_organization")],
     )
     def update_contact_email(self, slug: str, payload: EmailSchema) -> models.Organization:
         """Update organization contact email with verification.

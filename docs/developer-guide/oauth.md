@@ -64,6 +64,7 @@ The table is the contract; the wording is what the user reads before approving.
 | `offline_access` | Stay connected |
 | `me:read` | See your profile, tickets, RSVPs, memberships, invoices and payments |
 | `org:read` | See your organizations, events and settings |
+| `org:settings` | Edit your organization's profile, branding, tags, venues, seating layouts and resources |
 | `org:events` | Create, edit and delete events and event series, send invitations, and see attendee lists |
 | `org:tickets` | Manage ticket tiers, tickets, discount codes and seating, issue refunds, and see attendee details and revenue |
 | `org:checkin` | Check attendees in |
@@ -90,6 +91,10 @@ Six things to know:
   must request `org:read` alongside it, or every organizer call fails with
   `insufficient_scope` naming `org:read`. It is the scope that lets an app onto the organizer
   surface at all.
+- **`org:settings` edits the organization itself.** It covers the profile, branding, logo and
+  cover art, tags, venues (with sectors and seats) and resources. It does **not** cover where
+  the organization's contact mail goes: `POST /organization-admin/{slug}/update-contact-email`
+  is first-party only (see below). Changing staff permissions stays owner-only and first-party.
 - **`org:tickets` really does include money.** Beyond tiers and attendee lists it covers
   discount codes, seating, box-office sales, per-event revenue and **real Stripe refunds**,
   because they share one staff permission key. Request it only if you need it. It is also
@@ -186,6 +191,7 @@ both directions (`src/oauth/tests/test_scope_docs.py`).
 |---|---|
 | `GET /organization-admin/{slug}` | Returns the organization's financial identity (Stripe, VAT), which `org:read` does not promise |
 | `POST /organization-admin/{slug}/verify-contact-email` | Changes a verified identity |
+| `POST /organization-admin/{slug}/update-contact-email` | Redirects where the organization's contact mail goes and sends a verification email |
 | `POST /organization-admin/{slug}/stripe/connect`, `POST /organization-admin/{slug}/stripe/account/verify` | Owner-only Stripe onboarding |
 | `POST /organization-admin/{slug}/staff/{user_id}`, `DELETE /organization-admin/{slug}/staff/{user_id}`, `PUT /organization-admin/{slug}/staff/{user_id}/permissions` | Owner-only; granting or changing staff powers |
 | `PUT /account/me`, `PUT /account/language`, `POST /account/me/upload-profile-picture`, `DELETE /account/me/delete-profile-picture` | Account writes; `me:read` only reads your profile |
