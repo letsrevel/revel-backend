@@ -356,3 +356,10 @@ def test_notify_malware_detected_renders_user_notice_in_recipient_language(
         assert user_calls[0]["html_body"] == render_to_string("common/emails/malware_detected_user.html", ctx)
     with translation.override("en"):
         assert user_calls[0]["html_body"] != render_to_string("common/emails/malware_detected_user.html", ctx)
+
+
+def test_send_email_stores_no_task_result() -> None:
+    """``CELERY_RESULT_EXTENDED`` would keep the email body and headers in the result row (#1733)."""
+    from common.tasks import send_email
+
+    assert send_email.ignore_result is True

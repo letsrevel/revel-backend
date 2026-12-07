@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Email tasks (`send_email`, `send_account_email`) no longer store their arguments in task results, so link tokens and email bodies stay out of the result table. Failures of these two tasks no longer show in the admin task-health panel (#1733).
+
 ## [3.9.0] - 2026-12-06
 
 ### Changed
