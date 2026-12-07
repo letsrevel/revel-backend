@@ -58,6 +58,11 @@ class Destination(TimeStampedModel):
     first_failure_at = models.DateTimeField(null=True, blank=True)
     paused_until = models.DateTimeField(null=True, blank=True)
     disabled_reason = models.CharField(max_length=200, blank=True, default="", db_default="")
+    owner_review_required = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="An ownership transfer holds this destination for the new owner. Only the owner can enable it.",
+    )
     attendee_names_enabled_at = models.DateTimeField(null=True, blank=True)
     attendee_names_enabled_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

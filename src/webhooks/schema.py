@@ -175,6 +175,7 @@ class DestinationSchema(ModelSchema):
             "event_types",
             "enabled",
             "disabled_reason",
+            "owner_review_required",
             "target_hint",
             "consecutive_failures",
             "paused_until",
