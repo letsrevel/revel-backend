@@ -9204,6 +9204,9 @@ msgstr "{} Ziele deaktiviert."
 msgid "{} destinations enabled."
 msgstr "{} Ziele aktiviert."
 
+msgid "{} destinations are waiting for the owner's review."
+msgstr "{} Ziele warten auf die Prüfung durch den Inhaber."
+
 msgid "Clear the Discord thread id"
 msgstr "Discord-Thread-ID löschen"
 

@@ -9227,6 +9227,9 @@ msgstr "{} destinations désactivées."
 msgid "{} destinations enabled."
 msgstr "{} destinations activées."
 
+msgid "{} destinations are waiting for the owner's review."
+msgstr "{} destinations attendent la vérification du propriétaire."
+
 msgid "Clear the Discord thread id"
 msgstr "Effacer l'identifiant du fil Discord"
 

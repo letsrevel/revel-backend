@@ -94,9 +94,11 @@ In one transaction, with the user rows, the organization and the transfer row lo
    keeps the payouts (#1669).
 2. The recipient becomes the owner. The recipient's staff row is deleted. Every enabled webhook destination of the
    organization is disabled (reason "disabled after an ownership transfer"), so the new owner reviews where the
-   event data goes. A destination that was already disabled gets the same reason. Destinations a Revel admin
-   disabled keep that lock. Nothing is enabled again automatically, and only the owner can enable a destination
-   with this reason (staff get `403 owner_review_required`). The new owner gets one `webhook_destination_disabled`
+   event data goes. Every destination of the organization gets the marker `owner_review_required`. A destination
+   that was already disabled keeps its reason (gone, failing, or a Revel admin lock). Nothing is enabled again
+   automatically, and only the owner can enable a marked destination (staff get `403 owner_review_required`).
+   When a Revel admin lifts a lock on a marked destination, it stays disabled and waits for the owner's review
+   (#1747). The new owner gets one `webhook_destination_disabled`
    notice for each destination that was enabled, after the commit (#1725). A generic destination is disabled
    without a notice while `WEBHOOKS_GENERIC_ENABLED` is off, because the owner cannot see it.
 3. The previous owner gets a new staff row with the default permissions (`stay_staff`), or nothing (`leave`). Any
