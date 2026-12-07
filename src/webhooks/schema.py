@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, field_validator
 
 from webhooks.attendee_names import attendee_names_terms_current
 from webhooks.models import DeliveryStatus, Destination
+from webhooks.owner_review import under_owner_review
 
 
 class DiscordCredentialsIn(Schema):
@@ -161,6 +162,17 @@ class DestinationSchema(ModelSchema):
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
+    owner_review_required: bool = Field(
+        default=False,
+        description="True while an ownership transfer holds the destination for the new owner's review. "
+        "Only the owner can enable it then.",
+    )
+
+    @staticmethod
+    def resolve_owner_review_required(obj: Destination) -> bool:
+        """Use the service rule, so the API and the enable check agree."""
+        return under_owner_review(obj)
+
     @staticmethod
     def resolve_attendee_names_terms_current(obj: Destination) -> bool:
         """Compare the stored terms version with the current one."""
@@ -175,6 +187,7 @@ class DestinationSchema(ModelSchema):
             "event_types",
             "enabled",
             "disabled_reason",
+            "owner_review_required",
             "target_hint",
             "consecutive_failures",
             "paused_until",

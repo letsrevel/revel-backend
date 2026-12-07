@@ -12,6 +12,10 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - Email tasks (`send_email`, `send_account_email`, the guest RSVP and ticket confirmations, and the organization contact verification) no longer store their arguments in task results, so link tokens and email bodies stay out of the result table. Failures of these five tasks no longer show in the admin task-health panel (#1733).
+- Organization webhooks: a destination of an organization that changed owner stays under the new owner's review when a Revel admin lifts an admin lock on it, and the owner gets a notice. An ownership transfer keeps the earlier reason of an already-disabled destination, and a destination under review gets no admin-disable notice. The destination API has a new read-only field `owner_review_required` (#1747).
+- Webhooks: a drain checks a claimed delivery batch again just before the send, and skips it when its destination was disabled (#1746).
+- Webhooks admin: the enable toggle of the destination change form uses the same locked path as the enable and disable actions (#1734).
+- Webhooks: deleting an organization destination through the API at the same time as a disable or an ownership transfer no longer fails with a database deadlock.
 
 ## [3.9.0] - 2026-12-06
 

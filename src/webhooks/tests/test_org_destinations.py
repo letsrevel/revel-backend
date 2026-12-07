@@ -211,7 +211,7 @@ def test_enable_by_admin_keeps_an_org_disable_set_meanwhile(organization: Organi
     dest.refresh_from_db()
     # After the admin action read the row, the lock was lifted and the organization disabled it.
     Destination.objects.filter(pk=dest.pk).update(disabled_reason=destination_service.DISABLED_BY_ORGANIZATION)
-    assert destination_service.enable_by_admin(dest) is False
+    assert destination_service.enable_by_admin(dest) is destination_service.AdminEnableResult.UNCHANGED
     dest.refresh_from_db()
     assert dest.enabled is False
     assert dest.disabled_reason == destination_service.DISABLED_BY_ORGANIZATION
@@ -221,7 +221,7 @@ def test_enable_by_admin_lifts_the_admin_lock(organization: Organization) -> Non
     dest = _create(organization)
     _lock_behind(dest)
     dest.refresh_from_db()
-    assert destination_service.enable_by_admin(dest) is True
+    assert destination_service.enable_by_admin(dest) is destination_service.AdminEnableResult.ENABLED
     dest.refresh_from_db()
     assert dest.enabled is True
     assert dest.disabled_reason == ""
@@ -379,7 +379,7 @@ def test_enable_by_admin_does_not_back_fill(organization: Organization) -> None:
     dest = _create(organization, include_attendee_names=True, accept_attendee_names_terms_version=NAMES_TERMS)
     destination_service.disable_by_admin(dest)
     registered = timezone.now()  # a ticket is created while the admin lock hides the notice
-    assert destination_service.enable_by_admin(dest) is True
+    assert destination_service.enable_by_admin(dest) is destination_service.AdminEnableResult.ENABLED
     dest.refresh_from_db()
     assert dest.enabled is True
     assert may_share_attendee_name(dest, _payload_for(dest, registered)) is False
@@ -680,7 +680,7 @@ def test_disable_for_ownership_transfer_disables_and_skips_open_deliveries(organ
     assert delivery.status == Delivery.Status.SKIPPED
 
 
-def test_disable_for_ownership_transfer_marks_disabled_ones_keeps_admin_lock_and_is_idempotent(
+def test_disable_for_ownership_transfer_marks_disabled_ones_keeps_reasons_and_is_idempotent(
     organization: Organization,
 ) -> None:
     by_admin = _org_destination(organization, name="admin")
@@ -696,7 +696,9 @@ def test_disable_for_ownership_transfer_marks_disabled_ones_keeps_admin_lock_and
     by_org.refresh_from_db()
     live.refresh_from_db()
     assert by_admin.disabled_reason == destination_service.DISABLED_BY_ADMIN
-    assert by_org.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER  # Owner review, no notice.
+    assert by_org.disabled_reason == destination_service.DISABLED_BY_ORGANIZATION  # Reason kept, marker set, no notice.
+    assert by_org.owner_review_required is True
+    assert by_admin.owner_review_required is True
     assert by_org.enabled is False
     assert live.disabled_reason == destination_service.DISABLED_BY_OWNERSHIP_TRANSFER
 

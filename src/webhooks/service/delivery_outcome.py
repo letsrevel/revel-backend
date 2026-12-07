@@ -82,7 +82,11 @@ def fail_rows(ids: t.Iterable[UUID], error_class: str) -> None:
 
 def disable_destination(destination: Destination, reason: str, state: DrainState) -> None:
     """Disable the destination and skip its open deliveries. The reason never contains a URL."""
-    changed = Destination.objects.filter(pk=destination.pk, enabled=True).update(enabled=False, disabled_reason=reason)
+    changed = Destination.objects.filter(pk=destination.pk, enabled=True).update(
+        enabled=False,
+        disabled_reason=reason,
+        owner_review_required=False,  # Only an enabled row: a marker here is stale.
+    )
     if changed and destination.scope == Destination.Scope.ORGANIZATION:
         notify_destination_disabled(destination, reason)
     Delivery.objects.filter(destination_id=destination.pk, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)

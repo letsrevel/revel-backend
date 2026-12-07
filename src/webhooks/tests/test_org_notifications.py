@@ -12,9 +12,10 @@ from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.templates.registry import get_template
 from webhooks.models import Delivery, Destination
+from webhooks.owner_review import REASON_OWNERSHIP_TRANSFER
 from webhooks.service import org_destinations
 from webhooks.service.delivery_outcome import DrainState, disable_destination
-from webhooks.service.org_notifications import REASON_OWNERSHIP_TRANSFER, disabled_reason_code
+from webhooks.service.org_notifications import disabled_reason_code
 from webhooks.tests.helpers import SECRET, make_delivery, make_destination
 
 pytestmark = pytest.mark.django_db

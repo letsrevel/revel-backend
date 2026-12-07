@@ -30,6 +30,7 @@ from webhooks.exceptions import (
     ProviderMismatchError,
 )
 from webhooks.models import Destination
+from webhooks.owner_review import under_owner_review
 from webhooks.providers.generic import new_secret
 from webhooks.schema import AttendeeNamesTermsSchema
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
@@ -39,6 +40,7 @@ from webhooks.service.destinations import (
     DISABLED_BY_OWNERSHIP_TRANSFER,
     apply_credentials,
     enable_restamping,
+    is_hidden,
     lock_enabled_state,
     set_enabled,
 )
@@ -413,9 +415,9 @@ def _require_owner_review(destination: Destination, actor: RevelUser | None) -> 
     """Refuse anyone but the current owner while an ownership transfer holds the destination for review.
 
     Raises:
-        OwnerReviewRequiredError: The transfer reason is set and ``actor`` is not the owner.
+        OwnerReviewRequiredError: The review marker is set and ``actor`` is not the owner.
     """
-    if destination.disabled_reason != DISABLED_BY_OWNERSHIP_TRANSFER:
+    if not under_owner_review(destination):
         return
     owner_id = Organization.objects.values_list("owner_id", flat=True).get(pk=t.cast(UUID, destination.organization_id))
     if actor is None or actor.pk != owner_id:
@@ -427,8 +429,8 @@ def _require_owner_review(destination: Destination, actor: RevelUser | None) -> 
 def enable_destination(destination: Destination, actor: RevelUser | None = None) -> None:
     """Enable a destination for its organization and clear its failure counters and pause.
 
-    After an ownership transfer only the current owner may enable it (the reason is checked on the locked row).
-    Once enabled, the reason is cleared and the usual staff rules apply again.
+    After an ownership transfer only the current owner may enable it (the marker is checked on the locked row).
+    Once enabled, the reason and the marker are cleared and the usual staff rules apply again.
 
     Raises:
         DisabledByOperatorError: A Revel admin disabled the destination. Nothing is saved.
@@ -455,7 +457,7 @@ def disable_destination(destination: Destination) -> None:
     """
     with transaction.atomic():
         lock_enabled_state(destination)
-        if destination.disabled_reason in (DISABLED_BY_ADMIN, DISABLED_BY_OWNERSHIP_TRANSFER):
+        if destination.disabled_reason == DISABLED_BY_ADMIN or under_owner_review(destination):
             return
         set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
 
@@ -469,11 +471,15 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
         Http404: The destination is generic and ``WEBHOOKS_GENERIC_ENABLED`` is off, or it was deleted meanwhile.
     """
     _require_generic_enabled(destination)
-    # Read the committed reason without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
-    reason = Destination.objects.filter(pk=destination.pk).values_list("disabled_reason", flat=True).first()
-    if reason is None:  # Deleted meanwhile.
+    # Read the committed state without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
+    state = (
+        Destination.objects.filter(pk=destination.pk)
+        .values_list("enabled", "disabled_reason", "owner_review_required")
+        .first()
+    )
+    if state is None:  # Deleted meanwhile.
         raise Http404
-    destination.disabled_reason = reason
+    destination.enabled, destination.disabled_reason, destination.owner_review_required = state
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
     _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.
@@ -481,20 +487,30 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
 
 
 def delete_destination(destination: Destination) -> None:
-    """Delete a destination. Its deliveries go with it (cascade) and the history keeps a row."""
-    destination.delete()
+    """Delete a destination. Its deliveries go with it (cascade) and the history keeps a row.
+
+    The destination row is locked first. Every disable and transfer locks the destination, then updates its
+    deliveries. The cascade deletes deliveries first, so without this lock the opposite order could deadlock.
+
+    Raises:
+        Http404: The destination was deleted meanwhile.
+    """
+    with transaction.atomic():
+        lock_enabled_state(destination)
+        destination.delete()
 
 
 def disable_for_ownership_transfer(organization: Organization) -> int:
     """Put every organization destination under the review of the new owner. Return the count disabled.
 
     Call it inside the transaction that saves the new owner. All destinations of the organization are locked in one
-    query, in primary-key order, so a concurrent enable or delete either finishes first or waits for the transfer.
-    An enabled destination is disabled, and the new owner gets one notice for each. A destination that was already
-    disabled (not by a Revel admin) gets the transfer reason without a notice, so only the owner can enable it
-    (``enable_destination``). A generic destination that is hidden (``WEBHOOKS_GENERIC_ENABLED`` off) is disabled
-    without a notice: the owner cannot see it yet. A destination a Revel admin disabled keeps that reason.
-    This never enables a destination.
+    query, in primary-key order, so a concurrent enable or disable waits for the transfer. A concurrent
+    ``delete_destination`` locks the row first, so it also finishes first or waits (same lock order).
+    Every destination gets the review marker, so only the owner can enable it (``enable_destination``), and a Revel
+    admin who lifts a lock does not enable it (``enable_by_admin``). An enabled destination is disabled, and the new
+    owner gets one notice for each. A destination that was already disabled keeps its reason (an admin lock, a
+    gone or failing reason) and gets no notice. A generic destination that is hidden (``WEBHOOKS_GENERIC_ENABLED``
+    off) is disabled without a notice: the owner cannot see it yet. This never enables a destination.
     """
     locked = (
         Destination.objects.select_for_update(no_key=True)
@@ -503,15 +519,15 @@ def disable_for_ownership_transfer(organization: Organization) -> int:
     )
     disabled = 0
     for destination in locked:
-        if destination.disabled_reason in (DISABLED_BY_ADMIN, DISABLED_BY_OWNERSHIP_TRANSFER):
+        if destination.owner_review_required and not destination.enabled:
             continue
-        if not destination.enabled:
-            destination.disabled_reason = DISABLED_BY_OWNERSHIP_TRANSFER
-            destination.save(update_fields=["disabled_reason", "updated_at"])
+        destination.owner_review_required = True
+        if not destination.enabled:  # Keep its reason. Only the marker is new.
+            destination.save(update_fields=["owner_review_required", "updated_at"])
             continue
-        set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)
+        set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)  # Saves the marker in the same row.
         disabled += 1
-        if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+        if is_hidden(destination):
             continue
         destination.organization = organization  # Saves a query for the notice context; send() reads the owner.
         notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)

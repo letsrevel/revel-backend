@@ -9187,6 +9187,12 @@ msgstr "{} destinazioni disattivate."
 msgid "{} destinations enabled."
 msgstr "{} destinazioni attivate."
 
+msgid "{} destinations are waiting for the owner's review."
+msgstr "{} destinazioni attendono la verifica del proprietario."
+
+msgid "Owner review required"
+msgstr "Verifica del proprietario richiesta"
+
 msgid "Clear the Discord thread id"
 msgstr "Cancella l'ID del thread Discord"
 

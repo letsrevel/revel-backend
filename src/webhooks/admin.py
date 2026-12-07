@@ -6,6 +6,7 @@ stored value, and an empty field keeps it. Organization-scope destinations are v
 
 import typing as t
 import zoneinfo
+from collections import Counter
 
 from django import forms
 from django.contrib import admin, messages
@@ -31,6 +32,7 @@ from common.safe_http import SafeHTTPError
 from events.admin.base import EditGuardForm
 from webhooks.catalog_operator import SUBSCRIBABLE_OPERATOR_TYPES
 from webhooks.models import Delivery, Destination
+from webhooks.owner_review import under_owner_review
 from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
 from webhooks.types import InvalidCredentialsError
@@ -192,6 +194,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     readonly_fields = [
         "target_hint",
         "disabled_reason",
+        "owner_review",
         "consecutive_failures",
         "first_failure_at",
         "paused_until",
@@ -216,7 +219,15 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         ),
         (
             _("Health"),
-            {"fields": ("disabled_reason", "consecutive_failures", "first_failure_at", "paused_until")},
+            {
+                "fields": (
+                    "disabled_reason",
+                    "owner_review",
+                    "consecutive_failures",
+                    "first_failure_at",
+                    "paused_until",
+                )
+            },
         ),
         (_("Recent deliveries"), {"fields": ("recent_deliveries",)}),
     ]
@@ -289,6 +300,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
             obj.organization = None
             super().save_model(request, obj, form, change)
             return
+        wanted = obj.enabled if "enabled" in form.changed_data else None
         if not form.changed_data:
             return  # Nothing to save. A full save could revert a secret rotation or counters written meanwhile.
         names = [
@@ -298,8 +310,17 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
             names += ["credentials", "target_hint"]  # The form's clean() wrote both on the instance.
         if names:
             obj.save(update_fields=[*names, "updated_at"])
-        if "enabled" in form.changed_data:
-            destination_service.set_enabled(obj, obj.enabled)
+        # The locked path. lock_enabled_state reloads ``obj.enabled``, so ``wanted`` is read first.
+        if wanted is not None:
+            if wanted:
+                destination_service.enable_by_admin(obj)
+            else:
+                destination_service.disable_by_admin(obj)
+
+    @admin.display(description=_("Owner review required"), boolean=True)
+    def owner_review(self, obj: Destination | None) -> bool:
+        """Show the same review rule the API and the enable check use, not the raw column."""
+        return obj is not None and obj.scope == Destination.Scope.ORGANIZATION and under_owner_review(obj)
 
     @admin.display(description=_("Recent deliveries"))
     def recent_deliveries(self, obj: Destination | None) -> str | SafeString:
@@ -358,12 +379,17 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
 
     @action(description=_("Enable selected destinations"), permissions=["change"])  # type: ignore[untyped-decorator]
     def enable_destinations(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
-        count = 0
+        results = Counter[destination_service.AdminEnableResult]()
         # An organization enables its own destinations. Here a superuser only lifts an admin disable.
         lifted = Q(scope=Destination.Scope.ORGANIZATION, disabled_reason=destination_service.DISABLED_BY_ADMIN)
         for destination in queryset.filter(Q(scope=Destination.Scope.OPERATOR) | lifted).order_by("pk"):
-            count += destination_service.enable_by_admin(destination)
-        self.message_user(request, str(_("{} destinations enabled.")).format(count), messages.SUCCESS)
+            results[destination_service.enable_by_admin(destination)] += 1
+        enabled = results[destination_service.AdminEnableResult.ENABLED]
+        self.message_user(request, str(_("{} destinations enabled.")).format(enabled), messages.SUCCESS)
+        if waiting := results[destination_service.AdminEnableResult.OWNER_REVIEW]:
+            self.message_user(
+                request, str(_("{} destinations are waiting for the owner's review.")).format(waiting), messages.WARNING
+            )
 
     @action(description=_("Send a test notification"), permissions=["change"])  # type: ignore[untyped-decorator]
     def send_test_selected(self, request: HttpRequest, queryset: QuerySet[Destination]) -> None:
