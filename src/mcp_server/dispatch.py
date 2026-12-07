@@ -10,7 +10,7 @@ import json
 import typing as t
 import uuid
 from dataclasses import dataclass
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode
 
 from django.contrib.auth.models import AnonymousUser
 from django.core.handlers.wsgi import WSGIRequest
@@ -133,7 +133,8 @@ def dispatch(
     Returns:
         The route's status and parsed JSON body.
     """
-    path = reverse(f"api:{url_name}", kwargs=dict(path_kwargs))
+    # ``reverse`` percent-quotes the path kwargs; a WSGI server hands the view the UNQUOTED ``PATH_INFO``.
+    path = unquote(reverse(f"api:{url_name}", kwargs=dict(path_kwargs)))
     match = resolve(path)
     payload = json.dumps(body).encode() if body is not None else b""
     environ = _build_environ(

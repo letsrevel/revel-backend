@@ -157,7 +157,10 @@ def create_organization(
 
 @transaction.atomic
 def update_organization(
-    organization: Organization, payload: schema.OrganizationEditSchema, *, requester: RevelUser
+    organization: Organization,
+    payload: schema.OrganizationEditSchema | schema.OrganizationProfileEditSchema,
+    *,
+    requester: RevelUser,
 ) -> Organization:
     """Update an organization's editable fields.
 

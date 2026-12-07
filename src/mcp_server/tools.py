@@ -19,6 +19,7 @@ from django.urls import NoReverseMatch
 
 from mcp_server import budget
 from mcp_server.catalog import CATALOG
+from mcp_server.catalog.base import DROP_PREFIXES
 from mcp_server.dispatch import DispatchResult, dispatch, operation_id
 from mcp_server.tool import Tool
 
@@ -219,11 +220,9 @@ class CallOutcome:
 
 
 def drop_keys(data: t.Any, keys: frozenset[str]) -> t.Any:
-    """Remove every key in ``keys`` at any depth."""
-    if not keys:
-        return data
+    """Remove every key in ``keys``, and every key starting with a ``DROP_PREFIXES`` entry, at any depth."""
     if isinstance(data, dict):
-        return {k: drop_keys(v, keys) for k, v in data.items() if k not in keys}
+        return {k: drop_keys(v, keys) for k, v in data.items() if k not in keys and not k.startswith(DROP_PREFIXES)}
     if isinstance(data, list):
         return [drop_keys(v, keys) for v in data]
     return data
@@ -318,12 +317,6 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
         if 200 <= read.status < 300:
             out["details"] = budget.fit(_wrap(drop_keys(read.data, tool.drop)))
     return CallOutcome(out, False, status, True)
-
-
-def call(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> tuple[dict[str, t.Any], bool]:
-    """``(result, is_error)`` for ``tools/call``."""
-    outcome = execute(request, tool, arguments)
-    return outcome.result, outcome.is_error
 
 
 def tool_result(result: dict[str, t.Any], is_error: bool) -> dict[str, t.Any]:

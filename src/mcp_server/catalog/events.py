@@ -22,11 +22,21 @@ CANCEL_NOTICE = (
 )
 UPDATE_NOTICE = (
     "Changes a field that attendees see: staff and participants are notified of the update, and a change of "
-    "`visibility` can expose the event publicly."
+    "`visibility` can expose the event publicly. Closing the waitlist revokes pending waitlist offers."
 )
 
 #: Event fields whose change notifies participants (or changes who can see the event).
-NOTIFYING_EVENT_FIELDS = ("name", "start", "end", "address", "city_id", "visibility")
+NOTIFYING_EVENT_FIELDS = (
+    "name",
+    "start",
+    "end",
+    "address",
+    "city_id",
+    "visibility",
+    "visibility_settings",
+    "is_open_ended",
+    "waitlist_open",
+)
 
 _STATUS_HIDDEN = frozenset({"cancellation_reason"})
 
@@ -71,8 +81,8 @@ EVENT_TOOLS: tuple[Tool, ...] = (
     write(
         "update_event",
         "Update an event",
-        f"Change fields of an event. Send only what changes. {EVENT} Changing the name, times, address, city or "
-        "visibility needs confirm=true after the user agrees to the preview.",
+        f"Change fields of an event. Send only what changes. {EVENT} Changing the name, times, address, city, "
+        "visibility or waitlist needs confirm=true after the user agrees to the preview.",
         "edit_event",
         "PUT",
         confirm=when_any(UPDATE_NOTICE, *NOTIFYING_EVENT_FIELDS),

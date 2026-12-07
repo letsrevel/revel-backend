@@ -1,11 +1,16 @@
 """Announcement tools. Sending and scheduling are confirm-gated; the preview shows the recipient COUNT only."""
 
-from mcp_server.catalog.base import ORG, always, read, write
+from mcp_server.catalog.base import ORG, always, read, when_any, write
 from mcp_server.tool import Tool
 
 ANN = "`announcement_id` is the announcement id from list_announcements."
 SEND_NOTICE = "Sends the announcement now to everyone in its audience."
 SCHEDULE_NOTICE = "Schedules the announcement: it goes to everyone in its audience at the set time."
+UPDATE_NOTICE = (
+    "Changes who receives the announcement or what it says. This also edits a SCHEDULED announcement: the "
+    "changed audience or text is what goes out at the scheduled time. The count in the preview is the CURRENT "
+    "audience, before this change; tell the user the new audience in words."
+)
 #: ``(url_name, path argument names)`` of the read that adds the recipient count to the preview.
 COUNT_PREVIEW = ("get_announcement_recipient_count", ("slug", "announcement_id"))
 
@@ -33,9 +38,13 @@ ANNOUNCEMENT_TOOLS: tuple[Tool, ...] = (
     write(
         "update_announcement",
         "Update an announcement draft",
-        f"Change a draft announcement. {ORG} {ANN}",
+        f"Change a draft or SCHEDULED announcement. {ORG} {ANN} Changing the audience or body needs confirm=true.",
         "update_announcement",
         "PUT",
+        confirm=when_any(
+            UPDATE_NOTICE, "target_all_members", "target_tier_ids", "target_staff_only", "event_id", "body"
+        ),
+        preview=COUNT_PREVIEW,
     ),
     write(
         "send_announcement",

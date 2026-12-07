@@ -29,6 +29,10 @@ COMMON_DROP: frozenset[str] = frozenset(
     }
 )
 
+#: Key prefixes removed at any depth from every tool result, in addition to ``COMMON_DROP``: the organization's
+#: billing address, VAT and tax identity and Stripe account fields. A prefix covers fields added later.
+DROP_PREFIXES: tuple[str, ...] = ("billing_", "vat_", "tax_", "stripe_")
+
 ORG = "`slug` is the organization slug: get it from list_my_organizations."
 EVENT = "`event_id` is the event id: get it from list_my_events or create_event."
 SERIES = "`series_id` is the event series id: get it from list_my_event_series."

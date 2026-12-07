@@ -3,19 +3,42 @@
 All of these need the ``org:settings`` scope. The contact email is session-only and is never a tool.
 """
 
-from mcp_server.catalog.base import ORG, read, write
+import typing as t
+
+from mcp_server.catalog.base import ORG, Confirm, read, when_any, write
 from mcp_server.tool import Tool
 
 VENUE = "`venue_id` is the venue id from list_venues."
 SECTOR = "`sector_id` is the sector id from list_venue_sectors."
 
+VISIBLE_NOTICE = (
+    "Makes the organization visible to everyone: its profile and public events can be found without signing in."
+)
+RESOURCE_NOTICE = (
+    "Changes who can see this resource or whether it shows on the organization page: a member-only resource "
+    "can become visible to more people."
+)
+
+
+def _makes_org_public(args: dict[str, t.Any]) -> str | None:
+    """Confirm when the call sets ``visibility`` to a publicly accessible value."""
+    from events.models import Organization
+
+    public = {str(v.value) for v in Organization.Visibility.publicly_accessible()}
+    return VISIBLE_NOTICE if args.get("visibility") in public else None
+
+
+_ORG_CONFIRM: Confirm = _makes_org_public
+
 ORGANIZATION_TOOLS: tuple[Tool, ...] = (
     write(
         "update_organization",
         "Update organization settings",
-        f"Change the public profile and membership settings of an organization. {ORG} Needs the org:settings scope.",
-        "edit_organization",
-        "PUT",
+        f"Change the public profile of an organization (description, visibility, city, social links). {ORG} "
+        "Needs the org:settings scope. Making it public needs confirm=true.",
+        "update_organization_profile",
+        "PATCH",
+        confirm=_ORG_CONFIRM,
     ),
     write(
         "update_organization_branding",
@@ -193,5 +216,6 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
         f"Change a link or text resource. {ORG} `resource_id` is the id from list_organization_resources.",
         "update_organization_resource",
         "PUT",
+        confirm=when_any(RESOURCE_NOTICE, "visibility", "display_on_organization_page"),
     ),
 )

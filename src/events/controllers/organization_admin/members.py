@@ -403,9 +403,9 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         url_name="update_staff_permissions",
         response=schema.OrganizationStaffSchema,
         # Owner-only, enforced in the handler body (see ``add_staff``). ``edit_organization`` is
-        # in ``UNSCOPED_KEYS``, so app tokens were already refused here — but only *incidentally*,
-        # by a mapping in another file. Pin the auth so the protection is stated, not inherited
-        # from a coincidence (R-100).
+        # reachable by app tokens through ``org:settings`` (the profile routes), so this
+        # ``auth=I18nJWTAuth()`` pin is the ONLY thing that keeps app tokens out of a route that
+        # grants staff permissions. Do not remove it (R-100).
         auth=I18nJWTAuth(),
         permissions=[OrganizationPermission("edit_organization"), NotImpersonated],  # Only owners can do this
     )

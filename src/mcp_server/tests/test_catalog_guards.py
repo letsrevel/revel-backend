@@ -11,9 +11,11 @@ import pytest
 from common.authentication import OptionalAuth
 from mcp_server import tools
 from mcp_server.catalog import AREAS
+from mcp_server.catalog.base import DROP_PREFIXES
 from mcp_server.dispatch import operation_id, path_view_for
 from mcp_server.tests.catalog_snapshot import SNAPSHOT
 from mcp_server.tool import Tool
+from mcp_server.tools import drop_keys
 from oauth.permissions import RequireScope
 from oauth.scopes import SCOPES
 
@@ -159,8 +161,24 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "archive_membership_plan",
         "send_announcement",
         "schedule_announcement",
+        "update_announcement",
+        "update_series_template",
+        "update_series_recurrence",
+        "update_organization",
+        "update_organization_resource",
     }
 )
+
+#: The only READ routes a confirmation preview may dispatch (they return a count, never a person).
+PREVIEW_URL_NAMES: frozenset[str] = frozenset({"get_announcement_recipient_count"})
+
+#: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
+#: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.
+EXPOSING_PROPERTIES: frozenset[str] = frozenset(
+    {"visibility", "auto_publish", "display_on_organization_page", "visibility_settings"}
+)
+#: Reviewed: these tools only ever create DRAFT things (nothing is public or sent until a gated publish).
+VISIBILITY_GATE_EXEMPT: frozenset[str] = frozenset({"create_event"})
 
 _ALL = tools.TOOLS
 
@@ -278,6 +296,80 @@ def test_no_person_data_in_output(tool: Tool) -> None:
     found: list[str] = []
     _walk_output(_response_schema(tool), tool.drop, "", (), found)
     assert not found, f"{tool.name}: person data reachable in the output: {sorted(set(found))}"
+
+
+def _reachable_properties(node: t.Any, seen: tuple[str, ...], out: set[str]) -> None:
+    """Every property name reachable under ``node`` ($refs followed, cycles cut)."""
+    if isinstance(node, list):
+        for item in node:
+            _reachable_properties(item, seen, out)
+    elif isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            name = ref.rsplit("/", 1)[-1]
+            if name not in seen:
+                _reachable_properties(tools._components()[name], (*seen, name), out)
+            return
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                out.update(value)
+            _reachable_properties(value, seen, out)
+
+
+def _financial_properties(url_name: str, method: str) -> set[str]:
+    leaky = Tool(name="x", title="x", description="x", url_name=url_name, method=method)
+    names: set[str] = set()
+    _reachable_properties(_response_schema(leaky), (), names)
+    return {n for n in names if n.startswith(DROP_PREFIXES)}
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_no_financial_identity_in_output(tool: Tool) -> None:
+    """A billing_/vat_/tax_/stripe_ property reachable in the output must be removed by the runtime drop."""
+    leaked = sorted(
+        name
+        for name in _financial_properties(tool.url_name, tool.method)
+        if name not in tool.drop and drop_keys({name: 1}, tool.drop) != {}
+    )
+    assert not leaked, f"{tool.name}: financial identity reachable in the output and not dropped: {leaked}"
+
+
+def test_the_financial_guard_catches_the_admin_detail_schema() -> None:
+    """The guard is not vacuous: the session-only admin detail carries the financial identity."""
+    found = _financial_properties("get_organization_admin", "GET")
+    assert {"stripe_account_id", "vat_id", "billing_name"} <= found
+    assert drop_keys(dict.fromkeys(found, 1), frozenset({"unrelated"})) == {}
+
+
+def test_the_profile_route_response_has_no_financial_identity() -> None:
+    assert _financial_properties("update_organization_profile", "PATCH") == set()
+
+
+def test_the_organization_profile_tool_runs_the_app_token_safe_route() -> None:
+    tool = tools.BY_NAME["update_organization"]
+    assert (tool.url_name, tool.method) == ("update_organization_profile", "PATCH")
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.write], ids=_ids)
+def test_write_tools_that_expose_things_have_a_confirm_gate(tool: Tool) -> None:
+    names: set[str] = set()
+    _property_names(tool.listing()["inputSchema"], names)
+    exposing = sorted(names & EXPOSING_PROPERTIES)
+    if exposing and tool.name not in VISIBILITY_GATE_EXEMPT:
+        assert tool.confirm is not None, f"{tool.name}: takes {exposing} but has no confirm gate"
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.preview is not None], ids=_ids)
+def test_preview_reads_are_allow_listed_and_person_free(tool: Tool) -> None:
+    assert tool.preview is not None
+    url_name = tool.preview[0]
+    assert url_name in PREVIEW_URL_NAMES, f"{tool.name}: preview route {url_name} is not allow-listed"
+    reader = Tool(
+        name=f"{tool.name}:preview", title="x", description="x", url_name=url_name, method="GET", drop=tool.drop
+    )
+    found: list[str] = []
+    _walk_output(_response_schema(reader), reader.drop, "", (), found)
+    assert not found, f"{tool.name}: person data reachable in the preview read: {sorted(set(found))}"
 
 
 def test_the_person_guard_catches_a_leak() -> None:

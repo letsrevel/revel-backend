@@ -1,5 +1,7 @@
 """Event series and recurring series tools."""
 
+import typing as t
+
 from mcp_server.catalog.base import (
     ORG,
     SERIES,
@@ -24,6 +26,24 @@ AUTO_PUBLISH_NOTICE = (
     "Creates the series with auto_publish on: every occurrence is OPEN at once (visible and purchasable) and "
     "staff, members and followers receive one digest notification."
 )
+
+TEMPLATE_NOTICE = (
+    "Copies the change to future occurrences: a change of name, address or visibility can make them public "
+    "or change what attendees see."
+)
+RECURRENCE_NOTICE = (
+    "Changes the series auto_publish setting: with it on, every new occurrence is OPEN at once (visible and "
+    "purchasable) and staff, members and followers receive a digest notification."
+)
+
+
+def _propagates_visible_change(args: dict[str, t.Any]) -> str | None:
+    """Confirm when the template change is copied to future occurrences and touches what attendees see."""
+    propagate = args.get("propagate")
+    if propagate is None or propagate == "none":
+        return None
+    return TEMPLATE_NOTICE if any(k in args for k in ("name", "address", "visibility", "visibility_settings")) else None
+
 
 SERIES_TOOLS: tuple[Tool, ...] = (
     write(
@@ -91,6 +111,7 @@ SERIES_TOOLS: tuple[Tool, ...] = (
         f"{RECURRING}",
         "update_series_template",
         "PATCH",
+        confirm=_propagates_visible_change,
     ),
     write(
         "update_series_recurrence",
@@ -98,6 +119,7 @@ SERIES_TOOLS: tuple[Tool, ...] = (
         f"Change the recurrence rule, auto_publish or generation window. {ORG} {RECURRING}",
         "update_series_recurrence",
         "PATCH",
+        confirm=when_true(RECURRENCE_NOTICE, "auto_publish"),
     ),
     write(
         "pause_series",

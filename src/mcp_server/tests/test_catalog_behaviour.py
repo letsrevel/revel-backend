@@ -1,5 +1,6 @@
 """The tool catalog against a real database: parity with REST, the drop filter, the confirm gate, a setup flow."""
 
+import json
 import typing as t
 import uuid
 from dataclasses import dataclass
@@ -20,12 +21,14 @@ from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
+    OrganizationMember,
     SeriesPass,
     TicketTier,
+    VenueSeat,
 )
 from events.models.misc import AdditionalResource
 from mcp_server import tools
-from mcp_server.catalog.base import COMMON_DROP
+from mcp_server.catalog.base import COMMON_DROP, DROP_PREFIXES
 from mcp_server.tests.conftest import ALL_SCOPES, McpClient, make_token
 from mcp_server.tool import Tool
 from notifications.signals import notification_requested
@@ -263,8 +266,9 @@ def test_read_tools_match_rest_minus_drop(world: World, verified_user: RevelUser
 
 
 def test_write_results_drop_person_fields_too(world: World) -> None:
-    out = ok(world.mcp, "update_organization", {"slug": world.org.slug, "visibility": "public"})
-    assert not _keys(out) & COMMON_DROP, sorted(_keys(out) & COMMON_DROP)
+    out = ok(world.mcp, "update_organization", {"slug": world.org.slug, "description": "x"})
+    assert not _keys(out) & COMMON_DROP
+    assert not {k for k in _keys(out) if k.startswith(DROP_PREFIXES)}, sorted(_keys(out) & COMMON_DROP)
     out = ok(world.mcp, "update_event", {"event_id": world.event, "description": "x"})
     assert "contact_email" not in _keys(out)
 
@@ -282,6 +286,8 @@ def _snapshot() -> list[list[dict[str, t.Any]]]:
         MembershipTier,
         MembershipSubscriptionPlan,
         Announcement,
+        Organization,
+        AdditionalResource,
     )
     return [list(model._default_manager.order_by("pk").values()) for model in models]
 
@@ -347,6 +353,20 @@ CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     },
     "update_membership_plan": lambda w: {"slug": w.org.slug, "plan_id": w.plan, "name": "Yearly 2"},
     "archive_membership_plan": lambda w: {"slug": w.org.slug, "plan_id": w.plan},
+    "update_announcement": lambda w: {"slug": w.org.slug, "announcement_id": w.announcement, "body": "New body"},
+    "update_series_template": lambda w: {
+        "slug": w.org.slug,
+        "series_id": w.rec_series,
+        "propagate": "all_future",
+        "name": "Renamed template",
+    },
+    "update_series_recurrence": lambda w: {"slug": w.org.slug, "series_id": w.rec_series, "auto_publish": True},
+    "update_organization": lambda w: {"slug": w.org.slug, "visibility": "public"},
+    "update_organization_resource": lambda w: {
+        "slug": w.org.slug,
+        "resource_id": w.resource,
+        "visibility": "public",
+    },
     "send_announcement": lambda w: {"slug": w.org.slug, "announcement_id": w.announcement},
     "schedule_announcement": lambda w: {
         "slug": w.org.slug,
@@ -388,13 +408,21 @@ def test_confirm_gate(name: str, world: World, django_capture_on_commit_callback
         notification_requested.disconnect(spy)
 
 
-def test_announcement_preview_has_the_count_only(world: World, verified_user: RevelUser) -> None:
+def test_announcement_preview_has_the_count_only(world: World, revel_user_factory: t.Any) -> None:
+    member = revel_user_factory(
+        username="zelda.member@secret-example.org",
+        email="zelda.member@secret-example.org",
+        first_name="Zeldaaa",
+        last_name="Quuxington",
+    )
+    OrganizationMember.objects.create(organization=world.org, user=member)
     Announcement.objects.filter(pk=world.announcement).update(target_all_members=True)
     out = ok(world.mcp, "send_announcement", {"slug": world.org.slug, "announcement_id": world.announcement})
     assert out["preview"] is True
-    assert out["details"] == {"count": 0}
-    text = str(out)
-    assert verified_user.email not in text and "@" not in text.replace("@context", ""), "preview names a person"
+    assert out["details"] == {"count": 1}
+    text = json.dumps(out)
+    for needle in ("zelda.member", "secret-example", "Zeldaaa", "Quuxington"):
+        assert needle not in text, f"preview names a person: {needle}"
 
 
 @pytest.mark.parametrize(
@@ -514,7 +542,7 @@ def test_setup_flow_to_a_published_event(mcp: McpClient, organization: Organizat
 @pytest.mark.parametrize(
     ("name", "missing", "args_fn"),
     [
-        ("update_organization", "org:settings", lambda w: {"slug": w.org.slug, "visibility": "public"}),
+        ("update_organization", "org:settings", lambda w: {"slug": w.org.slug, "description": "Nope"}),
         (
             "create_membership_plan",
             "org:members",
@@ -565,3 +593,116 @@ def test_write_switch_hides_every_write_tool(settings: Settings, mcp: McpClient)
     names = {tool["name"] for tool in mcp.rpc("tools/list")["result"]["tools"]}
     assert names == {tool.name for tool in tools.TOOLS}
     assert len(names) == len(tools.TOOLS)
+
+
+# --- (g) later review rounds: confirm gaps, organization profile, URL quoting ------------------------------------
+
+
+def _preview_then_confirm(w: World, name: str, args: dict[str, t.Any]) -> None:
+    before = _snapshot()
+    preview = ok(w.mcp, name, args)
+    assert preview["preview"] is True, f"{name}: no preview"
+    assert _snapshot() == before, f"{name}: the preview changed the database"
+    done = ok(w.mcp, name, {**args, "confirm": True})
+    assert "preview" not in done and done["did"]
+    assert _snapshot() != before, f"{name}: the confirmed call changed nothing"
+
+
+def test_org_visibility_public_needs_confirm_but_a_description_does_not(world: World) -> None:
+    slug = world.org.slug
+    plain = ok(world.mcp, "update_organization", {"slug": slug, "description": "Just words"})
+    assert "preview" not in plain
+    assert Organization.objects.get(pk=world.org.pk).description == "Just words"
+    Organization.objects.filter(pk=world.org.pk).update(visibility=Organization.Visibility.PRIVATE)
+    _preview_then_confirm(world, "update_organization", {"slug": slug, "visibility": "public"})
+    assert Organization.objects.get(pk=world.org.pk).visibility == Organization.Visibility.PUBLIC
+    quiet = ok(world.mcp, "update_organization", {"slug": slug, "visibility": "members-only"})
+    assert "preview" not in quiet
+
+
+def test_org_tool_has_no_money_or_membership_policy_input(world: World) -> None:
+    result = world.mcp.call("update_organization", {"slug": world.org.slug, "revenue_report_cadence": "weekly"})
+    assert result["isError"] is True and result["structuredContent"]["status"] == 422
+
+
+def test_update_announcement_audience_change_needs_confirm_even_when_scheduled(world: World) -> None:
+    Announcement.objects.filter(pk=world.announcement).update(target_all_members=False, target_staff_only=True)
+    ok(
+        world.mcp,
+        "schedule_announcement",
+        {
+            "slug": world.org.slug,
+            "announcement_id": world.announcement,
+            "scheduled_at": "2031-01-01T10:00:00Z",
+            "confirm": True,
+        },
+    )
+    assert Announcement.objects.get(pk=world.announcement).status == Announcement.AnnouncementStatus.SCHEDULED
+    args = {"slug": world.org.slug, "announcement_id": world.announcement, "target_all_members": True}
+    before = _snapshot()
+    preview = ok(world.mcp, "update_announcement", args)
+    assert preview["preview"] is True and "details" in preview
+    assert _snapshot() == before
+    ok(world.mcp, "update_announcement", {**args, "target_staff_only": False, "confirm": True})
+    assert Announcement.objects.get(pk=world.announcement).target_all_members is True
+
+
+def test_update_announcement_title_only_needs_no_confirm(world: World) -> None:
+    out = ok(
+        world.mcp, "update_announcement", {"slug": world.org.slug, "announcement_id": world.announcement, "title": "T"}
+    )
+    assert "preview" not in out
+
+
+def test_series_template_gate_depends_on_propagation_and_fields(world: World) -> None:
+    base = {"slug": world.org.slug, "series_id": world.rec_series}
+    assert "preview" not in ok(world.mcp, "update_series_template", {**base, "name": "No propagation"})
+    assert "preview" not in ok(
+        world.mcp, "update_series_template", {**base, "propagate": "all_future", "description": "Words"}
+    )
+    assert "preview" not in ok(world.mcp, "update_series_template", {**base, "propagate": "none", "name": "Still none"})
+    _preview_then_confirm(
+        world, "update_series_template", {**base, "propagate": "future_unmodified", "visibility": "private"}
+    )
+
+
+def test_series_recurrence_auto_publish_needs_confirm(world: World) -> None:
+    base = {"slug": world.org.slug, "series_id": world.rec_series}
+    assert "preview" not in ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 4})
+    _preview_then_confirm(world, "update_series_recurrence", {**base, "auto_publish": True})
+
+
+def test_resource_visibility_needs_confirm_but_a_name_does_not(world: World) -> None:
+    base = {"slug": world.org.slug, "resource_id": world.resource}
+    assert "preview" not in ok(world.mcp, "update_organization_resource", {**base, "name": "Guide 2"})
+    _preview_then_confirm(world, "update_organization_resource", {**base, "display_on_organization_page": False})
+
+
+@pytest.mark.parametrize("field", ["visibility_settings", "is_open_ended", "waitlist_open"])
+def test_update_event_gates_every_attendee_visible_field(field: str, world: World) -> None:
+    value: t.Any = {"show_attendee_count": "private"} if field == "visibility_settings" else True
+    out = ok(world.mcp, "update_event", {"event_id": world.event, field: value})
+    assert out["preview"] is True, f"{field}: no preview"
+    assert "waitlist" in out["will_happen"]
+
+
+@pytest.mark.parametrize("label", ["Box 1", "Reihe \u00c4"])
+def test_seat_labels_with_spaces_and_unicode_reach_the_route_unquoted(label: str, world: World) -> None:
+    for name in ("Box 1", "Reihe \u00c4"):
+        VenueSeat.objects.create(sector_id=world.sector, label=name)
+    out = ok(
+        world.mcp,
+        "update_venue_seat",
+        {
+            "slug": world.org.slug,
+            "venue_id": world.venue,
+            "sector_id": world.sector,
+            "label": label,
+            "is_accessible": True,
+        },
+    )
+    assert out["label"] == label
+    assert {s.label: s.is_accessible for s in VenueSeat.objects.filter(sector_id=uuid.UUID(world.sector))} == {
+        "Box 1": label == "Box 1",
+        "Reihe \u00c4": label != "Box 1",
+    }
