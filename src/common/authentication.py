@@ -1,4 +1,6 @@
 import functools
+import hashlib
+import hmac
 import typing as t
 from dataclasses import dataclass
 
@@ -259,12 +261,16 @@ class ScopedJWTAuth(I18nJWTAuth):
         from django.utils import timezone
         from oauth2_provider.settings import oauth2_settings
 
-        # ``scopes=[]`` means "any valid token": DOT's ``allow_scopes`` short-circuits to
-        # True on an empty required list, so this asserts token validity only.
-        valid, oauth_request = _oauthlib_core().verify_request(request, scopes=[])
-        if not valid:
-            raise InvalidBearerToken()
-        access_token = oauth_request.access_token
+        access_token = self._access_token_from_mcp_dispatch(request)
+        if access_token is None:
+            # ``scopes=[]`` means "any valid token": DOT's ``allow_scopes`` short-circuits to
+            # True on an empty required list, so this asserts token validity only.
+            valid, oauth_request = _oauthlib_core().verify_request(request, scopes=[])
+            if not valid:
+                raise InvalidBearerToken()
+            access_token = oauth_request.access_token
+            # Kept for the MCP dispatcher (``mcp_server.dispatch``), which hands it to its in-process sub-requests.
+            request._oauth_access_token = access_token  # type: ignore[attr-defined]
         user = access_token.user
         # ``access_token.scope.split()``, NOT ``access_token.scopes``: that property filters
         # the stored string through the scopes backend, and ``RegistryScopes`` does not know
@@ -276,7 +282,15 @@ class ScopedJWTAuth(I18nJWTAuth):
         # one, but an app-less token is by definition not a third-party app credential — and
         # there would be no ``client_id`` to build a principal from. Refuse rather than crash.
         app = access_token.application
-        if user is None or not user.is_active or app is None or oauth2_settings.DCR_REGISTRATION_SCOPE in scopes:
+        # ``is_usable`` is also part of DOT's ``verify_request``; repeating it here keeps a deactivated app
+        # refused on the MCP sub-request path, which skips that step.
+        if (
+            user is None
+            or not user.is_active
+            or app is None
+            or not app.is_usable(request)
+            or oauth2_settings.DCR_REGISTRATION_SCOPE in scopes
+        ):
             raise InvalidBearerToken()
         # Same rule as password login and refresh rotation (``accounts.service.auth.is_session_allowed``),
         # checked inline because ``common`` never imports from apps: an unverified non-guest account holds
@@ -300,6 +314,39 @@ class ScopedJWTAuth(I18nJWTAuth):
         if app.last_used_at is None or (now - app.last_used_at).total_seconds() > _LAST_USED_BUMP_SECONDS:
             type(app).objects.filter(pk=app.pk).update(last_used_at=now)
         return OAuthPrincipal(client_id=app.client_id, scopes=scopes)
+
+    def _access_token_from_mcp_dispatch(self, request: HttpRequest) -> t.Any | None:
+        """Return the token the MCP dispatcher already verified for this sub-request, else ``None``.
+
+        ``POST /mcp`` runs a tool by calling the tool's REST route in process. The token is bound to
+        ``{ISSUER}/mcp`` (RFC 8707), and DOT prefix-matches that audience against the request URI, so
+        on the sub-request's ``/api/...`` path DOT would refuse a perfectly good token. The audience was
+        checked once, on the real ``/mcp`` request. Only that one step (``verify_request``) is skipped:
+        every check after it in ``_authenticate_app_token`` still runs on this token.
+
+        The marker is a Python attribute that only ``mcp_server.dispatch`` sets, on a request object it
+        builds itself. It cannot come from headers, query parameters or the WSGI environ. The token must
+        also equal the bearer string the sub-request carries and must not be expired.
+
+        Args:
+            request: The request being authenticated.
+
+        Returns:
+            The verified ``AccessToken``, or ``None`` when the request is not an MCP sub-request.
+        """
+        parent = getattr(request, "_mcp_dispatch_token", None)
+        if parent is None:
+            return None
+        header = request.headers.get(self.header, "")
+        scheme, _sep, bearer = header.partition(" ")
+        if scheme.lower() != "bearer" or parent.is_expired():
+            return None
+        # Hashed-at-rest storage (RFC 9700) leaves ``parent.token`` blank, so compare the SHA-256 checksum DOT
+        # looks tokens up by, in constant time.
+        digest = hashlib.sha256(bearer.strip().encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(digest, str(parent.token_checksum)):
+            return None
+        return parent
 
 
 @functools.lru_cache(maxsize=1)

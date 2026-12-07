@@ -142,6 +142,7 @@ def _get_features(site: SiteSettings) -> FeaturesSchema:
         oauth_provider=oauth_provider_enabled(),
         org_webhooks=settings.WEBHOOKS_ORG_ENABLED,
         ownership_transfer=settings.FEATURE_ORGANIZATION_TRANSFER,
+        mcp=settings.MCP_ENABLED and oauth_provider_enabled(),
     )
 
 

@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from oauth2_provider.views import (
     ConnectDiscoveryInfoView,
     DynamicClientRegistrationView,
+    OAuthProtectedResourceMetadataView,
     OAuthServerMetadataView,
 )
 
@@ -56,6 +57,24 @@ def provider_required(view: t.Callable[..., HttpResponse]) -> t.Callable[..., Ht
         return view(request, *args, **kwargs)
 
     return wrapped
+
+
+class McpProtectedResourceMetadataView(OAuthProtectedResourceMetadataView):  # type: ignore[misc]
+    """RFC 9728 metadata for ``/mcp``: the root document with ``resource`` set to ``{ISSUER}/mcp``.
+
+    MCP hosts discover this path-suffixed document from the ``resource_metadata`` challenge on ``/mcp`` and then
+    ask for tokens bound to that ``resource`` (RFC 8707). 404 while ``MCP_ENABLED`` is off.
+    """
+
+    def get_resource(self, request: HttpRequest) -> str:
+        """The MCP endpoint URL, not the bare issuer."""
+        return f"{settings.OAUTH_ISSUER}/mcp"
+
+    def get(self, request: HttpRequest, *args: t.Any, **kwargs: t.Any) -> HttpResponse:
+        """Serve the document, or 404 when the MCP server is switched off."""
+        if not settings.MCP_ENABLED:
+            return JsonResponse({"error": "not_found"}, status=404)
+        return t.cast(HttpResponse, super().get(request, *args, **kwargs))
 
 
 class _FrontendAuthorizeMixin:
