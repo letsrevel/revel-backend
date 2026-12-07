@@ -439,9 +439,52 @@ def test_org_disable_disables_an_enabled_row_with_a_stale_marker(organization: O
     org_destinations.disable_destination(_reload(dest))
 
     dest = _reload(dest)
-    assert (dest.enabled, dest.disabled_reason) == (False, "disabled by the organization")
+    assert (dest.enabled, dest.disabled_reason, dest.owner_review_required) == (
+        False,
+        "disabled by the organization",
+        False,
+    )
     delivery.refresh_from_db()
     assert delivery.status == Delivery.Status.SKIPPED
+
+
+def test_admin_lock_of_a_reason_only_row_keeps_it_under_review(organization: Organization, notify: MagicMock) -> None:
+    """A row an older release wrote (transfer reason, no marker): an admin lock and lift must not enable it."""
+    dest = _org_dest(organization, enabled=False, disabled_reason=TRANSFER, owner_review_required=False)
+
+    destination_service.disable_by_admin(_reload(dest))
+    dest = _reload(dest)
+    assert (dest.disabled_reason, dest.owner_review_required) == (ADMIN, True)
+
+    assert destination_service.enable_by_admin(dest) == AdminEnableResult.OWNER_REVIEW
+    dest = _reload(dest)
+    assert (dest.enabled, dest.owner_review_required) == (False, True)
+
+
+@pytest.mark.parametrize("disable", ["admin", "engine"])
+def test_disable_of_an_enabled_row_drops_a_stale_marker(organization: Organization, disable: str) -> None:
+    """An older release enabled the row without clearing the marker. Other disables drop it too."""
+    from webhooks.service.delivery_outcome import DrainState
+    from webhooks.service.delivery_outcome import disable_destination as engine_disable
+
+    dest = _org_dest(organization, owner_review_required=True)
+    if disable == "admin":
+        destination_service.disable_by_admin(_reload(dest))
+    else:
+        engine_disable(_reload(dest), "gone: http_410", DrainState())
+
+    dest = _reload(dest)
+    assert (dest.enabled, dest.owner_review_required) == (False, False)
+    assert destination_service.under_owner_review(dest) is False
+
+
+def test_api_field_follows_the_review_rule(organization: Organization) -> None:
+    """The response field uses ``under_owner_review``: a reason-only row reads True, an enabled marked row False."""
+    reason_only = _org_dest(organization, enabled=False, disabled_reason=TRANSFER, owner_review_required=False)
+    stale = _org_dest(organization, owner_review_required=True)
+
+    assert DestinationSchema.from_orm(_reload(reason_only)).owner_review_required is True
+    assert DestinationSchema.from_orm(_reload(stale)).owner_review_required is False
 
 
 def test_transfer_disables_an_enabled_row_with_a_stale_marker_and_notifies(

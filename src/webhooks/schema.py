@@ -161,6 +161,19 @@ class DestinationSchema(ModelSchema):
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
+    owner_review_required: bool = Field(
+        default=False,
+        description="True while an ownership transfer holds the destination for the new owner's review. "
+        "Only the owner can enable it then.",
+    )
+
+    @staticmethod
+    def resolve_owner_review_required(obj: Destination) -> bool:
+        """Use the service rule, so the API and the enable check agree."""
+        from webhooks.service.destinations import under_owner_review  # Lazy: the service imports schemas.
+
+        return under_owner_review(obj)
+
     @staticmethod
     def resolve_attendee_names_terms_current(obj: Destination) -> bool:
         """Compare the stored terms version with the current one."""

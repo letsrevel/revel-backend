@@ -459,7 +459,6 @@ def disable_destination(destination: Destination) -> None:
         lock_enabled_state(destination)
         if destination.disabled_reason == DISABLED_BY_ADMIN or under_owner_review(destination):
             return
-        destination.owner_review_required = False  # A stale marker on an enabled row (older release) is dropped.
         set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
 
 

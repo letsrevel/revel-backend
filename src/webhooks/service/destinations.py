@@ -78,13 +78,17 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
     Disabling skips the open deliveries, so they are not sent after a later enable. ``reason`` is stored when disabling.
     Enabling a destination that was disabled also skips its open deliveries: a late fan-out insert can leave one on a
     disabled destination. Enabling an enabled destination keeps its queue.
-    Enabling clears the failure counters, the pause and the owner review marker. A disable saves the marker as it is
-    on ``destination`` (the callers hold a fresh reload).
+    Enabling clears the failure counters, the pause and the owner review marker. A disable sets the marker from the
+    review state before the call (``under_owner_review``), or to True for the transfer reason. Callers hold a fresh
+    reload under the row lock.
     The write goes through ``save(update_fields=...)`` so the history keeps a row. Only the changed fields are saved,
     so a disable does not overwrite failure counters that the delivery engine wrote meanwhile (#1696).
     """
     with transaction.atomic():
         was_enabled = destination.enabled
+        # On a disable the marker follows the review state, read before the reason changes: a reason-only row of an
+        # older release keeps a real marker, and a stale marker on an enabled row is dropped (#1747).
+        review = reason == DISABLED_BY_OWNERSHIP_TRANSFER or under_owner_review(destination)
         destination.enabled = enabled
         fields = ["enabled", "disabled_reason", "owner_review_required", "updated_at"]
         if enabled:
@@ -100,6 +104,7 @@ def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABL
             fields += ["consecutive_failures", "first_failure_at", "paused_until"]
         else:
             destination.disabled_reason = reason
+            destination.owner_review_required = review
             Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
         destination.save(update_fields=fields)
 
