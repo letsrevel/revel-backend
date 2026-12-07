@@ -116,7 +116,8 @@ def preferences_list_unsubscribe_header() -> dict[str, str]:
     return {"List-Unsubscribe": f"<{url}>"}
 
 
-@shared_task(name="common.tasks.send_email")
+# ignore_result: with CELERY_RESULT_EXTENDED the result row would store the body and headers (#1733).
+@shared_task(name="common.tasks.send_email", ignore_result=True)
 def send_email(
     *,
     to: str | list[str],

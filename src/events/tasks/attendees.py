@@ -263,7 +263,8 @@ def _tenant_sender(org: Organization | None, kind: str) -> dict[str, t.Any]:
     }
 
 
-@shared_task(name="events.tasks.send_guest_rsvp_confirmation")
+# ignore_result: with CELERY_RESULT_EXTENDED the result row would store the one-time token (#1733).
+@shared_task(name="events.tasks.send_guest_rsvp_confirmation", ignore_result=True)
 def send_guest_rsvp_confirmation(email: str, token: str, event_name: str, organization_id: str | None = None) -> None:
     """Send RSVP confirmation email to guest user.
 
@@ -295,7 +296,8 @@ def send_guest_rsvp_confirmation(email: str, token: str, event_name: str, organi
     logger.info("guest_rsvp_confirmation_sent", organization_id=org_id)
 
 
-@shared_task(name="events.tasks.send_guest_ticket_confirmation")
+# ignore_result: with CELERY_RESULT_EXTENDED the result row would store the one-time token (#1733).
+@shared_task(name="events.tasks.send_guest_ticket_confirmation", ignore_result=True)
 def send_guest_ticket_confirmation(
     email: str, token: str, event_name: str, tier_name: str, organization_id: str | None = None
 ) -> None:

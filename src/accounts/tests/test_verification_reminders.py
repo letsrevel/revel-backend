@@ -503,3 +503,10 @@ def test_verify_email_reactivates_deactivated_account(
 
     # Check tracking was deleted
     assert not EmailVerificationReminderTracking.objects.filter(user=old_unverified_user_31d).exists()
+
+
+def test_send_account_email_stores_no_task_result() -> None:
+    """``CELERY_RESULT_EXTENDED`` would keep the one-time link token in the result row (#1733)."""
+    from accounts.tasks.email import send_account_email
+
+    assert send_account_email.ignore_result is True

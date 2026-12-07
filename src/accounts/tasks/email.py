@@ -127,7 +127,8 @@ _CONFIGS: dict[AccountEmail, _Config] = {
 }
 
 
-@shared_task(name="accounts.tasks.send_account_email")
+# ignore_result: with CELERY_RESULT_EXTENDED the result row would store the one-time token (#1733).
+@shared_task(name="accounts.tasks.send_account_email", ignore_result=True)
 def send_account_email(
     email_type: str,
     to: str,
