@@ -49,8 +49,10 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    registration is DCR only. CIMD is not advertised, so Claude falls back to DCR, and ChatGPT
    supports DCR.
 6. **Hard rules (owner, 2026-12-07).**
-   - No tool returns data about attendees or other people. Each tool lists fields to drop.
-     `test_catalog_guards.py` walks every tool's output schema and fails on any person field.
+   - No tool returns data about attendees or other people, or the organization's financial
+     identity. Each tool lists fields to drop, and every tool drops keys that start with
+     `billing_`, `vat_`, `tax_` or `stripe_`. `test_catalog_guards.py` walks every tool's
+     output schema (and its preview route's) and fails on any person or financial field.
      Routes that exist to show people (tickets, RSVPs, invitations, waitlist, members, check-in,
      holders) are not tools.
    - No questionnaire evaluation: no submissions, answers, scores, evaluation, or application
@@ -67,8 +69,13 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
 8. **Scopes.** Each tool needs exactly the scopes of its route. There is no `mcp` scope. A new
    scope, **`org:settings`**, maps the `edit_organization` permission (organization profile,
    branding, tags, venues, seating layouts, resources). ADR-0018 left that key unscoped. This
-   opens those REST routes to app tokens as well. `update_contact_email` is now explicitly
-   session-only, because it changes where the organization's mail goes.
+   opens those REST routes to app tokens as well, with two pins. `update_contact_email` is
+   session-only, because it changes where the organization's mail goes. The full organization
+   edit (`PUT /organization-admin/{slug}`) is session-only, like its `GET`: it returns billing,
+   tax and Stripe identity, and its body sets membership policy and payment instructions
+   (`org:members` territory). App tokens edit the profile through the new
+   `PATCH /organization-admin/{slug}/profile`, which has only profile fields and returns the
+   public organization schema.
 9. **Switches.** `MCP_ENABLED` (default `True`) and `MCP_WRITE_TOOLS` (default `True`, an
    incident switch that hides every write tool). `/mcp` and its metadata return `404` when
    `MCP_ENABLED` is off or the OAuth provider is off. `GET /api/version` reports

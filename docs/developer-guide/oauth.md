@@ -91,10 +91,12 @@ Six things to know:
   must request `org:read` alongside it, or every organizer call fails with
   `insufficient_scope` naming `org:read`. It is the scope that lets an app onto the organizer
   surface at all.
-- **`org:settings` edits the organization itself.** It covers the profile, branding, logo and
-  cover art, tags, venues (with sectors and seats) and resources. It does **not** cover where
-  the organization's contact mail goes: `POST /organization-admin/{slug}/update-contact-email`
-  is first-party only (see below). Changing staff permissions stays owner-only and first-party.
+- **`org:settings` edits the organization itself.** It covers the profile (through
+  `PATCH /organization-admin/{slug}/profile`), branding, logo and cover art, tags, venues (with
+  sectors and seats) and resources. It does **not** cover where the organization's contact mail
+  goes (`POST /organization-admin/{slug}/update-contact-email`), nor the full
+  `PUT /organization-admin/{slug}`, which returns billing and tax data and sets membership policy,
+  payment instructions and the revenue report cadence. Both are first-party only (see below). Changing staff permissions stays owner-only and first-party.
 - **`org:tickets` really does include money.** Beyond tiers and attendee lists it covers
   discount codes, seating, box-office sales, per-event revenue and **real Stripe refunds**,
   because they share one staff permission key. Request it only if you need it. It is also
@@ -192,6 +194,7 @@ both directions (`src/oauth/tests/test_scope_docs.py`).
 | `GET /organization-admin/{slug}` | Returns the organization's financial identity (Stripe, VAT), which `org:read` does not promise |
 | `POST /organization-admin/{slug}/verify-contact-email` | Changes a verified identity |
 | `POST /organization-admin/{slug}/update-contact-email` | Redirects where the organization's contact mail goes and sends a verification email |
+| `PUT /organization-admin/{slug}` | Returns billing, tax and Stripe identity and sets membership policy; app tokens use `PATCH /organization-admin/{slug}/profile` (profile fields only) |
 | `POST /organization-admin/{slug}/stripe/connect`, `POST /organization-admin/{slug}/stripe/account/verify` | Owner-only Stripe onboarding |
 | `POST /organization-admin/{slug}/staff/{user_id}`, `DELETE /organization-admin/{slug}/staff/{user_id}`, `PUT /organization-admin/{slug}/staff/{user_id}/permissions` | Owner-only; granting or changing staff powers |
 | `PUT /account/me`, `PUT /account/language`, `POST /account/me/upload-profile-picture`, `DELETE /account/me/delete-profile-picture` | Account writes; `me:read` only reads your profile |
