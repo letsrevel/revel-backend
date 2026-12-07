@@ -38,11 +38,17 @@ RECURRENCE_NOTICE = (
 
 
 def _propagates_visible_change(args: dict[str, t.Any]) -> str | None:
-    """Confirm when the template change is copied to future occurrences and touches what attendees see."""
+    """Confirm when the template change touches what attendees see.
+
+    Visibility always matters: every future generation copies the template, even with ``propagate`` omitted.
+    Name and address matter only when copied to existing occurrences now.
+    """
+    if any(k in args for k in ("visibility", "visibility_settings")):
+        return TEMPLATE_NOTICE
     propagate = args.get("propagate")
     if propagate is None or propagate == "none":
         return None
-    return TEMPLATE_NOTICE if any(k in args for k in ("name", "address", "visibility", "visibility_settings")) else None
+    return TEMPLATE_NOTICE if any(k in args for k in ("name", "address")) else None
 
 
 SERIES_TOOLS: tuple[Tool, ...] = (

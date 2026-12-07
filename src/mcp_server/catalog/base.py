@@ -51,8 +51,12 @@ def when_any(notice: str, *keys: str) -> Confirm:
 
 
 def when_true(notice: str, key: str) -> Confirm:
-    """Confirm when ``key`` is true."""
-    return lambda args: notice if args.get(key) is True else None
+    """Confirm when ``key`` is sent with any value other than ``False`` / ``None``.
+
+    Fails closed: the route parses its body leniently (``"true"`` and ``1`` become ``True``), so anything
+    but an explicit false must go through the preview.
+    """
+    return lambda args: notice if key in args and args[key] not in (False, None) else None
 
 
 def unless_true(notice: str, key: str) -> Confirm:

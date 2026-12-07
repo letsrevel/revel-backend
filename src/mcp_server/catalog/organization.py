@@ -21,11 +21,16 @@ RESOURCE_NOTICE = (
 
 
 def _makes_org_public(args: dict[str, t.Any]) -> str | None:
-    """Confirm when the call sets ``visibility`` to a publicly accessible value."""
+    """Confirm when the call makes the organization or its contact mailbox public.
+
+    ``contact_method=email`` publishes the contact email in the public organization payloads.
+    """
     from events.models import Organization
 
     public = {str(v.value) for v in Organization.Visibility.publicly_accessible()}
-    return VISIBLE_NOTICE if args.get("visibility") in public else None
+    if args.get("visibility") in public or args.get("contact_method") == Organization.ContactMethod.EMAIL.value:
+        return VISIBLE_NOTICE
+    return None
 
 
 _ORG_CONFIRM: Confirm = _makes_org_public

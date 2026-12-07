@@ -620,6 +620,14 @@ def test_org_visibility_public_needs_confirm_but_a_description_does_not(world: W
     assert "preview" not in quiet
 
 
+def test_org_contact_method_email_needs_confirm(world: World) -> None:
+    """``contact_method=email`` publishes the contact mailbox in public payloads (review R2-4)."""
+    Organization.objects.filter(pk=world.org.pk).update(
+        contact_email="org-contact@example.org", contact_email_verified=True
+    )
+    _preview_then_confirm(world, "update_organization", {"slug": world.org.slug, "contact_method": "email"})
+
+
 def test_org_tool_has_no_money_or_membership_policy_input(world: World) -> None:
     result = world.mcp.call("update_organization", {"slug": world.org.slug, "revenue_report_cadence": "weekly"})
     assert result["isError"] is True and result["structuredContent"]["status"] == 422
@@ -647,10 +655,25 @@ def test_update_announcement_audience_change_needs_confirm_even_when_scheduled(w
     assert Announcement.objects.get(pk=world.announcement).target_all_members is True
 
 
-def test_update_announcement_title_only_needs_no_confirm(world: World) -> None:
-    out = ok(
-        world.mcp, "update_announcement", {"slug": world.org.slug, "announcement_id": world.announcement, "title": "T"}
-    )
+_ANNOUNCEMENT_CHANGES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
+    "title": lambda w: {"title": "T"},
+    "resend_to_new_signups": lambda w: {"resend_to_new_signups": True},
+    "past_visibility": lambda w: {"past_visibility": True},
+}
+
+
+@pytest.mark.parametrize("change", sorted(_ANNOUNCEMENT_CHANGES))
+def test_update_announcement_title_and_resend_need_confirm(world: World, change: str) -> None:
+    """The subject and later-signup resends change what a scheduled send says or who gets it (review R2-3)."""
+    # A resend needs an event-targeted announcement (route rule). Target the event in the DB so that the
+    # flag alone, not ``event_id``, is what the gate must catch.
+    Announcement.objects.filter(pk=world.announcement).update(event_id=world.event, target_all_members=False)
+    args = {"slug": world.org.slug, "announcement_id": world.announcement, **_ANNOUNCEMENT_CHANGES[change](world)}
+    _preview_then_confirm(world, "update_announcement", args)
+
+
+def test_update_announcement_without_content_or_audience_change_needs_no_confirm(world: World) -> None:
+    out = ok(world.mcp, "update_announcement", {"slug": world.org.slug, "announcement_id": world.announcement})
     assert "preview" not in out
 
 
@@ -661,6 +684,8 @@ def test_series_template_gate_depends_on_propagation_and_fields(world: World) ->
         world.mcp, "update_series_template", {**base, "propagate": "all_future", "description": "Words"}
     )
     assert "preview" not in ok(world.mcp, "update_series_template", {**base, "propagate": "none", "name": "Still none"})
+    # Visibility reaches every future generation even without propagation (review R2-6).
+    _preview_then_confirm(world, "update_series_template", {**base, "visibility": "private"})
     _preview_then_confirm(
         world, "update_series_template", {**base, "propagate": "future_unmodified", "visibility": "private"}
     )
@@ -670,6 +695,17 @@ def test_series_recurrence_auto_publish_needs_confirm(world: World) -> None:
     base = {"slug": world.org.slug, "series_id": world.rec_series}
     assert "preview" not in ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 4})
     _preview_then_confirm(world, "update_series_recurrence", {**base, "auto_publish": True})
+
+
+@pytest.mark.parametrize("value", ["true", 1, "yes"])
+def test_auto_publish_gate_fails_closed_on_lenient_truthy_values(world: World, value: t.Any) -> None:
+    """The route parses "true"/1 as True, so the gate must not let them skip the preview (review R2-2)."""
+    base = {"slug": world.org.slug, "series_id": world.rec_series}
+    before = _snapshot()
+    preview = ok(world.mcp, "update_series_recurrence", {**base, "auto_publish": value})
+    assert preview["preview"] is True
+    assert _snapshot() == before
+    assert "preview" not in ok(world.mcp, "update_series_recurrence", {**base, "auto_publish": False})
 
 
 def test_resource_visibility_needs_confirm_but_a_name_does_not(world: World) -> None:
@@ -686,9 +722,13 @@ def test_update_event_gates_every_attendee_visible_field(field: str, world: Worl
     assert "waitlist" in out["will_happen"]
 
 
-@pytest.mark.parametrize("label", ["Box 1", "Reihe \u00c4"])
+_SEAT_LABELS = ("Box 1", "Reihe \u00c4", "\u0420\u044f\u0434 1", "\u20ac1")
+
+
+@pytest.mark.parametrize("label", _SEAT_LABELS)
 def test_seat_labels_with_spaces_and_unicode_reach_the_route_unquoted(label: str, world: World) -> None:
-    for name in ("Box 1", "Reihe \u00c4"):
+    """Spaces, latin-1 and non-latin-1 labels reach the by-label route as WSGI would pass them (PEP 3333)."""
+    for name in _SEAT_LABELS:
         VenueSeat.objects.create(sector_id=world.sector, label=name)
     out = ok(
         world.mcp,
@@ -703,6 +743,5 @@ def test_seat_labels_with_spaces_and_unicode_reach_the_route_unquoted(label: str
     )
     assert out["label"] == label
     assert {s.label: s.is_accessible for s in VenueSeat.objects.filter(sector_id=uuid.UUID(world.sector))} == {
-        "Box 1": label == "Box 1",
-        "Reihe \u00c4": label != "Box 1",
+        name: name == label for name in _SEAT_LABELS
     }

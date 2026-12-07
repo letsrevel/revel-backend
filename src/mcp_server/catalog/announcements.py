@@ -38,11 +38,20 @@ ANNOUNCEMENT_TOOLS: tuple[Tool, ...] = (
     write(
         "update_announcement",
         "Update an announcement draft",
-        f"Change a draft or SCHEDULED announcement. {ORG} {ANN} Changing the audience or body needs confirm=true.",
+        f"Change a draft or SCHEDULED announcement. {ORG} {ANN} "
+        "Changing the audience, title or body needs confirm=true.",
         "update_announcement",
         "PUT",
         confirm=when_any(
-            UPDATE_NOTICE, "target_all_members", "target_tier_ids", "target_staff_only", "event_id", "body"
+            UPDATE_NOTICE,
+            "target_all_members",
+            "target_tier_ids",
+            "target_staff_only",
+            "event_id",
+            "title",
+            "body",
+            "resend_to_new_signups",
+            "past_visibility",
         ),
         preview=COUNT_PREVIEW,
     ),
