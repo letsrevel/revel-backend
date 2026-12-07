@@ -46,7 +46,8 @@ TICKET_TOOLS: tuple[Tool, ...] = (
     write(
         "block_seats",
         "Block or release seats",
-        f"Block seats of a seated event so nobody can buy them, or release blocked seats. {EVENT}",
+        "Block seats of a seated event so nobody can buy them, or release blocked seats. Releasing seats puts "
+        f"them back on sale. {EVENT}",
         "event_seating_overrides",
         "PUT",
     ),

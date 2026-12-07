@@ -109,22 +109,6 @@ FORBIDDEN_DELETE_HANDLERS: frozenset[str] = frozenset(
     }
 )
 
-#: The only tools that may map to a DELETE route: parts of a definition, and un-assigning.
-ALLOWED_DELETE_TOOLS: frozenset[str] = frozenset(
-    {
-        "delete_questionnaire_section",
-        "delete_multiple_choice_question",
-        "delete_multiple_choice_option",
-        "delete_free_text_question",
-        "delete_file_upload_question",
-        "unassign_questionnaire_from_event",
-        "unassign_questionnaire_from_series",
-        "delete_venue_sector",
-        "delete_venue_price_category",
-        "delete_venue_seat",
-    }
-)
-
 DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
     {
         "unpublish_event",
@@ -135,9 +119,7 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
         "remove_organization_tags",
         "cancel_series_occurrence",
         "archive_membership_plan",
-        "delete_venue_seats",
     }
-    | ALLOWED_DELETE_TOOLS
 )
 
 CONFIRM_TOOLS: frozenset[str] = frozenset(
@@ -156,6 +138,7 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "create_series_pass",
         "update_series_pass",
         "set_questionnaire_status",
+        "update_questionnaire",
         "create_membership_plan",
         "update_membership_plan",
         "archive_membership_plan",
@@ -170,7 +153,7 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
 )
 
 #: The only READ routes a confirmation preview may dispatch (they return a count, never a person).
-PREVIEW_URL_NAMES: frozenset[str] = frozenset({"get_announcement_recipient_count"})
+PREVIEW_URL_NAMES: frozenset[str] = frozenset({"get_announcement_recipient_count", "get_announcement"})
 
 #: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
 #: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.
@@ -359,16 +342,15 @@ def test_write_tools_that_expose_things_have_a_confirm_gate(tool: Tool) -> None:
         assert tool.confirm is not None, f"{tool.name}: takes {exposing} but has no confirm gate"
 
 
-@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.preview is not None], ids=_ids)
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.preview], ids=_ids)
 def test_preview_reads_are_allow_listed_and_person_free(tool: Tool) -> None:
-    assert tool.preview is not None
-    url_name = tool.preview[0]
-    assert url_name in PREVIEW_URL_NAMES, f"{tool.name}: preview route {url_name} is not allow-listed"
-    reader = Tool(
-        name=f"{tool.name}:preview", title="x", description="x", url_name=url_name, method="GET", drop=tool.drop
-    )
     found: list[str] = []
-    _walk_output(_response_schema(reader), reader.drop, "", (), found)
+    for url_name, _names in tool.preview:
+        assert url_name in PREVIEW_URL_NAMES, f"{tool.name}: preview route {url_name} is not allow-listed"
+        reader = Tool(
+            name=f"{tool.name}:preview", title="x", description="x", url_name=url_name, method="GET", drop=tool.drop
+        )
+        _walk_output(_response_schema(reader), reader.drop, "", (), found)
     assert not found, f"{tool.name}: person data reachable in the preview read: {sorted(set(found))}"
 
 
@@ -406,12 +388,26 @@ def test_no_questionnaire_evaluation(tool: Tool) -> None:
 # --- (d) deletes, write flags, annotations --------------------------------------------------------------------
 
 
+def _assert_no_delete(tool: Tool) -> None:
+    """Owner rule: no deletes in v1. No DELETE route, no ``delete_*`` or ``unassign_*`` tool."""
+    assert tool.method != "DELETE", f"{tool.name}: maps a DELETE route"
+    assert not tool.name.startswith(("delete_", "unassign_")), f"{tool.name}: a delete or unassign tool"
+
+
+def test_delete_guard_flags_a_delete_tool() -> None:
+    fake = Tool(name="remove_it", title="t", description="d", url_name="x", method="DELETE", write=True)
+    with pytest.raises(AssertionError, match="DELETE"):
+        _assert_no_delete(fake)
+    named = Tool(name="delete_it", title="t", description="d", url_name="x", method="POST", write=True)
+    with pytest.raises(AssertionError, match="delete or unassign"):
+        _assert_no_delete(named)
+
+
 @pytest.mark.parametrize("tool", _ALL, ids=_ids)
 def test_deletes_and_flags(tool: Tool) -> None:
     _op, handler, _perms = _handler_and_permissions(tool)
     assert handler not in FORBIDDEN_DELETE_HANDLERS, f"{tool.name}: maps the forbidden route {handler}"
-    if tool.method == "DELETE":
-        assert tool.name in ALLOWED_DELETE_TOOLS, f"{tool.name}: a DELETE tool that is not on the allow list"
+    _assert_no_delete(tool)
     assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
     if tool.method == "GET":
         assert not tool.destructive and tool.idempotent, f"{tool.name}: a read tool must be idempotent"

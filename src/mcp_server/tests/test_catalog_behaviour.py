@@ -1,5 +1,6 @@
 """The tool catalog against a real database: parity with REST, the drop filter, the confirm gate, a setup flow."""
 
+import dataclasses
 import json
 import typing as t
 import uuid
@@ -343,6 +344,7 @@ CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     },
     "update_series_pass": lambda w: {"series_id": w.series, "pass_id": w.series_pass, "name": "Pass renamed"},
     "set_questionnaire_status": lambda w: {"org_questionnaire_id": w.questionnaire, "status": "published"},
+    "update_questionnaire": lambda w: {"org_questionnaire_id": w.questionnaire, "name": "Q", "min_score": 10},
     "create_membership_plan": lambda w: {
         "slug": w.org.slug,
         "tier_id": w.mtier,
@@ -408,7 +410,7 @@ def test_confirm_gate(name: str, world: World, django_capture_on_commit_callback
         notification_requested.disconnect(spy)
 
 
-def test_announcement_preview_has_the_count_only(world: World, revel_user_factory: t.Any) -> None:
+def _make_member(revel_user_factory: t.Any, world: World) -> None:
     member = revel_user_factory(
         username="zelda.member@secret-example.org",
         email="zelda.member@secret-example.org",
@@ -416,13 +418,55 @@ def test_announcement_preview_has_the_count_only(world: World, revel_user_factor
         last_name="Quuxington",
     )
     OrganizationMember.objects.create(organization=world.org, user=member)
-    Announcement.objects.filter(pk=world.announcement).update(target_all_members=True)
-    out = ok(world.mcp, "send_announcement", {"slug": world.org.slug, "announcement_id": world.announcement})
-    assert out["preview"] is True
-    assert out["details"] == {"count": 1}
+
+
+def _assert_no_person(out: dict[str, t.Any]) -> None:
     text = json.dumps(out)
-    for needle in ("zelda.member", "secret-example", "Zeldaaa", "Quuxington"):
+    for needle in ("zelda.member", "secret-example", "Zeldaaa", "Quuxington", "created_by_name"):
         assert needle not in text, f"preview names a person: {needle}"
+
+
+@pytest.mark.parametrize("name", ["send_announcement", "schedule_announcement"])
+def test_announcement_preview_has_the_count_and_the_audience_for_a_tier(
+    name: str, world: World, revel_user_factory: t.Any
+) -> None:
+    _make_member(revel_user_factory, world)
+    Announcement.objects.filter(pk=world.announcement).update(target_all_members=False)
+    Announcement.objects.get(pk=world.announcement).target_tiers.add(MembershipTier.objects.get(pk=world.mtier))
+    args = {"slug": world.org.slug, "announcement_id": world.announcement}
+    if name == "schedule_announcement":
+        args["scheduled_at"] = "2031-01-01T10:00:00Z"
+    out = ok(world.mcp, name, args)
+    assert out["preview"] is True
+    details = out["details"]
+    assert details["count"] == 0
+    audience = details["audience"]
+    assert audience["title"] == "Hi"
+    assert audience["target_tiers"] == ["Gold"]
+    assert audience["target_all_members"] is False and audience["target_staff_only"] is False
+    assert audience["event_name"] is None
+    _assert_no_person(out)
+
+
+def test_announcement_preview_has_the_count_and_the_audience_for_an_event(
+    world: World, revel_user_factory: t.Any
+) -> None:
+    _make_member(revel_user_factory, world)
+    Announcement.objects.filter(pk=world.announcement).update(event_id=world.event, target_all_members=False)
+    out = ok(world.mcp, "send_announcement", {"slug": world.org.slug, "announcement_id": world.announcement})
+    audience = out["details"]["audience"]
+    assert audience["event_name"] == "Draft event"
+    assert audience["target_tiers"] == []
+    assert isinstance(out["details"]["count"], int)
+    _assert_no_person(out)
+
+
+def test_announcement_preview_for_all_members_counts_them(world: World, revel_user_factory: t.Any) -> None:
+    _make_member(revel_user_factory, world)
+    out = ok(world.mcp, "send_announcement", {"slug": world.org.slug, "announcement_id": world.announcement})
+    assert out["details"]["count"] == 1
+    assert out["details"]["audience"]["target_all_members"] is True
+    _assert_no_person(out)
 
 
 @pytest.mark.parametrize(
@@ -714,9 +758,17 @@ def test_resource_visibility_needs_confirm_but_a_name_does_not(world: World) -> 
     _preview_then_confirm(world, "update_organization_resource", {**base, "display_on_organization_page": False})
 
 
-@pytest.mark.parametrize("field", ["visibility_settings", "is_open_ended", "waitlist_open"])
+@pytest.mark.parametrize(
+    "field", ["visibility_settings", "is_open_ended", "waitlist_open", "max_attendees", "event_type", "venue_id"]
+)
 def test_update_event_gates_every_attendee_visible_field(field: str, world: World) -> None:
-    value: t.Any = {"show_attendee_count": "private"} if field == "visibility_settings" else True
+    values: dict[str, t.Any] = {
+        "visibility_settings": {"show_attendee_count": "private"},
+        "max_attendees": 500,
+        "event_type": "members-only",
+        "venue_id": world.venue,
+    }
+    value: t.Any = values.get(field, True)
     out = ok(world.mcp, "update_event", {"event_id": world.event, field: value})
     assert out["preview"] is True, f"{field}: no preview"
     assert "waitlist" in out["will_happen"]
@@ -745,3 +797,59 @@ def test_seat_labels_with_spaces_and_unicode_reach_the_route_unquoted(label: str
     assert {s.label: s.is_accessible for s in VenueSeat.objects.filter(sector_id=uuid.UUID(world.sector))} == {
         name: name == label for name in _SEAT_LABELS
     }
+
+
+def test_update_questionnaire_confirm_set_includes_screening_fields() -> None:
+    gate = next(tl for tl in tools.TOOLS if tl.name == "update_questionnaire").confirm
+    assert gate is not None
+    for field in ("requires_evaluation", "evaluation_mode", "min_score", "llm_guidelines", "members_exempt"):
+        notice = gate({field: 1})
+        assert notice is not None and "how applicants are screened" in notice, field
+    assert gate({"name": "Renamed"}) is None
+
+
+@pytest.mark.parametrize("field", ["requires_evaluation", "min_score", "members_exempt"])
+def test_update_questionnaire_screening_change_needs_confirm(field: str, world: World) -> None:
+    value: t.Any = {"requires_evaluation": False, "min_score": 50, "members_exempt": True}[field]
+    q = Questionnaire.objects.get(pk=Questionnaire.objects.get(org_questionnaires__pk=world.questionnaire).pk)
+    args = {"org_questionnaire_id": world.questionnaire, "name": "Q", "min_score": 0, field: value}
+    before = Questionnaire.objects.filter(pk=q.pk).values().get()
+    preview = ok(world.mcp, "update_questionnaire", args)
+    assert preview["preview"] is True and "how applicants are screened" in preview["will_happen"]
+    assert Questionnaire.objects.filter(pk=q.pk).values().get() == before
+    done = ok(world.mcp, "update_questionnaire", {**args, "confirm": True})
+    assert "preview" not in done
+    plain = ok(world.mcp, "update_questionnaire", {"org_questionnaire_id": world.questionnaire, "name": "Q2"})
+    assert "preview" not in plain
+
+
+@pytest.mark.parametrize("bad", [["public"], {"a": 1}])
+def test_org_visibility_that_is_not_a_string_previews_then_the_route_refuses(bad: t.Any, world: World) -> None:
+    args = {"slug": world.org.slug, "visibility": bad}
+    preview = ok(world.mcp, "update_organization", args)
+    assert preview["preview"] is True
+    result = world.mcp.call("update_organization", {**args, "confirm": True})
+    assert result["isError"] is True and result["structuredContent"]["status"] == 422
+
+
+def test_a_confirm_callable_that_raises_fails_closed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(args: dict[str, t.Any]) -> str | None:
+        raise TypeError("unhashable")
+
+    tool = next(tl for tl in tools.TOOLS if tl.name == "update_organization")
+    monkeypatch.setitem(tools.BY_NAME, "update_organization", dataclasses.replace(tool, confirm=boom))
+    out = ok(world.mcp, "update_organization", {"slug": world.org.slug, "description": "x"})
+    assert out["preview"] is True
+
+
+def test_organization_tool_has_no_membership_policy_input() -> None:
+    props = next(tl for tl in tools.TOOLS if tl.name == "update_organization").listing()["inputSchema"]["properties"]
+    assert "accept_membership_requests" not in props
+
+
+def test_preview_echoes_arguments_within_the_budget(world: World) -> None:
+    args = {"slug": world.org.slug, "announcement_id": world.announcement, "body": "x" * 90_000}
+    out = ok(world.mcp, "update_announcement", args)
+    assert out["preview"] is True
+    assert len(json.dumps(out["arguments"])) < 20_000
+    assert out["arguments"]["output_truncated"] is True

@@ -62,10 +62,13 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      argument. Without `confirm: true`, the tool returns a preview and does nothing. Examples:
      publish, unpublish, close or cancel an event; event edits that notify participants;
      recurring auto-publish; tiers, passes and plans that go on sale; questionnaire publish;
-     sending an announcement. The announcement preview shows the recipient count, never names.
+     sending or editing an announcement; screening settings of a questionnaire. The
+     announcement preview shows the recipient count and the audience (title, all members,
+     staff only, tier names, event), never names.
    - `create_event` cannot set a status, so events start as drafts. Cancelling never refunds.
-   - No tool deletes an event, series, tier, pass, discount code, questionnaire, venue,
-     resource, plan or membership tier.
+   - No deletes in v1 (owner rule, no exceptions): no tool maps to a `DELETE` route or to a
+     route that deletes rows (for example bulk seat deletes or questionnaire unassignment).
+     Deactivating or archiving goes through update routes.
 8. **Scopes.** Each tool needs exactly the scopes of its route. There is no `mcp` scope. A new
    scope, **`org:settings`**, maps the `edit_organization` permission (organization profile,
    branding, tags, venues, seating layouts, resources). ADR-0018 left that key unscoped. This

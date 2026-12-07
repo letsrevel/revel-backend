@@ -231,7 +231,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## MCP endpoint: dispatch, seam and tool rules (#1750)
 - behaviour: `/mcp` runs each tool as an in-process call to one allow-listed REST route; the route's own auth, scopes, permissions and throttles decide. `ScopedJWTAuth` skips only DOT's `verify_request` for a request that carries the dispatcher-set Python attribute `_mcp_dispatch_token` whose checksum matches the bearer; every other app-token check still runs. Public reads (`search_public_events`, `get_public_event`) run as anonymous sub-requests. Session and impersonation JWTs get 401 on `/mcp`. `NotImpersonated` is not on mapped routes because it refuses every app token.
-- boundary: a way to set the marker from outside (header, query, environ), a tool mapped to a route that does not use `ScopedJWTAuth` (non-anonymous tools), a tool that returns person data (names, emails, attendee/member/holder lists), a questionnaire evaluation tool, or a notifying/public write without the confirm gate is a valid finding.
+- boundary: a way to set the marker from outside (header, query, environ), a tool mapped to a route that does not use `ScopedJWTAuth` (non-anonymous tools), a tool that returns person data (names, emails, attendee/member/holder lists), a questionnaire evaluation tool, a notifying/public write without the confirm gate, or any tool that deletes rows (owner rule: no deletes in v1) is a valid finding.
 - reference: ADR-0022; owner decisions 2026-12-07.
 
 ## org:settings scope and update_contact_email

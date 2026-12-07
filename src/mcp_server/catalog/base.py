@@ -104,7 +104,7 @@ def write(
     fixed: dict[str, t.Any] | None = None,
     hidden: frozenset[str] = frozenset(),
     confirm: Confirm | None = None,
-    preview: tuple[str, tuple[str, ...]] | None = None,
+    preview: tuple[tuple[str, tuple[str, ...]], ...] = (),
 ) -> Tool:
     """A write tool. ``idempotent`` defaults to true for PUT, PATCH and DELETE."""
     return Tool(

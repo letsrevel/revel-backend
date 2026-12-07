@@ -101,14 +101,14 @@ class OrganizationProfileEditSchema(CityEditMixin, SocialMediaSchemaEditMixin):
     """Body of ``PATCH /organization-admin/{slug}/profile``: the profile fields only (PATCH semantics).
 
     A subset of ``OrganizationEditSchema`` without the money and membership-policy fields
-    (``revenue_report_cadence``, ``membership_*``, ``default_membership_*``). Every field is
+    (``revenue_report_cadence``, ``accept_membership_requests``, ``membership_*``, ``default_membership_*``).
+    Every field is
     optional: only the fields the caller sends change. An explicit ``null`` for a non-nullable
     field is a 422, never a 500. Unknown keys are ignored.
     """
 
     description: StrippedString = ""
     visibility: Organization.Visibility = Organization.Visibility.PRIVATE
-    accept_membership_requests: bool = False
     contact_method: Organization.ContactMethod = Organization.ContactMethod.NONE
 
 

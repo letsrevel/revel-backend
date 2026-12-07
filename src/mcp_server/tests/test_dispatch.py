@@ -421,3 +421,29 @@ def test_tool_call_is_logged_without_arguments_or_results(
     assert isinstance(entry["duration_ms"], int)
     assert secret not in str(logs)
     assert organization.name not in str(logs)
+
+
+def test_failed_tool_call_is_still_audited(mcp: McpClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: t.Any, **kwargs: t.Any) -> t.Any:
+        raise RuntimeError("route exploded")
+
+    monkeypatch.setattr(tools, "execute", boom)
+    with structlog.testing.capture_logs() as logs:
+        body = mcp.rpc("tools/call", {"name": "list_my_organizations", "arguments": {}})
+    assert body["error"]["code"] == -32603
+    entries = [entry for entry in logs if entry["event"] == "mcp_tool_call"]
+    assert len(entries) == 1
+    assert entries[0]["tool"] == "list_my_organizations"
+    assert entries[0]["is_error"] is True and entries[0]["status"] is None
+    assert entries[0]["user_id"] and entries[0]["client_id"]
+
+
+def test_non_json_route_body_is_not_echoed() -> None:
+    from django.http import HttpResponse
+
+    response = HttpResponse("<html>secret stack trace</html>", status=500)
+    with structlog.testing.capture_logs() as logs:
+        parsed = dispatch._parse(response)
+    assert parsed == {"detail": "The route returned a non-JSON response."}
+    warning = next(entry for entry in logs if entry["event"] == "mcp_non_json_route_response")
+    assert "secret stack trace" in warning["body"] and warning["log_level"] == "warning"

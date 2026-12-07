@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import unquote, unquote_to_bytes, urlencode
 
+import structlog
 from django.contrib.auth.models import AnonymousUser
 from django.core.handlers.wsgi import WSGIRequest
 from django.db import transaction
@@ -23,6 +24,8 @@ from ninja.operation import PathView
 
 from common.client_ip import get_client_ip
 from geo.ip2 import LazyGeoPoint
+
+logger = structlog.get_logger(__name__)
 
 # Dropped from every sub-request: a session cookie must never authenticate a tool call.
 _ALWAYS_DROP = frozenset({"HTTP_COOKIE"})
@@ -95,14 +98,17 @@ def _build_environ(
 
 
 def _parse(response: HttpResponseBase) -> t.Any:
-    """Parse a route's JSON body. 204 and empty bodies give ``None``; a non-JSON body becomes ``{"detail": text}``."""
+    """Parse a route's JSON body. 204 and empty bodies give ``None``; a non-JSON body gets a generic detail."""
     content = t.cast(bytes, getattr(response, "content", b""))
     if not content:
         return None
     try:
         return json.loads(content)
     except ValueError:
-        return {"detail": content.decode(errors="replace")[:500]}
+        logger.warning(
+            "mcp_non_json_route_response", status=response.status_code, body=content.decode(errors="replace")[:500]
+        )
+        return {"detail": "The route returned a non-JSON response."}
 
 
 def dispatch(

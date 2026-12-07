@@ -1,10 +1,11 @@
 """Questionnaire DEFINITION tools. Submissions and their evaluation are never exposed (hard rule 2)."""
 
-from mcp_server.catalog.base import read, when_equals, write
+from mcp_server.catalog.base import read, when_any, when_equals, write
 from mcp_server.tool import Tool
 
 Q = "`org_questionnaire_id` is the questionnaire id from list_questionnaires."
 PUBLISH_NOTICE = "Publishes the questionnaire: users can answer it from now on."
+SCREENING_NOTICE = "Changes how applicants are screened: the evaluation settings of the questionnaire change."
 
 QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     read(
@@ -32,9 +33,17 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_questionnaire",
         "Update a questionnaire",
-        f"Change the settings of a questionnaire. {Q}",
+        f"Change the settings of a questionnaire. {Q} Changing the evaluation settings needs confirm=true.",
         "update_org_questionnaire",
         "PUT",
+        confirm=when_any(
+            SCREENING_NOTICE,
+            "requires_evaluation",
+            "evaluation_mode",
+            "min_score",
+            "llm_guidelines",
+            "members_exempt",
+        ),
     ),
     write(
         "duplicate_questionnaire",
@@ -67,14 +76,6 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         "PUT",
     ),
     write(
-        "delete_questionnaire_section",
-        "Delete a questionnaire section",
-        f"Delete a section of the definition. {Q} `section_id` is in get_questionnaire.",
-        "delete_section",
-        "DELETE",
-        destructive=True,
-    ),
-    write(
         "create_multiple_choice_question",
         "Add a multiple-choice question",
         f"Add a multiple-choice question with its options. {Q}",
@@ -87,14 +88,6 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         f"Change a multiple-choice question. {Q} `question_id` is in get_questionnaire.",
         "update_mc_question",
         "PUT",
-    ),
-    write(
-        "delete_multiple_choice_question",
-        "Delete a multiple-choice question",
-        f"Delete a multiple-choice question of the definition. {Q} `question_id` is in get_questionnaire.",
-        "delete_mc_question",
-        "DELETE",
-        destructive=True,
     ),
     write(
         "create_multiple_choice_option",
@@ -111,14 +104,6 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         "PUT",
     ),
     write(
-        "delete_multiple_choice_option",
-        "Delete an answer option",
-        f"Delete an option of the definition. {Q} `option_id` is in get_questionnaire.",
-        "delete_mc_option",
-        "DELETE",
-        destructive=True,
-    ),
-    write(
         "create_free_text_question",
         "Add a free-text question",
         f"Add a free-text question. {Q}",
@@ -131,14 +116,6 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         f"Change a free-text question. {Q} `question_id` is in get_questionnaire.",
         "update_ft_question",
         "PUT",
-    ),
-    write(
-        "delete_free_text_question",
-        "Delete a free-text question",
-        f"Delete a free-text question of the definition. {Q} `question_id` is in get_questionnaire.",
-        "delete_ft_question",
-        "DELETE",
-        destructive=True,
     ),
     write(
         "create_file_upload_question",
@@ -155,28 +132,12 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         "PUT",
     ),
     write(
-        "delete_file_upload_question",
-        "Delete a file-upload question",
-        f"Delete a file-upload question of the definition. {Q} `question_id` is in get_questionnaire.",
-        "delete_fu_question",
-        "DELETE",
-        destructive=True,
-    ),
-    write(
         "assign_questionnaire_to_event",
         "Assign a questionnaire to an event",
         f"Make attendees answer this questionnaire for an event. {Q} `event_id` is from list_my_events.",
         "assign_questionnaire_event",
         "POST",
         idempotent=True,
-    ),
-    write(
-        "unassign_questionnaire_from_event",
-        "Unassign a questionnaire from an event",
-        f"Stop asking this questionnaire for an event. {Q} `event_id` is from list_my_events.",
-        "unassign_questionnaire_event",
-        "DELETE",
-        destructive=True,
     ),
     write(
         "assign_questionnaire_to_series",
@@ -186,13 +147,5 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         "assign_questionnaire_event_series",
         "POST",
         idempotent=True,
-    ),
-    write(
-        "unassign_questionnaire_from_series",
-        "Unassign a questionnaire from a series",
-        f"Stop asking this questionnaire for a series. {Q} `series_id` is from list_my_event_series.",
-        "unassign_questionnaire_event_series",
-        "DELETE",
-        destructive=True,
     ),
 )

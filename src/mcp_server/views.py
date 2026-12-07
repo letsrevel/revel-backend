@@ -65,18 +65,26 @@ def _tools_call(request: HttpRequest, params: dict[str, t.Any], principal: OAuth
     if not isinstance(arguments, dict):
         raise RpcError(INVALID_PARAMS, "`arguments` must be an object")
     started = time.monotonic()
-    outcome = tools.execute(request, tool, arguments)
-    # Never log the arguments or the result: both can hold the organizer's data.
-    logger.info(
-        "mcp_tool_call",
-        tool=tool.name,
-        client_id=principal.client_id,
-        user_id=str(request.user.pk),
-        status=outcome.status,
-        is_error=outcome.is_error,
-        preview=outcome.preview,
-        duration_ms=round((time.monotonic() - started) * 1000),
-    )
+
+    def audit(status: int | None, *, is_error: bool, preview: bool) -> None:
+        # Never log the arguments or the result: both can hold the organizer's data.
+        logger.info(
+            "mcp_tool_call",
+            tool=tool.name,
+            client_id=principal.client_id,
+            user_id=str(request.user.pk),
+            status=status,
+            is_error=is_error,
+            preview=preview,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+
+    try:
+        outcome = tools.execute(request, tool, arguments)
+    except Exception:
+        audit(None, is_error=True, preview=False)
+        raise
+    audit(outcome.status, is_error=outcome.is_error, preview=outcome.preview)
     return tools.tool_result(outcome.result, outcome.is_error)
 
 

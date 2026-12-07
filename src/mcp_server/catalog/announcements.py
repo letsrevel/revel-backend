@@ -1,4 +1,4 @@
-"""Announcement tools. Sending and scheduling are confirm-gated; the preview shows the recipient COUNT only."""
+"""Announcement tools. Sending and scheduling are confirm-gated; the preview shows the count and the audience."""
 
 from mcp_server.catalog.base import ORG, always, read, when_any, write
 from mcp_server.tool import Tool
@@ -11,8 +11,11 @@ UPDATE_NOTICE = (
     "changed audience or text is what goes out at the scheduled time. The count in the preview is the CURRENT "
     "audience, before this change; tell the user the new audience in words."
 )
-#: ``(url_name, path argument names)`` of the read that adds the recipient count to the preview.
-COUNT_PREVIEW = ("get_announcement_recipient_count", ("slug", "announcement_id"))
+#: ``(url_name, path argument names)`` of the reads that add the recipient count and the audience to the preview.
+COUNT_PREVIEW = (
+    ("get_announcement_recipient_count", ("slug", "announcement_id")),
+    ("get_announcement", ("slug", "announcement_id")),
+)
 
 ANNOUNCEMENT_TOOLS: tuple[Tool, ...] = (
     read(

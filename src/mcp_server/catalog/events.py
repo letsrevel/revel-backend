@@ -22,7 +22,9 @@ CANCEL_NOTICE = (
 )
 UPDATE_NOTICE = (
     "Changes a field that attendees see: staff and participants are notified of the update, and a change of "
-    "`visibility` can expose the event publicly. Closing the waitlist revokes pending waitlist offers."
+    "`visibility` can expose the event publicly. Closing the waitlist revokes pending waitlist offers. More "
+    "capacity (`max_attendees` or `venue_id`) sends offers to people on the waitlist, and `event_type` can open "
+    "attendance."
 )
 
 #: Event fields whose change notifies participants (or changes who can see the event).
@@ -36,6 +38,9 @@ NOTIFYING_EVENT_FIELDS = (
     "visibility_settings",
     "is_open_ended",
     "waitlist_open",
+    "max_attendees",
+    "venue_id",
+    "event_type",
 )
 
 _STATUS_HIDDEN = frozenset({"cancellation_reason"})

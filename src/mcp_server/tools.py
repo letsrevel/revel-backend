@@ -238,6 +238,16 @@ def _wrap(data: t.Any) -> dict[str, t.Any]:
     return {"ok": True} if data is None else {"items": data}
 
 
+def _notice(tool: Tool, args: dict[str, t.Any]) -> str | None:
+    """The confirm notice for these arguments. A gate that cannot judge them fails closed (preview)."""
+    if tool.confirm is None:
+        return None
+    try:
+        return tool.confirm(args)
+    except TypeError, ValueError:
+        return "The arguments could not be checked, so the call needs your confirmation first."
+
+
 def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> CallOutcome:
     """Run ``tool`` for the (already authenticated) ``/mcp`` request."""
     spec = _spec(tool.url_name, tool.method)
@@ -253,7 +263,7 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
     if unknown:
         return _error(422, f"Unknown argument(s): {', '.join(unknown)}")
 
-    notice = tool.confirm(args) if tool.confirm is not None else None
+    notice = _notice(tool, args)
     if notice is not None and not confirmed:
         return _preview(request, tool, args, notice)
 
@@ -290,17 +300,37 @@ def _detail(result: DispatchResult) -> t.Any:
     return data
 
 
+#: The announcement fields shown as the audience in a preview. Never a person field (``created_by_name`` is not
+#: here, and ``COMMON_DROP`` removes it anyway).
+_AUDIENCE_KEYS = (
+    "title",
+    "target_all_members",
+    "target_staff_only",
+    "event_name",
+    "past_visibility",
+    "resend_to_new_signups",
+    "scheduled_at",
+)
+
+
+def _audience(data: dict[str, t.Any]) -> dict[str, t.Any]:
+    """Summarize who an announcement reaches, from ``get_announcement`` (no names of people)."""
+    audience = {k: data.get(k) for k in _AUDIENCE_KEYS}
+    audience["target_tiers"] = [tier.get("name") for tier in data.get("target_tiers") or [] if isinstance(tier, dict)]
+    return audience
+
+
 def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: str) -> CallOutcome:
     out: dict[str, t.Any] = {
         "preview": True,
         "will_happen": notice,
         "tool": tool.name,
-        "arguments": args,
+        "arguments": budget.fit(args),
         "next": "Show this to the user. Call again with confirm=true only after the user agrees.",
     }
     status: int | None = None
-    if tool.preview is not None:
-        url_name, names = tool.preview
+    details: dict[str, t.Any] = {}
+    for url_name, names in tool.preview:
         try:
             read = dispatch(
                 request,
@@ -315,7 +345,13 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
             return _error(422, "A path argument has an invalid value.")
         status = read.status
         if 200 <= read.status < 300:
-            out["details"] = budget.fit(_wrap(drop_keys(read.data, tool.drop)))
+            data = _wrap(drop_keys(read.data, tool.drop))
+            if url_name == "get_announcement":
+                details["audience"] = _audience(data)
+            else:
+                details.update(data)
+    if details:
+        out["details"] = budget.fit(details)
     return CallOutcome(out, False, status, True)
 
 

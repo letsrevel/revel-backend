@@ -28,7 +28,12 @@ def _makes_org_public(args: dict[str, t.Any]) -> str | None:
     from events.models import Organization
 
     public = {str(v.value) for v in Organization.Visibility.publicly_accessible()}
-    if args.get("visibility") in public or args.get("contact_method") == Organization.ContactMethod.EMAIL.value:
+    visibility = args.get("visibility")
+    # Fail closed: a value that is not a string cannot be judged, so it goes through the preview and the route
+    # answers 422 on confirm.
+    if "visibility" in args and not isinstance(visibility, str):
+        return VISIBLE_NOTICE
+    if visibility in public or args.get("contact_method") == Organization.ContactMethod.EMAIL.value:
         return VISIBLE_NOTICE
     return None
 
@@ -48,7 +53,8 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
     write(
         "update_organization_branding",
         "Update organization branding",
-        f"Change the brand colors of an organization. {ORG} Check them first with preview_brand_theme.",
+        f"Change the brand colors of an organization. {ORG} Send both colors: omitted colors are cleared. "
+        "Check them first with preview_brand_theme.",
         "update_organization_branding",
         "PUT",
     ),
@@ -122,14 +128,6 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
         "update_venue_sector",
         "PUT",
     ),
-    write(
-        "delete_venue_sector",
-        "Delete a venue sector",
-        f"Delete a sector and its seats. {ORG} {VENUE} {SECTOR}",
-        "delete_venue_sector",
-        "DELETE",
-        destructive=True,
-    ),
     read(
         "list_venue_price_categories",
         "List venue price categories",
@@ -151,14 +149,6 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
         "PUT",
     ),
     write(
-        "delete_venue_price_category",
-        "Delete a price category",
-        f"Delete a price category. {ORG} {VENUE} `category_id` is the id from list_venue_price_categories.",
-        "delete_venue_price_category",
-        "DELETE",
-        destructive=True,
-    ),
-    write(
         "create_venue_seats",
         "Create seats in bulk",
         f"Add many seats to a sector. {ORG} {VENUE} {SECTOR}",
@@ -173,28 +163,11 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
         "PUT",
     ),
     write(
-        "delete_venue_seats",
-        "Delete seats in bulk",
-        f"Delete seats of a sector by label. {ORG} {VENUE} {SECTOR}",
-        "bulk_delete_venue_seats",
-        "POST",
-        destructive=True,
-        idempotent=True,
-    ),
-    write(
         "update_venue_seat",
         "Update one seat",
         f"Change one seat by its label. {ORG} {VENUE} {SECTOR}",
         "update_venue_seat",
         "PUT",
-    ),
-    write(
-        "delete_venue_seat",
-        "Delete one seat",
-        f"Delete one seat by its label. {ORG} {VENUE} {SECTOR}",
-        "delete_venue_seat",
-        "DELETE",
-        destructive=True,
     ),
     write(
         "paint_venue_seats",

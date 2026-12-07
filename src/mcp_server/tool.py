@@ -27,8 +27,8 @@ class Tool:
         fixed: Arguments forced to a value; removed from the input schema.
         hidden: Input fields removed from the schema and refused if sent.
         confirm: Returns the notice to show the user when confirmation is needed, else ``None``.
-        preview: ``(url_name, path argument names)`` of a READ route dispatched with the same auth to enrich the
-            confirmation preview.
+        preview: ``((url_name, path argument names), ...)``: READ routes dispatched with the same auth to enrich
+            the confirmation preview.
     """
 
     name: str
@@ -45,7 +45,7 @@ class Tool:
     fixed: Mapping[str, t.Any] = field(default_factory=dict)
     hidden: frozenset[str] = frozenset()
     confirm: Callable[[dict[str, t.Any]], str | None] | None = None
-    preview: tuple[str, tuple[str, ...]] | None = None
+    preview: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def listing(self) -> dict[str, t.Any]:
         """The ``tools/list`` entry."""
