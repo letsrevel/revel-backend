@@ -529,8 +529,9 @@ def preview_discount_code(
     discounted_price = None
     if not tier.category_prices:
         # The same ONLINE floor checkout applies in build_batch_pricing (#1648).
+        base_price = online_quote_floor(tier.price, tier.payment_method)
         discounted_price = min(
-            online_quote_floor(calculate_discounted_price(tier, dc), tier.payment_method), tier.price
+            online_quote_floor(calculate_discounted_unit_price(base_price, dc), tier.payment_method), base_price
         ).quantize(Decimal("0.01"))
     return schema.DiscountCodeValidationResponse(
         valid=True,

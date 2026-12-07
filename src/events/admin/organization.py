@@ -622,9 +622,12 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
     date_hierarchy = "created_at"
 
     def get_readonly_fields(self, request: HttpRequest, obj: models.MembershipTier | None = None) -> list[str]:
-        """``kind`` is immutable once the tier exists (switching a held tier would break invariants)."""
+        """``kind`` and ``organization`` are immutable once the tier exists.
+
+        Moving a tier would strand the tokens and members that reference it (#1745).
+        """
         fields: list[str] = list(super().get_readonly_fields(request, obj))
-        return [*fields, "kind"] if obj else fields
+        return [*fields, "kind", "organization"] if obj else fields
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[models.MembershipTier]:
         qs: QuerySet[models.MembershipTier] = super().get_queryset(request)
