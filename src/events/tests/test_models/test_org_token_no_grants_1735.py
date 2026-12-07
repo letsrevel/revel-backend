@@ -51,7 +51,7 @@ def test_existing_read_only_token_still_previews_until_expiry(
 def test_existing_no_grant_row_stays_valid_but_cannot_be_created_anew(
     organization: Organization, organization_owner_user: RevelUser
 ) -> None:
-    """A stored row that grants nothing still validates (so it can expire); turning grants off on a good row does not."""
+    """A stored no-grant row still validates (so it can expire); turning grants off on a good row does not."""
     token = OrganizationToken.objects.create(
         organization=organization, issuer=organization_owner_user, grants_membership=False, grants_staff_status=True
     )
