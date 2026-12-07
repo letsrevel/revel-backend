@@ -265,6 +265,11 @@ def test_admin_enable_of_an_operator_destination_is_unaffected() -> None:
 def test_impersonated_owner_cannot_enable_a_destination_under_review(
     organization: Organization, superuser: RevelUser, settings: t.Any
 ) -> None:
+    """Guard: the route's ``NotImpersonated`` permission refuses the session before the review check runs.
+
+    This passes without the marker. The marker rule itself is covered at service level by the staff and test-send
+    tests above.
+    """
     settings.WEBHOOKS_ORG_ENABLED = True
     settings.DISABLE_THROTTLING = True
     dest = _org_dest(organization)
@@ -381,7 +386,7 @@ def test_delete_of_a_destination_deleted_meanwhile_is_a_404(organization: Organi
 
 
 def test_migration_backfill_marks_the_transfer_rows_only(organization: Organization) -> None:
-    migration = importlib.import_module("webhooks.migrations.0008_owner_review_required")
+    migration = importlib.import_module("webhooks.migrations.0009_mark_owner_review_rows")
     transferred = _org_dest(organization, enabled=False, disabled_reason="disabled after an ownership transfer")
     admin_locked = _org_dest(organization, enabled=False, disabled_reason=ADMIN)
     live = _org_dest(organization)
@@ -405,3 +410,112 @@ def test_response_schema_exposes_the_marker_and_no_request_schema_accepts_it(org
     from webhooks.schema import DestinationCreateSchema
 
     assert "owner_review_required" not in DestinationCreateSchema.model_fields
+
+
+# --- rolling deploy: a row without the marker, a row that is enabled with the marker --------------------------
+
+
+def test_reason_only_transfer_row_is_under_review_without_the_marker(organization: Organization) -> None:
+    """A v3.9.0 process knows no marker: its transfer row has the reason only. Staff still cannot enable it."""
+    dest = _org_dest(organization, enabled=False, disabled_reason=TRANSFER, owner_review_required=False)
+    staff = RevelUser.objects.create_user(username="staff2", email="staff2@example.com", password="x")
+
+    with pytest.raises(OwnerReviewRequiredError):
+        org_destinations.enable_destination(_reload(dest), staff)
+    with pytest.raises(OwnerReviewRequiredError), patch("webhooks.service.org_destinations.send_test") as send:
+        org_destinations.test_destination(_reload(dest), staff)
+    send.assert_not_called()
+
+    org_destinations.enable_destination(_reload(dest), organization.owner)
+
+    assert _reload(dest).enabled is True
+
+
+def test_org_disable_disables_an_enabled_row_with_a_stale_marker(organization: Organization) -> None:
+    """An older release enabled the row without clearing the marker. A disable must still work."""
+    dest = _org_dest(organization, owner_review_required=True)
+    delivery = make_delivery(dest)
+
+    org_destinations.disable_destination(_reload(dest))
+
+    dest = _reload(dest)
+    assert (dest.enabled, dest.disabled_reason) == (False, "disabled by the organization")
+    delivery.refresh_from_db()
+    assert delivery.status == Delivery.Status.SKIPPED
+
+
+def test_transfer_disables_an_enabled_row_with_a_stale_marker_and_notifies(
+    organization: Organization, notify: MagicMock, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
+    dest = _org_dest(organization, owner_review_required=True)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert org_destinations.disable_for_ownership_transfer(organization) == 1
+
+    dest = _reload(dest)
+    assert (dest.enabled, dest.disabled_reason, dest.owner_review_required) == (False, TRANSFER, True)
+    assert _reason_codes(notify) == ["ownership_transfer"]
+
+
+def test_transfer_marks_a_reason_only_row_and_keeps_its_reason(organization: Organization, notify: MagicMock) -> None:
+    dest = _org_dest(organization, enabled=False, disabled_reason=TRANSFER, owner_review_required=False)
+
+    assert org_destinations.disable_for_ownership_transfer(organization) == 0
+
+    dest = _reload(dest)
+    assert (dest.disabled_reason, dest.owner_review_required) == (TRANSFER, True)
+    notify.assert_not_called()
+
+
+# --- a hidden generic destination sends no owner notice --------------------------------------------------------
+
+
+def test_admin_lift_to_owner_review_of_a_hidden_generic_destination_sends_no_notice(
+    organization: Organization,
+    notify: MagicMock,
+    settings: t.Any,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = True
+    dest = _org_dest(organization, provider=Destination.Provider.GENERIC)
+    destination_service.disable_by_admin(dest)
+    org_destinations.disable_for_ownership_transfer(organization)
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+    notify.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = destination_service.enable_by_admin(_reload(dest))
+
+    assert result is AdminEnableResult.OWNER_REVIEW
+    notify.assert_not_called()
+
+
+def test_admin_disable_of_a_hidden_generic_destination_sends_no_notice(
+    organization: Organization,
+    notify: MagicMock,
+    settings: t.Any,
+    django_capture_on_commit_callbacks: CaptureOnCommit,
+) -> None:
+    settings.WEBHOOKS_GENERIC_ENABLED = False
+    dest = _org_dest(organization, provider=Destination.Provider.GENERIC)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        destination_service.disable_by_admin(dest)
+
+    assert _reload(dest).disabled_reason == ADMIN
+    notify.assert_not_called()
+
+
+# --- history ---------------------------------------------------------------------------------------------------
+
+
+def test_transfer_of_one_enabled_destination_writes_one_history_row(organization: Organization) -> None:
+    dest = _org_dest(organization)
+    before = dest.history.count()
+
+    org_destinations.disable_for_ownership_transfer(organization)
+
+    assert dest.history.count() == before + 1
+    latest = dest.history.order_by("-history_date", "-history_id").first()
+    assert latest is not None
+    assert (latest.enabled, latest.disabled_reason, latest.owner_review_required) == (False, TRANSFER, True)

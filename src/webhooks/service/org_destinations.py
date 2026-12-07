@@ -39,8 +39,10 @@ from webhooks.service.destinations import (
     DISABLED_BY_OWNERSHIP_TRANSFER,
     apply_credentials,
     enable_restamping,
+    is_hidden,
     lock_enabled_state,
     set_enabled,
+    under_owner_review,
 )
 from webhooks.service.org_notifications import (
     ACTION_CREATED,
@@ -415,7 +417,7 @@ def _require_owner_review(destination: Destination, actor: RevelUser | None) -> 
     Raises:
         OwnerReviewRequiredError: The review marker is set and ``actor`` is not the owner.
     """
-    if not destination.owner_review_required:
+    if not under_owner_review(destination):
         return
     owner_id = Organization.objects.values_list("owner_id", flat=True).get(pk=t.cast(UUID, destination.organization_id))
     if actor is None or actor.pk != owner_id:
@@ -455,8 +457,9 @@ def disable_destination(destination: Destination) -> None:
     """
     with transaction.atomic():
         lock_enabled_state(destination)
-        if destination.disabled_reason == DISABLED_BY_ADMIN or destination.owner_review_required:
+        if destination.disabled_reason == DISABLED_BY_ADMIN or under_owner_review(destination):
             return
+        destination.owner_review_required = False  # A stale marker on an enabled row (older release) is dropped.
         set_enabled(destination, False, reason=DISABLED_BY_ORGANIZATION)
 
 
@@ -471,11 +474,13 @@ def test_destination(destination: Destination, actor: RevelUser | None = None) -
     _require_generic_enabled(destination)
     # Read the committed state without a row lock: under ATOMIC_REQUESTS a lock would last through the send.
     state = (
-        Destination.objects.filter(pk=destination.pk).values_list("disabled_reason", "owner_review_required").first()
+        Destination.objects.filter(pk=destination.pk)
+        .values_list("enabled", "disabled_reason", "owner_review_required")
+        .first()
     )
     if state is None:  # Deleted meanwhile.
         raise Http404
-    destination.disabled_reason, destination.owner_review_required = state
+    destination.enabled, destination.disabled_reason, destination.owner_review_required = state
     if destination.disabled_reason == DISABLED_BY_ADMIN:
         raise _operator_locked()
     _require_owner_review(destination, actor)  # Nothing goes to a target the new owner has not reviewed.
@@ -515,17 +520,15 @@ def disable_for_ownership_transfer(organization: Organization) -> int:
     )
     disabled = 0
     for destination in locked:
-        if destination.owner_review_required:
+        if destination.owner_review_required and not destination.enabled:
             continue
         destination.owner_review_required = True
-        if not destination.enabled:
+        if not destination.enabled:  # Keep its reason. Only the marker is new.
             destination.save(update_fields=["owner_review_required", "updated_at"])
             continue
-        set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)
-        # set_enabled saves only its own fields on a disable: save the marker too.
-        destination.save(update_fields=["owner_review_required", "updated_at"])
+        set_enabled(destination, False, reason=DISABLED_BY_OWNERSHIP_TRANSFER)  # Saves the marker in the same row.
         disabled += 1
-        if destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED:
+        if is_hidden(destination):
             continue
         destination.organization = organization  # Saves a query for the notice context; send() reads the owner.
         notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)

@@ -193,12 +193,18 @@ def _dispatch(ctx: _Drain, request: OutgoingRequest, *, allow_split: bool) -> No
     # A status check alone is not enough: a row inserted just after a disable can still be claimed.
     # ponytail: a disable that commits after this read can still race one request (re-check to first bytes).
     # Closing that window needs a row lock across the send. Split singles re-enter here, so they re-check too.
+    # The re-check runs after take_request_slot on purpose, to stay as close to the send as possible.
+    # A skipped request still uses its slot (at most one slot for each stale request).
     live = set(
         Delivery.objects.filter(
             id__in=request.delivery_ids, status=Delivery.Status.SENDING, destination__enabled=True
         ).values_list("id", flat=True)
     )
     if not live:
+        # A disabled destination must not keep a SENDING row: a later enable would let the next claim send it.
+        Delivery.objects.filter(
+            id__in=request.delivery_ids, status=Delivery.Status.SENDING, destination__enabled=False
+        ).update(status=Delivery.Status.SKIPPED)
         ctx.state.stop = True
         logger.info("webhooks_send_skipped_stale_claim", destination_id=str(ctx.destination.pk))
         return

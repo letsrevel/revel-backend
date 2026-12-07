@@ -97,7 +97,7 @@ def test_disabled_destination_with_sending_row_sends_nothing(send: MagicMock) ->
 
     send.assert_not_called()
     assert state.stop is True
-    assert Delivery.objects.get().status == "sending"
+    assert Delivery.objects.get().status == "skipped"
 
 
 @pytest.mark.django_db
@@ -116,3 +116,28 @@ def test_partial_batch_is_released_not_sent(send: MagicMock) -> None:
     assert state.stop is False
     second.refresh_from_db()
     assert (second.status, second.attempts) == ("pending", 0)
+
+
+@pytest.mark.django_db
+def test_enable_skips_a_late_pending_row_of_a_disabled_destination() -> None:
+    """A late fan-out insert can leave a live row on a disabled destination. An enable must not revive it."""
+    dest = make_destination(enabled=False, disabled_reason="disabled by the organization")
+    late = make_delivery(dest)
+
+    destinations.set_enabled(dest, True)
+
+    late.refresh_from_db()
+    assert late.status == Delivery.Status.SKIPPED
+    dest.refresh_from_db()
+    assert dest.enabled is True
+
+
+@pytest.mark.django_db
+def test_enable_of_an_enabled_destination_keeps_its_pending_rows() -> None:
+    dest = make_destination()
+    pending = make_delivery(dest)
+
+    destinations.set_enabled(dest, True)
+
+    pending.refresh_from_db()
+    assert pending.status == Delivery.Status.PENDING

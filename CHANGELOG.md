@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Organization webhooks: a destination of an organization that changed owner stays under the new owner's review when a Revel admin lifts an admin lock on it, and the owner gets a notice. An ownership transfer keeps the earlier reason of an already-disabled destination, and a destination under review gets no admin-disable notice. The destination API has a new read-only field `owner_review_required` (#1747).
 - Webhooks: a delivery batch that was already claimed is not sent after its destination is disabled (#1746).
 - Webhooks admin: the enable toggle of the destination change form uses the same locked path as the enable and disable actions (#1734).
-- Webhooks: deleting a destination at the same time as a disable or an ownership transfer no longer fails with a database deadlock.
+- Webhooks: deleting an organization destination through the API at the same time as a disable or an ownership transfer no longer fails with a database deadlock.
 
 ## [3.9.0] - 2026-12-06
 

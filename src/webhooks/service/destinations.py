@@ -54,24 +54,50 @@ def exclude_switched_off_providers(rows: QuerySet[_Row], *, field: str = "provid
     return rows.exclude(**{field: Destination.Provider.GENERIC})
 
 
+def is_hidden(destination: Destination) -> bool:
+    """Return True for a generic destination while ``WEBHOOKS_GENERIC_ENABLED`` is off. The owner cannot see it."""
+    return destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED
+
+
+def under_owner_review(destination: Destination) -> bool:
+    """Return True if an ownership transfer holds the (disabled) destination for the new owner's review.
+
+    The marker is the main signal. The reason alone also counts: it covers a row that a v3.9.0 process wrote during a
+    rolling deploy or after an image-only rollback (that release knows no marker). An enabled row is never under review.
+    """
+    # ponytail/expand-contract: the reason-only check covers rows a v3.9.0 process wrote during a rolling deploy
+    # or after an image-only rollback (it knows no marker). Remove it one release after this ships.
+    return not destination.enabled and (
+        destination.owner_review_required or destination.disabled_reason == DISABLED_BY_OWNERSHIP_TRANSFER
+    )
+
+
 def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABLED_BY_ADMIN) -> None:
     """Enable or disable a destination.
 
     Disabling skips the open deliveries, so they are not sent after a later enable. ``reason`` is stored when disabling.
-    Enabling clears the failure counters, the pause and the owner review marker (a disable keeps the marker).
+    Enabling a destination that was disabled also skips its open deliveries: a late fan-out insert can leave one on a
+    disabled destination. Enabling an enabled destination keeps its queue.
+    Enabling clears the failure counters, the pause and the owner review marker. A disable saves the marker as it is
+    on ``destination`` (the callers hold a fresh reload).
     The write goes through ``save(update_fields=...)`` so the history keeps a row. Only the changed fields are saved,
     so a disable does not overwrite failure counters that the delivery engine wrote meanwhile (#1696).
     """
     with transaction.atomic():
+        was_enabled = destination.enabled
         destination.enabled = enabled
-        fields = ["enabled", "disabled_reason", "updated_at"]
+        fields = ["enabled", "disabled_reason", "owner_review_required", "updated_at"]
         if enabled:
+            if not was_enabled:
+                Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(
+                    status=Delivery.Status.SKIPPED
+                )
             destination.consecutive_failures = 0
             destination.first_failure_at = None
             destination.paused_until = None
             destination.disabled_reason = ""
             destination.owner_review_required = False
-            fields += ["consecutive_failures", "first_failure_at", "paused_until", "owner_review_required"]
+            fields += ["consecutive_failures", "first_failure_at", "paused_until"]
         else:
             destination.disabled_reason = reason
             Delivery.objects.filter(destination=destination, status__in=ACTIVE).update(status=Delivery.Status.SKIPPED)
@@ -147,9 +173,9 @@ def disable_by_admin(destination: Destination) -> None:
         lock_enabled_state(destination)
         newly_locked = (
             destination.enabled or destination.disabled_reason != DISABLED_BY_ADMIN
-        ) and not destination.owner_review_required
+        ) and not under_owner_review(destination)
         set_enabled(destination, False, reason=DISABLED_BY_ADMIN)
-    if newly_locked and destination.scope == Destination.Scope.ORGANIZATION:
+    if newly_locked and destination.scope == Destination.Scope.ORGANIZATION and not is_hidden(destination):
         notify_destination_disabled(destination, DISABLED_BY_ADMIN)
 
 
@@ -168,12 +194,13 @@ def enable_by_admin(destination: Destination) -> AdminEnableResult:
         is_org = destination.scope == Destination.Scope.ORGANIZATION
         if is_org and destination.disabled_reason != DISABLED_BY_ADMIN:
             return AdminEnableResult.UNCHANGED
-        if not (is_org and destination.owner_review_required):
+        if not (is_org and under_owner_review(destination)):
             enable_restamping(destination)
             return AdminEnableResult.ENABLED
         destination.disabled_reason = DISABLED_BY_OWNERSHIP_TRANSFER
         destination.save(update_fields=["disabled_reason", "updated_at"])
-    notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)
+    if not is_hidden(destination):
+        notify_destination_disabled(destination, DISABLED_BY_OWNERSHIP_TRANSFER)
     return AdminEnableResult.OWNER_REVIEW
 
 
