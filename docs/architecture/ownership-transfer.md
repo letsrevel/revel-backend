@@ -97,6 +97,7 @@ In one transaction, with the user rows, the organization and the transfer row lo
    event data goes. Every destination of the organization gets the marker `owner_review_required`. A destination
    that was already disabled keeps its reason (gone, failing, or a Revel admin lock). Nothing is enabled again
    automatically, and only the owner can enable a marked destination (staff get `403 owner_review_required`).
+   A Revel admin lock is checked first: while it is on, everyone gets `400 disabled_by_operator`, the owner too.
    When a Revel admin lifts a lock on a marked destination, it stays disabled and waits for the owner's review
    (#1747). The new owner gets one `webhook_destination_disabled`
    notice for each destination that was enabled, after the commit (#1725). A generic destination is disabled
