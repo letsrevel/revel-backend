@@ -9230,6 +9230,9 @@ msgstr "{} destinations activées."
 msgid "{} destinations are waiting for the owner's review."
 msgstr "{} destinations attendent la vérification du propriétaire."
 
+msgid "Owner review required"
+msgstr "Vérification du propriétaire requise"
+
 msgid "Clear the Discord thread id"
 msgstr "Effacer l'identifiant du fil Discord"
 

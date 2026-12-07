@@ -32,6 +32,7 @@ from common.safe_http import SafeHTTPError
 from events.admin.base import EditGuardForm
 from webhooks.catalog_operator import SUBSCRIBABLE_OPERATOR_TYPES
 from webhooks.models import Delivery, Destination
+from webhooks.owner_review import under_owner_review
 from webhooks.service import destinations as destination_service
 from webhooks.service.test_send import send_test
 from webhooks.types import InvalidCredentialsError
@@ -193,7 +194,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
     readonly_fields = [
         "target_hint",
         "disabled_reason",
-        "owner_review_required",
+        "owner_review",
         "consecutive_failures",
         "first_failure_at",
         "paused_until",
@@ -221,7 +222,7 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
             {
                 "fields": (
                     "disabled_reason",
-                    "owner_review_required",
+                    "owner_review",
                     "consecutive_failures",
                     "first_failure_at",
                     "paused_until",
@@ -315,6 +316,11 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
                 destination_service.enable_by_admin(obj)
             else:
                 destination_service.disable_by_admin(obj)
+
+    @admin.display(description=_("Owner review required"), boolean=True)
+    def owner_review(self, obj: Destination | None) -> bool:
+        """Show the same review rule the API and the enable check use, not the raw column."""
+        return obj is not None and under_owner_review(obj)
 
     @admin.display(description=_("Recent deliveries"))
     def recent_deliveries(self, obj: Destination | None) -> str | SafeString:

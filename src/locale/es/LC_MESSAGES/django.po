@@ -9136,6 +9136,9 @@ msgstr "{} destinos activados."
 msgid "{} destinations are waiting for the owner's review."
 msgstr "{} destinos esperan la revisión del propietario."
 
+msgid "Owner review required"
+msgstr "Revisión del propietario requerida"
+
 msgid "Clear the Discord thread id"
 msgstr "Borrar el ID del hilo de Discord"
 

@@ -30,6 +30,7 @@ from webhooks.exceptions import (
     ProviderMismatchError,
 )
 from webhooks.models import Destination
+from webhooks.owner_review import under_owner_review
 from webhooks.providers.generic import new_secret
 from webhooks.schema import AttendeeNamesTermsSchema
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
@@ -42,7 +43,6 @@ from webhooks.service.destinations import (
     is_hidden,
     lock_enabled_state,
     set_enabled,
-    under_owner_review,
 )
 from webhooks.service.org_notifications import (
     ACTION_CREATED,

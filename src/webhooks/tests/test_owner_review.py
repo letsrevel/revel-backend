@@ -23,6 +23,7 @@ from notifications.enums import NotificationType
 from webhooks.admin import DestinationAdmin
 from webhooks.exceptions import OwnerReviewRequiredError
 from webhooks.models import Delivery, Destination
+from webhooks.owner_review import under_owner_review
 from webhooks.schema import DestinationSchema, DestinationUpdateSchema
 from webhooks.service import destinations as destination_service
 from webhooks.service import org_destinations
@@ -448,15 +449,21 @@ def test_org_disable_disables_an_enabled_row_with_a_stale_marker(organization: O
     assert delivery.status == Delivery.Status.SKIPPED
 
 
-def test_admin_lock_of_a_reason_only_row_keeps_it_under_review(organization: Organization, notify: MagicMock) -> None:
+def test_admin_lock_of_a_reason_only_row_keeps_it_under_review(
+    organization: Organization, notify: MagicMock, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
     """A row an older release wrote (transfer reason, no marker): an admin lock and lift must not enable it."""
     dest = _org_dest(organization, enabled=False, disabled_reason=TRANSFER, owner_review_required=False)
 
-    destination_service.disable_by_admin(_reload(dest))
+    with django_capture_on_commit_callbacks(execute=True):
+        destination_service.disable_by_admin(_reload(dest))
+    notify.assert_not_called()  # Already off and under review: no "disabled by an admin" notice.
     dest = _reload(dest)
     assert (dest.disabled_reason, dest.owner_review_required) == (ADMIN, True)
 
-    assert destination_service.enable_by_admin(dest) == AdminEnableResult.OWNER_REVIEW
+    with django_capture_on_commit_callbacks(execute=True):
+        assert destination_service.enable_by_admin(dest) == AdminEnableResult.OWNER_REVIEW
+    assert _reason_codes(notify) == ["ownership_transfer"]
     dest = _reload(dest)
     assert (dest.enabled, dest.owner_review_required) == (False, True)
 
@@ -475,7 +482,7 @@ def test_disable_of_an_enabled_row_drops_a_stale_marker(organization: Organizati
 
     dest = _reload(dest)
     assert (dest.enabled, dest.owner_review_required) == (False, False)
-    assert destination_service.under_owner_review(dest) is False
+    assert under_owner_review(dest) is False
 
 
 def test_api_field_follows_the_review_rule(organization: Organization) -> None:
@@ -562,3 +569,13 @@ def test_transfer_of_one_enabled_destination_writes_one_history_row(organization
     latest = dest.history.order_by("-history_date", "-history_id").first()
     assert latest is not None
     assert (latest.enabled, latest.disabled_reason, latest.owner_review_required) == (False, TRANSFER, True)
+
+
+def test_admin_shows_the_review_rule_not_the_raw_column(organization: Organization) -> None:
+    """The admin field follows ``under_owner_review``, like the API."""
+    reason_only = _org_dest(organization, enabled=False, disabled_reason=TRANSFER, owner_review_required=False)
+    stale = _org_dest(organization, owner_review_required=True)
+    model_admin = DestinationAdmin(Destination, admin.site)
+
+    assert model_admin.owner_review(_reload(reason_only)) is True
+    assert model_admin.owner_review(_reload(stale)) is False

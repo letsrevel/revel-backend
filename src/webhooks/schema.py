@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, field_validator
 
 from webhooks.attendee_names import attendee_names_terms_current
 from webhooks.models import DeliveryStatus, Destination
+from webhooks.owner_review import under_owner_review
 
 
 class DiscordCredentialsIn(Schema):
@@ -170,8 +171,6 @@ class DestinationSchema(ModelSchema):
     @staticmethod
     def resolve_owner_review_required(obj: Destination) -> bool:
         """Use the service rule, so the API and the enable check agree."""
-        from webhooks.service.destinations import under_owner_review  # Lazy: the service imports schemas.
-
         return under_owner_review(obj)
 
     @staticmethod

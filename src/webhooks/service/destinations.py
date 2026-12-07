@@ -12,12 +12,13 @@ from django.utils import timezone
 
 from common.safe_http import SafeHTTPError, resolve_target
 from webhooks.models import Delivery, Destination
+from webhooks.owner_review import REASON_OWNERSHIP_TRANSFER, under_owner_review
 from webhooks.providers.generic import previous_secret_expired
 from webhooks.providers.pushover import validate_pushover_credentials
 from webhooks.providers.registry import get_provider
 from webhooks.service.attendee_names import counts_for_notice, restamp_if_notice_starts
 from webhooks.service.delivery_outcome import ACTIVE
-from webhooks.service.org_notifications import REASON_OWNERSHIP_TRANSFER, notify_destination_disabled
+from webhooks.service.org_notifications import notify_destination_disabled
 from webhooks.types import InvalidCredentialsError
 
 DISABLED_BY_ADMIN = "disabled by an admin"
@@ -57,19 +58,6 @@ def exclude_switched_off_providers(rows: QuerySet[_Row], *, field: str = "provid
 def is_hidden(destination: Destination) -> bool:
     """Return True for a generic destination while ``WEBHOOKS_GENERIC_ENABLED`` is off. The owner cannot see it."""
     return destination.provider == Destination.Provider.GENERIC and not settings.WEBHOOKS_GENERIC_ENABLED
-
-
-def under_owner_review(destination: Destination) -> bool:
-    """Return True if an ownership transfer holds the (disabled) destination for the new owner's review.
-
-    The marker is the main signal. The reason alone also counts: it covers a row that a v3.9.0 process wrote during a
-    rolling deploy or after an image-only rollback (that release knows no marker). An enabled row is never under review.
-    """
-    # ponytail/expand-contract: the reason-only check covers rows a v3.9.0 process wrote during a rolling deploy
-    # or after an image-only rollback (it knows no marker). Remove it one release after this ships.
-    return not destination.enabled and (
-        destination.owner_review_required or destination.disabled_reason == DISABLED_BY_OWNERSHIP_TRANSFER
-    )
 
 
 def set_enabled(destination: Destination, enabled: bool, *, reason: str = DISABLED_BY_ADMIN) -> None:

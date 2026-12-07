@@ -14,13 +14,13 @@ from common.models import SiteSettings
 from common.utils import on_commit_independent
 from notifications.enums import NotificationType
 from webhooks.models import Destination
+from webhooks.owner_review import REASON_OWNERSHIP_TRANSFER
 
 logger = structlog.get_logger(__name__)
 
 ACTION_CREATED = "created"
 ACTION_TARGET_CHANGED = "target_changed"
 ACTION_SECRET_ROTATED = "secret_rotated"
-REASON_OWNERSHIP_TRANSFER = "disabled after an ownership transfer"
 
 
 def _settings_url(slug: str) -> str:
