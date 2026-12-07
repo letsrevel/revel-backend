@@ -11,15 +11,16 @@ import copy
 import functools
 import json
 import typing as t
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from django.conf import settings
 from django.http import HttpRequest
 from django.urls import NoReverseMatch
 
 from mcp_server import budget
+from mcp_server.catalog import CATALOG
 from mcp_server.dispatch import DispatchResult, dispatch, operation_id
+from mcp_server.tool import Tool
 
 INSTRUCTIONS = (
     "Revel is an event and ticketing platform. These tools let an organizer manage their organizations and "
@@ -32,61 +33,6 @@ INSTRUCTIONS = (
     "The tools never return attendee personal data.\n"
     "Lists are paginated: pass page and page_size to get other pages."
 )
-
-
-@dataclass(frozen=True)
-class Tool:
-    """One MCP tool.
-
-    Attributes:
-        name: The tool name the model calls.
-        title: Human title.
-        description: What the tool does, for the model.
-        url_name: The REST route (``api:<url_name>``) the tool runs.
-        method: The HTTP method of that route (checked against ninja by the tests).
-        path_params: Names of the route's path parameters.
-        anonymous: Dispatch without the ``Authorization`` header.
-        write: The tool changes data (hidden and refused while ``MCP_WRITE_TOOLS`` is off).
-        destructive: MCP ``destructiveHint``.
-        idempotent: MCP ``idempotentHint``.
-        drop: Response keys removed at any depth (person data).
-        fixed: Arguments forced to a value; removed from the input schema.
-        hidden: Input fields removed from the schema and refused if sent.
-        confirm: Returns the notice to show the user when confirmation is needed, else ``None``.
-        preview: ``(url_name, path argument names)`` of a READ route dispatched with the same auth to enrich the
-            confirmation preview.
-    """
-
-    name: str
-    title: str
-    description: str
-    url_name: str
-    method: str
-    path_params: tuple[str, ...] = ()
-    anonymous: bool = False
-    write: bool = False
-    destructive: bool = False
-    idempotent: bool = False
-    drop: frozenset[str] = frozenset()
-    fixed: Mapping[str, t.Any] = field(default_factory=dict)
-    hidden: frozenset[str] = frozenset()
-    confirm: Callable[[dict[str, t.Any]], str | None] | None = None
-    preview: tuple[str, tuple[str, ...]] | None = None
-
-    def listing(self) -> dict[str, t.Any]:
-        """The ``tools/list`` entry."""
-        return {
-            "name": self.name,
-            "title": self.title,
-            "description": self.description,
-            "inputSchema": input_schema(self),
-            "annotations": {
-                "readOnlyHint": not self.write,
-                "destructiveHint": self.destructive,
-                "idempotentHint": self.idempotent,
-                "openWorldHint": False,
-            },
-        }
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -138,7 +84,7 @@ def _walk_refs(node: t.Any, found: set[str]) -> t.Any:
 def _with_defs(schema: dict[str, t.Any]) -> dict[str, t.Any]:
     """Return ``schema`` with refs rewritten and every referenced component copied into ``$defs``."""
     found: set[str] = set()
-    out = _walk_refs(schema, found)
+    out: dict[str, t.Any] = _walk_refs(schema, found)
     defs: dict[str, t.Any] = {}
     queue = sorted(found)
     while queue:
@@ -395,46 +341,7 @@ def tool_result(result: dict[str, t.Any], is_error: bool) -> dict[str, t.Any]:
 # The table
 # --------------------------------------------------------------------------------------------------------------
 
-PUBLISH_NOTICE = (
-    "Publishes the event: it becomes visible and purchasable, and staff, members (public events), invitees, "
-    "ticket holders and followers are notified."
-)
-
-TOOLS: tuple[Tool, ...] = (
-    Tool(
-        name="list_my_organizations",
-        title="List my organizations",
-        description="List the organizations you own, staff or belong to. Filter and search are optional.",
-        url_name="dashboard_organizations",
-        method="GET",
-        drop=frozenset({"contact_email"}),
-    ),
-    Tool(
-        name="search_public_events",
-        title="Search public events",
-        description="Search the public events anyone can see. No sign-in data is used.",
-        url_name="list_events",
-        method="GET",
-        anonymous=True,
-        drop=frozenset({"contact_email"}),
-    ),
-    Tool(
-        name="publish_event",
-        title="Publish event",
-        description=(
-            "Open a draft event: it becomes visible and tickets go on sale. Needs confirm=true after the user "
-            "agrees to the preview."
-        ),
-        url_name="update_event_status",
-        method="POST",
-        path_params=("event_id",),
-        write=True,
-        idempotent=True,
-        fixed={"status": "open"},
-        drop=frozenset({"contact_email"}),
-        confirm=lambda args: PUBLISH_NOTICE,
-    ),
-)
+TOOLS: tuple[Tool, ...] = CATALOG
 
 BY_NAME: dict[str, Tool] = {tool.name: tool for tool in TOOLS}
 assert len(BY_NAME) == len(TOOLS), "duplicate tool name"  # noqa: S101

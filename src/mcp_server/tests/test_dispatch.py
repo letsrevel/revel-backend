@@ -5,6 +5,7 @@ import typing as t
 import pytest
 import structlog
 from django.core.cache import cache
+from django.core.handlers.wsgi import WSGIRequest
 from django.http import HttpRequest
 from django.test import RequestFactory
 from django.test.client import Client
@@ -15,7 +16,9 @@ from pytest_django.fixtures import Settings
 from accounts.models import RevelUser
 from events.models import Event, Organization
 from mcp_server import budget, dispatch, tools
+from mcp_server.catalog.events import PUBLISH_NOTICE
 from mcp_server.tests.conftest import McpClient, make_token
+from mcp_server.tool import Tool
 from oauth.models import OAuthApplication
 
 pytestmark = pytest.mark.django_db
@@ -52,8 +55,7 @@ def test_list_my_organizations_matches_rest_minus_contact_email(
     assert "isError" not in result
     structured = result["structuredContent"]
     assert all("contact_email" not in row for row in structured["results"])  # ...and is gone from MCP
-    for row in expected["results"]:
-        row.pop("contact_email", None)
+    expected = tools.drop_keys(expected, tools.BY_NAME["list_my_organizations"].drop)
     assert structured == expected
     assert result["content"][0]["type"] == "text"
 
@@ -92,7 +94,7 @@ def test_search_public_events_sends_no_authorization(
     mcp: McpClient, monkeypatch: pytest.MonkeyPatch, draft_event: Event
 ) -> None:
     environs: list[dict[str, t.Any]] = []
-    real = dispatch.WSGIRequest
+    real = WSGIRequest
 
     def spy(environ: dict[str, t.Any]) -> t.Any:
         environs.append(dict(environ))
@@ -112,7 +114,7 @@ def test_search_public_events_sends_no_authorization(
 
 def test_authenticated_tools_do_send_the_bearer(mcp: McpClient, monkeypatch: pytest.MonkeyPatch) -> None:
     environs: list[dict[str, t.Any]] = []
-    real = dispatch.WSGIRequest
+    real = WSGIRequest
 
     def spy(environ: dict[str, t.Any]) -> t.Any:
         environs.append(dict(environ))
@@ -134,7 +136,7 @@ def test_publish_without_confirm_is_a_preview(mcp: McpClient, draft_event: Event
     assert "isError" not in result
     out = result["structuredContent"]
     assert out["preview"] is True
-    assert out["will_happen"] == tools.PUBLISH_NOTICE
+    assert out["will_happen"] == PUBLISH_NOTICE
     assert out["tool"] == "publish_event"
     assert out["arguments"] == {"event_id": str(draft_event.id)}
     assert "confirm=true" in out["next"]
@@ -153,7 +155,7 @@ def test_publish_with_confirm_opens_the_event(mcp: McpClient, draft_event: Event
     result = mcp.call("publish_event", {"event_id": str(draft_event.id), "confirm": True})
     assert "isError" not in result, result
     out = result["structuredContent"]
-    assert out["did"] == tools.PUBLISH_NOTICE
+    assert out["did"] == PUBLISH_NOTICE
     assert out["status"] == "open"
     assert "contact_email" not in str(out)
     draft_event.refresh_from_db()
@@ -180,7 +182,7 @@ def test_route_failure_is_a_tool_error(mcp: McpClient, draft_event: Event) -> No
 def test_write_tools_switch(settings: Settings, mcp: McpClient, draft_event: Event) -> None:
     settings.MCP_WRITE_TOOLS = False
     names = {tool["name"] for tool in mcp.rpc("tools/list")["result"]["tools"]}
-    assert names == {"list_my_organizations", "search_public_events"}
+    assert names == {tool.name for tool in tools.TOOLS if not tool.write}
     body = mcp.rpc("tools/call", {"name": "publish_event", "arguments": {"event_id": str(draft_event.id)}})
     assert body["error"]["code"] == -32602
     draft_event.refresh_from_db()
@@ -191,17 +193,18 @@ def test_write_tools_switch(settings: Settings, mcp: McpClient, draft_event: Eve
 
 
 @pytest.mark.parametrize("tool", tools.TOOLS, ids=lambda tl: tl.name)
-def test_tool_method_agrees_with_ninja(tool: tools.Tool) -> None:
+def test_tool_method_agrees_with_ninja(tool: Tool) -> None:
     assert dispatch.route_methods(tool.url_name) >= {tool.method}
 
 
 @pytest.mark.parametrize("tool", tools.TOOLS, ids=lambda tl: tl.name)
-def test_schemas_are_generated(tool: tools.Tool) -> None:
+def test_schemas_are_generated(tool: Tool) -> None:
     schema = tool.listing()["inputSchema"]
     assert "#/components" not in str(schema)
     for name in tool.fixed:
         assert name not in schema["properties"]
-    assert tools.output_schema(tool)
+    if not tool.write:
+        assert tools.output_schema(tool), f"{tool.name}: a read tool needs a response schema"
 
 
 # --- auth seam ----------------------------------------------------------------------------------------------

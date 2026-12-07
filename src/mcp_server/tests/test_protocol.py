@@ -33,7 +33,7 @@ def test_ping(mcp: McpClient) -> None:
 
 def test_tools_list_shape_and_annotations(mcp: McpClient) -> None:
     listed = {tool["name"]: tool for tool in mcp.rpc("tools/list")["result"]["tools"]}
-    assert set(listed) == {"list_my_organizations", "search_public_events", "publish_event"}
+    assert set(listed) == {tool.name for tool in tools.TOOLS}
     for tool in listed.values():
         assert {"name", "title", "description", "inputSchema", "annotations"} <= set(tool)
         assert tool["inputSchema"]["type"] == "object"

@@ -16,7 +16,7 @@ from oauth.models import OAuthApplication
 from oauth.tests.conftest import oauth_app, oauth_provider, rsa_private_key_pem  # noqa: F401  (fixtures)
 
 ISSUER = "http://testserver"
-ALL_SCOPES = "org:read org:events org:tickets org:questionnaires org:announcements me:read"
+ALL_SCOPES = "org:read org:events org:tickets org:questionnaires org:announcements org:members org:settings me:read"
 
 
 def make_token(

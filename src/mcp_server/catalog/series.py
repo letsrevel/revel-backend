@@ -1,0 +1,136 @@
+"""Event series and recurring series tools."""
+
+from mcp_server.catalog.base import (
+    ORG,
+    SERIES,
+    always,
+    read,
+    when_true,
+    write,
+)
+from mcp_server.tool import Tool
+
+RECURRING = "`series_id` is the series id from create_recurring_series or list_my_event_series."
+GENERATE_NOTICE = (
+    "Creates the next occurrences now. When the series auto-publishes, they are OPEN at once: visible and "
+    "purchasable, and staff, members and followers receive one digest notification."
+)
+RESUME_NOTICE = (
+    "Resumes the series and creates occurrences. When the series auto-publishes, they are OPEN at once: "
+    "visible and purchasable, and people are notified."
+)
+CANCEL_OCCURRENCE_NOTICE = "Cancels one occurrence of the series: its participants and staff are notified."
+AUTO_PUBLISH_NOTICE = (
+    "Creates the series with auto_publish on: every occurrence is OPEN at once (visible and purchasable) and "
+    "staff, members and followers receive one digest notification."
+)
+
+SERIES_TOOLS: tuple[Tool, ...] = (
+    write(
+        "create_event_series",
+        "Create an event series",
+        f"Create a plain event series (a named group of events). {ORG}",
+        "create_event_series",
+        "POST",
+    ),
+    write(
+        "update_event_series",
+        "Update an event series",
+        f"Change the name or description of a series. {SERIES}",
+        "edit_event_series",
+        "PUT",
+    ),
+    write(
+        "add_event_series_tags",
+        "Add series tags",
+        f"Add tags to a series. {SERIES}",
+        "add_event_series_tags",
+        "POST",
+        idempotent=True,
+    ),
+    write(
+        "remove_event_series_tags",
+        "Remove series tags",
+        f"Remove tags from a series. {SERIES}",
+        "remove_event_series_tags",
+        "POST",
+        destructive=True,
+        idempotent=True,
+    ),
+    write(
+        "create_recurring_series",
+        "Create a recurring series",
+        f"Create a series that repeats an event template on a recurrence rule. {ORG} The template event must be "
+        "a draft. With auto_publish=true the occurrences open at once: that needs confirm=true.",
+        "create_recurring_event",
+        "POST",
+        confirm=when_true(AUTO_PUBLISH_NOTICE, "auto_publish"),
+    ),
+    read(
+        "get_series_detail",
+        "Get a recurring series",
+        f"Recurrence rule and state of a recurring series. {ORG} {RECURRING}",
+        "get_series_detail",
+    ),
+    read(
+        "get_series_template_event",
+        "Get the series template event",
+        f"The template event that a recurring series copies. {ORG} {RECURRING}",
+        "get_series_template_event",
+    ),
+    read(
+        "get_series_drift",
+        "Get series drift",
+        f"Shows which occurrences differ from the series template. {ORG} {RECURRING}",
+        "get_series_drift",
+    ),
+    write(
+        "update_series_template",
+        "Update the series template",
+        f"Change the template of a recurring series. Set `propagate` to copy it to future occurrences. {ORG} "
+        f"{RECURRING}",
+        "update_series_template",
+        "PATCH",
+    ),
+    write(
+        "update_series_recurrence",
+        "Update the series recurrence",
+        f"Change the recurrence rule, auto_publish or generation window. {ORG} {RECURRING}",
+        "update_series_recurrence",
+        "PATCH",
+    ),
+    write(
+        "pause_series",
+        "Pause a recurring series",
+        f"Stop the series from creating new occurrences. {ORG} {RECURRING}",
+        "pause_series",
+        "POST",
+        idempotent=True,
+    ),
+    write(
+        "generate_series_events",
+        "Generate series occurrences",
+        f"Create occurrences of a recurring series now. {ORG} {RECURRING} Needs confirm=true.",
+        "generate_series_events",
+        "POST",
+        confirm=always(GENERATE_NOTICE),
+    ),
+    write(
+        "resume_series",
+        "Resume a recurring series",
+        f"Resume a paused series. {ORG} {RECURRING} Needs confirm=true.",
+        "resume_series",
+        "POST",
+        idempotent=True,
+        confirm=always(RESUME_NOTICE),
+    ),
+    write(
+        "cancel_series_occurrence",
+        "Cancel a series occurrence",
+        f"Cancel one occurrence by its date and tell its participants. {ORG} {RECURRING} Needs confirm=true.",
+        "cancel_series_occurrence",
+        "POST",
+        destructive=True,
+        confirm=always(CANCEL_OCCURRENCE_NOTICE),
+    ),
+)
