@@ -276,19 +276,41 @@ Identify users by `sub` (a stable UUID). Email addresses change.
 
 ## Connecting an MCP host
 
-Point the host at the API origin (`https://api.letsrevel.io`) and it does the rest:
+Revel runs an MCP server at **`POST {API origin}/mcp`** (for example
+`https://api.letsrevel.io/mcp`). Add that URL to the host as a remote MCP server (in Claude: a
+custom connector). The host then does the rest:
 
-1. It calls an API route without a token, gets `401` with
-   `WWW-Authenticate: Bearer resource_metadata="…"` (no `error` attribute, per RFC 6750 §3.1;
-   a rejected token gets `error="invalid_token"` as well), and follows that to
-   `/.well-known/oauth-protected-resource` and then the AS metadata.
+1. It calls `/mcp` without a token and gets `401` with
+   `WWW-Authenticate: Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"`
+   (no `error` attribute, per RFC 6750 §3.1; a rejected token gets `error="invalid_token"` as
+   well). It follows that to the protected-resource metadata (`resource` = `{issuer}/mcp`) and
+   then to the AS metadata. The root `/.well-known/oauth-protected-resource` still describes the
+   whole API.
 2. It registers itself at `/o/register` (RFC 7591) and receives a `client_id` plus a
    registration access token for RFC 7592 read/update/delete at `/o/register/{client_id}`.
    Dynamically registered clients have no owner and are never auto-`verified`; an
    unused one is pruned after `OAUTH_DCR_UNUSED_TTL_HOURS` (default 24), and registration is
    IP-throttled with a daily instance-wide cap (`Registration cap reached.` = `429`).
+   Client ID metadata documents (CIMD) are not supported; hosts fall back to DCR.
 3. It opens the consent screen in a browser, the user approves, and it completes the PKCE
-   exchange above.
+   exchange above. A token issued with `resource={issuer}/mcp` works on `/mcp` only, not on the
+   REST API.
+
+How the MCP server behaves ([ADR-0022](../adr/0022-mcp-endpoint.md)):
+
+- Stateless JSON-RPC 2.0, protocol `2025-06-18`, plain JSON responses: one message per
+  request (no batching, no SSE, `Mcp-Session-Id` ignored). `GET` gets `405`.
+- Only app tokens. A session JWT or an impersonation JWT gets `401`.
+- Each tool runs one REST route in process, with that route's scopes and permissions. A tool
+  that the token's scopes do not cover returns an error result (`isError`) with the route's
+  `403` detail.
+- No tool returns personal data of attendees or other people, and no tool reads or evaluates
+  questionnaire submissions.
+- Tools that notify people, make something public or start sales need `confirm: true`. Without
+  it they return a preview (`"preview": true`, `"will_happen": …`) and change nothing.
+- `MCP_ENABLED` (default `true`) turns the endpoint off (`404`). `MCP_WRITE_TOOLS` (default
+  `true`) hides every write tool. `/mcp` also returns `404` while the provider is off.
+  `GET /api/version` reports `features.mcp`.
 
 Only a subset of the API accepts app tokens — organizer admin, dashboard, polls,
 questionnaires and the attendee-side routes behind `me:` scopes. Anything else refuses an app

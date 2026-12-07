@@ -228,3 +228,13 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: `NotImpersonated` refuses actions that issue a credential, grant staff, change a factor or identity, start a payout account, or delete irreversibly (list in `docs/architecture/auth-sessions.md`). Routine organization work and protective actions stay open in an impersonated session: event invitation tokens, personal member invitations, member register linking, staff removal, OAuth app deactivate, OAuth connection revoke, organization Stripe account verify, and all read routes (including `GET /tokens`).
 - boundary: an unguarded route that issues a credential, grants staff, changes a factor or identity, or moves money to a new destination is still a finding, as is a guarded route that loses a permission it had before (route `permissions` replace the controller's). `NotImpersonated` must not be added to a route that app tokens reach (`ScopedJWTAuth`) without a principal check.
 - reference: #1667, #1671, #1674; owner decision 2026-12-06.
+
+## MCP endpoint: dispatch, seam and tool rules (#1750)
+- behaviour: `/mcp` runs each tool as an in-process call to one allow-listed REST route; the route's own auth, scopes, permissions and throttles decide. `ScopedJWTAuth` skips only DOT's `verify_request` for a request that carries the dispatcher-set Python attribute `_mcp_dispatch_token` whose checksum matches the bearer; every other app-token check still runs. Public reads (`search_public_events`, `get_public_event`) run as anonymous sub-requests. Session and impersonation JWTs get 401 on `/mcp`. `NotImpersonated` is not on mapped routes because it refuses every app token.
+- boundary: a way to set the marker from outside (header, query, environ), a tool mapped to a route that does not use `ScopedJWTAuth` (non-anonymous tools), a tool that returns person data (names, emails, attendee/member/holder lists), a questionnaire evaluation tool, or a notifying/public write without the confirm gate is a valid finding.
+- reference: ADR-0022; owner decisions 2026-12-07.
+
+## org:settings scope and update_contact_email
+- behaviour: `org:settings` maps `edit_organization`, so app tokens with it can edit the organization profile, branding, tags, venues, seating layouts and resources over REST and MCP. `update_contact_email` is session-only on purpose.
+- boundary: another route that redirects money, ownership, identity or outgoing email and becomes reachable through `org:settings` is a valid finding.
+- reference: ADR-0022; owner decision 2026-12-07.

@@ -173,6 +173,7 @@ nav:
       - adr/0018-oauth-oidc-provider.md
       - adr/0019-calendar-aligned-membership-plans.md
       - adr/0020-staff-originated-rows.md
+      - adr/0022-mcp-endpoint.md
   - Self-Hosting:
       - Overview: self-hosting/index.md
       - Quickstart: self-hosting/quickstart.md

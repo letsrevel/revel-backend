@@ -170,6 +170,12 @@ configuration. The proxy must overwrite `X-Forwarded-Proto` and forward `Host`, 
 or if a deployment ever needs to serve the API behind a proxy we can't configure. Either way,
 the issuer-rooted design is the one to reach for.
 
+### Amendment 2026-12-07: the MCP server and `org:settings`
+
+The MCP server is built: [ADR-0022](0022-mcp-endpoint.md). It runs on the issuer origin, as this
+ADR requires. The `edit_organization` key is no longer unscoped: the new `org:settings` scope maps
+it. `update_contact_email` stays session-only.
+
 ### Upgrade paths (documented, not built)
 
 Per-organization grant restriction at consent; an `org:attendees` scope (needs a per-route
