@@ -40,7 +40,8 @@ def reset_demo_data() -> ResetDemoDataResult:
     return {"status": "success", "message": "Demo data has been reset"}
 
 
-@shared_task(name="events.tasks.send_organization_contact_email_verification")
+# ignore_result: with CELERY_RESULT_EXTENDED the result row would store the one-time token (#1733).
+@shared_task(name="events.tasks.send_organization_contact_email_verification", ignore_result=True)
 def send_organization_contact_email_verification(
     email: str, token: str, organization_name: str, organization_slug: str
 ) -> None:
