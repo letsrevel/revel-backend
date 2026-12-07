@@ -9268,3 +9268,6 @@ msgstr "O segredo de assinatura do destino de webhook \"%(name)s\" foi substitu�
 
 msgid "The organization owner must review this destination and enable it after the transfer."
 msgstr "O proprietário da organização tem de rever este destino e ativá-lo após a transferência."
+
+msgid "Edit your organization's profile, branding, tags, venues, seating layouts and resources"
+msgstr "Editar o perfil, a marca, as etiquetas, os locais, as plantas de lugares e os recursos da tua organização"

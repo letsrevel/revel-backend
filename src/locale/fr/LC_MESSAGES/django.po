@@ -9592,3 +9592,6 @@ msgstr "Le secret de signature de la destination de webhook « %(name)s » a ét
 
 msgid "The organization owner must review this destination and enable it after the transfer."
 msgstr "Le propriétaire de l'organisation doit vérifier cette destination et l'activer après le transfert."
+
+msgid "Edit your organization's profile, branding, tags, venues, seating layouts and resources"
+msgstr "Modifier le profil, l'image de marque, les tags, les lieux, les plans de salle et les ressources de ton organisation"

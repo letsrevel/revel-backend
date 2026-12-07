@@ -9569,3 +9569,6 @@ msgstr "Das Signaturgeheimnis des Webhook-Ziels „%(name)s“ wurde für %(org)
 
 msgid "The organization owner must review this destination and enable it after the transfer."
 msgstr "Der Inhaber der Organisation muss dieses Ziel nach der Übertragung prüfen und aktivieren."
+
+msgid "Edit your organization's profile, branding, tags, venues, seating layouts and resources"
+msgstr "Profil, Branding, Tags, Veranstaltungsorte, Sitzpläne und Ressourcen deiner Organisation bearbeiten"
