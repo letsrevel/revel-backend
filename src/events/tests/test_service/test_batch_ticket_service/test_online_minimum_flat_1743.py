@@ -4,7 +4,9 @@ The floor lives in ``resolve_seat_price``, the one price authority. Checkout, th
 quote all read it. 0 stays free, and non-ONLINE tiers keep their price.
 """
 
+import types
 import typing as t
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
@@ -20,7 +22,7 @@ from events.models import DiscountCode, Event, Organization, Payment, TicketTier
 from events.schema import BuyerBillingInfoSchema, VATPreviewItemSchema
 from events.service import discount_code_service
 from events.service.attendee_vat_service import calculate_vat_preview
-from events.service.seating.pricing import build_batch_pricing
+from events.service.seating.pricing import build_batch_pricing, resolve_seat_price
 
 pytestmark = pytest.mark.django_db
 
@@ -162,3 +164,23 @@ def test_quotes_match_the_checkout_charge(client: Client, ev: Event, org: Organi
     assert [li.unit_price_gross for li in preview.line_items] == charged == [Decimal("1.00")]
     assert [li.unit_price_gross for li in discounted.line_items] == [Decimal("1.00")]
     assert quoted.discounted_price == Decimal("1.00")
+
+
+@pytest.mark.parametrize(
+    ("category_price", "method", "expected"),
+    [
+        ("0.50", ONLINE, "1.00"),
+        ("1.00", ONLINE, "1.00"),
+        ("0", ONLINE, "0"),
+        ("0.50", TicketTier.PaymentMethod.OFFLINE, "0.50"),
+    ],
+)
+def test_category_price_is_floored_for_online_only(category_price: str, method: str, expected: str) -> None:
+    """The category branch of ``resolve_seat_price`` floors like the flat branch."""
+    category_id = uuid.uuid4()
+    tier = TicketTier(price=Decimal("5.00"), payment_method=method)
+    seat = types.SimpleNamespace(default_price_category_id=category_id)
+
+    price = resolve_seat_price(tier, t.cast(t.Any, seat), {category_id: Decimal(category_price)})
+
+    assert price == Decimal(expected)

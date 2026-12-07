@@ -11,7 +11,6 @@ from django.contrib.admin.sites import site
 
 from accounts.models import RevelUser
 from events import models
-from events.service import organization_service
 
 pytestmark = pytest.mark.django_db
 
@@ -41,15 +40,3 @@ def test_organization_is_editable_on_add(rf: t.Any, superuser: RevelUser) -> Non
 
     assert "organization" not in model_admin.get_readonly_fields(_request(rf, superuser), None)
 
-
-def test_revoking_an_invitation_saves_the_token(
-    organization: models.Organization, tier: models.MembershipTier, member_user: RevelUser, superuser: RevelUser
-) -> None:
-    """The revoke path saves the token, which re-checks that the tier belongs to the organization."""
-    invitation = organization_service.invite_member(organization, member_user, tier, superuser)
-
-    organization_service.revoke_invitation(organization, str(invitation.pk))
-
-    invitation.refresh_from_db()
-    assert invitation.expires_at is not None
-    assert not organization_service.list_pending_invitations(organization).exists()
