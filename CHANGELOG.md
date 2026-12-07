@@ -21,7 +21,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Webhooks admin: the enable toggle of the destination change form uses the same locked path as the enable and disable actions (#1734).
 - Webhooks: deleting an organization destination through the API at the same time as a disable or an ownership transfer no longer fails with a database deadlock.
 - Admin: the organization of a membership tier is read-only after the tier exists, so a tier with tokens or members cannot move to another organization (#1745).
-- Membership: reactivating a cancelled member sends only the `membership_granted` message, not also `membership_card_updated` (#1502).
+- Membership: reactivating a cancelled member through a record link sends only the `membership_granted` message, not also `membership_card_updated` (#1502).
 - Organization tokens: a new token that grants neither membership nor staff status is refused by model validation, and the token preview docs no longer describe read-only tokens. Existing tokens of that kind keep working until they expire (#1735).
 
 ## [3.9.0] - 2026-12-06
