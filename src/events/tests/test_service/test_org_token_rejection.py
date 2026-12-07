@@ -42,6 +42,7 @@ def test_expired_token_returns_expired_reason(
         organization=_org,
         issuer=_org_owner,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() - timedelta(hours=1),
     )
 
@@ -65,6 +66,7 @@ def test_used_up_token_returns_used_up_reason(
         organization=_org,
         issuer=_org_owner,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() + timedelta(hours=1),
         max_uses=5,
         uses=5,
@@ -104,6 +106,7 @@ def test_valid_token_returns_none(
         organization=_org,
         issuer=_org_owner,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() + timedelta(hours=1),
         max_uses=10,
         uses=3,
