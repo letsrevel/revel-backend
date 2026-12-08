@@ -125,9 +125,11 @@ def test_user_without_edit_permission_gets_403_not_412(
 
 @pytest.mark.parametrize("url_name", ["event_delete_logo", "event_delete_cover_art"])
 def test_image_delete_sends_new_etag_that_a_put_accepts(
-    organization_owner_client: Client, event: Event, url_name: str
+    organization_owner_client: Client, event: Event, url_name: str, settings: t.Any, tmp_path: t.Any
 ) -> None:
     from django.core.files.base import ContentFile
+
+    settings.MEDIA_ROOT = str(tmp_path)  # the file delete runs on commit, which a test never reaches
 
     field = "logo" if url_name == "event_delete_logo" else "cover_art"
     getattr(event, field).save("x.png", ContentFile(b"not-read"), save=False)

@@ -292,7 +292,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete logo and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "logo")
-        self._with_etag(event)  # the save above wrote updated_at on this instance
+        self._with_etag(event)  # the current version (a removal saved updated_at on this instance)
         return 204, None
 
     @route.delete(
@@ -305,7 +305,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete cover art and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "cover_art")
-        self._with_etag(event)  # the save above wrote updated_at on this instance
+        self._with_etag(event)  # the current version (a removal saved updated_at on this instance)
         return 204, None
 
     @route.post(

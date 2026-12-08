@@ -695,7 +695,9 @@ A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 wi
 - Every route that returns or changes the object sends the new ETag, a 204 response too. The client then
   chains a second write without a false 412. On events these are the event-admin detail, update, slug,
   schedule, status, image upload and delete, waitlist settings and duplicate routes, and the
-  organization-admin create route. A new route that changes the event must send it too.
+  organization-admin create route. A new route that changes the event must send it too. The series
+  template routes (`get_series_template_event`, `generate_series_events`) do not send it yet: series
+  objects follow in #1778. Only the event update route (`PUT`) checks `If-Match` today.
 
 **MCP.** A tool whose route sends an ETag returns `version` (the tag without quotes). The `If-Match`
 header parameter of a route becomes the optional tool argument `version`, and the dispatcher sends it as
