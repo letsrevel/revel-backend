@@ -26,6 +26,10 @@ class TimeStampedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True, db_index=True)
 
+    # Opt-in (#1777): when set, a save with ``update_fields`` also writes ``updated_at``, unless every written
+    # field is in this set. ``updated_at`` is the ETag version, see ``common/concurrency.py``.
+    version_exempt_fields: t.ClassVar[frozenset[str] | None] = None
+
     class Meta:
         abstract = True
 
@@ -44,6 +48,9 @@ class TimeStampedModel(models.Model):
         save step (for example ``LocationMixin``) sets (#1572). As in Django, ``updated_at`` is written only when
         it was loaded. A change that ``clean()`` makes to a field that was not loaded is not written, the same as
         for an explicit ``update_fields``.
+
+        A model that sets ``version_exempt_fields`` adds ``updated_at`` to a save with ``update_fields`` when the
+        save writes a field outside that set. So a writer that forgets ``updated_at`` still changes the ETag.
         """
         deferred = _deferred_fields_of_full_save(self, kwargs)
         update_fields = kwargs.get("update_fields")
@@ -53,6 +60,9 @@ class TimeStampedModel(models.Model):
             if not update_fields:
                 super().save(*args, **kwargs)  # Django writes nothing for an empty list, so validate nothing
                 return
+            exempt = self.version_exempt_fields
+            if exempt is not None and "updated_at" not in update_fields and not set(update_fields) <= exempt:
+                update_fields.append("updated_at")
         if update_fields is None and not deferred:
             self.full_clean()
         else:

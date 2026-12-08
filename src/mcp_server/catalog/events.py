@@ -49,7 +49,7 @@ EVENT_TOOLS: tuple[Tool, ...] = (
     read(
         "get_event",
         "Get an event (organizer view)",
-        f"Full detail of one event of your organization, drafts included. {EVENT}",
+        f"Full detail of one event of your organization, drafts included. {EVENT} The result has a `version`.",
         "get_event_admin",
     ),
     read(
@@ -87,7 +87,8 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         "update_event",
         "Update an event",
         f"Change fields of an event. Send only what changes. {EVENT} Changing the name, times, address, city, "
-        "visibility or waitlist needs confirm=true after the user agrees to the preview.",
+        "visibility or waitlist needs confirm=true after the user agrees to the preview. "
+        "Pass the `version` from get_event to refuse the update if the event changed meanwhile.",
         "edit_event",
         "PUT",
         confirm=when_any(UPDATE_NOTICE, *NOTIFYING_EVENT_FIELDS),

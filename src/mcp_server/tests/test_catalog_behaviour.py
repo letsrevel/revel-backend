@@ -115,8 +115,8 @@ def test_read_tools_match_rest_minus_drop(world: World, verified_user: RevelUser
         rows = body.get("results") if isinstance(body, dict) else body
         if isinstance(rows, list) and not rows and tool.name != "list_tags":
             problems.append(f"{tool.name}: the fixture produces no row, the parity check would be vacuous")
-        expected = tools.drop_keys(rest.json(), tool.drop)
-        if result["structuredContent"] != tools._wrap(expected):
+        expected = tools._with_version(tools._wrap(tools.drop_keys(rest.json(), tool.drop)), rest.headers.get("ETag"))
+        if result["structuredContent"] != expected:
             problems.append(f"{tool.name}: MCP result differs from REST minus drop")
         present = _keys(rest.json()) & tool.drop
         dropped_seen |= present
@@ -547,3 +547,23 @@ def test_write_switch_hides_every_write_tool(settings: Settings, mcp: McpClient)
     names = {tool["name"] for tool in mcp.rpc("tools/list")["result"]["tools"]}
     assert names == {tool.name for tool in tools.TOOLS}
     assert len(names) == len(tools.TOOLS)
+
+
+def test_update_event_version_guards_a_stale_write(world: World) -> None:
+    """Pending the REST side (ETag on get_event_admin, If-Match on edit_event)."""
+    mcp = world.mcp
+    first = ok(mcp, "get_event", {"event_id": world.event})
+    version = first["version"]
+    assert version
+
+    updated = ok(mcp, "update_event", {"event_id": world.event, "description": "one", "version": version})
+    assert updated["version"] != version
+
+    stale = mcp.call("update_event", {"event_id": world.event, "description": "two", "version": version})
+    assert stale["isError"] is True and stale["structuredContent"]["status"] == 412
+
+    fresh = ok(mcp, "update_event", {"event_id": world.event, "description": "three", "version": updated["version"]})
+    assert fresh["version"] != updated["version"]
+
+    unguarded = ok(mcp, "update_event", {"event_id": world.event, "description": "four"})
+    assert unguarded["version"]

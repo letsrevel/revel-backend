@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Events: `GET /api/event-admin/{event_id}` and every event-admin route that returns the event send an `ETag`. `PUT /api/event-admin/{event_id}` takes an optional `If-Match` header and answers `412` with `code: "precondition_failed"` when the event changed since that version was read. Without the header, the update works as before. `ETag` is in the CORS exposed headers. The MCP `get_event` tool returns a `version`, and `update_event` takes an optional `version`. Event `updated_at` now also changes on slug, status, waitlist-settings and template-propagation saves. The frontend must regenerate its API client (#1777).
+
 ### Changed
 
 - Ticket tiers: the default "General Admission" tier, which a ticketed event without tiers gets, starts with sales paused. Nobody can get a ticket from it until the organizer resumes its sales. An event created through the MCP connector gets no default tier, because the assistant adds its own tiers (#1766).

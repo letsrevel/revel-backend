@@ -28,7 +28,8 @@ from geo.ip2 import LazyGeoPoint
 logger = structlog.get_logger(__name__)
 
 # Dropped from every sub-request: a session cookie must never authenticate a tool call.
-_ALWAYS_DROP = frozenset({"HTTP_COOKIE"})
+# A conditional header of the outer /mcp request must never reach a sub-request: only a tool argument sets it.
+_ALWAYS_DROP = frozenset({"HTTP_COOKIE", "HTTP_IF_MATCH", "HTTP_IF_NONE_MATCH"})
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class DispatchResult:
 
     status: int
     data: t.Any
+    etag: str | None = None
 
 
 def _placeholder_kwargs(url_name: str) -> dict[str, t.Any]:
@@ -78,7 +80,14 @@ def operation_id(url_name: str, method: str) -> str:
 
 
 def _build_environ(
-    outer: HttpRequest, *, method: str, path: str, query: str, body: bytes, anonymous: bool
+    outer: HttpRequest,
+    *,
+    method: str,
+    path: str,
+    query: str,
+    body: bytes,
+    anonymous: bool,
+    headers: t.Mapping[str, str] | None = None,
 ) -> dict[str, t.Any]:
     environ = {k: v for k, v in outer.META.items() if k not in _ALWAYS_DROP}
     if anonymous:
@@ -94,6 +103,8 @@ def _build_environ(
             "wsgi.input": io.BytesIO(body),
         }
     )
+    for name, value in (headers or {}).items():
+        environ["HTTP_" + name.upper().replace("-", "_")] = value
     return environ
 
 
@@ -120,6 +131,7 @@ def dispatch(
     body: t.Mapping[str, t.Any] | None,
     anonymous: bool,
     write: bool = False,
+    headers: t.Mapping[str, str] | None = None,
 ) -> DispatchResult:
     """Run the REST route ``api:<url_name>`` in process and return its JSON result.
 
@@ -134,6 +146,7 @@ def dispatch(
         anonymous: Drop the ``Authorization`` header, so the route sees an anonymous caller.
         write: Run inside ``transaction.atomic()``. A 5xx answer rolls it back, like ``ATOMIC_REQUESTS`` does for
             REST.
+        headers: Extra request headers for the sub-request (for example ``If-Match``).
 
     Returns:
         The route's status and parsed JSON body.
@@ -146,7 +159,13 @@ def dispatch(
     wsgi_path = unquote_to_bytes(raw).decode("iso-8859-1")
     payload = json.dumps(body).encode() if body is not None else b""
     environ = _build_environ(
-        outer, method=method, path=wsgi_path, query=urlencode(query, doseq=True), body=payload, anonymous=anonymous
+        outer,
+        method=method,
+        path=wsgi_path,
+        query=urlencode(query, doseq=True),
+        body=payload,
+        anonymous=anonymous,
+        headers=headers,
     )
     sub = WSGIRequest(environ)
     sub.user = AnonymousUser()
@@ -166,4 +185,4 @@ def dispatch(
                 transaction.set_rollback(True)
     else:
         response = match.func(sub, *match.args, **match.kwargs)
-    return DispatchResult(status=response.status_code, data=_parse(response))
+    return DispatchResult(status=response.status_code, data=_parse(response), etag=response.headers.get("ETag"))

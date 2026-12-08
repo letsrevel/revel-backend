@@ -372,6 +372,8 @@ CORS_ALLOW_HEADERS = [
 # Expose headers that clients can read from responses
 CORS_EXPOSE_HEADERS = [
     "X-Request-ID",
+    # Optimistic concurrency: the client reads ETag and sends it back as If-Match (#1777)
+    "ETag",
     # System testing headers (only populated when SYSTEM_TESTING=True)
     "X-Test-Verification-Token",
     "X-Test-Password-Reset-Token",

@@ -664,6 +664,47 @@ in `update_fields` with an uncommitted file. A code path that writes a file to s
 fields. A storage path assigned as a string is also a committed file and is trusted: write images only
 through `upload_service.safe_save_uploaded_file`, and never assign a path that a caller chose.
 
+## Optimistic concurrency (ETag / If-Match, #1777)
+
+Two editors of one object must not overwrite each other without a warning (lost update). Every object that
+more than one staff member or app can edit uses ETag / If-Match. Events are first; other objects follow in
+#1778. The helpers are in `src/common/concurrency.py`.
+
+**Version.** The ETag is `updated_at` in integer microseconds, as a strong tag (`"1733700000123456"`). There
+is no version column, so no migration. Django writes an `auto_now` field only when it is in `update_fields`,
+and many writers leave it out (slug, status, waitlist settings, template propagation). So a model sets
+`version_exempt_fields` (a `TimeStampedModel` class attribute). Then `TimeStampedModel.save()` adds
+`updated_at` to every `update_fields` save, except a save that writes only exempt fields. Event exempts
+`attendee_count` and the derived image paths that the thumbnail task writes: a ticket sale or a thumbnail
+must not refuse an editor's save. A model without the attribute keeps the old behaviour.
+
+**Compare under the row lock.** The update route reads the optional `If-Match` header and gives it to the
+service. The service passes it to `update_db_instance(..., if_match=...)`. That function already re-reads the
+row with `select_for_update`, and it compares the tag there, before it writes. So the compare follows the
+lock order: `update_event` locks the pass and tier rows of `series_pass_links` first, then the event row.
+A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 with
+`{"detail": ..., "code": "precondition_failed"}`.
+
+**Header rules.**
+
+- No `If-Match` header: no check. Old clients and API tokens keep working.
+- `W/` is ignored. Cloudflare changes a strong ETag to a weak one when it compresses a response.
+- Quoted and unquoted values, comma lists and `*` are accepted.
+- `ETag` is in `CORS_EXPOSE_HEADERS`, so the browser client can read it.
+- Every route that returns the object sends the new ETag (on events also the slug, schedule and image
+  routes). The client then chains a second write without a false 412.
+
+**MCP.** A tool whose route sends an ETag returns `version` (the tag without quotes). The `If-Match`
+header parameter of a route becomes the optional tool argument `version`, and the dispatcher sends it as
+`If-Match`. The dispatcher never forwards the `If-Match` of the outer `/mcp` request.
+
+**Limits.**
+
+- `QuerySet.update()` and `bulk_update()` skip `save()`. When such a write changes a field that an editor
+  sees, also write `updated_at`. On Event there is none outside the dev seed commands.
+- A row of a related table (tiers, series pass links, tags) does not change the event's version.
+- Two writes in the same microsecond give the same version. This is not a practical risk.
+
 ## Backfills and rolling deploys
 
 A data migration that backfills a column runs once, but during a rolling deploy the old pods keep inserting rows with the column default. Put the UPDATE in a plain idempotent function that the migration calls, and run it once after the rollout (for `Ticket.unconfirmed_guest`: `manage.py backfill_unconfirmed_guest --before <ISO time with offset>`, `--dry-run` first). Set the cutoff to the moment the last old web container stopped, not a loose "rollout finished" time: until then old containers still insert unflagged rows. Make the predicate match evidence that new rows rarely carry (here, a Payment row on an unflagged guest ticket), and still run it once: a later pass gains nothing and widens the blast radius of a predicate mistake. Know the residual: a guest who confirms by email after the tier became ONLINE gets a paid reservation with Payment rows, so such a ticket created before the cutoff is flagged too.

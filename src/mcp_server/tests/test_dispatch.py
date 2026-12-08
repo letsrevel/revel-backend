@@ -482,3 +482,33 @@ def test_dispatch_does_not_resolve_the_location_when_the_route_ignores_it(
     result = mcp.call("list_my_organizations")
     assert "isError" not in result
     assert lookups == []
+
+
+# --- conditional headers (If-Match) -------------------------------------------------------------------------
+
+
+def _environ(outer: HttpRequest, headers: t.Mapping[str, str] | None = None) -> dict[str, t.Any]:
+    return dispatch._build_environ(
+        outer, method="PUT", path="/x", query="", body=b"{}", anonymous=False, headers=headers
+    )
+
+
+def test_outer_conditional_headers_are_not_forwarded() -> None:
+    outer = RequestFactory().put("/mcp", HTTP_IF_MATCH='"1"', HTTP_IF_NONE_MATCH='"2"', HTTP_X_KEEP="y")
+    environ = _environ(outer)
+    assert "HTTP_IF_MATCH" not in environ
+    assert "HTTP_IF_NONE_MATCH" not in environ
+    assert environ["HTTP_X_KEEP"] == "y"
+
+
+def test_headers_argument_reaches_the_sub_request_and_beats_the_outer_one() -> None:
+    outer = RequestFactory().put("/mcp", HTTP_IF_MATCH='"outer"')
+    environ = _environ(outer, {"If-Match": '"mine"'})
+    assert environ["HTTP_IF_MATCH"] == '"mine"'
+
+
+def test_edit_event_exposes_version_as_a_header_argument() -> None:
+    """Pending the REST side: ``edit_event`` must declare the ``If-Match`` header parameter."""
+    spec = tools._spec("edit_event", "PUT")
+    assert spec.location["version"] == "header"
+    assert "version" not in spec.required

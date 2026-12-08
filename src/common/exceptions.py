@@ -56,3 +56,7 @@ class VATIdSavedUnvalidatedError(VIESUnavailableResponseError):
 
     code = VIESUnavailableCode.SAVED_UNVALIDATED
     message = VATIdSavedPendingError.message  # same msgid: no catalog change
+
+
+class PreconditionFailedError(Exception):
+    """An ``If-Match`` value does not match the current version of the row (HTTP 412, #1777)."""

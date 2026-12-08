@@ -430,6 +430,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "start",
         "vat_country_code",
         "venue_id",
+        "version",
         "visibility",
         "visibility_settings",
         "waitlist_open",
