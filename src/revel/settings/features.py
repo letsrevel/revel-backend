@@ -25,3 +25,9 @@ FEATURE_OBSERVABILITY: bool = config(
     cast=bool,
 )
 ENABLE_OBSERVABILITY: bool = FEATURE_OBSERVABILITY  # Deprecated alias — remove after one release.
+
+# MCP server on POST /mcp (#1750). It also needs the OAuth provider (credential presence, ADR-0008): with the
+# provider off, /mcp is a 404 whatever this says. MCP_WRITE_TOOLS is the incident kill switch: False hides and
+# refuses every write tool and keeps the read tools.
+MCP_ENABLED: bool = config("MCP_ENABLED", default=True, cast=bool)
+MCP_WRITE_TOOLS: bool = config("MCP_WRITE_TOOLS", default=True, cast=bool)

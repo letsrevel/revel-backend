@@ -127,6 +127,7 @@ INSTALLED_APPS = [
     "integrations",
     "webhooks",
     "oauth",
+    "mcp_server",
 ]
 
 if SILK_PROFILER:

@@ -174,6 +174,8 @@ class FeaturesSchema(Schema):
     #: Whether organization ownership transfer is on (``FEATURE_ORGANIZATION_TRANSFER``), so clients can hide its
     #: entry points instead of linking them at 404s.
     ownership_transfer: bool
+    #: Whether the MCP server (``POST /mcp``) answers: ``MCP_ENABLED`` and the OAuth provider is on.
+    mcp: bool
 
 
 class SSOProviderSchema(Schema):

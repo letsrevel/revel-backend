@@ -60,6 +60,7 @@ class TestVersionEndpointFeatures:
             "oauth_provider": False,
             "org_webhooks": False,
             "ownership_transfer": False,
+            "mcp": False,
         }
 
     def test_oauth_provider_flag_reflects_credential_presence(
@@ -111,6 +112,7 @@ class TestVersionEndpointFeatures:
             "oauth_provider",
             "org_webhooks",
             "ownership_transfer",
+            "mcp",
         }
 
     def test_sso_providers_listed(self, client: Client, settings: t.Any) -> None:

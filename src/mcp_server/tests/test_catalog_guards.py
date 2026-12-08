@@ -1,0 +1,521 @@
+"""Structural guards over the WHOLE tool catalog. They need no database.
+
+Each assertion message names the tool, so a new tool that breaks a hard rule fails with its own name.
+"""
+
+import re
+import typing as t
+
+import pytest
+
+from common.authentication import OptionalAuth
+from mcp_server import tools
+from mcp_server.catalog import AREAS
+from mcp_server.catalog.base import DROP_PREFIXES
+from mcp_server.dispatch import operation_id, path_view_for
+from mcp_server.tests.catalog_snapshot import SNAPSHOT
+from mcp_server.tool import Tool
+from mcp_server.tools import drop_keys
+from oauth.permissions import RequireScope
+from oauth.scopes import SCOPES
+
+PERSON_FIELDS: frozenset[str] = frozenset(
+    {
+        "email",
+        "first_name",
+        "last_name",
+        "display_name",
+        "preferred_name",
+        "full_name",
+        "guest_name",
+        "holder_name",
+        "holder_email",
+        "buyer_name",
+        "buyer_email",
+        "created_by_name",
+        "phone",
+        "phone_number",
+        "pronouns",
+        "bio",
+        "telegram_username",
+        "user",
+        "users",
+        "user_id",
+        "members",
+        "staff",
+        "attendees",
+        "answers",
+        "answer_content",
+        "note",
+        "private_note",
+        "buyer_billing_snapshot",
+        "profile_picture",
+        "avatar",
+    }
+)
+"""HARD RULE 1 (owner, 2026-12-07): no MCP tool may return data about attendees or other people.
+
+A property in this set, any property that ends in ``_email`` or contains ``telegram``, or a nested schema whose
+name matches ``PERSON_SCHEMA``, must not appear in the OUTPUT schema of any tool, unless the tool lists it in
+``Tool.drop`` (it is then removed from the result at runtime). A new tool whose route leaks person data fails
+this test until the field is dropped or the tool is removed.
+"""
+
+PERSON_SCHEMA = re.compile(r"User|Member(?!ship)|Attendee|Staff|Submission|Answer")
+
+#: Reviewed false positives of ``PERSON_SCHEMA``: the schema is an enum about a rule, not about a person.
+PERSON_SCHEMA_ALLOWED: frozenset[str] = frozenset({"AttendeeInvoicingCapability"})
+
+#: HARD RULE 2 (owner): no questionnaire evaluation. These routes (and the other submission, approval and
+#: application routes) never become tools.
+EVAL_URL_NAMES: frozenset[str] = frozenset(
+    {
+        "list_submissions",
+        "get_submission_detail",
+        "evaluate_submission",
+        "export_submissions",
+        "questionnaire_summary",
+        "approve_membership_request",
+        "reject_membership_request",
+        "list_membership_requests",
+        "list_membership_applications",
+        "get_membership_application",
+        "approve_invitation_request",
+        "reject_invitation_request",
+        "list_invitation_requests",
+        "approve_whitelist_request",
+        "reject_whitelist_request",
+        "list_whitelist_requests",
+        "get_whitelist_request",
+    }
+)
+EVAL_PROPERTIES: frozenset[str] = frozenset(
+    {"score", "evaluation", "evaluation_result", "submission", "submissions", "answers", "pending_evaluations_count"}
+)
+
+#: Route handlers that delete a thing the owner wants to keep out of reach of an assistant.
+FORBIDDEN_DELETE_HANDLERS: frozenset[str] = frozenset(
+    {
+        "delete_event",
+        "delete_event_series",
+        "delete_ticket_tier",
+        "delete_series_pass",
+        "delete_discount_code",
+        "delete_org_questionnaire",
+        "delete_organization_venue",
+        "delete_organization_resource",
+        "delete_subscription_plan",
+        "delete_membership_tier",
+    }
+)
+
+DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
+    {
+        "unpublish_event",
+        "close_event",
+        "cancel_event",
+        "remove_event_tags",
+        "remove_event_series_tags",
+        "remove_organization_tags",
+        "cancel_series_occurrence",
+        "archive_membership_plan",
+    }
+)
+
+CONFIRM_TOOLS: frozenset[str] = frozenset(
+    {
+        "update_event",
+        "publish_event",
+        "unpublish_event",
+        "close_event",
+        "cancel_event",
+        "create_recurring_series",
+        "generate_series_events",
+        "resume_series",
+        "cancel_series_occurrence",
+        "create_ticket_tier",
+        "update_ticket_tier",
+        "block_seats",
+        "create_series_pass",
+        "update_series_pass",
+        "set_questionnaire_status",
+        "update_questionnaire",
+        "create_membership_plan",
+        "update_membership_plan",
+        "archive_membership_plan",
+        "send_announcement",
+        "schedule_announcement",
+        "update_announcement",
+        "update_series_template",
+        "update_series_recurrence",
+        "update_organization",
+        "update_organization_resource",
+    }
+)
+
+#: The only READ routes a confirmation preview may dispatch (they return a count, never a person).
+PREVIEW_URL_NAMES: frozenset[str] = frozenset({"get_announcement_recipient_count", "get_announcement"})
+
+#: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
+#: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.
+EXPOSING_PROPERTIES: frozenset[str] = frozenset(
+    {"visibility", "auto_publish", "display_on_organization_page", "visibility_settings"}
+)
+#: Reviewed: these tools only ever create DRAFT things (nothing is public or sent until a gated publish).
+VISIBILITY_GATE_EXEMPT: frozenset[str] = frozenset({"create_event"})
+
+_ALL = tools.TOOLS
+
+
+def _ids(tool: Tool) -> str:
+    return tool.name
+
+
+def _handler_and_permissions(tool: Tool) -> tuple[t.Any, str, list[t.Any]]:
+    """``(operation, handler name, effective permissions)`` of the route a tool runs."""
+    for op in path_view_for(tool.url_name).operations:
+        if tool.method not in op.methods:
+            continue
+        get_route_function = getattr(op.view_func, "get_route_function", None)
+        if get_route_function is None:
+            return op, op.view_func.__name__, []
+        route_function = get_route_function()
+        route = route_function.route
+        perms = list(route.permissions or route_function.api_controller.permission_classes or [])
+        return op, route.view_func.__name__, perms
+    raise AssertionError(f"{tool.name}: no {tool.method} operation on api:{tool.url_name}")
+
+
+def _perm_name(perm: t.Any) -> str:
+    return str(getattr(perm, "__name__", None) or type(perm).__name__)
+
+
+# --- (a) route guard ------------------------------------------------------------------------------------------
+
+
+def test_tool_names_are_unique_and_snake_case() -> None:
+    names = [tool.name for tool in _ALL]
+    assert len(names) == len(set(names)), "duplicate tool name"
+    for name in names:
+        assert re.fullmatch(r"[a-z][a-z0-9_]*", name), f"{name}: not snake_case"
+
+
+def test_areas_cover_the_catalog() -> None:
+    assert sum(len(v) for v in AREAS.values()) == len(_ALL)
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_route_auth_and_permissions(tool: Tool) -> None:
+    op, _handler, perms = _handler_and_permissions(tool)
+    assert tool.method in op.methods, f"{tool.name}: ninja route has no {tool.method}"
+    operation_id(tool.url_name, tool.method)  # raises when absent
+    auth = op.auth_callbacks[0] if op.auth_callbacks else None
+    if tool.anonymous:
+        assert auth is None or isinstance(auth, OptionalAuth), f"{tool.name}: anonymous tool on an authed route"
+        assert not tool.write, f"{tool.name}: an anonymous tool must be read-only"
+    else:
+        from common.authentication import ScopedJWTAuth
+
+        assert isinstance(auth, ScopedJWTAuth), f"{tool.name}: route auth is {type(auth).__name__}, not ScopedJWTAuth"
+    assert not any("NotImpersonated" in _perm_name(p) for p in perms), f"{tool.name}: route has NotImpersonated"
+    for perm in perms:
+        if isinstance(perm, RequireScope):
+            assert perm.scope in SCOPES, f"{tool.name}: unknown scope {perm.scope}"
+
+
+# --- (b) person data ------------------------------------------------------------------------------------------
+
+
+def _response_schema(tool: Tool) -> t.Any:
+    responses = tools._spec(tool.url_name, tool.method).operation.get("responses", {})
+    schemas = [
+        schema
+        for code in (200, 201)
+        if (schema := responses.get(code, {}).get("content", {}).get("application/json", {}).get("schema")) is not None
+    ]
+    assert len(schemas) <= 1, (
+        f"{tool.name}: declares {len(schemas)} 2xx JSON response schemas; the person-data walk reads one"
+    )
+    return schemas[0] if schemas else {}
+
+
+def _is_person_property(prop: str) -> bool:
+    return prop in PERSON_FIELDS or prop.endswith("_email") or "telegram" in prop
+
+
+def _walk_ref(ref: str, drop: frozenset[str], path: str, seen: tuple[str, ...], found: list[str]) -> None:
+    name = ref.rsplit("/", 1)[-1]
+    if PERSON_SCHEMA.search(name) and name not in PERSON_SCHEMA_ALLOWED:
+        found.append(f"{path} -> schema {name}")
+    if name not in seen:
+        _walk_output(tools._components()[name], drop, path, (*seen, name), found)
+
+
+def _walk_properties(
+    props: dict[str, t.Any], drop: frozenset[str], path: str, seen: tuple[str, ...], found: list[str]
+) -> None:
+    for prop, sub in props.items():
+        if prop in drop:
+            continue
+        if _is_person_property(prop):
+            found.append(f"{path}.{prop}")
+        _walk_output(sub, drop, f"{path}.{prop}", seen, found)
+
+
+def _walk_output(node: t.Any, drop: frozenset[str], path: str, seen: tuple[str, ...], found: list[str]) -> None:
+    """Collect person properties and person schema names under ``node`` ($refs followed, cycles cut)."""
+    if isinstance(node, list):
+        for item in node:
+            _walk_output(item, drop, path, seen, found)
+    elif isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            _walk_ref(ref, drop, path, seen, found)
+            return
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                _walk_properties(value, drop, path, seen, found)
+            else:
+                _walk_output(value, drop, path, seen, found)
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_no_person_data_in_output(tool: Tool) -> None:
+    found: list[str] = []
+    _walk_output(_response_schema(tool), tool.drop, "", (), found)
+    assert not found, f"{tool.name}: person data reachable in the output: {sorted(set(found))}"
+
+
+def _reachable_properties(node: t.Any, seen: tuple[str, ...], out: set[str]) -> None:
+    """Every property name reachable under ``node`` ($refs followed, cycles cut)."""
+    if isinstance(node, list):
+        for item in node:
+            _reachable_properties(item, seen, out)
+    elif isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            name = ref.rsplit("/", 1)[-1]
+            if name not in seen:
+                _reachable_properties(tools._components()[name], (*seen, name), out)
+            return
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                out.update(value)
+            _reachable_properties(value, seen, out)
+
+
+def _financial_properties(url_name: str, method: str) -> set[str]:
+    leaky = Tool(name="x", title="x", description="x", url_name=url_name, method=method)
+    names: set[str] = set()
+    _reachable_properties(_response_schema(leaky), (), names)
+    return {n for n in names if n.startswith(DROP_PREFIXES)}
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_no_financial_identity_in_output(tool: Tool) -> None:
+    """A billing_/vat_/tax_/stripe_ property reachable in the output must be removed by the runtime drop."""
+    leaked = sorted(
+        name
+        for name in _financial_properties(tool.url_name, tool.method)
+        if name not in tool.drop and drop_keys({name: 1}, tool.drop) != {}
+    )
+    assert not leaked, f"{tool.name}: financial identity reachable in the output and not dropped: {leaked}"
+
+
+def test_the_financial_guard_catches_the_admin_detail_schema() -> None:
+    """The guard is not vacuous: the session-only admin detail carries the financial identity."""
+    found = _financial_properties("get_organization_admin", "GET")
+    assert {"stripe_account_id", "vat_id", "billing_name"} <= found
+    assert drop_keys(dict.fromkeys(found, 1), frozenset({"unrelated"})) == {}
+
+
+def test_the_profile_route_response_has_no_financial_identity() -> None:
+    assert _financial_properties("update_organization_profile", "PATCH") == set()
+
+
+def test_the_organization_profile_tool_runs_the_app_token_safe_route() -> None:
+    tool = tools.BY_NAME["update_organization"]
+    assert (tool.url_name, tool.method) == ("update_organization_profile", "PATCH")
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.write], ids=_ids)
+def test_write_tools_that_expose_things_have_a_confirm_gate(tool: Tool) -> None:
+    names: set[str] = set()
+    _property_names(tool.listing()["inputSchema"], names)
+    exposing = sorted(names & EXPOSING_PROPERTIES)
+    if exposing and tool.name not in VISIBILITY_GATE_EXEMPT:
+        assert tool.confirm is not None, f"{tool.name}: takes {exposing} but has no confirm gate"
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.preview], ids=_ids)
+def test_preview_reads_are_allow_listed_and_person_free(tool: Tool) -> None:
+    found: list[str] = []
+    for url_name, _names in tool.preview:
+        assert url_name in PREVIEW_URL_NAMES, f"{tool.name}: preview route {url_name} is not allow-listed"
+        reader = Tool(
+            name=f"{tool.name}:preview", title="x", description="x", url_name=url_name, method="GET", drop=tool.drop
+        )
+        _walk_output(_response_schema(reader), reader.drop, "", (), found)
+    assert not found, f"{tool.name}: person data reachable in the preview read: {sorted(set(found))}"
+
+
+def test_the_person_guard_catches_a_leak() -> None:
+    """The walker is not vacuous: a route that returns tickets must be flagged."""
+    leaky = Tool(name="leak", title="x", description="x", url_name="list_tickets", method="GET")
+    found: list[str] = []
+    _walk_output(_response_schema(leaky), leaky.drop, "", (), found)
+    assert found, "the walker finds nothing in the ticket list: it is broken"
+
+
+# --- (c) no questionnaire evaluation -----------------------------------------------------------------------------
+
+
+def _property_names(node: t.Any, out: set[str]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                out.update(value)
+            _property_names(value, out)
+    elif isinstance(node, list):
+        for item in node:
+            _property_names(item, out)
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_no_questionnaire_evaluation(tool: Tool) -> None:
+    assert tool.url_name not in EVAL_URL_NAMES, f"{tool.name}: maps to an evaluation route"
+    names: set[str] = set()
+    _property_names(tool.listing()["inputSchema"], names)
+    output: set[str] = set()
+    _property_names(tools.output_schema(tool), output)
+    names |= output - tool.drop  # a field the tool drops from every result is not exposed
+    assert not names & EVAL_PROPERTIES, f"{tool.name}: evaluation fields {sorted(names & EVAL_PROPERTIES)}"
+
+
+# --- (d) deletes, write flags, annotations --------------------------------------------------------------------
+
+
+def _assert_no_delete(tool: Tool) -> None:
+    """Owner rule: no deletes in v1. No DELETE route, no ``delete_*`` or ``unassign_*`` tool."""
+    assert tool.method != "DELETE", f"{tool.name}: maps a DELETE route"
+    assert not tool.name.startswith(("delete_", "unassign_")), f"{tool.name}: a delete or unassign tool"
+
+
+def test_delete_guard_flags_a_delete_tool() -> None:
+    fake = Tool(name="remove_it", title="t", description="d", url_name="x", method="DELETE", write=True)
+    with pytest.raises(AssertionError, match="DELETE"):
+        _assert_no_delete(fake)
+    named = Tool(name="delete_it", title="t", description="d", url_name="x", method="POST", write=True)
+    with pytest.raises(AssertionError, match="delete or unassign"):
+        _assert_no_delete(named)
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_deletes_and_flags(tool: Tool) -> None:
+    _op, handler, _perms = _handler_and_permissions(tool)
+    assert handler not in FORBIDDEN_DELETE_HANDLERS, f"{tool.name}: maps the forbidden route {handler}"
+    _assert_no_delete(tool)
+    assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
+    if tool.method == "GET":
+        assert not tool.destructive and tool.idempotent, f"{tool.name}: a read tool must be idempotent"
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_annotations(tool: Tool) -> None:
+    ann = tool.listing()["annotations"]
+    assert ann["readOnlyHint"] == (not tool.write), f"{tool.name}: readOnlyHint"
+    assert ann["destructiveHint"] == (tool.name in DESTRUCTIVE_TOOLS), f"{tool.name}: destructiveHint"
+    assert ann["openWorldHint"] is False, f"{tool.name}: openWorldHint"
+    if tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
+        assert ann["idempotentHint"] is True, f"{tool.name}: idempotentHint on {tool.method}"
+    if tool.url_name == "update_event_status":
+        assert ann["idempotentHint"] is True, f"{tool.name}: a status route is idempotent"
+
+
+def test_status_tools_force_status_and_never_refund() -> None:
+    status_tools = {tool.name: tool for tool in _ALL if tool.url_name == "update_event_status"}
+    assert set(status_tools) == {"publish_event", "unpublish_event", "close_event", "cancel_event"}
+    assert {n: tl.fixed["status"] for n, tl in status_tools.items()} == {
+        "publish_event": "open",
+        "unpublish_event": "draft",
+        "close_event": "closed",
+        "cancel_event": "cancelled",
+    }
+    for name, tool in status_tools.items():
+        assert tool.fixed["refund_tickets"] is False, f"{name}: refund_tickets must be forced false"
+        props = tool.listing()["inputSchema"]["properties"]
+        assert "refund_tickets" not in props and "status" not in props, f"{name}: leaks a forced field"
+    create = next(tool for tool in _ALL if tool.name == "create_event")
+    assert "status" not in create.listing()["inputSchema"]["properties"]
+
+
+# --- (e) confirm coverage ---------------------------------------------------------------------------------------
+
+
+def test_confirm_tools_are_exactly_the_expected_set() -> None:
+    actual = {tool.name for tool in _ALL if tool.confirm is not None}
+    assert actual == CONFIRM_TOOLS, (
+        f"unexpected: {sorted(actual - CONFIRM_TOOLS)}, missing: {sorted(CONFIRM_TOOLS - actual)}"
+    )
+    for tool in _ALL:
+        if tool.confirm is not None:
+            assert tool.write, f"{tool.name}: a confirm tool must be a write tool"
+            assert "confirm" in tool.listing()["inputSchema"]["properties"], f"{tool.name}: no confirm input"
+
+
+# --- (f) snapshot --------------------------------------------------------------------------------------------------
+
+
+def test_tool_list_snapshot() -> None:
+    actual = {tool.name: tuple(sorted(tool.listing()["inputSchema"]["properties"])) for tool in _ALL}
+    assert set(actual) == set(SNAPSHOT), (
+        f"tool names changed. added: {sorted(set(actual) - set(SNAPSHOT))}, "
+        f"removed: {sorted(set(SNAPSHOT) - set(actual))}"
+    )
+    for name, props in actual.items():
+        assert props == SNAPSHOT[name], f"{name}: input properties changed: {props}"
+
+
+def _refs(node: t.Any) -> set[str]:
+    if isinstance(node, dict):
+        own = {node["$ref"]} if isinstance(node.get("$ref"), str) else set()
+        return own.union(*(_refs(v) for v in node.values()))
+    if isinstance(node, list):
+        return set().union(*(_refs(v) for v in node))
+    return set()
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_input_schema_is_a_json_schema_object(tool: Tool) -> None:
+    schema = tool.listing()["inputSchema"]
+    assert schema["type"] == "object", f"{tool.name}: inputSchema is not an object"
+    assert isinstance(schema["properties"], dict), f"{tool.name}: properties is not an object"
+    assert all(isinstance(p, dict) for p in schema["properties"].values()), f"{tool.name}: a property is not a schema"
+    refs = _refs(schema)
+    assert all(r.startswith("#/$defs/") and r[8:] in schema.get("$defs", {}) for r in refs), (
+        f"{tool.name}: dangling $ref"
+    )
+    assert set(schema.get("required", [])) <= set(schema["properties"]), f"{tool.name}: required not in properties"
+    assert 1 <= len(tool.description) <= 600, f"{tool.name}: description length"
+    assert tool.description.count(". ") <= 5, f"{tool.name}: description is too long"
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.require_body], ids=_ids)
+def test_require_body_tools_list_every_body_property_as_required(tool: Tool) -> None:
+    schema = tool.listing()["inputSchema"]
+    spec = tools._spec(tool.url_name, tool.method)
+    removed = set(tool.fixed) | tool.hidden
+    body = {k for k, where in spec.location.items() if where == "body" and k not in removed}
+    assert body and body <= set(schema["required"]), f"{tool.name}: {sorted(body - set(schema.get('required', [])))}"
+    assert "replaces every field" in tool.description, tool.name
+
+
+def test_every_full_replace_questionnaire_tool_requires_the_body() -> None:
+    names = {tl.name for tl in _ALL if tl.require_body}
+    assert {
+        "update_questionnaire_section",
+        "update_multiple_choice_question",
+        "update_multiple_choice_option",
+        "update_free_text_question",
+        "update_file_upload_question",
+    } == names

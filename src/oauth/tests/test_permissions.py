@@ -98,7 +98,7 @@ def test_granted_scope_passes(user: RevelUser) -> None:
 def test_unscoped_key_always_raises_for_app_tokens(user: RevelUser) -> None:
     principal = OAuthPrincipal(client_id="c", scopes=frozenset({"org:events", "org:read"}))
     with pytest.raises(InsufficientScopeError) as exc:
-        scope_allows(_req(user, principal), "edit_organization")
+        scope_allows(_req(user, principal), "manage_webhooks")
     # R-45: an unscoped key names no scope in the challenge header — never the PermissionKey.
     assert exc.value.scope is None
 

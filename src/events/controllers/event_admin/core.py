@@ -41,6 +41,22 @@ class EventAdminCoreController(EventAdminBaseController):
     Handles event CRUD, media uploads, status changes, and tags.
     """
 
+    @route.get(
+        "",
+        url_name="get_event_admin",
+        response=schema.EventDetailSchema,
+        throttle=UserDefaultThrottle(),
+    )
+    def get_event_admin(self, event_id: UUID) -> models.Event:
+        """Retrieve the full event by ID, drafts included.
+
+        Same representation as the public ``GET /events/{event_id}``, but resolved for staff with
+        ``invite_to_event``, so events that are not public yet (draft, private) are visible.
+        """
+        # Same eager loading as the public ``get_event`` (``full()``), with the ``for_user`` staff visibility.
+        queryset = models.Event.objects.full().for_user(self.user(), include_past=True).with_user_bookmark(self.user())
+        return t.cast(models.Event, self.get_object_or_exception(queryset, pk=event_id))
+
     @route.put(
         "",
         url_name="edit_event",

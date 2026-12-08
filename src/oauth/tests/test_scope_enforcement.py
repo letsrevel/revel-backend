@@ -24,6 +24,7 @@ import typing as t
 import pytest
 from django.test.client import Client
 from django.utils import timezone
+from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from events.models import (
@@ -78,6 +79,8 @@ def _cases(
             {"name": "Duplicate", "start": (timezone.now() + dt.timedelta(days=7)).isoformat()},
             200,
         ),
+        # OrganizationPermission("edit_organization") — the organization profile.
+        "org:settings": Case("PATCH", f"/api/organization-admin/{slug}/profile", {"visibility": "public"}, 200),
         # EventPermission("manage_tickets").
         "org:tickets": Case("GET", f"/api/event-admin/{event_id}/tickets", None, 200),
         # OrganizationPermission("check_in_attendees") — a real membership card scan.
@@ -305,3 +308,133 @@ def test_series_pass_admin_needs_org_tickets_as_well(
 
     assert _request(owner, oauth_app, "org:read org:events org:tickets", case).status_code == 200
     assert session_client.get(case.path).status_code == 200
+
+
+def test_org_settings_creates_a_venue_and_requires_the_scope(
+    organization: Organization, oauth_app: OAuthApplication
+) -> None:
+    """``org:settings`` reaches the venues controller; without it the route is 403 ``insufficient_scope``."""
+    case = Case("POST", f"/api/organization-admin/{organization.slug}/venues", {"name": "Hall"}, 201)
+    denied = _request(organization.owner, oauth_app, "org:read", case)
+    assert denied.status_code == 403, denied.content
+    assert 'scope="org:settings"' in denied["WWW-Authenticate"], denied["WWW-Authenticate"]
+    granted = _request(organization.owner, oauth_app, "org:read org:settings", case)
+    assert granted.status_code == 201, granted.content
+    assert organization.venues.filter(name="Hall").exists()
+
+
+def test_update_contact_email_refuses_app_tokens(organization: Organization, oauth_app: OAuthApplication) -> None:
+    """Redirecting the organization's contact mail is session-only, even with every scope."""
+    case = Case(
+        "POST", f"/api/organization-admin/{organization.slug}/update-contact-email", {"email": "x@example.com"}, 200
+    )
+    response = _request(organization.owner, oauth_app, " ".join(sorted(SCOPES)), case)
+    assert response.status_code == 401, response.content
+
+
+def test_get_event_admin_needs_org_events_for_an_app_token(
+    organization: Organization, oauth_app: OAuthApplication, oauth_event: t.Any
+) -> None:
+    """``GET /event-admin/{id}`` is gated by ``invite_to_event`` (``org:events``) on top of ``org:read``."""
+    case = Case("GET", f"/api/event-admin/{oauth_event.id}", None, 200)
+    owner = organization.owner
+    denied = _request(owner, oauth_app, "org:read org:tickets", case)
+    assert denied.status_code == 403, denied.content
+    assert 'scope="org:events"' in denied["WWW-Authenticate"], denied["WWW-Authenticate"]
+
+    granted = _request(owner, oauth_app, "org:read org:events", case)
+    assert granted.status_code == 200, granted.content
+    assert granted.json()["id"] == str(oauth_event.id)
+
+
+FINANCIAL_KEYS = ("stripe_account_id", "stripe_account_email", "vat_id", "tax_registration_number", "billing_name")
+
+
+def test_the_full_org_edit_is_session_only(
+    organization: Organization, oauth_app: OAuthApplication, session_client: Client
+) -> None:
+    """``PUT /organization-admin/{slug}`` echoes the financial identity and carries membership-policy fields.
+
+    An app token with ``org:settings`` must not reach it (401), while the session owner keeps it (200).
+    """
+    case = Case("PUT", f"/api/organization-admin/{organization.slug}", {"visibility": "public"}, 200)
+    response = _request(organization.owner, oauth_app, " ".join(sorted(SCOPES)), case)
+    assert response.status_code == 401, response.content
+    organization.refresh_from_db()
+    assert organization.visibility != Organization.Visibility.PUBLIC
+
+    owner_response = session_client.put(case.path, data=json.dumps(case.body), content_type="application/json")
+    assert owner_response.status_code == 200, owner_response.content
+    organization.refresh_from_db()
+    assert organization.visibility == Organization.Visibility.PUBLIC
+
+
+def test_the_profile_edit_is_app_token_safe(organization: Organization, oauth_app: OAuthApplication) -> None:
+    path = f"/api/organization-admin/{organization.slug}/profile"
+    Organization.objects.filter(pk=organization.pk).update(
+        stripe_account_id="acct_secret", vat_id="DE123456789", billing_name="Legal Name GmbH"
+    )
+    case = Case("PATCH", path, {"description": "New words"}, 200)
+    response = _request(organization.owner, oauth_app, "org:read org:settings", case)
+    assert response.status_code == 200, response.content
+    organization.refresh_from_db()
+    assert organization.description == "New words"
+    body = response.json()
+    leaked = [k for k in body if k.startswith(("billing_", "vat_", "tax_", "stripe_"))]
+    assert not leaked and "acct_secret" not in response.content.decode(), leaked
+
+    denied = _request(organization.owner, oauth_app, "org:read", case)
+    assert denied.status_code == 403, denied.content
+    assert 'scope="org:settings"' in denied["WWW-Authenticate"], denied["WWW-Authenticate"]
+
+
+def test_the_profile_edit_ignores_money_and_membership_policy_fields(
+    organization: Organization, oauth_app: OAuthApplication
+) -> None:
+    Organization.objects.filter(pk=organization.pk).update(
+        membership_payment_instructions="Pay the treasurer",
+        revenue_report_cadence=Organization.RevenueReportCadence.NONE,
+    )
+    case = Case(
+        "PATCH",
+        f"/api/organization-admin/{organization.slug}/profile",
+        {
+            "description": "Fine",
+            "membership_payment_instructions": "Pay the attacker",
+            "revenue_report_cadence": "weekly",
+            "membership_grace_period_days": 99,
+        },
+        200,
+    )
+    response = _request(organization.owner, oauth_app, "org:read org:settings", case)
+    assert response.status_code == 200, response.content
+    organization.refresh_from_db()
+    assert organization.membership_payment_instructions == "Pay the treasurer"
+    assert organization.revenue_report_cadence == Organization.RevenueReportCadence.NONE
+    assert organization.membership_grace_period_days != 99
+
+
+def test_the_profile_edit_rejects_null_for_a_required_field(
+    organization: Organization, oauth_app: OAuthApplication
+) -> None:
+    case = Case("PATCH", f"/api/organization-admin/{organization.slug}/profile", {"visibility": None}, 422)
+    assert _request(organization.owner, oauth_app, "org:read org:settings", case).status_code == 422
+
+
+def test_the_profile_edit_works_for_a_session_owner_and_refuses_non_staff(
+    organization: Organization, session_client: Client, revel_user_factory: t.Any
+) -> None:
+    path = f"/api/organization-admin/{organization.slug}/profile"
+    response = session_client.patch(
+        path, data=json.dumps({"description": "By session"}), content_type="application/json"
+    )
+    assert response.status_code == 200, response.content
+    organization.refresh_from_db()
+    assert organization.description == "By session"
+
+    stranger = revel_user_factory()
+    stranger_client = Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(stranger).access_token}")  # type: ignore[attr-defined]
+    denied = stranger_client.patch(path, data=json.dumps({"description": "Nope"}), content_type="application/json")
+    assert denied.status_code in {403, 404}, denied.content
+    organization.refresh_from_db()
+    assert organization.description == "By session"

@@ -64,6 +64,7 @@ The table is the contract; the wording is what the user reads before approving.
 | `offline_access` | Stay connected |
 | `me:read` | See your profile, tickets, RSVPs, memberships, invoices and payments |
 | `org:read` | See your organizations, events and settings |
+| `org:settings` | Edit your organization's profile, branding, tags, venues, seating layouts and resources |
 | `org:events` | Create, edit and delete events and event series, send invitations, and see attendee lists |
 | `org:tickets` | Manage ticket tiers, tickets, discount codes and seating, issue refunds, and see attendee details and revenue |
 | `org:checkin` | Check attendees in |
@@ -90,6 +91,12 @@ Six things to know:
   must request `org:read` alongside it, or every organizer call fails with
   `insufficient_scope` naming `org:read`. It is the scope that lets an app onto the organizer
   surface at all.
+- **`org:settings` edits the organization itself.** It covers the profile (through
+  `PATCH /organization-admin/{slug}/profile`), branding, logo and cover art, tags, venues (with
+  sectors and seats) and resources. It does **not** cover where the organization's contact mail
+  goes (`POST /organization-admin/{slug}/update-contact-email`), nor the full
+  `PUT /organization-admin/{slug}`, which returns billing and tax data and sets membership policy,
+  payment instructions and the revenue report cadence. Both are first-party only (see below). Changing staff permissions stays owner-only and first-party.
 - **`org:tickets` really does include money.** Beyond tiers and attendee lists it covers
   discount codes, seating, box-office sales, per-event revenue and **real Stripe refunds**,
   because they share one staff permission key. Request it only if you need it. It is also
@@ -186,6 +193,8 @@ both directions (`src/oauth/tests/test_scope_docs.py`).
 |---|---|
 | `GET /organization-admin/{slug}` | Returns the organization's financial identity (Stripe, VAT), which `org:read` does not promise |
 | `POST /organization-admin/{slug}/verify-contact-email` | Changes a verified identity |
+| `POST /organization-admin/{slug}/update-contact-email` | Redirects where the organization's contact mail goes and sends a verification email |
+| `PUT /organization-admin/{slug}` | Returns billing, tax and Stripe identity and sets membership policy; app tokens edit the profile through its `/profile` sub-route (profile fields only) |
 | `POST /organization-admin/{slug}/stripe/connect`, `POST /organization-admin/{slug}/stripe/account/verify` | Owner-only Stripe onboarding |
 | `POST /organization-admin/{slug}/staff/{user_id}`, `DELETE /organization-admin/{slug}/staff/{user_id}`, `PUT /organization-admin/{slug}/staff/{user_id}/permissions` | Owner-only; granting or changing staff powers |
 | `PUT /account/me`, `PUT /account/language`, `POST /account/me/upload-profile-picture`, `DELETE /account/me/delete-profile-picture` | Account writes; `me:read` only reads your profile |
@@ -270,19 +279,42 @@ Identify users by `sub` (a stable UUID). Email addresses change.
 
 ## Connecting an MCP host
 
-Point the host at the API origin (`https://api.letsrevel.io`) and it does the rest:
+Revel runs an MCP server at **`POST {API origin}/mcp`** (for example
+`https://api.letsrevel.io/mcp`). Add that URL to the host as a remote MCP server (in Claude: a
+custom connector). A browser-based host must have its origin in `CORS_ALLOWED_ORIGINS`: `/mcp` answers `403` to
+any other `Origin` (a request without an `Origin` header passes). If a hosted client gets a `403` from `/mcp`, check this first: the refused origin is logged as `mcp_origin_refused`. The host then does the rest:
 
-1. It calls an API route without a token, gets `401` with
-   `WWW-Authenticate: Bearer resource_metadata="…"` (no `error` attribute, per RFC 6750 §3.1;
-   a rejected token gets `error="invalid_token"` as well), and follows that to
-   `/.well-known/oauth-protected-resource` and then the AS metadata.
+1. It calls `/mcp` without a token and gets `401` with
+   `WWW-Authenticate: Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"`
+   (no `error` attribute, per RFC 6750 §3.1; a rejected token gets `error="invalid_token"` as
+   well). It follows that to the protected-resource metadata (`resource` = `{issuer}/mcp`) and
+   then to the AS metadata. The root `/.well-known/oauth-protected-resource` still describes the
+   whole API.
 2. It registers itself at `/o/register` (RFC 7591) and receives a `client_id` plus a
    registration access token for RFC 7592 read/update/delete at `/o/register/{client_id}`.
    Dynamically registered clients have no owner and are never auto-`verified`; an
    unused one is pruned after `OAUTH_DCR_UNUSED_TTL_HOURS` (default 24), and registration is
    IP-throttled with a daily instance-wide cap (`Registration cap reached.` = `429`).
+   Client ID metadata documents (CIMD) are not supported; hosts fall back to DCR.
 3. It opens the consent screen in a browser, the user approves, and it completes the PKCE
-   exchange above.
+   exchange above. A token issued with `resource={issuer}/mcp` works on `/mcp` only, not on the
+   REST API.
+
+How the MCP server behaves ([ADR-0022](../adr/0022-mcp-endpoint.md)):
+
+- Stateless JSON-RPC 2.0, protocol `2025-06-18`, plain JSON responses: one message per
+  request (no batching, no SSE, `Mcp-Session-Id` ignored). `GET` gets `405`.
+- Only app tokens. A session JWT or an impersonation JWT gets `401`.
+- Each tool runs one REST route in process, with that route's scopes and permissions. A tool
+  that the token's scopes do not cover returns an error result (`isError`) with the route's
+  `403` detail.
+- No tool returns personal data of attendees or other people, and no tool reads or evaluates
+  questionnaire submissions.
+- Tools that notify people, make something public or start sales need `confirm: true`. Without
+  it they return a preview (`"preview": true`, `"will_happen": …`) and change nothing.
+- Set `MCP_ENABLED=false` to turn the endpoint off (`404`). Set `MCP_WRITE_TOOLS=false` to hide and
+  refuse every write tool (read tools stay). Both default to `true`. `/mcp` also returns `404` while the provider is off.
+  `GET /api/version` reports `features.mcp`.
 
 Only a subset of the API accepts app tokens — organizer admin, dashboard, polls,
 questionnaires and the attendee-side routes behind `me:` scopes. Anything else refuses an app

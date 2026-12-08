@@ -68,8 +68,13 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
     @route.put(
         "",
         url_name="edit_organization",
+        # Session-only, like ``get_organization`` above (R-101): the response is
+        # ``OrganizationAdminDetailSchema`` (financial identity) and the body carries membership-policy
+        # and report-cadence fields that the service gates on the user's role, not the token's scopes.
+        # App tokens edit the profile through ``update_organization_profile`` below.
+        auth=I18nJWTAuth(),
         response=schema.OrganizationAdminDetailSchema,
-        permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
+        permissions=[OrganizationPermission("edit_organization")],
     )
     def update_organization(self, slug: str, payload: schema.OrganizationEditSchema) -> models.Organization:
         """Update organization by slug.
@@ -80,6 +85,24 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
 
         Note: contact_email cannot be updated through this endpoint.
         Use the update-contact-email endpoint instead for email changes.
+        """
+        organization = self.get_one(slug)
+        return organization_service.update_organization(organization, payload, requester=self.user())
+
+    @route.patch(
+        "/profile",
+        url_name="update_organization_profile",
+        response=schema.OrganizationRetrieveSchema,
+        permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
+    )
+    def update_organization_profile(
+        self, slug: str, payload: schema.OrganizationProfileEditSchema
+    ) -> models.Organization:
+        """Edit the organization's public profile (partial update).
+
+        This is the app-token-safe edit route. The response is ``OrganizationRetrieveSchema``, which
+        carries no financial identity (no VAT, billing or Stripe account fields), and the body has no
+        money or membership-policy fields. Use ``PUT /organization-admin/{slug}`` (session only) for those.
         """
         organization = self.get_one(slug)
         return organization_service.update_organization(organization, payload, requester=self.user())
@@ -125,7 +148,10 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         "/update-contact-email",
         url_name="update_contact_email",
         response={200: schema.OrganizationRetrieveSchema},
-        permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
+        # Session-only: this redirects where the organization's contact mail goes and sends a
+        # verification email. ``org:settings`` is an integration scope; this is not an app-token action.
+        auth=I18nJWTAuth(),
+        permissions=[OrganizationPermission("edit_organization")],
     )
     def update_contact_email(self, slug: str, payload: EmailSchema) -> models.Organization:
         """Update organization contact email with verification.

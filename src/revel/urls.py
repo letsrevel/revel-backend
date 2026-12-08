@@ -24,6 +24,7 @@ from django.urls import include, path, reverse
 
 from api.api import api
 from common.observability.views import metrics_view
+from mcp_server.views import mcp_view
 
 admin.site.name = f"{settings.SITE_NAME} v{settings.VERSION}"
 admin.site.index_title = f"Welcome to {settings.SITE_NAME} v{settings.VERSION} Admin"
@@ -44,6 +45,8 @@ urlpatterns = [
     # Prometheus metrics endpoint. Caddy returns 404 on the public domain.
     # Same route name as django_prometheus, which the alert rules exclude by view name.
     path("metrics", metrics_view, name="prometheus-django-metrics"),
+    # MCP (JSON-RPC over POST). No trailing slash: APPEND_SLASH only redirects when the slashless path does not resolve.
+    path("mcp", mcp_view, name="mcp"),
 ]
 
 if settings.ADMIN_URL:  # pragma: no cover

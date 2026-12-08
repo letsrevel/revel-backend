@@ -1,0 +1,182 @@
+"""Event tools: read, create, edit, status changes, tags."""
+
+from mcp_server.catalog.base import (
+    EVENT,
+    ORG,
+    always,
+    read,
+    when_any,
+    write,
+)
+from mcp_server.tool import Tool
+
+PUBLISH_NOTICE = (
+    "Publishes the event: it becomes visible and purchasable, and staff, members (public events), invitees, "
+    "ticket holders and followers are notified."
+)
+UNPUBLISH_NOTICE = "Moves the event back to draft: it disappears for everyone except staff and sales stop."
+CLOSE_NOTICE = "Closes the event: ticket sales and sign-ups stop. The event stays visible."
+CANCEL_NOTICE = (
+    "Cancels the event: participants and staff are notified and pending waitlist offers are revoked. "
+    "This tool never refunds tickets."
+)
+UPDATE_NOTICE = (
+    "Changes a field that attendees see: staff and participants are notified of the update, and a change of "
+    "`visibility` can expose the event publicly. Closing the waitlist revokes pending waitlist offers. More "
+    "capacity (`max_attendees` or `venue_id`) sends offers to people on the waitlist, and `event_type` can open "
+    "attendance."
+)
+
+#: Event fields whose change notifies participants (or changes who can see the event).
+NOTIFYING_EVENT_FIELDS = (
+    "name",
+    "start",
+    "end",
+    "address",
+    "city_id",
+    "visibility",
+    "visibility_settings",
+    "is_open_ended",
+    "waitlist_open",
+    "max_attendees",
+    "venue_id",
+    "event_type",
+)
+
+_STATUS_HIDDEN = frozenset({"cancellation_reason"})
+
+EVENT_TOOLS: tuple[Tool, ...] = (
+    read(
+        "get_event",
+        "Get an event (organizer view)",
+        f"Full detail of one event of your organization, drafts included. {EVENT}",
+        "get_event_admin",
+    ),
+    read(
+        "list_my_events",
+        "List my events",
+        "List upcoming events of the organizations you own or staff, drafts included. Filter by `organization` "
+        "(an organization id from list_my_organizations), `search` or `include_past`. Read `id` for other tools.",
+        "dashboard_events",
+    ),
+    read(
+        "search_public_events",
+        "Search public events",
+        "Search the public events anyone can see. No sign-in data is used.",
+        "list_events",
+        anonymous=True,
+    ),
+    read(
+        "get_public_event",
+        "Get a public event",
+        "Public detail of one OPEN event, as an anonymous visitor sees it. Drafts are not visible here: use "
+        "get_event for those.",
+        "get_event",
+        anonymous=True,
+    ),
+    write(
+        "create_event",
+        "Create a draft event",
+        f"Create an event in an organization. It is always a DRAFT: nothing is public and nobody is notified. "
+        f"{ORG} Then add ticket tiers, then call publish_event. Send `visibility` and `event_type` explicitly.",
+        "create_event",
+        "POST",
+        hidden=frozenset({"status"}),
+    ),
+    write(
+        "update_event",
+        "Update an event",
+        f"Change fields of an event. Send only what changes. {EVENT} Changing the name, times, address, city, "
+        "visibility or waitlist needs confirm=true after the user agrees to the preview.",
+        "edit_event",
+        "PUT",
+        confirm=when_any(UPDATE_NOTICE, *NOTIFYING_EVENT_FIELDS),
+    ),
+    write(
+        "update_event_schedule",
+        "Update the event schedule",
+        f"Replace the sessions (agenda) of an event. {EVENT}",
+        "update_event_schedule",
+        "PUT",
+    ),
+    write(
+        "update_event_slug",
+        "Change the event slug",
+        f"Change the URL slug of an event. {EVENT}",
+        "edit_event_slug",
+        "PATCH",
+    ),
+    write(
+        "duplicate_event",
+        "Duplicate an event",
+        f"Copy an event (tiers included) under a new name and start. The copy is a DRAFT. {EVENT}",
+        "duplicate_event",
+        "POST",
+        idempotent=False,
+    ),
+    write(
+        "publish_event",
+        "Publish event",
+        f"Open a draft event: it becomes visible and tickets go on sale. {EVENT} Do it last, after the tiers "
+        "exist. Needs confirm=true after the user agrees to the preview.",
+        "update_event_status",
+        "POST",
+        idempotent=True,
+        fixed={"status": "open", "refund_tickets": False},
+        hidden=_STATUS_HIDDEN,
+        confirm=always(PUBLISH_NOTICE),
+    ),
+    write(
+        "unpublish_event",
+        "Unpublish event",
+        f"Move an event back to draft: it is hidden from the public. {EVENT} Needs confirm=true.",
+        "update_event_status",
+        "POST",
+        destructive=True,
+        idempotent=True,
+        fixed={"status": "draft", "refund_tickets": False},
+        hidden=_STATUS_HIDDEN,
+        confirm=always(UNPUBLISH_NOTICE),
+    ),
+    write(
+        "close_event",
+        "Close event",
+        f"Close an event: sales and sign-ups stop. {EVENT} Needs confirm=true.",
+        "update_event_status",
+        "POST",
+        destructive=True,
+        idempotent=True,
+        fixed={"status": "closed", "refund_tickets": False},
+        hidden=_STATUS_HIDDEN,
+        confirm=always(CLOSE_NOTICE),
+    ),
+    write(
+        "cancel_event",
+        "Cancel event",
+        f"Cancel an event and tell the participants. Optional `cancellation_reason`. {EVENT} No refund is "
+        "made by this tool. Needs confirm=true.",
+        "update_event_status",
+        "POST",
+        destructive=True,
+        idempotent=True,
+        fixed={"status": "cancelled", "refund_tickets": False},
+        confirm=always(CANCEL_NOTICE),
+    ),
+    write(
+        "add_event_tags",
+        "Add event tags",
+        f"Add tags to an event. {EVENT}",
+        "add_event_tags",
+        "POST",
+        idempotent=True,
+    ),
+    write(
+        "remove_event_tags",
+        "Remove event tags",
+        f"Remove tags from an event. {EVENT}",
+        "remove_event_tags",
+        "POST",
+        destructive=True,
+        idempotent=True,
+    ),
+)

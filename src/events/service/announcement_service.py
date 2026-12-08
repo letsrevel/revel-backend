@@ -166,6 +166,28 @@ def _apply_event_id_update(announcement: Announcement, event_id: UUID | None) ->
     announcement.event = event
 
 
+_TARGETING_FIELDS = ("event_id", "target_all_members", "target_staff_only")
+
+
+def _reset_targeting_if_sent(
+    announcement: Announcement, update_data: dict[str, t.Any], tier_ids: list[UUID] | None
+) -> bool:
+    """Reset the event and flag targets when the payload sets a targeting option.
+
+    Targeting options are mutually exclusive and the schema guarantees exactly one is enabled in such a payload,
+    so it replaces the whole audience. The tiers are cleared by the caller.
+
+    Returns:
+        Whether the payload sets a targeting option.
+    """
+    sent = any(update_data.get(key) is not None for key in _TARGETING_FIELDS) or bool(tier_ids)
+    if sent:
+        announcement.event = None
+        announcement.target_all_members = False
+        announcement.target_staff_only = False
+    return sent
+
+
 @transaction.atomic
 def update_announcement(
     announcement: Announcement,
@@ -193,6 +215,8 @@ def update_announcement(
     # Resolved before any write: a handled error does not roll back under ATOMIC_REQUESTS.
     new_tiers = _resolve_target_tiers(announcement.organization, tier_ids) if tier_ids else []
 
+    targeting_sent = _reset_targeting_if_sent(announcement, update_data, tier_ids)
+
     if "event_id" in update_data:
         _apply_event_id_update(announcement, update_data.pop("event_id"))
 
@@ -202,6 +226,8 @@ def update_announcement(
             announcement.target_tiers.set(new_tiers)
         else:
             announcement.target_tiers.clear()
+    elif targeting_sent:
+        announcement.target_tiers.clear()
 
     # Update remaining fields
     for field, value in update_data.items():

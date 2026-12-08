@@ -52,6 +52,15 @@ SCOPES: dict[str, Scope] = dict(
         # ``org:read`` is therefore enforced solely by ``RequireScope`` on the switched
         # controllers, never by ``scope_allows()``.
         _s("org:read", _("See your organizations, events and settings"), "org", "view_organization_details"),
+        # ``edit_organization`` gates the org profile, branding, tags, venues, seating layouts
+        # and resources. Routes that redirect money, ownership, identity or email stay
+        # session-only by their own ``auth=I18nJWTAuth()`` pin (e.g. ``update_contact_email``).
+        _s(
+            "org:settings",
+            _("Edit your organization's profile, branding, tags, venues, seating layouts and resources"),
+            "org",
+            "edit_organization",
+        ),
         _s(
             "org:events",
             _("Create, edit and delete events and event series, send invitations, and see attendee lists"),
@@ -112,7 +121,7 @@ SCOPES: dict[str, Scope] = dict(
 )
 
 # Keys deliberately unreachable through any app token in v1 (spec §7.1).
-UNSCOPED_KEYS: frozenset[PermissionKey] = frozenset({"edit_organization", "manage_webhooks"})
+UNSCOPED_KEYS: frozenset[PermissionKey] = frozenset({"manage_webhooks"})
 
 _KEY_TO_SCOPES: dict[str, frozenset[str]] = {}
 for _scope in SCOPES.values():

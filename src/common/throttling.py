@@ -247,6 +247,20 @@ class OAuthRegistrationThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonR
     rate = "10/hour"
 
 
+class McpIPThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """MCP endpoint, before authentication (300/min per IP)."""
+
+    scope = "mcp_ip"
+    rate = "300/min"
+
+
+class McpUserThrottle(DisableableThrottleMixin, UserRateThrottle):
+    """MCP tool calls (120/min per user)."""
+
+    scope = "mcp_user"
+    rate = "120/min"
+
+
 # ``BaseThrottle.wait()`` returns None when it cannot compute a delay (no recorded history,
 # or ``rate`` unset). One minute is the shortest window any OAuth throttle above uses, so it
 # is a safe floor for the RFC 6585 ``Retry-After`` hint rather than omitting the header.

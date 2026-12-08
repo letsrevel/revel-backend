@@ -9,12 +9,21 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- MCP server at `POST /mcp`, on by default. MCP hosts such as Claude and ChatGPT connect through the OAuth provider (dynamic client registration and PKCE) and act for the user. They can set up an organization end to end: organization profile, venues, events, ticket tiers, series and passes, discount codes, questionnaire definitions, membership tiers and plans, and announcements. Each tool runs an existing API route with that route's scopes and permissions. No tool returns attendee or member personal data or evaluates questionnaire submissions. Tools that notify people, publish something or start sales return a preview until the call carries `confirm: true`. No tool deletes anything. `MCP_ENABLED` turns the endpoint off and `MCP_WRITE_TOOLS` turns the write tools off. `GET /api/version` reports `features.mcp`. New protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` (#1750).
+- OAuth scope `org:settings`: an app token can edit the organization profile, branding, tags, venues, seating layouts and resources. The consent screen needs the new label. Membership policy, payment instructions and the revenue report cadence stay out of this scope (#1750).
+- `PATCH /api/organization-admin/{slug}/profile` edits the organization profile (description, visibility, contact method, city, social links) and returns the public organization fields. App tokens with `org:read` and `org:settings` use this route. The frontend must regenerate its API client (#1750).
+- `GET /api/event-admin/{event_id}` returns an event to its staff, drafts included. The frontend must regenerate its API client (#1750).
+
 ### Changed
 
 - Checkout: a paid ONLINE ticket with a flat price below 1.00 is charged as 1.00, as the series-pass quote already did. The VAT preview and the discount quote show the same amount. A price of 0 and the other payment methods are unchanged. Stored prices are unchanged (#1743).
+- `POST /api/organization-admin/{slug}/update-contact-email` and `PUT /api/organization-admin/{slug}` refuse app tokens. Only a signed-in session can change where the organization's mail goes, or use the full organization edit, which returns billing and tax data and sets membership policy (#1750).
 
 ### Fixed
 
+- Updating an announcement's audience now replaces the stored audience. Before, an update that set only one targeting option (for example all members) kept a stored event or tier target, and that older target won when the announcement was sent (#1750).
 - Email tasks (`send_email`, `send_account_email`, the guest RSVP and ticket confirmations, and the organization contact verification) no longer store their arguments in task results, so link tokens and email bodies stay out of the result table. Failures of these five tasks no longer show in the admin task-health panel (#1733).
 - Organization webhooks: a destination of an organization that changed owner stays under the new owner's review when a Revel admin lifts an admin lock on it, and the owner gets a notice. An ownership transfer keeps the earlier reason of an already-disabled destination, and a destination under review gets no admin-disable notice. The destination API has a new read-only field `owner_review_required` (#1747).
 - Webhooks: a drain checks a claimed delivery batch again just before the send, and skips it when its destination was disabled (#1746).

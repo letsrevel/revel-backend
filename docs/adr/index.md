@@ -61,6 +61,7 @@ What becomes easier or harder because of this change?
 | [ADR-0019](0019-calendar-aligned-membership-plans.md) | Calendar-aligned membership plans | Accepted |
 | [ADR-0020](0020-staff-originated-rows.md) | Staff-originated rows show only what staff supplied | Accepted |
 | [ADR-0021](0021-post-deploy-tasks.md) | Post-deploy tasks with a run record | Proposed |
+| [ADR-0022](0022-mcp-endpoint.md) | MCP endpoint by in-process dispatch to the REST API | Accepted |
 
 ---
 
