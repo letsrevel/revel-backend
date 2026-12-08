@@ -137,6 +137,8 @@ def _decode_inert_escapes(html_text: str) -> str:
 
 
 # Private-use stand-ins for the entities a user typed, so the fallback decode only touches escapes nh3 added.
+# Only &amp; &lt; &gt;: a stand-in for any other reference (e.g. "&#115;" in an href) would hide a scheme letter
+# from nh3's URL check and restore it afterwards. Other typed references may be decoded in this branch.
 _TYPED_ENTITY_RE = re.compile(r"&(?:amp|lt|gt);")
 _TYPED_TO_SENTINEL = {"&amp;": "", "&lt;": "", "&gt;": ""}
 _SENTINEL_TO_TYPED = {sentinel: entity for entity, sentinel in _TYPED_TO_SENTINEL.items()}

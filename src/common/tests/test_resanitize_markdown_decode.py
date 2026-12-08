@@ -207,3 +207,21 @@ def test_counts_and_legacy_left_lines(organization: Organization) -> None:
     assert "Changed 1 fields in 1 rows (3 rows checked)" in out
     assert "records" not in out
     assert "\n1 fields with legacy entities left unchanged" in out
+
+
+def test_row_changed_in_a_field_and_its_schedule_counts_once(organization: Organization) -> None:
+    event = _event_with_schedule(organization, "both", ["Q&amp;A"])
+    Event.objects.filter(pk=event.pk).update(description="Tom &amp; Jerry")
+    out = _run("--decode-entities", "--before", CUTOFF)
+    assert "Changed 2 fields in 1 rows" in out
+
+
+def test_skipped_models_are_listed_in_the_summary() -> None:
+    out = _run_all("--decode-entities", "--before", CUTOFF, "--dry-run")
+    assert "Skipped (no updated_at, run each with --model): accounts.RevelUser" in out
+
+
+def test_plain_resanitize_of_every_model_skips_abstract_and_migration_models() -> None:
+    """MarkdownField also registers abstract models (BaseQuestion) and the migration-state copies built in-process."""
+    out = _run_all("--dry-run")
+    assert "BaseQuestion" not in out

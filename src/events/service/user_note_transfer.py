@@ -49,6 +49,7 @@ def _merged_text(
             break
         piece = source.body[:cut]
         # Bodies hold plain "&" and "<" as typed (#1772): trim only a half-written entity or tag at the end.
+        # ponytail: a complete "R&D" or "a <b" right at the cut is also trimmed (a few characters, never more).
         piece = _HALF_ENTITY_RE.sub("", piece)
         piece = _HALF_TAG_RE.sub("", piece)
         # Sanitize the appended part on its own: it closes its own tags, so the target is never re-serialized.

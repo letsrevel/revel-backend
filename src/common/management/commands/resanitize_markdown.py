@@ -57,16 +57,26 @@ class _DecodeTally:
     """Counts of one decode pass (a model, or the whole run)."""
 
     processed: int = 0
-    rows: int = 0
     fields: int = 0
     legacy_left: int = 0
+    changed: set[tuple[str, t.Any]] = dc.field(default_factory=set)  # (model label, pk)
+
+    @property
+    def rows(self) -> int:
+        """Changed rows: a row changed in a plain field and in a JSON list counts once."""
+        return len(self.changed)
 
     def add(self, other: "_DecodeTally") -> None:
         """Add another tally into this one."""
         self.processed += other.processed
-        self.rows += other.rows
+        self.changed |= other.changed
         self.fields += other.fields
         self.legacy_left += other.legacy_left
+
+
+def _is_live_model(model_class: type[models.Model]) -> bool:
+    """MarkdownField also registers abstract models and migration-state copies; only real models hold rows."""
+    return not model_class._meta.abstract and model_class._meta.apps is apps
 
 
 def _has_updated_at(model_class: type[models.Model]) -> bool:
@@ -154,16 +164,18 @@ class Command(BaseCommand):
         """Decode every registered model, then clear the solo caches of the singletons that changed."""
         total = _DecodeTally()
         changed_models: list[type[models.Model]] = []
+        skipped: list[str] = []
         for model_class in [*registry, *(m for m in json_registry if m not in registry)]:
-            if model_class._meta.abstract:  # registered by the field itself; its concrete subclasses are listed too
-                continue
             fields = registry.get(model_class, [])
             json_fields = json_registry.get(model_class, [])
             names = [*fields, *(f"{f}[].{k}" for f, k in json_fields)]
             self.stdout.write(f"\n{_label(model_class)} ({', '.join(names)})")
-            if not _has_updated_at(model_class) and not named:
-                self.stdout.write("  skipped: no updated_at field (name it with --model to process all rows)")
-                continue
+            if not _has_updated_at(model_class):
+                if not named:
+                    self.stdout.write("  skipped: no updated_at field (name it with --model to process all rows)")
+                    skipped.append(_label(model_class))
+                    continue
+                self.stdout.write("  no updated_at field: all rows are processed")
             tally = self._decode_one(model_class, fields, json_fields, before, dry_run, verbose)
             self.stdout.write(f"  {tally.processed} processed, {tally.fields} fields changed in {tally.rows} rows")
             if tally.legacy_left:
@@ -171,6 +183,12 @@ class Command(BaseCommand):
             if tally.rows:
                 changed_models.append(model_class)
             total.add(tally)
+        self._finish_decode(total, changed_models, skipped, dry_run)
+
+    def _finish_decode(
+        self, total: _DecodeTally, changed_models: list[type[models.Model]], skipped: list[str], dry_run: bool
+    ) -> None:
+        """Clear the solo caches of the singletons that changed, then print the summary."""
         if not dry_run:
             for model_class in changed_models:
                 if issubclass(model_class, SingletonModel):
@@ -181,6 +199,10 @@ class Command(BaseCommand):
             self.style.SUCCESS(f"{action} {total.fields} fields in {total.rows} rows ({total.processed} rows checked)")
         )
         self.stdout.write(f"{total.legacy_left} fields with legacy entities left unchanged")
+        if skipped:
+            self.stdout.write(
+                self.style.WARNING(f"Skipped (no updated_at, run each with --model): {', '.join(skipped)}")
+            )
 
     def _decode_one(
         self,
@@ -219,14 +241,15 @@ class Command(BaseCommand):
             raise CommandError("--before must be an aware ISO-8601 datetime, e.g. 2026-12-08T12:00:00+00:00")
         return before
 
-    def _decode_queryset(self, model_class: type[models.Model], only: list[str]) -> models.QuerySet[t.Any]:
+    @staticmethod
+    def _decode_queryset(
+        model_class: type[models.Model], field_names: list[str], before: dt.datetime
+    ) -> models.QuerySet[t.Any]:
         """Rows to decode: those older than the cutoff, or all rows for a model without ``updated_at``."""
         queryset = model_class._default_manager.order_by()  # ordering is not needed for the stream
         if _has_updated_at(model_class):
-            only.append("updated_at")
-            return queryset  # the caller adds the cutoff filter
-        self.stdout.write("  no updated_at field: all rows are processed")
-        return queryset
+            queryset = queryset.filter(updated_at__lt=before)
+        return queryset.only("pk", *field_names)
 
     def _decode_model(
         self,
@@ -238,14 +261,11 @@ class Command(BaseCommand):
     ) -> _DecodeTally:
         """Decode legacy entities for the rows of one model; never prints field contents."""
         tally = _DecodeTally()
-        only = ["pk", *field_names]
-        queryset = self._decode_queryset(model_class, only)
-        if _has_updated_at(model_class):
-            queryset = queryset.filter(updated_at__lt=before)
+        queryset = self._decode_queryset(model_class, field_names, before)
         # Read-only stream first, writes after it: no commit while the cursor is open (docs/engineering-notes.md).
         # ponytail: keeps the pending changes in memory; fine for a one-off pass, batch by pk if a table gets huge.
         pending: list[tuple[t.Any, dict[str, str], dict[str, str]]] = []
-        for row in queryset.only(*only).iterator(chunk_size=500):
+        for row in queryset.iterator(chunk_size=500):
             tally.processed += 1
             old, changes, left = self._decode_row(row, field_names)
             tally.legacy_left += left
@@ -255,7 +275,7 @@ class Command(BaseCommand):
             # Write only if the row still holds what was read: an edit made during the run is never overwritten.
             if not dry_run and not model_class._default_manager.filter(pk=pk, **old).update(**changes):
                 continue
-            tally.rows += 1
+            tally.changed.add((_label(model_class), pk))
             tally.fields += len(changes)
             if verbose:
                 for name in changes:
@@ -305,12 +325,9 @@ class Command(BaseCommand):
     ) -> _DecodeTally:
         """Decode ``key`` of each dict in a JSON list field; the whole list is written back with compare-and-set."""
         tally = _DecodeTally()
-        only = ["pk", field_name]
-        queryset = self._decode_queryset(model_class, only)
-        if _has_updated_at(model_class):
-            queryset = queryset.filter(updated_at__lt=before)
+        queryset = self._decode_queryset(model_class, [field_name], before)
         pending: list[tuple[t.Any, list[t.Any], list[t.Any], int]] = []
-        for row in queryset.only(*only).iterator(chunk_size=500):
+        for row in queryset.iterator(chunk_size=500):
             tally.processed += 1
             items = getattr(row, field_name)
             if not isinstance(items, list):
@@ -324,7 +341,7 @@ class Command(BaseCommand):
                 **{field_name: new_items}
             ):
                 continue
-            tally.rows += 1
+            tally.changed.add((_label(model_class), pk))
             tally.fields += decoded_count
             if verbose:
                 self.stdout.write(f"    {model_class.__name__}(pk={pk}).{field_name}[].{key}")
@@ -341,7 +358,7 @@ class Command(BaseCommand):
             return {}
 
         if not target_model:
-            return registry
+            return {model: fields for model, fields in registry.items() if _is_live_model(model)}
 
         try:
             app_label, model_name = target_model.split(".")
