@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-08
+
 ### Added
 
 - MCP server at `POST /mcp`, on by default. MCP hosts such as Claude and ChatGPT connect through the OAuth provider (dynamic client registration and PKCE) and act for the user. They can set up an organization end to end: organization profile, venues, events, ticket tiers, series and passes, discount codes, questionnaire definitions, membership tiers and plans, and announcements. Each tool runs an existing API route with that route's scopes and permissions. No tool returns attendee or member personal data or evaluates questionnaire submissions. Tools that notify people, publish something or start sales return a preview until the call carries `confirm: true`. No tool deletes anything. `MCP_ENABLED` turns the endpoint off and `MCP_WRITE_TOOLS` turns the write tools off. `GET /api/version` reports `features.mcp`. New protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` (#1750).
