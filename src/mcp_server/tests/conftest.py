@@ -12,8 +12,12 @@ from oauth2_provider.models import AccessToken, set_token_value
 from pytest_django.fixtures import Settings
 
 from accounts.models import RevelUser
+from events.models import Organization
 from oauth.models import OAuthApplication
 from oauth.tests.conftest import oauth_app, oauth_provider, rsa_private_key_pem  # noqa: F401  (fixtures)
+
+if t.TYPE_CHECKING:
+    from mcp_server.tests.catalog_world import World
 
 ISSUER = "http://testserver"
 ALL_SCOPES = "org:read org:events org:tickets org:questionnaires org:announcements org:members org:settings me:read"
@@ -96,3 +100,11 @@ def token(verified_user: RevelUser, oauth_app: OAuthApplication) -> str:  # noqa
 @pytest.fixture
 def mcp(token: str) -> McpClient:
     return McpClient(token)
+
+
+@pytest.fixture
+def world(mcp: McpClient, organization: Organization) -> "World":
+    """A minimal organization built through the tools themselves."""
+    from mcp_server.tests.catalog_world import build_world  # deferred: catalog_world imports McpClient from here
+
+    return build_world(mcp, organization)
