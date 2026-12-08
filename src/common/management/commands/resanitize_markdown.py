@@ -157,6 +157,8 @@ class Command(BaseCommand):
             self._run_decode(registry, json_registry, before, dry_run, verbose, named=bool(target))
             return
 
+        if target and any(_is_history(model_class) for model_class in registry):
+            raise CommandError(f"{target} is a history mirror: audit rows are not re-sanitized")
         total_processed = 0
         total_changed = 0
         for model_class, field_names in registry.items():

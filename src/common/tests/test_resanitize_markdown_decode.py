@@ -248,8 +248,7 @@ def test_history_rows_are_decoded_but_not_resanitized() -> None:
     history = Legal.history.model
     row = history.objects.filter(id=legal.pk).latest("history_date")
     history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry <!-- c -->", updated_at=OLD)
-    _run_all(model="common.HistoricalLegal")  # the plain mode would strip the comment if it processed history
-    _run_all()
+    _run_all()  # the plain mode would strip the comment if it processed history
     assert history.objects.get(pk=row.pk).terms_and_conditions == "Tom &amp; Jerry <!-- c -->"
     history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry")
     _run_all("--decode-entities", "--before", CUTOFF)
@@ -273,9 +272,12 @@ def test_plan_history_rows_are_decoded(organization: Organization) -> None:
     )
     history = MembershipSubscriptionPlan.history.model
     row = history.objects.filter(id=plan.pk).latest("history_date")
-    history.objects.filter(pk=row.pk).update(description="Q&amp;A", updated_at=OLD)
+    history.objects.filter(pk=row.pk).update(description="Q&amp;A <!-- c -->", updated_at=OLD)
     out = _run_all()
-    assert "skipped, history mirror" in out
-    assert history.objects.get(pk=row.pk).description == "Q&amp;A"
+    assert "events.HistoricalMembershipSubscriptionPlan: skipped, history mirror" in out
+    assert history.objects.get(pk=row.pk).description == "Q&amp;A <!-- c -->"  # plain mode would strip the comment
+    with pytest.raises(CommandError, match="history mirror"):
+        _run_all(model="events.HistoricalMembershipSubscriptionPlan")
+    history.objects.filter(pk=row.pk).update(description="Q&amp;A")
     _run_all("--decode-entities", "--before", CUTOFF)
     assert history.objects.get(pk=row.pk).description == "Q&A"
