@@ -254,3 +254,28 @@ def test_history_rows_are_decoded_but_not_resanitized() -> None:
     history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry")
     _run_all("--decode-entities", "--before", CUTOFF)
     assert history.objects.get(pk=row.pk).terms_and_conditions == "Tom & Jerry"
+
+
+def test_plan_history_rows_are_decoded(organization: Organization) -> None:
+    """The plan mirror (a TimeStampedModel copy with two markdown fields) goes through the same decode pass."""
+    from decimal import Decimal
+
+    from events.models import MembershipSubscriptionPlan, MembershipTier
+
+    tier = MembershipTier.objects.create(organization=organization, name="Pro")
+    plan = MembershipSubscriptionPlan.objects.create(
+        tier=tier,
+        name="Monthly",
+        price=Decimal("10.00"),
+        currency="EUR",
+        period_unit=MembershipSubscriptionPlan.PeriodUnit.MONTH,
+        period_count=1,
+    )
+    history = MembershipSubscriptionPlan.history.model
+    row = history.objects.filter(id=plan.pk).latest("history_date")
+    history.objects.filter(pk=row.pk).update(description="Q&amp;A", updated_at=OLD)
+    out = _run_all()
+    assert "skipped, history mirror" in out
+    assert history.objects.get(pk=row.pk).description == "Q&amp;A"
+    _run_all("--decode-entities", "--before", CUTOFF)
+    assert history.objects.get(pk=row.pk).description == "Q&A"

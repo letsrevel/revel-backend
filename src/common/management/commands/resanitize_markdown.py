@@ -10,9 +10,10 @@ Data fix for #1772 (rows stored with ``&amp;``, ``&lt;`` and ``&gt;`` by the old
     python manage.py resanitize_markdown --decode-entities --before 2026-12-08T12:00:00+00:00
 
 ``--decode-entities`` needs ``--before`` (an aware ISO-8601 datetime, the deploy time of the fix). It touches only
-rows with ``updated_at`` before that time. A row changes only when decoding gives text that the old sanitizer maps
-back to the stored value and that the current sanitizer keeps as it is. It writes with ``update()``: no ``save()``,
-so no ``full_clean()`` and no ``updated_at`` bump. ``--verbose`` prints only ``Model(pk=...).field``.
+rows with ``updated_at`` before that time. Run it right after the deploy: a row re-saved later without editing its
+markdown keeps the legacy entities and is past the cutoff. A row changes only when decoding gives text that the old
+sanitizer maps back to the stored value and that the current sanitizer keeps as it is. It writes with ``update()``:
+no ``save()``, so no ``full_clean()`` and no ``updated_at`` bump. ``--verbose`` prints only ``Model(pk=...).field``.
 
 It also covers markdown stored inside JSON lists (for example the ``description`` of each ``Event.schedule`` item),
 registered with ``register_markdown_json_list``. A model without an ``updated_at`` field is skipped, unless
@@ -32,6 +33,7 @@ from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import models
 from django.utils.dateparse import parse_datetime
+from simple_history.models import HistoricalChanges
 from solo.models import SingletonModel
 
 from common.fields import get_markdown_field_registry, get_markdown_json_list_registry, sanitize_markdown
@@ -87,7 +89,7 @@ def _is_live_model(model_class: type[models.Model]) -> bool:
 
 def _is_history(model_class: type[models.Model]) -> bool:
     """A simple_history audit mirror (``HistoricalLegal``, ...)."""
-    return any(field.name == "history_id" for field in model_class._meta.fields)
+    return issubclass(model_class, HistoricalChanges)
 
 
 def _has_updated_at(model_class: type[models.Model]) -> bool:
@@ -158,7 +160,8 @@ class Command(BaseCommand):
         total_processed = 0
         total_changed = 0
         for model_class, field_names in registry.items():
-            if _is_history(model_class):  # audit rows keep what was stored at the time
+            if _is_history(model_class):
+                self.stdout.write(f"\n{_label(model_class)}: skipped, history mirror (audit rows are not re-sanitized)")
                 continue
             processed, changed = self._process_model(model_class, field_names, dry_run, verbose)
             total_processed += processed
