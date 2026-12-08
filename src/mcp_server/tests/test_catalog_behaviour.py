@@ -28,8 +28,10 @@ from events.models import (
     VenueSeat,
 )
 from events.models.misc import AdditionalResource
+from mcp_server import dispatch as mcp_dispatch
 from mcp_server import tools
 from mcp_server.catalog.base import COMMON_DROP, DROP_PREFIXES
+from mcp_server.dispatch import DispatchResult
 from mcp_server.tests.conftest import ALL_SCOPES, McpClient, make_token
 from mcp_server.tool import Tool
 from notifications.signals import notification_requested
@@ -459,6 +461,21 @@ def test_announcement_preview_has_the_count_and_the_audience_for_an_event(
     assert audience["target_tiers"] == []
     assert isinstance(out["details"]["count"], int)
     _assert_no_person(out)
+
+
+def test_announcement_preview_fails_closed_when_one_read_fails(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A preview that lost its recipient count is an error, never a normal-looking preview."""
+    real = mcp_dispatch.dispatch
+
+    def fake(request: t.Any, *, url_name: str, **kwargs: t.Any) -> DispatchResult:
+        if url_name == "get_announcement_recipient_count":
+            return DispatchResult(403, {"detail": "Nope."})
+        return real(request, url_name=url_name, **kwargs)
+
+    monkeypatch.setattr("mcp_server.tools.dispatch", fake)
+    out = world.mcp.call("send_announcement", {"slug": world.org.slug, "announcement_id": world.announcement})
+    assert out.get("isError") is True
+    assert out["structuredContent"] == {"status": 403, "detail": "Nope."}
 
 
 def test_announcement_preview_for_all_members_counts_them(world: World, revel_user_factory: t.Any) -> None:

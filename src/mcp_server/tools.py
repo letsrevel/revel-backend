@@ -343,13 +343,15 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
             )
         except NoReverseMatch:
             return _error(422, "A path argument has an invalid value.")
+        if not 200 <= read.status < 300:
+            # Fail closed: a preview without its facts (count, audience) must not lead to a confirm.
+            return CallOutcome({"status": read.status, "detail": _detail(read)}, True, read.status, False)
         status = read.status
-        if 200 <= read.status < 300:
-            data = _wrap(drop_keys(read.data, tool.drop))
-            if url_name == "get_announcement":
-                details["audience"] = _audience(data)
-            else:
-                details.update(data)
+        data = _wrap(drop_keys(read.data, tool.drop))
+        if url_name == "get_announcement":
+            details["audience"] = _audience(data)
+        else:
+            details.update(data)
     if details:
         out["details"] = budget.fit(details)
     return CallOutcome(out, False, status, True)
