@@ -33,7 +33,7 @@ def event(organization: Organization) -> Event:
     """Future-dated public event; require_ticket_names off so only the sale
     window is under test.
     """
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Sale Window Event",
         slug="sale-window-event",
@@ -43,12 +43,14 @@ def event(organization: Organization) -> Event:
         visibility=Event.Visibility.PUBLIC,
         require_ticket_names=False,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
 def guest_event(organization: Organization) -> Event:
     """Same as ``event``, but open to unauthenticated (guest) checkout."""
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Guest Sale Window Event",
         slug="guest-sale-window-event",
@@ -60,6 +62,8 @@ def guest_event(organization: Organization) -> Event:
         can_attend_without_login=True,
         max_attendees=100,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 class TestSaleWindowEnforcement:
