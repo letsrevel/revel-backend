@@ -9,10 +9,18 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- Ticket tiers: the default "General Admission" tier, which a ticketed event without tiers gets, starts with sales paused. Nobody can get a ticket from it until the organizer resumes its sales. An event created through the MCP connector gets no default tier, because the assistant adds its own tiers (#1766).
+- `DELETE /api/event-admin/{event_id}/ticket-tier/{tier_id}` refuses a tier that has an active, checked-in or cancelled ticket, with a 409 and a message: pause or hide the tier instead. A tier with no tickets, or only unfinished checkouts, is still deleted. The Django admin delete follows the same rule. The frontend must regenerate its API client (#1776).
+
 ### Fixed
 
 - Eligibility: after the application deadline, the check now uses the newest questionnaire submission, not the oldest. A user who retakes a rejected questionnaire and is approved can now access the event (#1759).
 - Markdown text (event, organization, questionnaire and other descriptions) is stored as typed: `&`, `<` and `>` no longer come back from the API and the MCP tools as `&amp;`, `&lt;` and `&gt;`, and `>` blockquotes and `&` in link URLs survive a save. Disallowed HTML is still removed. A new `resanitize_markdown --decode-entities --before <datetime>` option fixes the rows that were saved before, including schedule session descriptions and the change history of legal texts and plans. Models without `updated_at` (user bios) are skipped and listed; run them with `--model` (#1772).
+- Event notifications: a change to a draft event sends no "Event Updated". The person who changes or publishes an event gets no "Event Updated" or "New Event" for their own change; other staff still do (#1769).
+- OAuth: `/.well-known/oauth-authorization-server` lists only the grants we serve (`authorization_code`, `refresh_token`). It no longer lists the device code and client credentials grants (#1773).
+- Telegram: a system announcement shows each link once, as a link, and keeps the bullets of a list (#1775).
 
 ### Docs
 
