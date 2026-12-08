@@ -316,7 +316,7 @@ How the MCP server behaves ([ADR-0022](../adr/0022-mcp-endpoint.md)):
   that the token's scopes do not cover returns an error result (`isError`) with the route's
   `403` detail.
 - No tool returns personal data of attendees or other people, and no tool reads or evaluates
-  questionnaire submissions. The catalog has 100 tools, one per REST route.
+  questionnaire submissions. The catalog has 100 tools. Each tool runs one REST route.
 - Tools that notify people, make something public or start sales need `confirm: true`. Without
   it they return a preview (`"preview": true`, `"will_happen": …`) and change nothing.
 - Set `MCP_ENABLED=false` to turn the endpoint off (`404`). Set `MCP_WRITE_TOOLS=false` to hide and

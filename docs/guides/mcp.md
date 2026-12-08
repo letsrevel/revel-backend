@@ -10,7 +10,7 @@
     values and our [privacy policy](https://letsrevel.io/legal/privacy). Do those tasks in Revel.
 
     Aggregates are fine. For example, a tool can return a count, such as the number of people an announcement
-    would reach.
+    would reach. You can also send an announcement to a group. The assistant never sees who is in the group.
 
 This guide is for organizers. It explains how to connect an AI assistant to your Revel organization and what the
 assistant can do for you.
@@ -51,7 +51,7 @@ The server offers 100 tools. Most tools are in these areas:
 | Event series | Create series and recurring series. Edit the template and the recurrence. Pause, resume, generate or cancel occurrences. Check drift from the template. |
 | Tickets | Manage ticket tiers, series passes and discount codes. Block or release seats. |
 | Questionnaires | Build questionnaires: sections, questions and answer options. Duplicate them, set their status, assign them to events or series. |
-| Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats, price categories and organization resources. |
+| Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats and price categories. List and edit organization resources. |
 | Membership | Manage membership tiers and plans. |
 | Announcements | Write announcement drafts and check how many people they would reach. Send or schedule them. |
 
