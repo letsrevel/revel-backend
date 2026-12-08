@@ -15,7 +15,7 @@ These are the commands you will use most often during day-to-day development.
 
 | Command | Description |
 |---------|-------------|
-| `make setup` | Complete one-time setup: installs deps, copies `.env.example`, starts Docker, bootstraps database, starts server |
+| `make setup` | Complete one-time setup (first time only): installs deps, copies `.env.example` over any existing `.env`, recreates Docker services with `docker compose down -v` (deletes local DB data), bootstraps database, starts server |
 | `make run` | Start the Django development server (also generates test JWTs) |
 | `make run-e2e` | Start a prod-like gunicorn server behind PgBouncer, plus a Keycloak container for OIDC, for frontend E2E under load (see below) |
 | `make check` | Run **all** code quality checks (see below) |
@@ -39,7 +39,7 @@ These are the commands you will use most often during day-to-day development.
     does not serve Django static files, so admin/Swagger pages are unstyled — irrelevant for
     frontend E2E, which only hits `/api/*`. Tune load with `GUNICORN_WORKERS` / `GUNICORN_THREADS`.
 
-    `make run-e2e-daemon` is the same server daemonized (pid in `.e2e-gunicorn.pid`, log in `.e2e-gunicorn.log`); it kills any stale backend first and returns once `GET /api/version` answers. `make stop-e2e` stops it. `make e2e-seed` is the canonical E2E reseed: it recreates Keycloak, runs `reset_events`, then `seed`, then `bootstrap-tests` (in that order, never reorder), then `VACUUM ANALYZE`. These are normally driven from `revel-frontend` (`make e2e-setup` / `make e2e-run`).
+    `make run-e2e-daemon` is the same server daemonized (pid in `.e2e-gunicorn.pid`, log in `.e2e-gunicorn.log`); it kills any stale backend first and returns once `GET /api/version` answers. `make stop-e2e` stops it. `make e2e-seed` is the canonical E2E reseed: it recreates Keycloak, runs `migrate --no-input`, runs `reset_events`, then `seed`, then `bootstrap-tests` (in that order, never reorder), then `VACUUM ANALYZE`. These are normally driven from `revel-frontend` (`make e2e-setup` / `make e2e-run`).
 
 ## Code Quality and Formatting
 
@@ -55,6 +55,7 @@ These are the commands you will use most often during day-to-day development.
 | 6 | `make i18n-literals` | Verify user-facing error messages are translatable (`scripts/check_i18n_literals.py`) |
 | 7 | `make file-length` | Verify no source file exceeds 1,000 lines |
 | 8 | `make task-names` | Verify every `@shared_task` pins an explicit `name=` (`scripts/check_task_names.py`) |
+| 9 | `make compat-range` | Verify the frontend compatibility range (`scripts/compat_range.py`) |
 
 !!! info "Custom checks"
     `scripts/check_i18n_literals.py` rejects f-strings and untranslated literals in `HttpError(...)` and in exceptions mapped to HTTP handlers; `scripts/check_task_names.py` fails on a bare `@shared_task`. See [Code Style](../contributing/code-style.md).
@@ -205,8 +206,7 @@ make run              # Start the server
 ### Full reset when things go wrong
 
 ```bash
-make restart          # Nuke Docker + DB, start fresh
-make bootstrap        # Recreate schema + base data (includes migrate)
+make restart          # Nuke Docker + DB, regenerate migrations, run bootstrap (no separate make bootstrap needed)
 make run              # Start the server
 ```
 
@@ -216,6 +216,6 @@ make run              # Start the server
 ### Pre-commit checklist
 
 ```bash
-make check            # Format + lint + mypy + migration-check + i18n-check + i18n-literals + file-length + task-names
+make check            # Format + lint + mypy + migration-check + i18n-check + i18n-literals + file-length + task-names + compat-range
 make test             # (or make test-linear for sequential execution)
 ```

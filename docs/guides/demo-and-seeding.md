@@ -68,10 +68,11 @@ Runs `bootstrap_demo_video`, which seeds the five pre-arranged scenarios used to
 The canonical reseed for frontend E2E runs. It must run in exactly this order:
 
 1. Bring up PgBouncer and recreate the Keycloak container (a reused container keeps stale realm users).
-2. `reset_events --no-input`, which already re-runs `bootstrap_events` (a following `make bootstrap` would fail on duplicates).
-3. `make seed`, which must come before the next step because the seeder's payment and quantity sweeps are global and would mutate the test fixtures.
-4. `make bootstrap-tests`.
-5. `VACUUM ANALYZE`, because the reseed churns millions of rows and the planner otherwise picks slow plans.
+2. `migrate --no-input`, so a checkout that moved to a new release has the new schema.
+3. `reset_events --no-input`, which already re-runs `bootstrap_events` (a following `make bootstrap` would fail on duplicates).
+4. `make seed`, which must come before the next step because the seeder's payment and quantity sweeps are global and would mutate the test fixtures.
+5. `make bootstrap-tests`.
+6. `VACUUM ANALYZE`, because the reseed churns millions of rows and the planner otherwise picks slow plans.
 
 ### `make reset-events`
 

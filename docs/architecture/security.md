@@ -27,7 +27,7 @@ This approach strips **all** metadata (EXIF, IPTC, XMP) rather than selectively 
 
 ### When It Runs
 
-EXIF stripping happens during `model.save()` via `ExifStripMixin` (defined in `common/models.py`). Models that handle image uploads inherit from this mixin and declare `IMAGE_FIELDS`. The mixin's `save()` override calls `_strip_exif_from_image_fields()`, which processes each image field **before** the file is persisted to storage. For questionnaire file uploads, `strip_exif()` is called directly in the file service.
+EXIF stripping happens during `model.save()` via `ExifStripMixin` (defined in `common/models/base.py`). Models that handle image uploads inherit from this mixin and declare `IMAGE_FIELDS`. The mixin's `save()` override calls `_strip_exif_from_image_fields()`, which processes each image field **before** the file is persisted to storage. For questionnaire file uploads, `strip_exif()` is called directly in the file service.
 
 ---
 

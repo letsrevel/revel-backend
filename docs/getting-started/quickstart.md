@@ -50,8 +50,8 @@ That's it. The `setup` target handles everything else automatically.
     The setup command runs several steps in sequence:
 
     1. **Installs all dependencies** (production + development) via `uv sync` (also creates `.venv/` if needed)
-    2. **Copies `.env.example` to `.env`** for local configuration
-    3. **Restarts Docker services**: PostgreSQL (with PostGIS), Redis, ClamAV, and Mailpit
+    2. **Copies `.env.example` to `.env`** for local configuration (this overwrites an existing `.env`)
+    3. **Recreates Docker services** with `docker compose down -v` (this deletes the local database and volumes), then starts PostgreSQL (with PostGIS), Redis, ClamAV, and Mailpit
     4. **Bootstraps the database**: runs migrations, creates the admin user, and loads sample event data
     5. **Starts the Django development server** with observability disabled
 

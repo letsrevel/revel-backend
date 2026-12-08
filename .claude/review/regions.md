@@ -55,7 +55,7 @@ Line counts below are non-test, non-migration Python lines; keep each region und
 - debt focus: organization admin and model size; permission-check duplication across controllers; custom_domain_service (811 lines).
 
 ## events-org-comms-notes
-- globs: `src/events/service/announcement_service.py`, `src/events/service/org_nudge_service.py`, `src/events/service/admin_recap_service.py`, `src/events/service/user_note_service.py`, `src/events/service/user_note_transfer.py`, `src/events/controllers/organization_admin/announcements.py`, `src/events/controllers/organization_admin/user_notes.py`, `src/events/models/announcement.py`, `src/events/models/nudge.py`, `src/events/models/user_note.py`, `src/events/schema/announcement.py`, `src/events/schema/user_note.py`, `src/events/tasks/announcements.py`, `src/events/tasks/admin_recap.py`, `src/events/admin/announcement.py`, `src/events/admin/nudge.py`, `src/events/admin/user_note.py`
+- globs: `src/events/service/announcement_service.py`, `src/events/service/org_nudge_service.py`, `src/events/service/admin_recap_service.py`, `src/events/service/user_note_service.py`, `src/events/service/user_note_transfer.py`, `src/events/controllers/organization_admin/announcements.py`, `src/events/controllers/organization_admin/user_notes.py`, `src/events/models/announcement.py`, `src/events/models/nudge.py`, `src/events/models/user_note.py`, `src/events/schema/announcement.py`, `src/events/schema/user_note.py`, `src/events/tasks/announcements.py`, `src/webhooks/service/summaries.py`, `src/events/admin/announcement.py`, `src/events/admin/nudge.py`, `src/events/admin/user_note.py`
 - context: `src/notifications/service/**`, `docs/architecture/scheduled-announcements.md`
 - risk: MEDIUM
 - tier: sonnet

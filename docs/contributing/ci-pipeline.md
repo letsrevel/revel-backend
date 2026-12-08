@@ -10,7 +10,7 @@ translations, and test coverage.
 
 ### 1. Code Quality (`make check`)
 
-The `make check` command runs eight checks in sequence:
+The `make check` command runs nine checks in sequence:
 
 | Check | Tool | What It Does |
 |---|---|---|
@@ -22,6 +22,7 @@ The `make check` command runs eight checks in sequence:
 | **i18n literals** | custom | Ensures user-facing error messages are wrapped in `str(_(...))` (`scripts/check_i18n_literals.py`) |
 | **File length** | custom | Ensures no source file exceeds 1,000 lines |
 | **Task names** | custom | Ensures every `@shared_task` pins an explicit `name=` (`scripts/check_task_names.py`) |
+| **Compat range** | custom | Checks the frontend compatibility range (`scripts/compat_range.py`) |
 
 !!! tip "Run Locally First"
 
@@ -131,6 +132,6 @@ Waitlisted users are notified automatically when spots open up.
 
 Before opening a pull request, verify locally:
 
-- [ ] `make check`: format + lint + mypy + migration-check + i18n-check + i18n-literals + file-length + task-names
+- [ ] `make check`: format + lint + mypy + migration-check + i18n-check + i18n-literals + file-length + task-names + compat-range
 - [ ] `make test`: all tests pass with 90%+ coverage
 - [ ] No file exceeds 1,000 lines

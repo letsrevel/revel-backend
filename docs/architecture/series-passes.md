@@ -113,7 +113,7 @@ A pass must not bypass the event [eligibility pipeline](eligibility-pipeline.md)
 
 ## Payment split & VAT (online passes)
 
-`create_series_pass_checkout_session` (`src/events/service/stripe_service.py`):
+`create_series_pass_session` (`src/events/service/stripe_service.py`):
 
 - **One Stripe session**, a single line item at the locked-in quote price, `held_pass_id` in metadata, connected account + `application_fee_amount` as with regular checkouts.
 - **N `Payment` rows** — one per materialized ticket, all sharing the `stripe_session_id`. The total, the platform-fee gross, and the platform-fee VAT are each split **penny-exact** with `distribute_amount_across_items` (`vat_service`; remainder cents go to the first items, sums always reconcile).

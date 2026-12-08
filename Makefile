@@ -198,6 +198,7 @@ e2e-seed:
 	# carries admin-API users and stale realm JSON across runs. Recreating it (no
 	# volume) is the Keycloak equivalent of reset_events below.
 	docker compose -f compose.yaml -f docker-compose-e2e.yml up -d --wait --force-recreate keycloak
+	uv run python src/manage.py migrate --no-input
 	uv run python src/manage.py reset_events --no-input
 	$(MAKE) seed
 	$(MAKE) bootstrap-tests
