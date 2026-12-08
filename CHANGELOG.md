@@ -12,7 +12,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - Eligibility: after the application deadline, the check now uses the newest questionnaire submission, not the oldest. A user who retakes a rejected questionnaire and is approved can now access the event (#1759).
-- Markdown text (event, organization, questionnaire and other descriptions) is stored as typed: `&`, `<` and `>` no longer come back from the API and the MCP tools as `&amp;`, `&lt;` and `&gt;`, and `>` blockquotes and `&` in link URLs survive a save. Disallowed HTML is still removed. A new `resanitize_markdown --decode-entities --before <datetime>` option fixes the rows that were saved before, including schedule session descriptions. Models without `updated_at` (user bios) are skipped and listed; run them with `--model` (#1772).
+- Markdown text (event, organization, questionnaire and other descriptions) is stored as typed: `&`, `<` and `>` no longer come back from the API and the MCP tools as `&amp;`, `&lt;` and `&gt;`, and `>` blockquotes and `&` in link URLs survive a save. Disallowed HTML is still removed. A new `resanitize_markdown --decode-entities --before <datetime>` option fixes the rows that were saved before, including schedule session descriptions and the change history of legal texts and plans. Models without `updated_at` (user bios) are skipped and listed; run them with `--model` (#1772).
 
 ### Docs
 

@@ -17,8 +17,10 @@ so no ``full_clean()`` and no ``updated_at`` bump. ``--verbose`` prints only ``M
 It also covers markdown stored inside JSON lists (for example the ``description`` of each ``Event.schedule`` item),
 registered with ``register_markdown_json_list``. A model without an ``updated_at`` field is skipped, unless
 ``--model`` names it (then all its rows are processed). After a real run that changed rows, the django-solo cache
-of each changed singleton model (``Legal``, ``SiteSettings``) is cleared. The summary counts fields and rows, and
-reports the fields that still hold legacy entities because decoding them is not safe.
+of each changed singleton model (e.g. ``Legal``) is cleared. The summary counts fields and rows, and reports the
+fields that still hold legacy entities because decoding them is not safe. simple_history mirrors (e.g.
+``HistoricalLegal``) are decoded too, with the same cutoff, so a revert to an old version does not bring the
+entities back. The plain re-sanitize mode leaves them alone: audit rows keep what was stored.
 """
 
 import dataclasses as dc
@@ -78,9 +80,14 @@ class _DecodeTally:
 def _is_live_model(model_class: type[models.Model]) -> bool:
     """Models whose rows to process: not abstract and not a migration-state copy (MarkdownField registers both).
 
-    simple_history mirrors are processed too, so reverting to an old version does not bring the entities back.
+    simple_history mirrors pass: the decode pass fixes them too; the plain mode drops them with ``_is_history``.
     """
     return not model_class._meta.abstract and model_class._meta.apps is apps
+
+
+def _is_history(model_class: type[models.Model]) -> bool:
+    """A simple_history audit mirror (``HistoricalLegal``, ...)."""
+    return any(field.name == "history_id" for field in model_class._meta.fields)
 
 
 def _has_updated_at(model_class: type[models.Model]) -> bool:
@@ -151,6 +158,8 @@ class Command(BaseCommand):
         total_processed = 0
         total_changed = 0
         for model_class, field_names in registry.items():
+            if _is_history(model_class):  # audit rows keep what was stored at the time
+                continue
             processed, changed = self._process_model(model_class, field_names, dry_run, verbose)
             total_processed += processed
             total_changed += changed

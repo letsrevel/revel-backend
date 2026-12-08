@@ -238,3 +238,19 @@ def test_only_live_models_are_processed() -> None:
     assert command_module._is_live_model(Legal.history.model)  # history mirrors are decoded too
     assert not command_module._is_live_model(t.cast(t.Any, state_copy))
     assert not command_module._is_live_model(t.cast(t.Any, abstract))
+
+
+def test_history_rows_are_decoded_but_not_resanitized() -> None:
+    """The decode pass fixes history mirrors (a revert must not bring entities back); plain mode leaves them."""
+    legal = Legal.get_solo()
+    legal.terms_and_conditions = "x"
+    legal.save()
+    history = Legal.history.model
+    row = history.objects.filter(id=legal.pk).latest("history_date")
+    history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry <!-- c -->", updated_at=OLD)
+    _run_all(model="common.HistoricalLegal")  # the plain mode would strip the comment if it processed history
+    _run_all()
+    assert history.objects.get(pk=row.pk).terms_and_conditions == "Tom &amp; Jerry <!-- c -->"
+    history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry")
+    _run_all("--decode-entities", "--before", CUTOFF)
+    assert history.objects.get(pk=row.pk).terms_and_conditions == "Tom & Jerry"
