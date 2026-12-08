@@ -61,11 +61,13 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    - A tool that notifies people, makes something public, or starts sales has a `confirm`
      argument. Without `confirm: true`, the tool returns a preview and does nothing. Examples:
      publish, unpublish, close or cancel an event; event edits that notify participants;
-     recurring auto-publish; tiers, passes and plans that go on sale; questionnaire publish;
+     recurring auto-publish; tiers, passes and plans that go on sale; releasing blocked seats; questionnaire publish;
      sending or editing an announcement; screening settings of a questionnaire. The
      announcement preview shows the recipient count and the audience (title, all members,
      staff only, tier names, event), never names.
    - `create_event` cannot set a status, so events start as drafts. Cancelling never refunds.
+   - A questionnaire PUT tool that replaces every field (questions, options, sections) requires
+     every field, so an omitted field cannot silently reset scoring or order.
    - No deletes in v1 (owner rule, no exceptions): no tool maps to a `DELETE` route or to a
      route that deletes rows (for example bulk seat deletes or questionnaire unassignment).
      Deactivating or archiving goes through update routes.
@@ -84,7 +86,8 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    `MCP_ENABLED` is off or the OAuth provider is off. `GET /api/version` reports
    `features.mcp`.
 10. **Limits.** An IP throttle runs before auth, a per-user throttle on each `tools/call`, and the
-    route throttles still apply. Results are capped at about 40,000 characters, with long strings
+    route throttles still apply. A request with an `Origin` header that is not a CORS-allowed
+    origin gets `403` (logged as `mcp_origin_refused`); a request without `Origin` passes. Results are capped at about 40,000 characters, with long strings
     cut and ids kept. When that is not enough, lists are shortened, and the result says that items are missing. Logs record the tool, client, user, status and duration, never arguments or
     results.
 

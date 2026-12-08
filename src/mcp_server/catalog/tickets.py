@@ -1,5 +1,7 @@
 """Ticket tier, series pass, discount code and seating-override tools."""
 
+import typing as t
+
 from mcp_server.catalog.base import EVENT, ORG, SERIES, always, read, unless_true, write
 from mcp_server.tool import Tool
 
@@ -8,9 +10,19 @@ TIER_NOTICE = (
     "keep it off sale."
 )
 PASS_NOTICE = "Creates or changes a series pass that people can buy at once at this price."
+RELEASE_NOTICE = "Releases blocked seats: on an event that is on sale, people can buy them at once."
 PRICE_RULE = "An ONLINE (Stripe) tier needs a price of 1.00 or more."
 TIER = "`tier_id` is the tier id from list_ticket_tiers."
 CODE = "`code_id` is the discount code id from list_discount_codes."
+
+
+def _releases_seats(args: dict[str, t.Any]) -> str | None:
+    """Confirm when ``release_seat_ids`` is not an empty list (anything but a list fails closed)."""
+    released = args.get("release_seat_ids")
+    if released is None or released == []:
+        return None
+    return RELEASE_NOTICE
+
 
 TICKET_TOOLS: tuple[Tool, ...] = (
     read(
@@ -47,9 +59,10 @@ TICKET_TOOLS: tuple[Tool, ...] = (
         "block_seats",
         "Block or release seats",
         "Block seats of a seated event so nobody can buy them, or release blocked seats. Releasing seats puts "
-        f"them back on sale. {EVENT}",
+        f"them back on sale and needs confirm=true. {EVENT}",
         "event_seating_overrides",
         "PUT",
+        confirm=_releases_seats,
     ),
     read(
         "list_series_passes",

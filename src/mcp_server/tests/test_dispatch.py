@@ -101,6 +101,7 @@ def test_search_public_events_sends_no_authorization(
         return real(environ)
 
     monkeypatch.setattr(dispatch, "WSGIRequest", spy)
+    mcp.client.cookies["sessionid"] = "abc"
     result = mcp.call("search_public_events")
     assert "isError" not in result
     assert len(environs) == 1
@@ -121,7 +122,9 @@ def test_authenticated_tools_do_send_the_bearer(mcp: McpClient, monkeypatch: pyt
         return real(environ)
 
     monkeypatch.setattr(dispatch, "WSGIRequest", spy)
+    mcp.client.cookies["sessionid"] = "abc"
     mcp.call("list_my_organizations")
+    assert "HTTP_COOKIE" not in environs[0]
     assert environs[0]["HTTP_AUTHORIZATION"].startswith("Bearer ")
     assert environs[0]["REQUEST_METHOD"] == "GET"
     assert environs[0]["PATH_INFO"] == "/api/dashboard/organizations"
@@ -464,4 +467,18 @@ def test_non_json_route_body_is_not_echoed() -> None:
         parsed = dispatch._parse(response)
     assert parsed == {"detail": "The route returned a non-JSON response."}
     warning = next(entry for entry in logs if entry["event"] == "mcp_non_json_route_response")
-    assert "secret stack trace" in warning["body"] and warning["log_level"] == "warning"
+    assert warning["log_level"] == "warning" and warning["status"] == 500
+    assert warning["body_length"] == len(response.content)
+    assert "secret stack trace" not in str(parsed)
+    assert "secret stack trace" not in str(logs)
+
+
+def test_dispatch_does_not_resolve_the_location_when_the_route_ignores_it(
+    mcp: McpClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``outer.user_location or ...`` called ``__bool__``, which runs the GeoIP lookup for every tool call."""
+    lookups: list[str] = []
+    monkeypatch.setattr("geo.ip2.resolve_ip_to_point", lambda ip: lookups.append(ip))
+    result = mcp.call("list_my_organizations")
+    assert "isError" not in result
+    assert lookups == []

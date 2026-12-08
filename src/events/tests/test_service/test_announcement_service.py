@@ -407,6 +407,65 @@ class TestUpdateAnnouncement:
         updated.refresh_from_db()
         assert updated.target_all_members is True
 
+    def test_update_to_all_members_clears_the_event_target(
+        self,
+        org: Organization,
+        org_owner: RevelUser,
+        event: Event,
+    ) -> None:
+        """Switching an event-targeted announcement to all members drops the event."""
+        announcement = Announcement.objects.create(
+            organization=org, event=event, title="Event Announcement", body="Body", created_by=org_owner
+        )
+        member = OrganizationMember.objects.create(organization=org, user=org_owner)
+        non_attendee = OrganizationMember.objects.create(
+            organization=org, user=RevelUser.objects.create_user(username="m2", email="m2@example.com")
+        )
+
+        updated = announcement_service.update_announcement(
+            announcement, AnnouncementUpdateSchema(target_all_members=True)
+        )
+
+        updated.refresh_from_db()
+        assert updated.event is None
+        assert updated.target_all_members is True
+        recipients = set(announcement_service.get_recipients(updated))
+        assert {member.user, non_attendee.user} <= recipients
+
+    def test_update_to_staff_only_clears_the_tier_targets(
+        self,
+        org: Organization,
+        org_owner: RevelUser,
+    ) -> None:
+        """Switching a tier-targeted announcement to staff only drops the tiers."""
+        tier = MembershipTier.objects.create(organization=org, name="Gold")
+        announcement = Announcement.objects.create(organization=org, title="Tiered", body="Body", created_by=org_owner)
+        announcement.target_tiers.set([tier])
+
+        updated = announcement_service.update_announcement(
+            announcement, AnnouncementUpdateSchema(target_staff_only=True)
+        )
+
+        updated.refresh_from_db()
+        assert updated.target_staff_only is True
+        assert list(updated.target_tiers.all()) == []
+
+    def test_update_without_targeting_fields_keeps_the_audience(
+        self,
+        org: Organization,
+        org_owner: RevelUser,
+        event: Event,
+    ) -> None:
+        """A title-only update leaves the event target alone."""
+        announcement = Announcement.objects.create(
+            organization=org, event=event, title="Event Announcement", body="Body", created_by=org_owner
+        )
+
+        updated = announcement_service.update_announcement(announcement, AnnouncementUpdateSchema(title="New"))
+
+        updated.refresh_from_db()
+        assert updated.event == event
+
     def test_update_sent_announcement_raises_error(
         self,
         sent_announcement: Announcement,

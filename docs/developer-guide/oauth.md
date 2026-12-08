@@ -281,7 +281,8 @@ Identify users by `sub` (a stable UUID). Email addresses change.
 
 Revel runs an MCP server at **`POST {API origin}/mcp`** (for example
 `https://api.letsrevel.io/mcp`). Add that URL to the host as a remote MCP server (in Claude: a
-custom connector). The host then does the rest:
+custom connector). A browser-based host must have its origin in `CORS_ALLOWED_ORIGINS`: `/mcp` answers `403` to
+any other `Origin` (a request without an `Origin` header passes). If a hosted client gets a `403` from `/mcp`, check this first: the refused origin is logged as `mcp_origin_refused`. The host then does the rest:
 
 1. It calls `/mcp` without a token and gets `401` with
    `WWW-Authenticate: Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource/mcp"`

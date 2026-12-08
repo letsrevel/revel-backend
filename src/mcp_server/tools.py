@@ -168,10 +168,13 @@ def input_schema(tool: Tool) -> dict[str, t.Any]:
             "default": False,
             "description": "Set true only after the user has agreed to what the preview says.",
         }
+    required = [r for r in spec.required if r not in removed]
+    if tool.require_body:
+        required += [k for k in properties if spec.location.get(k) == "body" and k not in required]
     schema: dict[str, t.Any] = {
         "type": "object",
         "properties": properties,
-        "required": [r for r in spec.required if r not in removed],
+        "required": required,
         "additionalProperties": False,
     }
     if not schema["required"]:
@@ -256,12 +259,22 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
     if tool.confirm is None and "confirm" in args:
         return _error(422, "Unknown argument(s): confirm")
 
+    removed = set(tool.fixed) | tool.hidden
     refused = sorted(k for k in args if k in tool.hidden or k in tool.fixed)
     if refused:
         return _error(422, f"Argument(s) not allowed on this tool: {', '.join(refused)}")
     unknown = sorted(k for k in args if k not in spec.properties)
     if unknown:
         return _error(422, f"Unknown argument(s): {', '.join(unknown)}")
+
+    if tool.require_body:
+        missing = [k for k, where in spec.location.items() if where == "body" and k not in args and k not in removed]
+        if missing:
+            return _error(
+                422,
+                f"Missing argument(s): {', '.join(missing)}. This tool replaces every field: send the current "
+                "value of each field you keep (read get_questionnaire first).",
+            )
 
     notice = _notice(tool, args)
     if notice is not None and not confirmed:

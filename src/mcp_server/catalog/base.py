@@ -105,8 +105,12 @@ def write(
     hidden: frozenset[str] = frozenset(),
     confirm: Confirm | None = None,
     preview: tuple[tuple[str, tuple[str, ...]], ...] = (),
+    require_body: bool = False,
 ) -> Tool:
-    """A write tool. ``idempotent`` defaults to true for PUT, PATCH and DELETE."""
+    """A write tool. ``idempotent`` defaults to true for PUT, PATCH and DELETE.
+
+    ``require_body`` makes every body field required: for a PUT whose schema resets omitted fields to defaults.
+    """
     return Tool(
         name=name,
         title=title,
@@ -121,4 +125,5 @@ def write(
         hidden=hidden,
         confirm=confirm,
         preview=preview,
+        require_body=require_body,
     )

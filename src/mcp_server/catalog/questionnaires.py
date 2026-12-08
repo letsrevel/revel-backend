@@ -4,6 +4,7 @@ from mcp_server.catalog.base import read, when_any, when_equals, write
 from mcp_server.tool import Tool
 
 Q = "`org_questionnaire_id` is the questionnaire id from list_questionnaires."
+REPLACES = "This replaces every field: send the current value of each field you keep."
 PUBLISH_NOTICE = "Publishes the questionnaire: users can answer it from now on."
 SCREENING_NOTICE = "Changes how applicants are screened: the evaluation settings of the questionnaire change."
 
@@ -14,6 +15,7 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         "List the questionnaires of your organizations. Filter by `organization_id`, `event_id` or "
         "`event_series_id`. Read `id` for the other questionnaire tools.",
         "list_org_questionnaires",
+        drop=frozenset({"pending_evaluations_count"}),
     ),
     read(
         "get_questionnaire",
@@ -44,6 +46,7 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
             "llm_guidelines",
             "members_exempt",
             "questionnaire_type",
+            "per_event",
         ),
     ),
     write(
@@ -72,9 +75,10 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_questionnaire_section",
         "Update a questionnaire section",
-        f"Change a section. {Q} `section_id` is in get_questionnaire.",
+        f"Change a section. {Q} `section_id` is in get_questionnaire. {REPLACES}",
         "update_section",
         "PUT",
+        require_body=True,
     ),
     write(
         "create_multiple_choice_question",
@@ -86,9 +90,10 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_multiple_choice_question",
         "Update a multiple-choice question",
-        f"Change a multiple-choice question. {Q} `question_id` is in get_questionnaire.",
+        f"Change a multiple-choice question. {Q} `question_id` is in get_questionnaire. {REPLACES}",
         "update_mc_question",
         "PUT",
+        require_body=True,
     ),
     write(
         "create_multiple_choice_option",
@@ -100,9 +105,10 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_multiple_choice_option",
         "Update an answer option",
-        f"Change an option. {Q} `option_id` is in get_questionnaire.",
+        f"Change an option. {Q} `option_id` is in get_questionnaire. {REPLACES}",
         "update_mc_option",
         "PUT",
+        require_body=True,
     ),
     write(
         "create_free_text_question",
@@ -114,9 +120,10 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_free_text_question",
         "Update a free-text question",
-        f"Change a free-text question. {Q} `question_id` is in get_questionnaire.",
+        f"Change a free-text question. {Q} `question_id` is in get_questionnaire. {REPLACES}",
         "update_ft_question",
         "PUT",
+        require_body=True,
     ),
     write(
         "create_file_upload_question",
@@ -128,9 +135,10 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_file_upload_question",
         "Update a file-upload question",
-        f"Change a file-upload question. {Q} `question_id` is in get_questionnaire.",
+        f"Change a file-upload question. {Q} `question_id` is in get_questionnaire. {REPLACES}",
         "update_fu_question",
         "PUT",
+        require_body=True,
     ),
     write(
         "assign_questionnaire_to_event",

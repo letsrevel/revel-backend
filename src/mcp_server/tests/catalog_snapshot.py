@@ -10,7 +10,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "archive_membership_plan": ("confirm", "plan_id", "slug"),
     "assign_questionnaire_to_event": ("event_id", "org_questionnaire_id"),
     "assign_questionnaire_to_series": ("org_questionnaire_id", "series_id"),
-    "block_seats": ("event_id", "release_seat_ids", "set"),
+    "block_seats": ("confirm", "event_id", "release_seat_ids", "set"),
     "cancel_event": ("cancellation_reason", "confirm", "event_id"),
     "cancel_series_occurrence": ("confirm", "occurrence_date", "series_id", "slug"),
     "close_event": ("confirm", "event_id"),

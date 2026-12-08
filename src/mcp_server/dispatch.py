@@ -105,9 +105,8 @@ def _parse(response: HttpResponseBase) -> t.Any:
     try:
         return json.loads(content)
     except ValueError:
-        logger.warning(
-            "mcp_non_json_route_response", status=response.status_code, body=content.decode(errors="replace")[:500]
-        )
+        # Status and size only: the body can hold a stack trace or data of the organizer.
+        logger.warning("mcp_non_json_route_response", status=response.status_code, body_length=len(content))
         return {"detail": "The route returned a non-JSON response."}
 
 
@@ -152,7 +151,10 @@ def dispatch(
     sub = WSGIRequest(environ)
     sub.user = AnonymousUser()
     # ``GeoPointMiddleware`` set this on the outer request; ninja controllers read it (``user_location()``).
-    sub.user_location = getattr(outer, "user_location", None) or LazyGeoPoint(get_client_ip(sub))  # type: ignore[attr-defined]
+    location = getattr(outer, "user_location", None)
+    if location is None:
+        location = LazyGeoPoint(get_client_ip(sub))
+    sub.user_location = location  # type: ignore[attr-defined]
     if not anonymous:
         # Python attribute on a request this function built: no header, parameter or environ entry can set it.
         # ``ScopedJWTAuth`` skips only DOT's audience check for it (see ``_access_token_from_mcp_dispatch``).

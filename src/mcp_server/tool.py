@@ -27,6 +27,8 @@ class Tool:
         fixed: Arguments forced to a value; removed from the input schema.
         hidden: Input fields removed from the schema and refused if sent.
         confirm: Returns the notice to show the user when confirmation is needed, else ``None``.
+        require_body: The route is a PUT whose schema defaults the fields a caller leaves out, so a partial call
+            would reset them. Every body field is required (in the schema and at call time).
         preview: ``((url_name, path argument names), ...)``: READ routes dispatched with the same auth to enrich
             the confirmation preview.
     """
@@ -46,6 +48,7 @@ class Tool:
     hidden: frozenset[str] = frozenset()
     confirm: Callable[[dict[str, t.Any]], str | None] | None = None
     preview: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    require_body: bool = False
 
     def listing(self) -> dict[str, t.Any]:
         """The ``tools/list`` entry."""

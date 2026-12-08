@@ -5,6 +5,7 @@ import json
 import typing as t
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from urllib.parse import urlencode
 
 import pytest
@@ -12,12 +13,14 @@ from django.core.cache import cache
 from django.db.models import Model
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
 from pytest_django.fixtures import Settings
 
 from accounts.models import RevelUser
 from events.models import (
     Announcement,
     Event,
+    EventSeatOverride,
     EventSeries,
     MembershipSubscriptionPlan,
     MembershipTier,
@@ -36,11 +39,14 @@ from mcp_server.tests.conftest import ALL_SCOPES, McpClient, make_token
 from mcp_server.tool import Tool
 from notifications.signals import notification_requested
 from oauth.models import OAuthApplication
-from questionnaires.models import Questionnaire
+from questionnaires.models import MultipleChoiceOption, Questionnaire
 
 pytestmark = pytest.mark.django_db
 
 START = "2030-01-01T10:00:00Z"
+# The recurring series of the ``world`` fixture starts inside the generation window, so real occurrences exist.
+NEAR_START = (timezone.now() + timedelta(days=7)).replace(microsecond=0).isoformat()
+NEAR_UNTIL = (timezone.now() + timedelta(days=30)).replace(microsecond=0).isoformat()
 WEEKLY = {"frequency": "weekly", "weekdays": [1], "dtstart": START}
 
 
@@ -110,9 +116,9 @@ def world(mcp: McpClient, organization: Organization) -> World:
         "create_recurring_series",
         {
             "slug": slug,
-            "event": {**new_event, "name": "Rec", "slug": "rec"},
+            "event": {**new_event, "name": "Rec", "slug": "rec", "start": NEAR_START},
             "series_name": "Rec",
-            "recurrence": WEEKLY,
+            "recurrence": {**WEEKLY, "dtstart": NEAR_START},
         },
     )
     code = ok(
@@ -265,7 +271,8 @@ def test_read_tools_match_rest_minus_drop(world: World, verified_user: RevelUser
     assert not problems, "\n".join(problems)
     # The fixtures populate these: the runtime drop test is not vacuous.
     assert {"contact_email", "telegram_url", "created_by_name"} <= dropped_seen, sorted(dropped_seen)
-    assert dropped_seen <= COMMON_DROP
+    read_drops = frozenset().union(*(tl.drop for tl in tools.TOOLS if not tl.write))
+    assert dropped_seen <= COMMON_DROP | read_drops
 
 
 def test_write_results_drop_person_fields_too(world: World) -> None:
@@ -291,6 +298,8 @@ def _snapshot() -> list[list[dict[str, t.Any]]]:
         Announcement,
         Organization,
         AdditionalResource,
+        EventSeatOverride,
+        MultipleChoiceOption,
     )
     return [list(model._default_manager.order_by("pk").values()) for model in models]
 
@@ -299,13 +308,13 @@ def _generate(w: World) -> None:
     ok(
         w.mcp,
         "generate_series_events",
-        {"slug": w.org.slug, "series_id": w.rec_series, "until": "2030-02-01T00:00:00Z", "confirm": True},
+        {"slug": w.org.slug, "series_id": w.rec_series, "until": NEAR_UNTIL, "confirm": True},
     )
 
 
 def _occurrence_date(w: World) -> dict[str, t.Any]:
     _generate(w)
-    event = Event.objects.filter(event_series_id=uuid.UUID(w.rec_series)).order_by("start").first()
+    event = Event.objects.filter(event_series_id=uuid.UUID(w.rec_series), is_template=False).order_by("start").first()
     assert event is not None
     return {"slug": w.org.slug, "series_id": str(w.rec_series), "occurrence_date": event.start.isoformat()}
 
@@ -315,7 +324,16 @@ def _paused(w: World) -> dict[str, t.Any]:
     return {"slug": w.org.slug, "series_id": w.rec_series}
 
 
+def _blocked_seat(w: World) -> dict[str, t.Any]:
+    """An event on a venue with one blocked seat; the arguments release that seat."""
+    seat = VenueSeat.objects.create(sector_id=w.sector, label="A1")
+    Event.objects.filter(pk=w.event).update(venue_id=w.venue)
+    EventSeatOverride.objects.create(event_id=w.event, seat=seat, status=EventSeatOverride.OverrideStatus.HELD)
+    return {"event_id": w.event, "release_seat_ids": [str(seat.id)]}
+
+
 CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
+    "block_seats": _blocked_seat,
     "update_event": lambda w: {"event_id": w.event, "name": "Renamed"},
     "publish_event": lambda w: {"event_id": w.event},
     "unpublish_event": lambda w: {"event_id": w.open_event},
@@ -410,6 +428,22 @@ def test_confirm_gate(name: str, world: World, django_capture_on_commit_callback
         assert _snapshot() != before, f"{name}: confirmed call changed nothing"
     finally:
         notification_requested.disconnect(spy)
+
+
+def test_cancel_series_occurrence_cancels_a_real_occurrence_only_when_confirmed(world: World) -> None:
+    args = _occurrence_date(world)
+    occurrence = Event.objects.filter(event_series_id=uuid.UUID(world.rec_series), is_template=False).order_by("start")[
+        0
+    ]
+    status = occurrence.status
+    assert status != Event.EventStatus.CANCELLED
+    preview = ok(world.mcp, "cancel_series_occurrence", args)
+    assert preview["preview"] is True
+    occurrence.refresh_from_db()
+    assert occurrence.status == status
+    ok(world.mcp, "cancel_series_occurrence", {**args, "confirm": True})
+    occurrence.refresh_from_db()
+    assert occurrence.status == Event.EventStatus.CANCELLED
 
 
 def _make_member(revel_user_factory: t.Any, world: World) -> None:
@@ -684,9 +718,12 @@ def test_org_visibility_public_needs_confirm_but_a_description_does_not(world: W
 def test_org_contact_method_email_needs_confirm(world: World) -> None:
     """``contact_method=email`` publishes the contact mailbox in public payloads (review R2-4)."""
     Organization.objects.filter(pk=world.org.pk).update(
-        contact_email="org-contact@example.org", contact_email_verified=True
+        contact_email="org-contact@example.org",
+        contact_email_verified=True,
+        contact_method=Organization.ContactMethod.NONE,
     )
     _preview_then_confirm(world, "update_organization", {"slug": world.org.slug, "contact_method": "email"})
+    assert Organization.objects.get(pk=world.org.pk).contact_method == Organization.ContactMethod.EMAIL
 
 
 def test_org_confirm_notices_are_separate(world: World) -> None:
@@ -742,9 +779,13 @@ def test_update_announcement_title_and_resend_need_confirm(world: World, change:
     """The subject and later-signup resends change what a scheduled send says or who gets it (review R2-3)."""
     # A resend needs an event-targeted announcement (route rule). Target the event in the DB so that the
     # flag alone, not ``event_id``, is what the gate must catch.
-    Announcement.objects.filter(pk=world.announcement).update(event_id=world.event, target_all_members=False)
+    Announcement.objects.filter(pk=world.announcement).update(
+        event_id=world.event, target_all_members=False, past_visibility=False
+    )
     args = {"slug": world.org.slug, "announcement_id": world.announcement, **_ANNOUNCEMENT_CHANGES[change](world)}
     _preview_then_confirm(world, "update_announcement", args)
+    if change == "past_visibility":
+        assert Announcement.objects.get(pk=world.announcement).past_visibility is True
 
 
 def test_update_announcement_without_content_or_audience_change_needs_no_confirm(world: World) -> None:
@@ -776,12 +817,13 @@ def test_series_window_change_on_an_auto_publishing_series_needs_confirm(world: 
     EventSeries.objects.filter(pk=world.rec_series).update(auto_publish=True)
     base = {"slug": world.org.slug, "series_id": world.rec_series}
     before = _snapshot()
-    preview = ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 8})
+    preview = ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 12})
     assert preview["preview"] is True and "auto-publishes" in preview["will_happen"]
     assert _snapshot() == before
-    done = ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 8, "confirm": True})
-    assert "preview" not in done
     assert EventSeries.objects.get(pk=world.rec_series).generation_window_weeks == 8
+    done = ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 12, "confirm": True})
+    assert "preview" not in done
+    assert EventSeries.objects.get(pk=world.rec_series).generation_window_weeks == 12
 
 
 @pytest.mark.parametrize("value", ["true", 1, "yes"])
@@ -852,21 +894,25 @@ def test_update_questionnaire_confirm_set_includes_screening_fields() -> None:
         "llm_guidelines",
         "members_exempt",
         "questionnaire_type",
+        "per_event",
     ):
         notice = gate({field: 1})
         assert notice is not None and "how applicants are screened" in notice, field
-    for field in ("max_attempts", "can_retake_after", "max_submission_age", "per_event"):
+    for field in ("max_attempts", "can_retake_after", "max_submission_age"):
         assert gate({field: 1}) is None, f"{field} tunes screening and is not gated"
     assert gate({"name": "Renamed"}) is None
 
 
-@pytest.mark.parametrize("field", ["requires_evaluation", "min_score", "members_exempt", "questionnaire_type"])
+@pytest.mark.parametrize(
+    "field", ["requires_evaluation", "min_score", "members_exempt", "questionnaire_type", "per_event"]
+)
 def test_update_questionnaire_screening_change_needs_confirm(field: str, world: World) -> None:
     value: t.Any = {
         "requires_evaluation": False,
         "min_score": 50,
         "members_exempt": True,
         "questionnaire_type": "generic",
+        "per_event": True,
     }[field]
     q = Questionnaire.objects.get(pk=Questionnaire.objects.get(org_questionnaires__pk=world.questionnaire).pk)
     args = {"org_questionnaire_id": world.questionnaire, "name": "Q", field: value}
@@ -910,3 +956,84 @@ def test_preview_echoes_arguments_within_the_budget(world: World) -> None:
     assert out["preview"] is True
     assert len(json.dumps(out["arguments"])) < 20_000
     assert out["arguments"]["output_truncated"] is True
+
+
+# --- CodeRabbit round 2 ---------------------------------------------------------------------------------------
+
+
+def test_series_template_event_type_is_always_gated(world: World) -> None:
+    """Every future generation copies the template, so the event type needs confirm with or without propagate."""
+    base = {"slug": world.org.slug, "series_id": world.rec_series}
+    _preview_then_confirm(world, "update_series_template", {**base, "event_type": "public"})
+    _preview_then_confirm(world, "update_series_template", {**base, "propagate": "all_future", "event_type": "public"})
+    assert "preview" not in ok(world.mcp, "update_series_template", {**base, "name": "Name only"})
+
+
+def _seat_event(world: World) -> tuple[str, VenueSeat]:
+    Event.objects.filter(pk=world.event).update(venue_id=world.venue)
+    return world.event, VenueSeat.objects.create(sector_id=world.sector, label="B1")
+
+
+def test_block_seats_without_release_needs_no_confirm(world: World) -> None:
+    event, seat = _seat_event(world)
+    body = {"event_id": event, "set": [{"seat_id": str(seat.id), "status": "held"}]}
+    assert "preview" not in ok(world.mcp, "block_seats", body)
+    assert EventSeatOverride.objects.filter(seat=seat).count() == 1
+    assert "preview" not in ok(world.mcp, "block_seats", {"event_id": event, "release_seat_ids": []})
+    assert EventSeatOverride.objects.filter(seat=seat).count() == 1
+
+
+def test_block_seats_release_needs_confirm(world: World) -> None:
+    event, seat = _seat_event(world)
+    EventSeatOverride.objects.create(event_id=event, seat=seat, status=EventSeatOverride.OverrideStatus.HELD)
+    args = {"event_id": event, "release_seat_ids": [str(seat.id)]}
+    preview = ok(world.mcp, "block_seats", args)
+    assert preview["preview"] is True and "Releases blocked seats" in preview["will_happen"]
+    assert EventSeatOverride.objects.filter(seat=seat).count() == 1
+    assert "preview" not in ok(world.mcp, "block_seats", {**args, "confirm": True})
+    assert EventSeatOverride.objects.filter(seat=seat).count() == 0
+
+
+@pytest.mark.parametrize("bad", ["not-a-list", 1, {"a": 1}])
+def test_block_seats_gate_fails_closed_on_a_non_list_release(bad: t.Any) -> None:
+    from mcp_server.catalog.tickets import RELEASE_NOTICE
+
+    gate = tools.BY_NAME["block_seats"].confirm
+    assert gate is not None
+    assert gate({"release_seat_ids": bad}) == RELEASE_NOTICE
+    assert gate({}) is None and gate({"release_seat_ids": []}) is None
+
+
+@pytest.fixture
+def mc_option(world: World) -> dict[str, t.Any]:
+    question = ok(
+        world.mcp,
+        "create_multiple_choice_question",
+        {
+            "org_questionnaire_id": world.questionnaire,
+            "question": "Pick",
+            "options": [{"option": "yes", "is_correct": True, "order": 3}],
+        },
+    )
+    return {"org_questionnaire_id": world.questionnaire, "option_id": question["options"][0]["id"]}
+
+
+def test_option_update_must_send_every_field(world: World, mc_option: dict[str, t.Any]) -> None:
+    before = list(MultipleChoiceOption.objects.values())
+    result = world.mcp.call("update_multiple_choice_option", {**mc_option, "option": "x"})
+    assert result["isError"] is True
+    detail = result["structuredContent"]["detail"]
+    assert result["structuredContent"]["status"] == 422
+    assert "is_correct" in detail and "order" in detail and "replaces every field" in detail
+    assert list(MultipleChoiceOption.objects.values()) == before
+    done = ok(world.mcp, "update_multiple_choice_option", {**mc_option, "option": "x", "is_correct": True, "order": 3})
+    assert done["is_correct"] is True and done["order"] == 3 and done["option"] == "x"
+    assert MultipleChoiceOption.objects.get(pk=mc_option["option_id"]).is_correct is True
+
+
+def test_a_missing_field_is_refused_before_the_confirm_check(world: World) -> None:
+    """The require_body check runs first, so a partial call never reaches a preview or the route."""
+    section = {"org_questionnaire_id": world.questionnaire, "section_id": str(uuid.uuid4())}
+    result = world.mcp.call("update_questionnaire_section", section)
+    assert result["isError"] is True and result["structuredContent"]["status"] == 422
+    assert "Missing argument(s): name" in result["structuredContent"]["detail"]

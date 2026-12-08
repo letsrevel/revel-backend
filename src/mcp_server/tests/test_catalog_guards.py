@@ -90,7 +90,7 @@ EVAL_URL_NAMES: frozenset[str] = frozenset(
     }
 )
 EVAL_PROPERTIES: frozenset[str] = frozenset(
-    {"score", "evaluation", "evaluation_result", "submission", "submissions", "answers"}
+    {"score", "evaluation", "evaluation_result", "submission", "submissions", "answers", "pending_evaluations_count"}
 )
 
 #: Route handlers that delete a thing the owner wants to keep out of reach of an assistant.
@@ -135,6 +135,7 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "cancel_series_occurrence",
         "create_ticket_tier",
         "update_ticket_tier",
+        "block_seats",
         "create_series_pass",
         "update_series_pass",
         "set_questionnaire_status",
@@ -227,11 +228,15 @@ def test_route_auth_and_permissions(tool: Tool) -> None:
 
 def _response_schema(tool: Tool) -> t.Any:
     responses = tools._spec(tool.url_name, tool.method).operation.get("responses", {})
-    for code in (200, 201):
-        schema = responses.get(code, {}).get("content", {}).get("application/json", {}).get("schema")
-        if schema is not None:
-            return schema
-    return {}
+    schemas = [
+        schema
+        for code in (200, 201)
+        if (schema := responses.get(code, {}).get("content", {}).get("application/json", {}).get("schema")) is not None
+    ]
+    assert len(schemas) <= 1, (
+        f"{tool.name}: declares {len(schemas)} 2xx JSON response schemas; the person-data walk reads one"
+    )
+    return schemas[0] if schemas else {}
 
 
 def _is_person_property(prop: str) -> bool:
@@ -381,7 +386,9 @@ def test_no_questionnaire_evaluation(tool: Tool) -> None:
     assert tool.url_name not in EVAL_URL_NAMES, f"{tool.name}: maps to an evaluation route"
     names: set[str] = set()
     _property_names(tool.listing()["inputSchema"], names)
-    _property_names(tools.output_schema(tool), names)
+    output: set[str] = set()
+    _property_names(tools.output_schema(tool), output)
+    names |= output - tool.drop  # a field the tool drops from every result is not exposed
     assert not names & EVAL_PROPERTIES, f"{tool.name}: evaluation fields {sorted(names & EVAL_PROPERTIES)}"
 
 
@@ -491,3 +498,24 @@ def test_input_schema_is_a_json_schema_object(tool: Tool) -> None:
     assert set(schema.get("required", [])) <= set(schema["properties"]), f"{tool.name}: required not in properties"
     assert 1 <= len(tool.description) <= 600, f"{tool.name}: description length"
     assert tool.description.count(". ") <= 5, f"{tool.name}: description is too long"
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.require_body], ids=_ids)
+def test_require_body_tools_list_every_body_property_as_required(tool: Tool) -> None:
+    schema = tool.listing()["inputSchema"]
+    spec = tools._spec(tool.url_name, tool.method)
+    removed = set(tool.fixed) | tool.hidden
+    body = {k for k, where in spec.location.items() if where == "body" and k not in removed}
+    assert body and body <= set(schema["required"]), f"{tool.name}: {sorted(body - set(schema.get('required', [])))}"
+    assert "replaces every field" in tool.description, tool.name
+
+
+def test_every_full_replace_questionnaire_tool_requires_the_body() -> None:
+    names = {tl.name for tl in _ALL if tl.require_body}
+    assert {
+        "update_questionnaire_section",
+        "update_multiple_choice_question",
+        "update_multiple_choice_option",
+        "update_free_text_question",
+        "update_file_upload_question",
+    } == names

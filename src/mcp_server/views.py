@@ -42,8 +42,9 @@ def _error(msg_id: t.Any, code: int, message: str) -> dict[str, t.Any]:
 
 def _initialize(request: HttpRequest, params: dict[str, t.Any], principal: OAuthPrincipal) -> dict[str, t.Any]:
     asked = params.get("protocolVersion")
+    supported = isinstance(asked, str) and asked in SUPPORTED_PROTOCOLS
     return {
-        "protocolVersion": asked if asked in SUPPORTED_PROTOCOLS else LATEST_PROTOCOL,
+        "protocolVersion": asked if supported else LATEST_PROTOCOL,
         "capabilities": {"tools": {"listChanged": False}},
         "serverInfo": {"name": "revel", "title": "Revel", "version": settings.VERSION},
         "instructions": tools.INSTRUCTIONS,
@@ -149,6 +150,15 @@ def _handle(request: HttpRequest, message: t.Any, principal: OAuthPrincipal) -> 
         return JsonResponse(_error(msg_id, INTERNAL_ERROR, "Internal error"))
 
 
+def _origin_allowed(request: HttpRequest) -> bool:
+    """DNS-rebinding guard (MCP 2025-06-18): no ``Origin`` passes; else it must be a CORS-allowed origin."""
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return True  # server-to-server MCP hosts send none
+    allowed = getattr(settings, "CORS_ALLOWED_ORIGINS", [])
+    return bool(settings.CORS_ALLOW_ALL_ORIGINS) or origin.rstrip("/") in {o.rstrip("/") for o in allowed}
+
+
 @csrf_exempt
 def mcp_view(request: HttpRequest) -> HttpResponse:
     """The ``/mcp`` endpoint (``csrf_exempt``: bearer auth, no cookies)."""
@@ -158,6 +168,10 @@ def mcp_view(request: HttpRequest) -> HttpResponse:
         response = HttpResponse(status=405)
         response["Allow"] = "POST"
         return response
+    if not _origin_allowed(request):
+        # Only the origin (bounded): the first thing to check when a hosted client gets a 403.
+        logger.warning("mcp_origin_refused", origin=request.headers.get("Origin", "")[:200])
+        return HttpResponse(status=403)
     if (limited := _throttled(McpIPThrottle(), request)) is not None:
         return limited
     principal = auth.authenticate(request)

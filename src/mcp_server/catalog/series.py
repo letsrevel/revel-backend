@@ -28,8 +28,8 @@ AUTO_PUBLISH_NOTICE = (
 )
 
 TEMPLATE_NOTICE = (
-    "Copies the change to future occurrences: a change of name, address or visibility can make them public "
-    "or change what attendees see."
+    "Copies the change to future occurrences: a change of name, address, visibility or event type (who can "
+    "attend) can make them public or change what attendees see."
 )
 RECURRENCE_NOTICE = (
     "Changes the series auto_publish setting: with it on, every new occurrence is OPEN at once (visible and "
@@ -58,10 +58,11 @@ def _changes_recurrence(args: dict[str, t.Any]) -> str | None:
 def _propagates_visible_change(args: dict[str, t.Any]) -> str | None:
     """Confirm when the template change touches what attendees see.
 
-    Visibility always matters: every future generation copies the template, even with ``propagate`` omitted.
+    Visibility and event type always matter: every future generation copies the template, even with
+    ``propagate`` omitted.
     Name and address matter only when copied to existing occurrences now.
     """
-    if any(k in args for k in ("visibility", "visibility_settings")):
+    if any(k in args for k in ("visibility", "visibility_settings", "event_type")):
         return TEMPLATE_NOTICE
     propagate = args.get("propagate")
     if propagate is None or propagate == "none":

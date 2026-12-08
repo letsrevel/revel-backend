@@ -4,6 +4,7 @@ import json
 import typing as t
 
 import pytest
+import structlog
 from django.conf import settings
 
 from mcp_server import tools
@@ -21,7 +22,7 @@ def test_initialize_echoes_supported_version(mcp: McpClient, version: str) -> No
     assert result["instructions"] == tools.INSTRUCTIONS
 
 
-@pytest.mark.parametrize("version", ["1999-01-01", None, 7])
+@pytest.mark.parametrize("version", ["1999-01-01", None, 7, [], {}])
 def test_initialize_falls_back_to_latest(mcp: McpClient, version: t.Any) -> None:
     params = {} if version is None else {"protocolVersion": version}
     assert mcp.rpc("initialize", params)["result"]["protocolVersion"] == "2025-06-18"
@@ -161,3 +162,35 @@ def test_deeply_nested_body_is_a_parse_error(mcp: McpClient) -> None:
     response = mcp.raw("[" * 100_000)
     assert response.status_code == 200
     assert response.json()["error"]["code"] == -32700
+
+
+def test_origin_header_is_absent_for_server_to_server_hosts(mcp: McpClient) -> None:
+    assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+
+
+def test_allowed_origin_passes(mcp: McpClient, settings: t.Any) -> None:
+    settings.CORS_ALLOW_ALL_ORIGINS = False
+    settings.CORS_ALLOWED_ORIGINS = ["https://host.example"]
+    for origin in ("https://host.example", "https://host.example/"):
+        assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, HTTP_ORIGIN=origin).status_code == 200
+
+
+def test_any_origin_passes_when_cors_allows_all(mcp: McpClient, settings: t.Any) -> None:
+    settings.CORS_ALLOW_ALL_ORIGINS = True
+    assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, HTTP_ORIGIN="https://any.example").status_code == 200
+
+
+def test_other_origin_is_403_and_the_tool_does_not_run(
+    mcp: McpClient, settings: t.Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.CORS_ALLOW_ALL_ORIGINS = False
+    settings.CORS_ALLOWED_ORIGINS = ["https://host.example"]
+    calls: list[t.Any] = []
+    monkeypatch.setattr(tools, "execute", lambda *a, **k: calls.append(a))
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_my_organizations"}}
+    with structlog.testing.capture_logs() as logs:
+        response = mcp.raw(message, HTTP_ORIGIN="https://evil.example")
+    assert response.status_code == 403
+    assert calls == []
+    refused = [e for e in logs if e["event"] == "mcp_origin_refused"]
+    assert refused == [{"event": "mcp_origin_refused", "origin": "https://evil.example", "log_level": "warning"}]
