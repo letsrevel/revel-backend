@@ -141,7 +141,7 @@ SERIES_TOOLS: tuple[Tool, ...] = (
         "update_series_recurrence",
         "Update the series recurrence",
         f"Change the recurrence rule, auto_publish or generation window. {ORG} {RECURRING} "
-        "Each of these changes needs confirm=true.",
+        "Turning auto_publish on, or changing the rule or the window, needs confirm=true.",
         "update_series_recurrence",
         "PATCH",
         confirm=_changes_recurrence,
