@@ -225,3 +225,15 @@ def test_plain_resanitize_of_every_model_skips_abstract_and_migration_models() -
     """MarkdownField also registers abstract models (BaseQuestion) and the migration-state copies built in-process."""
     out = _run_all("--dry-run")
     assert "BaseQuestion" not in out
+
+
+def test_only_live_models_are_processed() -> None:
+    """Migration-state copies and simple_history audit mirrors also carry MarkdownFields; their rows are skipped."""
+    from django.db import connection
+    from django.db.migrations.loader import MigrationLoader
+
+    state_event = MigrationLoader(connection).project_state().apps.get_model("events", "Event")
+    history_legal = Legal.history.model
+    assert command_module._is_live_model(Event)
+    assert not command_module._is_live_model(state_event)
+    assert not command_module._is_live_model(history_legal)

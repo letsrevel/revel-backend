@@ -59,7 +59,8 @@ class _DecodeTally:
     processed: int = 0
     fields: int = 0
     legacy_left: int = 0
-    changed: set[tuple[str, t.Any]] = dc.field(default_factory=set)  # (model label, pk)
+    # ponytail: holds every changed (model label, pk) of the run to count rows once; fine for a one-off pass.
+    changed: set[tuple[str, t.Any]] = dc.field(default_factory=set)
 
     @property
     def rows(self) -> int:
@@ -75,8 +76,13 @@ class _DecodeTally:
 
 
 def _is_live_model(model_class: type[models.Model]) -> bool:
-    """MarkdownField also registers abstract models and migration-state copies; only real models hold rows."""
-    return not model_class._meta.abstract and model_class._meta.apps is apps
+    """Models whose rows to process: not abstract, not a migration-state copy, not a simple_history audit mirror.
+
+    MarkdownField registers all of these; history rows keep the bytes that were stored at the time.
+    """
+    meta = model_class._meta
+    is_history = any(field.name == "history_id" for field in meta.fields)
+    return not meta.abstract and meta.apps is apps and not is_history
 
 
 def _has_updated_at(model_class: type[models.Model]) -> bool:
