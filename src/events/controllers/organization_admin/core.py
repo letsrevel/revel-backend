@@ -11,6 +11,7 @@ from ninja_extra import route
 from accounts.schema import LinkTokenErrorSchema, VerifyEmailSchema
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
+from common.concurrency import etag_for
 from common.permissions import NotImpersonated
 from common.schema import EmailSchema, ErrorDetail, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
@@ -354,4 +355,6 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         if payload.series_pass_links:
             require_series_pass_link_access(t.cast(HttpRequest, self.context.request), organization)  # type: ignore[union-attr]
         event = event_service.create_event(organization, payload, created_by=self.user())
-        return models.Event.objects.full().get(pk=event.pk)
+        created = models.Event.objects.full().get(pk=event.pk)
+        self.context.response["ETag"] = etag_for(created)  # type: ignore[union-attr,index]  # #1777
+        return created

@@ -10,7 +10,6 @@ from ninja_extra import route
 
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
-from common.concurrency import etag_for
 from common.models import Tag
 from common.schema import ErrorDetail, PreconditionFailedSchema, TagSchema, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
@@ -41,11 +40,6 @@ class EventAdminCoreController(EventAdminBaseController):
 
     Handles event CRUD, media uploads, status changes, and tags.
     """
-
-    def _with_etag(self, event: models.Event) -> models.Event:
-        """Send the current ETag of the event on the response, and return the event (#1777)."""
-        self.context.response["ETag"] = etag_for(event)  # type: ignore[union-attr,index]
-        return event
 
     @route.get(
         "",
@@ -161,10 +155,12 @@ class EventAdminCoreController(EventAdminBaseController):
         Requires create_event permission on the event's organization.
         """
         event = self.get_one(event_id)
-        return event_service.duplicate_event(
-            template_event=event,
-            new_name=payload.name,
-            new_start=payload.start,
+        return self._with_etag(
+            event_service.duplicate_event(
+                template_event=event,
+                new_name=payload.name,
+                new_start=payload.start,
+            )
         )
 
     @route.post(
@@ -296,6 +292,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete logo and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "logo")
+        self._with_etag(event)  # the save above wrote updated_at on this instance
         return 204, None
 
     @route.delete(
@@ -308,6 +305,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete cover art and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "cover_art")
+        self._with_etag(event)  # the save above wrote updated_at on this instance
         return 204, None
 
     @route.post(

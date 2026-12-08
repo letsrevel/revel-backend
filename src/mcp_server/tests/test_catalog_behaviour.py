@@ -550,7 +550,7 @@ def test_write_switch_hides_every_write_tool(settings: Settings, mcp: McpClient)
 
 
 def test_update_event_version_guards_a_stale_write(world: World) -> None:
-    """Pending the REST side (ETag on get_event_admin, If-Match on edit_event)."""
+    """get_event returns a version; update_event refuses a stale version with 412."""
     mcp = world.mcp
     first = ok(mcp, "get_event", {"event_id": world.event})
     version = first["version"]

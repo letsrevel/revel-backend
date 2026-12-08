@@ -3,6 +3,7 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
+from common.concurrency import etag_for
 from common.controllers import UserAwareController
 from events import models
 
@@ -25,3 +26,12 @@ class EventAdminBaseController(UserAwareController):
     def get_one(self, event_id: UUID) -> models.Event:
         """Wrapper helper."""
         return t.cast(models.Event, self.get_object_or_exception(self.get_queryset(), pk=event_id))
+
+    def _with_etag(self, event: models.Event) -> models.Event:
+        """Send the current ETag of the event on the response, and return the event (#1777).
+
+        Every route that returns or changes an event sends it, so the client can chain a second write
+        without a false 412.
+        """
+        self.context.response["ETag"] = etag_for(event)  # type: ignore[union-attr,index]
+        return event

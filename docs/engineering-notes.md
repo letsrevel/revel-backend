@@ -690,9 +690,12 @@ A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 wi
 - No `If-Match` header: no check. Old clients and API tokens keep working.
 - `W/` is ignored. Cloudflare changes a strong ETag to a weak one when it compresses a response.
 - Quoted and unquoted values, comma lists and `*` are accepted.
-- `ETag` is in `CORS_EXPOSE_HEADERS`, so the browser client can read it.
-- Every route that returns the object sends the new ETag (on events also the slug, schedule and image
-  routes). The client then chains a second write without a false 412.
+- `ETag` is in `CORS_EXPOSE_HEADERS` and `if-match` is in `CORS_ALLOW_HEADERS`, so a cross-origin browser
+  client can read the tag and send it back.
+- Every route that returns or changes the object sends the new ETag, a 204 response too. The client then
+  chains a second write without a false 412. On events these are the event-admin detail, update, slug,
+  schedule, status, image upload and delete, waitlist settings and duplicate routes, and the
+  organization-admin create route. A new route that changes the event must send it too.
 
 **MCP.** A tool whose route sends an ETag returns `version` (the tag without quotes). The `If-Match`
 header parameter of a route becomes the optional tool argument `version`, and the dispatcher sends it as
@@ -704,6 +707,8 @@ header parameter of a route becomes the optional tool argument `version`, and th
   sees, also write `updated_at`. On Event there is none outside the dev seed commands.
 - A row of a related table (tiers, series pass links, tags) does not change the event's version.
 - Two writes in the same microsecond give the same version. This is not a practical risk.
+- A full `save()` of an instance loaded with `.only()`/`.defer()` without `updated_at` does not write
+  `updated_at` (see "Model validation on save"). Load `updated_at` before you save such an instance.
 
 ## Backfills and rolling deploys
 

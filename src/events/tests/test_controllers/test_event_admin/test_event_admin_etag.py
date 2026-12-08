@@ -118,3 +118,86 @@ def test_user_without_edit_permission_gets_403_not_412(
     staff_member.save()
     response = _put(organization_staff_client, event, {"name": "Nope"}, if_match='"stale"')
     assert response.status_code == 403
+
+
+# --- Every route that changes or returns the event sends the new ETag (self-review of #1777) ---
+
+
+@pytest.mark.parametrize("url_name", ["event_delete_logo", "event_delete_cover_art"])
+def test_image_delete_sends_new_etag_that_a_put_accepts(
+    organization_owner_client: Client, event: Event, url_name: str
+) -> None:
+    from django.core.files.base import ContentFile
+
+    field = "logo" if url_name == "event_delete_logo" else "cover_art"
+    getattr(event, field).save("x.png", ContentFile(b"not-read"), save=False)
+    Event.objects.filter(pk=event.pk).update(**{field: getattr(event, field).name})
+    old = _get_etag(organization_owner_client, event)
+    response = organization_owner_client.delete(reverse(f"api:{url_name}", kwargs={"event_id": event.pk}))
+    assert response.status_code == 204
+    new = response["ETag"]
+    assert new != old
+    assert new == _get_etag(organization_owner_client, event)
+    assert _put(organization_owner_client, event, {"name": "After delete"}, if_match=new).status_code == 200
+
+
+def test_waitlist_settings_patch_sends_new_etag(organization_owner_client: Client, event: Event) -> None:
+    old = _get_etag(organization_owner_client, event)
+    url = reverse("api:update_waitlist_settings", kwargs={"event_id": event.pk})
+    response = organization_owner_client.patch(
+        url, data=orjson.dumps({"waitlist_open": True}), content_type="application/json"
+    )
+    assert response.status_code == 200
+    new = response["ETag"]
+    assert new != old
+    assert _put(organization_owner_client, event, {"name": "After waitlist"}, if_match=new).status_code == 200
+    get = organization_owner_client.get(reverse("api:get_waitlist_settings", kwargs={"event_id": event.pk}))
+    assert get["ETag"] == _get_etag(organization_owner_client, event)
+
+
+def test_duplicate_sends_etag_of_the_copy(organization_owner_client: Client, event: Event) -> None:
+    from datetime import timedelta
+
+    url = reverse("api:duplicate_event", kwargs={"event_id": event.pk})
+    payload = {"name": "Copy", "start": (event.start + timedelta(days=7)).isoformat()}
+    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    assert response.status_code == 200
+    copy = Event.objects.get(pk=response.json()["id"])
+    assert response["ETag"] == etag_for(copy)
+
+
+def test_create_event_sends_etag(organization_owner_client: Client, event: Event) -> None:
+    from datetime import timedelta
+
+    url = reverse("api:create_event", kwargs={"slug": event.organization.slug})
+    payload = {
+        "name": "Fresh",
+        "start": (event.start + timedelta(days=3)).isoformat(),
+        "visibility": "public",
+        "event_type": "public",
+    }
+    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    assert response.status_code == 200, response.content
+    created = Event.objects.get(pk=response.json()["id"])
+    assert response["ETag"] == etag_for(created)
+
+
+def test_cors_preflight_allows_if_match_and_exposes_etag(
+    organization_owner_client: Client, event: Event, settings: t.Any
+) -> None:
+    settings.CORS_ALLOW_ALL_ORIGINS = False
+    settings.CORS_ALLOWED_ORIGINS = ["https://frontend.example"]
+    url = reverse("api:edit_event", kwargs={"event_id": event.pk})
+    preflight = Client().options(
+        url,
+        headers={
+            "Origin": "https://frontend.example",
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "if-match, content-type",
+        },
+    )
+    assert "if-match" in preflight["Access-Control-Allow-Headers"].lower()
+    get = organization_owner_client.get(
+        reverse("api:get_event_admin", kwargs={"event_id": event.pk}), headers={"Origin": "https://frontend.example"}
+    )
+    assert "etag" in get["Access-Control-Expose-Headers"].lower()

@@ -508,7 +508,7 @@ def test_headers_argument_reaches_the_sub_request_and_beats_the_outer_one() -> N
 
 
 def test_edit_event_exposes_version_as_a_header_argument() -> None:
-    """Pending the REST side: ``edit_event`` must declare the ``If-Match`` header parameter."""
+    """``edit_event`` declares the ``If-Match`` header parameter, so the tool exposes ``version``."""
     spec = tools._spec("edit_event", "PUT")
     assert spec.location["version"] == "header"
     assert "version" not in spec.required
