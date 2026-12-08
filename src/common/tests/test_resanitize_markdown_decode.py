@@ -249,6 +249,8 @@ def test_history_rows_are_decoded_but_not_resanitized() -> None:
     row = history.objects.filter(id=legal.pk).latest("history_date")
     history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry <!-- c -->", updated_at=OLD)
     _run_all()  # the plain mode would strip the comment if it processed history
+    with pytest.raises(CommandError, match="history mirror"):
+        _run_all("--dry-run", model="common.HistoricalLegal")
     assert history.objects.get(pk=row.pk).terms_and_conditions == "Tom &amp; Jerry <!-- c -->"
     history.objects.filter(pk=row.pk).update(terms_and_conditions="Tom &amp; Jerry")
     _run_all("--decode-entities", "--before", CUTOFF)

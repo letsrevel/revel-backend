@@ -21,7 +21,8 @@ registered with ``register_markdown_json_list``. A model without an ``updated_at
 of each changed singleton model (e.g. ``Legal``) is cleared. The summary counts fields and rows, and reports the
 fields that still hold legacy entities because decoding them is not safe. simple_history mirrors (e.g.
 ``HistoricalLegal``) are decoded too, with the same cutoff, so a revert to an old version does not bring the
-entities back. The plain re-sanitize mode leaves them alone: audit rows keep what was stored.
+entities back. The plain re-sanitize mode leaves them alone (audit rows keep what was stored) and refuses
+``--model`` naming one.
 """
 
 import dataclasses as dc
@@ -149,6 +150,8 @@ class Command(BaseCommand):
         json_registry = self._json_registry(target) if before is not None else {}
         if not registry and not json_registry:
             return
+        if before is None and target and any(_is_history(model_class) for model_class in registry):
+            raise CommandError(f"{target} is a history mirror: audit rows are not re-sanitized")
 
         if dry_run:
             self.stdout.write(self.style.WARNING("DRY RUN - No changes will be made\n"))
@@ -157,8 +160,6 @@ class Command(BaseCommand):
             self._run_decode(registry, json_registry, before, dry_run, verbose, named=bool(target))
             return
 
-        if target and any(_is_history(model_class) for model_class in registry):
-            raise CommandError(f"{target} is a history mirror: audit rows are not re-sanitized")
         total_processed = 0
         total_changed = 0
         for model_class, field_names in registry.items():
