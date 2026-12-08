@@ -267,9 +267,6 @@ class ApplyDeadlineGate(BaseEligibilityGate):
         if getattr(self.handler.invitation, "waives_questionnaire", False):
             return False
 
-        # Get user's global submissions
-        user_submissions = {sub.questionnaire_id: sub for sub in self.user.questionnaire_submissions.all()}
-
         for org_questionnaire in relevant_questionnaires:
             # Skip if user is member-exempt
             if org_questionnaire.members_exempt and self.user.id in self.handler.member_ids:
@@ -282,7 +279,9 @@ class ApplyDeadlineGate(BaseEligibilityGate):
                 event_subs = self.handler.event_submission_map.get(questionnaire_id)
                 submission = event_subs[0] if event_subs else None
             else:
-                submission = user_submissions.get(questionnaire_id)
+                # submission_map lists are newest first, so [0] is the latest attempt
+                global_subs = self.handler.submission_map.get(questionnaire_id)
+                submission = global_subs[0] if global_subs else None
 
             # No submission - needs to complete questionnaire
             if not submission:
@@ -294,7 +293,10 @@ class ApplyDeadlineGate(BaseEligibilityGate):
 
             # Check if submission is approved
             evaluation = getattr(submission, "evaluation", None)
-            if not evaluation:
+            if (
+                not evaluation
+                or evaluation.status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW
+            ):
                 # Pending review - already submitted, doesn't need to apply
                 continue
 
