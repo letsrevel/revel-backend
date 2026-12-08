@@ -130,16 +130,20 @@ def _handle_event_updated(
     changed_fields: list[str],
     old_values: dict[str, _DiffValue],
     new_values: dict[str, _DiffValue],
+    editor_id: UUID | None = None,
 ) -> None:
     """Handle EVENT_UPDATED notification.
 
     Everything user-facing (dates, "Not set", the fallback message) is built per recipient under their
     own language: this runs in the editor's request, whose language must not leak to the recipients.
+    The editor (``editor_id``) is not notified of their own change (#1769).
     """
 
     def send_update_notifications() -> None:
         frontend_base_url = frontend_base_url_for(instance.organization)
         eligible_users = get_eligible_users_for_event_notification(instance, NotificationType.EVENT_UPDATED)
+        if editor_id is not None:
+            eligible_users = eligible_users.exclude(pk=editor_id)
 
         for user in eligible_users:
             with translation.override(user.language):
@@ -310,19 +314,21 @@ def handle_event_notification(sender: type[Event], instance: Event, created: boo
     - EVENT_CANCELLED: When event status changes to DELETED
     - EVENT_UPDATED: When important fields change
     """
-    from events.suppression import is_event_notifications_suppressed
+    from events.suppression import is_event_notifications_suppressed, user_with_event_notifications_suppressed
 
     if is_event_notifications_suppressed():
         return
 
     # Get previous state
     previous_state = _event_previous_state.pop(instance.pk, None) if instance.pk else None
+    # Read now: the context of the save is gone when the on_commit callbacks run.
+    editor_id = user_with_event_notifications_suppressed()
 
     # Handle EVENT_OPEN
     if instance.status == Event.EventStatus.OPEN:
         update_fields = kwargs.get("update_fields")
         if created or (update_fields and "status" in update_fields):
-            transaction.on_commit(lambda: notify_event_opened(instance))
+            transaction.on_commit(lambda: notify_event_opened(instance, exclude_user_id=editor_id))
 
     # Handle EVENT_CANCELLED and EVENT_UPDATED
     if not created and previous_state:
@@ -330,8 +336,9 @@ def handle_event_notification(sender: type[Event], instance: Event, created: boo
         if previous_state["status"] != Event.EventStatus.CANCELLED and instance.status == Event.EventStatus.CANCELLED:
             _handle_event_cancelled(sender, instance)
 
-        # Event was updated (important fields changed, not deleted)
-        if instance.status != Event.EventStatus.CANCELLED:
+        # Event was updated (important fields changed). A draft sends nothing: nobody outside staff knows it
+        # yet, and publishing it sends "New Event" (#1769).
+        if instance.status not in (Event.EventStatus.CANCELLED, Event.EventStatus.DRAFT):
             changed_fields, old_values, new_values = _detect_field_changes(instance, previous_state)
             if changed_fields:
-                _handle_event_updated(sender, instance, changed_fields, old_values, new_values)
+                _handle_event_updated(sender, instance, changed_fields, old_values, new_values, editor_id)

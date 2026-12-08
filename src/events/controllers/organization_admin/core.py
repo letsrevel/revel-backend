@@ -353,5 +353,5 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         organization = self.get_one(slug)
         if payload.series_pass_links:
             require_series_pass_link_access(t.cast(HttpRequest, self.context.request), organization)  # type: ignore[union-attr]
-        event = event_service.create_event(organization, payload)
+        event = event_service.create_event(organization, payload, created_by=self.user())
         return models.Event.objects.full().get(pk=event.pk)

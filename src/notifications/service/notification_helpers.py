@@ -96,7 +96,7 @@ def notify_org_staff(
     return notified
 
 
-def notify_event_opened(event: Event) -> int:
+def notify_event_opened(event: Event, *, exclude_user_id: UUID | None = None) -> int:
     """Send notifications when an event is opened.
 
     Uses bulk notification creation for efficiency:
@@ -105,6 +105,7 @@ def notify_event_opened(event: Event) -> int:
 
     Args:
         event: Event instance or event ID
+        exclude_user_id: The user who opened the event; they get no "New Event" for it (#1769).
 
     Returns:
         Number of notifications sent
@@ -112,7 +113,10 @@ def notify_event_opened(event: Event) -> int:
     from notifications.tasks import dispatch_notifications_batch
 
     # Get all eligible users for notification
-    eligible_users = list(get_eligible_users_for_event_notification(event, NotificationType.EVENT_OPEN))
+    eligible = get_eligible_users_for_event_notification(event, NotificationType.EVENT_OPEN)
+    if exclude_user_id is not None:
+        eligible = eligible.exclude(pk=exclude_user_id)
+    eligible_users = list(eligible)
 
     if not eligible_users:
         logger.info(
