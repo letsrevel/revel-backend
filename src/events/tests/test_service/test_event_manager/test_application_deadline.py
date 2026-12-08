@@ -373,6 +373,11 @@ def _make_submission(
             False,
         ),
         (QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED, None, False),
+        (
+            QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+            QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW,
+            False,
+        ),
     ],
 )
 def test_apply_deadline_passed_uses_newest_submission(
@@ -394,7 +399,7 @@ def test_apply_deadline_passed_uses_newest_submission(
     eligibility = EligibilityService(user=member_user, event=public_event).check_eligibility()
 
     assert eligibility.allowed is expected_allowed
-    if newer is None:
+    if newer in (None, QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW):
         # Newest is pending review: an older rejection must not count
         assert eligibility.reason == Reasons.QUESTIONNAIRE_PENDING_REVIEW
     elif not expected_allowed:

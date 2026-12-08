@@ -293,7 +293,10 @@ class ApplyDeadlineGate(BaseEligibilityGate):
 
             # Check if submission is approved
             evaluation = getattr(submission, "evaluation", None)
-            if not evaluation:
+            if (
+                not evaluation
+                or evaluation.status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW
+            ):
                 # Pending review - already submitted, doesn't need to apply
                 continue
 
