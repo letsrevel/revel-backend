@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Docs
+
+- MCP: new organizer guide, and a notice that no personal data goes through the MCP server.
+
 ## [3.10.0] - 2026-12-08
 
 ### Added

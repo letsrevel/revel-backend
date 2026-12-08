@@ -279,6 +279,13 @@ Identify users by `sub` (a stable UUID). Email addresses change.
 
 ## Connecting an MCP host
 
+!!! warning "No personal data goes through the MCP server"
+
+    No tool returns or acts on information about people (attendees, ticket holders, RSVPs, invitations, members,
+    staff, check-ins, questionnaire answers or evaluations). This is a deliberate trade-off for our privacy values
+    and our [privacy policy](https://letsrevel.io/legal/privacy). Organizers have a
+    [guide for connecting an assistant](../guides/mcp.md).
+
 Revel runs an MCP server at **`POST {API origin}/mcp`** (for example
 `https://api.letsrevel.io/mcp`). Add that URL to the host as a remote MCP server (in Claude: a
 custom connector). A browser-based host must have its origin in `CORS_ALLOWED_ORIGINS`: `/mcp` answers `403` to
@@ -302,14 +309,14 @@ any other `Origin` (a request without an `Origin` header passes). If a hosted cl
 
 How the MCP server behaves ([ADR-0022](../adr/0022-mcp-endpoint.md)):
 
-- Stateless JSON-RPC 2.0, protocol `2025-06-18`, plain JSON responses: one message per
+- Stateless JSON-RPC 2.0, protocol `2025-06-18` (`2025-03-26` and `2024-11-05` are also accepted), plain JSON responses: one message per
   request (no batching, no SSE, `Mcp-Session-Id` ignored). `GET` gets `405`.
 - Only app tokens. A session JWT or an impersonation JWT gets `401`.
 - Each tool runs one REST route in process, with that route's scopes and permissions. A tool
   that the token's scopes do not cover returns an error result (`isError`) with the route's
   `403` detail.
 - No tool returns personal data of attendees or other people, and no tool reads or evaluates
-  questionnaire submissions.
+  questionnaire submissions. The catalog has 100 tools. Each tool runs one REST route.
 - Tools that notify people, make something public or start sales need `confirm: true`. Without
   it they return a preview (`"preview": true`, `"will_happen": …`) and change nothing.
 - Set `MCP_ENABLED=false` to turn the endpoint off (`404`). Set `MCP_WRITE_TOOLS=false` to hide and

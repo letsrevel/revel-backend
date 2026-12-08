@@ -100,6 +100,7 @@ nav:
       - Internationalization: guides/internationalization.md
       - Observability: guides/observability.md
       - Telegram Bot: guides/telegram-bot.md
+      - AI Assistants (MCP): guides/mcp.md
       - Third-Party Apps (OAuth): developer-guide/oauth.md
       - Demo & Seeding: guides/demo-and-seeding.md
       - White-Label:

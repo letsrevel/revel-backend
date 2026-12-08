@@ -1,0 +1,92 @@
+# Revel with an AI assistant (MCP)
+
+!!! warning "No personal data goes through Revel's MCP server"
+
+    The MCP server never returns or acts on information about people: attendees, ticket holders, RSVPs,
+    invitations, members, staff, check-ins, or questionnaire answers and evaluations.
+
+    So some things you can do in Revel itself cannot be done from an AI assistant. For example, you cannot see
+    who is coming or review applications. That is on purpose. It is the price we pay to stay true to our privacy
+    values and our [privacy policy](https://letsrevel.io/legal/privacy). Do those tasks in Revel.
+
+    Aggregates are fine. For example, a tool can return a count, such as the number of people an announcement
+    would reach. You can also send an announcement to a group. The assistant never sees who is in the group.
+
+This guide is for organizers. It explains how to connect an AI assistant to your Revel organization and what the
+assistant can do for you.
+
+## What MCP is
+
+The Model Context Protocol (MCP) is an open standard. It lets an AI assistant, such as Claude, call tools in
+another service. Revel runs an MCP server. When you connect it, the assistant can set up and manage your events
+for you. You describe what you want in plain words, and the assistant calls Revel's tools.
+
+The assistant acts as you. It can only do what your role in the organization allows, and only within the
+permissions you approve when you connect it.
+
+## Connect Claude
+
+1. In Claude, add a **custom connector**.
+2. Enter this URL: `https://api.letsrevel.io/mcp`.
+3. Claude sends you to Revel. Log in and read the consent screen.
+4. Approve the permissions (called *scopes*) that you want to give the assistant. The assistant can use a tool
+   only if you gave it the scope that the tool needs. The scopes that matter for organizers are
+   `org:read`, `org:settings`, `org:events`, `org:tickets`, `org:members`, `org:announcements` and
+   `org:questionnaires`.
+
+To remove access, open *Settings → Connected apps* in Revel and remove the app. This deletes its tokens
+immediately.
+
+Other MCP hosts work the same way. For the technical flow, see
+[Connecting an MCP host](../developer-guide/oauth.md#connecting-an-mcp-host).
+
+## What you can do
+
+The server offers 100 tools. Most tools are in these areas:
+
+| Area | What the assistant can do |
+|------|---------------------------|
+| Organizations | List your organizations, event series and tags. |
+| Events | Search public events. List and read your events. Create a draft, edit it, change the schedule and the slug, duplicate it, add tags, publish, unpublish, close or cancel it. |
+| Event series | Create series and recurring series. Edit the template and the recurrence. Pause, resume, generate or cancel occurrences. Check drift from the template. |
+| Tickets | Manage ticket tiers, series passes and discount codes. Block or release seats. |
+| Questionnaires | Build questionnaires: sections, questions and answer options. Duplicate them, set their status, assign them to events or series. |
+| Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats and price categories. List and edit organization resources. |
+| Membership | Manage membership tiers and plans. |
+| Announcements | Write announcement drafts and check how many people they would reach. Send or schedule them. |
+
+Setup order for a new event: create the event (it starts as a draft), add ticket tiers, add questionnaires, and
+publish last. Publishing makes the event visible and open for purchase.
+
+## You approve what has an effect on other people
+
+Some actions reach other people, make something public, or open sales. For these actions, the assistant first
+gets a **preview**. The preview says what will happen, and nothing changes. The assistant shows you the preview.
+It repeats the action with `confirm: true` only after you agree.
+
+Examples: publishing, cancelling or closing an event, creating a ticket tier that goes on sale, creating or
+changing a membership plan or series pass, and sending or scheduling an announcement.
+
+## What is not available
+
+- **Information about people.** See the notice at the top of this page.
+- **Questionnaire answers and evaluations.** The assistant can build questionnaires. It cannot read the
+  submissions or evaluate them.
+- **Payouts and billing.** Payment accounts, invoices and billing identity are not available.
+- **Ownership transfer.**
+- **Webhooks and tokens.**
+- **Deletes.** Deleting is not available yet.
+
+Do these tasks in Revel itself.
+
+## Troubleshooting
+
+- **The assistant says a tool is not allowed.** The connection does not have the scope that the tool needs.
+  Remove the connection in *Settings → Connected apps* and connect again. Approve the scope on the consent
+  screen.
+- **The assistant says you lack permission.** Your role in the organization does not allow the action. Ask an
+  organization owner.
+- **A hosted client gets `403` from `/mcp`.** The server refuses requests whose `Origin` is not allowed. The
+  operator of the Revel instance must add the origin to `CORS_ALLOWED_ORIGINS`. See
+  [Connecting an MCP host](../developer-guide/oauth.md#connecting-an-mcp-host).
+- **`/mcp` answers `404`.** The operator turned the MCP server off, or the instance has no OAuth provider.
