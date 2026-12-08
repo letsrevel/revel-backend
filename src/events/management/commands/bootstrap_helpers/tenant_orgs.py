@@ -103,6 +103,7 @@ def _configure_default_tier(event: events_models.Event, **fields: t.Any) -> None
     events_models.TicketTier.objects.filter(event=event, name=events_models.DEFAULT_TICKET_TIER_NAME).update(
         visibility=events_models.TicketTier.Visibility.PUBLIC,
         purchasable_by=events_models.TicketTier.PurchasableBy.PUBLIC,
+        sales_paused=False,  # it is renamed here, so open_default_tiers cannot find it (#1766)
         **fields,
     )
 

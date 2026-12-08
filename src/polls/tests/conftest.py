@@ -71,7 +71,7 @@ def staff_client(organization: Organization, revel_user_factory: t.Any) -> Clien
 def event(organization: Organization) -> Event:
     """A basic event for polls tests that require ``event__isnull=False``."""
     start = timezone.now() + timedelta(days=7)
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Polls Test Event",
         slug="polls-test-event",
@@ -83,3 +83,5 @@ def event(organization: Organization) -> Event:
         end=start + timedelta(hours=2),
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created

@@ -10,6 +10,7 @@ import typing as t
 
 import structlog
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
 from .bootstrap_helpers import (
     BootstrapState,
@@ -32,6 +33,7 @@ from .bootstrap_helpers import (
     create_user_relationships,
     create_users,
     create_venues,
+    open_default_tiers,
 )
 
 logger = structlog.get_logger(__name__)
@@ -50,6 +52,7 @@ class Command(BaseCommand):
     def handle(self, *args: t.Any, **options: t.Any) -> None:  # pragma: no cover
         """Bootstrap example data."""
         logger.info("Starting bootstrap process...")
+        started = timezone.now()
 
         state = BootstrapState()
 
@@ -112,5 +115,7 @@ class Command(BaseCommand):
 
         # Create referral payouts with real PDF statements (B2B Gutschrift + B2C payout statement)
         create_referral_payouts(state)
+
+        open_default_tiers(started)
 
         logger.info("Bootstrap complete! See README.md in this directory for details.")

@@ -42,7 +42,7 @@ def recurring_series(organization: Organization) -> EventSeries:
 
 @pytest.fixture
 def private_event(organization: Organization, event_series: EventSeries) -> Event:
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Private Event",
         slug="private-event",
@@ -54,11 +54,13 @@ def private_event(organization: Organization, event_series: EventSeries) -> Even
         status=Event.EventStatus.OPEN,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
 def closed_event(organization: Organization, event_series: EventSeries) -> Event:
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Closed Event",
         slug="closed-event",
@@ -70,6 +72,8 @@ def closed_event(organization: Organization, event_series: EventSeries) -> Event
         status=Event.EventStatus.DRAFT,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
@@ -123,7 +127,7 @@ def ticket_tier(event: Event) -> TicketTier:
 
 @pytest.fixture
 def other_event(organization: Organization, event_series: EventSeries) -> Event:
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Other Event",
         slug="other-event",
@@ -135,6 +139,8 @@ def other_event(organization: Organization, event_series: EventSeries) -> Event:
         status="open",
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
@@ -157,7 +163,7 @@ def foreign_series(organization: Organization) -> EventSeries:
 @pytest.fixture
 def foreign_event(organization: Organization, foreign_series: EventSeries) -> Event:
     """An event belonging to foreign_series (not event_series)."""
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Foreign Event",
         slug="foreign-event",
@@ -169,6 +175,8 @@ def foreign_event(organization: Organization, foreign_series: EventSeries) -> Ev
         status=Event.EventStatus.OPEN,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

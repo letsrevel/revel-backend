@@ -36,7 +36,7 @@ def ended_event_factory(organization: Organization, event_series: EventSeries) -
 
     def _make(ago: timedelta) -> Event:
         end = timezone.now() - ago
-        return Event.objects.create(
+        created = Event.objects.create(
             organization=organization,
             event_series=event_series,
             name=f"Event {ago}",
@@ -45,6 +45,8 @@ def ended_event_factory(organization: Organization, event_series: EventSeries) -
             status="open",
             requires_ticket=True,
         )
+        created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+        return created
 
     return _make
 

@@ -68,6 +68,7 @@ class TestEventStripeCheckout:
         assert gat is not None
         gat.price = Decimal("25.00")
         gat.payment_method = TicketTier.PaymentMethod.ONLINE
+        gat.sales_paused = False  # the default tier starts paused (#1766)
         gat.save()
         return gat
 
@@ -308,6 +309,7 @@ class TestStripeCheckoutRateLimit:
         assert gat is not None
         gat.price = Decimal("25.00")
         gat.payment_method = TicketTier.PaymentMethod.ONLINE
+        gat.sales_paused = False  # the default tier starts paused (#1766)
         gat.save()
         return gat
 
@@ -377,6 +379,7 @@ class TestResumeCheckoutEndpoint:
         assert gat is not None
         gat.price = Decimal("25.00")
         gat.payment_method = TicketTier.PaymentMethod.ONLINE
+        gat.sales_paused = False  # the default tier starts paused (#1766)
         gat.quantity_sold = 1
         gat.save()
         return gat
@@ -512,6 +515,7 @@ class TestCancelCheckoutEndpoint:
         assert gat is not None
         gat.price = Decimal("25.00")
         gat.payment_method = TicketTier.PaymentMethod.ONLINE
+        gat.sales_paused = False  # the default tier starts paused (#1766)
         gat.quantity_sold = 1
         gat.save()
         return gat

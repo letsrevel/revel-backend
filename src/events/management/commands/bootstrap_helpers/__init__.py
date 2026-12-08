@@ -1,7 +1,7 @@
 # src/events/management/commands/bootstrap_helpers/__init__.py
 """Helper modules for bootstrap_events command."""
 
-from .base import BootstrapState
+from .base import BootstrapState, open_default_tiers
 from .billing import (
     configure_organization_billing,
     configure_platform_billing,
@@ -42,4 +42,5 @@ __all__ = [
     "create_user_relationships",
     "create_users",
     "create_venues",
+    "open_default_tiers",
 ]

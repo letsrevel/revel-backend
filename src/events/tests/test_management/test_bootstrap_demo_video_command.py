@@ -153,6 +153,14 @@ class TestBootstrapDemoVideo:
         assert "cover art" in output
 
     @override_settings(DEMO_MODE=True)
+    def test_every_demo_tier_is_on_sale(self) -> None:
+        """The signal creates the default tier paused (#1766); the demo reuses it and must sell from it."""
+        _run()
+
+        demo_events = Event.objects.filter(organization__slug__in=DEMO_ORG_SLUGS)
+        assert not TicketTier.objects.filter(event__in=demo_events, sales_paused=True).exists()
+
+    @override_settings(DEMO_MODE=True)
     def test_is_idempotent(self) -> None:
         """A second run must refresh the same rows, never duplicate them."""
         _run()

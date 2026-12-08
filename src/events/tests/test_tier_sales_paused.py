@@ -6,10 +6,11 @@ import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from events.models import Event, Organization, TicketTier
+from events.models import DEFAULT_TICKET_TIER_NAME, Event, Organization, TicketTier
 from events.service import tier_eligibility
 from events.service.event_manager.enums import ReasonCode
 from events.service.event_manager.gates import TicketSalesGate
@@ -187,3 +188,20 @@ def test_sales_paused_false_on_already_live_online_tier_is_not_a_resume(
     response = _resume(organization_owner_client, tier)
 
     assert response.status_code == 200, response.content
+
+
+def test_default_tier_of_a_ticketed_event_starts_paused(organization: Organization) -> None:
+    """The auto-created "General Admission" tier sells nothing until the organizer opens it (#1766)."""
+    event = Event.objects.create(organization=organization, name="Ticketed", start=timezone.now(), requires_ticket=True)
+
+    tier = event.ticket_tiers.get()
+    assert tier.name == DEFAULT_TICKET_TIER_NAME
+    assert tier.sales_paused is True
+    assert tier.can_purchase() is False
+
+
+def test_event_without_tickets_gets_no_default_tier(organization: Organization) -> None:
+    """An RSVP event has no tier at all, so the pause cannot block its sign-ups (#1766)."""
+    event = Event.objects.create(organization=organization, name="RSVP", start=timezone.now(), requires_ticket=False)
+
+    assert not event.ticket_tiers.exists()

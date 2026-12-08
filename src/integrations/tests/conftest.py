@@ -54,7 +54,7 @@ def organization_staff_client(organization_staff_user: RevelUser, staff_member: 
 @pytest.fixture
 def event(organization: Organization) -> Event:
     start = timezone.now() + timedelta(days=30)
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Int Event",
         slug="int-event",
@@ -64,6 +64,8 @@ def event(organization: Organization) -> Event:
         end=start + timedelta(hours=3),
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

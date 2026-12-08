@@ -15,7 +15,7 @@ from events.models import Event, EventSeries, MembershipRecord, MembershipTier, 
 def day_event(organization: Organization, event_series: EventSeries) -> Event:
     """An open event that starts in a week and lasts six hours."""
     start = timezone.now() + timedelta(days=7)
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Day Event",
         slug="day-event",
@@ -28,6 +28,8 @@ def day_event(organization: Organization, event_series: EventSeries) -> Event:
         status=Event.EventStatus.OPEN,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

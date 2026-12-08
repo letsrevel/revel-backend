@@ -38,9 +38,9 @@ def handle_event_save(sender: type[Event], instance: Event, created: bool, **kwa
     if is_default_tier_creation_suppressed():
         return
 
-    # Create default ticket tier if needed
+    # Create the default ticket tier if needed. Sales start paused: the organizer opens them (#1766).
     if instance.requires_ticket and not TicketTier.objects.filter(event=instance).exists():
-        TicketTier.objects.create(event=instance, name=DEFAULT_TICKET_TIER_NAME)
+        TicketTier.objects.create(event=instance, name=DEFAULT_TICKET_TIER_NAME, sales_paused=True)
 
 
 @receiver(pre_delete, sender=Event)
