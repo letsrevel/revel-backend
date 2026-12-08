@@ -29,13 +29,13 @@ from questionnaires.models import Questionnaire
 
 
 class Command(BaseCommand):
-    """Reset demo data by deleting all organizations and example.com users, then re-bootstrapping.
+    """Reset demo data by deleting all organizations and all users except @letsrevel.io, then re-bootstrapping.
 
     This command is only available when settings.DEMO_MODE is True to prevent accidental
     data deletion in production environments.
     """
 
-    help = "Delete all organizations and @example.com users, then run bootstrap_events (DEMO_MODE only)"
+    help = "Delete all organizations and all users except @letsrevel.io, then run bootstrap_events (DEMO_MODE only)"
 
     def add_arguments(self, parser: t.Any) -> None:
         """Add command arguments.
@@ -70,7 +70,7 @@ class Command(BaseCommand):
         if not options["no_input"]:
             confirmation = input(
                 self.style.WARNING(
-                    "This will DELETE all organizations and all users with @example.com emails, "
+                    "This will DELETE all organizations and all users whose email does not end in @letsrevel.io, "
                     "then re-run bootstrap_events.\n"
                     "Are you sure you want to continue? (yes/no): "
                 )
@@ -88,7 +88,7 @@ class Command(BaseCommand):
             user_count = RevelUser.objects.filter(~Q(email__endswith="@letsrevel.io")).count()
 
             self.stdout.write(
-                self.style.WARNING(f"Deleting {org_count} organizations and {user_count} @example.com users...")
+                self.style.WARNING(f"Deleting {org_count} organizations and {user_count} non-@letsrevel.io users...")
             )
 
             # Delete referral data first (PROTECT FKs prevent user deletion otherwise)
@@ -141,9 +141,9 @@ class Command(BaseCommand):
             Questionnaire.objects.all().delete()
             self.stdout.write(self.style.SUCCESS(f"✓ Deleted {org_count} organizations"))
 
-            # Delete all users with @example.com emails
+            # Delete all users whose email does not end in @letsrevel.io
             RevelUser.objects.filter(~Q(email__endswith="@letsrevel.io")).delete()
-            self.stdout.write(self.style.SUCCESS(f"✓ Deleted {user_count} @example.com users"))
+            self.stdout.write(self.style.SUCCESS(f"✓ Deleted {user_count} non-@letsrevel.io users"))
 
             # Suppressions are keyed by address (+tags stripped), not by user, so they
             # outlive the user sweep: one suppressed e2e+x@example.com would silence
@@ -162,7 +162,7 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                "\n✓ Reset complete! All organizations and @example.com users have been "
+                "\n✓ Reset complete! All organizations and non-@letsrevel.io users have been "
                 "deleted and fresh demo data has been created."
             )
         )

@@ -26,7 +26,7 @@ class ResetDemoDataResult(t.TypedDict):
 
 @shared_task(name="events.reset_demo_data")
 def reset_demo_data() -> ResetDemoDataResult:
-    """Reset demo data by deleting organizations and example.com users, then re-bootstrapping.
+    """Reset demo data by deleting organizations and all users except @letsrevel.io, then re-bootstrapping.
 
     This task invokes the reset_events management command with --no-input flag.
     Only runs when DEMO_MODE is enabled.

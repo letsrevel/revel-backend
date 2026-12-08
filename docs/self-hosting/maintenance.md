@@ -39,8 +39,8 @@ restored under different keys loses that data.
 To rotate them safely, follow the two-phase procedure in
 [Key rotation](../engineering-notes.md#key-rotation-secret_key-salt_key) (see also
 [Auth & Sessions](../architecture/auth-sessions.md)), then run
-`docker compose exec web python manage.py rotate_encrypted_fields --verify` before dropping any
-fallback. Never just replace the value in `.env`.
+`docker compose exec web python manage.py rotate_encrypted_fields` (use `--dry-run` first), then
+`rotate_encrypted_fields --verify`, before dropping any fallback. Never just replace the value in `.env`.
 
 ## Upgrades
 

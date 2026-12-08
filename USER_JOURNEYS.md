@@ -357,7 +357,7 @@ When the event opts in via `waitlist_time_window`:
 - User receives an offer notification with an expiry deadline (`WaitlistOffer`)
 - Accept before expiry → proceed with RSVP/ticket flow
 - Let it expire → spot released to the next batch; the user stays eligible for future batches
-- `waitlist_cutoff_date` / `waitlist_cutoff_window` stop new offers close to the event
+- `waitlist_cutoff_date` / `waitlist_time_window` stop new offers close to the event
 
 ---
 
@@ -1506,7 +1506,7 @@ Set on the ticket tier (see [Journey 10.4](#104-ticket-tier-management)); the mo
 - **Billing portal**: `POST /me/organizations/{org_id}/billing-portal` with optional `{return_url}` → `201 {url}` — Stripe Customer Portal session for managing saved payment methods / downloading invoices
 
 ### 23.7 Dunning, Grace Period & Expiry
-- Renewal payment fails or SCA is required → Stripe `invoice.payment_failed` webhook mirrors the row to `PAST_DUE`; the member gets a `SUBSCRIPTION_PAYMENT_FAILED` notification with `grace_period_end` — the template renders an "Update Payment Method" portal link when a `customer_portal_url` is supplied, otherwise a contact-the-org link; the member can always open the portal via [23.6](#236-cancel-change-plan--billing-portal-member) to fix the payment method (OFFLINE lapses get the same notification from the daily sweep)
+- Renewal payment fails or SCA is required → Stripe `invoice.payment_failed` webhook mirrors the row to `PAST_DUE`; the member gets a `SUBSCRIPTION_PAYMENT_FAILED` notification with `grace_period_end` — the template renders an "Update Payment Method" portal link when a `manage_subscription_url` is supplied, otherwise a contact-the-org link; the member can always open the portal via [23.6](#236-cancel-change-plan--billing-portal-member) to fix the payment method (OFFLINE lapses get the same notification from the daily sweep)
 - Membership access continues during the grace window (org's `membership_grace_period_days`, default 7); a successful retry within it flips `PAST_DUE → ACTIVE`
 - Daily beat task `events.expire_subscriptions_past_grace`: lapsed `ACTIVE` → `PAST_DUE` (or straight to `EXPIRED` when `cancel_at_period_end`); `PAST_DUE` past the grace window → `EXPIRED` (Stripe sub cancelled best-effort so dunning stops)
 - On expiry: `SUBSCRIPTION_EXPIRED` notification with a **revival CTA** (`revival_url`, `revival_window_end`) when the org's revival window is open

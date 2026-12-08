@@ -11,6 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Docs
 
+- Docs sync: fix stale docs (i18n languages, `make check` steps, `make setup` effects, rotation steps, names and paths). `reset_events` help and prompt now say it deletes all users except `@letsrevel.io`. `make e2e-seed` runs `migrate` first.
 - MCP: new organizer guide, and a notice that no personal data goes through the MCP server.
 
 ## [3.10.0] - 2026-12-08

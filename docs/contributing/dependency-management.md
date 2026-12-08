@@ -55,7 +55,7 @@ Never hand-edit `version` in `pyproject.toml`. Use `uv version --bump <major|min
 
 ## Django Version Pin
 
-Django is pinned `>=5.2.19,<6.0`: Revel stays on the 5.2 LTS line. Do not widen the upper bound
+Django is pinned `>=5.2.20,<6.0`: Revel stays on the 5.2 LTS line. Do not widen the upper bound
 without a new decision; see [ADR-0005](../adr/0005-django-lts-policy.md).
 
 ## Compliance Checks

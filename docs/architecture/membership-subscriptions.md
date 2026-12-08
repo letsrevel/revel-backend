@@ -724,7 +724,7 @@ unpaid request, and `SUBSCRIPTION_CANCELLATION_CONFIRMED` renders a
 `request_cancelled` branch (with a `rejoinable` flag) for a withdrawn or declined
 request.
 
-Per-type opt-out via `UserNotificationPreference`. The Phase 4 migration
+Per-type opt-out via `NotificationPreference`. The Phase 4 migration
 back-fills default-on preferences for the seven new types across all existing
 users.
 

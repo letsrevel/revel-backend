@@ -227,8 +227,8 @@ the held lock is what serializes Stripe echo-webhooks against the local mutation
 webhook's own `select_for_update` blocks until the request commits, then its dispatch gates
 see the updated flags and suppress duplicate notifications). Don't "fix" the lock without
 replacing that serialization. Two webhook-side network calls exist, and only one follows the
-resolve-before-lock discipline above: `_invoice_payment_intent_id`'s `Invoice.retrieve`
-fallback resolves *before* the row lock, but `_backfill_initial_invoice`'s `Invoice.retrieve`
+resolve-before-lock discipline above: `invoice_payment_details`'s `Invoice.retrieve`
+fallback (`events/service/subscription/stripe/payloads.py`) resolves *before* the row lock, but `_backfill_initial_invoice`'s `Invoice.retrieve`
 (on `checkout.session.completed`, self-healing a dropped `invoice.paid`) runs **while holding
 the member's row lock** — the same accepted single-member-blast-radius trade as the request-side
 mutations, and it is guarded: it is skipped entirely when the invoice id is already recorded, and
@@ -1208,7 +1208,7 @@ and RSVPs. Two rules keep that safe:
 
 1. **A savepoint per emit.** Each helper builds the payload and calls `emit` inside `transaction.atomic()` and
    logs an error (`org_event_emit_failed`). A payload bug or a database error in the outbox insert rolls back
-   only that savepoint. The caller's write stays. Best-effort: a failed emit is logged and the event is lost; nothing re-emits it. The same pattern is in `operator_events.emit_platform_fee_collected`.
+   only that savepoint. The caller's write stays. Best-effort: a failed emit is logged and the event is lost; nothing re-emits it. The same pattern is in `operator_events.emit_fee_collected`.
 2. **No query while the flag is off.** Each public helper has the `_when_enabled` decorator. It returns before the
    payload is built, so a call site that runs on every checkout costs nothing while `WEBHOOKS_ORG_ENABLED` is off.
    A call site that needs an extra query only for the event (for example the previous RSVP status, or the

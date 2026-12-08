@@ -19,6 +19,8 @@ revel-backend/
 │   ├── moderation/         # Content moderation / blocklists
 │   ├── oauth/              # OAuth 2.0 / OIDC provider (ADR-0018)
 │   ├── integrations/       # Third-party platform listings (ADR-0017)
+│   ├── webhooks/           # Outbound webhooks
+│   ├── mcp_server/         # MCP server at /mcp (organizer tools)
 │   ├── api/                # Global API configuration
 │   ├── common/             # Shared utilities
 │   ├── locale/             # Translation catalogs (.po), one directory per language
@@ -37,7 +39,7 @@ revel-backend/
 
 The Django project package containing settings, root URL configuration, WSGI/ASGI entry points, and Celery app initialization.
 
-Settings are modular, split across multiple files under `revel/settings/` by **feature domain**: `base.py`, `celery.py`, `cloudflare.py`, `email.py`, `features.py`, `integrations.py`, `llm.py`, `ninja.py`, `oauth.py`, `observability.py`, `sso.py`, `stripe.py`, `telegram.py`, `turnstile.py`, `unfold.py`, `wallet.py`.
+Settings are modular, split across multiple files under `revel/settings/` by **feature domain**: `base.py`, `celery.py`, `cloudflare.py`, `email.py`, `features.py`, `integrations.py`, `llm.py`, `ninja.py`, `oauth.py`, `observability.py`, `sso.py`, `stripe.py`, `telegram.py`, `turnstile.py`, `unfold.py`, `wallet.py`, `webhooks.py`.
 
 ---
 
