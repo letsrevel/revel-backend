@@ -61,7 +61,9 @@ def _tools_call(request: HttpRequest, params: dict[str, t.Any], principal: OAuth
     tool = tools.find_tool(name)
     if tool is None:
         raise RpcError(INVALID_PARAMS, f"Unknown tool: {name}")
-    arguments = params.get("arguments") or {}
+    arguments = params.get("arguments")
+    if arguments is None:
+        arguments = {}
     if not isinstance(arguments, dict):
         raise RpcError(INVALID_PARAMS, "`arguments` must be an object")
     started = time.monotonic()
@@ -106,8 +108,8 @@ def _throttled(throttle: McpIPThrottle | McpUserThrottle, request: HttpRequest) 
     return response
 
 
-def _handle(request: HttpRequest, message: t.Any, principal: OAuthPrincipal) -> HttpResponse:
-    """Answer one decoded JSON-RPC message."""
+def _envelope_problem(message: t.Any) -> HttpResponse | None:
+    """The response for a message that is not a request (batch, answer, notification, malformed), else ``None``."""
     if isinstance(message, list):
         return JsonResponse(_error(None, INVALID_REQUEST, "Batching is not supported"))
     if isinstance(message, dict) and "method" not in message and ("result" in message or "error" in message):
@@ -117,8 +119,20 @@ def _handle(request: HttpRequest, message: t.Any, principal: OAuthPrincipal) -> 
         return JsonResponse(_error(msg_id, INVALID_REQUEST, "Invalid JSON-RPC request"))
     if "id" not in message:
         return HttpResponse(status=202)  # notification
+    msg_id = message["id"]
+    if isinstance(msg_id, bool) or not isinstance(msg_id, (str, int)):
+        return JsonResponse(_error(None, INVALID_REQUEST, "Invalid request id"))
+    return None
+
+
+def _handle(request: HttpRequest, message: t.Any, principal: OAuthPrincipal) -> HttpResponse:
+    """Answer one decoded JSON-RPC message."""
+    if (early := _envelope_problem(message)) is not None:
+        return early
     msg_id, method = message["id"], message["method"]
-    params = message.get("params") or {}
+    params = message.get("params")
+    if params is None:
+        params = {}
     try:
         if not isinstance(params, dict):
             raise RpcError(INVALID_PARAMS, "`params` must be an object")
@@ -149,8 +163,11 @@ def mcp_view(request: HttpRequest) -> HttpResponse:
     principal = auth.authenticate(request)
     if not isinstance(principal, OAuthPrincipal):
         return principal
+    version = request.headers.get("MCP-Protocol-Version")
+    if version is not None and version not in SUPPORTED_PROTOCOLS:
+        return JsonResponse(_error(None, INVALID_REQUEST, "Unsupported MCP-Protocol-Version"), status=400)
     try:
         message = json.loads(request.body)
-    except ValueError:
+    except ValueError, RecursionError:
         return JsonResponse(_error(None, PARSE_ERROR, "Parse error"))
     return _handle(request, message, principal)

@@ -85,7 +85,7 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    `features.mcp`.
 10. **Limits.** An IP throttle runs before auth, a per-user throttle on each `tools/call`, and the
     route throttles still apply. Results are capped at about 40,000 characters, with long strings
-    cut and ids kept. Logs record the tool, client, user, status and duration, never arguments or
+    cut and ids kept. When that is not enough, lists are shortened, and the result says that items are missing. Logs record the tool, client, user, status and duration, never arguments or
     results.
 
 ## Consequences

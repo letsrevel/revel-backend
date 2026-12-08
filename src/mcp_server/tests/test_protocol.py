@@ -120,3 +120,44 @@ def test_internal_error_has_no_detail(mcp: McpClient, monkeypatch: pytest.Monkey
 
 def test_post_without_trailing_slash_does_not_redirect(mcp: McpClient) -> None:
     assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+
+
+@pytest.mark.parametrize("params", [False, 0, "", []])
+def test_falsy_non_object_params_are_invalid(mcp: McpClient, params: t.Any) -> None:
+    response = mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": params})
+    assert response.json()["error"]["code"] == -32602
+
+
+@pytest.mark.parametrize("arguments", [[], 0, False, ""])
+def test_falsy_non_object_arguments_are_invalid(mcp: McpClient, arguments: t.Any) -> None:
+    body = mcp.rpc("tools/call", {"name": "list_my_organizations", "arguments": arguments})
+    assert body["error"]["code"] == -32602
+
+
+@pytest.mark.parametrize("msg_id", [{}, True, None, []])
+def test_invalid_id_is_refused_and_the_tool_does_not_run(
+    mcp: McpClient, monkeypatch: pytest.MonkeyPatch, msg_id: t.Any
+) -> None:
+    calls: list[t.Any] = []
+    monkeypatch.setattr(tools, "execute", lambda *a, **k: calls.append(a))
+    message = {"jsonrpc": "2.0", "id": msg_id, "method": "tools/call", "params": {"name": "create_event"}}
+    response = mcp.raw(message)
+    assert response.json()["error"]["code"] == -32600
+    assert calls == []
+
+
+def test_unsupported_protocol_header_is_400(mcp: McpClient) -> None:
+    response = mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, HTTP_MCP_PROTOCOL_VERSION="1999-01-01")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == -32600
+
+
+@pytest.mark.parametrize("extra", [{}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-06-18"}])
+def test_supported_or_missing_protocol_header_is_ok(mcp: McpClient, extra: dict[str, str]) -> None:
+    assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, **extra).status_code == 200
+
+
+def test_deeply_nested_body_is_a_parse_error(mcp: McpClient) -> None:
+    response = mcp.raw("[" * 100_000)
+    assert response.status_code == 200
+    assert response.json()["error"]["code"] == -32700

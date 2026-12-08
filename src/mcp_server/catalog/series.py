@@ -35,6 +35,24 @@ RECURRENCE_NOTICE = (
     "Changes the series auto_publish setting: with it on, every new occurrence is OPEN at once (visible and "
     "purchasable) and staff, members and followers receive a digest notification."
 )
+SCHEDULE_NOTICE = (
+    "Changes which occurrences the series creates. When the series auto-publishes, the next run creates the new "
+    "occurrences OPEN (visible and purchasable) and staff, members and followers receive a digest notification."
+)
+
+
+def _changes_recurrence(args: dict[str, t.Any]) -> str | None:
+    """Confirm when auto_publish turns on, or when the rule or window changes.
+
+    The stored ``auto_publish`` is not known here (a confirm sees only the arguments), so a rule or window change
+    is gated whatever its value: on an auto-publishing series it leads to new OPEN occurrences and a digest.
+    """
+    notices = []
+    if when_true(RECURRENCE_NOTICE, "auto_publish")(args) is not None:
+        notices.append(RECURRENCE_NOTICE)
+    if any(k in args for k in ("recurrence", "generation_window_weeks")):
+        notices.append(SCHEDULE_NOTICE)
+    return " ".join(notices) or None
 
 
 def _propagates_visible_change(args: dict[str, t.Any]) -> str | None:
@@ -122,10 +140,11 @@ SERIES_TOOLS: tuple[Tool, ...] = (
     write(
         "update_series_recurrence",
         "Update the series recurrence",
-        f"Change the recurrence rule, auto_publish or generation window. {ORG} {RECURRING}",
+        f"Change the recurrence rule, auto_publish or generation window. {ORG} {RECURRING} "
+        "Each of these changes needs confirm=true.",
         "update_series_recurrence",
         "PATCH",
-        confirm=when_true(RECURRENCE_NOTICE, "auto_publish"),
+        confirm=_changes_recurrence,
     ),
     write(
         "pause_series",

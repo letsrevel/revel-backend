@@ -14,6 +14,7 @@ SECTOR = "`sector_id` is the sector id from list_venue_sectors."
 VISIBLE_NOTICE = (
     "Makes the organization visible to everyone: its profile and public events can be found without signing in."
 )
+CONTACT_NOTICE = "Publishes the organization's verified contact email on its public profile."
 RESOURCE_NOTICE = (
     "Changes who can see this resource or whether it shows on the organization page: a member-only resource "
     "can become visible to more people."
@@ -23,19 +24,21 @@ RESOURCE_NOTICE = (
 def _makes_org_public(args: dict[str, t.Any]) -> str | None:
     """Confirm when the call makes the organization or its contact mailbox public.
 
-    ``contact_method=email`` publishes the contact email in the public organization payloads.
+    Each cause adds its own notice: ``visibility`` to a public value (or a value that cannot be judged) adds
+    ``VISIBLE_NOTICE``, and ``contact_method=email`` publishes the contact email, so it adds ``CONTACT_NOTICE``.
     """
     from events.models import Organization
 
     public = {str(v.value) for v in Organization.Visibility.publicly_accessible()}
     visibility = args.get("visibility")
+    notices: list[str] = []
     # Fail closed: a value that is not a string cannot be judged, so it goes through the preview and the route
     # answers 422 on confirm.
-    if "visibility" in args and not isinstance(visibility, str):
-        return VISIBLE_NOTICE
-    if visibility in public or args.get("contact_method") == Organization.ContactMethod.EMAIL.value:
-        return VISIBLE_NOTICE
-    return None
+    if ("visibility" in args and not isinstance(visibility, str)) or visibility in public:
+        notices.append(VISIBLE_NOTICE)
+    if args.get("contact_method") == Organization.ContactMethod.EMAIL.value:
+        notices.append(CONTACT_NOTICE)
+    return " ".join(notices) or None
 
 
 _ORG_CONFIRM: Confirm = _makes_org_public

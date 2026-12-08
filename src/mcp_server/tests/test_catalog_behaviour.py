@@ -689,6 +689,20 @@ def test_org_contact_method_email_needs_confirm(world: World) -> None:
     _preview_then_confirm(world, "update_organization", {"slug": world.org.slug, "contact_method": "email"})
 
 
+def test_org_confirm_notices_are_separate(world: World) -> None:
+    from mcp_server.catalog.organization import CONTACT_NOTICE, VISIBLE_NOTICE
+
+    slug = world.org.slug
+    Organization.objects.filter(pk=world.org.pk).update(visibility=Organization.Visibility.PRIVATE)
+    contact = ok(world.mcp, "update_organization", {"slug": slug, "contact_method": "email"})
+    assert contact["will_happen"] == CONTACT_NOTICE
+    assert VISIBLE_NOTICE not in contact["will_happen"]
+    visible = ok(world.mcp, "update_organization", {"slug": slug, "visibility": "public"})
+    assert visible["will_happen"] == VISIBLE_NOTICE
+    both = ok(world.mcp, "update_organization", {"slug": slug, "visibility": "public", "contact_method": "email"})
+    assert VISIBLE_NOTICE in both["will_happen"] and CONTACT_NOTICE in both["will_happen"]
+
+
 def test_org_tool_has_no_money_or_membership_policy_input(world: World) -> None:
     result = world.mcp.call("update_organization", {"slug": world.org.slug, "revenue_report_cadence": "weekly"})
     assert result["isError"] is True and result["structuredContent"]["status"] == 422
@@ -754,8 +768,20 @@ def test_series_template_gate_depends_on_propagation_and_fields(world: World) ->
 
 def test_series_recurrence_auto_publish_needs_confirm(world: World) -> None:
     base = {"slug": world.org.slug, "series_id": world.rec_series}
-    assert "preview" not in ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 4})
     _preview_then_confirm(world, "update_series_recurrence", {**base, "auto_publish": True})
+
+
+def test_series_window_change_on_an_auto_publishing_series_needs_confirm(world: World) -> None:
+    """With auto_publish already on, a wider window makes the next run create OPEN occurrences and notify."""
+    EventSeries.objects.filter(pk=world.rec_series).update(auto_publish=True)
+    base = {"slug": world.org.slug, "series_id": world.rec_series}
+    before = _snapshot()
+    preview = ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 8})
+    assert preview["preview"] is True and "auto-publishes" in preview["will_happen"]
+    assert _snapshot() == before
+    done = ok(world.mcp, "update_series_recurrence", {**base, "generation_window_weeks": 8, "confirm": True})
+    assert "preview" not in done
+    assert EventSeries.objects.get(pk=world.rec_series).generation_window_weeks == 8
 
 
 @pytest.mark.parametrize("value", ["true", 1, "yes"])

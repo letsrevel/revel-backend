@@ -333,7 +333,7 @@ def test_fit_leaves_small_results_alone() -> None:
 
 
 def test_fit_cuts_long_text_and_keeps_identifiers() -> None:
-    big = {"id": "i" * 50_000, "slug": "s" * 500, "items": [{"description": "d" * 30_000} for _ in range(3)]}
+    big = {"id": "i" * 5_000, "slug": "s" * 500, "items": [{"description": "d" * 30_000} for _ in range(3)]}
     out = budget.fit(big)
     assert out["output_truncated"] is True
     assert "page_size" in out["truncation_hint"]
@@ -346,6 +346,24 @@ def test_fit_flags_too_many_items() -> None:
     out = budget.fit({"items": [{"name": "n" * 100} for _ in range(2_000)]})
     assert out["output_truncated"] is True
     assert out["truncation_hint"] == budget.OVER
+    assert budget._size(out) <= budget.MAX_CHARS
+    assert 0 < len(out["items"]) < 2_000
+
+
+def test_fit_shortens_nested_lists_and_keeps_ids() -> None:
+    seats = [{"id": f"{i:08x}-0000-4000-8000-{i:012x}", "label": f"A{i}"} for i in range(2_000)]
+    out = budget.fit({"id": "x", "seats": seats})
+    assert budget._size(out) <= budget.MAX_CHARS
+    assert out["id"] == "x"
+    assert 0 < len(out["seats"]) < 2_000
+    assert out["truncation_hint"] == budget.OVER
+
+
+def test_fit_falls_back_to_keep_scalars(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(budget, "MAX_CHARS", 300)
+    wide = {f"field_{i}_{'k' * 30}": i for i in range(50)}
+    out = budget.fit({"id": "x", "count": 3, "items": [wide, wide], "other": "o" * 10})
+    assert out == {"id": "x", "count": 3, "output_truncated": True, "truncation_hint": budget.OVER}
 
 
 def test_oversize_tool_result_is_truncated(mcp: McpClient, monkeypatch: pytest.MonkeyPatch) -> None:

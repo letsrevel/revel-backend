@@ -44,7 +44,9 @@ _patterns = [
     # RFC 9728 path-suffixed form for the MCP endpoint (``/mcp``); same gating and caching as the root document.
     path(
         ".well-known/oauth-protected-resource/mcp",
-        views.provider_required(_CACHE_1H(views.McpProtectedResourceMetadataView.as_view())),
+        views.provider_required(
+            views.mcp_enabled_required(_CACHE_1H(views.McpProtectedResourceMetadataView.as_view()))
+        ),
         name="oauth-resource-metadata-mcp",
     ),
     # No cache_control here: DOT's JwksInfoView already sets its own

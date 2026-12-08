@@ -29,6 +29,18 @@ def test_disabled_flag_is_404(settings: Settings, mcp: McpClient) -> None:
     assert Client().get(METADATA).status_code == 404
 
 
+def test_metadata_404_is_not_cached(settings: Settings) -> None:
+    settings.MCP_ENABLED = False
+    off = Client().get(METADATA)
+    assert off.status_code == 404
+    assert "no-store" in off["Cache-Control"]
+    assert "max-age=3600" not in off["Cache-Control"]
+    settings.MCP_ENABLED = True
+    on = Client().get(METADATA)
+    assert on.status_code == 200
+    assert "max-age=3600" in on["Cache-Control"]
+
+
 def test_provider_off_is_404(settings: Settings, mcp: McpClient) -> None:
     settings.OIDC_SIGNING_KEY_PATH = ""
     assert mcp.raw(PING).status_code == 404

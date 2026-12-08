@@ -311,8 +311,8 @@ How the MCP server behaves ([ADR-0022](../adr/0022-mcp-endpoint.md)):
   questionnaire submissions.
 - Tools that notify people, make something public or start sales need `confirm: true`. Without
   it they return a preview (`"preview": true`, `"will_happen": …`) and change nothing.
-- `MCP_ENABLED` (default `true`) turns the endpoint off (`404`). `MCP_WRITE_TOOLS` (default
-  `true`) hides every write tool. `/mcp` also returns `404` while the provider is off.
+- Set `MCP_ENABLED=false` to turn the endpoint off (`404`). Set `MCP_WRITE_TOOLS=false` to hide and
+  refuse every write tool (read tools stay). Both default to `true`. `/mcp` also returns `404` while the provider is off.
   `GET /api/version` reports `features.mcp`.
 
 Only a subset of the API accepts app tokens — organizer admin, dashboard, polls,
