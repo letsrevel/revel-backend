@@ -6,6 +6,7 @@ import typing as t
 from unittest.mock import patch
 
 import pytest
+from django.apps import apps as django_apps
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
@@ -228,12 +229,12 @@ def test_plain_resanitize_of_every_model_skips_abstract_and_migration_models() -
 
 
 def test_only_live_models_are_processed() -> None:
-    """Migration-state copies and simple_history audit mirrors also carry MarkdownFields; their rows are skipped."""
-    from django.db import connection
-    from django.db.migrations.loader import MigrationLoader
+    """Abstract models and the migration-state copies built in-process also carry MarkdownFields."""
+    from types import SimpleNamespace
 
-    state_event = MigrationLoader(connection).project_state().apps.get_model("events", "Event")
-    history_legal = Legal.history.model
+    state_copy = SimpleNamespace(_meta=SimpleNamespace(abstract=False, apps=object()))
+    abstract = SimpleNamespace(_meta=SimpleNamespace(abstract=True, apps=django_apps))
     assert command_module._is_live_model(Event)
-    assert not command_module._is_live_model(state_event)
-    assert not command_module._is_live_model(history_legal)
+    assert command_module._is_live_model(Legal.history.model)  # history mirrors are decoded too
+    assert not command_module._is_live_model(t.cast(t.Any, state_copy))
+    assert not command_module._is_live_model(t.cast(t.Any, abstract))

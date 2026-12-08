@@ -76,13 +76,11 @@ class _DecodeTally:
 
 
 def _is_live_model(model_class: type[models.Model]) -> bool:
-    """Models whose rows to process: not abstract, not a migration-state copy, not a simple_history audit mirror.
+    """Models whose rows to process: not abstract and not a migration-state copy (MarkdownField registers both).
 
-    MarkdownField registers all of these; history rows keep the bytes that were stored at the time.
+    simple_history mirrors are processed too, so reverting to an old version does not bring the entities back.
     """
-    meta = model_class._meta
-    is_history = any(field.name == "history_id" for field in meta.fields)
-    return not meta.abstract and meta.apps is apps and not is_history
+    return not model_class._meta.abstract and model_class._meta.apps is apps
 
 
 def _has_updated_at(model_class: type[models.Model]) -> bool:
