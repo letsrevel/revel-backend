@@ -8,6 +8,8 @@ one focused module.
 
 from __future__ import annotations
 
+import html
+import re
 from urllib.parse import unquote, urlparse
 
 import nh3
@@ -122,11 +124,27 @@ def sanitize_html(html: str | None) -> str:
     )
 
 
+# An escape that is plain text in HTML5 when decoded: "&amp;" not followed by a character that could start a
+# character reference (named, legacy no-semicolon, numeric), "&lt;" not followed by a character that could start
+# a tag, comment or processing instruction, and any "&gt;".
+_INERT_ESCAPE_RE = re.compile(r"&amp;(?![A-Za-z0-9#])|&lt;(?![A-Za-z/!?])|&gt;")
+_INERT_ESCAPES = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
+
+
+def _decode_inert_escapes(html_text: str) -> str:
+    """Decode the escapes in nh3 output that parse to the same DOM when written as plain characters."""
+    return _INERT_ESCAPE_RE.sub(lambda match: _INERT_ESCAPES[match.group()], html_text)
+
+
 def sanitize_markdown(text: str | None) -> str:
     """Sanitize markdown text by removing potentially dangerous HTML.
 
     This sanitizes any HTML that might be embedded in markdown content.
     The frontend is responsible for rendering the markdown to HTML.
+
+    nh3 parses the markdown as HTML and re-serializes it, which would store every ``&``, ``<`` and ``>``
+    as an entity (#1772). So when nh3 changed nothing but the escaping, the text is stored as typed. Otherwise
+    (nh3 removed or rewrote markup) its output is stored, with only the escapes decoded that cannot form markup.
 
     Args:
         text: The markdown text to sanitize (can be None)
@@ -137,8 +155,12 @@ def sanitize_markdown(text: str | None) -> str:
     if not text:
         return ""
 
-    # Sanitize any embedded HTML in the markdown
-    return sanitize_html(text)
+    # Form posts send CRLF and nh3 normalizes it: without this the "as typed" branch would never match them.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = sanitize_html(text)
+    if html.unescape(cleaned) == html.unescape(text):
+        return text
+    return _decode_inert_escapes(cleaned)
 
 
 logger = structlog.get_logger(__name__)

@@ -48,10 +48,11 @@ def _merged_text(
         amp = piece.rfind("&")
         if amp != -1 and ";" not in piece[amp:]:
             piece = piece[:amp]
-        lt = piece.rfind("<")  # stored bodies only keep real tags as "<": never leave one half-written
+        lt = piece.rfind("<")  # never leave a tag half-written (may also trim a plain "<": harmless)
         if lt > piece.rfind(">"):
             piece = piece[:lt]
-        candidate = target.body + head + piece + marker
+        # Sanitize the appended part on its own: it closes its own tags, so the target is never re-serialized.
+        candidate = target.body + sanitize_markdown(head + piece + marker)
         sanitized = sanitize_markdown(candidate)
         if marker in sanitized and sanitized.startswith(target.body):
             excess = len(html.unescape(sanitized)) - USER_NOTE_MAX_LENGTH
