@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-11-22). Issue #1508. The PoC shipped behind `FEATURE_POST_DEPLOY_TASKS`. Since 3.4.1 (#1665)
+Accepted (2026-12-08; proposed 2026-11-22). Issue #1508. The PoC shipped behind `FEATURE_POST_DEPLOY_TASKS`. Since 3.4.1 (#1665)
 the flag is on by default, and the runner runs the registered tasks when `run_post_deploy` is called.
 
 ## Context

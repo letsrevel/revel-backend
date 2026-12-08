@@ -110,9 +110,6 @@ Map what you see to a fix:
 | `*_timed_out` / FAILED | Fix DNS, then the owner requests again (a FAILED row is retired automatically) |
 | 409 "already in use" | Another org's row holds it (#1168): find it in admin → Custom Domains, confirm with the user, then "Remove selected domains" |
 
-Optional (after ssh approval, only once b8 exists):
-`ssh revel "cd infra && docker compose exec -T web python manage.py custom_domain_status $HOST"`.
-
 ### 6. Turnstile (Cloudflare write: ask first)
 
 Once by-domain and `/api/tls/ask` answer 200: show the current `domains` list of "Revel signup", the list with `$HOST`
