@@ -22,7 +22,7 @@ from events.models import DiscountCode, Event, Organization, Payment, TicketTier
 from events.schema import BuyerBillingInfoSchema, VATPreviewItemSchema
 from events.service import discount_code_service
 from events.service.attendee_vat_service import calculate_vat_preview
-from events.service.seating.pricing import build_batch_pricing, resolve_seat_price
+from events.service.seating.pricing import build_batch_pricing, cart_is_certainly_free, resolve_seat_price
 
 pytestmark = pytest.mark.django_db
 
@@ -184,3 +184,22 @@ def test_category_price_is_floored_for_online_only(category_price: str, method: 
     price = resolve_seat_price(tier, t.cast(t.Any, seat), {category_id: Decimal(category_price)})
 
     assert price == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("price", "method", "code_value", "expected"),
+    [
+        ("0.50", ONLINE, "0.50", False),  # checkout charges 1.00, so the VAT context is needed
+        ("1.00", ONLINE, "1.00", True),  # a full discount stays free
+        ("0.50", TicketTier.PaymentMethod.OFFLINE, "0.50", True),  # the floor is ONLINE only
+    ],
+)
+def test_free_cart_predictor_follows_the_floor(
+    ev: Event, org: Organization, price: str, method: str, code_value: str, expected: bool
+) -> None:
+    """``cart_is_certainly_free`` must agree with ``build_batch_pricing`` about a floored base price."""
+    tier = _tier(ev, price, method)
+    code = _code(org, DiscountCode.DiscountType.FIXED_AMOUNT, code_value)
+
+    assert cart_is_certainly_free(tier, discount_code=code) is expected
+    assert (build_batch_pricing(tier, [None], discount_code=code).total <= 0) is expected

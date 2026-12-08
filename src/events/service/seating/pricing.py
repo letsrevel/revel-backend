@@ -310,8 +310,14 @@ def cart_is_certainly_free(
         return pwyc_amount <= ZERO
     if discount_code is None:
         return False
-    candidates = [tier.price, *parse_price_map(tier.category_prices).values()]
-    return all(calculate_discounted_unit_price(price, discount_code) <= ZERO for price in candidates)
+    candidates = [
+        online_quote_floor(price, tier.payment_method)
+        for price in (tier.price, *parse_price_map(tier.category_prices).values())
+    ]
+    return all(
+        online_quote_floor(calculate_discounted_unit_price(price, discount_code), tier.payment_method) <= ZERO
+        for price in candidates
+    )
 
 
 def build_batch_pricing(

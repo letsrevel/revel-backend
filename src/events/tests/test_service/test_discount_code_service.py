@@ -639,10 +639,10 @@ class TestPreviewOnlineMinimum:
 
         assert result.discounted_price == expected
 
-    def test_sub_minimum_online_price_is_not_raised(
+    def test_sub_minimum_online_price_previews_the_floor(
         self, dc_org: Organization, dc_event: Event, dc_owner: RevelUser
     ) -> None:
-        """#1648: a 0.50 ONLINE tier with a 10% code previews 0.50, never the 1.00 floor."""
+        """#1743: a 0.50 ONLINE tier is charged 1.00, so a 10% code previews 1.00 (the code takes nothing off)."""
         tier = TicketTier.objects.create(
             event=dc_event,
             name="Cheap",
@@ -662,4 +662,4 @@ class TestPreviewOnlineMinimum:
 
         result = discount_code_service.preview_discount_code("PCT10", dc_org, tier, dc_owner)
 
-        assert result.discounted_price == Decimal("0.50")
+        assert result.discounted_price == Decimal("1.00")

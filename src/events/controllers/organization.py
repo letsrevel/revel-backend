@@ -413,9 +413,14 @@ class OrganizationController(UserAwareController):
           headers: { 'X-Org-Token': orgToken }
         }).then(r => r.json());
 
-        // Every token grants membership or staff status, so it can always be claimed
-        const access = token.grants_staff_status ? 'staff' : 'member';
-        showClaimButton(`Join as ${access}: ${org.name}`);
+        if (token.grants_membership || token.grants_staff_status) {
+          // This token can be claimed for membership/staff access
+          const access = token.grants_staff_status ? 'staff' : 'member';
+          showClaimButton(`Join as ${access}: ${org.name}`);
+        } else {
+          // An old token that grants nothing: view only
+          showMessage(`View access to: ${org.name}`);
+        }
         ```
 
         **Token Types:**
