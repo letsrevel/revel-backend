@@ -31,7 +31,9 @@ INSTRUCTIONS = (
     "Confirm protocol: a tool that notifies people, goes public or opens sales does nothing at first. It returns "
     "a preview that says what will happen. Show this to the user. Call the same tool again with confirm=true "
     "only after the user agrees.\n"
-    "The tools never return attendee personal data.\n"
+    "By design, no tool returns or acts on data about people (attendees, tickets, RSVPs, invitations, members, staff, "
+    "check-ins, questionnaire answers). This protects privacy and follows the Revel privacy policy. If the user asks "
+    "for such a task, say so and tell them to do it in Revel itself.\n"
     "Lists are paginated: pass page and page_size to get other pages."
 )
 
