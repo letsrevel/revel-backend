@@ -13,8 +13,15 @@ Data fix for #1772 (rows stored with ``&amp;``, ``&lt;`` and ``&gt;`` by the old
 rows with ``updated_at`` before that time. A row changes only when decoding gives text that the old sanitizer maps
 back to the stored value and that the current sanitizer keeps as it is. It writes with ``update()``: no ``save()``,
 so no ``full_clean()`` and no ``updated_at`` bump. ``--verbose`` prints only ``Model(pk=...).field``.
+
+It also covers markdown stored inside JSON lists (for example the ``description`` of each ``Event.schedule`` item),
+registered with ``register_markdown_json_list``. A model without an ``updated_at`` field is skipped, unless
+``--model`` names it (then all its rows are processed). After a real run that changed rows, the django-solo cache
+of each changed singleton model (``Legal``, ``SiteSettings``) is cleared. The summary counts fields and rows, and
+reports the fields that still hold legacy entities because decoding them is not safe.
 """
 
+import dataclasses as dc
 import datetime as dt
 import re
 import typing as t
@@ -23,8 +30,9 @@ from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import models
 from django.utils.dateparse import parse_datetime
+from solo.models import SingletonModel
 
-from common.fields import get_markdown_field_registry, sanitize_markdown
+from common.fields import get_markdown_field_registry, get_markdown_json_list_registry, sanitize_markdown
 from common.sanitizers import sanitize_html
 
 _LEGACY_ENTITY_RE = re.compile(r"&(?:amp|lt|gt|quot|#39|#x27);")
@@ -42,6 +50,36 @@ def decoded_if_safe(stored: str) -> str | None:
     if decoded == stored or sanitize_html(decoded) != stored or sanitize_markdown(decoded) != decoded:
         return None
     return decoded
+
+
+@dc.dataclass
+class _DecodeTally:
+    """Counts of one decode pass (a model, or the whole run)."""
+
+    processed: int = 0
+    rows: int = 0
+    fields: int = 0
+    legacy_left: int = 0
+
+    def add(self, other: "_DecodeTally") -> None:
+        """Add another tally into this one."""
+        self.processed += other.processed
+        self.rows += other.rows
+        self.fields += other.fields
+        self.legacy_left += other.legacy_left
+
+
+def _has_updated_at(model_class: type[models.Model]) -> bool:
+    return any(f.name == "updated_at" for f in model_class._meta.get_fields())
+
+
+def _label(model_class: type[models.Model]) -> str:
+    return f"{model_class._meta.app_label}.{model_class.__name__}"
+
+
+def _is_left_legacy(value: str | None) -> bool:
+    """True when a non-empty value still holds legacy entities (and so was not decoded)."""
+    return bool(value) and _LEGACY_ENTITY_RE.search(value or "") is not None
 
 
 class Command(BaseCommand):
@@ -81,27 +119,88 @@ class Command(BaseCommand):
         """Execute the command."""
         dry_run = options["dry_run"]
         verbose = options["verbose"]
+        target = options.get("model")
         before = self._parse_before(options.get("before"), options["decode_entities"])
 
-        registry = self._get_registry(options.get("model"))
-        if not registry:
+        registry = self._get_registry(target, allow_json_only=before is not None)
+        json_registry = self._json_registry(target) if before is not None else {}
+        if not registry and not json_registry:
             return
 
         if dry_run:
             self.stdout.write(self.style.WARNING("DRY RUN - No changes will be made\n"))
 
+        if before is not None:
+            self._run_decode(registry, json_registry, before, dry_run, verbose, named=bool(target))
+            return
+
         total_processed = 0
         total_changed = 0
-
         for model_class, field_names in registry.items():
-            if before is not None:
-                processed, changed = self._decode_model(model_class, field_names, before, dry_run, verbose)
-            else:
-                processed, changed = self._process_model(model_class, field_names, dry_run, verbose)
+            processed, changed = self._process_model(model_class, field_names, dry_run, verbose)
             total_processed += processed
             total_changed += changed
-
         self._print_summary(total_processed, total_changed, dry_run)
+
+    def _run_decode(
+        self,
+        registry: dict[type[models.Model], list[str]],
+        json_registry: dict[type[models.Model], list[tuple[str, str]]],
+        before: dt.datetime,
+        dry_run: bool,
+        verbose: bool,
+        named: bool,
+    ) -> None:
+        """Decode every registered model, then clear the solo caches of the singletons that changed."""
+        total = _DecodeTally()
+        changed_models: list[type[models.Model]] = []
+        for model_class in [*registry, *(m for m in json_registry if m not in registry)]:
+            if model_class._meta.abstract:  # registered by the field itself; its concrete subclasses are listed too
+                continue
+            fields = registry.get(model_class, [])
+            json_fields = json_registry.get(model_class, [])
+            names = [*fields, *(f"{f}[].{k}" for f, k in json_fields)]
+            self.stdout.write(f"\n{_label(model_class)} ({', '.join(names)})")
+            if not _has_updated_at(model_class) and not named:
+                self.stdout.write("  skipped: no updated_at field (name it with --model to process all rows)")
+                continue
+            tally = self._decode_one(model_class, fields, json_fields, before, dry_run, verbose)
+            self.stdout.write(f"  {tally.processed} processed, {tally.fields} fields changed in {tally.rows} rows")
+            if tally.legacy_left:
+                self.stdout.write(f"  {tally.legacy_left} fields with legacy entities left unchanged")
+            if tally.rows:
+                changed_models.append(model_class)
+            total.add(tally)
+        if not dry_run:
+            for model_class in changed_models:
+                if issubclass(model_class, SingletonModel):
+                    model_class.clear_cache()
+        action = "Would change" if dry_run else "Changed"
+        self.stdout.write("")
+        self.stdout.write(
+            self.style.SUCCESS(f"{action} {total.fields} fields in {total.rows} rows ({total.processed} rows checked)")
+        )
+        self.stdout.write(f"{total.legacy_left} fields with legacy entities left unchanged")
+
+    def _decode_one(
+        self,
+        model_class: type[models.Model],
+        fields: list[str],
+        json_fields: list[tuple[str, str]],
+        before: dt.datetime,
+        dry_run: bool,
+        verbose: bool,
+    ) -> _DecodeTally:
+        """Decode the plain markdown fields and the markdown inside JSON lists of one model."""
+        tally = _DecodeTally()
+        if fields:
+            tally.add(self._decode_model(model_class, fields, before, dry_run, verbose))
+        for field_name, key in json_fields:
+            json_tally = self._decode_json_list(model_class, field_name, key, before, dry_run, verbose)
+            if tally.processed:
+                json_tally.processed = 0  # the same rows were already counted
+            tally.add(json_tally)
+        return tally
 
     @staticmethod
     def _parse_before(raw: str | None, decode_entities: bool) -> dt.datetime | None:
@@ -120,6 +219,15 @@ class Command(BaseCommand):
             raise CommandError("--before must be an aware ISO-8601 datetime, e.g. 2026-12-08T12:00:00+00:00")
         return before
 
+    def _decode_queryset(self, model_class: type[models.Model], only: list[str]) -> models.QuerySet[t.Any]:
+        """Rows to decode: those older than the cutoff, or all rows for a model without ``updated_at``."""
+        queryset = model_class._default_manager.order_by()  # ordering is not needed for the stream
+        if _has_updated_at(model_class):
+            only.append("updated_at")
+            return queryset  # the caller adds the cutoff filter
+        self.stdout.write("  no updated_at field: all rows are processed")
+        return queryset
+
     def _decode_model(
         self,
         model_class: type[models.Model],
@@ -127,45 +235,104 @@ class Command(BaseCommand):
         before: dt.datetime,
         dry_run: bool,
         verbose: bool,
-    ) -> tuple[int, int]:
+    ) -> _DecodeTally:
         """Decode legacy entities for the rows of one model; never prints field contents."""
-        label = f"{model_class._meta.app_label}.{model_class.__name__}"
-        self.stdout.write(f"\n{label} ({', '.join(field_names)})")
-        queryset = model_class._default_manager.all()
+        tally = _DecodeTally()
         only = ["pk", *field_names]
-        if any(f.name == "updated_at" for f in model_class._meta.get_fields()):
+        queryset = self._decode_queryset(model_class, only)
+        if _has_updated_at(model_class):
             queryset = queryset.filter(updated_at__lt=before)
-            only.append("updated_at")
-        else:
-            self.stdout.write("  no updated_at field: all rows are processed")
-        processed = changed = 0
         # Read-only stream first, writes after it: no commit while the cursor is open (docs/engineering-notes.md).
         # ponytail: keeps the pending changes in memory; fine for a one-off pass, batch by pk if a table gets huge.
         pending: list[tuple[t.Any, dict[str, str], dict[str, str]]] = []
         for row in queryset.only(*only).iterator(chunk_size=500):
-            processed += 1
-            old: dict[str, str] = {}
-            changes: dict[str, str] = {}
-            for name in field_names:
-                value = getattr(row, name)
-                decoded = decoded_if_safe(value) if value else None
-                if decoded is not None:
-                    old[name] = value
-                    changes[name] = decoded
+            tally.processed += 1
+            old, changes, left = self._decode_row(row, field_names)
+            tally.legacy_left += left
             if changes:
                 pending.append((row.pk, old, changes))
         for pk, old, changes in pending:
             # Write only if the row still holds what was read: an edit made during the run is never overwritten.
             if not dry_run and not model_class._default_manager.filter(pk=pk, **old).update(**changes):
                 continue
-            changed += len(changes)
+            tally.rows += 1
+            tally.fields += len(changes)
             if verbose:
                 for name in changes:
                     self.stdout.write(f"    {model_class.__name__}(pk={pk}).{name}")
-        self.stdout.write(f"  {processed} processed, {changed} fields changed")
-        return processed, changed
+        return tally
 
-    def _get_registry(self, target_model: str | None) -> dict[type[models.Model], list[str]]:
+    @staticmethod
+    def _decode_row(row: models.Model, field_names: list[str]) -> tuple[dict[str, str], dict[str, str], int]:
+        """Return ``(old values, decoded values, legacy-left count)`` for the fields of one row."""
+        old: dict[str, str] = {}
+        changes: dict[str, str] = {}
+        left = 0
+        for name in field_names:
+            value = getattr(row, name)
+            decoded = decoded_if_safe(value) if value else None
+            if decoded is not None:
+                old[name] = value
+                changes[name] = decoded
+            elif _is_left_legacy(value):
+                left += 1
+        return old, changes, left
+
+    @staticmethod
+    def _decode_items(items: list[t.Any], key: str) -> tuple[list[t.Any], int, int]:
+        """Decode ``key`` in each dict item; return ``(new_items, decoded_count, legacy_left_count)``."""
+        new_items: list[t.Any] = []
+        decoded_count = left = 0
+        for item in items:
+            value = item.get(key) if isinstance(item, dict) else None
+            decoded = decoded_if_safe(value) if isinstance(value, str) and value else None
+            if decoded is not None:
+                new_items.append({**item, key: decoded})
+                decoded_count += 1
+            else:
+                new_items.append(item)
+                left += _is_left_legacy(value) if isinstance(value, str) else 0
+        return new_items, decoded_count, left
+
+    def _decode_json_list(
+        self,
+        model_class: type[models.Model],
+        field_name: str,
+        key: str,
+        before: dt.datetime,
+        dry_run: bool,
+        verbose: bool,
+    ) -> _DecodeTally:
+        """Decode ``key`` of each dict in a JSON list field; the whole list is written back with compare-and-set."""
+        tally = _DecodeTally()
+        only = ["pk", field_name]
+        queryset = self._decode_queryset(model_class, only)
+        if _has_updated_at(model_class):
+            queryset = queryset.filter(updated_at__lt=before)
+        pending: list[tuple[t.Any, list[t.Any], list[t.Any], int]] = []
+        for row in queryset.only(*only).iterator(chunk_size=500):
+            tally.processed += 1
+            items = getattr(row, field_name)
+            if not isinstance(items, list):
+                continue
+            new_items, decoded_count, left = self._decode_items(items, key)
+            tally.legacy_left += left
+            if decoded_count:
+                pending.append((row.pk, items, new_items, decoded_count))
+        for pk, old_items, new_items, decoded_count in pending:
+            if not dry_run and not model_class._default_manager.filter(pk=pk, **{field_name: old_items}).update(
+                **{field_name: new_items}
+            ):
+                continue
+            tally.rows += 1
+            tally.fields += decoded_count
+            if verbose:
+                self.stdout.write(f"    {model_class.__name__}(pk={pk}).{field_name}[].{key}")
+        return tally
+
+    def _get_registry(
+        self, target_model: str | None, allow_json_only: bool = False
+    ) -> dict[type[models.Model], list[str]]:
         """Get the registry, optionally filtered to a specific model."""
         registry = get_markdown_field_registry()
 
@@ -184,10 +351,24 @@ class Command(BaseCommand):
             return {}
 
         if model_class not in registry:
-            self.stderr.write(self.style.ERROR(f"{target_model} has no MarkdownFields"))
+            if not (allow_json_only and model_class in get_markdown_json_list_registry()):
+                self.stderr.write(self.style.ERROR(f"{target_model} has no MarkdownFields"))
             return {}
 
         return {model_class: registry[model_class]}
+
+    @staticmethod
+    def _json_registry(target_model: str | None) -> dict[type[models.Model], list[tuple[str, str]]]:
+        """The markdown-in-JSON-list registry, filtered like ``--model``."""
+        registry = get_markdown_json_list_registry()
+        if not target_model:
+            return registry
+        try:
+            app_label, model_name = target_model.split(".")
+            model_class = apps.get_model(app_label, model_name)
+        except ValueError, LookupError:
+            return {}
+        return {model_class: registry[model_class]} if model_class in registry else {}
 
     def _process_model(
         self,

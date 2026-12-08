@@ -136,6 +136,22 @@ def _decode_inert_escapes(html_text: str) -> str:
     return _INERT_ESCAPE_RE.sub(lambda match: _INERT_ESCAPES[match.group()], html_text)
 
 
+# Private-use stand-ins for the entities a user typed, so the fallback decode only touches escapes nh3 added.
+_TYPED_ENTITY_RE = re.compile(r"&(?:amp|lt|gt);")
+_TYPED_TO_SENTINEL = {"&amp;": "", "&lt;": "", "&gt;": ""}
+_SENTINEL_TO_TYPED = {sentinel: entity for entity, sentinel in _TYPED_TO_SENTINEL.items()}
+_SENTINEL_RE = re.compile("[-]")
+
+
+def _sanitize_keeping_typed_entities(text: str) -> str:
+    """nh3 output with its own inert escapes decoded and the entities the user typed kept as typed."""
+    if _SENTINEL_RE.search(text):  # ponytail: the input already uses the stand-ins, so typed entities may decode
+        return _decode_inert_escapes(sanitize_html(text))
+    protected = _TYPED_ENTITY_RE.sub(lambda match: _TYPED_TO_SENTINEL[match.group()], text)
+    cleaned = _decode_inert_escapes(sanitize_html(protected))
+    return _SENTINEL_RE.sub(lambda match: _SENTINEL_TO_TYPED[match.group()], cleaned)
+
+
 def sanitize_markdown(text: str | None) -> str:
     """Sanitize markdown text by removing potentially dangerous HTML.
 
@@ -144,7 +160,8 @@ def sanitize_markdown(text: str | None) -> str:
 
     nh3 parses the markdown as HTML and re-serializes it, which would store every ``&``, ``<`` and ``>``
     as an entity (#1772). So when nh3 changed nothing but the escaping, the text is stored as typed. Otherwise
-    (nh3 removed or rewrote markup) its output is stored, with only the escapes decoded that cannot form markup.
+    (nh3 removed or rewrote markup) its output is stored, with only the escapes decoded that cannot form markup;
+    ``&amp;``, ``&lt;`` and ``&gt;`` that the user typed stay as typed in both cases.
 
     Args:
         text: The markdown text to sanitize (can be None)
@@ -160,7 +177,7 @@ def sanitize_markdown(text: str | None) -> str:
     cleaned = sanitize_html(text)
     if html.unescape(cleaned) == html.unescape(text):
         return text
-    return _decode_inert_escapes(cleaned)
+    return _sanitize_keeping_typed_entities(text)
 
 
 logger = structlog.get_logger(__name__)

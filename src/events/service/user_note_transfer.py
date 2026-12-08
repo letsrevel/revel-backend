@@ -1,6 +1,7 @@
 """Moving a register entry's private note when the entry gets linked or merged (see ``OrganizationUserNote``)."""
 
 import html
+import re
 from uuid import UUID
 
 import structlog
@@ -16,6 +17,8 @@ from events.utils import get_organization_timezone
 logger = structlog.get_logger(__name__)
 
 _TRUNCATED_MARKER = "…"
+_HALF_ENTITY_RE = re.compile(r"&#?[A-Za-z0-9]{0,32}$")
+_HALF_TAG_RE = re.compile(r"<[A-Za-z/!?][^<>]*$")
 
 
 def _fits(candidate: str) -> bool:
@@ -45,12 +48,9 @@ def _merged_text(
         if cut < 0:
             break
         piece = source.body[:cut]
-        amp = piece.rfind("&")
-        if amp != -1 and ";" not in piece[amp:]:
-            piece = piece[:amp]
-        lt = piece.rfind("<")  # never leave a tag half-written (may also trim a plain "<": harmless)
-        if lt > piece.rfind(">"):
-            piece = piece[:lt]
+        # Bodies hold plain "&" and "<" as typed (#1772): trim only a half-written entity or tag at the end.
+        piece = _HALF_ENTITY_RE.sub("", piece)
+        piece = _HALF_TAG_RE.sub("", piece)
         # Sanitize the appended part on its own: it closes its own tags, so the target is never re-serialized.
         candidate = target.body + sanitize_markdown(head + piece + marker)
         sanitized = sanitize_markdown(candidate)

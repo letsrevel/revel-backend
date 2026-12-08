@@ -52,9 +52,10 @@ def _check_not_empty(body: str) -> None:
 def upsert_note(organization: Organization, user_id: UUID, body: str, updated_by: RevelUser) -> OrganizationUserNote:
     """Create or replace the note about ``user_id`` and record who wrote it.
 
-    The 5000-character cap applies to the unescaped text, so a sanitized (HTML-escaped) body
-    returned by the API and saved back unchanged never trips it. ``MarkdownField`` sanitizes on
-    save and is idempotent, so the round trip is stable (same as event descriptions).
+    Bodies are stored and returned as typed (``&`` and ``<`` are not HTML-escaped). A body returned
+    by the API and saved back unchanged stays valid: the 5000-character cap applies to the unescaped
+    text, and ``MarkdownField`` sanitizes on save and is idempotent, so the round trip is stable
+    (same as event descriptions).
 
     Raises:
         Http404: The user does not exist or has no relationship with the organization (same

@@ -2,12 +2,17 @@
 
 import datetime as dt
 import io
+import typing as t
+from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
 
+from accounts.models import RevelUser
+from common.management.commands import resanitize_markdown as command_module
+from common.models import Legal
 from events.models import Event, Organization
 
 pytestmark = pytest.mark.django_db
@@ -98,3 +103,107 @@ def test_before_is_required_and_must_be_aware(args: list[str]) -> None:
 def test_before_is_refused_without_the_flag() -> None:
     with pytest.raises(CommandError):
         _run("--before", CUTOFF)
+
+
+def _run_all(*args: str, model: str | None = None) -> str:
+    out = io.StringIO()
+    extra = ["--model", model] if model else []
+    call_command("resanitize_markdown", *extra, *args, stdout=out)
+    return out.getvalue()
+
+
+def _schedule(event: Event) -> list[dict[str, t.Any]]:
+    return t.cast(list[dict[str, t.Any]], Event.objects.values_list("schedule", flat=True).get(pk=event.pk))
+
+
+def _event_with_schedule(organization: Organization, slug: str, descriptions: list[str | None]) -> Event:
+    """An old event whose schedule items hold the forced legacy descriptions (validation bypassed)."""
+    event = _event(organization, slug, "plain")
+    items = [
+        {"title": f"s{i}", "description": d, "offset_minutes": i, "duration_minutes": None, "location": None}
+        for i, d in enumerate(descriptions)
+    ]
+    Event.objects.filter(pk=event.pk).update(schedule=items)
+    return event
+
+
+def test_concurrent_edit_is_not_overwritten(organization: Organization) -> None:
+    event = _event(organization, "e", "Tom &amp; Jerry")
+    real = command_module.decoded_if_safe
+    calls: list[str] = []
+
+    def racing(stored: str) -> str | None:
+        if not calls:  # the first call happens while the row is being read
+            Event.objects.filter(pk=event.pk).update(description="edited meanwhile")
+        calls.append(stored)
+        return real(stored)
+
+    with patch.object(command_module, "decoded_if_safe", racing):
+        out = _run("--decode-entities", "--before", CUTOFF)
+    assert _description(event) == "edited meanwhile"
+    assert "0 fields changed" in out
+
+
+def test_schedule_description_is_decoded(organization: Organization) -> None:
+    event = _event_with_schedule(organization, "e", ["Q&amp;A", "&lt;script&gt;", None, "plain"])
+    out = _run("--decode-entities", "--before", CUTOFF)
+    assert [i["description"] for i in _schedule(event)] == ["Q&A", "&lt;script&gt;", None, "plain"]
+    assert [i["title"] for i in _schedule(event)] == ["s0", "s1", "s2", "s3"]
+    assert "1 fields changed in 1 rows" in out
+    assert "1 fields with legacy entities left unchanged" in out
+
+
+def test_schedule_dry_run_and_cutoff(organization: Organization) -> None:
+    old = _event_with_schedule(organization, "old", ["Q&amp;A"])
+    new = _event_with_schedule(organization, "new", ["Q&amp;A"])
+    Event.objects.filter(pk=new.pk).update(updated_at=NEW)
+    out = _run("--decode-entities", "--before", CUTOFF, "--dry-run", "--verbose")
+    assert _schedule(old)[0]["description"] == "Q&amp;A"
+    assert f"Event(pk={old.pk}).schedule[].description" in out
+    assert "Q&" not in out
+    _run("--decode-entities", "--before", CUTOFF)
+    assert _schedule(old)[0]["description"] == "Q&A"
+    assert _schedule(new)[0]["description"] == "Q&amp;A"
+
+
+def test_model_filter_limits_schedule_walk(organization: Organization) -> None:
+    event = _event_with_schedule(organization, "e", ["Q&amp;A"])
+    _run_all("--decode-entities", "--before", CUTOFF, model="accounts.RevelUser")
+    assert _schedule(event)[0]["description"] == "Q&amp;A"
+    _run_all("--decode-entities", "--before", CUTOFF, model="events.Event")
+    assert _schedule(event)[0]["description"] == "Q&A"
+
+
+def test_model_without_updated_at_is_skipped_unless_named(django_user_model: type[RevelUser]) -> None:
+    user = django_user_model.objects.create_user(username="tj", email="tj@example.com", password="pw")
+    django_user_model.objects.filter(pk=user.pk).update(bio="Tom &amp; Jerry")
+    out = _run_all("--decode-entities", "--before", CUTOFF, model="accounts.RevelUser")
+    assert "skipped: no updated_at field (name it with --model to process all rows)" not in out
+    assert django_user_model.objects.get(pk=user.pk).bio == "Tom & Jerry"
+    django_user_model.objects.filter(pk=user.pk).update(bio="Tom &amp; Jerry")
+    out = _run_all("--decode-entities", "--before", CUTOFF)
+    assert "skipped: no updated_at field (name it with --model to process all rows)" in out
+    assert django_user_model.objects.get(pk=user.pk).bio == "Tom &amp; Jerry"
+
+
+def test_solo_cache_is_cleared_after_a_real_run() -> None:
+    legal = Legal.get_solo()
+    Legal.objects.filter(pk=legal.pk).update(terms_and_conditions="Tom &amp; Jerry", updated_at=OLD)
+    Legal.clear_cache()
+    assert Legal.get_solo().terms_and_conditions == "Tom &amp; Jerry"  # warms the cache
+    _run_all("--decode-entities", "--before", CUTOFF, "--dry-run", model="common.Legal")
+    assert Legal.get_solo().terms_and_conditions == "Tom &amp; Jerry"
+    _run_all("--decode-entities", "--before", CUTOFF, model="common.Legal")
+    assert Legal.get_solo().terms_and_conditions == "Tom & Jerry"
+
+
+def test_counts_and_legacy_left_lines(organization: Organization) -> None:
+    _event(organization, "a", "Tom &amp; Jerry")
+    _event(organization, "b", "&lt;b&gt;bold&lt;/b&gt;")
+    _event(organization, "c", "plain")
+    out = _run("--decode-entities", "--before", CUTOFF)
+    assert "3 processed, 1 fields changed in 1 rows" in out
+    assert "  1 fields with legacy entities left unchanged" in out
+    assert "Changed 1 fields in 1 rows (3 rows checked)" in out
+    assert "records" not in out
+    assert "\n1 fields with legacy entities left unchanged" in out

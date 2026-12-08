@@ -180,7 +180,7 @@ class TestSanitizeBeforeValidate:
         assert note.body == "&" * 5000
         assert _put(organization_owner_client, organization, target, "&" * 5000).status_code == 200
         note.refresh_from_db()
-        note.save()  # full_clean on a stored (escaped) body stays valid
+        note.save()  # full_clean on a stored (as typed) body stays valid
 
     def test_escaped_body_round_trips_unchanged(
         self, organization_owner_client: Client, organization: Organization, target: RevelUser

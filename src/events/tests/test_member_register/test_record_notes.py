@@ -1,5 +1,6 @@
 """Staff notes on account-less register entries: model rules and the move onto the user when linked."""
 
+import html
 import typing as t
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
@@ -378,3 +379,19 @@ class TestMarkdownCharactersKeptAsTyped:
         assert body.startswith(target)
         assert body.endswith("… [truncated]")
         assert next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")["dropped"] is False
+
+    def test_truncated_merge_keeps_a_long_part_of_a_source_with_typed_characters(
+        self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+    ) -> None:
+        target = "t" * 1500
+        record = make_record()
+        _stamp(_note(organization, "Q&A: " + "word " * 900 + " a <3 b", record=record), STAMP)
+        _note(organization, target, user=claimant)
+        with capture_logs() as logs:
+            transfer_record_note(record, to_user_id=claimant.pk)
+        body = OrganizationUserNote.objects.get().body
+        assert next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")["dropped"] is False
+        assert body.startswith(target)
+        assert "… [truncated]" in body
+        assert "Q&A: word word" in body
+        assert len(html.unescape(body)) >= USER_NOTE_MAX_LENGTH - 200

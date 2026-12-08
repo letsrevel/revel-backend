@@ -94,3 +94,26 @@ def test_fuzz_text_without_tags_is_stored_as_typed() -> None:
     for _ in range(500):
         value = "".join(rng.choices(atoms, k=rng.randint(1, 8)))
         assert sanitize_markdown(value) == value.replace("\r\n", "\n"), repr(value)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("&gt; not quote <br/>", "&gt; not quote <br>"),
+        ("`&lt;3` <br/>", "`&lt;3` <br>"),
+        ("&amp; <br/>", "&amp; <br>"),
+        ("x <b onclick=1>y</b> &gt; z", "x <b>y</b> &gt; z"),
+    ],
+)
+def test_fallback_keeps_typed_entities(text: str, expected: str) -> None:
+    out = sanitize_markdown(text)
+    assert out == expected
+    assert sanitize_markdown(out) == out
+
+
+def test_sentinel_characters_in_the_input_are_still_sanitized() -> None:
+    text = "\ue000<img src=x onerror=alert(1)>\ue001<script>alert(1)</script> &amp; \ue002 &lt;"
+    out = sanitize_markdown(text)
+    assert "onerror" not in out
+    assert "<script" not in out.lower()
+    assert sanitize_markdown(out) == out
