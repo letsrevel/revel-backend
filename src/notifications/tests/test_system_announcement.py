@@ -13,6 +13,7 @@ from notifications.context_schemas import SystemAnnouncementContext, validate_no
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service import system_announcement
+from notifications.service.channels.telegram import TelegramChannel
 from notifications.service.dispatcher import NotificationData, bulk_create_notifications
 from notifications.service.templates.registry import get_template, is_template_registered
 from notifications.service.templates.system_templates import SystemAnnouncementTemplate
@@ -151,6 +152,38 @@ class TestSystemAnnouncementTemplate:
         subject = template.get_email_subject(notification)
 
         assert "Revel" in subject
+
+
+class TestSystemAnnouncementTelegramBody:
+    """The Telegram message shows each link once and keeps list bullets (#1775)."""
+
+    BODY = (
+        '<div>Read it at <a href="https://letsrevel.io/legal/privacy">letsrevel.io/legal/privacy</a>. '
+        'Write to <a href="mailto:contact@letsrevel.io">contact@letsrevel.io</a>. '
+        'See <a href="https://example.com/faq">the FAQ</a>.</div>'
+        "<ul><li>First point</li><li>Second point</li></ul>"
+    )
+
+    def test_links_show_once_and_list_items_keep_bullets(self, regular_user: RevelUser) -> None:
+        notification = _create_system_announcement(user=regular_user, body=self.BODY)
+
+        message = TelegramChannel()._format_telegram_message(notification)
+
+        assert '<a href="https://letsrevel.io/legal/privacy"' in message
+        assert "(https://letsrevel.io/legal/privacy)" not in message
+        assert message.count("contact@letsrevel.io") == 2  # the href and the label, never a third "(mailto:...)"
+        assert "(mailto:" not in message
+        assert '<a href="https://example.com/faq"' in message and ">the FAQ</a>" in message
+        assert "• First point" in message
+        assert "• Second point" in message
+
+    def test_plain_text_email_keeps_label_and_url(self, regular_user: RevelUser) -> None:
+        """The .txt email part has no links, so it still spells out the URL after the label."""
+        notification = _create_system_announcement(user=regular_user, body=self.BODY)
+
+        text = SystemAnnouncementTemplate().get_email_text_body(notification)
+
+        assert "the FAQ (https://example.com/faq)" in text
 
 
 # ===== Bulk Creation Tests =====
