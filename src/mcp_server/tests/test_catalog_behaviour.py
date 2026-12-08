@@ -819,17 +819,31 @@ def test_seat_labels_with_spaces_and_unicode_reach_the_route_unquoted(label: str
 def test_update_questionnaire_confirm_set_includes_screening_fields() -> None:
     gate = next(tl for tl in tools.TOOLS if tl.name == "update_questionnaire").confirm
     assert gate is not None
-    for field in ("requires_evaluation", "evaluation_mode", "min_score", "llm_guidelines", "members_exempt"):
+    for field in (
+        "requires_evaluation",
+        "evaluation_mode",
+        "min_score",
+        "llm_guidelines",
+        "members_exempt",
+        "questionnaire_type",
+    ):
         notice = gate({field: 1})
         assert notice is not None and "how applicants are screened" in notice, field
+    for field in ("max_attempts", "can_retake_after", "max_submission_age", "per_event"):
+        assert gate({field: 1}) is None, f"{field} tunes screening and is not gated"
     assert gate({"name": "Renamed"}) is None
 
 
-@pytest.mark.parametrize("field", ["requires_evaluation", "min_score", "members_exempt"])
+@pytest.mark.parametrize("field", ["requires_evaluation", "min_score", "members_exempt", "questionnaire_type"])
 def test_update_questionnaire_screening_change_needs_confirm(field: str, world: World) -> None:
-    value: t.Any = {"requires_evaluation": False, "min_score": 50, "members_exempt": True}[field]
+    value: t.Any = {
+        "requires_evaluation": False,
+        "min_score": 50,
+        "members_exempt": True,
+        "questionnaire_type": "generic",
+    }[field]
     q = Questionnaire.objects.get(pk=Questionnaire.objects.get(org_questionnaires__pk=world.questionnaire).pk)
-    args = {"org_questionnaire_id": world.questionnaire, "name": "Q", "min_score": 0, field: value}
+    args = {"org_questionnaire_id": world.questionnaire, "name": "Q", field: value}
     before = Questionnaire.objects.filter(pk=q.pk).values().get()
     preview = ok(world.mcp, "update_questionnaire", args)
     assert preview["preview"] is True and "how applicants are screened" in preview["will_happen"]

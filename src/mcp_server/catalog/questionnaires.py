@@ -33,7 +33,7 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "update_questionnaire",
         "Update a questionnaire",
-        f"Change the settings of a questionnaire. {Q} Changing the evaluation settings needs confirm=true.",
+        f"Change the settings of a questionnaire. {Q} Changing the evaluation settings or the type needs confirm=true.",
         "update_org_questionnaire",
         "PUT",
         confirm=when_any(
@@ -43,6 +43,7 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
             "min_score",
             "llm_guidelines",
             "members_exempt",
+            "questionnaire_type",
         ),
     ),
     write(
