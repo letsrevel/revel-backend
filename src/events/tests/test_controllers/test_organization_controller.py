@@ -497,6 +497,7 @@ def test_get_organization_by_id_expired_token_returns_410(
         organization=organization,
         issuer=organization_owner_user,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() - timedelta(hours=1),
     )
     url = reverse("api:get_organization_by_id", kwargs={"organization_id": organization.id})
@@ -781,6 +782,7 @@ def test_expired_org_token_returns_410_for_private_org(
         organization=organization,
         issuer=organization_owner_user,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() - timedelta(hours=1),
     )
     url = reverse("api:get_organization", kwargs={"slug": organization.slug})
@@ -808,6 +810,7 @@ def test_used_up_org_token_returns_410_for_private_org(
         organization=organization,
         issuer=organization_owner_user,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() + timedelta(hours=1),
         max_uses=3,
         uses=3,
@@ -841,6 +844,7 @@ def test_expired_org_token_for_different_org_returns_404(
         organization=other_org,
         issuer=organization_owner_user,
         grants_membership=False,
+        grants_staff_status=True,
         expires_at=timezone.now() - timedelta(hours=1),
     )
     organization.visibility = Organization.Visibility.PRIVATE

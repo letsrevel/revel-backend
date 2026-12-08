@@ -109,7 +109,8 @@ def resolve_seat_price(
         price_map: Parsed ``{price_category_id: price}`` map for the tier.
 
     Returns:
-        The pre-discount unit price for this seat.
+        The pre-discount unit price for this seat. A paid ONLINE price below the online
+        minimum is raised to it (#1743), as the series-pass quote does; 0 stays free.
 
     Raises:
         HttpError: 400, when the seat is painted into a category the tier does not
@@ -122,7 +123,7 @@ def resolve_seat_price(
             oversight, and only the organizer can tell the two apart.
     """
     if seat is None or not price_map:
-        return tier.price
+        return online_quote_floor(tier.price, tier.payment_method)
 
     category_id = seat.default_price_category_id
     if category_id is not None and category_id not in price_map:
@@ -140,7 +141,7 @@ def resolve_seat_price(
                 seat=seat.label, category=category_name
             ),
         )
-    return effective_category_price(price_map, category_id, tier.price)
+    return online_quote_floor(effective_category_price(price_map, category_id, tier.price), tier.payment_method)
 
 
 def recorded_or_resolved_price(
@@ -309,8 +310,14 @@ def cart_is_certainly_free(
         return pwyc_amount <= ZERO
     if discount_code is None:
         return False
-    candidates = [tier.price, *parse_price_map(tier.category_prices).values()]
-    return all(calculate_discounted_unit_price(price, discount_code) <= ZERO for price in candidates)
+    candidates = [
+        online_quote_floor(price, tier.payment_method)
+        for price in (tier.price, *parse_price_map(tier.category_prices).values())
+    ]
+    return all(
+        online_quote_floor(calculate_discounted_unit_price(price, discount_code), tier.payment_method) <= ZERO
+        for price in candidates
+    )
 
 
 def build_batch_pricing(

@@ -418,22 +418,20 @@ class OrganizationController(UserAwareController):
           const access = token.grants_staff_status ? 'staff' : 'member';
           showClaimButton(`Join as ${access}: ${org.name}`);
         } else {
-          // This is a read-only token for viewing only
+          // An old token that grants nothing: view only
           showMessage(`View access to: ${org.name}`);
         }
         ```
 
         **Token Types:**
-        1. **Read-Only Tokens** (`grants_membership=False`, `grants_staff_status=False`)
-           - Share organization link with non-members
-           - Users can VIEW the organization but cannot automatically join
-           - Example: Share with partners so they can see organization details
+        A token grants membership, staff status, or both. A token that grants neither is not
+        supported. Old tokens of that kind keep working until they expire.
 
-        2. **Membership Tokens** (`grants_membership=True`, `grants_staff_status=False`)
+        1. **Membership Tokens** (`grants_membership=True`, `grants_staff_status=False`)
            - Users can both VIEW and JOIN as members
            - Creates OrganizationMember when claimed via POST `/organizations/claim-invitation/{token}`
 
-        3. **Staff Tokens** (`grants_staff_status=True`)
+        2. **Staff Tokens** (`grants_staff_status=True`)
            - Users can both VIEW and JOIN as staff with permissions
            - Creates OrganizationStaff when claimed
            - Should be shared privately (not publicly)

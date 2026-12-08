@@ -92,6 +92,9 @@ def test_cancelled_row_is_reactivated_at_record_tier(
     assert (member.status, member.tier) == (Status.ACTIVE, link_tier)
     assert _open(organization, claimant) == [record]
     assert len(_granted_notifications(send)) == 1
+    # One message only (#1502): the reactivation does not also send the card update.
+    sent = [call.kwargs.get("notification_type") for call in send.call_args_list]
+    assert NotificationType.MEMBERSHIP_CARD_UPDATED not in sent
 
 
 @pytest.mark.parametrize("status", [Status.ACTIVE, Status.PAUSED])

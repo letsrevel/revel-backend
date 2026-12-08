@@ -735,10 +735,10 @@ class TestOnlineMinimumPricing:
         assert [line.unit_price for line in pricing.lines] == [Decimal(expected_unit)] * 2
         assert [line.discount_amount for line in pricing.lines] == [Decimal(expected_discount)] * 2
 
-    def test_build_batch_pricing_never_raises_a_sub_minimum_price(
+    def test_build_batch_pricing_floors_a_sub_minimum_base_price(
         self, parity_event: Event, parity_org: Organization
     ) -> None:
-        """#1648: an ONLINE tier priced 0.50 with a 10% code stays 0.50; the floor never raises a line."""
+        """#1743: an ONLINE tier priced 0.50 with a 10% code charges the 1.00 floor; the code takes nothing off."""
         from events.service.seating.pricing import build_batch_pricing
 
         tier = _make_tier(parity_event, TicketTier.PaymentMethod.ONLINE, price=Decimal("0.50"))
@@ -746,8 +746,21 @@ class TestOnlineMinimumPricing:
 
         pricing = build_batch_pricing(tier, [None, None], discount_code=code)
 
-        assert [line.unit_price for line in pricing.lines] == [Decimal("0.50")] * 2
+        assert [line.unit_price for line in pricing.lines] == [Decimal("1.00")] * 2
         assert [line.discount_amount for line in pricing.lines] == [Decimal("0.00")] * 2
+
+    def test_non_online_sub_minimum_price_keeps_its_discount(
+        self, parity_event: Event, parity_org: Organization
+    ) -> None:
+        """#1743: the floor is ONLINE only; an OFFLINE 0.50 tier with a 10% code still prices 0.45."""
+        from events.service.seating.pricing import build_batch_pricing
+
+        tier = _make_tier(parity_event, TicketTier.PaymentMethod.OFFLINE, price=Decimal("0.50"))
+        code = _make_code(parity_org, "CLAMP10", DiscountCode.DiscountType.PERCENTAGE, "10.00")
+
+        pricing = build_batch_pricing(tier, [None], discount_code=code)
+
+        assert [line.unit_price for line in pricing.lines] == [Decimal("0.45")]
 
     def test_online_99_percent_checkout_charges_the_minimum(
         self, buyer_client: Client, parity_event: Event, parity_org: Organization

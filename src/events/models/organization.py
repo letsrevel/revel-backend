@@ -756,6 +756,14 @@ class OrganizationToken(TokenMixin):
     def __str__(self) -> str:
         return f"Token {self.id} for {self.organization_id}"
 
+    def _grants_something_in_db(self) -> bool:
+        """Return True for a new row, or a stored row that still grants membership or staff status."""
+        if self._state.adding:
+            return True
+        return OrganizationToken.objects.filter(
+            Q(grants_membership=True) | Q(grants_staff_status=True), pk=self.pk
+        ).exists()
+
     def clean(self) -> None:
         """Validate membership tier configuration."""
         super().clean()
@@ -763,6 +771,12 @@ class OrganizationToken(TokenMixin):
         # If grants_membership is True, membership_tier must be set
         if self.grants_membership and not self.membership_tier:
             raise DjangoValidationError({"membership_tier": _("Membership tier is required when granting membership.")})
+
+        # A token that grants neither membership nor staff is not supported (#1735). A row that
+        # already grants nothing stays valid (it can still expire); a new row or a change is refused.
+        # Same msgid as the token API message (services/organization_service/tokens.py): already translated.
+        if not self.grants_membership and not self.grants_staff_status and self._grants_something_in_db():
+            raise DjangoValidationError(_("At least one of grants_membership or grants_staff_status must be True."))
 
         # Lazy: membership.py imports this module.
         from .membership import MembershipTierKind
