@@ -336,3 +336,66 @@ def test_apply_deadline_fallback_allows_user_with_invitation(
 
     # User has invitation, deadline doesn't block them
     assert eligibility.allowed is True
+
+
+# --- Newest submission wins after the deadline (#1759) ---
+
+
+def _make_submission(
+    user: RevelUser,
+    questionnaire: Questionnaire,
+    age_hours: int,
+    status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus | None,
+) -> QuestionnaireSubmission:
+    """Create a READY submission submitted ``age_hours`` ago, with an optional evaluation."""
+    submission = QuestionnaireSubmission.objects.create(
+        user=user,
+        questionnaire=questionnaire,
+        status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
+        submitted_at=timezone.now() - timedelta(hours=age_hours),
+    )
+    if status is not None:
+        QuestionnaireEvaluation.objects.create(submission=submission, status=status)
+    return submission
+
+
+@pytest.mark.parametrize(
+    ("older", "newer", "expected_allowed"),
+    [
+        (
+            QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+            QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED,
+            True,
+        ),
+        (
+            QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED,
+            QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+            False,
+        ),
+        (QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED, None, False),
+    ],
+)
+def test_apply_deadline_passed_uses_newest_submission(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+    older: QuestionnaireEvaluation.QuestionnaireEvaluationStatus,
+    newer: QuestionnaireEvaluation.QuestionnaireEvaluationStatus | None,
+    expected_allowed: bool,
+) -> None:
+    """After the deadline, the newest submission decides, not the oldest."""
+    public_event.apply_before = timezone.now() - timedelta(hours=1)
+    public_event.save()
+    org_questionnaire.events.add(public_event)
+    _make_submission(member_user, org_questionnaire.questionnaire, age_hours=10, status=older)
+    _make_submission(member_user, org_questionnaire.questionnaire, age_hours=2, status=newer)
+
+    eligibility = EligibilityService(user=member_user, event=public_event).check_eligibility()
+
+    assert eligibility.allowed is expected_allowed
+    if newer is None:
+        # Newest is pending review: an older rejection must not count
+        assert eligibility.reason == Reasons.QUESTIONNAIRE_PENDING_REVIEW
+    elif not expected_allowed:
+        assert eligibility.reason == Reasons.APPLICATION_DEADLINE_PASSED

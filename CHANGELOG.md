@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Eligibility: after the application deadline, the check now uses the newest questionnaire submission, not the oldest. A user who retakes a rejected questionnaire and is approved can now access the event (#1759).
+
 ### Docs
 
 - Docs sync: fix stale docs (i18n languages, `make check` steps, `make setup` effects, rotation steps, names and paths). `reset_events` help and prompt now say it deletes all users except `@letsrevel.io`. `make e2e-seed` runs `migrate` first.
