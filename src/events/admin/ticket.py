@@ -3,7 +3,7 @@
 
 import typing as t
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.utils import unquote
 from django.db.models import QuerySet
 from django.http import HttpRequest
@@ -24,7 +24,9 @@ from events.admin.base import (
     UserLinkMixin,
     VenueLinkMixin,
 )
-from events.service import pending_checkout, ticket_service
+from events.exceptions import TicketTierHasTicketsError
+from events.service import pending_checkout, ticket_service, ticket_tier_deletion_service
+from events.service.ticket_tier_deletion_service import TIER_HAS_TICKETS_MESSAGE
 
 
 @admin.register(models.TicketTier)
@@ -71,8 +73,21 @@ class TicketTierAdmin(
     autocomplete_fields = ["event", "venue", "sector", "grants_membership_tier"]
     filter_horizontal = ["restricted_to_membership_tiers", "excluded_membership_tiers"]
 
+    def get_deleted_objects(
+        self, objs: t.Sequence[models.TicketTier] | QuerySet[models.TicketTier], request: HttpRequest
+    ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
+        """List a tier with sold tickets as protected: the delete page and the bulk action refuse it (#1776)."""
+        deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
+        sold = models.Ticket.objects.filter(tier__in=list(objs)).exclude(status=models.Ticket.TicketStatus.PENDING)
+        blocked = models.TicketTier.objects.filter(pk__in=sold.values("tier_id"))
+        return deleted, counts, perms_needed, [*protected, *(f"{tier}: {TIER_HAS_TICKETS_MESSAGE}" for tier in blocked)]
+
     def delete_model(self, request: HttpRequest, obj: models.TicketTier) -> None:
-        ticket_service.delete_ticket_tier(obj)
+        # get_deleted_objects refuses a tier with sold tickets first; this catches one sold in the meantime (#1776).
+        try:
+            ticket_tier_deletion_service.delete_ticket_tier(obj)
+        except TicketTierHasTicketsError as exc:
+            self.message_user(request, f"{obj}: {exc}", messages.ERROR)
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.TicketTier]) -> None:
         # One checkout can span tiers, and a series pass locks the tiers of several events in pk order, but each

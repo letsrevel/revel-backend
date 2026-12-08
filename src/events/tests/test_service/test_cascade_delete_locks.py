@@ -25,7 +25,12 @@ from events.admin.organization import OrganizationAdmin
 from events.admin.ticket import TicketTierAdmin
 from events.models import Event, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.models.discount_code import DiscountCode
-from events.service import discount_code_service, event_series_service, event_update_service, ticket_service
+from events.service import (
+    discount_code_service,
+    event_series_service,
+    event_update_service,
+    ticket_tier_deletion_service,
+)
 from events.tests.test_cancel_race_1431_1450 import _Pause, _Runner
 
 EXPIRE = "events.service.pending_checkout.expire_stripe_sessions_best_effort"
@@ -188,7 +193,7 @@ class TestLockOrder:
         _reserve(online_tier, buyer, "cs_tier", code)
 
         with patch(EXPIRE), CaptureQueriesContext(connection) as ctx:
-            ticket_service.delete_ticket_tier(online_tier)
+            ticket_tier_deletion_service.delete_ticket_tier(online_tier)
 
         locks = _first_locks(ctx.captured_queries)
         _assert_in_order(locks, Payment, TicketTier, Ticket, DiscountCode)
@@ -343,7 +348,7 @@ def test_a_reservation_that_commits_during_the_delete_gets_its_session_expired(
             if path == "event":
                 event_update_service.delete_event(Event.objects.get(pk=online_tier.event_id))
             else:
-                ticket_service.delete_ticket_tier(TicketTier.objects.get(pk=online_tier.pk))
+                ticket_tier_deletion_service.delete_ticket_tier(TicketTier.objects.get(pk=online_tier.pk))
 
     with patch(EXPIRE) as expire:
         runner.start("delete", delete, pause)

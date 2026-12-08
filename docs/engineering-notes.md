@@ -1135,9 +1135,10 @@ order, so such a loop could deadlock with them. The bulk lock ends no checkout: 
 loop still expires the sessions of its own rows, so a series delete that fails in its own savepoint
 expires nothing.
 
-The services are `event_update_service.delete_event`, `ticket_service.delete_ticket_tier`,
+The services are `event_update_service.delete_event`, `ticket_tier_deletion_service.delete_ticket_tier`,
 `ticket_service.delete_tickets` and `event_series_service.delete_event_series`. Call them, never `.delete()` on these models directly.
-A tier delete still hard-deletes its issued tickets and their `Payment` and `Refund` rows.
+A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a ticket that is not PENDING, because
+its payments are financial records. The check runs after the locks (#1776).
 
 The Django admin follows the same rule (#1499). Deleting an event, a tier or a series calls these
 services. Deleting a ticket calls `ticket_service.delete_tickets`: it takes the locks, gives back one place for

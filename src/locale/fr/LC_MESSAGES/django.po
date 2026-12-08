@@ -9595,3 +9595,6 @@ msgstr "Le propriétaire de l'organisation doit vérifier cette destination et l
 
 msgid "Edit your organization's profile, branding, tags, venues, seating layouts and resources"
 msgstr "Modifier le profil, l'image de marque, les tags, les lieux, les plans de salle et les ressources de ton organisation"
+
+msgid "This tier has tickets and cannot be deleted. Pause its sales or hide it instead."
+msgstr "Cette catégorie de billet a des billets et ne peut pas être supprimée. Mettez plutôt ses ventes en pause ou masquez-la."

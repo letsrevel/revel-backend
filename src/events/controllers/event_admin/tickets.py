@@ -25,6 +25,7 @@ from events.service import (
     skipped_fiscal_document_service,
     ticket_guest_name_service,
     ticket_service,
+    ticket_tier_deletion_service,
     waitlist_service,
 )
 from events.service.batch_ticket_service.eligibility import assert_event_sells_tickets
@@ -176,13 +177,13 @@ class EventAdminTicketsController(EventAdminBaseController):
     @route.delete(
         "/ticket-tier/{tier_id}",
         url_name="delete_ticket_tier",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
     )
     def delete_ticket_tier(self, event_id: UUID, tier_id: UUID) -> tuple[int, None]:
-        """Delete a ticket tier and, by cascade, its tickets and their payments."""
+        """Delete a ticket tier with no tickets or only unfinished checkouts (409 otherwise: pause or hide it)."""
         event = self.get_one(event_id)
         tier = get_object_or_404(models.TicketTier, pk=tier_id, event=event)
-        ticket_service.delete_ticket_tier(tier)
+        ticket_tier_deletion_service.delete_ticket_tier(tier)
         return 204, None
 
     @route.patch(

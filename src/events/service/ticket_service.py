@@ -565,27 +565,15 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
 
 
 @transaction.atomic
-def delete_ticket_tier(tier: TicketTier) -> None:
-    """Delete a ticket tier; its tickets and their payments cascade.
-
-    For the tier's PENDING tickets (unfinished checkouts), the open Stripe Checkout sessions are
-    expired after commit and the discount code uses are given back first. The payments and the tier are
-    locked first, in the global lock order (``lock_for_cascade_delete``).
-    """
-    lock_for_cascade_delete(Ticket.objects.filter(tier=tier), tiers=TicketTier.objects.filter(pk=tier.pk))
-    tier.delete()
-
-
-@transaction.atomic
 def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     """Delete tickets (the Django admin delete); their payments cascade and their tier capacity comes back.
 
     A CANCELLED ticket already gave its slot back, so only the other tickets release one. The unfinished
-    checkouts end as in ``delete_ticket_tier``. Lock order: Payment, then every tier of the selection, then
-    ticket, then DiscountCode (``lock_for_cascade_delete``, ``lock_tier_then_ticket``). The tiers are all locked
-    before the discount release, so a mixed selection keeps the global order. The selection is fixed once, before
-    the first lock, as a list of pks. A filter of the admin changelist is not run again, so a ticket that changes
-    status later cannot drop out of a lock or the delete. The decrement is floored at zero.
+    checkouts end as in ``ticket_tier_deletion_service.delete_ticket_tier``. Lock order: Payment, then every tier
+    of the selection, then ticket, then DiscountCode (``lock_for_cascade_delete``, ``lock_tier_then_ticket``). The
+    tiers are all locked before the discount release, so a mixed selection keeps the global order. The selection is
+    fixed once, before the first lock, as a list of pks. A filter of the admin changelist is not run again, so a
+    ticket that changes status later cannot drop out of a lock or the delete. The decrement is floored at zero.
     """
     pks = list(tickets.order_by().values_list("pk", flat=True))
     selection = Ticket.objects.filter(pk__in=pks)
