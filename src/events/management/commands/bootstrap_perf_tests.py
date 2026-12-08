@@ -28,7 +28,6 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from events import models as events_models
-from events.management.commands.bootstrap_helpers.base import open_default_tiers
 from geo.models import City
 from questionnaires import models as questionnaires_models
 
@@ -63,7 +62,6 @@ class Command(BaseCommand):
 
         logger.info("Starting performance test data bootstrap...")
 
-        started = timezone.now()
         with transaction.atomic():
             # Load city
             self.city = City.objects.get(name="Vienna", country="Austria")
@@ -80,7 +78,6 @@ class Command(BaseCommand):
 
             # Create ticket tiers
             self._create_ticket_tiers()
-            open_default_tiers(started)
 
             # Create questionnaire
             self._create_questionnaire()
@@ -354,6 +351,7 @@ This organization is used for Locust performance testing.
                 "currency": "EUR",
                 "total_quantity": TICKET_TIER_CAPACITY,
                 "quantity_sold": 0,
+                "sales_paused": False,  # the signal creates the default tier paused (#1766)
                 "sales_start_at": now - timedelta(days=1),
                 "sales_end_at": now + timedelta(days=39),
                 "description": "Free performance test ticket",

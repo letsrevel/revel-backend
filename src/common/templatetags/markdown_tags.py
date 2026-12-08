@@ -126,4 +126,6 @@ def html_to_markdown(value: str | None) -> str:
     if not value:
         return ""
 
-    return markdownify(value).strip()
+    # autolinks=False: a link whose label is its URL becomes ``[url](url)``, not ``<url>``, which the
+    # autoescaping of the calling template would turn into literal ``&lt;url&gt;`` text (#1775).
+    return markdownify(value, autolinks=False).strip()

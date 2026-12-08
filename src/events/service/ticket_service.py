@@ -577,7 +577,9 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     """
     pks = list(tickets.order_by().values_list("pk", flat=True))
     selection = Ticket.objects.filter(pk__in=pks)
-    lock_for_cascade_delete(selection, tiers=TicketTier.objects.filter(pk__in=selection.values("tier_id")))
+    lock_for_cascade_delete(
+        selection, tiers=TicketTier.objects.filter(pk__in=selection.values("tier_id")), lock_tickets=True
+    )
     locked = lock_tier_then_ticket(selection)
     holding = Counter(
         ticket.tier_id for ticket in locked if ticket.tier_id and ticket.status != Ticket.TicketStatus.CANCELLED

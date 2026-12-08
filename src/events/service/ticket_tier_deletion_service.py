@@ -16,15 +16,17 @@ def delete_ticket_tier(tier: TicketTier) -> None:
 
     For the tier's PENDING tickets (unfinished checkouts), the open Stripe Checkout sessions are
     expired after commit and the discount code uses are given back first. The payments and the tier are
-    locked first, in the global lock order (``lock_for_cascade_delete``). The ticket check runs after the
-    locks, so a payment webhook cannot confirm a PENDING ticket between the check and the delete.
+    locked first, in the global lock order (``lock_for_cascade_delete``), then every ticket of the tier. The
+    statuses are read under those locks, so no PENDING ticket can be confirmed between the check and the delete.
 
     Raises:
         TicketTierHasTicketsError: The tier has an ACTIVE, CHECKED_IN or CANCELLED ticket. Its payments are
             financial records we keep, so the organizer pauses or hides the tier instead.
     """
     tickets = Ticket.objects.filter(tier=tier)
-    lock_for_cascade_delete(tickets, tiers=TicketTier.objects.filter(pk=tier.pk))
-    if tickets.exclude(status=Ticket.TicketStatus.PENDING).exists():
+    # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
+    lock_for_cascade_delete(tickets, tiers=TicketTier.objects.filter(pk=tier.pk), lock_tickets=True)
+    statuses = set(tickets.values_list("status", flat=True))
+    if statuses - {Ticket.TicketStatus.PENDING}:
         raise TicketTierHasTicketsError(str(TIER_HAS_TICKETS_MESSAGE))
     tier.delete()

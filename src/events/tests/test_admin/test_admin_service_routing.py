@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from events.admin.ticket import TicketTierAdmin
 from events.models import Event, EventSeries, HeldSeriesPass, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.models.discount_code import DiscountCode
 from events.service import discount_code_service, event_update_service, pending_checkout, ticket_service
@@ -182,6 +183,21 @@ class TestAdminDeletes:
         # Django's "cannot delete" page lists the tier as protected: no success message, no deletion log entry.
         assert "cannot be deleted" in response.content.decode()
         assert not any("deleted" in message.lower() and "success" in message.lower() for message in _messages(response))
+        assert not LogEntry.objects.filter(object_id=str(tier.pk), action_flag=DELETION).exists()
+
+    def test_ticket_sold_after_the_confirmation_page_still_refuses_the_delete(
+        self, admin_client: Client, tier: TicketTier, member_user: RevelUser
+    ) -> None:
+        """A sale that commits after the protected check: no success, and the deletion LogEntry rolls back."""
+        _checkout(tier, member_user, "cs_late", status=Payment.PaymentStatus.SUCCEEDED)
+        with (
+            patch.object(TicketTierAdmin, "get_deleted_objects", return_value=([], {}, set(), [])),
+            patch(EXPIRE),
+        ):
+            response = admin_client.post(reverse("admin:events_tickettier_delete", args=[tier.pk]), {"post": "yes"})
+
+        assert response.status_code == 403
+        assert TicketTier.objects.filter(pk=tier.pk).exists()
         assert not LogEntry.objects.filter(object_id=str(tier.pk), action_flag=DELETION).exists()
 
     @pytest.mark.parametrize("via", ["delete_view", "delete_selected"])

@@ -1,7 +1,9 @@
 """A ticket tier with tickets other than unfinished checkouts cannot be deleted (#1776)."""
 
 import pytest
+from django.db import connection
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
 
@@ -94,3 +96,16 @@ def test_delete_endpoint_still_deletes_a_tier_without_tickets(
 
     assert response.status_code == 204, response.content
     assert not TicketTier.objects.filter(pk=tier.pk).exists()
+
+
+def test_ticket_statuses_are_read_under_a_lock(tier: TicketTier, member_user: RevelUser) -> None:
+    """A ticket with no Payment row (an offline pass) is locked too, so it cannot turn ACTIVE before the delete."""
+    _ticket(tier, member_user, Ticket.TicketStatus.PENDING)
+
+    with CaptureQueriesContext(connection) as ctx:
+        delete_ticket_tier(tier)
+
+    sql = [q["sql"] for q in ctx.captured_queries]
+    ticket_lock = next(i for i, q in enumerate(sql) if q.startswith('SELECT "events_ticket"') and "FOR UPDATE" in q)
+    tier_delete = next(i for i, q in enumerate(sql) if q.startswith('DELETE FROM "events_tickettier"'))
+    assert ticket_lock < tier_delete

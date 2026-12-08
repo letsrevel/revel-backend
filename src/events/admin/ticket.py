@@ -3,8 +3,9 @@
 
 import typing as t
 
-from django.contrib import admin, messages
+from django.contrib import admin
 from django.contrib.admin.utils import unquote
+from django.core.exceptions import PermissionDenied
 from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.urls import reverse
@@ -87,7 +88,9 @@ class TicketTierAdmin(
         try:
             ticket_tier_deletion_service.delete_ticket_tier(obj)
         except TicketTierHasTicketsError as exc:
-            self.message_user(request, f"{obj}: {exc}", messages.ERROR)
+            # Raise, not a message: the request transaction rolls back, with the deletion LogEntry that the admin
+            # wrote before this call, and no success message follows.
+            raise PermissionDenied(str(exc)) from exc
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.TicketTier]) -> None:
         # One checkout can span tiers, and a series pass locks the tiers of several events in pk order, but each

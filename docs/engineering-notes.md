@@ -1114,6 +1114,9 @@ the same transaction and before the delete:
    committed between steps 1 and 3. Their sessions go into the same expire set.
 5. `discount_code_service.release_uses_of_pending_tickets(tickets)` gives back the discount code
    uses. It locks Payment, then TicketTier, then Ticket, then DiscountCode.
+   With `lock_tickets=True` (the tier delete and the admin ticket delete), every ticket is locked first,
+   in pk order, so all tickets are locked in one pass before the DiscountCode rows. The tier delete then
+   reads the ticket statuses under that lock (#1776).
 
 After commit, a named closure expires each session at Stripe, per Stripe account (best effort,
 `robust=True`). A rollback discards it.
