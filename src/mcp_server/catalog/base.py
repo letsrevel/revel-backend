@@ -39,6 +39,9 @@ DROP_PREFIXES: tuple[str, ...] = ("billing_", "vat_", "tax_", "stripe_")
 #: text from the billing settings.
 KEEP_KEYS: frozenset[str] = frozenset({"vat_rate", "vat_country_mismatch"})
 
+#: The tier field ``vat_exemption_reason`` is kept on the ticket tier tools only (per-tool ``keep``).
+TIER_KEEP: frozenset[str] = frozenset({"vat_exemption_reason"})
+
 ORG = "`slug` is the organization slug: get it from list_my_organizations."
 EVENT = "`event_id` is the event id: get it from list_my_events or create_event."
 SERIES = "`series_id` is the event series id: get it from list_my_event_series."
@@ -83,6 +86,7 @@ def read(
     *,
     anonymous: bool = False,
     drop: frozenset[str] = frozenset(),
+    keep: frozenset[str] = frozenset(),
 ) -> Tool:
     """A read-only tool (GET)."""
     return Tool(
@@ -94,6 +98,7 @@ def read(
         anonymous=anonymous,
         idempotent=True,
         drop=COMMON_DROP | drop,
+        keep=keep,
     )
 
 
@@ -107,6 +112,7 @@ def write(
     destructive: bool = False,
     idempotent: bool | None = None,
     drop: frozenset[str] = frozenset(),
+    keep: frozenset[str] = frozenset(),
     fixed: dict[str, t.Any] | None = None,
     hidden: frozenset[str] = frozenset(),
     confirm: Confirm | None = None,
@@ -127,6 +133,7 @@ def write(
         destructive=destructive,
         idempotent=method in {"PUT", "PATCH", "DELETE"} if idempotent is None else idempotent,
         drop=COMMON_DROP | drop,
+        keep=keep,
         fixed=fixed or {},
         hidden=hidden,
         confirm=confirm,

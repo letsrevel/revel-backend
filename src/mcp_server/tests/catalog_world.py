@@ -4,6 +4,7 @@ import typing as t
 from dataclasses import dataclass
 from datetime import timedelta
 
+from django.contrib.gis.geos import Point
 from django.db.models import Model
 from django.utils import timezone
 
@@ -16,9 +17,12 @@ from events.models import (
     MembershipTier,
     Organization,
     SeriesPass,
+    Ticket,
     TicketTier,
 )
 from events.models.misc import AdditionalResource
+from events.utils.visibility_settings import ResourceVisibility
+from geo.models import City
 from mcp_server.tests.conftest import McpClient
 from questionnaires.models import MultipleChoiceOption, Questionnaire
 
@@ -57,6 +61,8 @@ class World:
     sector: str
     category: str
     resource: str
+    city: str
+    open_tier: str
 
 
 def build_world(mcp: McpClient, organization: Organization) -> World:
@@ -66,6 +72,7 @@ def build_world(mcp: McpClient, organization: Organization) -> World:
     org.contact_email_verified = True
     org.contact_method = Organization.ContactMethod.EMAIL
     org.telegram_url = "https://t.me/someone"
+    org.visibility = Organization.Visibility.PUBLIC
     org.save()
     slug = org.slug
     new_event = {"event_type": "public", "visibility": "public", "requires_ticket": True, "start": START}
@@ -76,6 +83,12 @@ def build_world(mcp: McpClient, organization: Organization) -> World:
         mcp,
         "create_ticket_tier",
         {"event_id": event["id"], "name": "Std", "price": 5, "payment_method": "offline", "sales_paused": True},
+    )
+    # A public event with a tier: the anonymous tier, seating and calendar reads need a row.
+    open_tier = ok(
+        mcp,
+        "create_ticket_tier",
+        {"event_id": open_event["id"], "name": "Open tier", "price": 5, "payment_method": "offline", "confirm": True},
     )
     series = ok(mcp, "create_event_series", {"slug": slug, "name": "Series"})
     pass_ = ok(
@@ -138,6 +151,34 @@ def build_world(mcp: McpClient, organization: Organization) -> World:
         name="Guide",
         link="https://example.com/guide",
     )
+    # A public resource on the open event and the series: the anonymous resource reads need a row.
+    public_resource = AdditionalResource.objects.create(
+        organization=org,
+        resource_type=AdditionalResource.ResourceTypes.LINK,
+        name="Public guide",
+        link="https://example.com/public",
+        visibility=ResourceVisibility.PUBLIC,
+    )
+    public_resource.events.add(open_event["id"])
+    public_resource.event_series.add(series["id"])
+    # A ticket (no campaign tag, so the "direct" bucket) for the attribution aggregates.
+    Ticket.objects.create(event_id=open_event["id"], tier_id=open_tier["id"], user=org.owner, guest_name="Guest")
+    # The open event gets a venue and a seated tier: the seating reads need them.
+    Event.objects.filter(pk=open_event["id"]).update(venue_id=venue["id"])
+    TicketTier.objects.filter(pk=open_tier["id"]).update(
+        venue_id=venue["id"], sector_id=sector["id"], seat_assignment_mode=TicketTier.SeatAssignmentMode.USER_CHOICE
+    )
+    city, _ = City.objects.get_or_create(
+        city_id=1,
+        defaults={
+            "name": "Vienna",
+            "ascii_name": "Vienna",
+            "country": "Austria",
+            "iso2": "AT",
+            "iso3": "AUT",
+            "location": Point(16.37, 48.21),
+        },
+    )
     return World(
         mcp=mcp,
         org=org,
@@ -156,6 +197,8 @@ def build_world(mcp: McpClient, organization: Organization) -> World:
         sector=sector["id"],
         category=category["id"],
         resource=str(resource.id),
+        city=str(city.pk),
+        open_tier=open_tier["id"],
     )
 
 

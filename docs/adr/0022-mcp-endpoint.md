@@ -33,6 +33,8 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    in process (`mcp_server/dispatch.py`). The route's auth class, scopes, permissions, throttles,
    validation and response schema therefore apply unchanged. The tool's `inputSchema` is generated
    from the route's OpenAPI operation. A client never supplies a path.
+   The catalog also has public reads (events, series, organizations and reference data, called without the token)
+   and finance aggregates (counts and sums only).
 3. **Only app tokens.** `/mcp` accepts only a DOT access token (`OAuthPrincipal`). A session JWT
    (no scopes, no consent, no per-app revocation) and an impersonation JWT get `401`. An
    impersonated session cannot get an app token either, because consent is `NotImpersonated`.
@@ -53,7 +55,8 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      identity. Each tool lists fields to drop, and every tool drops keys that start with
      `billing_`, `vat_`, `tax_` or `stripe_`, except the pricing facts in `KEEP_KEYS`
      (`mcp_server/catalog/base.py`: `vat_rate`, `vat_country_mismatch`;
-     #1756). `vat_id`, `vat_exemption_reason` and the billing fields stay dropped. `test_catalog_guards.py` walks every tool's
+     #1756). `vat_id` and the billing fields stay dropped. `vat_exemption_reason` is kept on the ticket tier
+     tools only (the per-tool `keep` of `Tool`, #1762). It stays dropped on every other tool (the organization one). `test_catalog_guards.py` walks every tool's
      output schema (and its preview route's) and fails on any person or financial field.
      Routes that exist to show people (tickets, RSVPs, invitations, waitlist, members, check-in,
      holders) are not tools.
