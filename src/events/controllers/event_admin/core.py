@@ -3,7 +3,7 @@ from uuid import UUID
 
 from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
-from ninja import File
+from ninja import File, Header
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 from ninja_extra import route
@@ -11,7 +11,7 @@ from ninja_extra import route
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
 from common.models import Tag
-from common.schema import ErrorDetail, TagSchema, ValidationErrorResponse
+from common.schema import ErrorDetail, PreconditionFailedSchema, TagSchema, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from common.thumbnails.service import delete_image_with_derivatives
@@ -55,15 +55,24 @@ class EventAdminCoreController(EventAdminBaseController):
         """
         # Same eager loading as the public ``get_event`` (``full()``), with the ``for_user`` staff visibility.
         queryset = models.Event.objects.full().for_user(self.user(), include_past=True).with_user_bookmark(self.user())
-        return t.cast(models.Event, self.get_object_or_exception(queryset, pk=event_id))
+        return self._with_etag(t.cast(models.Event, self.get_object_or_exception(queryset, pk=event_id)))
 
     @route.put(
         "",
         url_name="edit_event",
-        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail},
+        response={
+            200: schema.EventDetailSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            412: PreconditionFailedSchema,
+        },
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def update_event(self, event_id: UUID, payload: schema.EventEditSchema) -> models.Event:
+    def update_event(
+        self,
+        event_id: UUID,
+        payload: schema.EventEditSchema,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Event:
         """Update event by ID.
 
         Editing a series occurrence (non-template) marks it as ``is_modified=True``
@@ -74,11 +83,15 @@ class EventAdminCoreController(EventAdminBaseController):
         series admin controller. Templates themselves are never reachable here:
         ``get_one()`` uses ``Event.objects.for_user()`` which filters
         ``is_template=False``.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
         """
         event = self.get_one(event_id)
         if payload.series_pass_links:
             require_series_pass_link_access(t.cast(HttpRequest, self.context.request), event.organization)  # type: ignore[union-attr]
-        return event_service.update_event(event, payload, requested_by=self.user())
+        return self._with_etag(event_service.update_event(event, payload, requested_by=self.user(), if_match=if_match))
 
     @route.delete(
         "",
@@ -106,7 +119,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         try:
-            return event_service.update_slug(event, payload.slug)
+            return self._with_etag(event_service.update_slug(event, payload.slug), reload=True)
         except event_service.SlugAlreadyExistsError as exc:
             raise HttpError(400, str(event_service.SLUG_ALREADY_EXISTS_MESSAGE)) from exc
 
@@ -123,7 +136,7 @@ class EventAdminCoreController(EventAdminBaseController):
         in the given order. Times are relative offsets (minutes) from the event start.
         """
         event = self.get_one(event_id)
-        return event_service.update_event_schedule(event, payload.sessions)
+        return self._with_etag(event_service.update_event_schedule(event, payload.sessions), reload=True)
 
     @route.post(
         "/duplicate",
@@ -142,10 +155,12 @@ class EventAdminCoreController(EventAdminBaseController):
         Requires create_event permission on the event's organization.
         """
         event = self.get_one(event_id)
-        return event_service.duplicate_event(
-            template_event=event,
-            new_name=payload.name,
-            new_start=payload.start,
+        return self._with_etag(
+            event_service.duplicate_event(
+                template_event=event,
+                new_name=payload.name,
+                new_start=payload.start,
+            )
         )
 
     @route.post(
@@ -192,12 +207,14 @@ class EventAdminCoreController(EventAdminBaseController):
             # Same org-permission the per-ticket refund route enforces (applies to every principal).
             if not event.organization.has_org_permission(self.user().id, "manage_tickets"):
                 raise HttpError(403, str(_("You do not have permission to refund tickets.")))
-        return event_service.update_status(
-            event,
-            status,
-            cancellation_reason=cancellation_reason,
-            refund_tickets=refund_tickets,
-            initiated_by=self.user(),
+        return self._with_etag(
+            event_service.update_status(
+                event,
+                status,
+                cancellation_reason=cancellation_reason,
+                refund_tickets=refund_tickets,
+                initiated_by=self.user(),
+            )
         )
 
     @route.get(
@@ -251,7 +268,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Upload logo to event."""
         event = self.get_one(event_id)
         event = safe_save_uploaded_file(instance=event, field="logo", file=logo, uploader=self.user())
-        return event
+        return self._with_etag(event)  # safe_save_uploaded_file already read the row again
 
     @route.post(
         "/upload-cover-art",
@@ -263,7 +280,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Upload cover art to event."""
         event = self.get_one(event_id)
         event = safe_save_uploaded_file(instance=event, field="cover_art", file=cover_art, uploader=self.user())
-        return event
+        return self._with_etag(event)  # safe_save_uploaded_file already read the row again
 
     @route.delete(
         "/delete-logo",
@@ -275,6 +292,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete logo and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "logo")
+        self._with_etag(event)  # no body; the save above wrote updated_at on this instance
         return 204, None
 
     @route.delete(
@@ -287,6 +305,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete cover art and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "cover_art")
+        self._with_etag(event)  # no body; the save above wrote updated_at on this instance
         return 204, None
 
     @route.post(

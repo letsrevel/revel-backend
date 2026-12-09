@@ -116,6 +116,17 @@ def _deref(schema: dict[str, t.Any]) -> dict[str, t.Any]:
     return schema
 
 
+#: OpenAPI header parameter -> tool argument. Other header parameters are not tool arguments.
+_HEADER_ARGS = {"If-Match": "version"}
+_VERSION_SCHEMA: dict[str, t.Any] = {
+    "type": "string",
+    "description": (
+        "The `version` from the last read of this object. The update is refused (412) if it changed since "
+        "then. Leave it out to skip the check."
+    ),
+}
+
+
 @dataclass(frozen=True)
 class _Spec:
     """The generated shape of a tool's inputs."""
@@ -123,9 +134,23 @@ class _Spec:
     operation: dict[str, t.Any]
     properties: dict[str, dict[str, t.Any]]
     required: tuple[str, ...]
-    #: argument name -> "path" | "query" | "body"
+    #: argument name -> "path" | "query" | "body" | "header"
     location: dict[str, str]
     has_body: bool
+
+
+def _param_argument(param: dict[str, t.Any]) -> tuple[str, dict[str, t.Any]] | None:
+    """The tool argument (name, schema) of an OpenAPI parameter, or ``None`` if it is not a tool argument."""
+    if param["in"] == "header":
+        if param["name"] not in _HEADER_ARGS:
+            return None
+        return _HEADER_ARGS[param["name"]], dict(_VERSION_SCHEMA)
+    if param["in"] not in {"path", "query"}:
+        return None
+    schema = dict(param.get("schema", {}))
+    if param.get("description") and "description" not in schema:
+        schema["description"] = param["description"]
+    return param["name"], schema
 
 
 @functools.cache
@@ -144,12 +169,9 @@ def _spec(url_name: str, method: str) -> _Spec:
             required.append(name)
 
     for param in op.get("parameters", []):
-        if param["in"] not in {"path", "query"}:
-            continue
-        schema = dict(param.get("schema", {}))
-        if param.get("description") and "description" not in schema:
-            schema["description"] = param["description"]
-        add(param["name"], schema, param["in"], bool(param.get("required")))
+        arg = _param_argument(param)
+        if arg is not None:
+            add(arg[0], arg[1], param["in"], bool(param.get("required")))
 
     body = op.get("requestBody")
     has_body = body is not None
@@ -289,6 +311,7 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
     path_kwargs = {k: str(v) for k, v in merged.items() if spec.location[k] == "path"}
     query = {k: v for k, v in merged.items() if spec.location[k] == "query" and v is not None}
     body = {k: v for k, v in merged.items() if spec.location[k] == "body"} if spec.has_body else None
+    headers = _headers(spec, merged)
     try:
         # The assistant adds its own tiers: no MCP write creates the default "General Admission" tier (#1766).
         with suppress_default_tier_creation() if tool.write else nullcontext():
@@ -301,16 +324,30 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
                 body=body,
                 anonymous=tool.anonymous,
                 write=tool.write,
+                headers=headers,
             )
     except NoReverseMatch:
         return _error(422, "A path argument has an invalid value.")
     if not 200 <= result.status < 300:
         return CallOutcome({"status": result.status, "detail": _detail(result)}, True, result.status, False)
-    out = _wrap(drop_keys(result.data, tool.drop))
+    out = _with_version(_wrap(drop_keys(result.data, tool.drop)), result.etag)
     out = budget.fit(out)
     if notice is not None:
         out = {**out, "did": notice}
     return CallOutcome(out, False, result.status, False)
+
+
+def _headers(spec: _Spec, merged: dict[str, t.Any]) -> dict[str, str]:
+    """The request headers that tool arguments set (``version`` -> ``If-Match``)."""
+    header_names = {arg: header for header, arg in _HEADER_ARGS.items()}
+    return {header_names[k]: str(v) for k, v in merged.items() if spec.location[k] == "header" and v is not None}
+
+
+def _with_version(out: dict[str, t.Any], etag: str | None) -> dict[str, t.Any]:
+    """Add ``version`` (the ETag without the weak prefix and the quotes) when the route sent an ETag."""
+    if not etag or "version" in out:
+        return out
+    return {**out, "version": etag.removeprefix("W/").strip('"')}
 
 
 def _detail(result: DispatchResult) -> t.Any:

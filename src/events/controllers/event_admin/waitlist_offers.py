@@ -47,7 +47,7 @@ class EventAdminWaitlistOffersController(EventAdminBaseController):
     )
     def get_waitlist_settings(self, event_id: UUID) -> models.Event:
         """Return the current waitlist configuration for the event."""
-        return self.get_one(event_id)
+        return self._with_etag(self.get_one(event_id))
 
     @route.patch(
         "/waitlist-settings",
@@ -63,14 +63,14 @@ class EventAdminWaitlistOffersController(EventAdminBaseController):
         event = self.get_one(event_id)
         update_data = payload.model_dump(exclude_unset=True)
         if not update_data:
-            return event
+            return self._with_etag(event)
         was_open = event.waitlist_open
         for field, value in update_data.items():
             setattr(event, field, value)
         event.save(update_fields=list(update_data.keys()))
         if was_open and event.waitlist_open is False:
             revoke_all_pending_offers(event.id)
-        return event
+        return self._with_etag(event, reload=True)
 
     @route.get(
         "/waitlist-offers",

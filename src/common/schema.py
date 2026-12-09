@@ -215,6 +215,13 @@ class VIESUnavailableErrorSchema(Schema):
     code: VIESUnavailableCode
 
 
+class PreconditionFailedSchema(Schema):
+    """412 body when an ``If-Match`` value is stale (see :mod:`common.concurrency`)."""
+
+    detail: str
+    code: t.Literal["precondition_failed"]
+
+
 class ErrorDetail(Schema):
     """The body django-ninja actually renders for a bare ``HttpError``.
 

@@ -258,6 +258,9 @@ class Event(
     slug_scope_field = "organization"
     # Use event start date as human-readable slug suffix on collision
     slug_date_field = "start"
+    # Counters and derived image paths that tasks write must not change the ETag (spurious 412s).
+    # See common/concurrency.py.
+    version_exempt_fields = frozenset({"attendee_count", "logo_thumbnail", "cover_art_thumbnail", "cover_art_social"})
 
     class EventType(models.TextChoices):
         PUBLIC = "public"

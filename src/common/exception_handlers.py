@@ -31,9 +31,10 @@ import typing as t
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpRequest, HttpResponse
 from django.utils.functional import Promise
+from django.utils.translation import gettext as _
 from ninja.responses import Response
 
-from common.exceptions import VIESUnavailableResponseError
+from common.exceptions import PreconditionFailedError, VIESUnavailableResponseError
 
 ExceptionHandler = t.Callable[[HttpRequest, Exception | t.Type[Exception]], HttpResponse]
 
@@ -118,8 +119,22 @@ def handle_vies_unavailable(request: HttpRequest, exc: Exception | t.Type[Except
     )
 
 
+def handle_precondition_failed(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a stale ``If-Match`` as ``{"detail": <message>, "code": "precondition_failed"}`` with status 412."""
+    from common.schema import PreconditionFailedSchema  # noqa: PLC0415  # schema imports models
+
+    return Response(
+        status=412,
+        data=PreconditionFailedSchema(
+            detail=str(_("This value changed since you opened the page. Reload the page and make your change again.")),
+            code="precondition_failed",
+        ).model_dump(mode="json"),
+    )
+
+
 # Single source of truth for the exception → status mapping.
 HANDLERS: dict[type[Exception], ExceptionHandler] = {
+    PreconditionFailedError: handle_precondition_failed,
     VIESUnavailableResponseError: handle_vies_unavailable,
 }
 

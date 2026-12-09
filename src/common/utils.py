@@ -19,6 +19,7 @@ from django.utils.translation import gettext_lazy as _
 from PIL import Image
 from pydantic import BaseModel
 
+from common.concurrency import check_if_match
 from common.fields import MAX_IMAGE_PIXELS
 
 logger = structlog.get_logger(__name__)
@@ -198,11 +199,24 @@ def update_db_instance(
     exclude_unset: bool = True,
     exclude_defaults: bool = False,
     exclude: set[str] | None = None,
+    if_match: str | None = None,
     **kwargs: t.Any,
 ) -> T:
-    """Updates a DB instance given a Pydantic payload, safely within a select_for_update lock."""
+    """Updates a DB instance given a Pydantic payload, safely within a select_for_update lock.
+
+    Args:
+        instance: The row to update. The function locks and re-fetches it.
+        payload: The fields to write.
+        exclude_unset: Skip the payload fields that the client did not send.
+        exclude_defaults: Skip the payload fields that have their default value.
+        exclude: Payload fields to skip.
+        if_match: The ``If-Match`` header value. It is compared with the locked row before any write.
+            ``None`` or an empty value skips the check. A mismatch raises ``PreconditionFailedError`` (#1777).
+        **kwargs: Extra field values to write.
+    """
     # A concurrent delete since the caller loaded the row is a 404, not a 500 (#1644).
     instance = get_object_or_404(instance.__class__.objects.select_for_update(), pk=instance.pk)  # type: ignore[attr-defined]
+    check_if_match(instance, if_match)
     data = (
         payload.model_dump(exclude_unset=exclude_unset, exclude_defaults=exclude_defaults, exclude=exclude)
         if payload

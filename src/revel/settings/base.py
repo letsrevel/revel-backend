@@ -367,11 +367,15 @@ CORS_ALLOW_HEADERS = [
     "x-org-token",
     # Guest seat-hold session for cross-site (tenant host) browsers that can't use the cookie
     "x-guest-hold",
+    # Optimistic concurrency: the client sends the ETag of its last read back (#1777)
+    "if-match",
 ]
 
 # Expose headers that clients can read from responses
 CORS_EXPOSE_HEADERS = [
     "X-Request-ID",
+    # Optimistic concurrency: the client reads ETag and sends it back as If-Match (#1777)
+    "ETag",
     # System testing headers (only populated when SYSTEM_TESTING=True)
     "X-Test-Verification-Token",
     "X-Test-Password-Reset-Token",

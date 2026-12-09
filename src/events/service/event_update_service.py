@@ -141,6 +141,7 @@ def update_event(
     payload: EventEditSchema,
     *,
     requested_by: RevelUser | None = None,
+    if_match: str | None = None,
 ) -> models.Event:
     """Apply ``payload`` to ``event`` and fire waitlist side effects.
 
@@ -166,6 +167,8 @@ def update_event(
         payload: The validated edit payload.
         requested_by: The user performing the edit. They get no "Event
             Updated" for their own change (#1769); other staff still do.
+        if_match: The ``If-Match`` header value, or ``None``. The compare runs under the event row lock,
+            after the pass and tier locks (lock order #1618). A mismatch raises ``PreconditionFailedError``.
 
     Returns:
         The refreshed ``Event`` instance after the update.
@@ -200,6 +203,7 @@ def update_event(
             event,
             payload,
             exclude={"series_pass_links"},
+            if_match=if_match,
             **build_visibility_settings_update(event.visibility_settings, payload),
         )
     _link_series_passes(updated_event, payload.series_pass_links)
