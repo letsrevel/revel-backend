@@ -235,7 +235,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: ADR-0022; owner decisions 2026-12-07.
 
 ## MCP potluck items: names are event content (#1762)
-- behaviour: `list_potluck_items` and `update_potluck_item` return an item's `name`, `item_type` and `quantity`, even for items an attendee created. They drop the attendee-written `note` and never return the creator or the assignee (only `is_assigned`).
+- behaviour: `list_potluck_items` and `update_potluck_item` return an item's `name`, `item_type` and `quantity`, even for items an attendee created. They drop the attendee-written `note` and never return the creator or the assignee: the list returns only the `is_assigned` and `is_owned` booleans, and the update drops both (its response is not annotated, #1808).
 - boundary: a potluck tool that returns `note`, a creator or assignee id/name, or any claim history is a valid finding.
 - reference: #1762; owner decision via lead 2026-12-09.
 

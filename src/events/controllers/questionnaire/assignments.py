@@ -34,7 +34,12 @@ class QuestionnaireAssignmentsMixin(QuestionnaireControllerBase):
             event_models.OrganizationQuestionnaire,
             self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id),
         )
-        return event_questionnaire_service.replace_events(org_questionnaire, payload.event_ids)
+        event_questionnaire_service.replace_events(org_questionnaire, payload.event_ids)
+        # Re-read: ``set()`` drops the prefetch that hides series template links, which the replace keeps.
+        return t.cast(
+            event_models.OrganizationQuestionnaire,
+            self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id),
+        )
 
     @route.post(
         "/{org_questionnaire_id}/events/{event_id}",
