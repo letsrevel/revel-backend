@@ -470,8 +470,17 @@ class EventInvitationInline(TabularInline):  # type: ignore[misc]
     raw_id_fields = ["tiers"]
 
 
+class EventRSVPInlineFormSet(forms.BaseInlineFormSet):  # type: ignore[type-arg]
+    """An RSVP that staff add on the event page is staff-made (#1795). An edit keeps the origin."""
+
+    def save_new(self, form: t.Any, commit: bool = True) -> t.Any:
+        form.instance.source = models.EventRSVP.Source.STAFF
+        return super().save_new(form, commit=commit)
+
+
 class EventRSVPInline(TabularInline):  # type: ignore[misc]
     model = models.EventRSVP
+    formset = EventRSVPInlineFormSet
     extra = 1
     autocomplete_fields = ["user"]
 

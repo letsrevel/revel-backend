@@ -11,8 +11,9 @@ from collections import Counter
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q, QuerySet
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
@@ -263,7 +264,22 @@ class DestinationAdmin(ModelAdmin):  # type: ignore[misc]
         """Refuse a bulk delete that selects an organization destination."""
         if queryset.filter(scope=Destination.Scope.ORGANIZATION).exists():
             raise PermissionDenied
-        super().delete_queryset(request, queryset)
+        # One locked delete per row, in pk order (#1753): the lock comes before the cascade, as in a disable.
+        for destination in queryset.order_by("pk"):
+            self.delete_model(request, destination)
+
+    def delete_model(self, request: HttpRequest, obj: Destination) -> None:
+        """Lock the destination row before the cascade deletes its deliveries (#1753).
+
+        A disable locks the destination, then updates the deliveries. The cascade deletes the deliveries first,
+        so without this lock a concurrent disable and delete could deadlock.
+        """
+        try:
+            with transaction.atomic():
+                destination_service.lock_enabled_state(obj)
+                obj.delete()
+        except Http404:
+            pass  # Already deleted by someone else.
 
     def change_view(
         self, request: HttpRequest, object_id: str, form_url: str = "", extra_context: t.Any = None

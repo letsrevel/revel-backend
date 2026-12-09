@@ -9,8 +9,11 @@ import pytest
 from django import forms
 from django.contrib import admin
 from django.contrib.auth.models import Permission
+from django.core.exceptions import PermissionDenied
+from django.db import connection
 from django.test import RequestFactory, override_settings
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -689,6 +692,86 @@ class TestPermissions:
         assert res.status_code == 302
         assert not Organization.objects.filter(pk=organization.pk).exists()
         assert not Destination.objects.filter(pk=org.pk).exists()
+
+
+class TestDeleteLockOrder:
+    """#1753: the admin delete locks the destination row before the cascade deletes its deliveries.
+
+    The delete view refuses a destination that has deliveries (``DeliveryAdmin`` denies delete), so the cascade is
+    reached only when a delivery is queued after that check. The tests call the delete hooks with that state.
+    """
+
+    @staticmethod
+    def _request(superuser: RevelUser) -> t.Any:
+        request = RequestFactory().post("/")
+        request.user = superuser
+        return request
+
+    @staticmethod
+    def _sql(action: t.Callable[[], object]) -> list[str]:
+        with CaptureQueriesContext(connection) as ctx:
+            action()
+        return [q["sql"] for q in ctx.captured_queries]
+
+    @staticmethod
+    def _locks(sql: list[str]) -> list[int]:
+        return [i for i, q in enumerate(sql) if "FOR NO KEY UPDATE" in q and '"webhooks_destination"' in q]
+
+    @staticmethod
+    def _delivery_deletes(sql: list[str]) -> list[int]:
+        return [i for i, q in enumerate(sql) if q.startswith("DELETE") and '"webhooks_delivery"' in q[:60]]
+
+    def test_single_delete_locks_before_the_cascade(self, superuser: RevelUser) -> None:
+        op = mk(name="ops")
+        make_delivery(op)
+        model_admin = DestinationAdmin(Destination, admin.site)
+
+        sql = self._sql(lambda: model_admin.delete_model(self._request(superuser), op))
+
+        locks, deletes = self._locks(sql), self._delivery_deletes(sql)
+        assert locks and deletes
+        assert locks[0] < deletes[0]
+        assert not Destination.objects.filter(pk=op.pk).exists()
+
+    def test_bulk_delete_locks_each_row_before_its_cascade_in_pk_order(self, superuser: RevelUser) -> None:
+        ops = [mk(name=f"ops{i}") for i in range(3)]
+        for op in ops:
+            make_delivery(op)
+        model_admin = DestinationAdmin(Destination, admin.site)
+
+        sql = self._sql(
+            lambda: model_admin.delete_queryset(
+                self._request(superuser), Destination.objects.filter(pk__in=[o.pk for o in ops])
+            )
+        )
+
+        lock_ids = [next(str(o.pk) for o in ops if o.pk.hex in sql[i].replace("-", "")) for i in self._locks(sql)]
+        assert lock_ids == [str(o.pk) for o in sorted(ops, key=lambda o: str(o.pk))]
+        # One lock, then that destination's cascade, before the next lock.
+        locks, deletes = self._locks(sql), self._delivery_deletes(sql)
+        assert len(locks) == len(deletes) == 3
+        assert all(lock < delete for lock, delete in zip(locks, deletes))
+        assert all(delete < next_lock for delete, next_lock in zip(deletes, locks[1:]))
+        assert not Destination.objects.filter(pk__in=[o.pk for o in ops]).exists()
+
+    def test_delete_of_a_destination_gone_meanwhile_is_a_no_op(self, superuser: RevelUser) -> None:
+        op = mk(name="ops")
+        Destination.objects.filter(pk=op.pk).delete()
+
+        DestinationAdmin(Destination, admin.site).delete_model(self._request(superuser), op)
+
+        assert not Destination.objects.filter(pk=op.pk).exists()
+
+    def test_bulk_delete_still_refuses_an_organization_destination(
+        self, superuser: RevelUser, organization: Organization
+    ) -> None:
+        org = mk(scope=Destination.Scope.ORGANIZATION, organization=organization)
+        model_admin = DestinationAdmin(Destination, admin.site)
+
+        with pytest.raises(PermissionDenied):
+            model_admin.delete_queryset(self._request(superuser), Destination.objects.filter(pk=org.pk))
+
+        assert Destination.objects.filter(pk=org.pk).exists()
 
 
 class TestEnableDisableConcurrency:

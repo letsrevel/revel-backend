@@ -442,6 +442,12 @@ class EventRSVPAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore
     # Set here, not in the model Meta: a Meta ordering would change every EventRSVP queryset in the app.
     ordering = ["-created_at"]
 
+    def save_model(self, request: HttpRequest, obj: models.EventRSVP, form: t.Any, change: bool) -> None:
+        """An RSVP that staff add here is staff-made (#1795). An edit keeps the origin."""
+        if not change:
+            obj.source = models.EventRSVP.Source.STAFF
+        super().save_model(request, obj, form, change)
+
     @admin.display(description="Note", ordering="note")
     def short_note(self, obj: models.EventRSVP) -> str:
         return Truncator(obj.note).chars(60) if obj.note else "—"
