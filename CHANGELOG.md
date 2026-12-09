@@ -11,7 +11,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
-- Admin: an RSVP that staff add in the Django admin (add form or event page inline) is stored with source "staff", not "self" (#1795). The admin delete of a webhook destination locks the destination row before the cascade, as the API delete does, so a concurrent disable cannot deadlock with it (#1753).
+- Admin: an RSVP that staff add in the Django admin (add form or event page inline) has source "staff", not "self". RSVPs that staff added before this fix keep source "self" (#1795).
+- Admin: deleting a webhook destination locks the destination row before the cascade, as the API delete does. A concurrent disable can no longer deadlock with the delete (#1753).
 
 ## [3.11.1] - 2026-12-09
 
