@@ -12,6 +12,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Added
 
 - MCP: public event, series, organization and reference reads, event revenue, ticket attribution and subscription metrics aggregates, waitlist settings, and the tier VAT exemption reason in tier results (#1762).
+- MCP: potluck item list and update, unschedule an announcement, and set the events or series of a questionnaire (#1762).
 
 ### Changed
 

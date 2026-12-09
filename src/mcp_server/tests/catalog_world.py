@@ -16,6 +16,8 @@ from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
+    OrganizationQuestionnaire,
+    PotluckItem,
     SeriesPass,
     Ticket,
     TicketTier,
@@ -63,6 +65,7 @@ class World:
     resource: str
     city: str
     open_tier: str
+    potluck_item: str
 
 
 def build_world(mcp: McpClient, organization: Organization) -> World:
@@ -179,6 +182,13 @@ def build_world(mcp: McpClient, organization: Organization) -> World:
             "location": Point(16.37, 48.21),
         },
     )
+    potluck_item = PotluckItem.objects.create(
+        event_id=open_event["id"],
+        name="Salad",
+        item_type=PotluckItem.ItemTypes.FOOD,
+        created_by=org.owner,
+        assignee=org.owner,
+    )
     return World(
         mcp=mcp,
         org=org,
@@ -199,6 +209,7 @@ def build_world(mcp: McpClient, organization: Organization) -> World:
         resource=str(resource.id),
         city=str(city.pk),
         open_tier=open_tier["id"],
+        potluck_item=str(potluck_item.id),
     )
 
 
@@ -216,6 +227,9 @@ def snapshot() -> list[list[dict[str, t.Any]]]:
         AdditionalResource,
         EventSeatOverride,
         MultipleChoiceOption,
+        PotluckItem,
+        OrganizationQuestionnaire.events.through,
+        OrganizationQuestionnaire.event_series.through,
     )
     return [list(model._default_manager.order_by("pk").values()) for model in models]
 

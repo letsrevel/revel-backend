@@ -1,12 +1,17 @@
 """Questionnaire DEFINITION tools. Submissions and their evaluation are never exposed (hard rule 2)."""
 
-from mcp_server.catalog.base import read, when_any, when_equals, write
+from mcp_server.catalog.base import always, read, when_any, when_equals, write
 from mcp_server.tool import Tool
 
 Q = "`org_questionnaire_id` is the questionnaire id from list_questionnaires."
 REPLACES = "This replaces every field: send the current value of each field you keep."
 PUBLISH_NOTICE = "Publishes the questionnaire: users can answer it from now on."
+REPLACE_EVENTS_NOTICE = "Replaces the events this questionnaire applies to. Events left out of the list are unassigned."
+REPLACE_SERIES_NOTICE = "Replaces the series this questionnaire applies to. Series left out of the list are unassigned."
 SCREENING_NOTICE = "Changes how applicants are screened: the evaluation settings of the questionnaire change."
+
+#: The preview read: the questionnaire as it is now, with its current events and series.
+GET_PREVIEW = (("get_org_questionnaire", ("org_questionnaire_id",)),)
 
 QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     read(
@@ -156,5 +161,23 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
         "assign_questionnaire_event_series",
         "POST",
         idempotent=True,
+    ),
+    write(
+        "set_questionnaire_events",
+        "Set the events of a questionnaire",
+        f"Set exactly which events use this questionnaire: pass every event id to keep. {Q} Needs confirm=true.",
+        "replace_questionnaire_events",
+        "PUT",
+        confirm=always(REPLACE_EVENTS_NOTICE),
+        preview=GET_PREVIEW,
+    ),
+    write(
+        "set_questionnaire_series",
+        "Set the series of a questionnaire",
+        f"Set exactly which event series use this questionnaire: pass every series id to keep. {Q} Needs confirm=true.",
+        "replace_questionnaire_event_series",
+        "PUT",
+        confirm=always(REPLACE_SERIES_NOTICE),
+        preview=GET_PREVIEW,
     ),
 )

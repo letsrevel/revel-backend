@@ -67,15 +67,17 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      argument. Without `confirm: true`, the tool returns a preview and does nothing. Examples:
      publish, unpublish, close or cancel an event; event edits that notify participants;
      recurring auto-publish; tiers, passes and plans that go on sale; releasing blocked seats; questionnaire publish;
-     sending or editing an announcement; screening settings of a questionnaire. The
+     sending or editing an announcement; screening settings of a questionnaire; potluck item edits;
+     questionnaire event/series replacement. The
      announcement preview shows the recipient count and the audience (title, all members,
      staff only, tier names, event), never names.
    - `create_event` cannot set a status, so events start as drafts. Cancelling never refunds.
    - A questionnaire PUT tool that replaces every field (questions, options, sections) requires
      every field, so an omitted field cannot silently reset scoring or order.
-   - No deletes in v1 (owner rule, no exceptions): no tool maps to a `DELETE` route or to a
-     route that deletes rows (for example bulk seat deletes or questionnaire unassignment).
-     Deactivating or archiving goes through update routes.
+   - Deletes (owner, 2026-12-08; this replaces the v1 ban): a tool that deletes rows, or that
+     replaces a set and so unassigns what is left out (for example the events of a questionnaire),
+     always needs `confirm: true`, and its preview shows what changes. The tools that replace
+     questionnaire events and series are the first ones (#1762); delete tools follow.
 8. **Scopes.** Each tool needs exactly the scopes of its route. There is no `mcp` scope. A new
    scope, **`org:settings`**, maps the `edit_organization` permission (organization profile,
    branding, tags, venues, seating layouts, resources). ADR-0018 left that key unscoped. This

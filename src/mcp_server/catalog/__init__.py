@@ -6,6 +6,7 @@ from mcp_server.catalog.finance import FINANCE_TOOLS
 from mcp_server.catalog.membership import MEMBERSHIP_TOOLS
 from mcp_server.catalog.organization import ORGANIZATION_TOOLS
 from mcp_server.catalog.public import PUBLIC_TOOLS
+from mcp_server.catalog.potluck import POTLUCK_TOOLS
 from mcp_server.catalog.questionnaires import QUESTIONNAIRE_TOOLS
 from mcp_server.catalog.reads import READ_TOOLS
 from mcp_server.catalog.series import SERIES_TOOLS
@@ -22,6 +23,7 @@ AREAS: dict[str, tuple[Tool, ...]] = {
     "organization": ORGANIZATION_TOOLS,
     "membership": MEMBERSHIP_TOOLS,
     "announcements": ANNOUNCEMENT_TOOLS,
+    "potluck": POTLUCK_TOOLS,
     "public": PUBLIC_TOOLS,
     "finance": FINANCE_TOOLS,
 }

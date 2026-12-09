@@ -151,11 +151,16 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "update_series_recurrence",
         "update_organization",
         "update_organization_resource",
+        "update_potluck_item",
+        "set_questionnaire_events",
+        "set_questionnaire_series",
     }
 )
 
 #: The only READ routes a confirmation preview may dispatch (they return a count, never a person).
-PREVIEW_URL_NAMES: frozenset[str] = frozenset({"get_announcement_recipient_count", "get_announcement"})
+PREVIEW_URL_NAMES: frozenset[str] = frozenset(
+    {"get_announcement_recipient_count", "get_announcement", "get_org_questionnaire"}
+)
 
 #: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
 #: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.

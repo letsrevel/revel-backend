@@ -79,4 +79,12 @@ ANNOUNCEMENT_TOOLS: tuple[Tool, ...] = (
         confirm=always(SCHEDULE_NOTICE),
         preview=COUNT_PREVIEW,
     ),
+    write(
+        "unschedule_announcement",
+        "Unschedule an announcement",
+        f"Take a SCHEDULED announcement back to a draft. Nothing is sent. {ORG} {ANN}",
+        "unschedule_announcement",
+        "POST",
+        idempotent=False,
+    ),
 )

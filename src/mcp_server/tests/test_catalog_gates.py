@@ -13,6 +13,8 @@ from events.models import (
     EventSeatOverride,
     EventSeries,
     Organization,
+    OrganizationQuestionnaire,
+    PotluckItem,
     VenueSeat,
 )
 from mcp_server import tools
@@ -358,3 +360,61 @@ def test_a_missing_field_is_refused_before_the_confirm_check(world: World) -> No
     result = world.mcp.call("update_questionnaire_section", section)
     assert result["isError"] is True and result["structuredContent"]["status"] == 422
     assert "Missing argument(s): name" in result["structuredContent"]["detail"]
+
+
+# --- (h) potluck, unschedule, questionnaire assignment (#1762, PR-B) ----------------------------------------------
+
+
+def test_update_potluck_item_cannot_claim(world: World) -> None:
+    """The organizer tool never claims: ``claim`` is hidden, so sending it is refused and the item keeps its owner."""
+    item = PotluckItem.objects.get(pk=world.potluck_item)
+    PotluckItem.objects.filter(pk=item.pk).update(assignee=None)
+    args = {"event_id": world.open_event, "item_id": world.potluck_item, "name": "Pasta", "item_type": "food"}
+    assert "claim" not in tools.BY_NAME["update_potluck_item"].listing()["inputSchema"]["properties"]
+    result = world.mcp.call("update_potluck_item", {**args, "claim": True, "confirm": True})
+    assert result["isError"] is True
+    assert PotluckItem.objects.get(pk=item.pk).name == "Salad"
+    ok(world.mcp, "update_potluck_item", {**args, "confirm": True})
+    updated = PotluckItem.objects.get(pk=item.pk)
+    assert updated.name == "Pasta" and updated.assignee_id is None
+
+
+def test_list_potluck_items_names_no_person(world: World) -> None:
+    out = ok(world.mcp, "list_potluck_items", {"event_id": world.open_event})
+    row = out["items"][0]
+    assert row["is_assigned"] is True and row["is_owned"] is True and "note" not in row
+    assert not {"assignee", "assignee_id", "created_by", "created_by_name"} & set(row)
+
+
+def test_set_questionnaire_events_unassigns_the_left_out_event(world: World) -> None:
+    questionnaire = OrganizationQuestionnaire.objects.get(pk=world.questionnaire)
+    questionnaire.events.set(Event.objects.filter(pk__in=[world.event, world.open_event]))
+    args = {"org_questionnaire_id": world.questionnaire, "event_ids": [world.event]}
+    preview = ok(world.mcp, "set_questionnaire_events", args)
+    assert preview["preview"] is True
+    assert {e["id"] for e in preview["details"]["events"]} == {world.event, world.open_event}
+    assert questionnaire.events.count() == 2
+    ok(world.mcp, "set_questionnaire_events", {**args, "confirm": True})
+    assert [str(pk) for pk in questionnaire.events.values_list("pk", flat=True)] == [world.event]
+
+
+def test_set_questionnaire_series_unassigns_the_left_out_series(world: World) -> None:
+    questionnaire = OrganizationQuestionnaire.objects.get(pk=world.questionnaire)
+    questionnaire.event_series.set(EventSeries.objects.filter(pk__in=[world.series, world.rec_series]))
+    args = {"org_questionnaire_id": world.questionnaire, "event_series_ids": [world.series]}
+    assert ok(world.mcp, "set_questionnaire_series", args)["preview"] is True
+    assert questionnaire.event_series.count() == 2
+    ok(world.mcp, "set_questionnaire_series", {**args, "confirm": True})
+    assert [str(pk) for pk in questionnaire.event_series.values_list("pk", flat=True)] == [world.series]
+
+
+def test_unschedule_announcement_turns_a_scheduled_one_into_a_draft(world: World) -> None:
+    args = {"slug": world.org.slug, "announcement_id": world.announcement}
+    ok(world.mcp, "schedule_announcement", {**args, "scheduled_at": "2031-01-01T10:00:00Z", "confirm": True})
+    assert Announcement.objects.get(pk=world.announcement).status == Announcement.AnnouncementStatus.SCHEDULED
+    out = ok(world.mcp, "unschedule_announcement", args)
+    assert "preview" not in out
+    announcement = Announcement.objects.get(pk=world.announcement)
+    assert announcement.status == Announcement.AnnouncementStatus.DRAFT and announcement.scheduled_at is None
+    again = world.mcp.call("unschedule_announcement", args)
+    assert again["isError"] is True
