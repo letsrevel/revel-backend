@@ -17,14 +17,16 @@ from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.sold_ticket_guard import SERIES_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
 
 
-def lock_series_for_event_move(series_id: UUID | str | None) -> None:
+def lock_series_for_event_move(series_id: UUID | str | None, organization_id: UUID) -> None:
     """Lock the series that an event edit puts the event in, ``FOR NO KEY UPDATE`` (#1784).
 
     A series delete holds its series row ``FOR NO KEY UPDATE`` until commit. The foreign-key check of a move takes
     only ``FOR KEY SHARE``, which does not wait for it, so the moved event could join the cascade after the
     sold-ticket check. With this lock the move waits for the delete, or the delete waits for the move and then sees
     the moved event. Call it after the pass and tier locks and before the event row lock: the series comes between
-    them in the global lock order. ``None`` or a value that is not a UUID locks nothing (the form rejects it).
+    them in the global lock order. ``None`` or a value that is not a UUID locks nothing (the form rejects it). Only a
+    series of ``organization_id`` is locked: a series of another organization is refused later by ``Event.clean``,
+    and an edit must not hold another organization's series meanwhile.
     """
     if series_id is None:
         return
@@ -32,7 +34,11 @@ def lock_series_for_event_move(series_id: UUID | str | None) -> None:
         pk = series_id if isinstance(series_id, UUID) else UUID(str(series_id))
     except ValueError:
         return
-    list(EventSeries.objects.select_for_update(no_key=True, of=("self",)).filter(pk=pk).values_list("pk", flat=True))
+    list(
+        EventSeries.objects.select_for_update(no_key=True, of=("self",))
+        .filter(pk=pk, organization_id=organization_id)
+        .values_list("pk", flat=True)
+    )
 
 
 def delete_event_series(series: EventSeries) -> None:

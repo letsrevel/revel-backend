@@ -193,7 +193,9 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
                 )
                 # The series that the form puts the event in comes before the event: a move must wait for a delete
                 # of that series, or the delete cascades the moved event (#1784).
-                event_series_service.lock_series_for_event_move(request.POST.get("event_series") or None)
+                event_series_service.lock_series_for_event_move(
+                    request.POST.get("event_series") or None, event.organization_id
+                )
                 series_pass_service.lock_for_tier_links((), (), [event.pk])
             return super().changeform_view(request, object_id, form_url, extra_context)
 

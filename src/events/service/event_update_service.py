@@ -169,17 +169,12 @@ def update_event(
         requested_by: The user performing the edit. They get no "Event
             Updated" for their own change (#1769); other staff still do.
         if_match: The ``If-Match`` header value, or ``None``. The compare runs under the event row lock,
-            after the pass and tier locks (lock order #1618). A mismatch raises ``PreconditionFailedError``.
+            after the pass, tier and target-series locks (lock order #1618, #1784). A mismatch raises
+            ``PreconditionFailedError``.
 
     Returns:
         The refreshed ``Event`` instance after the update.
     """
-    # Snapshot waitlist-relevant state before the update so we can detect
-    # capacity increases and waitlist_open True -> False transitions.
-    old_effective_capacity = event.effective_capacity
-    was_waitlist_open = event.waitlist_open
-    old_start, old_end = event.start, event.end
-
     if payload.series_pass_links:
         # The event save below locks the event row, so the pass and tier rows of the new links come first (#1618).
         # The event itself is locked below, after the series: no event here.
@@ -189,13 +184,19 @@ def update_event(
             [],
         )
     # A move into a series must wait for a delete of that series, or the delete cascades the moved event (#1784).
-    event_series_service.lock_series_for_event_move(payload.event_series_id)
+    event_series_service.lock_series_for_event_move(payload.event_series_id, event.organization_id)
 
     # Merge partial visibility toggles onto the stored blob rather than replacing
     # it: naming one toggle must not silently re-enable the ones left out. Merge onto
     # the locked row, not the instance the caller loaded earlier, or a concurrent
     # toggle change is lost (#1783). The event lock comes after the tier locks (#1618).
     locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+
+    # Snapshot waitlist-relevant state before the update so we can detect capacity increases and
+    # waitlist_open True -> False transitions. From the locked row: another edit may have committed since the load.
+    old_effective_capacity = locked.effective_capacity
+    was_waitlist_open = locked.waitlist_open
+    old_start, old_end = locked.start, locked.end
 
     # Snapshot for occurrence diff, from the locked row too: a template propagation that committed since the
     # caller loaded the event must not read as a change of this edit. Comparing against ``model_dump`` gives

@@ -117,12 +117,23 @@ def test_admin_change_moving_into_a_locked_series_waits(
     assert event.event_series_id != target_series.pk
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 @pytest.mark.parametrize("series_id", [None, "not-a-uuid"])
 def test_lock_series_for_event_move_ignores_a_missing_or_invalid_id(
-    series_id: str | None, series_delete_in_flight: None
+    series_id: str | None, organization: Organization, django_assert_num_queries: t.Any
 ) -> None:
-    """``None`` and a value that is not a UUID lock nothing and do not raise."""
+    """``None`` and a value that is not a UUID run no query and do not raise."""
+    with django_assert_num_queries(0):
+        event_series_service.lock_series_for_event_move(series_id, organization.pk)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_series_of_another_organization_is_not_locked(
+    target_series: EventSeries, organization_owner_user: RevelUser, series_delete_in_flight: None
+) -> None:
+    """An edit that names another organization's series does not wait on it: ``Event.clean`` refuses it later."""
+    other = Organization.objects.create(name="Other", slug="other", owner=organization_owner_user)
+
     with transaction.atomic():
         _short_lock_timeout()
-        event_series_service.lock_series_for_event_move(series_id)
+        event_series_service.lock_series_for_event_move(target_series.pk, other.pk)

@@ -302,3 +302,17 @@ def test_update_event_no_op_after_a_concurrent_propagation_keeps_occurrence_unmo
 
     assert updated.is_modified is False
     assert Event.objects.get(pk=event.pk).visibility_settings["show_attendee_count"] is False
+
+
+def test_update_event_revokes_offers_when_the_waitlist_opened_after_the_load(event: Event) -> None:
+    """The waitlist snapshot comes from the locked row: a waitlist opened after the load, closed now, revokes offers."""
+    event.waitlist_open = False
+    event.save(update_fields=["waitlist_open"])
+    stale = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(waitlist_open=True)
+    payload = EventEditSchema.model_validate({"waitlist_open": False, "visibility": event.visibility})
+
+    with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as revoke_mock:
+        event_service.update_event(stale, payload)
+
+    revoke_mock.assert_called_once_with(event.id)
