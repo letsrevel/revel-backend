@@ -350,6 +350,15 @@ class TestTruncation:
         assert next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")["dropped"] is True
         assert not OrganizationUserNote.objects.filter(record__isnull=False).exists()
 
+    def test_target_code_kept_as_typed_survives_raw_html_in_the_entry(
+        self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+    ) -> None:
+        """#1781: the joined note is re-sanitized on save; the target's code text must stay byte-identical."""
+        user_text = "use `<div>` here"
+        note, _logs = self._merge(organization, make_record, claimant, user_text, "intro <strong>bold</strong> text")
+        assert note.body.startswith(user_text + "\n\n— From register entry (2026-03-02) —")
+        assert "intro" in note.body
+
     def test_cut_inside_a_tag_attribute_containing_gt_keeps_the_leading_text(
         self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
     ) -> None:

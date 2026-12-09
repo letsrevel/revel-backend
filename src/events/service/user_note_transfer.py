@@ -39,7 +39,10 @@ def _merged_text(
     local_date = source.updated_at.astimezone(get_organization_timezone(record.organization)).date()
     head = "\n\n" + str(_("— From register entry ({date}) —")).format(date=local_date.isoformat()) + "\n\n"
     full = target.body + head + source.body
-    if _fits(full):
+    # The save re-sanitizes the whole note: when the joined text does not keep the target as stored (e.g. code kept
+    # as typed in the target, raw HTML in the entry, #1781), take the truncation path, which keeps the target intact.
+    # ponytail: the entry's part is then cut before the markup that breaks the target, so its tail can be lost.
+    if _fits(full) and sanitize_markdown(full).startswith(target.body):
         return full, False, False
     marker = f"{_TRUNCATED_MARKER} {str(_('[truncated]'))}"
     cut = USER_NOTE_MAX_LENGTH - len(html.unescape(target.body)) - len(head) - len(marker)
