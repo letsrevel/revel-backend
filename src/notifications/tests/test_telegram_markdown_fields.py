@@ -130,3 +130,22 @@ def test_only_markdown_slots_skip_autoescape() -> None:
     }
 
     assert found == {(notification_type.value, key) for notification_type, key, _extra in MARKDOWN_SLOTS}
+
+
+@pytest.mark.parametrize(
+    "notification_type", [NotificationType.NEW_EVENT_FROM_FOLLOWED_ORG, NotificationType.NEW_EVENT_FROM_FOLLOWED_SERIES]
+)
+def test_word_cut_inside_a_tag_keeps_the_rest_of_the_message(
+    nonmember_user: RevelUser, notification_type: NotificationType
+) -> None:
+    """The 50-word cut lands inside a quoted attribute or after an open tag: the template text after it is intact."""
+    cut_in_quote = "word " * 47 + '<a href="https://example.com" title="one two three">link</a> tail'
+    open_strong = "word " * 49 + "<strong>bold rest of it</strong> tail"
+    for description in (cut_in_quote, open_strong):
+        message = _telegram_message(nonmember_user, notification_type, "event_description", description, {})
+
+        assert "word word" in message
+        assert "<b>Event Details:</b>" in message
+        assert message.count("<strong>") == message.count("</strong>") <= 1
+        assert message.rstrip().endswith("</a>")
+        assert "one two" not in message
