@@ -354,8 +354,12 @@ def test_input_schemas_reject_a_negative_can_retake_after(value: str | int) -> N
     raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
     with pytest.raises(ValidationError, match="cannot be negative"):
         QuestionnaireCreateSchema.model_validate(raw)
-    # The update schema parses durations natively: a numeric string is not a duration there, so it fails earlier
-    with pytest.raises(ValidationError):
+
+
+@pytest.mark.parametrize("value", [-86400, "-P1D", "-PT1H"])
+def test_update_schema_rejects_a_negative_can_retake_after(value: str | int) -> None:
+    """The update schema parses these natively to a negative timedelta, so only the validator refuses them (#1791)."""
+    with pytest.raises(ValidationError, match="cannot be negative"):
         OrganizationQuestionnaireUpdateSchema.model_validate({"can_retake_after": value})
 
 

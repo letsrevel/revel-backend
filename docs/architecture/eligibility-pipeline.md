@@ -140,7 +140,7 @@ Checks whether the **application deadline** has passed for users who still need 
 This gate only blocks users who have **not yet completed** their required application steps:
 
 - Needs to submit an **invitation request** (private event that accepts requests, user has no invitation and no existing request).
-- Needs to complete a required **questionnaire** (admission questionnaire not yet submitted or previously rejected).
+- Needs to complete a required **questionnaire** (the questionnaire is not submitted, the approval is older than `max_submission_age`, or the last attempt was rejected and a retake is allowed now). A rejection in cooldown or out of attempts is reported by the questionnaire gate (`questionnaires_failed`), not by this gate.
 
 Users who have already applied (submitted a request or completed questionnaires) pass through even after the deadline.
 
