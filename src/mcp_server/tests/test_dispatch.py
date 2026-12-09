@@ -521,3 +521,12 @@ def test_fit_keeps_version_when_only_scalar_fields_survive() -> None:
     assert out["output_truncated"] is True
     assert "venue" not in out
     assert out["version"] == "1733700000123456"
+
+
+def test_fit_still_cuts_a_nested_version_string() -> None:
+    """Only the top-level ``version`` is protected: a ``version`` key in free-form metadata is cut like any text."""
+    sectors = [{"name": f"s{i}", "metadata": {"version": "v" * 15_000}} for i in range(3)]
+    out = budget.fit({"id": "venue", "sectors": sectors})
+    assert out["output_truncated"] is True
+    assert len(out["sectors"]) == 3
+    assert all(len(s["metadata"]["version"]) < 15_000 for s in out["sectors"])

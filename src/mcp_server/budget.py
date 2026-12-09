@@ -9,8 +9,12 @@ MAX_CHARS = 40_000
 CAPS = (8000, 4000, 2000, 1000, 500, 250, 120)
 """Longest text kept per string field, tried in turn until the result fits."""
 
-KEEP = frozenset({"id", "slug", "url", "next", "previous", "count", "page", "version"})
-"""Fields never cut: identifiers, pagination and the ``version`` for ``If-Match`` (#1777)."""
+KEEP = frozenset({"id", "slug", "url", "next", "previous", "count", "page"})
+"""Fields never cut: identifiers and pagination."""
+
+TOP_KEEP = KEEP | {"version"}
+"""Top-level fields the last fallback keeps: also the ``version`` for ``If-Match`` (#1777). Only at the top level,
+so a ``version`` key inside free-form data (venue metadata) is still cut."""
 
 OVER = (
     "The result is over 40,000 characters even with long texts cut, so lists were shortened and some items are "
@@ -65,5 +69,5 @@ def fit(out: dict[str, t.Any]) -> dict[str, t.Any]:
         short = {**_shorten(cut, limit), "output_truncated": True, "truncation_hint": OVER}
         if _size(short) <= MAX_CHARS:
             return short
-    kept = {k: v for k, v in out.items() if k in KEEP and not isinstance(v, (dict, list))}
+    kept = {k: v for k, v in out.items() if k in TOP_KEEP and not isinstance(v, (dict, list))}
     return {**kept, "output_truncated": True, "truncation_hint": OVER}
