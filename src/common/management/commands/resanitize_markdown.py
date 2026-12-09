@@ -27,12 +27,14 @@ entities back. The plain re-sanitize mode leaves them alone (audit rows keep wha
 
 import dataclasses as dc
 import datetime as dt
+import functools
 import re
 import typing as t
 
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import models
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from simple_history.models import HistoricalChanges
 from solo.models import SingletonModel
@@ -64,6 +66,7 @@ class _DecodeTally:
     processed: int = 0
     fields: int = 0
     legacy_left: int = 0
+    raced: int = 0  # rows changed during the run: not written
     # ponytail: holds every changed (model label, pk) of the run to count rows once; fine for a one-off pass.
     changed: set[tuple[str, t.Any]] = dc.field(default_factory=set)
 
@@ -78,6 +81,7 @@ class _DecodeTally:
         self.changed |= other.changed
         self.fields += other.fields
         self.legacy_left += other.legacy_left
+        self.raced += other.raced
 
 
 def _is_live_model(model_class: type[models.Model]) -> bool:
@@ -93,6 +97,20 @@ def _is_history(model_class: type[models.Model]) -> bool:
     return issubclass(model_class, HistoricalChanges)
 
 
+def _unchanged_since_read(
+    model_class: type[models.Model], pk: t.Any, old: dict[str, t.Any], before: dt.datetime
+) -> models.QuerySet[t.Any]:
+    """The row, only if it still holds what was read and (with ``updated_at``) is still older than the cutoff.
+
+    A save during the run is never overwritten, even one that wrote the same text (it is post-deploy text now).
+    """
+    queryset = model_class._default_manager.filter(pk=pk, **old)
+    if _has_updated_at(model_class):
+        queryset = queryset.filter(updated_at__lt=before)
+    return queryset
+
+
+@functools.cache
 def _has_updated_at(model_class: type[models.Model]) -> bool:
     return any(f.name == "updated_at" for f in model_class._meta.get_fields())
 
@@ -199,6 +217,8 @@ class Command(BaseCommand):
             self.stdout.write(f"  {tally.processed} processed, {tally.fields} fields changed in {tally.rows} rows")
             if tally.legacy_left:
                 self.stdout.write(f"  {tally.legacy_left} fields with legacy entities left unchanged")
+            if tally.raced:
+                self.stdout.write(f"  {tally.raced} rows changed during the run, left unchanged")
             if tally.rows:
                 changed_models.append(model_class)
             total.add(tally)
@@ -218,6 +238,8 @@ class Command(BaseCommand):
             self.style.SUCCESS(f"{action} {total.fields} fields in {total.rows} rows ({total.processed} rows checked)")
         )
         self.stdout.write(f"{total.legacy_left} fields with legacy entities left unchanged")
+        if total.raced:
+            self.stdout.write(f"{total.raced} rows changed during the run, left unchanged")
         if skipped:
             self.stdout.write(
                 self.style.WARNING(f"Skipped (no updated_at, run each with --model): {', '.join(skipped)}")
@@ -258,6 +280,8 @@ class Command(BaseCommand):
             before = None
         if before is None or before.tzinfo is None or before.utcoffset() is None:
             raise CommandError("--before must be an aware ISO-8601 datetime, e.g. 2026-12-08T12:00:00+00:00")
+        if before > timezone.now():  # a save during the run would still be "before" it and could be decoded
+            raise CommandError("--before must not be in the future")
         return before
 
     @staticmethod
@@ -292,7 +316,8 @@ class Command(BaseCommand):
                 pending.append((row.pk, old, changes))
         for pk, old, changes in pending:
             # Write only if the row still holds what was read: an edit made during the run is never overwritten.
-            if not dry_run and not model_class._default_manager.filter(pk=pk, **old).update(**changes):
+            if not dry_run and not _unchanged_since_read(model_class, pk, old, before).update(**changes):
+                tally.raced += 1
                 continue
             tally.changed.add((_label(model_class), pk))
             tally.fields += len(changes)
@@ -356,9 +381,9 @@ class Command(BaseCommand):
             if decoded_count:
                 pending.append((row.pk, items, new_items, decoded_count))
         for pk, old_items, new_items, decoded_count in pending:
-            if not dry_run and not model_class._default_manager.filter(pk=pk, **{field_name: old_items}).update(
-                **{field_name: new_items}
-            ):
+            unchanged = _unchanged_since_read(model_class, pk, {field_name: old_items}, before)
+            if not dry_run and not unchanged.update(**{field_name: new_items}):
+                tally.raced += 1
                 continue
             tally.changed.add((_label(model_class), pk))
             tally.fields += decoded_count

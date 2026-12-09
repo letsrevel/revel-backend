@@ -145,6 +145,34 @@ def test_concurrent_edit_is_not_overwritten(organization: Organization) -> None:
     assert "0 fields changed" in out
 
 
+@pytest.mark.parametrize("plain", [True, False])
+def test_resave_of_the_same_text_during_the_run_is_not_decoded(organization: Organization, plain: bool) -> None:
+    """A save during the run that writes the same text moves updated_at: the text is post-deploy text now.
+
+    The save happens while the pass under test reads the row, so the read filter has already selected it and
+    only the write guard can stop the decode.
+    """
+    text = "Q&amp;A as typed"
+    event = _event(organization, "e", text) if plain else _event_with_schedule(organization, "s", [text])
+    real = command_module.decoded_if_safe
+
+    def racing(stored: str) -> str | None:
+        if stored == text:
+            Event.objects.filter(pk=event.pk).update(updated_at=NEW)
+        return real(stored)
+
+    with patch.object(command_module, "decoded_if_safe", racing):
+        out = _run("--decode-entities", "--before", CUTOFF)
+    stored = _description(event) if plain else _schedule(event)[0]["description"]
+    assert stored == text
+    assert "1 rows changed during the run, left unchanged" in out
+
+
+def test_before_must_not_be_in_the_future() -> None:
+    with pytest.raises(CommandError, match="future"):
+        _run("--decode-entities", "--before", "2999-01-01T00:00:00+00:00")
+
+
 def test_schedule_description_is_decoded(organization: Organization) -> None:
     event = _event_with_schedule(organization, "e", ["Q&amp;A", "&lt;script&gt;", None, "plain"])
     out = _run("--decode-entities", "--before", CUTOFF)

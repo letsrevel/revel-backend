@@ -583,7 +583,8 @@ def propagate_template_changes(
     if scope == PropagateScope.FUTURE_UNMODIFIED:
         qs = qs.filter(is_modified=False)
 
-    update_fields = sorted(safe_changes.keys())
+    # updated_at too: an occurrence edit is a change, and the #1772 data fix uses updated_at as its cutoff.
+    update_fields = [*sorted(safe_changes.keys()), "updated_at"]
     count = 0
     with suppress_event_notifications():
         for event in qs:
