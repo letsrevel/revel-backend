@@ -119,8 +119,9 @@ def test_sentinel_characters_in_the_input_are_still_sanitized() -> None:
     assert sanitize_markdown(out) == out
 
 
-# Disallowed HTML next to, around or inside markdown code is removed (a guard for any later change to code handling,
-# #1781), and the inline <strong>/<em> the editor writes is kept.
+# Guards for the next attempt at #1781 (keeping code as typed): today plain nh3 removes all of these. Each case is an
+# input that a code-span detector and a markdown renderer can read differently. The inline <strong>/<em> that the
+# editor writes is kept.
 
 X = "<img src=x onerror=alert(1)>"
 
