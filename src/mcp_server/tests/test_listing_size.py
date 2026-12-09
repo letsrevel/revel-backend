@@ -9,7 +9,7 @@ from django.test.utils import override_settings
 
 from mcp_server import tools
 
-#: Compact JSON bytes of ``tools/list`` with every tool visible (measured 150,687 on 2026-12-09; ~5% headroom).
+#: Compact JSON bytes of ``tools/list`` with every tool visible (measured 150,644 on 2026-12-09; ~5% headroom).
 MAX_LIST_BYTES = 158_000
 
 
