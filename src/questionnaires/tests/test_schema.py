@@ -1,5 +1,6 @@
 """test_schema.py: Unit tests for questionnaire schemas."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -316,3 +317,31 @@ def test_create_schema_allows_manual_eval_with_free_text_when_llm_disabled(setti
         freetextquestion_questions=[FreeTextQuestionCreateSchema(question="Why?")],
     )
     assert schema.evaluation_mode == Questionnaire.QuestionnaireEvaluationMode.MANUAL
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("P1D", timedelta(days=1)),
+        ("PT12H", timedelta(hours=12)),
+        ("86400", timedelta(days=1)),
+        (" P1D ", timedelta(days=1)),
+        (86400, timedelta(days=1)),
+        (None, None),
+    ],
+)
+def test_create_schema_can_retake_after_takes_iso_or_seconds(
+    value: str | int | None, expected: timedelta | None
+) -> None:
+    """``can_retake_after`` advertises a duration string, so the create route parses ISO 8601 as well as seconds."""
+    raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
+    schema = QuestionnaireCreateSchema.model_validate(raw)
+    assert schema.can_retake_after == expected
+
+
+@pytest.mark.parametrize("bad", ["one day", "\u0663"])
+def test_create_schema_rejects_a_malformed_duration(bad: str) -> None:
+    with pytest.raises(ValidationError):
+        QuestionnaireCreateSchema.model_validate(
+            {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": bad}
+        )

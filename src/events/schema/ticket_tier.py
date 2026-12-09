@@ -61,6 +61,10 @@ Currencies = t.Literal[
 ]
 
 
+#: How a ``timedelta`` input is written. The schema advertises a duration string, so the hint names that format.
+_DURATION_HINT = "ISO 8601 duration string (PT2H = 2 hours, -PT30M = 30 minutes before, P1D = 1 day)."
+
+
 class TierCategoryPriceSchema(Schema):
     """The effective price of one price category on one tier.
 
@@ -326,13 +330,13 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in opens at event start + this (may be negative). Null = event window.",
+        description=f"Check-in opens at event start + this (may be negative). {_DURATION_HINT} Null = event window.",
     )
     check_in_closes_offset: timedelta | None = Field(
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in closes at event start + this. Null = event window.",
+        description=f"Check-in closes at event start + this. {_DURATION_HINT} Null = event window.",
     )
     total_quantity: int | None = None
     restricted_to_membership_tiers_ids: list[UUID4] | None = None
@@ -362,7 +366,12 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
     display_order: int | None = None
 
     allow_user_cancellation: bool = False
-    cancellation_deadline_hours: int | None = Field(default=None, ge=0)
+    cancellation_deadline_hours: int | None = Field(
+        default=None,
+        ge=0,
+        description="Hours before the event start when attendees can no longer cancel (48 = 2 days). "
+        "Null means attendees can cancel until the event starts.",
+    )
     refund_policy: RefundPolicySchema | None = None
 
     @model_validator(mode="after")
@@ -403,13 +412,13 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in opens at event start + this (may be negative). Null = event window.",
+        description=f"Check-in opens at event start + this (may be negative). {_DURATION_HINT} Null = event window.",
     )
     check_in_closes_offset: timedelta | None = Field(
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in closes at event start + this. Null = event window.",
+        description=f"Check-in closes at event start + this. {_DURATION_HINT} Null = event window.",
     )
     total_quantity: int | None = None
     restricted_to_membership_tiers_ids: list[UUID4] | None = None
@@ -438,7 +447,12 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
     display_order: int | None = None
 
     allow_user_cancellation: bool | None = None
-    cancellation_deadline_hours: int | None = Field(default=None, ge=0)
+    cancellation_deadline_hours: int | None = Field(
+        default=None,
+        ge=0,
+        description="Hours before the event start when attendees can no longer cancel (48 = 2 days). "
+        "Null means attendees can cancel until the event starts.",
+    )
     refund_policy: RefundPolicySchema | None = None
 
     @model_validator(mode="after")

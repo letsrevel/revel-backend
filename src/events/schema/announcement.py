@@ -121,7 +121,10 @@ class AnnouncementScheduleSchema(Schema):
 
     scheduled_at: AwareDatetime | None = None
     schedule_anchor: Announcement.ScheduleAnchor | None = None
-    schedule_offset_minutes: int | None = None
+    schedule_offset_minutes: int | None = Field(
+        default=None,
+        description="Signed minutes from the anchor (-1440 = 24 hours before, 1440 = 24 hours after).",
+    )
 
     @model_validator(mode="after")
     def validate_schedule(self) -> "AnnouncementScheduleSchema":

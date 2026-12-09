@@ -24,6 +24,13 @@ LATEST_PROTOCOL = "2025-06-18"
 SUPPORTED_PROTOCOLS = frozenset({"2025-06-18", "2025-03-26", "2024-11-05"})
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 _RETRY_AFTER_FALLBACK_SECONDS = 60
+#: The connector icon (``serverInfo.icons``, MCP 2025-11-25). Static files with fixed names under ``mcp_server/static``:
+#: WhiteNoise serves them under these names too, not only under the hashed manifest names.
+ICONS: tuple[tuple[str, str, str], ...] = (
+    ("mcp/revel-icon-512.png", "image/png", "512x512"),
+    ("mcp/revel-icon-192.png", "image/png", "192x192"),
+    ("mcp/revel-icon.svg", "image/svg+xml", "any"),
+)
 
 
 class RpcError(Exception):
@@ -40,13 +47,18 @@ def _error(msg_id: t.Any, code: int, message: str) -> dict[str, t.Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
+def _icons() -> list[dict[str, t.Any]]:
+    base = f"{settings.BASE_URL.rstrip('/')}/{settings.STATIC_URL.strip('/')}/"
+    return [{"src": base + path, "mimeType": mime, "sizes": [size]} for path, mime, size in ICONS]
+
+
 def _initialize(request: HttpRequest, params: dict[str, t.Any], principal: OAuthPrincipal) -> dict[str, t.Any]:
     asked = params.get("protocolVersion")
     supported = isinstance(asked, str) and asked in SUPPORTED_PROTOCOLS
     return {
         "protocolVersion": asked if supported else LATEST_PROTOCOL,
         "capabilities": {"tools": {"listChanged": False}},
-        "serverInfo": {"name": "revel", "title": "Revel", "version": settings.VERSION},
+        "serverInfo": {"name": "revel", "title": "Revel", "version": settings.VERSION, "icons": _icons()},
         "instructions": tools.INSTRUCTIONS,
     }
 
@@ -142,7 +154,8 @@ def _handle(request: HttpRequest, message: t.Any, principal: OAuthPrincipal) -> 
             raise RpcError(METHOD_NOT_FOUND, f"Unknown method: {method}")
         if method == "tools/call" and (limited := _throttled(McpUserThrottle(), request)) is not None:
             return limited
-        return JsonResponse({"jsonrpc": "2.0", "id": msg_id, "result": handler(request, params, principal)})
+        payload = {"jsonrpc": "2.0", "id": msg_id, "result": handler(request, params, principal)}
+        return JsonResponse(payload, json_dumps_params={"separators": (",", ":")})
     except RpcError as exc:
         return JsonResponse(_error(msg_id, exc.code, exc.message))
     except Exception:

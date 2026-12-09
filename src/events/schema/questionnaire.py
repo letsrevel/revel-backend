@@ -62,7 +62,9 @@ class BaseOrganizationQuestionnaireSchema(Schema):
     event_series: list[MinimalEventSeriesSchema] = Field(default_factory=list)
     tiers: list[MembershipTierMinimalSchema] = Field(default_factory=list)
     is_organization_default: bool = False
-    max_submission_age: timedelta | int | None = None
+    max_submission_age: timedelta | int | None = Field(
+        default=None, description="How long a submission stays valid, in seconds (2592000 = 30 days)."
+    )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType
     members_exempt: bool
     per_event: bool
@@ -95,7 +97,10 @@ class OrganizationQuestionnaireSchema(BaseOrganizationQuestionnaireSchema):
 class OrganizationQuestionnaireFieldsMixin(Schema):
     """Mixin for OrganizationQuestionnaire-specific fields."""
 
-    max_submission_age: timedelta | None = None
+    max_submission_age: timedelta | None = Field(
+        default=None,
+        description="How long a submission stays valid. ISO 8601 duration string (P30D = 30 days).",
+    )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType = (
         OrganizationQuestionnaire.QuestionnaireType.ADMISSION
     )
@@ -130,11 +135,17 @@ class OrganizationQuestionnaireUpdateSchema(Schema):
     shuffle_sections: bool | None = None
     evaluation_mode: Questionnaire.QuestionnaireEvaluationMode | None = None
     llm_guidelines: str | None = None
-    can_retake_after: timedelta | None = None
+    can_retake_after: timedelta | None = Field(
+        default=None,
+        description="Wait before a retake. ISO 8601 duration string (P1D = 1 day, PT12H = 12 hours).",
+    )
     max_attempts: t.Annotated[int, Field(ge=0)] | None = None
 
     # OrganizationQuestionnaire wrapper fields
-    max_submission_age: timedelta | None = None
+    max_submission_age: timedelta | None = Field(
+        default=None,
+        description="How long a submission stays valid. ISO 8601 duration string (P30D = 30 days).",
+    )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType | None = None
     members_exempt: bool | None = None
     per_event: bool | None = None

@@ -1,3 +1,4 @@
+import re
 import typing as t
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -6,7 +7,7 @@ from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist
 from ninja import ModelSchema, Schema
-from pydantic import Field, field_serializer, field_validator, model_validator
+from pydantic import Field, TypeAdapter, field_serializer, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from accounts.schema import MinimalRevelUserSchema
@@ -101,14 +102,21 @@ QuestionType = t.Literal["multiple_choice", "free_text", "file_upload"]
 
 
 def seconds_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:
-    """Convert seconds (int or string) to timedelta for storage."""
+    """Convert seconds (int or numeric string) or an ISO 8601 duration string to timedelta for storage."""
     if v is None:
         return None
     if isinstance(v, timedelta):
         return v
     if isinstance(v, str):
+        v = v.strip()
+        if not _SECONDS.fullmatch(v):
+            return _TIMEDELTA.validate_python(v)  # ISO 8601, as the field's schema advertises (#1790)
         v = int(v)
     return timedelta(seconds=v)
+
+
+_TIMEDELTA: TypeAdapter[timedelta] = TypeAdapter(timedelta)
+_SECONDS = re.compile(r"[+-]?[0-9]+")
 
 
 def timedelta_to_seconds(value: timedelta | int | None) -> int | None:
@@ -823,7 +831,9 @@ class QuestionnaireCreateSchema(QuestionnaireBaseSchema):
     freetextquestion_questions: list[FreeTextQuestionCreateSchema] = Field(default_factory=list)
     fileuploadquestion_questions: list[FileUploadQuestionCreateSchema] = Field(default_factory=list)
     llm_guidelines: str | None = None
-    can_retake_after: timedelta | int | None = None
+    can_retake_after: timedelta | int | None = Field(
+        default=None, description="Wait before a retake. ISO 8601 duration string (P1D = 1 day) or seconds."
+    )
     max_attempts: t.Annotated[int, Field(ge=0)] = 1
 
     _validate_can_retake_after = field_validator("can_retake_after", mode="before")(seconds_to_timedelta)
@@ -876,7 +886,9 @@ class QuestionnaireResponseSchema(QuestionnaireBaseSchema):
     freetextquestion_questions: list[FreeTextQuestionResponseSchema] = Field(default_factory=list)
     fileuploadquestion_questions: list[FileUploadQuestionResponseSchema] = Field(default_factory=list)
     llm_guidelines: str | None = None
-    can_retake_after: timedelta | int | None = None
+    can_retake_after: timedelta | int | None = Field(
+        default=None, description="Wait before a retake, in seconds (86400 = 1 day)."
+    )
     max_attempts: int = 0
 
     _validate_can_retake_after = field_validator("can_retake_after", mode="before")(seconds_to_timedelta)
