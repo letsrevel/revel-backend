@@ -71,6 +71,34 @@ def test_replace_events_response_hides_kept_template(
     assert set(org_questionnaire.events.values_list("id", flat=True)) == {event.id, template.id}
 
 
+def test_assign_event_response_hides_template(
+    organization: Organization, organization_owner_client: Client, event: Event
+) -> None:
+    """After a POST assign, a linked series template stays hidden in the response, as in the GET."""
+    template = Event.objects.create(
+        organization=organization,
+        name="Series Template",
+        slug="series-template",
+        event_type=Event.EventType.PUBLIC,
+        status="draft",
+        is_template=True,
+        start=timezone.now() + timedelta(days=1),
+        end=timezone.now() + timedelta(days=2),
+    )
+    questionnaire = Questionnaire.objects.create(name="Test Questionnaire")
+    org_questionnaire = OrganizationQuestionnaire.objects.create(organization=organization, questionnaire=questionnaire)
+    org_questionnaire.events.add(template)
+
+    url = reverse(
+        "api:assign_questionnaire_event",
+        kwargs={"org_questionnaire_id": org_questionnaire.id, "event_id": event.id},
+    )
+    response = organization_owner_client.post(url)
+
+    assert response.status_code == 200
+    assert {e["id"] for e in response.json()["events"]} == {str(event.id)}
+
+
 def test_replace_events_invalid_event(organization: Organization, organization_owner_client: Client) -> None:
     """Test that replacing events with invalid event ID returns 400."""
     from uuid import uuid4
