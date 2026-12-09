@@ -109,6 +109,9 @@ FORBIDDEN_DELETE_HANDLERS: frozenset[str] = frozenset(
     }
 )
 
+#: PUT tools whose every save notifies people again, so a retry is not free.
+NOTIFYING_UPDATES: frozenset[str] = frozenset({"update_potluck_item"})
+
 DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
     {
         "unpublish_event",
@@ -537,7 +540,9 @@ def test_annotations(tool: Tool) -> None:
     assert ann["readOnlyHint"] == (not tool.write), f"{tool.name}: readOnlyHint"
     assert ann["destructiveHint"] == (tool.name in DESTRUCTIVE_TOOLS), f"{tool.name}: destructiveHint"
     assert ann["openWorldHint"] is False, f"{tool.name}: openWorldHint"
-    if tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
+    if tool.name in NOTIFYING_UPDATES:
+        assert ann["idempotentHint"] is False, f"{tool.name}: a retry notifies again"
+    elif tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
         assert ann["idempotentHint"] is True, f"{tool.name}: idempotentHint on {tool.method}"
     if tool.url_name == "update_event_status":
         assert ann["idempotentHint"] is True, f"{tool.name}: a status route is idempotent"

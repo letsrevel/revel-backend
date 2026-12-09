@@ -26,6 +26,8 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
         f"Change the name, type, quantity or note of a potluck item. {EVENT} {ITEM} Needs confirm=true.",
         "update_potluck_item",
         "PUT",
+        # Every confirmed save notifies again, so a retry is not free.
+        idempotent=False,
         confirm=always(POTLUCK_NOTICE),
         hidden=frozenset({"claim"}),
         drop=DROP_UPDATE,

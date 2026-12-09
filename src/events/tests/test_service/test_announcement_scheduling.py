@@ -3,6 +3,7 @@
 import datetime as dt
 
 import pytest
+from django.http import Http404
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -147,6 +148,18 @@ class TestUnscheduleAnnouncement:
         row = Announcement.objects.get(pk=draft.pk)
         assert row.status == Announcement.AnnouncementStatus.SENT
         assert row.sent_at == sent_at
+
+    def test_unschedule_deleted_after_load_is_404(self, draft: Announcement) -> None:
+        """A row deleted after the caller loaded it gives Http404 (a 404), not DoesNotExist (a 500)."""
+        announcement_service.schedule_announcement(
+            draft,
+            schedule_anchor=Announcement.ScheduleAnchor.EVENT_END,
+            schedule_offset_minutes=60,
+        )
+        Announcement.objects.filter(pk=draft.pk).delete()
+
+        with pytest.raises(Http404):
+            announcement_service.unschedule_announcement(draft)
 
 
 class TestUpdateScheduledGuards:
