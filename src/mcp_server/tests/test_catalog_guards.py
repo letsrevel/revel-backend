@@ -3,6 +3,7 @@
 Each assertion message names the tool, so a new tool that breaks a hard rule fails with its own name.
 """
 
+import dataclasses
 import re
 import typing as t
 
@@ -98,19 +99,14 @@ FORBIDDEN_DELETE_HANDLERS: frozenset[str] = frozenset(
     {
         "delete_event",
         "delete_event_series",
-        "delete_ticket_tier",
-        "delete_series_pass",
-        "delete_discount_code",
-        "delete_org_questionnaire",
-        "delete_organization_venue",
-        "delete_organization_resource",
-        "delete_subscription_plan",
-        "delete_membership_tier",
     }
 )
 
 #: PUT tools whose every save notifies people again, so a retry is not free.
 NOTIFYING_UPDATES: frozenset[str] = frozenset({"update_potluck_item"})
+
+#: The delete, clear, unassign and remove tools (#1762): all destructive, all confirm=always, all with a preview read.
+DELETE_TOOLS: frozenset[str] = frozenset(tool.name for tool in AREAS["deletes"])
 
 DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
     {
@@ -124,6 +120,7 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
         "archive_membership_plan",
         "set_questionnaire_events",
         "set_questionnaire_series",
+        *DELETE_TOOLS,
     }
 )
 
@@ -159,12 +156,30 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "update_potluck_item",
         "set_questionnaire_events",
         "set_questionnaire_series",
+        *DELETE_TOOLS,
     }
 )
 
 #: The only READ routes a confirmation preview may dispatch (they return a count, never a person).
 PREVIEW_URL_NAMES: frozenset[str] = frozenset(
-    {"get_announcement_recipient_count", "get_announcement", "get_org_questionnaire"}
+    {
+        "get_announcement_recipient_count",
+        "get_announcement",
+        "get_org_questionnaire",
+        "list_ticket_tiers",
+        "admin_list_series_passes",
+        "get_organization_venue",
+        "get_venue_sector",
+        "list_venue_price_categories",
+        "get_discount_code",
+        "list_organization_plans",
+        "list_membership_tiers",
+        "get_organization_resource",
+        "get_event_admin",
+        "dashboard_event_series",
+        "dashboard_organizations",
+        "list_potluck_items",
+    }
 )
 
 #: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
@@ -506,29 +521,59 @@ def test_no_questionnaire_evaluation(tool: Tool) -> None:
 # --- (d) deletes, write flags, annotations --------------------------------------------------------------------
 
 
-def _assert_no_delete(tool: Tool) -> None:
-    """Interim guard: no DELETE route and no ``delete_*`` or ``unassign_*`` tool yet.
-
-    ADR-0022 rule 7 allows deletes behind ``confirm: true``; this guard changes when the delete tools land.
-    """
-    assert tool.method != "DELETE", f"{tool.name}: maps a DELETE route"
-    assert not tool.name.startswith(("delete_", "unassign_")), f"{tool.name}: a delete or unassign tool"
+#: Tag tools that remove a named subset of tags (POST). Reviewed: nothing is lost, add_*_tags puts them back.
+REVERSIBLE_REMOVE_TOOLS: frozenset[str] = frozenset(
+    {"remove_event_tags", "remove_event_series_tags", "remove_organization_tags"}
+)
+DELETE_LIKE_PREFIXES = ("delete_", "remove_", "clear_", "unassign_")
 
 
-def test_delete_guard_flags_a_delete_tool() -> None:
-    fake = Tool(name="remove_it", title="t", description="d", url_name="x", method="DELETE", write=True)
-    with pytest.raises(AssertionError, match="DELETE"):
-        _assert_no_delete(fake)
-    named = Tool(name="delete_it", title="t", description="d", url_name="x", method="POST", write=True)
-    with pytest.raises(AssertionError, match="delete or unassign"):
-        _assert_no_delete(named)
+def _assert_delete_is_gated(tool: Tool) -> None:
+    """Owner rule (#1762): a DELETE route or a delete-like tool needs confirm on every call, and is destructive."""
+    if tool.method != "DELETE" and not tool.name.startswith(DELETE_LIKE_PREFIXES):
+        return
+    if tool.name in REVERSIBLE_REMOVE_TOOLS:
+        return
+    assert tool.confirm is not None, f"{tool.name}: a delete tool without confirm"
+    assert tool.confirm({}), f"{tool.name}: the confirm gate must fire for any arguments"
+    assert tool.destructive, f"{tool.name}: a delete tool must be destructive"
+
+
+def test_delete_guard_flags_a_violating_tool() -> None:
+    bare = Tool(name="remove_it", title="t", description="d", url_name="x", method="DELETE", write=True)
+    with pytest.raises(AssertionError, match="without confirm"):
+        _assert_delete_is_gated(bare)
+    named = Tool(name="clear_it", title="t", description="d", url_name="x", method="POST", write=True)
+    with pytest.raises(AssertionError, match="without confirm"):
+        _assert_delete_is_gated(named)
+    sometimes = Tool(
+        name="delete_it",
+        title="t",
+        description="d",
+        url_name="x",
+        method="DELETE",
+        write=True,
+        destructive=True,
+        confirm=lambda args: "n" if args else None,
+    )
+    with pytest.raises(AssertionError, match="any arguments"):
+        _assert_delete_is_gated(sometimes)
+    mild = dataclasses.replace(sometimes, confirm=lambda args: "n", destructive=False)
+    with pytest.raises(AssertionError, match="destructive"):
+        _assert_delete_is_gated(mild)
+    _assert_delete_is_gated(dataclasses.replace(mild, destructive=True))
+
+
+def test_every_delete_tool_is_in_the_expected_set() -> None:
+    found = {tool.name for tool in _ALL if tool.method == "DELETE" or tool.name.startswith(DELETE_LIKE_PREFIXES)}
+    assert found - REVERSIBLE_REMOVE_TOOLS == DELETE_TOOLS
 
 
 @pytest.mark.parametrize("tool", _ALL, ids=_ids)
 def test_deletes_and_flags(tool: Tool) -> None:
     _op, handler, _perms = _handler_and_permissions(tool)
     assert handler not in FORBIDDEN_DELETE_HANDLERS, f"{tool.name}: maps the forbidden route {handler}"
-    _assert_no_delete(tool)
+    _assert_delete_is_gated(tool)
     assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
     if tool.method == "GET":
         assert not tool.destructive and tool.idempotent, f"{tool.name}: a read tool must be idempotent"

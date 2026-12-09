@@ -8,6 +8,7 @@ from django.contrib.gis.geos import Point
 from django.db.models import Model
 from django.utils import timezone
 
+from common.models.tags import TagAssignment
 from events.models import (
     Announcement,
     Event,
@@ -18,15 +19,28 @@ from events.models import (
     Organization,
     OrganizationQuestionnaire,
     PotluckItem,
+    PriceCategory,
     SeriesPass,
+    SeriesPassTierLink,
     Ticket,
     TicketTier,
+    Venue,
+    VenueSeat,
+    VenueSector,
 )
+from events.models.discount_code import DiscountCode
 from events.models.misc import AdditionalResource
 from events.utils.visibility_settings import ResourceVisibility
 from geo.models import City
 from mcp_server.tests.conftest import McpClient
-from questionnaires.models import MultipleChoiceOption, Questionnaire
+from questionnaires.models import (
+    FileUploadQuestion,
+    FreeTextQuestion,
+    MultipleChoiceOption,
+    MultipleChoiceQuestion,
+    Questionnaire,
+    QuestionnaireSection,
+)
 
 START = "2030-01-01T10:00:00Z"
 # The recurring series of the ``world`` fixture starts inside the generation window, so real occurrences exist.
@@ -228,6 +242,18 @@ def snapshot() -> list[list[dict[str, t.Any]]]:
         EventSeatOverride,
         MultipleChoiceOption,
         PotluckItem,
+        SeriesPassTierLink,
+        DiscountCode,
+        Venue,
+        VenueSector,
+        VenueSeat,
+        PriceCategory,
+        TagAssignment,
+        QuestionnaireSection,
+        MultipleChoiceQuestion,
+        FreeTextQuestion,
+        FileUploadQuestion,
+        OrganizationQuestionnaire,
         OrganizationQuestionnaire.events.through,
         OrganizationQuestionnaire.event_series.through,
     )

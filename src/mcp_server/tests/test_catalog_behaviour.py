@@ -30,6 +30,7 @@ from mcp_server import dispatch as mcp_dispatch
 from mcp_server import tools
 from mcp_server.catalog.base import COMMON_DROP, DROP_PREFIXES
 from mcp_server.dispatch import DispatchResult
+from mcp_server.tests.catalog_delete_cases import DELETE_CASES
 from mcp_server.tests.catalog_world import NEAR_UNTIL, START, WEEKLY, World, ok, snapshot
 from mcp_server.tests.conftest import ALL_SCOPES, McpClient, make_token
 from mcp_server.tool import Tool
@@ -287,6 +288,7 @@ CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
         "announcement_id": w.announcement,
         "scheduled_at": "2031-01-01T10:00:00Z",
     },
+    **DELETE_CASES,
 }
 
 

@@ -56,7 +56,8 @@ The server offers more than 120 tools. Most tools are in these areas:
 | Public information | Read what any visitor sees without signing in: an event by its slugs, the public calendar, ticket tiers, seating charts and free seats, public event series and passes, an organization's public profile, membership tiers, plans and resources, and the cities and countries list. |
 | Finance totals | Read event revenue, ticket sales by source (campaign tags) and membership subscription metrics. These are counts and sums only. |
 | Announcements | Write announcement drafts and check how many people they would reach. Send, schedule or unschedule them. |
-| Potluck | List the potluck items of an event. Change an item (eligible people at the event get a notification, unless they turned notifications off). |
+| Potluck | List the potluck items of an event. Change or delete an item (eligible people at the event get a notification, unless they turned notifications off). |
+| Deletes | Delete a ticket tier, series pass, discount code, announcement, venue (with sectors, seats and price categories), membership tier or plan, resource, questionnaire or a part of one, or a potluck item. Clear tags, remove logos and cover images, and unassign a questionnaire from an event or series. Each delete is previewed first. |
 
 Setup order for a new event: create the event (it starts as a draft), add ticket tiers, add questionnaires, and
 publish last. Publishing makes the event visible and open for purchase.
@@ -67,7 +68,9 @@ Some actions reach other people, make something public, or open sales. For these
 gets a **preview**. The preview says what will happen, and nothing changes. The assistant shows you the preview.
 It repeats the action with `confirm: true` only after you agree.
 
-Examples: publishing, cancelling or closing an event, creating a ticket tier that goes on sale, creating or
+Every delete is in this group. The preview shows what goes away, and some deletes are refused when people already hold tickets or answers.
+
+Examples: publishing, cancelling or closing an event, deleting a venue or a ticket tier, creating a ticket tier that goes on sale, creating or
 changing a membership plan or series pass, and sending or scheduling an announcement.
 
 ## What is not available
@@ -78,7 +81,7 @@ changing a membership plan or series pass, and sending or scheduling an announce
 - **Payouts and billing.** Payment accounts, invoices and billing identity are not available.
 - **Ownership transfer.**
 - **Webhooks and tokens.**
-- **Deletes.** Deleting is not available yet.
+- **Deleting events and event series.** Deleting is not available for these yet.
 
 Do these tasks in Revel itself.
 
