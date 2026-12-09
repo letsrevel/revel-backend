@@ -24,6 +24,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
+- Questionnaires: replacing the events of a questionnaire keeps its links to recurring-series template events, so future occurrences keep the questionnaire. The replace and assign responses list the same events as the questionnaire read (#1762).
+- Announcements: unscheduling locks the announcement first. An announcement that the scheduler sends at the same moment stays sent and cannot be sent twice (#1762).
 - Admin: an RSVP that staff add in the Django admin has source "staff", not "self".
   - This covers the add form and the event page inline.
   - RSVPs that staff added before this fix keep source "self".
