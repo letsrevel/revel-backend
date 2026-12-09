@@ -61,10 +61,8 @@ Currencies = t.Literal[
 ]
 
 
-#: How a ``timedelta`` input is written (an agent otherwise sends a bare number and gets seconds).
-_DURATION_HINT = (
-    "ISO 8601 duration (PT2H = 2 hours, -PT30M = 30 minutes before, P1D = 1 day). A bare number is seconds."
-)
+#: How a ``timedelta`` input is written. The schema advertises a duration string, so the hint names that format.
+_DURATION_HINT = "ISO 8601 duration string (PT2H = 2 hours, -PT30M = 30 minutes before, P1D = 1 day)."
 
 
 class TierCategoryPriceSchema(Schema):

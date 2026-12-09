@@ -99,7 +99,7 @@ class OrganizationQuestionnaireFieldsMixin(Schema):
 
     max_submission_age: timedelta | None = Field(
         default=None,
-        description="How long a submission stays valid, in seconds (2592000 = 30 days).",
+        description="How long a submission stays valid. ISO 8601 duration string (P30D = 30 days).",
     )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType = (
         OrganizationQuestionnaire.QuestionnaireType.ADMISSION
@@ -137,14 +137,14 @@ class OrganizationQuestionnaireUpdateSchema(Schema):
     llm_guidelines: str | None = None
     can_retake_after: timedelta | None = Field(
         default=None,
-        description="Wait before a retake, in seconds (86400 = 1 day).",
+        description="Wait before a retake. ISO 8601 duration string (P1D = 1 day, PT12H = 12 hours).",
     )
     max_attempts: t.Annotated[int, Field(ge=0)] | None = None
 
     # OrganizationQuestionnaire wrapper fields
     max_submission_age: timedelta | None = Field(
         default=None,
-        description="How long a submission stays valid, in seconds (2592000 = 30 days).",
+        description="How long a submission stays valid. ISO 8601 duration string (P30D = 30 days).",
     )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType | None = None
     members_exempt: bool | None = None
