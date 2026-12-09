@@ -22,6 +22,10 @@ Release authors: a release that the previous release's code cannot run against n
   - The Django admin single and bulk deletes of events and series follow the same rule for every user.
   - An organization delete is not guarded yet (#1797).
   - The frontend must regenerate its API client.
+- Questionnaires and venues: deletes that would destroy submitted answers or seat links are refused (#1762).
+  - A questionnaire section, question or option delete answers 409 once the questionnaire has a submitted (READY) answer.
+  - A venue sector or venue delete answers 400 when a seat has a ticket or an active hold.
+  - The frontend must regenerate its API client.
 
 ### Fixed
 

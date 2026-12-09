@@ -80,7 +80,8 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      questionnaire events and series were the first ones (#1762). The delete tools follow the same rule:
      `delete_*`, `clear_*`, `unassign_*` and the `remove_*` tools for images and series pass links (tags
      removal by name is reversible and exempt). Each is `destructive`, confirms on every call, and its
-     preview is a READ of what goes away. A guard test enforces this by tool name and by HTTP method.
+     preview is a READ of what goes away. Series and organization tags and images have no scoped READ
+     route, so their preview is the notice only. A guard test enforces this by tool name and by HTTP method.
      Deleting an event or an event series, and deleting data about people (members, invitations, RSVPs,
      waitlist entries, blacklist), stay out.
 8. **Scopes.** Each tool needs exactly the scopes of its route. There is no `mcp` scope. A new

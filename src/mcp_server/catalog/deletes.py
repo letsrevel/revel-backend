@@ -1,9 +1,10 @@
-"""Delete, clear, unassign and remove tools (#1762). Each one needs confirm=true and shows a read first.
+"""Delete, clear, unassign and remove tools (#1762). Each one needs confirm=true and shows a notice first.
 
-Every tool is ``destructive`` and gated by ``always``: the first call returns a preview (the notice and a READ of
-the thing that goes away), the second call, with ``confirm=true``, runs the route. The preview reads never return
-a person field: ``drop`` still applies and the guard tests walk their schemas. Deleting an event or a series is
-not here (out of scope for now), nor is any delete of a person's data (members, invitations, RSVPs, waitlist).
+Every tool is ``destructive`` and gated by ``always``: the first call returns a preview (the notice and, where a
+scoped READ route exists, a READ of the thing that goes away), the second call, with ``confirm=true``, runs
+the route. The preview reads never return a person field: ``drop`` still applies and the guard tests walk
+their schemas. Deleting an event or a series is not here (out of scope for now), nor is any delete of a
+person's data (members, invitations, RSVPs, waitlist).
 """
 
 from mcp_server.catalog.base import EVENT, ORG, SERIES, always, write
@@ -31,10 +32,6 @@ ORG_PLANS = (("list_organization_plans", ("slug",)),)
 ORG_MEMBERSHIP_TIERS = (("list_membership_tiers", ("slug",)),)
 GET_RESOURCE = (("get_organization_resource", ("slug", "resource_id")),)
 GET_EVENT = (("get_event_admin", ("event_id",)),)
-#: The public series and organization reads refuse an app token (401), and the scoped reads of one series or one
-#: organization need a second path argument these tools lack. The nearest scoped read is the dashboard list.
-GET_SERIES = (("dashboard_event_series", ()),)
-GET_ORG = (("dashboard_organizations", ()),)
 GET_Q = (("get_org_questionnaire", ("org_questionnaire_id",)),)
 POTLUCK = (("list_potluck_items", ("event_id",)),)
 
@@ -119,8 +116,8 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always(
-            "Deletes the venue with all its sectors and seats for good. Events, tickets and ticket tiers that use "
-            "it lose the venue."
+            "Deletes the venue with all its sectors and seats for good. Refused when a seat was ever sold or is on "
+            "hold. Events, tickets and ticket tiers that use it lose the venue."
         ),
         preview=GET_VENUE,
     ),
@@ -133,7 +130,7 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         confirm=always(
             "Deletes the sector with all its seats for good. Refused when a seat was ever sold or is on hold. "
-            "Ticket tiers that use the sector lose it."
+            "Tickets and ticket tiers that use the sector lose it."
         ),
         preview=GET_SECTOR,
     ),
@@ -160,8 +157,8 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         idempotent=False,
         confirm=always(
-            "Deletes the listed seats for good. If one seat does not exist or holds a ticket for a future event, "
-            "no seat is deleted."
+            "Deletes the listed seats for good. If one seat does not exist, was ever sold, or is on hold, no seat "
+            "is deleted."
         ),
         preview=GET_SECTOR,
     ),
@@ -209,7 +206,6 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always("Removes every tag from the series. The series is harder to find by tag."),
-        preview=GET_SERIES,
     ),
     write(
         "clear_organization_tags",
@@ -219,7 +215,6 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always("Removes every tag from the organization. It is harder to find by tag."),
-        preview=GET_ORG,
     ),
     # --- images ----------------------------------------------------------------------------------------------------
     write(
@@ -250,7 +245,6 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always("Deletes the logo image of the series for good. Upload a new one to get it back."),
-        preview=GET_SERIES,
     ),
     write(
         "remove_series_cover_art",
@@ -260,7 +254,6 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always("Deletes the cover image of the series for good. Upload a new one to get it back."),
-        preview=GET_SERIES,
     ),
     write(
         "remove_organization_logo",
@@ -270,7 +263,6 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always("Deletes the logo image of the organization for good. Upload a new one to get it back."),
-        preview=GET_ORG,
     ),
     write(
         "remove_organization_cover_art",
@@ -280,7 +272,6 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always("Deletes the cover image of the organization for good. Upload a new one to get it back."),
-        preview=GET_ORG,
     ),
     # --- questionnaires ----------------------------------------------------------------------------------------------
     write(
@@ -330,7 +321,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "delete_mc_question",
         "DELETE",
         destructive=True,
-        confirm=always(f"Deletes the question with all its options. {QUESTIONNAIRE_PART}"),
+        confirm=always(
+            "Deletes the question with all its options. Sections and questions that only show for its options are "
+            f"deleted too. {QUESTIONNAIRE_PART}"
+        ),
         preview=GET_Q,
     ),
     write(
@@ -360,7 +354,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "delete_mc_option",
         "DELETE",
         destructive=True,
-        confirm=always(f"Deletes the option. {QUESTIONNAIRE_PART}"),
+        confirm=always(
+            "Deletes the option. Sections and questions that only show for this option are deleted too. "
+            f"{QUESTIONNAIRE_PART}"
+        ),
         preview=GET_Q,
     ),
     # --- potluck ---------------------------------------------------------------------------------------------------

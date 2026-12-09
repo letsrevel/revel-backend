@@ -85,7 +85,7 @@ def test_a_price_category_that_a_tier_prices_is_refused_with_the_route_error(wor
     assert PriceCategory.objects.filter(pk=world.category).exists()
 
 
-def test_a_used_discount_code_is_not_hidden_by_the_delete_notice(world: World) -> None:
+def test_the_discount_code_notice_says_a_used_code_is_only_deactivated(world: World) -> None:
     preview = ok(world.mcp, "delete_discount_code", {"slug": world.org.slug, "code_id": world.code})
     assert "deactivated" in preview["will_happen"]
     assert preview["details"]["code"] == "SAVE10"
@@ -133,4 +133,5 @@ def test_every_delete_tool_has_a_case() -> None:
     from mcp_server.catalog import AREAS
 
     assert set(DELETE_CASES) == {tool.name for tool in AREAS["deletes"]}
-    assert all(tools.BY_NAME[name].preview for name in DELETE_CASES), "a delete tool without a preview read"
+    # A notice-only preview is allowed where no scoped READ route exists (series and organization tags and images).
+    assert all(tools.BY_NAME[name].confirm is not None for name in DELETE_CASES), "a delete tool without a notice"

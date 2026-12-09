@@ -176,8 +176,6 @@ PREVIEW_URL_NAMES: frozenset[str] = frozenset(
         "list_membership_tiers",
         "get_organization_resource",
         "get_event_admin",
-        "dashboard_event_series",
-        "dashboard_organizations",
         "list_potluck_items",
     }
 )
@@ -532,10 +530,10 @@ def _assert_delete_is_gated(tool: Tool) -> None:
     """Owner rule (#1762): a DELETE route or a delete-like tool needs confirm on every call, and is destructive."""
     if tool.method != "DELETE" and not tool.name.startswith(DELETE_LIKE_PREFIXES):
         return
-    if tool.name in REVERSIBLE_REMOVE_TOOLS:
-        return
-    assert tool.confirm is not None, f"{tool.name}: a delete tool without confirm"
-    assert tool.confirm({}), f"{tool.name}: the confirm gate must fire for any arguments"
+    # A reversible remove (tags by name) skips only the confirm check, not the destructive flag.
+    if tool.name not in REVERSIBLE_REMOVE_TOOLS:
+        assert tool.confirm is not None, f"{tool.name}: a delete tool without confirm"
+        assert tool.confirm({}), f"{tool.name}: the confirm gate must fire for any arguments"
     assert tool.destructive, f"{tool.name}: a delete tool must be destructive"
 
 
@@ -562,6 +560,10 @@ def test_delete_guard_flags_a_violating_tool() -> None:
     with pytest.raises(AssertionError, match="destructive"):
         _assert_delete_is_gated(mild)
     _assert_delete_is_gated(dataclasses.replace(mild, destructive=True))
+
+
+def test_every_reversible_remove_tool_exists() -> None:
+    assert REVERSIBLE_REMOVE_TOOLS <= {tool.name for tool in _ALL}
 
 
 def test_every_delete_tool_is_in_the_expected_set() -> None:
