@@ -112,7 +112,7 @@ class OrganizationAdminVenuesController(OrganizationAdminBaseController):
     @route.delete(
         "/venues/{venue_id}",
         url_name="delete_organization_venue",
-        response={204: None},
+        response={204: None, 400: ErrorDetail},
     )
     def delete_venue(self, slug: str, venue_id: UUID) -> tuple[int, None]:
         """Delete a venue and all its sectors and seats.
@@ -122,12 +122,13 @@ class OrganizationAdminVenuesController(OrganizationAdminBaseController):
         - All sectors belonging to the venue
         - All seats belonging to those sectors
 
-        Events, tickets, and ticket tiers that reference this venue
-        will have their venue field set to NULL.
+        Refused with 400 if any seat of the venue is referenced by a ticket (any status or event,
+        ever) or has an active hold. Decommission those seats instead. Events, tickets, and
+        ticket tiers that reference this venue have their venue field set to NULL.
         """
         organization = self.get_one(slug)
         venue = get_object_or_404(models.Venue, pk=venue_id, organization=organization)
-        venue.delete()
+        venue_service.delete_venue(venue)
         return 204, None
 
     # ---- Venue Price Category Management ----
@@ -321,8 +322,8 @@ class OrganizationAdminVenuesController(OrganizationAdminBaseController):
         """Delete a sector and all its seats.
 
         Refused with 400 if any seat of the sector is referenced by a ticket (any status or event,
-        ever) or has an active hold. Decommission those seats instead. Ticket tiers that
-        reference this sector have their sector field set to NULL.
+        ever) or has an active hold. Decommission those seats instead. Otherwise tickets and
+        ticket tiers that reference this sector have their sector field set to NULL.
         """
         organization = self.get_one(slug)
         venue = get_object_or_404(models.Venue, pk=venue_id, organization=organization)

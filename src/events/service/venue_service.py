@@ -5,7 +5,7 @@ import typing as t
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, Count, Exists, OuterRef, Value, When
+from django.db.models import Case, Count, Exists, OuterRef, QuerySet, Value, When
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -369,6 +369,52 @@ def update_sector(
     return sector
 
 
+def _refuse_if_seats_in_use(seats: QuerySet[models.VenueSeat], message: str) -> None:
+    """Lock the seats, then refuse when any of them is referenced by a ticket or an active hold.
+
+    Locks in pk order, like the seating engine, so a concurrent checkout either commits its ticket
+    or hold first (and this check sees it) or waits until the delete is done.
+
+    Args:
+        seats: The seats that the caller is about to delete
+        message: The translated 400 message. ``{}`` is replaced by the sorted labels of the blocking seats.
+
+    Raises:
+        HttpError: 400 if any seat is referenced by any ticket (any status/event, ever) or has an unexpired hold
+    """
+    locked = list(seats.select_for_update().order_by("pk").values_list("pk", "label"))
+    pks = [pk for pk, _label in locked]
+    in_use = set(models.Ticket.objects.filter(seat_id__in=pks).values_list("seat_id", flat=True)) | set(
+        models.SeatHold.objects.active().filter(seat_id__in=pks).values_list("seat_id", flat=True)
+    )
+    if in_use:
+        labels = sorted(label for pk, label in locked if pk in in_use)
+        raise HttpError(400, message.format(", ".join(labels)))
+
+
+@transaction.atomic
+def delete_venue(venue: models.Venue) -> None:
+    """Delete a venue and, by cascade, its sectors and seats.
+
+    Args:
+        venue: The venue to delete
+
+    Raises:
+        HttpError: 400 if any seat of the venue is referenced by any ticket (any status/event, ever)
+            or has an unexpired hold
+    """
+    _refuse_if_seats_in_use(
+        models.VenueSeat.objects.filter(sector__venue=venue),
+        str(
+            _(
+                "This venue has seats that are referenced by tickets or an active hold "
+                "and cannot be deleted. Decommission its seats instead (set inactive)."
+            )
+        ),
+    )
+    venue.delete()
+
+
 @transaction.atomic
 def delete_sector(sector: models.VenueSector) -> None:
     """Delete a sector and (by cascade) its seats.
@@ -381,20 +427,15 @@ def delete_sector(sector: models.VenueSector) -> None:
             or has an unexpired hold
     """
     # Same rule as delete_seat: a seat referenced by any ticket, ever, or held right now, is never hard-deleted.
-    seats = sector.seats.all()
-    if (
-        models.Ticket.objects.filter(seat__in=seats).exists()
-        or models.SeatHold.objects.active().filter(seat__in=seats).exists()
-    ):
-        raise HttpError(
-            400,
-            str(
-                _(
-                    "This sector has seats that are referenced by tickets or an active hold "
-                    "and cannot be deleted. Decommission its seats instead (set inactive)."
-                )
-            ),
-        )
+    _refuse_if_seats_in_use(
+        sector.seats.all(),
+        str(
+            _(
+                "This sector has seats that are referenced by tickets or an active hold "
+                "and cannot be deleted. Decommission its seats instead (set inactive)."
+            )
+        ),
+    )
 
     venue_id = sector.venue_id
     sector.delete()
@@ -513,6 +554,7 @@ def update_seat(
     return seat
 
 
+@transaction.atomic
 def delete_seat(seat: models.VenueSeat) -> None:
     """Delete a seat.
 
@@ -524,19 +566,15 @@ def delete_seat(seat: models.VenueSeat) -> None:
             or has an unexpired hold
     """
     # A seat referenced by any ticket, ever, or held right now, is never hard-deleted.
-    blocking_ticket_exists = models.Ticket.objects.filter(seat=seat).exists()
-    blocking_hold_exists = models.SeatHold.objects.active().filter(seat=seat).exists()
-
-    if blocking_ticket_exists or blocking_hold_exists:
-        raise HttpError(
-            400,
-            str(
-                _(
-                    "Seat '{}' is referenced by tickets or an active hold and cannot be deleted. "
-                    "Decommission it instead (set inactive)."
-                ).format(seat.label)
-            ),
-        )
+    _refuse_if_seats_in_use(
+        models.VenueSeat.objects.filter(pk=seat.pk),
+        str(
+            _(
+                "Seat '{}' is referenced by tickets or an active hold and cannot be deleted. "
+                "Decommission it instead (set inactive)."
+            )
+        ),
+    )
 
     venue_id = seat.sector.venue_id
     seat.delete()
@@ -576,24 +614,15 @@ def bulk_delete_seats(sector: models.VenueSector, labels: list[str]) -> int:
         )
 
     # A seat referenced by any ticket, ever, or held right now, is never hard-deleted.
-    blocking_ticket_labels = set(
-        models.Ticket.objects.filter(seat__in=seats).values_list("seat__label", flat=True).distinct()
+    _refuse_if_seats_in_use(
+        models.VenueSeat.objects.filter(pk__in=[seat.pk for seat in seats]),
+        str(
+            _(
+                "Seats referenced by tickets or active holds cannot be deleted: {}. "
+                "Decommission them instead (set inactive)."
+            )
+        ),
     )
-    blocking_hold_labels = set(
-        models.SeatHold.objects.active().filter(seat__in=seats).values_list("seat__label", flat=True).distinct()
-    )
-    blocking_labels = blocking_ticket_labels | blocking_hold_labels
-
-    if blocking_labels:
-        raise HttpError(
-            400,
-            str(
-                _(
-                    "Seats referenced by tickets or active holds cannot be deleted: {}. "
-                    "Decommission them instead (set inactive)."
-                ).format(", ".join(sorted(blocking_labels)))
-            ),
-        )
 
     # All validations passed, delete the seats
     deleted_count, _details = models.VenueSeat.objects.filter(sector=sector, label__in=labels).delete()

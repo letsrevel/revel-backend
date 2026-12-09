@@ -9571,5 +9571,8 @@ msgstr "Questa serie ha eventi con biglietti e non può essere eliminata. Annull
 msgid "This sector has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
 msgstr "Questo settore ha posti referenziati da biglietti o da una prenotazione attiva e non può essere eliminato. Disattiva invece i suoi posti (imposta come inattivi)."
 
+msgid "This venue has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
+msgstr "Questa sede ha posti referenziati da biglietti o da una prenotazione attiva e non può essere eliminata. Disattiva invece i suoi posti (imposta come inattivi)."
+
 msgid "This questionnaire has submitted answers. Its questions, options and sections can no longer be deleted."
 msgstr "Questo questionario ha risposte inviate. Le sue domande, opzioni e sezioni non possono più essere eliminate."
