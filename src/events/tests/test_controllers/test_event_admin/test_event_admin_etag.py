@@ -205,12 +205,34 @@ def test_cors_preflight_allows_if_match_and_exposes_etag(
     assert "etag" in get["Access-Control-Expose-Headers"].lower()
 
 
-@pytest.mark.parametrize("route", ["slug", "schedule"])
+@pytest.mark.parametrize("route", ["slug", "schedule", "waitlist"])
 def test_partial_write_returns_the_row_it_tags(
     organization_owner_client: Client, event: Event, route: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another editor's change between the load and the save is in the body, so the tag cannot vouch for stale data."""
     from events.service import event_service
+
+    if route == "waitlist":
+        # The waitlist route saves in the controller: change the row while it loads the event.
+        from events.controllers.event_admin.base import EventAdminBaseController
+
+        original_get_one = EventAdminBaseController.get_one
+
+        def get_one_then_concurrent_edit(self: EventAdminBaseController, event_id: t.Any) -> Event:
+            loaded = original_get_one(self, event_id)
+            Event.objects.filter(pk=event_id).update(waitlist_lottery_mode=not loaded.waitlist_lottery_mode)
+            return loaded
+
+        monkeypatch.setattr(EventAdminBaseController, "get_one", get_one_then_concurrent_edit)
+        url = reverse("api:update_waitlist_settings", kwargs={"event_id": event.pk})
+        response = organization_owner_client.patch(
+            url, data=orjson.dumps({"waitlist_open": True}), content_type="application/json"
+        )
+        assert response.status_code == 200, response.content
+        event.refresh_from_db()
+        assert response.json()["waitlist_lottery_mode"] == event.waitlist_lottery_mode  # the other editor's write
+        assert response["ETag"] == etag_for(event)
+        return
 
     name = "update_slug" if route == "slug" else "update_event_schedule"
     original = getattr(event_service, name)

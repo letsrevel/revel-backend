@@ -268,7 +268,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Upload logo to event."""
         event = self.get_one(event_id)
         event = safe_save_uploaded_file(instance=event, field="logo", file=logo, uploader=self.user())
-        return self._with_etag(event, reload=True)
+        return self._with_etag(event)  # safe_save_uploaded_file already read the row again
 
     @route.post(
         "/upload-cover-art",
@@ -280,7 +280,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Upload cover art to event."""
         event = self.get_one(event_id)
         event = safe_save_uploaded_file(instance=event, field="cover_art", file=cover_art, uploader=self.user())
-        return self._with_etag(event, reload=True)
+        return self._with_etag(event)  # safe_save_uploaded_file already read the row again
 
     @route.delete(
         "/delete-logo",
@@ -292,7 +292,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete logo and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "logo")
-        self._with_etag(event, reload=True)
+        self._with_etag(event)  # no body; the save above wrote updated_at on this instance
         return 204, None
 
     @route.delete(
@@ -305,7 +305,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete cover art and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "cover_art")
-        self._with_etag(event, reload=True)
+        self._with_etag(event)  # no body; the save above wrote updated_at on this instance
         return 204, None
 
     @route.post(

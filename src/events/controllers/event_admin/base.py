@@ -40,6 +40,7 @@ class EventAdminBaseController(UserAwareController):
                 too, so the body and the tag come from the same row.
         """
         if reload:
-            event.refresh_from_db()
+            # Through the controller queryset, so the select_related relations stay loaded.
+            event.refresh_from_db(from_queryset=self.get_queryset())
         self.context.response["ETag"] = etag_for(event)  # type: ignore[union-attr,index]
         return event

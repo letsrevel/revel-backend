@@ -242,6 +242,23 @@ def test_cancel_invalidates_cached_pass_files(
     assert series_pass_file_service.compute_content_hash(held_pass) != before
 
 
+def test_cancel_through_the_service_invalidates_cached_pass_files(
+    series_pass: SeriesPass, three_upcoming: list[Event], revel_user: RevelUser
+) -> None:
+    """A real cancel (``update_status``) changes the pass hash: the status and ``updated_at`` both move (#1777)."""
+    held_pass = SeriesPassPurchaseService(series_pass, revel_user).purchase()
+    assert isinstance(held_pass, HeldSeriesPass)
+    before = series_pass_file_service.compute_content_hash(held_pass)
+    event = three_upcoming[0]
+    old_updated_at = event.updated_at
+
+    event_update_service.update_status(event, CANCELLED)
+
+    event.refresh_from_db()
+    assert event.updated_at > old_updated_at
+    assert series_pass_file_service.compute_content_hash(held_pass) != before
+
+
 class TestSiblingFormatInvalidation:
     """PDF and pkpass share ``file_content_hash``: a new hash must not vouch for the other cached format."""
 
