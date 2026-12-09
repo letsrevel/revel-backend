@@ -247,7 +247,7 @@ path if a capped plan ever sees rush-level traffic.
 One global order, everywhere a transaction locks more than one of these:
 
 **`RevelUser` (the account row of the buyer or of the deleted account, `FOR NO KEY UPDATE`) → `Payment` (pk order)
-→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `Event` → `Ticket` (pk order)
+→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `EventSeries` → `Event` → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
 **Account row first (#1476).** The deletion task (`accounts.tasks.delete_user_account`) locks the account row
@@ -1196,7 +1196,10 @@ A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a 
 its payments are financial records. The check runs after the locks (#1776). An event or series delete is refused
 the same way (`EventHasTicketsError`, 409) when one of its events has such a ticket: the organizer cancels the event
 instead. The check is `sold_ticket_guard.refuse_delete_with_sold_tickets`, after the locks (#1784). An organization
-delete is not guarded yet.
+delete is not guarded yet. An event edit that puts the event in a series (the API `update_event` and the admin
+change form) locks that series `FOR NO KEY UPDATE` after the pass and tier locks and before the event
+(`event_series_service.lock_series_for_event_move`). Without it, the foreign-key check of the move does not wait for
+the delete's series lock, and the cascade removes the moved event and its tickets after the check.
 
 The Django admin follows the same rule (#1499). Deleting an event, a tier or a series calls these
 services. Their `get_deleted_objects` lists a tier, event or series with such a ticket as protected, so the

@@ -173,7 +173,7 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
     def changeform_view(
         self, request: HttpRequest, object_id: str | None = None, form_url: str = "", extra_context: t.Any = None
     ) -> t.Any:
-        """Lock the event's passes, tiers and the event, in the global order, before a change is validated (#1618).
+        """Lock the event's passes, tiers, target series and the event, in the global order, before a change (#1618).
 
         The submit writes the event and then its tier inlines, and its checks lock the event and then a tier. A new
         series pass link (``add_tier_links``) locks the pass, then the tier, then the event, so without this lock the
@@ -189,8 +189,12 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
                 series_pass_service.lock_for_tier_links(
                     set(models.SeriesPassTierLink.objects.filter(event=event).values_list("series_pass_id", flat=True)),
                     list(event.ticket_tiers.values_list("pk", flat=True)),
-                    [event.pk],
+                    [],
                 )
+                # The series that the form puts the event in comes before the event: a move must wait for a delete
+                # of that series, or the delete cascades the moved event (#1784).
+                event_series_service.lock_series_for_event_move(request.POST.get("event_series") or None)
+                series_pass_service.lock_for_tier_links((), (), [event.pk])
             return super().changeform_view(request, object_id, form_url, extra_context)
 
     def save_model(self, request: HttpRequest, obj: models.Event, form: t.Any, change: bool) -> None:

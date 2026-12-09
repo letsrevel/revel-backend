@@ -283,3 +283,22 @@ def test_update_event_merges_visibility_onto_the_locked_row(event: Event) -> Non
     stored = Event.objects.get(pk=event.pk).visibility_settings
     assert stored["show_attendee_count"] is False
     assert stored["show_capacity"] is False
+
+
+def test_update_event_no_op_after_a_concurrent_propagation_keeps_occurrence_unmodified(event: Event) -> None:
+    """A template propagation that commits after the load is not this edit's change: ``is_modified`` stays False.
+
+    Propagation writes ``visibility_settings`` and leaves ``is_modified`` alone. The snapshot for the diff comes
+    from the locked row, so a no-op edit does not detach the occurrence from future propagation.
+    """
+    event.occurrence_index = 0
+    event.is_modified = False
+    event.save(update_fields=["occurrence_index", "is_modified"])
+    stale = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(visibility_settings={"show_attendee_count": False})
+    payload = EventEditSchema.model_validate({"visibility": event.visibility, "visibility_settings": {}})
+
+    updated = event_service.update_event(stale, payload)
+
+    assert updated.is_modified is False
+    assert Event.objects.get(pk=event.pk).visibility_settings["show_attendee_count"] is False

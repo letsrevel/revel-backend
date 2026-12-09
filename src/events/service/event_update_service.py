@@ -32,7 +32,7 @@ from common.utils import update_db_instance
 from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
-from events.service import day_membership_service, series_pass_service
+from events.service import day_membership_service, event_series_service, series_pass_service
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.sold_ticket_guard import EVENT_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
 from events.service.waitlist_service import enqueue_waitlist_processing, revoke_all_pending_offers
@@ -174,15 +174,6 @@ def update_event(
     Returns:
         The refreshed ``Event`` instance after the update.
     """
-    # Snapshot for occurrence diff. Comparing against ``model_dump`` gives
-    # us exactly the fields the client tried to set, which is what
-    # ``update_db_instance`` will write.
-    track_is_modified = event.occurrence_index is not None and not event.is_modified
-    pre_values: dict[str, t.Any] = {}
-    if track_is_modified:
-        payload_fields = set(payload.model_dump(exclude_unset=True).keys())
-        pre_values = {f: getattr(event, f, None) for f in payload_fields if hasattr(event, f)}
-
     # Snapshot waitlist-relevant state before the update so we can detect
     # capacity increases and waitlist_open True -> False transitions.
     old_effective_capacity = event.effective_capacity
@@ -191,17 +182,30 @@ def update_event(
 
     if payload.series_pass_links:
         # The event save below locks the event row, so the pass and tier rows of the new links come first (#1618).
+        # The event itself is locked below, after the series: no event here.
         series_pass_service.lock_for_tier_links(
             {link.series_pass_id for link in payload.series_pass_links},
             {link.tier_id for link in payload.series_pass_links},
-            [event.pk],
+            [],
         )
+    # A move into a series must wait for a delete of that series, or the delete cascades the moved event (#1784).
+    event_series_service.lock_series_for_event_move(payload.event_series_id)
 
     # Merge partial visibility toggles onto the stored blob rather than replacing
     # it: naming one toggle must not silently re-enable the ones left out. Merge onto
     # the locked row, not the instance the caller loaded earlier, or a concurrent
     # toggle change is lost (#1783). The event lock comes after the tier locks (#1618).
     locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+
+    # Snapshot for occurrence diff, from the locked row too: a template propagation that committed since the
+    # caller loaded the event must not read as a change of this edit. Comparing against ``model_dump`` gives
+    # us exactly the fields the client tried to set, which is what ``update_db_instance`` will write.
+    track_is_modified = locked.occurrence_index is not None and not locked.is_modified
+    pre_values: dict[str, t.Any] = {}
+    if track_is_modified:
+        payload_fields = set(payload.model_dump(exclude_unset=True).keys())
+        pre_values = {f: getattr(locked, f, None) for f in payload_fields if hasattr(locked, f)}
+
     with suppress_event_notifications_to(requested_by.id if requested_by else None):
         updated_event = update_db_instance(
             event,
