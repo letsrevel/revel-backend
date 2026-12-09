@@ -162,7 +162,10 @@ def _sanitize_keeping_typed_entities(text: str) -> str:
 # ponytail: all-or-nothing; a text with a raw tag (e.g. <strong>), a link title, a reference definition or an
 # indented/containerized fence keeps today's behaviour. Relax one condition at a time, each with attack tests.
 _MASK = "\ue010"  # stands in for a code span, fence or autolink when nh3 checks the rest
-_FAST_PATH_FORBIDDEN_CHARS_RE = re.compile("[\ue000-\ue002\ue010]")  # the mask and the typed-entity stand-ins
+# The mask and the typed-entity stand-ins, plus control and separator characters on which Python and JavaScript
+# disagree about whitespace (Python's str.split() and \s split on U+001C-U+001F and U+0085, JS does not): without
+# them, Python never sees a word boundary that marked does not.
+_FAST_PATH_FORBIDDEN_CHARS_RE = re.compile("[\ue000-\ue002\ue010\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff]")
 _FENCE_MARK_RE = re.compile(r"```|~~~")
 _FENCE_LINE_RE = re.compile(r"(```|~~~)[\w+-]*")
 _SIMPLE_LINK_RE = re.compile(r"\]\([^\s()<>`\"'\\]*\)")
@@ -171,6 +174,8 @@ _EMAIL_AUTOLINK_RE = re.compile(
     r"<[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+>"
 )
 _BACKTICK_RUN_RE = re.compile(r"`+")
+_URL_START_RE = re.compile(r"://|www\.", re.IGNORECASE)
+_LIVE_LT_RE = re.compile(r"<(?![ \t\n]|$)")  # "<" and whitespace starts nothing in CommonMark or marked
 _OTHER_ENTITY_RE = re.compile(r"&(?:#|(?!(?:amp|lt|gt);)[A-Za-z][A-Za-z0-9]*;)")
 
 
@@ -197,11 +202,11 @@ def _mask_fences(lines: list[str]) -> list[str] | None:
 def _url_runs_into_backtick(word: str) -> bool:
     """True when a "`" follows "://" or "www." in one word: marked's bare-URL link would take the backtick.
 
-    Linear on purpose: a regex search from every "://" of a long line is quadratic.
+    One linear search on the word itself (a regex from every "://" of a long line is quadratic, and indices taken
+    from ``word.lower()`` do not map back: some characters change length when lowercased).
     """
-    lowered = word.lower()
-    starts = [index for index in (lowered.find("://"), lowered.find("www.")) if index >= 0]
-    return bool(starts) and "`" in word[min(starts) :]
+    start = _URL_START_RE.search(word)
+    return start is not None and "`" in word[start.start() :]
 
 
 def _mask_code_spans(line: str) -> str | None:
@@ -251,14 +256,15 @@ def _masked_code_and_autolinks(text: str) -> str | None:
 def _keeps_code_as_typed(text: str) -> bool:
     """True when the text can be stored as typed: outside its code and autolinks it is plain, nh3-stable text."""
     masked = _masked_code_and_autolinks(text)
-    # Any "<" left outside the masks could start an autolink or tag that pairs backticks differently: off.
-    if masked is None or "<" in masked or _OTHER_ENTITY_RE.search(masked):
+    # A "<" left outside the masks could start an autolink or tag that pairs backticks differently: off. Only a
+    # "<" followed by whitespace is safe ("1 < 2"): an autolink or tag needs a non-space character right after it.
+    if masked is None or _LIVE_LT_RE.search(masked) or _OTHER_ENTITY_RE.search(masked):
         return False
-    return _sanitize_markdown_text(masked) == masked
+    return sanitize_markdown_strict(masked) == masked
 
 
-def _sanitize_markdown_text(text: str) -> str:
-    """The normal path: nh3, then the text as typed when only escaping changed (#1772)."""
+def sanitize_markdown_strict(text: str) -> str:
+    """``sanitize_markdown`` without the #1781 fast path: nh3, then the text as typed when only escaping changed."""
     cleaned = sanitize_html(text)
     if html.unescape(cleaned) == html.unescape(text):
         return text
@@ -293,7 +299,7 @@ def sanitize_markdown(text: str | None) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if _keeps_code_as_typed(text):
         return text
-    return _sanitize_markdown_text(text)
+    return sanitize_markdown_strict(text)
 
 
 logger = structlog.get_logger(__name__)

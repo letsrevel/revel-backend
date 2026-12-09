@@ -136,7 +136,7 @@ X = "<img src=x onerror=alert(1)>"
         "```\nif a<b && c>d:\n    print('<div>')\n```",
         "~~~python\nx = '<script>'\n~~~\n\nafter",
         "# Title `<h1>`\n\n- item `<li>`\n> quote `<q>`",
-        "| a | b |\n|---|---|\n| `<td>` | 2 > 1 |",
+        "| a | b |\n|---|---|\n| `<td>` | 1 < 2 |",
         "[link](https://example.com) and `<a>`",
         # Code is shown as text by every renderer, even when it holds markup.
         f"`{X}`",
@@ -147,9 +147,16 @@ def test_code_and_autolinks_are_stored_as_typed(text: str) -> None:
     assert sanitize_markdown(text) == text
 
 
-def test_plain_less_than_is_still_stored_as_typed() -> None:
-    """A "<" outside code turns the fast path off, but the normal path keeps plain text as typed."""
-    assert sanitize_markdown("1 < 2 and `x`") == "1 < 2 and `x`"
+@pytest.mark.parametrize("text", ["if a < b use `<br>`", "a <\n`<b>`"])
+def test_less_than_before_whitespace_keeps_the_fast_path(text: str) -> None:
+    """A "<" followed by whitespace starts no tag or autolink: code next to it is still kept as typed."""
+    assert sanitize_markdown(text) == text
+
+
+def test_less_than_before_text_turns_the_fast_path_off() -> None:
+    """``<3`` could start an email autolink: the code takes the strict path; the plain text stays as typed."""
+    assert sanitize_markdown("<3 `x`") == "<3 `x`"
+    assert "<div>" not in sanitize_markdown("<3 `<div>`")
 
 
 def test_unclosed_fence_takes_the_normal_path() -> None:
@@ -197,6 +204,10 @@ def test_unclosed_fence_takes_the_normal_path() -> None:
         # An autolink the detector does not mask (a backtick in the address) pairs backticks differently.
         f"<`@x.co> `y` {X} `",
         "<1`@x.co> `y` <script>alert(1)</script> `",
+        # Lowercasing changes the length of some characters: the URL check must not lose its place.
+        f"İİİİhttps://`a ` b ` {X} `",
+        # Characters that Python counts as whitespace and JavaScript does not.
+        *[f"{start}a.b{char}`{X}`" for start in ("http://", "www.") for char in "\x1c\x1d\x1e\x1f\x85"],
         f"<https://a`> `{X}`",
     ],
 )
