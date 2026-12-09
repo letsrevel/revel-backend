@@ -434,6 +434,28 @@ def test_conditional_confirm_tools_skip_the_gate_when_nothing_goes_public(
     assert "did" not in out
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"waitlist_open": False},
+        {"waitlist_time_window": "PT24H"},
+        {"waitlist_cutoff_date": "2029-12-31T10:00:00Z"},
+        {"waitlist_batch_size": 0},
+    ],
+)
+def test_every_waitlist_offer_field_needs_confirm(change: dict[str, t.Any], world: World) -> None:
+    """Each of these alone can start, widen or revoke offers, so each previews and changes nothing."""
+    before = snapshot()
+    out = ok(world.mcp, "update_waitlist_settings", {"event_id": world.event, **change})
+    assert out["preview"] is True, out
+    assert snapshot() == before
+
+
+def test_waitlist_lottery_mode_alone_needs_no_confirm(world: World) -> None:
+    out = ok(world.mcp, "update_waitlist_settings", {"event_id": world.event, "waitlist_lottery_mode": True})
+    assert "preview" not in out and out["waitlist_lottery_mode"] is True
+
+
 def test_cancel_event_never_refunds(world: World) -> None:
     result = world.mcp.call("cancel_event", {"event_id": world.open_event, "refund_tickets": True, "confirm": True})
     assert result["isError"] is True and "not allowed" in str(result["structuredContent"]["detail"])

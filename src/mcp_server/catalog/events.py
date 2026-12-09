@@ -43,7 +43,12 @@ NOTIFYING_EVENT_FIELDS = (
     "event_type",
 )
 
-WAITLIST_NOTICE = "Opens or closes the waitlist. Closing it revokes every pending waitlist offer."
+WAITLIST_NOTICE = (
+    "Changes how the waitlist sends offers. Opening it, or setting a time window, cutoff date or batch size, can "
+    "send offers to people on the waitlist within the hour. Closing it revokes every pending offer."
+)
+#: The settings that open, close, start or widen waitlist offers. ``waitlist_lottery_mode`` only changes the order.
+WAITLIST_OFFER_FIELDS = ("waitlist_open", "waitlist_time_window", "waitlist_cutoff_date", "waitlist_batch_size")
 
 _STATUS_HIDDEN = frozenset({"cancellation_reason"})
 
@@ -92,10 +97,10 @@ EVENT_TOOLS: tuple[Tool, ...] = (
     write(
         "update_waitlist_settings",
         "Update waitlist settings",
-        f"Open or close the waitlist of an event. {EVENT} Needs confirm=true when `waitlist_open` is sent.",
+        f"Change the waitlist of an event. {EVENT} Needs confirm=true unless only `waitlist_lottery_mode` is sent.",
         "update_waitlist_settings",
         "PATCH",
-        confirm=when_any(WAITLIST_NOTICE, "waitlist_open"),
+        confirm=when_any(WAITLIST_NOTICE, *WAITLIST_OFFER_FIELDS),
     ),
     write(
         "create_event",

@@ -323,6 +323,22 @@ def test_no_financial_identity_in_output(tool: Tool) -> None:
     assert not leaked, f"{tool.name}: financial identity reachable in the output and not dropped: {leaked}"
 
 
+#: Drops that are owner decisions but match no person or financial guard pattern: pinned here so removing one fails.
+REQUIRED_DROPS: dict[str, frozenset[str]] = {
+    "preview_event_cancellation_refunds": frozenset({"available_balance"}),
+    "get_seating_availability": frozenset({"my_holds", "my_holds_expire_at"}),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REQUIRED_DROPS))
+def test_required_drops_stay(name: str) -> None:
+    tool = tools.BY_NAME[name]
+    output: set[str] = set()
+    _property_names(tools.output_schema(tool), output)
+    assert REQUIRED_DROPS[name] <= output, f"{name}: the route no longer returns {sorted(REQUIRED_DROPS[name] - output)}"
+    assert REQUIRED_DROPS[name] <= tool.drop, f"{name}: must drop {sorted(REQUIRED_DROPS[name] - tool.drop)}"
+
+
 def test_only_the_tier_vat_exemption_reason_is_kept_per_tool() -> None:
     kept = {key for tool in _ALL for key in tool.keep}
     assert kept == {"vat_exemption_reason"}
