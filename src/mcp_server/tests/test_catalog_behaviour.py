@@ -646,6 +646,11 @@ def test_tier_tools_show_the_vat_exemption_reason(world: World) -> None:
     updated = ok(
         world.mcp,
         "update_ticket_tier",
-        {"event_id": world.event, "tier_id": world.tier, "vat_exemption_reason": "Exempt under art. 2", "sales_paused": True},
+        {
+            "event_id": world.event,
+            "tier_id": world.tier,
+            "vat_exemption_reason": "Exempt under art. 2",
+            "sales_paused": True,
+        },
     )
     assert updated["vat_exemption_reason"] == "Exempt under art. 2"

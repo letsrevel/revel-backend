@@ -335,7 +335,9 @@ def test_required_drops_stay(name: str) -> None:
     tool = tools.BY_NAME[name]
     output: set[str] = set()
     _property_names(tools.output_schema(tool), output)
-    assert REQUIRED_DROPS[name] <= output, f"{name}: the route no longer returns {sorted(REQUIRED_DROPS[name] - output)}"
+    assert REQUIRED_DROPS[name] <= output, (
+        f"{name}: the route no longer returns {sorted(REQUIRED_DROPS[name] - output)}"
+    )
     assert REQUIRED_DROPS[name] <= tool.drop, f"{name}: must drop {sorted(REQUIRED_DROPS[name] - tool.drop)}"
 
 
