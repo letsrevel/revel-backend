@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.11.1] - 2026-12-09
+
 ### Changed
 
 - Admin: the RSVP list shows the newest RSVP first. It has source, created and updated columns, filters for source, organization and creation date, a date drill-down, and search by user email. Source, created and updated are read-only on the RSVP form (#1793).
