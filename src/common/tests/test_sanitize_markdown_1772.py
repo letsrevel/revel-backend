@@ -119,49 +119,10 @@ def test_sentinel_characters_in_the_input_are_still_sanitized() -> None:
     assert sanitize_markdown(out) == out
 
 
-# --- #1781: code spans, fenced code blocks and autolinks are kept as typed ----------------------------------------
+# Disallowed HTML next to, around or inside markdown code is removed (a guard for any later change to code handling,
+# #1781), and the inline <strong>/<em> the editor writes is kept.
 
 X = "<img src=x onerror=alert(1)>"
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "see <https://example.com/a?b=1&c=2> and <name@example.com>",
-        "<mailto:name@example.com> or <HTTP://EXAMPLE.COM>",
-        "use `<div>` here",
-        "`if a<b && c>d:`",
-        "``a ` <b> ``",
-        "two `<p>` spans `</p>` on a line",
-        "```\nif a<b && c>d:\n    print('<div>')\n```",
-        "~~~python\nx = '<script>'\n~~~\n\nafter",
-        "# Title `<h1>`\n\n- item `<li>`\n> quote `<q>`",
-        "| a | b |\n|---|---|\n| `<td>` | 1 < 2 |",
-        "[link](https://example.com) and `<a>`",
-        # Code is shown as text by every renderer, even when it holds markup.
-        f"`{X}`",
-        "```\n<script>alert(1)</script>\n```",
-    ],
-)
-def test_code_and_autolinks_are_stored_as_typed(text: str) -> None:
-    assert sanitize_markdown(text) == text
-
-
-@pytest.mark.parametrize("text", ["if a < b use `<br>`", "a <\n`<b>`"])
-def test_less_than_before_whitespace_keeps_the_fast_path(text: str) -> None:
-    """A "<" followed by whitespace starts no tag or autolink: code next to it is still kept as typed."""
-    assert sanitize_markdown(text) == text
-
-
-def test_less_than_before_text_turns_the_fast_path_off() -> None:
-    """``<3`` could start an email autolink: the code takes the strict path; the plain text stays as typed."""
-    assert sanitize_markdown("<3 `x`") == "<3 `x`"
-    assert "<div>" not in sanitize_markdown("<3 `<div>`")
-
-
-def test_unclosed_fence_takes_the_normal_path() -> None:
-    """An unpaired fence is not kept as code: its markup is removed as before."""
-    assert "<div>" not in sanitize_markdown("```\n<div>x</div>\n")
 
 
 @pytest.mark.parametrize(
@@ -211,18 +172,10 @@ def test_unclosed_fence_takes_the_normal_path() -> None:
         f"<https://a`> `{X}`",
     ],
 )
-def test_markup_outside_code_is_still_removed(text: str) -> None:
+def test_disallowed_html_around_code_is_removed(text: str) -> None:
     result = sanitize_markdown(text).lower()
     for live in ("onerror", "onmouseover", "<script", "javascript:"):
         assert live not in result
-
-
-def test_kept_raw_html_turns_the_fast_path_off() -> None:
-    """With raw HTML kept outside code (e.g. the editor's <strong>), code takes the normal path; <strong> stays."""
-    result = sanitize_markdown("<strong>bold</strong> <em>soft</em> **md** `<div>`")
-
-    assert result.startswith("<strong>bold</strong> <em>soft</em> **md**")
-    assert "<div>" not in result
 
 
 def test_strong_and_em_are_kept() -> None:

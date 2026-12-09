@@ -350,26 +350,6 @@ class TestTruncation:
         assert next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")["dropped"] is True
         assert not OrganizationUserNote.objects.filter(record__isnull=False).exists()
 
-    @pytest.mark.parametrize("entry", ["intro <strong>bold</strong> text and more", "a <3 b and the rest"])
-    def test_entry_text_is_kept_when_it_turns_the_target_code_path_off(
-        self, organization: Organization, make_record: RecordFactory, claimant: RevelUser, entry: str
-    ) -> None:
-        """#1781: raw markup in the entry must not drop or cut the entry's text (it fits)."""
-        note, logs = self._merge(organization, make_record, claimant, "use `<div>` here", entry)
-        assert note.body.startswith("use `")
-        assert note.body.endswith(entry)
-        assert not any(e["event"] == "organizer_note_transfer_truncated" for e in logs)
-
-    def test_entry_text_is_truncated_not_dropped_when_it_turns_the_target_code_path_off(
-        self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
-    ) -> None:
-        """#1781: over the cap, the entry is cut to the cap, not dropped, even though the target's code path changes."""
-        note, logs = self._merge(organization, make_record, claimant, "use `<div>` here", "a <3 b " * 1000)
-        assert note.body.startswith("use `")
-        assert "a <3 b a <3 b" in note.body
-        assert note.body.endswith("… [truncated]")
-        assert next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")["dropped"] is False
-
     def test_cut_inside_a_tag_attribute_containing_gt_keeps_the_leading_text(
         self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
     ) -> None:

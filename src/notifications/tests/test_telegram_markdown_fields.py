@@ -57,11 +57,11 @@ def _telegram_message(
 def test_code_span_text_is_escaped_once(
     nonmember_user: RevelUser, notification_type: NotificationType, key: str, extra: dict[str, t.Any]
 ) -> None:
-    """#1782: a code span shows ``a && b`` and ``<div>`` as typed (one escape level for Telegram's HTML)."""
-    message = _telegram_message(nonmember_user, notification_type, key, "Run `a && b` and `<div>` now", extra)
+    """#1782: a code span shows ``a && b`` and ``1 < 2`` as typed (one escape level for Telegram's HTML)."""
+    message = _telegram_message(nonmember_user, notification_type, key, "Run `a && b` and `1 < 2` now", extra)
 
     assert "<code>a &amp;&amp; b</code>" in message
-    assert "<code>&lt;div&gt;</code>" in message
+    assert "<code>1 &lt; 2</code>" in message
     assert "&amp;amp;" not in message
 
 

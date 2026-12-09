@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils.translation import gettext_lazy as _
 
-from common.sanitizers import sanitize_markdown, sanitize_markdown_strict
+from common.sanitizers import sanitize_markdown
 from events.models import MembershipRecord, OrganizationUserNote
 from events.models.user_note import USER_NOTE_MAX_LENGTH
 from events.utils import get_organization_timezone
@@ -31,8 +31,7 @@ def _merged_text(
 ) -> tuple[str, bool, bool]:
     """Target body, a dated separator and the entry's body, capped. Returns (text, truncated, dropped).
 
-    Built from the stored (already sanitized) bodies so the target's text is kept byte-identical, except that code
-    the target kept as typed (#1781) takes the strict path when the entry brings raw markup. When the
+    Built from the stored (already sanitized) bodies so the target's text is kept byte-identical. When the
     whole does not fit, the entry's part is cut (never inside an HTML entity or tag), the marker appended and the
     result re-sanitized and re-measured; if no fitting text still carrying the marker is found, the entry's text
     is dropped and the target stays as it was (``dropped``).
@@ -43,7 +42,6 @@ def _merged_text(
     if _fits(full):
         return full, False, False
     marker = f"{_TRUNCATED_MARKER} {str(_('[truncated]'))}"
-    target_strict = sanitize_markdown_strict(target.body)
     cut = USER_NOTE_MAX_LENGTH - len(html.unescape(target.body)) - len(head) - len(marker)
     cut = min(cut, len(source.body))
     for _attempt in range(20):
@@ -58,9 +56,7 @@ def _merged_text(
         # Sanitize the appended part on its own: it closes its own tags, so the target is never re-serialized.
         candidate = target.body + sanitize_markdown(head + piece + marker)
         sanitized = sanitize_markdown(candidate)
-        # The target may lose the #1781 code fast path once the entry joins it (code then takes the strict path, like
-        # any text with raw HTML): accept that form too rather than drop the entry's text.
-        if marker in sanitized and (sanitized.startswith(target.body) or sanitized.startswith(target_strict)):
+        if marker in sanitized and sanitized.startswith(target.body):
             excess = len(html.unescape(sanitized)) - USER_NOTE_MAX_LENGTH
             if excess <= 0:
                 return candidate, True, False
