@@ -117,3 +117,96 @@ def test_sentinel_characters_in_the_input_are_still_sanitized() -> None:
     assert "onerror" not in out
     assert "<script" not in out.lower()
     assert sanitize_markdown(out) == out
+
+
+# --- #1781: code spans, fenced code blocks and autolinks are kept as typed ----------------------------------------
+
+X = "<img src=x onerror=alert(1)>"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see <https://example.com/a?b=1&c=2> and <name@example.com>",
+        "<mailto:name@example.com> or <HTTP://EXAMPLE.COM>",
+        "use `<div>` here",
+        "`if a<b && c>d:`",
+        "``a ` <b> ``",
+        "two `<p>` spans `</p>` on a line",
+        "```\nif a<b && c>d:\n    print('<div>')\n```",
+        "~~~python\nx = '<script>'\n~~~\n\nafter",
+        "# Title `<h1>`\n\n- item `<li>`\n> quote `<q>`",
+        "| a | b |\n|---|---|\n| `<td>` | 1 < 2 |",
+        "[link](https://example.com) and `<a>`",
+        # Code is shown as text by every renderer, even when it holds markup.
+        f"`{X}`",
+        "```\n<script>alert(1)</script>\n```",
+    ],
+)
+def test_code_and_autolinks_are_stored_as_typed(text: str) -> None:
+    assert sanitize_markdown(text) == text
+
+
+def test_unclosed_fence_takes_the_normal_path() -> None:
+    """An unpaired fence is not kept as code: its markup is removed as before."""
+    assert "<div>" not in sanitize_markdown("```\n<div>x</div>\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Markup outside code next to or around a code span or fence.
+        f"`ok` {X}",
+        f"{X}`ok`",
+        "`ok` <script>alert(1)</script>",
+        "```\nok\n```\n<script>alert(1)</script>",
+        f"<p>`{X}`</p>",
+        f"<em>\n`{X}`\n</em>",
+        f"<pre>\n```\n{X}\n```\n</pre>",
+        # A backtick inside an attribute of a kept tag.
+        '<a href="https://example.com" title="`" onmouseover="alert(1)`">x</a>',
+        '<code class="`" onmouseover="alert(1)`">x</code>',
+        # Backticks that CommonMark or marked pair differently from a naive detector.
+        f"\\`{X}`",
+        f"foo ` bar\n`{X}` baz",
+        f"``{X}`",
+        f"&#96;`{X}`",
+        f"| a | b |\n|---|---|\n| `x | {X} | y` |",
+        f"https://example.com/`{X}`",
+        f"www.example.com/`{X}`",
+        f"(https://example.com/a)`{X}`",
+        f'[a](/u "`") `{X}`',
+        f"[a](/u`) `{X}`",
+        f"[a](<`>) `{X}`",
+        f"[`] `{X}`\n\n[`]: /u",
+        # Fences that a renderer pairs or ends differently.
+        f"~~~\n```\n~~~\n{X}\n```",
+        f"~~~ x y\ncode\n~~~\n{X}\n~~~",
+        f"```\ncode\n```~~\n{X}\n```",
+        f"  ```\n```\n{X}\n",
+        f"> ```\n{X}\n```",
+        f"- ```\n{X}\n```",
+        f'[x]: /u "\n```\n"\n{X}\n```',
+        # Autolinks with a scheme that is not allowed, or that take a backtick.
+        "<javascript:alert(1)>",
+        f"<https://a`> `{X}`",
+    ],
+)
+def test_markup_outside_code_is_still_removed(text: str) -> None:
+    result = sanitize_markdown(text).lower()
+    for live in ("onerror", "onmouseover", "<script", "javascript:"):
+        assert live not in result
+
+
+def test_kept_raw_html_turns_the_fast_path_off() -> None:
+    """With raw HTML kept outside code (e.g. the editor's <strong>), code takes the normal path; <strong> stays."""
+    result = sanitize_markdown("<strong>bold</strong> <em>soft</em> **md** `<div>`")
+
+    assert result.startswith("<strong>bold</strong> <em>soft</em> **md**")
+    assert "<div>" not in result
+
+
+def test_strong_and_em_are_kept() -> None:
+    text = "a <strong>bold</strong> and <em>soft</em> text"
+
+    assert sanitize_markdown(text) == text

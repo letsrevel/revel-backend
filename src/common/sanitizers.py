@@ -154,6 +154,108 @@ def _sanitize_keeping_typed_entities(text: str) -> str:
     return _SENTINEL_RE.sub(lambda match: _SENTINEL_TO_TYPED[match.group()], cleaned)
 
 
+# --- #1781: keep code and autolinks as typed -------------------------------------------------------------------
+# nh3 reads markdown as HTML, so it strips "<div>" written in a code span and removes "<https://x>" autolinks. The
+# fast path below stores such text unchanged, but only when every condition holds that makes the stored text render
+# the same in CommonMark and in marked (GFM): then every "<" that starts a tag is inside a code span, a fenced code
+# block or an autolink, which a renderer escapes. When any condition fails, the whole text takes the normal path.
+# ponytail: all-or-nothing; a text with a raw tag (e.g. <strong>), a link title, a reference definition or an
+# indented/containerized fence keeps today's behaviour. Relax one condition at a time, each with attack tests.
+_MASK = "\ue010"  # stands in for a code span, fence or autolink when nh3 checks the rest
+_FAST_PATH_FORBIDDEN_CHARS_RE = re.compile("[\ue000-\ue002\ue010]")  # the mask and the typed-entity stand-ins
+_FENCE_MARK_RE = re.compile(r"```|~~~")
+_FENCE_LINE_RE = re.compile(r"(```|~~~)[\w+-]*")
+_SIMPLE_LINK_RE = re.compile(r"\]\([^\s()<>`\"'\\]*\)")
+_URL_AUTOLINK_RE = re.compile(r"<(?:https?://|mailto:)[^\s<>`|\"'\\]*>", re.IGNORECASE)
+_EMAIL_AUTOLINK_RE = re.compile(
+    r"<[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+>"
+)
+_BACKTICK_RUN_RE = re.compile(r"`+")
+_URL_INTO_BACKTICK_RE = re.compile(r"(?:://|www\.)[^\s`]*`", re.IGNORECASE)  # marked's bare-URL link eats the "`"
+_TAG_START_RE = re.compile(r"<[A-Za-z/!?]")
+_OTHER_ENTITY_RE = re.compile(r"&(?:#|(?!(?:amp|lt|gt);)[A-Za-z][A-Za-z0-9]*;)")
+
+
+def _mask_fences(lines: list[str]) -> list[str] | None:
+    """Replace each fenced code block by the mask; ``None`` if any fence marker is not a plain column-0 fence."""
+    out: list[str] = []
+    opener: str | None = None
+    for line in lines:
+        if _FENCE_MARK_RE.search(line):
+            if not _FENCE_LINE_RE.fullmatch(line):
+                return None  # indented, inside a container, longer than 3, odd info string, or mid-line
+            if opener is None:
+                opener = line[:3]
+                out.append(_MASK)
+            elif line == opener:
+                opener = None
+            else:
+                return None  # a closer must repeat the opener's characters and have no info string
+        elif opener is None:
+            out.append(line)
+    return None if opener is not None else out
+
+
+def _mask_code_spans(line: str) -> str | None:
+    """Replace autolinks and code spans of one line by the mask; ``None`` if a backtick run does not pair."""
+    line = _EMAIL_AUTOLINK_RE.sub(_MASK, _URL_AUTOLINK_RE.sub(_MASK, line))
+    if _URL_INTO_BACKTICK_RE.search(line):
+        return None
+    out: list[str] = []
+    runs = list(_BACKTICK_RUN_RE.finditer(line))
+    pos = index = 0
+    while index < len(runs):
+        opener = runs[index]
+        closer_index = next(
+            (j for j in range(index + 1, len(runs)) if len(runs[j].group()) == len(opener.group())), None
+        )
+        if closer_index is None:
+            return None  # an unpaired run would make CommonMark pair the backticks differently
+        closer = runs[closer_index]
+        if "|" in line[opener.end() : closer.start()]:
+            return None  # GFM splits table cells on "|" before it reads code spans
+        out.append(line[pos : opener.start()])
+        out.append(_MASK)
+        pos = closer.end()
+        index = closer_index + 1
+    out.append(line[pos:])
+    return "".join(out)
+
+
+def _masked_code_and_autolinks(text: str) -> str | None:
+    """The text with its code spans, fenced code blocks and autolinks masked, or ``None`` if the fast path is off."""
+    if _FAST_PATH_FORBIDDEN_CHARS_RE.search(text) or "]:" in text or "\\`" in text:
+        return None
+    if any(not _SIMPLE_LINK_RE.match(text, match.start()) for match in re.finditer(r"\]\(", text)):
+        return None
+    lines = _mask_fences(text.split("\n"))
+    if lines is None:
+        return None
+    masked_lines: list[str] = []
+    for line in lines:
+        masked = _mask_code_spans(line)
+        if masked is None:
+            return None
+        masked_lines.append(masked)
+    return "\n".join(masked_lines)
+
+
+def _keeps_code_as_typed(text: str) -> bool:
+    """True when the text can be stored as typed: outside its code and autolinks it is plain, nh3-stable text."""
+    masked = _masked_code_and_autolinks(text)
+    if masked is None or _TAG_START_RE.search(masked) or _OTHER_ENTITY_RE.search(masked):
+        return False
+    return _sanitize_markdown_text(masked) == masked
+
+
+def _sanitize_markdown_text(text: str) -> str:
+    """The normal path: nh3, then the text as typed when only escaping changed (#1772)."""
+    cleaned = sanitize_html(text)
+    if html.unescape(cleaned) == html.unescape(text):
+        return text
+    return _sanitize_keeping_typed_entities(text)
+
+
 def sanitize_markdown(text: str | None) -> str:
     """Sanitize markdown text by removing potentially dangerous HTML.
 
@@ -164,6 +266,10 @@ def sanitize_markdown(text: str | None) -> str:
     as an entity (#1772). So when nh3 changed nothing but the escaping, the text is stored as typed. Otherwise
     (nh3 removed or rewrote markup) its output is stored, with only the escapes decoded that cannot form markup;
     ``&amp;``, ``&lt;`` and ``&gt;`` that the user typed stay as typed in both cases.
+
+    Code spans, fenced code blocks and autolinks are kept as typed (#1781) when the rest of the text is plain text
+    that nh3 does not change and the conditions in ``_masked_code_and_autolinks`` hold. Otherwise the whole text
+    takes the path above, so HTML outside code is always removed.
 
     Args:
         text: The markdown text to sanitize (can be None)
@@ -176,10 +282,9 @@ def sanitize_markdown(text: str | None) -> str:
 
     # Form posts send CRLF and nh3 normalizes it: without this the "as typed" branch would never match them.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    cleaned = sanitize_html(text)
-    if html.unescape(cleaned) == html.unescape(text):
+    if _keeps_code_as_typed(text):
         return text
-    return _sanitize_keeping_typed_entities(text)
+    return _sanitize_markdown_text(text)
 
 
 logger = structlog.get_logger(__name__)
