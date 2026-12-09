@@ -1,3 +1,4 @@
+import re
 import typing as t
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -107,13 +108,15 @@ def seconds_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:
     if isinstance(v, timedelta):
         return v
     if isinstance(v, str):
-        if not v.strip().lstrip("+-").isdigit():
+        v = v.strip()
+        if not _SECONDS.fullmatch(v):
             return _TIMEDELTA.validate_python(v)  # ISO 8601, as the field's schema advertises (#1790)
         v = int(v)
     return timedelta(seconds=v)
 
 
 _TIMEDELTA: TypeAdapter[timedelta] = TypeAdapter(timedelta)
+_SECONDS = re.compile(r"[+-]?[0-9]+")
 
 
 def timedelta_to_seconds(value: timedelta | int | None) -> int | None:
@@ -884,7 +887,7 @@ class QuestionnaireResponseSchema(QuestionnaireBaseSchema):
     fileuploadquestion_questions: list[FileUploadQuestionResponseSchema] = Field(default_factory=list)
     llm_guidelines: str | None = None
     can_retake_after: timedelta | int | None = Field(
-        default=None, description="Wait before a retake. ISO 8601 duration string (P1D = 1 day) or seconds."
+        default=None, description="Wait before a retake, in seconds (86400 = 1 day)."
     )
     max_attempts: int = 0
 
