@@ -574,7 +574,9 @@ def test_apply_deadline_passed_per_event_rejection_open_retake_hits_deadline(
         status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
     )
     EventQuestionnaireSubmission.objects.create(
-        user=member_user, event=public_event, questionnaire=org_questionnaire.questionnaire,
+        user=member_user,
+        event=public_event,
+        questionnaire=org_questionnaire.questionnaire,
         submission=submission,
         questionnaire_type=org_questionnaire.questionnaire_type,
     )
