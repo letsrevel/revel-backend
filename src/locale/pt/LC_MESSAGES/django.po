@@ -9277,3 +9277,9 @@ msgstr "Este tipo de bilhete tem bilhetes e não pode ser eliminado. Pause as ve
 
 msgid "The retake cooldown cannot be negative."
 msgstr "A espera antes de uma nova tentativa não pode ser negativa."
+
+msgid "This event has tickets and cannot be deleted. Cancel the event instead."
+msgstr "Este evento tem bilhetes e não pode ser eliminado. Cancele o evento."
+
+msgid "This series has events with tickets and cannot be deleted. Cancel those events instead."
+msgstr "Esta série tem eventos com bilhetes e não pode ser eliminada. Cancele esses eventos."
