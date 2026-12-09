@@ -107,5 +107,8 @@ def test_ticket_statuses_are_read_under_a_lock(tier: TicketTier, member_user: Re
 
     sql = [q["sql"] for q in ctx.captured_queries]
     ticket_lock = next(i for i, q in enumerate(sql) if q.startswith('SELECT "events_ticket"') and "FOR UPDATE" in q)
+    status_read = next(
+        i for i, q in enumerate(sql) if q.startswith('SELECT "events_ticket"."status"') and "FOR UPDATE" not in q
+    )
     tier_delete = next(i for i, q in enumerate(sql) if q.startswith('DELETE FROM "events_tickettier"'))
-    assert ticket_lock < tier_delete
+    assert ticket_lock < status_read < tier_delete

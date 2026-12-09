@@ -2,11 +2,12 @@
 
 import html
 import re
+import typing as t
 
 from django import template
 from django.utils.html import strip_tags
 from django.utils.safestring import mark_safe
-from markdownify import markdownify
+from markdownify import MarkdownConverter
 
 from common.fields import render_markdown
 
@@ -112,6 +113,15 @@ def html_to_text(value: str | None) -> str:
     return text.strip()
 
 
+class _LinkSafeConverter(MarkdownConverter):
+    """Percent-encode ``(``, ``)`` and spaces in link targets: unencoded, they end a Markdown link early."""
+
+    def convert_a(self, el: t.Any, text: str, parent_tags: set[str]) -> str:
+        if el.get("href"):
+            el["href"] = el["href"].replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+        return t.cast(str, super().convert_a(el, text, parent_tags))  # type: ignore[misc]  # untyped library
+
+
 @register.filter
 def html_to_markdown(value: str | None) -> str:
     """Convert HTML to Markdown, preserving links and formatting.
@@ -128,4 +138,4 @@ def html_to_markdown(value: str | None) -> str:
 
     # autolinks=False: a link whose label is its URL becomes ``[url](url)``, not ``<url>``, which the
     # autoescaping of the calling template would turn into literal ``&lt;url&gt;`` text (#1775).
-    return markdownify(value, autolinks=False).strip()
+    return _LinkSafeConverter(autolinks=False).convert(value).strip()

@@ -186,6 +186,14 @@ class TestSystemAnnouncementTelegramBody:
         assert '<a href="https://example.com/faq"' in message
         assert "&lt;https://example.com/faq&gt;" not in message
 
+    def test_parenthesis_in_a_link_target_keeps_the_whole_url(self, regular_user: RevelUser) -> None:
+        body = '<div><a href="https://example.com/a)b">https://example.com/a)b</a></div>'
+        notification = _create_system_announcement(user=regular_user, body=body)
+
+        message = TelegramChannel()._format_telegram_message(notification)
+
+        assert '<a href="https://example.com/a%29b"' in message
+
     def test_plain_text_email_keeps_label_and_url(self, regular_user: RevelUser) -> None:
         """The .txt email part has no links, so it still spells out the URL after the label."""
         notification = _create_system_announcement(user=regular_user, body=self.BODY)
