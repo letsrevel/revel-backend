@@ -42,17 +42,19 @@ Other MCP hosts work the same way. For the technical flow, see
 
 ## What you can do
 
-The server offers 100 tools. Most tools are in these areas:
+The server offers more than 120 tools. Most tools are in these areas:
 
 | Area | What the assistant can do |
 |------|---------------------------|
 | Organizations | List your organizations, event series and tags. |
-| Events | Search public events. List and read your events. Create a draft, edit it, change the schedule and the slug, duplicate it, add tags, publish, unpublish, close or cancel it. |
+| Events | Search public events. List and read your events. Create a draft, edit it, change the schedule and the slug, duplicate it, add tags, publish, unpublish, close or cancel it. Preview the refunds of a cancellation. Read and change the waitlist settings. |
 | Event series | Create series and recurring series. Edit the template and the recurrence. Pause, resume, generate or cancel occurrences. Check drift from the template. |
 | Tickets | Manage ticket tiers, series passes and discount codes. Block or release seats. |
 | Questionnaires | Build questionnaires: sections, questions and answer options. Duplicate them, set their status, assign them to events or series. |
 | Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats and price categories. List and edit organization resources. |
 | Membership | Manage membership tiers and plans. |
+| Public information | Read what any visitor sees without signing in: an event by its slugs, the public calendar, ticket tiers, seating charts and free seats, public event series and passes, an organization's public profile, membership tiers, plans and resources, and the cities and countries list. |
+| Finance totals | Read event revenue, ticket sales by source (campaign tags) and membership subscription metrics. These are counts and sums only. |
 | Announcements | Write announcement drafts and check how many people they would reach. Send or schedule them. |
 
 Setup order for a new event: create the event (it starts as a draft), add ticket tiers, add questionnaires, and

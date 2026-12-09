@@ -125,6 +125,7 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
 CONFIRM_TOOLS: frozenset[str] = frozenset(
     {
         "update_event",
+        "update_waitlist_settings",
         "publish_event",
         "unpublish_event",
         "close_event",
@@ -209,6 +210,8 @@ def test_route_auth_and_permissions(tool: Tool) -> None:
     op, _handler, perms = _handler_and_permissions(tool)
     assert tool.method in op.methods, f"{tool.name}: ninja route has no {tool.method}"
     operation_id(tool.url_name, tool.method)  # raises when absent
+    # Routes that share a path share a PathView: the tool must name the url of its own method's operation.
+    assert op.url_name == tool.url_name, f"{tool.name}: {tool.method} on this path is api:{op.url_name}"
     auth = op.auth_callbacks[0] if op.auth_callbacks else None
     if tool.anonymous:
         assert auth is None or isinstance(auth, OptionalAuth), f"{tool.name}: anonymous tool on an authed route"
@@ -317,9 +320,77 @@ def test_no_financial_identity_in_output(tool: Tool) -> None:
     leaked = sorted(
         name
         for name in _financial_properties(tool.url_name, tool.method)
-        if name not in tool.drop and drop_keys({name: 1}, tool.drop) != {}
+        if name not in tool.drop and name not in tool.keep and drop_keys({name: 1}, tool.drop, tool.keep) != {}
     )
     assert not leaked, f"{tool.name}: financial identity reachable in the output and not dropped: {leaked}"
+
+
+#: Drops that are owner decisions but match no person or financial guard pattern: pinned here so removing one fails.
+REQUIRED_DROPS: dict[str, frozenset[str]] = {
+    "preview_event_cancellation_refunds": frozenset({"available_balance"}),
+    "get_seating_availability": frozenset({"my_holds", "my_holds_expire_at"}),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REQUIRED_DROPS))
+def test_required_drops_stay(name: str) -> None:
+    tool = tools.BY_NAME[name]
+    output: set[str] = set()
+    _property_names(tools.output_schema(tool), output)
+    assert REQUIRED_DROPS[name] <= output, (
+        f"{name}: the route no longer returns {sorted(REQUIRED_DROPS[name] - output)}"
+    )
+    assert REQUIRED_DROPS[name] <= tool.drop, f"{name}: must drop {sorted(REQUIRED_DROPS[name] - tool.drop)}"
+
+
+def test_only_the_tier_vat_exemption_reason_is_kept_per_tool() -> None:
+    kept = {key for tool in _ALL for key in tool.keep}
+    assert kept == {"vat_exemption_reason"}
+    assert {tool.name for tool in _ALL if tool.keep} == {
+        "list_ticket_tiers",
+        "create_ticket_tier",
+        "update_ticket_tier",
+    }
+
+
+def _kept_owners(node: t.Any, owner: str, keys: frozenset[str], seen: frozenset[str], out: set[str]) -> None:
+    """Collect the component names whose own properties include one of ``keys``."""
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            name = ref.rsplit("/", 1)[-1]
+            if name not in seen:
+                component = tools._openapi()["components"]["schemas"].get(name, {})
+                _kept_owners(component, name, keys, seen | {name}, out)
+            return
+        for key, value in node.items():
+            if key == "properties" and isinstance(value, dict):
+                if keys & set(value):
+                    out.add(owner)
+                for prop in value.values():
+                    _kept_owners(prop, owner, keys, seen, out)
+            else:
+                _kept_owners(value, owner, keys, seen, out)
+    elif isinstance(node, list):
+        for item in node:
+            _kept_owners(item, owner, keys, seen, out)
+
+
+@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.keep], ids=_ids)
+def test_a_kept_key_sits_only_on_the_tier_schema(tool: Tool) -> None:
+    """``keep`` works at any depth: a nested organization must never bring its own ``vat_exemption_reason``."""
+    owners: set[str] = set()
+    responses = tools._spec(tool.url_name, tool.method).operation.get("responses", {})
+    _kept_owners(responses, "", tool.keep, frozenset(), owners)
+    assert owners, f"{tool.name}: keeps {sorted(tool.keep)} but its output has none"
+    assert all(name.startswith("TicketTier") for name in owners), f"{tool.name}: kept key also on {sorted(owners)}"
+
+
+def test_the_kept_key_guard_sees_the_organization_field() -> None:
+    owners: set[str] = set()
+    responses = tools._spec("get_organization_admin", "GET").operation.get("responses", {})
+    _kept_owners(responses, "", frozenset({"vat_exemption_reason"}), frozenset(), owners)
+    assert owners and not all(name.startswith("TicketTier") for name in owners), sorted(owners)
 
 
 def test_the_financial_guard_catches_the_admin_detail_schema() -> None:
@@ -346,6 +417,17 @@ def test_drop_keys_keeps_the_vat_pricing_facts_only() -> None:
         "tiers": [{"vat_rate": 10, "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
     }
     assert drop_keys(data, frozenset({"vat_rate"}))["tiers"][0] == {"vat_country_mismatch": True, "x": {}}
+
+
+def test_drop_keys_per_tool_keep() -> None:
+    data = {"tiers": [{"vat_exemption_reason": "reverse charge", "vat_id": "a"}]}
+    keep = frozenset({"vat_exemption_reason"})
+    assert drop_keys(data, frozenset(), keep) == {"tiers": [{"vat_exemption_reason": "reverse charge"}]}
+    assert drop_keys(data, frozenset()) == {"tiers": [{}]}
+    # An explicit entry in ``keys`` wins over ``keep``.
+    assert drop_keys(data, keep, keep) == {"tiers": [{}]}
+    # The organization payload keeps dropping it: its tool has no ``keep``.
+    assert drop_keys({"vat_exemption_reason": "x"}, tools.BY_NAME["list_my_organizations"].drop) == {}
 
 
 def test_the_profile_route_response_has_no_financial_identity() -> None:

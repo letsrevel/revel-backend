@@ -2,7 +2,7 @@
 
 import typing as t
 
-from mcp_server.catalog.base import EVENT, ORG, SERIES, always, read, unless_true, write
+from mcp_server.catalog.base import EVENT, ORG, SERIES, TIER_KEEP, always, read, unless_true, write
 from mcp_server.tool import Tool
 
 TIER_NOTICE = (
@@ -30,6 +30,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
         "List ticket tiers",
         f"List the ticket tiers of an event. {EVENT}",
         "list_ticket_tiers",
+        keep=TIER_KEEP,
     ),
     write(
         "create_ticket_tier",
@@ -38,6 +39,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
         "create_ticket_tier",
         "POST",
         confirm=unless_true(TIER_NOTICE, "sales_paused"),
+        keep=TIER_KEEP,
     ),
     write(
         "update_ticket_tier",
@@ -47,6 +49,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
         "update_ticket_tier",
         "PUT",
         confirm=unless_true(TIER_NOTICE, "sales_paused"),
+        keep=TIER_KEEP,
     ),
     write(
         "reorder_ticket_tiers",

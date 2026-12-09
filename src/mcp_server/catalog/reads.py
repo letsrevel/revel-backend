@@ -18,6 +18,12 @@ READ_TOOLS: tuple[Tool, ...] = (
         "dashboard_event_series",
     ),
     read(
+        "list_my_calendar",
+        "List my calendar",
+        "Your calendar: events you attend or manage in a period. Pass `year`, `month` or `week`.",
+        "dashboard_calendar",
+    ),
+    read(
         "list_tags",
         "List tags",
         "List the public tags used for events, series and organizations.",

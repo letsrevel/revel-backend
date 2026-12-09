@@ -1,5 +1,6 @@
 """The tool catalog against a real database: parity with REST, the drop filter, the confirm gate, a setup flow."""
 
+import contextlib
 import json
 import typing as t
 import uuid
@@ -9,6 +10,8 @@ import pytest
 from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
+from freezegun import freeze_time
 from pytest_django.fixtures import Settings
 
 from accounts.models import RevelUser
@@ -16,6 +19,7 @@ from events.models import (
     Announcement,
     Event,
     EventSeatOverride,
+    EventSeries,
     MembershipTier,
     Organization,
     OrganizationMember,
@@ -79,7 +83,44 @@ READ_ARGS: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "list_announcements": lambda w: {"slug": w.org.slug},
     "get_announcement": lambda w: {"slug": w.org.slug, "announcement_id": w.announcement},
     "get_announcement_recipient_count": lambda w: {"slug": w.org.slug, "announcement_id": w.announcement},
+    "get_public_event_by_slugs": lambda w: {"org_slug": w.org.slug, "event_slug": _slug(w.open_event)},
+    "list_public_calendar": lambda w: {"year": 2030, "month": 1},
+    "list_public_ticket_tiers": lambda w: {"event_id": w.open_event},
+    "get_tier_seat_availability": lambda w: {"event_id": w.open_event, "tier_id": w.open_tier},
+    "get_seating_chart": lambda w: {"event_id": w.open_event},
+    "get_seating_availability": lambda w: {"event_id": w.open_event},
+    "list_event_resources": lambda w: {"event_id": w.open_event},
+    "list_public_event_series": lambda w: {},
+    "get_public_event_series": lambda w: {"series_id": w.series},
+    "get_public_event_series_by_slugs": lambda w: {"org_slug": w.org.slug, "series_slug": _series_slug(w.series)},
+    "list_event_series_resources": lambda w: {"series_id": w.series},
+    "list_public_series_passes": lambda w: {"series_id": w.series},
+    "get_public_organization": lambda w: {"slug": w.org.slug},
+    "list_public_membership_tiers": lambda w: {"slug": w.org.slug},
+    "list_public_membership_plans": lambda w: {"slug": w.org.slug},
+    "list_public_organization_resources": lambda w: {"slug": w.org.slug},
+    "list_cities": lambda w: {},
+    "get_city": lambda w: {"city_id": w.city},
+    "list_countries": lambda w: {},
+    "preview_event_cancellation_refunds": lambda w: {"event_id": w.open_event},
+    "get_waitlist_settings": lambda w: {"event_id": w.event},
+    "list_my_calendar": lambda w: {},
+    "get_event_revenue": lambda w: {"event_id": w.open_event},
+    "get_event_ticket_attribution": lambda w: {"event_id": w.open_event},
+    "get_organization_ticket_attribution": lambda w: {"slug": w.org.slug},
+    "get_subscription_metrics": lambda w: {"slug": w.org.slug},
 }
+
+
+def _slug(event_id: str) -> str:
+    return str(Event.objects.get(pk=event_id).slug)
+
+
+def _series_slug(series_id: str) -> str:
+    return str(EventSeries.objects.get(pk=series_id).slug)
+
+
+FROZEN_READS = frozenset({"get_subscription_metrics"})
 
 
 def test_every_read_tool_has_a_parity_case() -> None:
@@ -106,8 +147,10 @@ def test_read_tools_match_rest_minus_drop(world: World, verified_user: RevelUser
     dropped_seen: set[str] = set()
     for tool in (tl for tl in tools.TOOLS if not tl.write):
         args = READ_ARGS[tool.name](world)
-        rest = _rest_get(tool, args, None if tool.anonymous else unbound)
-        result = world.mcp.call(tool.name, args)
+        # ``as_of`` of the subscription metrics is the call time: freeze the clock for that tool.
+        with freeze_time(timezone.now()) if tool.name in FROZEN_READS else contextlib.nullcontext():
+            rest = _rest_get(tool, args, None if tool.anonymous else unbound)
+            result = world.mcp.call(tool.name, args)
         if rest.status_code != 200 or "isError" in result:
             problems.append(f"{tool.name}: REST {rest.status_code}, MCP {result['structuredContent']}")
             continue
@@ -115,7 +158,9 @@ def test_read_tools_match_rest_minus_drop(world: World, verified_user: RevelUser
         rows = body.get("results") if isinstance(body, dict) else body
         if isinstance(rows, list) and not rows and tool.name != "list_tags":
             problems.append(f"{tool.name}: the fixture produces no row, the parity check would be vacuous")
-        expected = tools._with_version(tools._wrap(tools.drop_keys(rest.json(), tool.drop)), rest.headers.get("ETag"))
+        expected = tools._with_version(
+            tools._wrap(tools.drop_keys(rest.json(), tool.drop, tool.keep)), rest.headers.get("ETag")
+        )
         if result["structuredContent"] != expected:
             problems.append(f"{tool.name}: MCP result differs from REST minus drop")
         present = _keys(rest.json()) & tool.drop
@@ -220,6 +265,7 @@ CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
         "name": "Renamed template",
     },
     "update_series_recurrence": lambda w: {"slug": w.org.slug, "series_id": w.rec_series, "auto_publish": True},
+    "update_waitlist_settings": lambda w: {"event_id": w.event, "waitlist_open": True},
     "update_organization": lambda w: {"slug": w.org.slug, "visibility": "public"},
     "update_organization_resource": lambda w: {
         "slug": w.org.slug,
@@ -386,6 +432,29 @@ def test_conditional_confirm_tools_skip_the_gate_when_nothing_goes_public(
     out = ok(world.mcp, name, args_fn(world))
     assert "preview" not in out, f"{name}: asked for confirmation although nothing is notified"
     assert "did" not in out
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"waitlist_open": False},
+        {"waitlist_time_window": "PT24H"},
+        {"waitlist_cutoff_date": "2029-12-31T10:00:00Z"},
+        {"waitlist_batch_size": 0},
+    ],
+)
+def test_every_waitlist_offer_field_needs_confirm(change: dict[str, t.Any], world: World) -> None:
+    """Each of these alone can start, widen or revoke offers, so each previews and changes nothing."""
+    before = snapshot()
+    out = ok(world.mcp, "update_waitlist_settings", {"event_id": world.event, **change})
+    assert out["preview"] is True, out
+    assert snapshot() == before
+
+
+def test_waitlist_lottery_mode_alone_needs_no_confirm(world: World) -> None:
+    out = ok(world.mcp, "update_waitlist_settings", {"event_id": world.event, "waitlist_lottery_mode": True})
+    assert "preview" not in out and out["waitlist_lottery_mode"] is True
+    assert Event.objects.get(pk=world.event).waitlist_lottery_mode is True
 
 
 def test_cancel_event_never_refunds(world: World) -> None:
@@ -567,3 +636,23 @@ def test_update_event_version_guards_a_stale_write(world: World) -> None:
 
     unguarded = ok(mcp, "update_event", {"event_id": world.event, "description": "four"})
     assert unguarded["version"]
+
+
+def test_tier_tools_show_the_vat_exemption_reason(world: World) -> None:
+    """The per-tool ``keep``: the organization field of the same name is covered by the guard tests."""
+    TicketTier.objects.filter(pk=world.tier).update(vat_exemption_reason="Exempt under art. 1")
+    keys = _keys(ok(world.mcp, "list_ticket_tiers", {"event_id": world.event}))
+    assert "vat_exemption_reason" in keys
+    assert "vat_id" not in keys
+    updated = ok(
+        world.mcp,
+        "update_ticket_tier",
+        {
+            "event_id": world.event,
+            "tier_id": world.tier,
+            "vat_exemption_reason": "Exempt under art. 2",
+            "sales_paused": True,
+        },
+    )
+    assert updated["vat_exemption_reason"] == "Exempt under art. 2"
+    assert "vat_id" not in _keys(updated)

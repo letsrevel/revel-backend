@@ -24,6 +24,7 @@ class Tool:
         destructive: MCP ``destructiveHint``.
         idempotent: MCP ``idempotentHint``.
         drop: Response keys removed at any depth (person data).
+        keep: Response keys that survive the ``DROP_PREFIXES`` rule for this tool only, at any depth.
         fixed: Arguments forced to a value; removed from the input schema.
         hidden: Input fields removed from the schema and refused if sent.
         confirm: Returns the notice to show the user when confirmation is needed, else ``None``.
@@ -44,6 +45,7 @@ class Tool:
     destructive: bool = False
     idempotent: bool = False
     drop: frozenset[str] = frozenset()
+    keep: frozenset[str] = frozenset()
     fixed: Mapping[str, t.Any] = field(default_factory=dict)
     hidden: frozenset[str] = frozenset()
     confirm: Callable[[dict[str, t.Any]], str | None] | None = None

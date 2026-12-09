@@ -55,7 +55,9 @@ def test_list_my_organizations_matches_rest_minus_contact_email(
     assert "isError" not in result
     structured = result["structuredContent"]
     assert all("contact_email" not in row for row in structured["results"])  # ...and is gone from MCP
-    expected = tools.drop_keys(expected, tools.BY_NAME["list_my_organizations"].drop)
+    expected = tools.drop_keys(
+        expected, tools.BY_NAME["list_my_organizations"].drop, tools.BY_NAME["list_my_organizations"].keep
+    )
     assert structured == expected
     assert result["content"][0]["type"] == "text"
 

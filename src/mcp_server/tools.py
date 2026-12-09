@@ -293,19 +293,20 @@ class CallOutcome:
     preview: bool
 
 
-def drop_keys(data: t.Any, keys: frozenset[str]) -> t.Any:
+def drop_keys(data: t.Any, keys: frozenset[str], keep: frozenset[str] = frozenset()) -> t.Any:
     """Remove every key in ``keys``, and every key starting with a ``DROP_PREFIXES`` entry, at any depth.
 
-    A ``KEEP_KEYS`` entry survives the prefix rule (not an explicit entry in ``keys``).
+    A ``KEEP_KEYS`` or ``keep`` (per-tool) entry survives the prefix rule (not an explicit entry in ``keys``).
     """
     if isinstance(data, dict):
+        kept = KEEP_KEYS | keep
         return {
-            k: drop_keys(v, keys)
+            k: drop_keys(v, keys, keep)
             for k, v in data.items()
-            if k not in keys and (k in KEEP_KEYS or not k.startswith(DROP_PREFIXES))
+            if k not in keys and (k in kept or not k.startswith(DROP_PREFIXES))
         }
     if isinstance(data, list):
-        return [drop_keys(v, keys) for v in data]
+        return [drop_keys(v, keys, keep) for v in data]
     return data
 
 
@@ -381,7 +382,7 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
         return _error(422, "A path argument has an invalid value.")
     if not 200 <= result.status < 300:
         return CallOutcome({"status": result.status, "detail": _detail(result)}, True, result.status, False)
-    out = _with_version(_wrap(drop_keys(result.data, tool.drop)), result.etag)
+    out = _with_version(_wrap(drop_keys(result.data, tool.drop, tool.keep)), result.etag)
     out = budget.fit(out)
     if notice is not None:
         out = {**out, "did": notice}
@@ -455,7 +456,7 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
             # Fail closed: a preview without its facts (count, audience) must not lead to a confirm.
             return CallOutcome({"status": read.status, "detail": _detail(read)}, True, read.status, False)
         status = read.status
-        data = _wrap(drop_keys(read.data, tool.drop))
+        data = _wrap(drop_keys(read.data, tool.drop, tool.keep))
         if url_name == "get_announcement":
             details["audience"] = _audience(data)
         else:

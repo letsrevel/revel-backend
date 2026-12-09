@@ -4,7 +4,7 @@ import datetime
 from uuid import UUID
 
 from ninja import ModelSchema, Schema
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
 from accounts.schema import MinimalRevelUserSchema
 from events.models import WaitlistOffer
@@ -24,7 +24,10 @@ class WaitlistSettingsUpdateSchema(Schema):
     """Partial update payload for waitlist configuration."""
 
     waitlist_open: bool | None = None
-    waitlist_time_window: datetime.timedelta | None = None
+    waitlist_time_window: datetime.timedelta | None = Field(
+        default=None,
+        description="How long an offer stays valid. ISO 8601 duration string (PT24H = 24 hours, P2D = 2 days).",
+    )
     waitlist_batch_size: int | None = None
     waitlist_cutoff_date: AwareDatetime | None = None
     waitlist_lottery_mode: bool | None = None
