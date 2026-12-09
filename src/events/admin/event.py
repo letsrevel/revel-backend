@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
@@ -422,12 +423,28 @@ class EventInvitationAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: 
 
 @admin.register(models.EventRSVP)
 class EventRSVPAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
-    list_display = ["__str__", "user_link", "event_link", "status", "note"]
+    list_display = ["__str__", "event_link", "user_link", "status", "source", "short_note", "created_at", "updated_at"]
     list_select_related = ["user", "event"]
-    list_filter = ["status", ("event", AutocompleteSelectFilter)]
+    list_per_page = 50
+    show_full_result_count = False
+    list_filter = [
+        "status",
+        "source",
+        ("event", AutocompleteSelectFilter),
+        ("event__organization", AutocompleteSelectFilter),
+        "created_at",
+    ]
     list_filter_submit = True
-    search_fields = ["user__username", "event__name"]
+    search_fields = ["user__username", "user__email", "event__name"]
     autocomplete_fields = ["user", "event"]
+    readonly_fields = ["source", "created_at", "updated_at"]
+    date_hierarchy = "created_at"
+    # Set here, not in the model Meta: a Meta ordering would change every EventRSVP queryset in the app.
+    ordering = ["-created_at"]
+
+    @admin.display(description="Note", ordering="note")
+    def short_note(self, obj: models.EventRSVP) -> str:
+        return Truncator(obj.note).chars(60) if obj.note else "—"
 
 
 @admin.register(models.PendingEventInvitation)
