@@ -1,0 +1,117 @@
+"""Markdown fields in Telegram messages (#1782).
+
+The Telegram templates are markdown that ``render_markdown`` turns into HTML, sanitized again by nh3 and
+``sanitize_for_telegram``. Stored markdown fields go into them unescaped (``|safe``): autoescaping them first showed
+inline ``<strong>`` as text and escaped code spans twice (``&amp;amp;``). Plain-text fields stay autoescaped.
+"""
+
+import typing as t
+import uuid
+from unittest.mock import patch
+
+import pytest
+
+from accounts.models import RevelUser
+from notifications.enums import NotificationType
+from notifications.service.channels import telegram
+from notifications.service.channels.telegram import TelegramChannel
+from notifications.tests.test_template_registry_rendering import _make_notification, _sample_context
+
+pytestmark = pytest.mark.django_db
+
+# (notification type, markdown context key, extra context that makes the template show the key)
+MARKDOWN_SLOTS: list[tuple[NotificationType, str, dict[str, t.Any]]] = [
+    (NotificationType.EVENT_OPEN, "event_description", {}),
+    (NotificationType.NEW_EVENT_FROM_FOLLOWED_ORG, "event_description", {}),
+    (NotificationType.NEW_EVENT_FROM_FOLLOWED_SERIES, "event_description", {}),
+    (NotificationType.ORG_ANNOUNCEMENT, "announcement_body", {}),
+    (NotificationType.SUBSCRIPTION_RENEWAL_REMINDER, "payment_instructions", {"is_online": False}),
+    (NotificationType.MEMBERSHIP_PAYMENT_REQUESTED, "payment_instructions", {}),
+    (NotificationType.TICKET_CREATED, "manual_payment_instructions", {"ticket_status": "pending"}),
+    (NotificationType.POTLUCK_ITEM_CREATED, "note", {}),
+    (NotificationType.POTLUCK_ITEM_CREATED_AND_CLAIMED, "note", {}),
+]
+SLOT_IDS = [f"{notification_type.value}-{key}" for notification_type, key, _extra in MARKDOWN_SLOTS]
+
+
+def _telegram_message(
+    user: RevelUser, notification_type: NotificationType, key: str, value: str, extra: dict[str, t.Any]
+) -> str:
+    context = _sample_context(notification_type)
+    for name, sample in context.items():
+        if isinstance(sample, str) and name.endswith(("_start", "_end", "_at", "_date")):
+            context[name] = "2030-01-01T10:00:00+00:00"
+        elif isinstance(sample, str) and name.endswith("_id"):
+            context[name] = str(uuid.uuid4())
+    context.update(extra)
+    context[key] = value
+    notification = _make_notification(user, notification_type, context)
+    # The template path must run: the fallback (notification.body) would make every assertion meaningless.
+    with patch.object(telegram.logger, "warning", side_effect=AssertionError("telegram template fallback used")):
+        return TelegramChannel()._format_telegram_message(notification)
+
+
+@pytest.mark.parametrize(("notification_type", "key", "extra"), MARKDOWN_SLOTS, ids=SLOT_IDS)
+def test_code_span_text_is_escaped_once(
+    nonmember_user: RevelUser, notification_type: NotificationType, key: str, extra: dict[str, t.Any]
+) -> None:
+    """#1782: a code span shows ``a && b`` and ``<div>`` as typed (one escape level for Telegram's HTML)."""
+    message = _telegram_message(nonmember_user, notification_type, key, "Run `a && b` and `<div>` now", extra)
+
+    assert "<code>a &amp;&amp; b</code>" in message
+    assert "<code>&lt;div&gt;</code>" in message
+    assert "&amp;amp;" not in message
+
+
+@pytest.mark.parametrize(("notification_type", "key", "extra"), MARKDOWN_SLOTS, ids=SLOT_IDS)
+def test_inline_strong_and_em_are_formatting(
+    nonmember_user: RevelUser, notification_type: NotificationType, key: str, extra: dict[str, t.Any]
+) -> None:
+    """Inline ``<strong>``/``<em>`` stored in a markdown field render as bold/italic, not as literal tags."""
+    message = _telegram_message(
+        nonmember_user, notification_type, key, "a <strong>bold</strong> and <em>soft</em> **md**", extra
+    )
+
+    assert "<strong>bold</strong>" in message
+    assert "<em>soft</em>" in message
+    assert "<strong>md</strong>" in message
+    assert "&lt;strong&gt;" not in message
+
+
+ATTACKS = [
+    "<script>alert(1)</script>",
+    '<a href="https://example.com" onclick="alert(1)">x</a>',
+    '<a href="javascript:alert(1)">x</a>',
+    "[x](javascript:alert(1))",
+    "<img src=x onerror=alert(1)>",
+    "<div>boxed</div>",
+    "<iframe src=https://example.com></iframe>",
+]
+
+
+@pytest.mark.parametrize("attack", ATTACKS)
+@pytest.mark.parametrize(("notification_type", "key", "extra"), MARKDOWN_SLOTS, ids=SLOT_IDS)
+def test_disallowed_html_is_removed(
+    nonmember_user: RevelUser,
+    notification_type: NotificationType,
+    key: str,
+    extra: dict[str, t.Any],
+    attack: str,
+) -> None:
+    """Unescaped markdown is still sanitized: no script, event handler, javascript: link or unsupported tag."""
+    message = _telegram_message(nonmember_user, notification_type, key, f"before {attack} after", extra).lower()
+
+    for forbidden in ("<script", "onclick", "onerror", 'href="javascript', "<img", "<div", "<iframe"):
+        assert forbidden not in message
+    assert "before" in message
+    assert "after" in message
+
+
+def test_plain_text_field_stays_escaped(nonmember_user: RevelUser) -> None:
+    """A plain-text field (the event location) is not markdown: its tags stay literal text."""
+    message = _telegram_message(
+        nonmember_user, NotificationType.EVENT_OPEN, "event_location", "<strong>Main hall</strong>", {}
+    )
+
+    assert "&lt;strong&gt;Main hall&lt;/strong&gt;" in message
+    assert "<strong>Main hall</strong>" not in message

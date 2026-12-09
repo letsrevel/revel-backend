@@ -11,7 +11,7 @@
 {% if context.actor_name %}• {% trans "Added and claimed by:" %} {{ context.actor_name }}{% endif %}
 
 {% if context.note %}
-<b>{% trans "Description:" %}</b> {{ context.note }}
+<b>{% trans "Description:" %}</b> {{ context.note|safe }}
 {% endif %}
 
 <a href="{{ context.event_url }}">{% trans "View Potluck List" %}</a>

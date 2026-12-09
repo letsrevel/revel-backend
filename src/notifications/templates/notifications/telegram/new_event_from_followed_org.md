@@ -5,7 +5,7 @@
 {% if context.event_location %}📍 {{ context.event_location }}{% endif %}
 
 {% if context.event_description %}
-{{ context.event_description|truncatewords:50 }}
+{{ context.event_description|truncatewords:50|safe }}
 {% endif %}
 
 <a href="{{ context.event_url }}">{% trans "View Event" %}</a>
