@@ -9575,3 +9575,6 @@ msgstr "Profil, Branding, Tags, Veranstaltungsorte, Sitzpläne und Ressourcen de
 
 msgid "This tier has tickets and cannot be deleted. Pause its sales or hide it instead."
 msgstr "Diese Ticket-Stufe hat Tickets und kann nicht gelöscht werden. Pausiere stattdessen ihren Verkauf oder blende sie aus."
+
+msgid "The retake cooldown cannot be negative."
+msgstr "Die Wartezeit für eine Wiederholung darf nicht negativ sein."

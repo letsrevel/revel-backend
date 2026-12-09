@@ -9504,3 +9504,6 @@ msgstr "Editar el perfil, la marca, las etiquetas, los lugares, los planos de as
 
 msgid "This tier has tickets and cannot be deleted. Pause its sales or hide it instead."
 msgstr "Este tipo de entrada tiene entradas y no se puede eliminar. Pausa sus ventas u ocúltalo."
+
+msgid "The retake cooldown cannot be negative."
+msgstr "La espera antes de un nuevo intento no puede ser negativa."
