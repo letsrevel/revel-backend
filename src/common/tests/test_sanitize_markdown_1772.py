@@ -136,7 +136,7 @@ X = "<img src=x onerror=alert(1)>"
         "```\nif a<b && c>d:\n    print('<div>')\n```",
         "~~~python\nx = '<script>'\n~~~\n\nafter",
         "# Title `<h1>`\n\n- item `<li>`\n> quote `<q>`",
-        "| a | b |\n|---|---|\n| `<td>` | 1 < 2 |",
+        "| a | b |\n|---|---|\n| `<td>` | 2 > 1 |",
         "[link](https://example.com) and `<a>`",
         # Code is shown as text by every renderer, even when it holds markup.
         f"`{X}`",
@@ -145,6 +145,11 @@ X = "<img src=x onerror=alert(1)>"
 )
 def test_code_and_autolinks_are_stored_as_typed(text: str) -> None:
     assert sanitize_markdown(text) == text
+
+
+def test_plain_less_than_is_still_stored_as_typed() -> None:
+    """A "<" outside code turns the fast path off, but the normal path keeps plain text as typed."""
+    assert sanitize_markdown("1 < 2 and `x`") == "1 < 2 and `x`"
 
 
 def test_unclosed_fence_takes_the_normal_path() -> None:
@@ -189,6 +194,9 @@ def test_unclosed_fence_takes_the_normal_path() -> None:
         f'[x]: /u "\n```\n"\n{X}\n```',
         # Autolinks with a scheme that is not allowed, or that take a backtick.
         "<javascript:alert(1)>",
+        # An autolink the detector does not mask (a backtick in the address) pairs backticks differently.
+        f"<`@x.co> `y` {X} `",
+        "<1`@x.co> `y` <script>alert(1)</script> `",
         f"<https://a`> `{X}`",
     ],
 )

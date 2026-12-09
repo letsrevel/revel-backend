@@ -172,7 +172,6 @@ _EMAIL_AUTOLINK_RE = re.compile(
 )
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _URL_INTO_BACKTICK_RE = re.compile(r"(?:://|www\.)[^\s`]*`", re.IGNORECASE)  # marked's bare-URL link eats the "`"
-_TAG_START_RE = re.compile(r"<[A-Za-z/!?]")
 _OTHER_ENTITY_RE = re.compile(r"&(?:#|(?!(?:amp|lt|gt);)[A-Za-z][A-Za-z0-9]*;)")
 
 
@@ -243,7 +242,8 @@ def _masked_code_and_autolinks(text: str) -> str | None:
 def _keeps_code_as_typed(text: str) -> bool:
     """True when the text can be stored as typed: outside its code and autolinks it is plain, nh3-stable text."""
     masked = _masked_code_and_autolinks(text)
-    if masked is None or _TAG_START_RE.search(masked) or _OTHER_ENTITY_RE.search(masked):
+    # Any "<" left outside the masks could start an autolink or tag that pairs backticks differently: off.
+    if masked is None or "<" in masked or _OTHER_ENTITY_RE.search(masked):
         return False
     return _sanitize_markdown_text(masked) == masked
 
