@@ -70,7 +70,7 @@ class EventAdminWaitlistOffersController(EventAdminBaseController):
         event.save(update_fields=list(update_data.keys()))
         if was_open and event.waitlist_open is False:
             revoke_all_pending_offers(event.id)
-        return self._with_etag(event)
+        return self._with_etag(event, reload=True)
 
     @route.get(
         "/waitlist-offers",

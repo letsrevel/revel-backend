@@ -512,3 +512,12 @@ def test_edit_event_exposes_version_as_a_header_argument() -> None:
     spec = tools._spec("edit_event", "PUT")
     assert spec.location["version"] == "header"
     assert "version" not in spec.required
+
+
+def test_fit_keeps_version_when_only_scalar_fields_survive() -> None:
+    """A result that does not fit even with one item per list keeps ``version`` for ``If-Match`` (#1777)."""
+    big = {"id": "e", "version": "1733700000123456", "venue": {"metadata": {f"k{i}": i for i in range(6_000)}}}
+    out = budget.fit(big)
+    assert out["output_truncated"] is True
+    assert "venue" not in out
+    assert out["version"] == "1733700000123456"

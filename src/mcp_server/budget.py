@@ -9,8 +9,8 @@ MAX_CHARS = 40_000
 CAPS = (8000, 4000, 2000, 1000, 500, 250, 120)
 """Longest text kept per string field, tried in turn until the result fits."""
 
-KEEP = frozenset({"id", "slug", "url", "next", "previous", "count", "page"})
-"""Fields never cut: identifiers and pagination."""
+KEEP = frozenset({"id", "slug", "url", "next", "previous", "count", "page", "version"})
+"""Fields never cut: identifiers, pagination and the ``version`` for ``If-Match`` (#1777)."""
 
 OVER = (
     "The result is over 40,000 characters even with long texts cut, so lists were shortened and some items are "

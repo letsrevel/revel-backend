@@ -203,3 +203,34 @@ def test_cors_preflight_allows_if_match_and_exposes_etag(
         reverse("api:get_event_admin", kwargs={"event_id": event.pk}), headers={"Origin": "https://frontend.example"}
     )
     assert "etag" in get["Access-Control-Expose-Headers"].lower()
+
+
+@pytest.mark.parametrize("route", ["slug", "schedule"])
+def test_partial_write_returns_the_row_it_tags(
+    organization_owner_client: Client, event: Event, route: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another editor's change between the load and the save is in the body, so the tag cannot vouch for stale data."""
+    from events.service import event_service
+
+    name = "update_slug" if route == "slug" else "update_event_schedule"
+    original = getattr(event_service, name)
+
+    def concurrent_edit_then_save(target: Event, *args: t.Any, **kwargs: t.Any) -> Event:
+        Event.objects.filter(pk=target.pk).update(name="Changed by another editor")
+        return t.cast(Event, original(target, *args, **kwargs))
+
+    monkeypatch.setattr(event_service, name, concurrent_edit_then_save)
+    if route == "slug":
+        url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
+        response = organization_owner_client.patch(
+            url, data=orjson.dumps({"slug": "fresh-slug"}), content_type="application/json"
+        )
+    else:
+        url = reverse("api:update_event_schedule", kwargs={"event_id": event.pk})
+        response = organization_owner_client.put(
+            url, data=orjson.dumps({"sessions": []}), content_type="application/json"
+        )
+    assert response.status_code == 200, response.content
+    assert response.json()["name"] == "Changed by another editor"
+    event.refresh_from_db()
+    assert response["ETag"] == etag_for(event)

@@ -45,7 +45,7 @@ def compute_content_hash(held_pass: HeldSeriesPass) -> str:
     ]
     links = held_pass.series_pass.tier_links.select_related("event").order_by("event_id")
     for link in links:
-        # Status by value (#1494): a cancel saves with update_fields, so updated_at does not change.
+        # Status by value (#1494): a write that skips save() (QuerySet.update) does not change updated_at.
         parts.append(f"{link.event_id}:{link.event.updated_at.isoformat()}:{link.event.status}")
         if link.event.is_open_ended:  # hides the end (#1722); older caches of timed events stay valid
             parts.append(f"{link.event_id}:open-ended")

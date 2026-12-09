@@ -224,15 +224,18 @@ class TestHolderViews:
 def test_cancel_invalidates_cached_pass_files(
     series_pass: SeriesPass, three_upcoming: list[Event], revel_user: RevelUser
 ) -> None:
-    """The cancel paths save with ``update_fields=["status", ...]``, so ``updated_at`` stays the same."""
+    """The status is hashed by value (#1494), so a status write that keeps ``updated_at`` still invalidates.
+
+    A status save now also writes ``updated_at`` (Event opts in to ``version_exempt_fields``, #1777). A
+    ``QuerySet.update`` keeps it, so the test uses one to check the status part of the hash alone.
+    """
     held_pass = SeriesPassPurchaseService(series_pass, revel_user).purchase()
     assert isinstance(held_pass, HeldSeriesPass)
     before = series_pass_file_service.compute_content_hash(held_pass)
     event = three_upcoming[0]
     old_updated_at = event.updated_at
 
-    event.status = CANCELLED
-    event.save(update_fields=["status"])
+    Event.objects.filter(pk=event.pk).update(status=CANCELLED)
 
     event.refresh_from_db()
     assert event.updated_at == old_updated_at

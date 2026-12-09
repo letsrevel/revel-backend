@@ -119,7 +119,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         try:
-            return self._with_etag(event_service.update_slug(event, payload.slug))
+            return self._with_etag(event_service.update_slug(event, payload.slug), reload=True)
         except event_service.SlugAlreadyExistsError as exc:
             raise HttpError(400, str(event_service.SLUG_ALREADY_EXISTS_MESSAGE)) from exc
 
@@ -136,7 +136,7 @@ class EventAdminCoreController(EventAdminBaseController):
         in the given order. Times are relative offsets (minutes) from the event start.
         """
         event = self.get_one(event_id)
-        return self._with_etag(event_service.update_event_schedule(event, payload.sessions))
+        return self._with_etag(event_service.update_event_schedule(event, payload.sessions), reload=True)
 
     @route.post(
         "/duplicate",
@@ -268,7 +268,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Upload logo to event."""
         event = self.get_one(event_id)
         event = safe_save_uploaded_file(instance=event, field="logo", file=logo, uploader=self.user())
-        return self._with_etag(event)
+        return self._with_etag(event, reload=True)
 
     @route.post(
         "/upload-cover-art",
@@ -280,7 +280,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Upload cover art to event."""
         event = self.get_one(event_id)
         event = safe_save_uploaded_file(instance=event, field="cover_art", file=cover_art, uploader=self.user())
-        return self._with_etag(event)
+        return self._with_etag(event, reload=True)
 
     @route.delete(
         "/delete-logo",
@@ -292,7 +292,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete logo and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "logo")
-        self._with_etag(event)  # the current version (a removal saved updated_at on this instance)
+        self._with_etag(event, reload=True)
         return 204, None
 
     @route.delete(
@@ -305,7 +305,7 @@ class EventAdminCoreController(EventAdminBaseController):
         """Delete cover art and its derivatives from event."""
         event = self.get_one(event_id)
         delete_image_with_derivatives(event, "cover_art")
-        self._with_etag(event)  # the current version (a removal saved updated_at on this instance)
+        self._with_etag(event, reload=True)
         return 204, None
 
     @route.post(
