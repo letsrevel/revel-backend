@@ -305,24 +305,27 @@ def unschedule_announcement(announcement: Announcement) -> Announcement:
     """Revert a SCHEDULED announcement to DRAFT and clear its schedule.
 
     Args:
-        announcement: Scheduled announcement to revert.
+        announcement: Scheduled announcement to revert. Its status is re-checked on the locked row.
 
     Returns:
-        The reverted draft announcement.
+        The reverted draft announcement, freshly loaded from the locked row.
 
     Raises:
         ValueError: If the announcement is not scheduled.
     """
-    if announcement.status != Announcement.AnnouncementStatus.SCHEDULED:
-        raise ValueError(str(_("Only scheduled announcements can be unscheduled")))
+    with transaction.atomic():
+        # Lock the row: the beat sweep and send_announcement write status/sent_at concurrently.
+        locked = Announcement.objects.select_for_update().get(pk=announcement.pk)
+        if locked.status != Announcement.AnnouncementStatus.SCHEDULED:
+            raise ValueError(str(_("Only scheduled announcements can be unscheduled")))
 
-    announcement.status = Announcement.AnnouncementStatus.DRAFT
-    announcement.scheduled_at = None
-    announcement.schedule_anchor = None
-    announcement.schedule_offset_minutes = None
-    announcement.save()
-    logger.info("announcement_unscheduled", announcement_id=str(announcement.id))
-    return announcement
+        locked.status = Announcement.AnnouncementStatus.DRAFT
+        locked.scheduled_at = None
+        locked.schedule_anchor = None
+        locked.schedule_offset_minutes = None
+        locked.save(update_fields=["status", "scheduled_at", "schedule_anchor", "schedule_offset_minutes"])
+    logger.info("announcement_unscheduled", announcement_id=str(locked.id))
+    return locked
 
 
 def get_recipients(announcement: Announcement) -> QuerySet[RevelUser]:

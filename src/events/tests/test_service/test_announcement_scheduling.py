@@ -131,6 +131,23 @@ class TestUnscheduleAnnouncement:
         with pytest.raises(ValueError):
             announcement_service.unschedule_announcement(draft)
 
+    def test_unschedule_rejects_stale_instance_already_sent(self, draft: Announcement) -> None:
+        """A sweep that sent the announcement after the load must not be reverted to draft."""
+        announcement_service.schedule_announcement(
+            draft,
+            schedule_anchor=Announcement.ScheduleAnchor.EVENT_END,
+            schedule_offset_minutes=60,
+        )
+        sent_at = timezone.now()
+        Announcement.objects.filter(pk=draft.pk).update(status=Announcement.AnnouncementStatus.SENT, sent_at=sent_at)
+
+        with pytest.raises(ValueError):
+            announcement_service.unschedule_announcement(draft)
+
+        row = Announcement.objects.get(pk=draft.pk)
+        assert row.status == Announcement.AnnouncementStatus.SENT
+        assert row.sent_at == sent_at
+
 
 class TestUpdateScheduledGuards:
     def test_clearing_event_on_relative_schedule_raises_valueerror(
