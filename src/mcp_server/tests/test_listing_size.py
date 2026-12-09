@@ -9,7 +9,7 @@ from django.test.utils import override_settings
 
 from mcp_server import tools
 
-#: Compact JSON bytes of ``tools/list`` with every tool visible (measured 150,644 on 2026-12-09; ~5% headroom).
+#: Compact JSON bytes of ``tools/list`` with every tool visible (measured 150,643 on 2026-12-09; ~5% headroom).
 MAX_LIST_BYTES = 158_000
 
 
@@ -114,18 +114,11 @@ def _duration_fields(node: t.Any, in_names: bool = False) -> list[tuple[str, dic
 
 
 @override_settings(MCP_WRITE_TOOLS=True)
-def test_duration_inputs_name_the_format_their_schema_allows() -> None:
-    """A duration input says how to write it, in a form its advertised schema allows.
-
-    A schema with an integer branch takes seconds (the create route parses only seconds); a string-only schema
-    takes an ISO 8601 duration string. Some hosts validate arguments against the schema before the call.
-    """
+def test_duration_inputs_name_the_iso_format() -> None:
+    """Every duration input says it takes an ISO 8601 duration string: the form its schema advertises."""
     seen: set[str] = set()
     for tool in tools.visible_tools():
         for name, schema in _duration_fields(tool.listing()["inputSchema"]):
-            description = schema.get("description", "")
-            takes_int = any(m.get("type") == "integer" for m in [schema, *schema.get("anyOf", [])])
-            expected = "seconds" if takes_int else "ISO 8601 duration string"
-            assert expected in description, (tool.name, name, description)
+            assert "ISO 8601 duration string" in schema.get("description", ""), (tool.name, name)
             seen.add(name)
     assert {"check_in_opens_offset", "check_in_closes_offset", "max_submission_age", "can_retake_after"} <= seen
