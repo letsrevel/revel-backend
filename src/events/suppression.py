@@ -8,6 +8,7 @@ not applied globally.
 import typing as t
 from contextlib import contextmanager
 from contextvars import ContextVar
+from uuid import UUID
 
 __all__ = [
     "is_default_tier_creation_suppressed",
@@ -16,8 +17,10 @@ __all__ = [
     "is_outbound_events_suppressed",
     "suppress_default_tier_creation",
     "suppress_event_notifications",
+    "suppress_event_notifications_to",
     "suppress_membership_granted",
     "suppress_outbound_events",
+    "user_with_event_notifications_suppressed",
 ]
 
 _suppress_default_tier_creation: ContextVar[bool] = ContextVar("_suppress_default_tier_creation", default=False)
@@ -27,6 +30,8 @@ _suppress_event_notifications: ContextVar[bool] = ContextVar("_suppress_event_no
 _suppress_membership_granted: ContextVar[bool] = ContextVar("_suppress_membership_granted", default=False)
 
 _suppress_outbound_events: ContextVar[bool] = ContextVar("_suppress_outbound_events", default=False)
+
+_suppress_event_notifications_to: ContextVar[UUID | None] = ContextVar("_suppress_event_notifications_to", default=None)
 
 
 def is_default_tier_creation_suppressed() -> bool:
@@ -42,6 +47,11 @@ def is_event_notifications_suppressed() -> bool:
 def is_membership_granted_suppressed() -> bool:
     """Return whether MEMBERSHIP_GRANTED is suppressed for access rows saved in this context."""
     return _suppress_membership_granted.get()
+
+
+def user_with_event_notifications_suppressed() -> UUID | None:
+    """Return the user who made the event change saved in this context, or ``None`` (admin, Celery, scripts)."""
+    return _suppress_event_notifications_to.get()
 
 
 def is_outbound_events_suppressed() -> bool:
@@ -100,3 +110,17 @@ def suppress_outbound_events() -> t.Iterator[None]:
         yield
     finally:
         _suppress_outbound_events.reset(token)
+
+
+@contextmanager
+def suppress_event_notifications_to(user_id: UUID | None) -> t.Iterator[None]:
+    """Send no EVENT_OPEN or EVENT_UPDATED to the user who changes an event in this context (#1769).
+
+    The editor knows about their own change; other staff and participants are still notified. ``None`` (no known
+    editor) suppresses nothing.
+    """
+    token = _suppress_event_notifications_to.set(user_id)
+    try:
+        yield
+    finally:
+        _suppress_event_notifications_to.reset(token)

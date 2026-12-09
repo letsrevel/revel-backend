@@ -88,6 +88,7 @@ def test_free_tenant_org_has_an_rsvp_event_and_a_free_ticket_event(command: Comm
     assert tier.name == "Free Ticket"
     assert tier.payment_method == TicketTier.PaymentMethod.FREE
     assert tier.price == 0
+    assert tier.sales_paused is False  # the renamed default tier is on sale for the E2E journeys (#1766)
 
 
 def test_paid_tenant_org_uses_the_platform_stripe_account(command: Command) -> None:

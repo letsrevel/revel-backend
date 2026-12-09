@@ -85,6 +85,10 @@ OAUTH2_PROVIDER = {
     "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
     # Deploy-check gate only; it flags any "http" in the schemes list, which loopback needs.
     "COMPLIANT_BCP_RFC9700_REDIRECT_URI_SCHEME": False,
+    # RFC 8414 metadata lists only the grants an app can use: OAuthApplication.clean() allows only the
+    # authorization-code grant, and refresh is not a separate grant type in DOT. DOT's default list also
+    # names device_code and client_credentials, which have no endpoint or app here (#1773).
+    "OAUTH2_GRANT_TYPES_SUPPORTED": ["authorization_code", "refresh_token"],
     "DCR_ENABLED": _ENABLED,
     "DCR_REGISTRATION_PERMISSION_CLASSES": ("oauth2_provider.dcr.AllowAllDCRPermission",),
     "OAUTH2_PROTECTED_RESOURCE_IDENTIFIER": OAUTH_ISSUER,

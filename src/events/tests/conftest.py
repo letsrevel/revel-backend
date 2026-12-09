@@ -74,7 +74,7 @@ def staff_member(organization: Organization, organization_staff_user: RevelUser)
 
 @pytest.fixture
 def event(organization: Organization, event_series: EventSeries) -> Event:
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Event",
         slug="event",
@@ -86,6 +86,8 @@ def event(organization: Organization, event_series: EventSeries) -> Event:
         status="open",
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
@@ -135,8 +137,8 @@ def organization_membership(organization: Organization, member_user: RevelUser) 
 # --- Event and Tier Fixtures ---
 @pytest.fixture
 def public_event(organization: Organization, next_week: datetime) -> Event:
-    """A standard public event."""
-    return Event.objects.create(
+    """A standard public event, with its default tier on sale."""
+    event = Event.objects.create(
         organization=organization,
         name="Public Event",
         slug="Public-Event",
@@ -149,12 +151,15 @@ def public_event(organization: Organization, next_week: datetime) -> Event:
         accept_invitation_requests=True,
         requires_ticket=True,
     )
+    # The signal creates the default tier with sales paused (#1766); these tests buy from it.
+    event.ticket_tiers.update(sales_paused=False)
+    return event
 
 
 @pytest.fixture
 def private_event(organization: Organization, next_week: datetime) -> Event:
     """A private, invite-only event."""
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Private Event",
         slug="Private-Event",
@@ -167,12 +172,14 @@ def private_event(organization: Organization, next_week: datetime) -> Event:
         accept_invitation_requests=True,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
 def members_only_event(organization: Organization, next_week: datetime) -> Event:
     """A members-only event."""
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Members Only Event",
         slug="Members-Only-Event",
@@ -183,6 +190,8 @@ def members_only_event(organization: Organization, next_week: datetime) -> Event
         end=next_week + timedelta(days=1),
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

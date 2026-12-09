@@ -7,6 +7,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.contrib.admin.models import DELETION, LogEntry
 from django.db import connection
 from django.db.models import F
 from django.test.client import Client
@@ -15,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from events.admin.ticket import TicketTierAdmin
 from events.models import Event, EventSeries, HeldSeriesPass, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.models.discount_code import DiscountCode
 from events.service import discount_code_service, event_update_service, pending_checkout, ticket_service
@@ -163,6 +165,40 @@ class TestAdminDeletes:
         assert not TicketTier.objects.filter(pk=tier.pk).exists()
         expire.assert_called_once_with("cs_tier", stripe_account="acct_connected")
         assert _used(code) == 0
+
+    @pytest.mark.parametrize("via", ["delete_view", "delete_selected"])
+    def test_ticket_tier_with_a_sold_ticket_is_refused(
+        self, admin_client: Client, tier: TicketTier, member_user: RevelUser, via: str
+    ) -> None:
+        """The admin delete goes through the same rule as the API: the tier and its paid ticket stay (#1776)."""
+        sold = _checkout(tier, member_user, "cs_paid", status=Payment.PaymentStatus.SUCCEEDED)
+        with patch(EXPIRE):
+            if via == "delete_view":
+                response = _delete_view(admin_client, "tickettier", tier.pk)
+            else:
+                response = _bulk(admin_client, "tickettier", "delete_selected", [tier.pk], post="yes")
+
+        assert TicketTier.objects.filter(pk=tier.pk).exists()
+        assert Ticket.objects.filter(pk=sold.pk).exists()
+        # Django's "cannot delete" page lists the tier as protected: no success message, no deletion log entry.
+        assert "cannot be deleted" in response.content.decode()
+        assert not any("deleted" in message.lower() and "success" in message.lower() for message in _messages(response))
+        assert not LogEntry.objects.filter(object_id=str(tier.pk), action_flag=DELETION).exists()
+
+    def test_ticket_sold_after_the_confirmation_page_still_refuses_the_delete(
+        self, admin_client: Client, tier: TicketTier, member_user: RevelUser
+    ) -> None:
+        """A sale that commits after the protected check: no success, and the deletion LogEntry rolls back."""
+        _checkout(tier, member_user, "cs_late", status=Payment.PaymentStatus.SUCCEEDED)
+        with (
+            patch.object(TicketTierAdmin, "get_deleted_objects", return_value=([], {}, set(), [])),
+            patch(EXPIRE),
+        ):
+            response = admin_client.post(reverse("admin:events_tickettier_delete", args=[tier.pk]), {"post": "yes"})
+
+        assert response.status_code == 403
+        assert TicketTier.objects.filter(pk=tier.pk).exists()
+        assert not LogEntry.objects.filter(object_id=str(tier.pk), action_flag=DELETION).exists()
 
     @pytest.mark.parametrize("via", ["delete_view", "delete_selected"])
     def test_event_series_delete(

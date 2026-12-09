@@ -275,6 +275,7 @@ def lock_for_cascade_delete(
     tiers: QuerySet[TicketTier] | None = None,
     parents: t.Sequence[QuerySet[t.Any]] = (),
     passes: QuerySet[SeriesPass] | None = None,
+    lock_tickets: bool = False,
 ) -> None:
     """End the unfinished checkouts of ``tickets`` that a delete is about to cascade away.
 
@@ -293,7 +294,9 @@ def lock_for_cascade_delete(
        committed in between. A reservation locks its tier before it inserts, so after this no new Payment
        row can appear for these tiers;
     4. the Payment rows again, for the rows that a reservation committed between steps 1 and 3;
-    5. the Ticket and DiscountCode rows (``release_uses_of_pending_tickets``) to give back the discount uses.
+    5. the Ticket and DiscountCode rows (``release_uses_of_pending_tickets``) to give back the discount uses. With
+       ``lock_tickets``, every row of ``tickets`` is locked first (pk order), so the caller can read their
+       statuses under the lock and the tickets are locked in one pass, before the DiscountCode rows.
 
     After commit, the open Stripe Checkout sessions of the unfinished payments are expired: without their
     Payment rows a later ``checkout.session.completed`` has nothing to reconcile. A session stamp on a locked
@@ -313,12 +316,15 @@ def lock_for_cascade_delete(
         parents: The parent rows that the delete removes, in lock order.
         passes: The series passes that the delete removes (a series or an organization delete). Only used
             with ``tiers``.
+        lock_tickets: Lock every row of ``tickets`` (pk order) before the discount release.
     """
     sessions_by_account = _lock_unfinished_sessions(tickets)
     if tiers is not None:
         _lock_delete_scope(passes, tiers, parents)
         for account_id, session_ids in _lock_unfinished_sessions(tickets).items():
             sessions_by_account[account_id] |= session_ids
+    if lock_tickets:
+        _lock_rows(tickets)
     discount_code_service.release_uses_of_pending_tickets(tickets)
     if not sessions_by_account:
         return

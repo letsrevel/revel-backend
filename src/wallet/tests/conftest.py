@@ -276,7 +276,7 @@ def event(organization: t.Any) -> t.Any:
     from events.models import Event
 
     now = timezone.now()
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Wallet Test Event",
         slug="wallet-test-event",
@@ -289,6 +289,8 @@ def event(organization: t.Any) -> t.Any:
         requires_ticket=True,
         address="123 Test Street",
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

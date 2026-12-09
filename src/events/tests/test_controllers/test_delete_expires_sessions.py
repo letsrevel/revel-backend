@@ -191,11 +191,10 @@ class TestTicketTierDelete:
     ) -> None:
         tier = _tier(event)
         _checkout(tier, member_user, "cs_tier", code=code)
-        # A confirmed ticket keeps its use (it is cascaded too, as before).
-        _checkout(tier, member_user, "cs_tier_paid", status=Payment.PaymentStatus.SUCCEEDED, code=code)
-        # A checkout of another tier of the same event stays open and keeps its use.
+        # A checkout of another tier of the same event stays open and keeps its use. (A tier with a confirmed
+        # ticket cannot be deleted at all, #1776.)
         _checkout(_tier(event, "Other tier"), member_user, "cs_other_tier", code=code)
-        assert _used(code) == 3
+        assert _used(code) == 2
 
         url = reverse("api:delete_ticket_tier", kwargs={"event_id": event.pk, "tier_id": tier.pk})
         with patch(EXPIRE) as expire:
@@ -206,7 +205,7 @@ class TestTicketTierDelete:
         assert response.status_code == 204, response.content
         assert not TicketTier.objects.filter(pk=tier.pk).exists()
         assert expire.call_args_list == [call("cs_tier", stripe_account="acct_connected")]
-        assert _used(code) == 2
+        assert _used(code) == 1
 
 
 class TestEventSeriesDelete:

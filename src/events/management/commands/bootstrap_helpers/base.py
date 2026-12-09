@@ -1,6 +1,7 @@
 # src/events/management/commands/bootstrap_helpers/base.py
 """Base classes and shared state for bootstrap helpers."""
 
+import datetime
 from dataclasses import dataclass, field
 
 from faker import Faker
@@ -45,3 +46,14 @@ class BootstrapState:
         self.cities["london"] = london
         self.cities["berlin"] = berlin
         self.cities["tokyo"] = tokyo
+
+
+def open_default_tiers(since: datetime.datetime) -> None:
+    """Put the default tiers of the events created since ``since`` on sale.
+
+    The ``post_save`` signal creates the default "General Admission" tier with sales paused (#1766). Seed data
+    (and the frontend E2E suite that runs on it) buys from it, as an organizer would after resuming sales.
+    """
+    events_models.TicketTier.objects.filter(
+        name=events_models.DEFAULT_TICKET_TIER_NAME, event__created_at__gte=since, sales_paused=True
+    ).update(sales_paused=False)

@@ -9501,3 +9501,6 @@ msgstr "El propietario de la organización debe revisar este destino y activarlo
 
 msgid "Edit your organization's profile, branding, tags, venues, seating layouts and resources"
 msgstr "Editar el perfil, la marca, las etiquetas, los lugares, los planos de asientos y los recursos de tu organización"
+
+msgid "This tier has tickets and cannot be deleted. Pause its sales or hide it instead."
+msgstr "Este tipo de entrada tiene entradas y no se puede eliminar. Pausa sus ventas u ocúltalo."

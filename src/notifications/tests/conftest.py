@@ -133,7 +133,7 @@ def organization(regular_user: RevelUser) -> Organization:
 def public_event(organization: Organization) -> Event:
     """A public event for testing."""
     next_week = timezone.now() + timedelta(days=7)
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Public Event",
         slug="public-event",
@@ -146,6 +146,8 @@ def public_event(organization: Organization) -> Event:
         accept_invitation_requests=True,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture
@@ -194,7 +196,7 @@ def ticket_organization(ticket_holder: RevelUser) -> Organization:
 def ticket_event(ticket_organization: Organization) -> Event:
     """Event for ticket tests."""
     next_week = timezone.now() + timedelta(days=7)
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=ticket_organization,
         name="Ticket Event",
         slug="ticket-event",
@@ -206,6 +208,8 @@ def ticket_event(ticket_organization: Organization) -> Event:
         end=next_week + timedelta(hours=3),
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

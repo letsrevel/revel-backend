@@ -41,9 +41,9 @@ The following notification types are supported across all channels:
 | Type | Description |
 |---|---|
 | `event_cancelled` | An event the user RSVP'd to has been cancelled |
-| `event_open` | An event is now open for registration |
+| `event_open` | An event is now open for registration. The user who published it gets none (#1769) |
 | `event_reminder` | Reminder before an upcoming event |
-| `event_updated` | Event details have changed |
+| `event_updated` | Event details have changed. None for a draft event, and none to the user who made the change (#1769) |
 | `event_refund_summary` | A bulk cancel-and-refund sweep on a cancelled event finished (staff only) |
 
 ### Invitation & Membership

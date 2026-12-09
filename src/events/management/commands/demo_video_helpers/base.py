@@ -182,8 +182,13 @@ def drop_default_ticket_tier(event: events_models.Event) -> None:
 
 
 def upsert_ticket_tier(event: events_models.Event, name: str, **defaults: t.Any) -> events_models.TicketTier:
-    """Create or refresh a ticket tier, keyed on ``(event, name)``."""
-    tier, _ = events_models.TicketTier.objects.update_or_create(event=event, name=name, defaults=defaults)
+    """Create or refresh a ticket tier on sale, keyed on ``(event, name)``.
+
+    The signal creates the default tier with sales paused (#1766); the demo sells from it.
+    """
+    tier, _ = events_models.TicketTier.objects.update_or_create(
+        event=event, name=name, defaults={"sales_paused": False, **defaults}
+    )
     return tier
 
 

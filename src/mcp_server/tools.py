@@ -11,12 +11,14 @@ import copy
 import functools
 import json
 import typing as t
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from django.conf import settings
 from django.http import HttpRequest
 from django.urls import NoReverseMatch
 
+from events.suppression import suppress_default_tier_creation
 from mcp_server import budget
 from mcp_server.catalog import CATALOG
 from mcp_server.catalog.base import DROP_PREFIXES
@@ -288,16 +290,18 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
     query = {k: v for k, v in merged.items() if spec.location[k] == "query" and v is not None}
     body = {k: v for k, v in merged.items() if spec.location[k] == "body"} if spec.has_body else None
     try:
-        result = dispatch(
-            request,
-            url_name=tool.url_name,
-            method=tool.method,
-            path_kwargs=path_kwargs,
-            query=query,
-            body=body,
-            anonymous=tool.anonymous,
-            write=tool.write,
-        )
+        # The assistant adds its own tiers: no MCP write creates the default "General Admission" tier (#1766).
+        with suppress_default_tier_creation() if tool.write else nullcontext():
+            result = dispatch(
+                request,
+                url_name=tool.url_name,
+                method=tool.method,
+                path_kwargs=path_kwargs,
+                query=query,
+                body=body,
+                anonymous=tool.anonymous,
+                write=tool.write,
+            )
     except NoReverseMatch:
         return _error(422, "A path argument has an invalid value.")
     if not 200 <= result.status < 300:

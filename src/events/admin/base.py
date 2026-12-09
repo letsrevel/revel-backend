@@ -440,7 +440,8 @@ class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore
     formset = TicketTierFormSet
     form = EditGuardForm
     extra = 1
-    # No inline delete: it would call ``obj.delete()`` and skip ``ticket_service.delete_ticket_tier`` (#1499).
+    # No inline delete: it would call ``obj.delete()`` and skip
+    # ``ticket_tier_deletion_service.delete_ticket_tier`` (#1499).
     can_delete = False
     readonly_fields = ["quantity_sold"]  # only the ticket services change the count (#1594)
     # raw_id: plain <select>s here enumerate every venue/sector/membership-tier in the DB

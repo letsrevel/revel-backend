@@ -9572,3 +9572,6 @@ msgstr "Der Inhaber der Organisation muss dieses Ziel nach der Übertragung prü
 
 msgid "Edit your organization's profile, branding, tags, venues, seating layouts and resources"
 msgstr "Profil, Branding, Tags, Veranstaltungsorte, Sitzpläne und Ressourcen deiner Organisation bearbeiten"
+
+msgid "This tier has tickets and cannot be deleted. Pause its sales or hide it instead."
+msgstr "Diese Ticket-Stufe hat Tickets und kann nicht gelöscht werden. Pausiere stattdessen ihren Verkauf oder blende sie aus."

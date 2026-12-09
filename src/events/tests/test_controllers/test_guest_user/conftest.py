@@ -37,7 +37,7 @@ def guest_event(organization: Organization, next_week: datetime) -> Event:
 @pytest.fixture
 def guest_event_with_tickets(organization: Organization, next_week: datetime) -> Event:
     """An event that allows guest access and requires tickets."""
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Guest Ticketed Event",
         slug="guest-ticketed-event",
@@ -50,6 +50,8 @@ def guest_event_with_tickets(organization: Organization, next_week: datetime) ->
         can_attend_without_login=True,
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

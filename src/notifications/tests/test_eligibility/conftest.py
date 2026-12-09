@@ -101,7 +101,7 @@ def organization(owner: RevelUser) -> Organization:
 def event(organization: Organization) -> Event:
     """Test event."""
     next_week = timezone.now() + timedelta(days=7)
-    return Event.objects.create(
+    created = Event.objects.create(
         organization=organization,
         name="Test Event",
         slug="test-event",
@@ -112,6 +112,8 @@ def event(organization: Organization) -> Event:
         end=next_week + timedelta(hours=2),
         requires_ticket=True,
     )
+    created.ticket_tiers.update(sales_paused=False)  # the default tier starts paused (#1766)
+    return created
 
 
 @pytest.fixture

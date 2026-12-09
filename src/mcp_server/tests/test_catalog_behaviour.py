@@ -19,6 +19,7 @@ from events.models import (
     MembershipTier,
     Organization,
     OrganizationMember,
+    TicketTier,
     VenueSeat,
 )
 from mcp_server import dispatch as mcp_dispatch
@@ -390,6 +391,28 @@ def test_conditional_confirm_tools_skip_the_gate_when_nothing_goes_public(
 def test_cancel_event_never_refunds(world: World) -> None:
     result = world.mcp.call("cancel_event", {"event_id": world.open_event, "refund_tickets": True, "confirm": True})
     assert result["isError"] is True and "not allowed" in str(result["structuredContent"]["detail"])
+
+
+def test_mcp_writes_add_no_default_tier(mcp: McpClient, organization: Organization) -> None:
+    """The assistant adds its own tiers, so an MCP write never adds a "General Admission" tier (#1766)."""
+    event = ok(
+        mcp,
+        "create_event",
+        {
+            "slug": organization.slug,
+            "name": "Assistant event",
+            "start": START,
+            "event_type": "public",
+            "visibility": "public",
+            "requires_ticket": True,
+        },
+    )
+
+    assert not TicketTier.objects.filter(event_id=event["id"]).exists()
+
+    # A later save through another MCP tool does not add it either.
+    ok(mcp, "update_event", {"event_id": event["id"], "description": "Now with a description."})
+    assert not TicketTier.objects.filter(event_id=event["id"]).exists()
 
 
 # --- (d) the organizer setup flow, end to end through /mcp ------------------------------------------------------

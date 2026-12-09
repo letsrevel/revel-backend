@@ -1114,6 +1114,9 @@ the same transaction and before the delete:
    committed between steps 1 and 3. Their sessions go into the same expire set.
 5. `discount_code_service.release_uses_of_pending_tickets(tickets)` gives back the discount code
    uses. It locks Payment, then TicketTier, then Ticket, then DiscountCode.
+   With `lock_tickets=True` (the tier delete and the admin ticket delete), every ticket is locked first,
+   in pk order, so all tickets are locked in one pass before the DiscountCode rows. The tier delete then
+   reads the ticket statuses under that lock (#1776).
 
 After commit, a named closure expires each session at Stripe, per Stripe account (best effort,
 `robust=True`). A rollback discards it.
@@ -1135,9 +1138,10 @@ order, so such a loop could deadlock with them. The bulk lock ends no checkout: 
 loop still expires the sessions of its own rows, so a series delete that fails in its own savepoint
 expires nothing.
 
-The services are `event_update_service.delete_event`, `ticket_service.delete_ticket_tier`,
+The services are `event_update_service.delete_event`, `ticket_tier_deletion_service.delete_ticket_tier`,
 `ticket_service.delete_tickets` and `event_series_service.delete_event_series`. Call them, never `.delete()` on these models directly.
-A tier delete still hard-deletes its issued tickets and their `Payment` and `Refund` rows.
+A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a ticket that is not PENDING, because
+its payments are financial records. The check runs after the locks (#1776).
 
 The Django admin follows the same rule (#1499). Deleting an event, a tier or a series calls these
 services. Deleting a ticket calls `ticket_service.delete_tickets`: it takes the locks, gives back one place for

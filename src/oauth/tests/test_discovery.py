@@ -6,10 +6,14 @@ import typing as t
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from oauth2_provider.models import AccessToken
 
+from accounts.models import RevelUser
 from api.api import api
 from oauth.controllers import OAUTH_CONTROLLERS
+from oauth.models import OAuthApplication
 from oauth.permissions import ProviderEnabled
+from oauth.scopes import SCOPES
 
 pytestmark = pytest.mark.django_db
 
@@ -41,6 +45,50 @@ def test_authorization_server_metadata(client: Client) -> None:
     assert data["revocation_endpoint"] == "http://testserver/o/revoke"
     assert "introspection_endpoint" not in data
     assert "S256" in data["code_challenge_methods_supported"]
+
+
+def test_authorization_server_metadata_lists_only_served_grants(client: Client) -> None:
+    """Only the grants an app can use are advertised; device_code has no endpoint here (#1773)."""
+    data = client.get("/.well-known/oauth-authorization-server").json()
+    assert data["grant_types_supported"] == ["authorization_code", "refresh_token"]
+
+
+@pytest.mark.parametrize(
+    "grant_type",
+    ["client_credentials", "password", "urn:ietf:params:oauth:grant-type:device_code"],
+)
+def test_token_endpoint_refuses_unadvertised_grants(client: Client, user: RevelUser, grant_type: str) -> None:
+    """The metadata matches the token endpoint: an unadvertised grant gets no token (#1773)."""
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    app = OAuthApplication(
+        user=user,
+        name="Confidential",
+        client_type=OAuthApplication.CLIENT_CONFIDENTIAL,
+        client_secret="s3cret-for-test",
+        redirect_uris="https://app.example/cb",
+        allowed_scopes=sorted(SCOPES),
+        registration_source=OAuthApplication.RegistrationSource.MANUAL,
+    )
+    app.full_clean()
+    app.save()
+
+    response = client.post(
+        "/o/token",
+        {
+            "grant_type": grant_type,
+            "client_id": app.client_id,
+            "client_secret": "s3cret-for-test",
+            "username": user.email,
+            "password": "irrelevant",
+            "device_code": "irrelevant",
+        },
+    )
+
+    # device_code answers 404 device_not_found: no device grant can exist, as the device endpoint is not mounted.
+    assert 400 <= response.status_code < 500, response.content
+    assert "access_token" not in response.json()
+    assert not AccessToken.objects.filter(application=app).exists()
 
 
 def test_protected_resource_metadata(client: Client) -> None:

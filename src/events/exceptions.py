@@ -152,6 +152,10 @@ class SeriesPassHasHoldersError(Exception):
     """Raised when deleting a SeriesPass or removing tier-link coverage would strand non-cancelled holders."""
 
 
+class TicketTierHasTicketsError(Exception):
+    """Raised when deleting a TicketTier would remove tickets other than PENDING ones, and their payments (#1776)."""
+
+
 class MembershipTierInUseError(Exception):
     """Raised when deleting a MembershipTier would drop protected membership applications or subscriptions."""
 

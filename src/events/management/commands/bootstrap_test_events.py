@@ -12,6 +12,7 @@ from django.utils import timezone
 from accounts.models import ReferralApplication, ReferralCode, RevelUser
 from common.models import SiteSettings, Tag
 from events import models as events_models
+from events.management.commands.bootstrap_helpers.base import open_default_tiers
 from events.management.commands.bootstrap_helpers.compliance import create_compliance_fixtures
 from events.management.commands.bootstrap_helpers.logos import attach_logo
 from events.management.commands.bootstrap_helpers.tenant_orgs import create_tenant_fixtures
@@ -46,6 +47,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options) -> None:  # type: ignore[no-untyped-def]
         """Bootstrap test events data."""
         logger.info("Starting eligibility test events bootstrap...")
+        started = timezone.now()
 
         self.now = timezone.now()
 
@@ -81,6 +83,8 @@ class Command(BaseCommand):
 
         # EU country compliance (Journey 29): one org per country, pre-gate tiers and a stale draft
         create_compliance_fixtures(self.now)
+
+        open_default_tiers(started)
 
         logger.info("Eligibility test events bootstrap complete!")
         logger.info("\n=== Test Users Created ===")

@@ -4,12 +4,14 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.utils import timezone
 
 from accounts.models import GlobalBan, RevelUser
 from common.models import SiteSettings
+from events.management.commands.bootstrap_helpers.base import open_default_tiers
 from events.management.commands.bootstrap_helpers.billing import _create_bootstrap_payments
 from events.management.commands.bootstrap_helpers.users import create_global_bans
-from events.models import Event, Ticket, TicketTier, VenueSeat
+from events.models import Event, Organization, Ticket, TicketTier, VenueSeat
 
 pytestmark = pytest.mark.django_db
 
@@ -100,3 +102,21 @@ class TestCreateBootstrapPaymentsSeats:
 
         assert created == 3
         assert not Ticket.objects.filter(event=event, seat__isnull=False).exists()
+
+
+class TestOpenDefaultTiers:
+    """Seed data sells from the default tier, which the signal creates paused (#1766)."""
+
+    def test_opens_the_default_tiers_of_events_created_by_the_run(self, organization: Organization) -> None:
+        before = Event.objects.create(
+            organization=organization, name="Older", start=timezone.now(), requires_ticket=True
+        )
+        started = timezone.now()
+        seeded = Event.objects.create(
+            organization=organization, name="Seeded", start=timezone.now(), requires_ticket=True
+        )
+
+        open_default_tiers(started)
+
+        assert seeded.ticket_tiers.get().sales_paused is False
+        assert before.ticket_tiers.get().sales_paused is True  # data from before the run is left alone

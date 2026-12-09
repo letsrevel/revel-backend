@@ -351,6 +351,7 @@ This organization is used for Locust performance testing.
                 "currency": "EUR",
                 "total_quantity": TICKET_TIER_CAPACITY,
                 "quantity_sold": 0,
+                "sales_paused": False,  # the signal creates the default tier paused (#1766)
                 "sales_start_at": now - timedelta(days=1),
                 "sales_end_at": now + timedelta(days=39),
                 "description": "Free performance test ticket",

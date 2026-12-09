@@ -35,6 +35,7 @@ from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInpu
 from events.service import day_membership_service, series_pass_service
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.waitlist_service import enqueue_waitlist_processing, revoke_all_pending_offers
+from events.suppression import suppress_event_notifications_to
 from events.tasks import materialize_series_pass_holders
 from events.utils.schedule import EventScheduleSession
 from events.utils.visibility_settings import build_visibility_settings_update, validate_visibility_settings
@@ -107,12 +108,15 @@ def _field_changed(field: str, before: t.Any, after: t.Any) -> bool:
 
 
 @transaction.atomic
-def create_event(organization: models.Organization, payload: EventCreateSchema) -> models.Event:
+def create_event(
+    organization: models.Organization, payload: EventCreateSchema, *, created_by: RevelUser | None = None
+) -> models.Event:
     """Create an event and link any inline ``series_pass_links``.
 
     Args:
         organization: The organization the event belongs to.
         payload: The validated create payload.
+        created_by: The user creating the event. An event created OPEN sends them no "New Event" (#1769).
 
     Returns:
         The newly created ``Event``.
@@ -125,7 +129,8 @@ def create_event(organization: models.Organization, payload: EventCreateSchema) 
     # never holds a ``ResourceVisibility`` member, mirroring the edit path's
     # ``build_visibility_settings_update``.
     create_kwargs["visibility_settings"] = payload.visibility_settings.model_dump(mode="json")
-    event = models.Event.objects.create(organization=organization, **create_kwargs)
+    with suppress_event_notifications_to(created_by.id if created_by else None):
+        event = models.Event.objects.create(organization=organization, **create_kwargs)
     _link_series_passes(event, payload.series_pass_links)
     return event
 
@@ -159,14 +164,12 @@ def update_event(
         event: The event to update. Must not be a template (the controller
             uses ``Event.objects.for_user()`` which already filters those out).
         payload: The validated edit payload.
-        requested_by: The user performing the edit. Accepted for audit /
-            future use; not currently consumed.
+        requested_by: The user performing the edit. They get no "Event
+            Updated" for their own change (#1769); other staff still do.
 
     Returns:
         The refreshed ``Event`` instance after the update.
     """
-    del requested_by  # accepted for future audit hooks; unused today
-
     # Snapshot for occurrence diff. Comparing against ``model_dump`` gives
     # us exactly the fields the client tried to set, which is what
     # ``update_db_instance`` will write.
@@ -192,12 +195,13 @@ def update_event(
 
     # Merge partial visibility toggles onto the stored blob rather than replacing
     # it: naming one toggle must not silently re-enable the ones left out.
-    updated_event = update_db_instance(
-        event,
-        payload,
-        exclude={"series_pass_links"},
-        **build_visibility_settings_update(event.visibility_settings, payload),
-    )
+    with suppress_event_notifications_to(requested_by.id if requested_by else None):
+        updated_event = update_db_instance(
+            event,
+            payload,
+            exclude={"series_pass_links"},
+            **build_visibility_settings_update(event.visibility_settings, payload),
+        )
     _link_series_passes(updated_event, payload.series_pass_links)
 
     # Mark occurrences as modified only when a persisted field actually
@@ -308,9 +312,9 @@ def update_status(
             when ``new_status`` is CANCELLED; ignored for other transitions.
         refund_tickets: Only honored when ``new_status`` is CANCELLED: cancel
             every ticket and refund online payments in the background.
-        initiated_by: The user requesting the transition, threaded through to
-            the refund sweep as the acting user. Ignored unless
-            ``refund_tickets`` triggers a dispatch.
+        initiated_by: The user requesting the transition. They get no "New
+            Event" when they publish (#1769), and the refund sweep runs with
+            them as the acting user.
 
     Returns:
         The updated ``Event`` — a distinct, freshly re-fetched instance
@@ -338,7 +342,8 @@ def update_status(
         event.cancellation_reason = ""
         update_fields.append("cancellation_reason")
 
-    event.save(update_fields=update_fields)
+    with suppress_event_notifications_to(initiated_by.id if initiated_by else None):
+        event.save(update_fields=update_fields)
 
     if new_status == models.Event.EventStatus.CANCELLED:
         revoke_all_pending_offers(event.id)
