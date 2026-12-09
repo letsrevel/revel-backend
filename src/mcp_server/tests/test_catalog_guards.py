@@ -11,7 +11,7 @@ import pytest
 from common.authentication import OptionalAuth
 from mcp_server import tools
 from mcp_server.catalog import AREAS
-from mcp_server.catalog.base import DROP_PREFIXES
+from mcp_server.catalog.base import DROP_PREFIXES, KEEP_KEYS
 from mcp_server.dispatch import operation_id, path_view_for
 from mcp_server.tests.catalog_snapshot import SNAPSHOT
 from mcp_server.tool import Tool
@@ -308,7 +308,7 @@ def _financial_properties(url_name: str, method: str) -> set[str]:
     leaky = Tool(name="x", title="x", description="x", url_name=url_name, method=method)
     names: set[str] = set()
     _reachable_properties(_response_schema(leaky), (), names)
-    return {n for n in names if n.startswith(DROP_PREFIXES)}
+    return {n for n in names if n.startswith(DROP_PREFIXES) and n not in KEEP_KEYS}
 
 
 @pytest.mark.parametrize("tool", _ALL, ids=_ids)
@@ -327,6 +327,24 @@ def test_the_financial_guard_catches_the_admin_detail_schema() -> None:
     found = _financial_properties("get_organization_admin", "GET")
     assert {"stripe_account_id", "vat_id", "billing_name"} <= found
     assert drop_keys(dict.fromkeys(found, 1), frozenset({"unrelated"})) == {}
+
+
+def test_drop_keys_keeps_the_vat_pricing_facts_only() -> None:
+    data = {
+        "vat_rate": 20,
+        "tiers": [{"vat_rate": 10, "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
+        "vat_id": "a",
+        "vat_id_validated": True,
+        "vat_country_code": "AT",
+        "billing_name": "b",
+        "stripe_account_id": "s",
+        "tax_registration_number": "t",
+    }
+    assert drop_keys(data, frozenset()) == {
+        "vat_rate": 20,
+        "tiers": [{"vat_rate": 10, "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
+    }
+    assert drop_keys(data, frozenset({"vat_rate"}))["tiers"][0] == {"vat_country_mismatch": True, "x": {}}
 
 
 def test_the_profile_route_response_has_no_financial_identity() -> None:

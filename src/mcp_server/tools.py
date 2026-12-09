@@ -21,7 +21,7 @@ from django.urls import NoReverseMatch
 from events.suppression import suppress_default_tier_creation
 from mcp_server import budget
 from mcp_server.catalog import CATALOG
-from mcp_server.catalog.base import DROP_PREFIXES
+from mcp_server.catalog.base import DROP_PREFIXES, KEEP_KEYS
 from mcp_server.dispatch import DispatchResult, dispatch, operation_id
 from mcp_server.tool import Tool
 
@@ -184,7 +184,45 @@ def _spec(url_name: str, method: str) -> _Spec:
     return _Spec(op, properties, tuple(required), location, has_body)
 
 
+#: Keys whose value is a mapping of NAMES (not schema keywords): a ``title`` here is a name, kept as is.
+_NAME_MAPS = frozenset({"properties", "$defs"})
+
+
+def _strip_titles(node: t.Any, in_names: bool = False) -> t.Any:
+    """Remove the ``title`` keywords (pydantic adds one to every property) but keep properties named ``title``."""
+    if isinstance(node, dict):
+        return {
+            k: _strip_titles(v, k in _NAME_MAPS and not in_names)
+            for k, v in node.items()
+            if in_names or not (k == "title" and isinstance(v, str))
+        }
+    if isinstance(node, list):
+        return [_strip_titles(v) for v in node]
+    return node
+
+
+#: tool name -> (the tool, its input schema). The tool is kept so a different ``Tool`` with the same name (in a
+#: test) never gets another tool's schema.
+_LISTING_SCHEMAS: dict[str, tuple[Tool, dict[str, t.Any]]] = {}
+
+
 def input_schema(tool: Tool) -> dict[str, t.Any]:
+    """The JSON Schema of the tool's arguments (built once per tool; callers must not mutate it)."""
+    cached = _LISTING_SCHEMAS.get(tool.name)
+    if cached is not None and cached[0] is tool:
+        return cached[1]
+    schema = _build_input_schema(tool)
+    _LISTING_SCHEMAS[tool.name] = (tool, schema)
+    return schema
+
+
+def warm() -> None:
+    """Build the input schema of every tool, so the first ``tools/list`` is fast. Needs no database."""
+    for tool in TOOLS:
+        input_schema(tool)
+
+
+def _build_input_schema(tool: Tool) -> dict[str, t.Any]:
     """The JSON Schema of the tool's arguments, generated from the route's OpenAPI operation."""
     spec = _spec(tool.url_name, tool.method)
     removed = set(tool.fixed) | tool.hidden
@@ -206,7 +244,7 @@ def input_schema(tool: Tool) -> dict[str, t.Any]:
     }
     if not schema["required"]:
         del schema["required"]
-    return _with_defs(schema)
+    return t.cast(dict[str, t.Any], _strip_titles(_with_defs(schema)))
 
 
 def output_schema(tool: Tool) -> dict[str, t.Any]:
@@ -250,9 +288,16 @@ class CallOutcome:
 
 
 def drop_keys(data: t.Any, keys: frozenset[str]) -> t.Any:
-    """Remove every key in ``keys``, and every key starting with a ``DROP_PREFIXES`` entry, at any depth."""
+    """Remove every key in ``keys``, and every key starting with a ``DROP_PREFIXES`` entry, at any depth.
+
+    A ``KEEP_KEYS`` entry survives the prefix rule (not an explicit entry in ``keys``).
+    """
     if isinstance(data, dict):
-        return {k: drop_keys(v, keys) for k, v in data.items() if k not in keys and not k.startswith(DROP_PREFIXES)}
+        return {
+            k: drop_keys(v, keys)
+            for k, v in data.items()
+            if k not in keys and (k in KEEP_KEYS or not k.startswith(DROP_PREFIXES))
+        }
     if isinstance(data, list):
         return [drop_keys(v, keys) for v in data]
     return data

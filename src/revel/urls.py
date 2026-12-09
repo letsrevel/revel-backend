@@ -21,6 +21,7 @@ from django.contrib import admin
 from django.http import HttpRequest, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import include, path, reverse
+from django.views.generic import RedirectView
 
 from api.api import api
 from common.observability.views import metrics_view
@@ -47,6 +48,8 @@ urlpatterns = [
     path("metrics", metrics_view, name="prometheus-django-metrics"),
     # MCP (JSON-RPC over POST). No trailing slash: APPEND_SLASH only redirects when the slashless path does not resolve.
     path("mcp", mcp_view, name="mcp"),
+    # The API host has no page, but browsers and MCP hosts ask it for a favicon (#1761).
+    path("favicon.ico", RedirectView.as_view(url=f"/{settings.STATIC_URL.strip('/')}/mcp/favicon.ico", permanent=True)),
 ]
 
 if settings.ADMIN_URL:  # pragma: no cover

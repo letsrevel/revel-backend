@@ -22,8 +22,15 @@ class EventScheduleSession(BaseModel):
 
     title: str = Field(min_length=1, max_length=150)
     description: str | None = Field(default=None, max_length=2000)  # rendered as markdown by FE
-    offset_minutes: int = Field(ge=0)  # minutes after event.start
-    duration_minutes: int | None = Field(default=None, gt=0)  # None = open-ended
+    offset_minutes: int = Field(
+        ge=0,
+        description="Start of the session in minutes after the event start (90 = 1 hour 30 minutes after the start).",
+    )
+    duration_minutes: int | None = Field(
+        default=None,
+        gt=0,
+        description="Session length in minutes (180 = 3 hours). Null means open-ended.",
+    )
     location: str | None = Field(default=None, max_length=150)  # free text, e.g. "Main Hall"
     is_required: bool = False  # display badge only
 

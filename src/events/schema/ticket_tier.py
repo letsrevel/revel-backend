@@ -362,7 +362,12 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
     display_order: int | None = None
 
     allow_user_cancellation: bool = False
-    cancellation_deadline_hours: int | None = Field(default=None, ge=0)
+    cancellation_deadline_hours: int | None = Field(
+        default=None,
+        ge=0,
+        description="Hours before the event start when attendees can no longer cancel (48 = 2 days). "
+        "Null means attendees can cancel until the event starts.",
+    )
     refund_policy: RefundPolicySchema | None = None
 
     @model_validator(mode="after")
@@ -438,7 +443,12 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
     display_order: int | None = None
 
     allow_user_cancellation: bool | None = None
-    cancellation_deadline_hours: int | None = Field(default=None, ge=0)
+    cancellation_deadline_hours: int | None = Field(
+        default=None,
+        ge=0,
+        description="Hours before the event start when attendees can no longer cancel (48 = 2 days). "
+        "Null means attendees can cancel until the event starts.",
+    )
     refund_policy: RefundPolicySchema | None = None
 
     @model_validator(mode="after")

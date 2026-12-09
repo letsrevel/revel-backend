@@ -7,7 +7,7 @@ import pytest
 import structlog
 from django.conf import settings
 
-from mcp_server import tools
+from mcp_server import tools, views
 from mcp_server.tests.conftest import McpClient
 
 pytestmark = pytest.mark.django_db
@@ -18,7 +18,9 @@ def test_initialize_echoes_supported_version(mcp: McpClient, version: str) -> No
     result = mcp.rpc("initialize", {"protocolVersion": version})["result"]
     assert result["protocolVersion"] == version
     assert result["capabilities"] == {"tools": {"listChanged": False}}
+    icons = result["serverInfo"].pop("icons")
     assert result["serverInfo"] == {"name": "revel", "title": "Revel", "version": settings.VERSION}
+    assert [icon["src"].rsplit("/static/", 1)[1] for icon in icons] == [path for path, _, _ in views.ICONS]
     assert result["instructions"] == tools.INSTRUCTIONS
 
 
