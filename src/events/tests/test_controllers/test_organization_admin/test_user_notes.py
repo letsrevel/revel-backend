@@ -174,21 +174,22 @@ class TestSanitizeBeforeValidate:
     def test_ampersands_at_cap_accepted_and_reeditable(
         self, organization_owner_client: Client, organization: Organization, target: RevelUser
     ) -> None:
-        """Storage-side escaping (``&`` -> ``&amp;``) must not trip validation on later edits."""
+        """A body at the cap made of ``&`` is stored as typed (#1772) and stays valid on later edits."""
         assert _put(organization_owner_client, organization, target, "&" * 5000).status_code == 200
         note = OrganizationUserNote.objects.get(organization=organization, user=target)
-        assert len(note.body) > 5000
+        assert note.body == "&" * 5000
         assert _put(organization_owner_client, organization, target, "&" * 5000).status_code == 200
         note.refresh_from_db()
-        note.save()  # full_clean on a stored (escaped) body stays valid
+        note.save()  # full_clean on a stored (as typed) body stays valid
 
     def test_escaped_body_round_trips_unchanged(
         self, organization_owner_client: Client, organization: Organization, target: RevelUser
     ) -> None:
-        """GET returns the escaped body; PUTting it back unchanged is 200 and stores the same text."""
-        assert _put(organization_owner_client, organization, target, "&" * 4990 + " <b>x</b>").status_code == 200
+        """GET returns the body as typed (#1772); PUTting it back unchanged is 200 and stores the same text."""
+        typed = "&" * 4990 + " <b>x</b>"
+        assert _put(organization_owner_client, organization, target, typed).status_code == 200
         got = organization_owner_client.get(_note_url(organization, target)).json()["body"]
-        assert len(got) > 5000
+        assert got == typed
         again = _put(organization_owner_client, organization, target, got)
         assert again.status_code == 200, again.content
         assert OrganizationUserNote.objects.get(organization=organization, user=target).body == got
@@ -206,7 +207,7 @@ class TestSanitizeBeforeValidate:
         self, organization_owner_client: Client, organization: Organization, target: RevelUser
     ) -> None:
         response = _put(organization_owner_client, organization, target, "a & b")
-        assert response.json()["body"] == "a &amp; b"
+        assert response.json()["body"] == "a & b"
 
 
 class TestRelationshipRestriction:

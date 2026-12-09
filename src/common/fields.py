@@ -33,7 +33,9 @@ __all__ = [
     "ProtectedImageField",
     "ProtectedUploadTo",
     "get_markdown_field_registry",
+    "get_markdown_json_list_registry",
     "random_image_name",
+    "register_markdown_json_list",
     "render_markdown",
     "sanitize_html",
     "sanitize_markdown",
@@ -265,6 +267,23 @@ def get_markdown_field_registry() -> dict[type[models.Model], list[str]]:
         A dictionary mapping model classes to lists of field names.
     """
     return _markdown_field_registry.copy()
+
+
+# Registry of JSONField lists of dicts whose items hold markdown text (e.g. Event.schedule descriptions).
+# Format: {model_class: [(field_name, key), ...]}. Apps register from ``AppConfig.ready``.
+_markdown_json_list_registry: dict[type[models.Model], list[tuple[str, str]]] = {}
+
+
+def register_markdown_json_list(model: type[models.Model], field_name: str, key: str) -> None:
+    """Declare that ``model.field_name`` is a list of dicts whose ``key`` value is sanitized markdown."""
+    entries = _markdown_json_list_registry.setdefault(model, [])
+    if (field_name, key) not in entries:
+        entries.append((field_name, key))
+
+
+def get_markdown_json_list_registry() -> dict[type[models.Model], list[tuple[str, str]]]:
+    """Get the registered markdown-in-JSON-list fields as ``{model_class: [(field_name, key), ...]}``."""
+    return {model: list(entries) for model, entries in _markdown_json_list_registry.items()}
 
 
 if t.TYPE_CHECKING:

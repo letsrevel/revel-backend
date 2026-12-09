@@ -28,6 +28,12 @@ class EventsConfig(AppConfig):
 
         register_stripe_status_listener(Organization, on_organization_stripe_status_changed)
 
+        from common.fields import register_markdown_json_list
+
+        from .models import Event
+
+        register_markdown_json_list(Event, "schedule", "description")
+
         from .post_deploy import register_post_deploy_tasks
 
         register_post_deploy_tasks()

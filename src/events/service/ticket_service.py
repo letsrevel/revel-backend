@@ -555,7 +555,8 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
 
     if payload_dict:
         # save() will call full_clean() automatically via TimeStampedModel
-        tier.save(update_fields=list(payload_dict.keys()))
+        # updated_at too: the #1772 data fix uses it as its cutoff, and an edit is a change.
+        tier.save(update_fields=[*payload_dict.keys(), "updated_at"])
     elif links_changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()

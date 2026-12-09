@@ -294,3 +294,21 @@ class TestPropagateCoupledFields:
                 assert event.location is not None
                 assert abs(event.location.x - 12.4733) < 0.001
                 assert abs(event.location.y - 41.8992) < 0.001
+
+
+@freeze_time("2026-04-06 10:00:00")
+@patch("notifications.service.notification_helpers.notify_series_events_generated")
+def test_propagation_moves_updated_at(mock_notify: t.Any, active_series: EventSeries) -> None:
+    """The #1772 data fix uses updated_at as its cutoff: propagated text must not look older than it is."""
+    created = recurrence_service.generate_series_events(active_series)
+    old = timezone.now() - timedelta(days=90)
+    Event.objects.filter(pk__in=[e.pk for e in created]).update(updated_at=old)
+    count = recurrence_service.propagate_template_changes(
+        series=active_series,
+        changed_fields={"description": "Q&amp;A as typed"},
+        scope=PropagateScope.ALL_FUTURE,
+    )
+    assert count >= 1
+    changed = Event.objects.filter(pk__in=[e.pk for e in created], description="Q&amp;A as typed")
+    assert changed.count() == count
+    assert not changed.filter(updated_at__lte=old).exists()
