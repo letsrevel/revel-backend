@@ -698,6 +698,10 @@ A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 wi
   organization-admin create route. A new route that changes the event must send it too. The series
   template routes (`get_series_template_event`, `generate_series_events`) do not send it yet: series
   objects follow in #1778. Only the event update route (`PUT`) checks `If-Match` today.
+- The body and the tag must come from the same row. A route that saves an instance it loaded without a
+  lock (a partial `update_fields` save) reads the row again before it computes the tag
+  (`_with_etag(event, reload=True)`). Else another editor's change between the load and the save is
+  missing from the body, and the new tag would vouch for that stale body.
 
 **MCP.** A tool whose route sends an ETag returns `version` (the tag without quotes). The `If-Match`
 header parameter of a route becomes the optional tool argument `version`, and the dispatcher sends it as

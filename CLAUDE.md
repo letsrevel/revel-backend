@@ -297,7 +297,8 @@ Every object that more than one staff member or app can edit uses ETag / If-Matc
   `save(update_fields=...)` also writes `updated_at`, except a save that writes only exempt fields
   (counters and derived files that tasks write, for example `attendee_count`).
 - The detail GET and every route that returns or changes the object set
-  `self.context.response["ETag"] = etag_for(obj)`, a 204 response too.
+  `self.context.response["ETag"] = etag_for(obj)`, a 204 response too. After a partial save of an
+  instance loaded without a lock, call `obj.refresh_from_db()` first, so the body and the tag match.
 - The update route takes `if_match: t.Annotated[str | None, Header(alias="If-Match")] = None`, declares
   `412: PreconditionFailedSchema`, and gives `if_match` to the service. The service passes it to
   `update_db_instance(..., if_match=if_match)`, which compares it under the row lock.
