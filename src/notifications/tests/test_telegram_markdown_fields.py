@@ -5,8 +5,10 @@ The Telegram templates are markdown that ``render_markdown`` turns into HTML, sa
 inline ``<strong>`` as text and escaped code spans twice (``&amp;amp;``). Plain-text fields stay autoescaped.
 """
 
+import re
 import typing as t
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -115,3 +117,16 @@ def test_plain_text_field_stays_escaped(nonmember_user: RevelUser) -> None:
 
     assert "&lt;strong&gt;Main hall&lt;/strong&gt;" in message
     assert "<strong>Main hall</strong>" not in message
+
+
+_TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "notifications" / "telegram"
+_SAFE_VAR_RE = re.compile(r"\{\{\s*context\.(\w+)[^}]*\|safe\s*\}\}")
+
+
+def test_only_markdown_slots_skip_autoescape() -> None:
+    """``|safe`` is used exactly on the markdown slots listed above, never on a plain-text field."""
+    found = {
+        (path.stem, key) for path in _TEMPLATE_DIR.glob("*.md") for key in _SAFE_VAR_RE.findall(path.read_text())
+    }
+
+    assert found == {(notification_type.value, key) for notification_type, key, _extra in MARKDOWN_SLOTS}
