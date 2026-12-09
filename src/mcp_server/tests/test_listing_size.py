@@ -31,11 +31,13 @@ def _titles(node: t.Any, in_names: bool = False) -> list[str]:
 @pytest.mark.django_db
 def test_warm_builds_every_schema_without_queries(django_assert_num_queries: t.Any) -> None:
     # Clear every layer, so the OpenAPI build (the slow part at start-up) runs inside the zero-query block.
+    from api.api import api
+
     tools._LISTING_SCHEMAS.clear()
     tools._openapi.cache_clear()
     tools._operations.cache_clear()
     tools._spec.cache_clear()
-    with django_assert_num_queries(0):
+    with mock.patch.object(api, "_schema_cache", {}, create=True), django_assert_num_queries(0):
         tools.warm()
     assert set(tools._LISTING_SCHEMAS) == {tool.name for tool in tools.TOOLS}
 
