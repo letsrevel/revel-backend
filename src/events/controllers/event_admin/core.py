@@ -96,11 +96,15 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.delete(
         "",
         url_name="delete_event",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), EventPermission("delete_event")],
     )
     def delete_event(self, event_id: UUID) -> tuple[int, None]:
-        """Delete event by ID."""
+        """Delete event by ID.
+
+        409s if the event has an issued ticket (active, checked in or cancelled): cancel the event instead.
+        An event with no tickets, or only unfinished checkouts, is deleted.
+        """
         event = self.get_one(event_id)
         event_service.delete_event(event)
         return 204, None

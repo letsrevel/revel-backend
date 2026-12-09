@@ -34,6 +34,7 @@ from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
 from events.service import day_membership_service, series_pass_service
 from events.service.pending_checkout import lock_for_cascade_delete
+from events.service.sold_ticket_guard import EVENT_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
 from events.service.waitlist_service import enqueue_waitlist_processing, revoke_all_pending_offers
 from events.suppression import suppress_event_notifications_to
 from events.tasks import materialize_series_pass_holders
@@ -197,14 +198,17 @@ def update_event(
         )
 
     # Merge partial visibility toggles onto the stored blob rather than replacing
-    # it: naming one toggle must not silently re-enable the ones left out.
+    # it: naming one toggle must not silently re-enable the ones left out. Merge onto
+    # the locked row, not the instance the caller loaded earlier, or a concurrent
+    # toggle change is lost (#1783). The event lock comes after the tier locks (#1618).
+    locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
     with suppress_event_notifications_to(requested_by.id if requested_by else None):
         updated_event = update_db_instance(
             event,
             payload,
             exclude={"series_pass_links"},
             if_match=if_match,
-            **build_visibility_settings_update(event.visibility_settings, payload),
+            **build_visibility_settings_update(locked.visibility_settings, payload),
         )
     _link_series_passes(updated_event, payload.series_pass_links)
 
@@ -422,14 +426,24 @@ SLUG_ALREADY_EXISTS_MESSAGE = _("An event with this slug already exists in your 
 
 @transaction.atomic
 def delete_event(event: models.Event) -> None:
-    """Delete an event; its PENDING tickets cascade, so their discount code uses are given back first.
+    """Delete an event with no tickets, or only PENDING ones; those cascade, so their discount code uses are given back.
 
     The open Stripe Checkout sessions of the cascaded PENDING payments are expired after commit. The
-    payments, tiers and the event are locked first, in the global lock order (``lock_for_cascade_delete``).
+    payments, tiers, the event and its tickets are locked first, in the global lock order
+    (``lock_for_cascade_delete``). The statuses are read under those locks, so no PENDING ticket can be confirmed
+    between the check and the delete.
+
+    Raises:
+        EventHasTicketsError: The event has an ACTIVE, CHECKED_IN or CANCELLED ticket (#1784). Its payments are
+            financial records we keep, so the organizer cancels the event instead.
     """
+    tickets = models.Ticket.objects.filter(event=event)
+    # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
     lock_for_cascade_delete(
-        models.Ticket.objects.filter(event=event),
+        tickets,
         tiers=models.TicketTier.objects.filter(event=event),
         parents=[models.Event.objects.filter(pk=event.pk)],
+        lock_tickets=True,
     )
+    refuse_delete_with_sold_tickets(tickets, EVENT_HAS_TICKETS_MESSAGE)
     event.delete()
