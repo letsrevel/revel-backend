@@ -61,6 +61,12 @@ Currencies = t.Literal[
 ]
 
 
+#: How a ``timedelta`` input is written (an agent otherwise sends a bare number and gets seconds).
+_DURATION_HINT = (
+    "ISO 8601 duration (PT2H = 2 hours, -PT30M = 30 minutes before, P1D = 1 day). A bare number is seconds."
+)
+
+
 class TierCategoryPriceSchema(Schema):
     """The effective price of one price category on one tier.
 
@@ -326,13 +332,13 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in opens at event start + this (may be negative). Null = event window.",
+        description=f"Check-in opens at event start + this (may be negative). {_DURATION_HINT} Null = event window.",
     )
     check_in_closes_offset: timedelta | None = Field(
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in closes at event start + this. Null = event window.",
+        description=f"Check-in closes at event start + this. {_DURATION_HINT} Null = event window.",
     )
     total_quantity: int | None = None
     restricted_to_membership_tiers_ids: list[UUID4] | None = None
@@ -408,13 +414,13 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in opens at event start + this (may be negative). Null = event window.",
+        description=f"Check-in opens at event start + this (may be negative). {_DURATION_HINT} Null = event window.",
     )
     check_in_closes_offset: timedelta | None = Field(
         default=None,
         ge=-MAX_CHECK_IN_OFFSET,
         le=MAX_CHECK_IN_OFFSET,
-        description="Check-in closes at event start + this. Null = event window.",
+        description=f"Check-in closes at event start + this. {_DURATION_HINT} Null = event window.",
     )
     total_quantity: int | None = None
     restricted_to_membership_tiers_ids: list[UUID4] | None = None

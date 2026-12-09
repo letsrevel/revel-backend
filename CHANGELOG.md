@@ -25,10 +25,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Event notifications: a change to a draft event sends no "Event Updated". The person who changes or publishes an event gets no "Event Updated" or "New Event" for their own change; other staff still do (#1769).
 - OAuth: `/.well-known/oauth-authorization-server` lists only the grants we serve (`authorization_code`, `refresh_token`). It no longer lists the device code and client credentials grants (#1773).
 - Telegram: a system announcement shows each link once, as a link, and keeps the bullets of a list (#1775).
-- MCP: `tools/list` is smaller (187,247 to 149,934 bytes for 100 tools). Input schemas drop the automatic `title` keys, and JSON-RPC results use compact JSON. The web server builds the tool schemas at start-up, so the first `tools/list` no longer takes about 0.7 s (#1758).
-- MCP: tool results show a ticket tier's `vat_rate` and an event's `vat_country_mismatch` warning again. VAT IDs and billing fields stay hidden (#1756).
+- MCP: `tools/list` is smaller (187,247 to 150,687 bytes for 100 tools). Input schemas drop the automatic `title` keys, and JSON-RPC results and tool result text use compact JSON. The web server builds the tool schemas at start-up, so the first `tools/list` no longer takes about 0.7 s (#1758).
+- MCP: tool results show the `vat_rate`, a tier's `vat_exemption_reason` and an event's `vat_country_mismatch` warning again. VAT IDs and billing fields stay hidden (#1756).
 - MCP: the server sends a connector icon in `serverInfo.icons` (512 and 192 px PNG, SVG), and the API host serves `/favicon.ico` (#1761).
-- API docs: the schedule session times, the tier cancellation deadline and the announcement offset now state their unit with an example (`duration_minutes`: 180 = 3 hours).
+- API docs: the schedule session times, the tier cancellation deadline and the announcement offset now state their unit with an example (`duration_minutes`: 180 = 3 hours). The duration fields (tier check-in offsets, questionnaire `can_retake_after` and `max_submission_age`) say they take an ISO 8601 duration and that a bare number is seconds.
 
 ### Docs
 

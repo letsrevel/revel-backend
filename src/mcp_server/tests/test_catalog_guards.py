@@ -332,7 +332,7 @@ def test_the_financial_guard_catches_the_admin_detail_schema() -> None:
 def test_drop_keys_keeps_the_vat_pricing_facts_only() -> None:
     data = {
         "vat_rate": 20,
-        "tiers": [{"vat_rate": 10, "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
+        "tiers": [{"vat_rate": 10, "vat_exemption_reason": "", "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
         "vat_id": "a",
         "vat_id_validated": True,
         "vat_country_code": "AT",
@@ -342,9 +342,13 @@ def test_drop_keys_keeps_the_vat_pricing_facts_only() -> None:
     }
     assert drop_keys(data, frozenset()) == {
         "vat_rate": 20,
-        "tiers": [{"vat_rate": 10, "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
+        "tiers": [{"vat_rate": 10, "vat_exemption_reason": "", "vat_country_mismatch": True, "x": {"vat_rate": 5}}],
     }
-    assert drop_keys(data, frozenset({"vat_rate"}))["tiers"][0] == {"vat_country_mismatch": True, "x": {}}
+    assert drop_keys(data, frozenset({"vat_rate"}))["tiers"][0] == {
+        "vat_exemption_reason": "",
+        "vat_country_mismatch": True,
+        "x": {},
+    }
 
 
 def test_the_profile_route_response_has_no_financial_identity() -> None:

@@ -216,6 +216,12 @@ def input_schema(tool: Tool) -> dict[str, t.Any]:
     return schema
 
 
+def warm_if_enabled() -> None:
+    """Warm the schemas at web start-up (``wsgi``/``asgi``), only while the MCP endpoint is on."""
+    if settings.MCP_ENABLED:
+        warm()
+
+
 def warm() -> None:
     """Build the input schema of every tool, so the first ``tools/list`` is fast. Needs no database."""
     for tool in TOOLS:
@@ -462,7 +468,7 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
 def tool_result(result: dict[str, t.Any], is_error: bool) -> dict[str, t.Any]:
     """The MCP ``tools/call`` result object."""
     payload: dict[str, t.Any] = {
-        "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+        "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, separators=(",", ":"))}],
         "structuredContent": result,
     }
     if is_error:
