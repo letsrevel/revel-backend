@@ -183,7 +183,11 @@ class TestAdminDelete:
         """One blocked event stops the bulk action: the free event stays too."""
         _ticket(event, member_user, Ticket.TicketStatus.ACTIVE)
 
-        _bulk_delete(admin_client, "event", [event.pk, free_event.pk])
+        response = _bulk_delete(admin_client, "event", [event.pk, free_event.pk])
+
+        # Refused up front by get_deleted_objects, not rolled back later by the delete_model fallback (a 403).
+        assert response.status_code == 200
+        assert "cannot be deleted" in response.content.decode()
 
         assert Event.objects.filter(pk=event.pk).exists()
         assert Event.objects.filter(pk=free_event.pk).exists()
@@ -210,7 +214,11 @@ class TestAdminDelete:
     ) -> None:
         _ticket(event, member_user, Ticket.TicketStatus.ACTIVE)
 
-        _bulk_delete(admin_client, "eventseries", [event_series.pk, free_series.pk])
+        response = _bulk_delete(admin_client, "eventseries", [event_series.pk, free_series.pk])
+
+        # Refused up front by get_deleted_objects, not rolled back later by the delete_model fallback (a 403).
+        assert response.status_code == 200
+        assert "cannot be deleted" in response.content.decode()
 
         assert EventSeries.objects.filter(pk=event_series.pk).exists()
         assert EventSeries.objects.filter(pk=free_series.pk).exists()

@@ -1,9 +1,10 @@
 """An event delete and a series pass extension on the same event serialize on the tier lock (#1538).
 
 The extension locks the tier, then the event, and inserts the holder's ticket. The delete now locks the
-tiers and the event before its cascade collects the tickets. So the delete either sees the new ticket and
-removes it, or it commits first and the extension skips the deleted event. Before, the delete collected
-the tickets first, then waited on the tier, and then failed (a deadlock or a foreign-key error).
+tiers and the event before its cascade collects the tickets. So the delete either sees the new ACTIVE ticket
+and refuses with ``EventHasTicketsError`` (#1784), or it commits first and the extension skips the deleted
+event. Before, the delete collected the tickets first, then waited on the tier, and then failed (a deadlock
+or a foreign-key error).
 
 ``transaction=True``: each thread uses its own connection and must see the other's real commits and lock
 waits, which the rollback-wrapped default ``django_db`` transaction cannot provide.

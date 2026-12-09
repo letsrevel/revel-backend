@@ -134,7 +134,12 @@ class TestEventDelete:
         member_user: RevelUser,
         django_capture_on_commit_callbacks: t.Any,
     ) -> None:
-        """The event-cancel sweep marks a pending checkout FAILED and leaves its session open until it expires."""
+        """A FAILED payment whose session is still open is expired too.
+
+        Synthetic state: the event-cancel sweep marks a checkout FAILED and cancels its ticket, and an event delete
+        now refuses a CANCELLED ticket (#1784). The ticket stays PENDING here, to reach the FAILED-session filter of
+        ``lock_for_cascade_delete``, which the organization delete still uses for swept checkouts.
+        """
         tier = _tier(event)
         swept = _checkout(tier, member_user, "cs_swept")
         Payment.objects.filter(ticket=swept).update(status=Payment.PaymentStatus.FAILED)

@@ -14,7 +14,7 @@ SERIES_HAS_TICKETS_MESSAGE = _(
 
 
 def sold_tickets(tickets: QuerySet[Ticket]) -> QuerySet[Ticket]:
-    """The tickets of ``tickets`` that are not PENDING: ACTIVE, CHECKED_IN and CANCELLED ones have payment records."""
+    """The tickets of ``tickets`` that are not PENDING (ACTIVE, CHECKED_IN, CANCELLED): issued once, paid or free."""
     return tickets.exclude(status=Ticket.TicketStatus.PENDING)
 
 
