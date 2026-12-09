@@ -415,6 +415,7 @@ def delete_venue(venue: models.Venue) -> None:
     )
     lock_rows(models.TicketTier, tier_pks)
     lock_rows(models.Event, set(models.Event.objects.filter(venue=venue).values_list("pk", flat=True)))
+    lock_rows(models.VenueSector, set(venue.sectors.values_list("pk", flat=True)))
     _refuse_if_seats_in_use(
         models.VenueSeat.objects.filter(sector__venue=venue),
         str(
@@ -438,8 +439,11 @@ def delete_sector(sector: models.VenueSector) -> None:
         HttpError: 400 if any seat of the sector is referenced by any ticket (any status/event, ever)
             or has an unexpired hold
     """
-    # Lock order: TicketTier -> VenueSeat, as checkout. The cascade sets these tiers' sector to NULL.
+    # Lock order: TicketTier -> VenueSector -> VenueSeat, as checkout. The cascade sets these tiers' sector to NULL.
+    # ponytail: a tier linked after this pk read is locked late by the cascade. Postgres stops the rare deadlock
+    # and the API answers 409 concurrent_change.
     lock_rows(models.TicketTier, set(models.TicketTier.objects.filter(sector=sector).values_list("pk", flat=True)))
+    lock_rows(models.VenueSector, {sector.pk})
     # Same rule as delete_seat: a seat referenced by any ticket, ever, or held right now, is never hard-deleted.
     _refuse_if_seats_in_use(
         sector.seats.all(),

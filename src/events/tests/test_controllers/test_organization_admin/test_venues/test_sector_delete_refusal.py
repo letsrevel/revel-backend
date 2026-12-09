@@ -127,3 +127,25 @@ def test_delete_sector_allowed_when_free(
     assert response.status_code == 204
     assert not VenueSector.objects.filter(pk=sector.pk).exists()
     assert not VenueSeat.objects.filter(pk=seat.pk).exists()
+
+
+def test_delete_sector_unlinks_tiers(
+    organization_owner_client: Client,
+    organization: Organization,
+    sector_with_seat: tuple[Venue, VenueSector, VenueSeat],
+) -> None:
+    """A tier linked to the sector is kept; its sector becomes NULL and the venue and event links stay."""
+    venue, sector, _seat = sector_with_seat
+    event = _event(organization)
+    event.venue = venue
+    event.save(update_fields=["venue"])
+    tier = TicketTier.objects.create(event=event, name="General", price=50, venue=venue, sector=sector)
+
+    response = _delete(organization_owner_client, organization, venue, sector)
+
+    assert response.status_code == 204
+    tier.refresh_from_db()
+    event.refresh_from_db()
+    assert tier.sector_id is None
+    assert tier.venue_id == venue.id
+    assert event.venue_id == venue.id
