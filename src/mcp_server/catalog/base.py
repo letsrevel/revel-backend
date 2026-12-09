@@ -33,9 +33,11 @@ COMMON_DROP: frozenset[str] = frozenset(
 #: billing address, VAT and tax identity and Stripe account fields. A prefix covers fields added later.
 DROP_PREFIXES: tuple[str, ...] = ("billing_", "vat_", "tax_", "stripe_")
 
-#: Keys that match ``DROP_PREFIXES`` but stay in results. A VAT rate, its fixed-choice exemption reason and the
-#: event's VAT-country warning are pricing facts, not identity. ``vat_id`` and the billing fields stay dropped.
-KEEP_KEYS: frozenset[str] = frozenset({"vat_rate", "vat_exemption_reason", "vat_country_mismatch"})
+#: Keys that match ``DROP_PREFIXES`` but stay in results, at any depth (tier, event and organization payloads alike).
+#: A VAT rate and the event's VAT-country warning are pricing facts, not identity. ``vat_id`` and the billing fields
+#: stay dropped. ``vat_exemption_reason`` stays dropped too: the match is by name, and on the organization it is free
+#: text from the billing settings.
+KEEP_KEYS: frozenset[str] = frozenset({"vat_rate", "vat_country_mismatch"})
 
 ORG = "`slug` is the organization slug: get it from list_my_organizations."
 EVENT = "`event_id` is the event id: get it from list_my_events or create_event."

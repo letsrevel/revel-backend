@@ -823,7 +823,9 @@ class QuestionnaireCreateSchema(QuestionnaireBaseSchema):
     freetextquestion_questions: list[FreeTextQuestionCreateSchema] = Field(default_factory=list)
     fileuploadquestion_questions: list[FileUploadQuestionCreateSchema] = Field(default_factory=list)
     llm_guidelines: str | None = None
-    can_retake_after: timedelta | int | None = None
+    can_retake_after: timedelta | int | None = Field(
+        default=None, description="Wait before a retake, in seconds (86400 = 1 day)."
+    )
     max_attempts: t.Annotated[int, Field(ge=0)] = 1
 
     _validate_can_retake_after = field_validator("can_retake_after", mode="before")(seconds_to_timedelta)
@@ -876,7 +878,9 @@ class QuestionnaireResponseSchema(QuestionnaireBaseSchema):
     freetextquestion_questions: list[FreeTextQuestionResponseSchema] = Field(default_factory=list)
     fileuploadquestion_questions: list[FileUploadQuestionResponseSchema] = Field(default_factory=list)
     llm_guidelines: str | None = None
-    can_retake_after: timedelta | int | None = None
+    can_retake_after: timedelta | int | None = Field(
+        default=None, description="Wait before a retake, in seconds (86400 = 1 day)."
+    )
     max_attempts: int = 0
 
     _validate_can_retake_after = field_validator("can_retake_after", mode="before")(seconds_to_timedelta)

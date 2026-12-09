@@ -95,3 +95,30 @@ def test_minute_and_hour_inputs_state_their_unit_with_an_example() -> None:
             assert unit in description.lower() and "=" in description, (tool.name, name, description)
             seen.add(name)
     assert {"offset_minutes", "duration_minutes", "cancellation_deadline_hours", "schedule_offset_minutes"} <= seen
+
+
+def _duration_fields(node: t.Any, in_names: bool = False) -> list[tuple[str, dict[str, t.Any]]]:
+    """Every ``(name, schema)`` property whose schema (or its non-null ``anyOf`` member) is a duration."""
+    found: list[tuple[str, dict[str, t.Any]]] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if in_names and isinstance(value, dict):
+                members = [value, *value.get("anyOf", [])]
+                if any(isinstance(m, dict) and m.get("format") == "duration" for m in members):
+                    found.append((key, value))
+            found += _duration_fields(value, key == "properties" and not in_names)
+    elif isinstance(node, list):
+        for item in node:
+            found += _duration_fields(item)
+    return found
+
+
+@override_settings(MCP_WRITE_TOOLS=True)
+def test_duration_inputs_say_a_number_is_seconds() -> None:
+    """A bare number in a ``timedelta`` input is seconds; every such input must say so."""
+    seen: set[str] = set()
+    for tool in tools.visible_tools():
+        for name, schema in _duration_fields(tool.listing()["inputSchema"]):
+            assert "seconds" in schema.get("description", ""), (tool.name, name)
+            seen.add(name)
+    assert {"check_in_opens_offset", "check_in_closes_offset", "max_submission_age", "can_retake_after"} <= seen

@@ -52,8 +52,8 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    - No tool returns data about attendees or other people, or the organization's financial
      identity. Each tool lists fields to drop, and every tool drops keys that start with
      `billing_`, `vat_`, `tax_` or `stripe_`, except the pricing facts in `KEEP_KEYS`
-     (`mcp_server/catalog/base.py`: `vat_rate`, `vat_country_mismatch`, `vat_exemption_reason`;
-     #1756). `vat_id` and the billing fields stay dropped. `test_catalog_guards.py` walks every tool's
+     (`mcp_server/catalog/base.py`: `vat_rate`, `vat_country_mismatch`;
+     #1756). `vat_id`, `vat_exemption_reason` and the billing fields stay dropped. `test_catalog_guards.py` walks every tool's
      output schema (and its preview route's) and fails on any person or financial field.
      Routes that exist to show people (tickets, RSVPs, invitations, waitlist, members, check-in,
      holders) are not tools.

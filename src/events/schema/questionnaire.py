@@ -62,7 +62,9 @@ class BaseOrganizationQuestionnaireSchema(Schema):
     event_series: list[MinimalEventSeriesSchema] = Field(default_factory=list)
     tiers: list[MembershipTierMinimalSchema] = Field(default_factory=list)
     is_organization_default: bool = False
-    max_submission_age: timedelta | int | None = None
+    max_submission_age: timedelta | int | None = Field(
+        default=None, description="How long a submission stays valid, in seconds (2592000 = 30 days)."
+    )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType
     members_exempt: bool
     per_event: bool
@@ -97,9 +99,7 @@ class OrganizationQuestionnaireFieldsMixin(Schema):
 
     max_submission_age: timedelta | None = Field(
         default=None,
-        description=(
-            "How long a submission stays valid. ISO 8601 duration (P30D = 30 days). A bare number is seconds."
-        ),
+        description="How long a submission stays valid, in seconds (2592000 = 30 days).",
     )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType = (
         OrganizationQuestionnaire.QuestionnaireType.ADMISSION
@@ -137,18 +137,14 @@ class OrganizationQuestionnaireUpdateSchema(Schema):
     llm_guidelines: str | None = None
     can_retake_after: timedelta | None = Field(
         default=None,
-        description=(
-            "Wait before a retake. ISO 8601 duration (P1D = 1 day, PT12H = 12 hours). A bare number is seconds."
-        ),
+        description="Wait before a retake, in seconds (86400 = 1 day).",
     )
     max_attempts: t.Annotated[int, Field(ge=0)] | None = None
 
     # OrganizationQuestionnaire wrapper fields
     max_submission_age: timedelta | None = Field(
         default=None,
-        description=(
-            "How long a submission stays valid. ISO 8601 duration (P30D = 30 days). A bare number is seconds."
-        ),
+        description="How long a submission stays valid, in seconds (2592000 = 30 days).",
     )
     questionnaire_type: OrganizationQuestionnaire.QuestionnaireType | None = None
     members_exempt: bool | None = None
