@@ -125,9 +125,7 @@ _SAFE_VAR_RE = re.compile(r"\{\{\s*context\.(\w+)[^}]*\|safe\s*\}\}")
 
 def test_only_markdown_slots_skip_autoescape() -> None:
     """``|safe`` is used exactly on the markdown slots listed above, never on a plain-text field."""
-    found = {
-        (path.stem, key) for path in _TEMPLATE_DIR.glob("*.md") for key in _SAFE_VAR_RE.findall(path.read_text())
-    }
+    found = {(path.stem, key) for path in _TEMPLATE_DIR.glob("*.md") for key in _SAFE_VAR_RE.findall(path.read_text())}
 
     assert found == {(notification_type.value, key) for notification_type, key, _extra in MARKDOWN_SLOTS}
 

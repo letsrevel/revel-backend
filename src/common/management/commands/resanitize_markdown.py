@@ -30,6 +30,8 @@ The plain mode streams the rows, then writes each changed row with a compare-and
 no ``full_clean()`` (a legacy row that fails today's validation does not stop the run) and no ``updated_at`` bump. A
 row edited during the run is left unchanged and counted. A new value that fails a field validator is still written;
 the summary lists it as ``app.Model(pk=...).field: messages`` (never the content). ``--dry-run`` reports the same.
+``update()`` also skips signals: no simple_history row is written for the change (a later revert still goes through
+the field's sanitizer on save), and the django-solo cache of a changed singleton is cleared by hand.
 """
 
 import dataclasses as dc
