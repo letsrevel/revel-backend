@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-09
+
 ### Added
 
 - Events: `GET /api/event-admin/{event_id}`, every event-admin route that returns or changes the event, and `POST /api/organization-admin/{slug}/create-event` send an `ETag`. `PUT /api/event-admin/{event_id}` takes an optional `If-Match` header and answers `412` with `code: "precondition_failed"` when the event changed since that version was read. Without the header, the update works as before. `ETag` is in the CORS exposed headers and `If-Match` in the allowed request headers. The MCP `get_event` tool returns a `version`, and `update_event` takes an optional `version`. Event `updated_at` now also changes on slug, status, waitlist-settings and template-propagation saves. The frontend must regenerate its API client (#1777).
