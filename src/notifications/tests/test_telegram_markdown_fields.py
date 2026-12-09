@@ -119,6 +119,25 @@ def test_plain_text_field_stays_escaped(nonmember_user: RevelUser) -> None:
     assert "<strong>Main hall</strong>" not in message
 
 
+@pytest.mark.parametrize(
+    "notification_type", [NotificationType.NEW_EVENT_FROM_FOLLOWED_ORG, NotificationType.NEW_EVENT_FROM_FOLLOWED_SERIES]
+)
+def test_word_cut_inside_a_tag_keeps_the_rest_of_the_message(
+    nonmember_user: RevelUser, notification_type: NotificationType
+) -> None:
+    """The 50-word cut lands inside a quoted attribute or after an open tag: the template text after it is intact."""
+    cut_in_quote = "word " * 47 + '<a href="https://example.com" title="one two three">link</a> tail'
+    open_strong = "word " * 49 + "<strong>bold rest of it</strong> tail"
+    for description in (cut_in_quote, open_strong):
+        message = _telegram_message(nonmember_user, notification_type, "event_description", description, {})
+
+        assert "word word" in message
+        assert "<b>Event Details:</b>" in message
+        assert message.count("<strong>") == message.count("</strong>") <= 1
+        assert message.rstrip().endswith("</a>")
+        assert "one two" not in message
+
+
 _TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "notifications" / "telegram"
 _SAFE_VAR_RE = re.compile(r"\{\{\s*context\.(\w+)[^}]*\|safe\b[^}]*\}\}")
 
