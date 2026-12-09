@@ -140,3 +140,76 @@ def test_readonly_fields_and_default_ordering_not_on_model(admin_client: Client,
     assert response.status_code == 200
     assert {"source", "created_at", "updated_at"} <= set(response.context["adminform"].readonly_fields)
     assert not EventRSVP._meta.ordering
+
+
+# --- staff-added RSVPs are staff-made (#1795) ----------------------------------------------------------------
+
+
+def test_admin_add_view_stores_a_staff_rsvp(admin_client: Client, event: Event) -> None:
+    """An RSVP added in the admin add form has source staff, so it confers no standing."""
+    user = RevelUser.objects.create_user(username="guest", email="guest@example.com", password="pw")
+
+    response = admin_client.post(
+        reverse("admin:events_eventrsvp_add"), {"event": str(event.pk), "user": str(user.pk), "status": "yes"}
+    )
+
+    assert response.status_code == 302
+    assert EventRSVP.objects.get(event=event, user=user).source == EventRSVP.Source.STAFF
+
+
+def test_admin_edit_keeps_the_source_of_a_self_rsvp(admin_client: Client, event: Event) -> None:
+    """Editing an existing self RSVP in the admin does not change its source."""
+    rsvp = _rsvp(event, "selfer", 1)
+
+    response = admin_client.post(
+        reverse("admin:events_eventrsvp_change", args=[rsvp.pk]),
+        {"event": str(event.pk), "user": str(rsvp.user_id), "status": "no", "note": "changed"},
+    )
+
+    assert response.status_code == 302
+    rsvp.refresh_from_db()
+    assert (rsvp.status, rsvp.source) == ("no", EventRSVP.Source.SELF)
+
+
+def _inline_post(superuser: RevelUser, event: Event, rows: list[dict[str, t.Any]], initial: int = 0) -> t.Any:
+    """A bound RSVP inline formset of ``event`` for ``rows`` (the first ``initial`` rows exist already)."""
+    from django.test import RequestFactory
+
+    from events.admin.base import EventRSVPInline
+
+    request = RequestFactory().get("/")
+    request.user = superuser
+    inline = EventRSVPInline(Event, site)
+    formset_class = inline.get_formset(request, event)
+    prefix = formset_class.get_default_prefix()
+    data: dict[str, t.Any] = {
+        f"{prefix}-TOTAL_FORMS": str(len(rows)),
+        f"{prefix}-INITIAL_FORMS": str(initial),
+        f"{prefix}-MIN_NUM_FORMS": "0",
+        f"{prefix}-MAX_NUM_FORMS": "1000",
+    }
+    for i, row in enumerate(rows):
+        data.update({f"{prefix}-{i}-{k}": v for k, v in row.items()})
+    return formset_class(data=data, instance=event, prefix=prefix)
+
+
+def test_event_page_inline_stores_a_staff_rsvp_and_keeps_self_rows(event: Event, superuser: RevelUser) -> None:
+    """A row added in the event page inline is staff-made; an edited existing self row stays self."""
+    existing = _rsvp(event, "old", 1)
+    new_user = RevelUser.objects.create_user(username="newbie", email="newbie@example.com", password="pw")
+    formset = _inline_post(
+        superuser,
+        event,
+        [
+            {"id": str(existing.pk), "event": str(event.pk), "user": str(existing.user_id), "status": "no"},
+            {"event": str(event.pk), "user": str(new_user.pk), "status": "yes"},
+        ],
+        initial=1,
+    )
+
+    assert formset.is_valid(), formset.errors
+    formset.save()
+
+    assert EventRSVP.objects.get(event=event, user=new_user).source == EventRSVP.Source.STAFF
+    existing.refresh_from_db()
+    assert (existing.status, existing.source) == ("no", EventRSVP.Source.SELF)
