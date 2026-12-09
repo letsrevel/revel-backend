@@ -311,3 +311,20 @@ def test_plan_history_rows_are_decoded(organization: Organization) -> None:
     history.objects.filter(pk=row.pk).update(description="Q&amp;A")
     _run_all("--decode-entities", "--before", CUTOFF)
     assert history.objects.get(pk=row.pk).description == "Q&A"
+
+
+def test_a_row_raced_in_both_passes_counts_once(organization: Organization) -> None:
+    event = _event_with_schedule(organization, "both", ["Q&amp;A item"])
+    Event.objects.filter(pk=event.pk).update(description="Q&amp;A desc")
+    real = command_module.decoded_if_safe
+
+    def racing(stored: str) -> str | None:  # each pass loses its own race on the same row
+        if stored == "Q&amp;A desc":
+            Event.objects.filter(pk=event.pk).update(description="edited meanwhile")
+        elif stored == "Q&amp;A item":
+            Event.objects.filter(pk=event.pk).update(schedule=[])
+        return real(stored)
+
+    with patch.object(command_module, "decoded_if_safe", racing):
+        out = _run("--decode-entities", "--before", CUTOFF)
+    assert "\n1 rows changed during the run, left unchanged" in out
