@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- `DELETE /api/event-admin/{event_id}` and `DELETE /api/event-series-admin/{series_id}/` refuse an event, or a series with an event, that has an active, checked-in or cancelled ticket, with a 409 and a message: cancel the event instead. An event with no tickets, or only unfinished checkouts, is still deleted. The Django admin single and bulk deletes of events and series follow the same rule for every user. An organization delete is not guarded yet. The frontend must regenerate its API client (#1784).
+- `DELETE /api/event-admin/{event_id}` and `DELETE /api/event-series-admin/{series_id}/` refuse an event, or a series with an event, that has an active, checked-in or cancelled ticket, with a 409 and a message: cancel the event instead. An event with no tickets, or only unfinished checkouts, is still deleted. The Django admin single and bulk deletes of events and series follow the same rule for every user. An organization delete is not guarded yet (#1797). The frontend must regenerate its API client (#1784).
 
 ### Fixed
 
