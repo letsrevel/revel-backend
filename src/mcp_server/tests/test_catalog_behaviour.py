@@ -454,6 +454,7 @@ def test_every_waitlist_offer_field_needs_confirm(change: dict[str, t.Any], worl
 def test_waitlist_lottery_mode_alone_needs_no_confirm(world: World) -> None:
     out = ok(world.mcp, "update_waitlist_settings", {"event_id": world.event, "waitlist_lottery_mode": True})
     assert "preview" not in out and out["waitlist_lottery_mode"] is True
+    assert Event.objects.get(pk=world.event).waitlist_lottery_mode is True
 
 
 def test_cancel_event_never_refunds(world: World) -> None:
@@ -654,3 +655,4 @@ def test_tier_tools_show_the_vat_exemption_reason(world: World) -> None:
         },
     )
     assert updated["vat_exemption_reason"] == "Exempt under art. 2"
+    assert "vat_id" not in _keys(updated)

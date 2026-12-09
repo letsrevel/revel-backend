@@ -210,6 +210,8 @@ def test_route_auth_and_permissions(tool: Tool) -> None:
     op, _handler, perms = _handler_and_permissions(tool)
     assert tool.method in op.methods, f"{tool.name}: ninja route has no {tool.method}"
     operation_id(tool.url_name, tool.method)  # raises when absent
+    # Routes that share a path share a PathView: the tool must name the url of its own method's operation.
+    assert op.url_name == tool.url_name, f"{tool.name}: {tool.method} on this path is api:{op.url_name}"
     auth = op.auth_callbacks[0] if op.auth_callbacks else None
     if tool.anonymous:
         assert auth is None or isinstance(auth, OptionalAuth), f"{tool.name}: anonymous tool on an authed route"
