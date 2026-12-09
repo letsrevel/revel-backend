@@ -1,6 +1,10 @@
 """test_models.py: Unit tests for the questionnaire models."""
 
+import importlib
+from datetime import timedelta
+
 import pytest
+from django.apps import apps as django_apps
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 
@@ -163,3 +167,38 @@ def test_unique_answer_option_constraint(
             submission=draft_submission, question=single_answer_mc_question, option=correct_option
         )
         duplicate_answer.clean()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", [timedelta(seconds=-1), timedelta(days=-1)])
+def test_negative_can_retake_after_fails_full_clean(questionnaire: Questionnaire, value: timedelta) -> None:
+    """Django admin runs full_clean, so a negative cooldown is refused there too (#1791)."""
+    questionnaire.can_retake_after = value
+    with pytest.raises(ValidationError) as exc:
+        questionnaire.full_clean()
+    assert "can_retake_after" in exc.value.message_dict
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", [None, timedelta(0), timedelta(hours=1)])
+def test_null_zero_and_positive_can_retake_after_pass_full_clean(
+    questionnaire: Questionnaire, value: timedelta
+) -> None:
+    questionnaire.can_retake_after = value
+    questionnaire.full_clean()
+
+
+@pytest.mark.django_db
+def test_backfill_clamps_stored_negative_cooldown_so_full_save_works(questionnaire: Questionnaire) -> None:
+    """A stored negative would make every full save fail the new validator; the backfill sets it to zero (#1791)."""
+    migration = importlib.import_module("questionnaires.migrations.0016_backfill_negative_can_retake_after")
+    Questionnaire.objects.filter(pk=questionnaire.pk).update(can_retake_after=timedelta(days=-1))
+    questionnaire.refresh_from_db()
+    with pytest.raises(ValidationError):
+        questionnaire.save()
+
+    migration.clamp_negative_cooldowns(django_apps, None)
+
+    questionnaire.refresh_from_db()
+    assert questionnaire.can_retake_after == timedelta(0)
+    questionnaire.save()

@@ -1,5 +1,6 @@
 """Tests for application deadline gate and effective_apply_deadline property."""
 
+import typing as t
 from datetime import timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from events.models import (
     Event,
     EventInvitation,
     EventInvitationRequest,
+    EventQuestionnaireSubmission,
     OrganizationMember,
     OrganizationQuestionnaire,
 )
@@ -404,3 +406,182 @@ def test_apply_deadline_passed_uses_newest_submission(
         assert eligibility.reason == Reasons.QUESTIONNAIRE_PENDING_REVIEW
     elif not expected_allowed:
         assert eligibility.reason == Reasons.APPLICATION_DEADLINE_PASSED
+
+
+# --- The gate applies the same questionnaire rules as the main check (#1780) ---
+
+
+def _eligibility_before_and_after_deadline(user: RevelUser, event: Event) -> tuple[t.Any, t.Any]:
+    """Return the eligibility with an open deadline, then with a passed deadline."""
+    event.apply_before = timezone.now() + timedelta(hours=1)
+    event.save()
+    before = EligibilityService(user=user, event=event).check_eligibility()
+    event.apply_before = timezone.now() - timedelta(hours=1)
+    event.save()
+    after = EligibilityService(user=user, event=event).check_eligibility()
+    return before, after
+
+
+def test_apply_deadline_passed_expired_approval_matches_main_check(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+) -> None:
+    """An approval older than max_submission_age is "missing" after the deadline too."""
+    org_questionnaire.events.add(public_event)
+    org_questionnaire.max_submission_age = timedelta(days=1)
+    org_questionnaire.save()
+    submission = _make_submission(
+        member_user,
+        org_questionnaire.questionnaire,
+        age_hours=100,
+        status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED,
+    )
+    QuestionnaireEvaluation.objects.filter(submission=submission).update(updated_at=timezone.now() - timedelta(days=3))
+
+    before, after = _eligibility_before_and_after_deadline(member_user, public_event)
+
+    assert before.reason_code == Reasons.QUESTIONNAIRE_MISSING.code
+    assert after.allowed is False
+    assert after.reason_code == Reasons.APPLICATION_DEADLINE_PASSED.code
+
+
+def test_apply_deadline_passed_valid_approval_still_allowed(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+) -> None:
+    """An approval inside max_submission_age still passes after the deadline."""
+    org_questionnaire.events.add(public_event)
+    org_questionnaire.max_submission_age = timedelta(days=30)
+    org_questionnaire.save()
+    _make_submission(
+        member_user,
+        org_questionnaire.questionnaire,
+        age_hours=2,
+        status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED,
+    )
+
+    before, after = _eligibility_before_and_after_deadline(member_user, public_event)
+
+    assert before.allowed is True
+    assert after.allowed is True
+
+
+def test_apply_deadline_passed_rejected_attempts_exhausted_matches_main_check(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+) -> None:
+    """A rejection with no attempts left reports QUESTIONNAIRE_FAILED, not the deadline."""
+    org_questionnaire.events.add(public_event)
+    org_questionnaire.questionnaire.max_attempts = 1
+    org_questionnaire.questionnaire.save()
+    _make_submission(
+        member_user,
+        org_questionnaire.questionnaire,
+        age_hours=2,
+        status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+    )
+
+    before, after = _eligibility_before_and_after_deadline(member_user, public_event)
+
+    assert before.reason_code == Reasons.QUESTIONNAIRE_FAILED.code
+    assert after.allowed is False
+    assert after.reason_code == before.reason_code
+    assert after.next_step == before.next_step
+
+
+def test_apply_deadline_passed_rejected_cooldown_matches_main_check(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+) -> None:
+    """A rejection inside the retake cooldown tells the user to wait, not that the deadline passed."""
+    org_questionnaire.events.add(public_event)
+    org_questionnaire.questionnaire.max_attempts = 0
+    org_questionnaire.questionnaire.can_retake_after = timedelta(days=7)
+    org_questionnaire.questionnaire.save()
+    _make_submission(
+        member_user,
+        org_questionnaire.questionnaire,
+        age_hours=2,
+        status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+    )
+
+    before, after = _eligibility_before_and_after_deadline(member_user, public_event)
+
+    assert before.next_step == NextStep.WAIT_TO_RETAKE_QUESTIONNAIRE
+    assert after.allowed is False
+    assert after.reason_code == before.reason_code == Reasons.QUESTIONNAIRE_FAILED.code
+    assert after.next_step == NextStep.WAIT_TO_RETAKE_QUESTIONNAIRE
+    assert after.retry_on == before.retry_on
+
+
+def test_apply_deadline_passed_mixed_questionnaires_match_main_check(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+) -> None:
+    """One exhausted rejection and one open retake: the reason stays QUESTIONNAIRE_FAILED after the deadline."""
+    second = OrganizationQuestionnaire.objects.create(
+        organization=org_questionnaire.organization,
+        questionnaire=Questionnaire.objects.create(
+            name="Second", status=Questionnaire.QuestionnaireStatus.PUBLISHED, max_attempts=0
+        ),
+    )
+    org_questionnaire.events.add(public_event)
+    second.events.add(public_event)
+    org_questionnaire.questionnaire.max_attempts = 1
+    org_questionnaire.questionnaire.save()
+    for oq in (org_questionnaire, second):
+        _make_submission(
+            member_user,
+            oq.questionnaire,
+            age_hours=2,
+            status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+        )
+
+    before, after = _eligibility_before_and_after_deadline(member_user, public_event)
+
+    assert before.reason_code == Reasons.QUESTIONNAIRE_FAILED.code
+    assert after.allowed is False
+    assert after.reason_code == before.reason_code
+    assert after.next_step == before.next_step
+
+
+def test_apply_deadline_passed_per_event_rejection_open_retake_hits_deadline(
+    member_user: RevelUser,
+    public_event: Event,
+    organization_membership: OrganizationMember,
+    org_questionnaire: OrganizationQuestionnaire,
+) -> None:
+    """A per_event questionnaire reads the event-scoped submissions: an open retake hits the deadline."""
+    org_questionnaire.events.add(public_event)
+    org_questionnaire.per_event = True
+    org_questionnaire.save()
+    org_questionnaire.questionnaire.max_attempts = 0
+    org_questionnaire.questionnaire.save()
+    submission = _make_submission(
+        member_user,
+        org_questionnaire.questionnaire,
+        age_hours=2,
+        status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED,
+    )
+    EventQuestionnaireSubmission.objects.create(
+        user=member_user,
+        event=public_event,
+        questionnaire=org_questionnaire.questionnaire,
+        submission=submission,
+        questionnaire_type=org_questionnaire.questionnaire_type,
+    )
+
+    before, after = _eligibility_before_and_after_deadline(member_user, public_event)
+
+    assert before.reason_code == Reasons.QUESTIONNAIRE_MISSING.code
+    assert after.reason_code == Reasons.APPLICATION_DEADLINE_PASSED.code

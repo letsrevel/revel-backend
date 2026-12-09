@@ -9558,3 +9558,6 @@ msgstr "Modificare il profilo, il branding, i tag, i luoghi, le piantine dei pos
 
 msgid "This tier has tickets and cannot be deleted. Pause its sales or hide it instead."
 msgstr "Questo livello di biglietto ha dei biglietti e non può essere eliminato. Metti in pausa le vendite o nascondilo."
+
+msgid "The retake cooldown cannot be negative."
+msgstr "L'attesa prima di un nuovo tentativo non può essere negativa."

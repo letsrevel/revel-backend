@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from accounts.models import RevelUser
 from events.models import OrganizationQuestionnaire
+from events.schema import OrganizationQuestionnaireUpdateSchema
 from questionnaires.models import (
     Questionnaire,
     QuestionnaireEvaluation,
@@ -345,3 +346,29 @@ def test_create_schema_rejects_a_malformed_duration(bad: str) -> None:
         QuestionnaireCreateSchema.model_validate(
             {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": bad}
         )
+
+
+@pytest.mark.parametrize("value", [-86400, "-86400", "-P1D", "-PT1H"])
+def test_input_schemas_reject_a_negative_can_retake_after(value: str | int) -> None:
+    """Create and org-questionnaire update refuse a negative cooldown: int, numeric string, ISO string (#1791)."""
+    raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
+    with pytest.raises(ValidationError, match="cannot be negative"):
+        QuestionnaireCreateSchema.model_validate(raw)
+
+
+@pytest.mark.parametrize("value", [-86400, "-P1D", "-PT1H"])
+def test_update_schema_rejects_a_negative_can_retake_after(value: str | int) -> None:
+    """The update schema parses these natively to a negative timedelta, so only the validator refuses them (#1791)."""
+    with pytest.raises(ValidationError, match="cannot be negative"):
+        OrganizationQuestionnaireUpdateSchema.model_validate({"can_retake_after": value})
+
+
+@pytest.mark.parametrize("value", [0, "PT0S", 3600, None])
+def test_update_schema_accepts_zero_positive_and_null_can_retake_after(value: str | int | None) -> None:
+    OrganizationQuestionnaireUpdateSchema.model_validate({"can_retake_after": value})
+
+
+@pytest.mark.parametrize("value", [0, "0", "PT0S", 3600, None])
+def test_create_schema_accepts_zero_positive_and_null_can_retake_after(value: str | int | None) -> None:
+    raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
+    QuestionnaireCreateSchema.model_validate(raw)

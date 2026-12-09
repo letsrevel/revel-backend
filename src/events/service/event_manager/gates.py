@@ -22,7 +22,7 @@ from events.models import (
     WhitelistRequest,
 )
 from events.utils.membership_access import is_eligible_status
-from questionnaires.models import QuestionnaireEvaluation, QuestionnaireSubmission
+from questionnaires.models import QuestionnaireSubmission
 
 from .enums import NextStep, Reasons
 from .questionnaire_requirements import QuestionnaireRequirementCheck
@@ -254,57 +254,14 @@ class ApplyDeadlineGate(BaseEligibilityGate):
         return True
 
     def _needs_questionnaire(self) -> bool:
-        """Check if user needs to complete an admission questionnaire."""
-        # Get relevant questionnaires for this event
-        relevant_questionnaires: list[OrganizationQuestionnaire] = getattr(
-            self.event.organization, "relevant_org_questionnaires", []
-        )
+        """Check if user still has to submit an admission questionnaire.
 
-        if not relevant_questionnaires:
-            return False
-
-        # Check if invitation waives questionnaire
-        if getattr(self.handler.invitation, "waives_questionnaire", False):
-            return False
-
-        for org_questionnaire in relevant_questionnaires:
-            # Skip if user is member-exempt
-            if org_questionnaire.members_exempt and self.user.id in self.handler.member_ids:
-                continue
-
-            questionnaire_id = org_questionnaire.questionnaire_id
-
-            # Use event-scoped submissions when per_event is set
-            if org_questionnaire.per_event:
-                event_subs = self.handler.event_submission_map.get(questionnaire_id)
-                submission = event_subs[0] if event_subs else None
-            else:
-                # submission_map lists are newest first, so [0] is the latest attempt
-                global_subs = self.handler.submission_map.get(questionnaire_id)
-                submission = global_subs[0] if global_subs else None
-
-            # No submission - needs to complete questionnaire
-            if not submission:
-                return True
-
-            # When evaluation is not required, submission existence is sufficient
-            if not org_questionnaire.requires_evaluation:
-                continue
-
-            # Check if submission is approved
-            evaluation = getattr(submission, "evaluation", None)
-            if (
-                not evaluation
-                or evaluation.status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW
-            ):
-                # Pending review - already submitted, doesn't need to apply
-                continue
-
-            if evaluation.status != QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED:
-                # Failed - may need to retake, which counts as needing to apply
-                return True
-
-        return False
+        Asks the questionnaire gate itself, so the reason and next step after the deadline
+        always match the ones before it, also when several questionnaires are in different states.
+        A rejection in cooldown or out of attempts is reported by that gate, not by this one.
+        """
+        verdict = QuestionnaireGate(self.handler).check()
+        return verdict is not None and verdict.next_step == NextStep.COMPLETE_QUESTIONNAIRE
 
 
 class InvitationGate(BaseEligibilityGate):

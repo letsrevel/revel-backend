@@ -2,6 +2,7 @@ import importlib
 import os
 import typing as t
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from functools import cached_property
 
@@ -222,6 +223,7 @@ class Questionnaire(TimeStampedModel):
     can_retake_after = models.DurationField(
         null=True,
         blank=True,
+        validators=[MinValueValidator(timedelta(0))],
         help_text=(
             "How long to wait to be able to retake. Empty means no cooldown (retake immediately). "
             "Use max_attempts to limit the total number of attempts."

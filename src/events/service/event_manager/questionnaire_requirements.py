@@ -17,6 +17,25 @@ from .enums import NextStep, Reasons
 from .types import EventUserEligibility
 
 
+def is_missing_or_expired(
+    org_questionnaire: OrganizationQuestionnaire,
+    submissions: list[QuestionnaireSubmission] | None,
+) -> bool:
+    """Whether the user still has to submit this questionnaire: none, not READY, or an expired approval.
+
+    Shared by ``QuestionnaireRequirementCheck`` and the application deadline gate, so both
+    read ``max_submission_age`` the same way. ``submissions`` is newest first.
+    """
+    if not submissions or submissions[0].status != QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
+        return True
+    if not org_questionnaire.requires_evaluation:
+        return False
+    evaluation: QuestionnaireEvaluation | None = getattr(submissions[0], "evaluation", None)
+    if evaluation is None or evaluation.status != QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED:
+        return False  # Pending review and rejections have their own verdicts
+    return approval_is_stale(org_questionnaire.max_submission_age, evaluation.updated_at)
+
+
 class QuestionnaireRequirementCheck:
     """Evaluate admission questionnaires against a user's submissions: missing, then pending review, then failed."""
 
@@ -46,29 +65,6 @@ class QuestionnaireRequirementCheck:
         if failed := self._check_failed():
             return failed
         return None
-
-    def _is_submission_expired(
-        self,
-        org_questionnaire: OrganizationQuestionnaire,
-        submission: QuestionnaireSubmission,
-    ) -> bool:
-        """Check if an approved submission has expired based on max_submission_age.
-
-        An expired submission means the user must retake the questionnaire.
-        Only APPROVED submissions can expire - other states are handled by separate checks.
-
-        Returns:
-            True if submission has an APPROVED evaluation that has expired.
-            False if no expiration configured, or submission is not approved yet.
-        """
-        evaluation: QuestionnaireEvaluation | None = getattr(submission, "evaluation", None)
-        if evaluation is None:
-            return False  # No evaluation yet - let _check_pending_review handle this
-
-        if evaluation.status != QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED:
-            return False  # Not approved - let _check_failed handle this
-
-        return approval_is_stale(org_questionnaire.max_submission_age, evaluation.updated_at)
 
     def _check_retake_eligibility(
         self,
@@ -104,16 +100,7 @@ class QuestionnaireRequirementCheck:
         questionnaires_missing = []
         for org_questionnaire in self.questionnaires:
             # Look up the submission in our O(1) map. No database query.
-            submissions = self.submissions_for(org_questionnaire)
-            if (
-                submissions is None
-                or submissions[0].status != QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY
-            ):
-                questionnaires_missing.append(org_questionnaire.questionnaire_id)
-                continue
-
-            # Check if the submission's approval has expired (only relevant when evaluation is required)
-            if org_questionnaire.requires_evaluation and self._is_submission_expired(org_questionnaire, submissions[0]):
+            if is_missing_or_expired(org_questionnaire, self.submissions_for(org_questionnaire)):
                 questionnaires_missing.append(org_questionnaire.questionnaire_id)
 
         if questionnaires_missing:

@@ -16,6 +16,10 @@ Release authors: a release that the previous release's code cannot run against n
   - RSVPs that staff added before this fix keep source "self".
 - Admin: deleting a webhook destination locks the destination row before the cascade, as the API delete does.
   - A concurrent disable can no longer deadlock with the delete.
+- Questionnaires: after the application deadline, a rejection in cooldown or out of attempts now gets the same reason and next step as before the deadline (#1780).
+  - An expired approval after the deadline now gets `APPLICATION_DEADLINE_PASSED`; before, it got `QUESTIONNAIRE_MISSING`. The user stays denied.
+- Questionnaires: a negative retake cooldown is refused on create, update and in admin (#1791).
+  - A stored negative value is set to zero.
 
 ## [3.11.1] - 2026-12-09
 
