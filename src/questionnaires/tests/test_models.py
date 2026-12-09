@@ -1,8 +1,10 @@
 """test_models.py: Unit tests for the questionnaire models."""
 
+import importlib
 from datetime import timedelta
 
 import pytest
+from django.apps import apps as django_apps
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 
@@ -189,10 +191,6 @@ def test_null_zero_and_positive_can_retake_after_pass_full_clean(
 @pytest.mark.django_db
 def test_backfill_clamps_stored_negative_cooldown_so_full_save_works(questionnaire: Questionnaire) -> None:
     """A stored negative would make every full save fail the new validator; the backfill sets it to zero (#1791)."""
-    import importlib
-
-    from django.apps import apps as django_apps
-
     migration = importlib.import_module("questionnaires.migrations.0016_backfill_negative_can_retake_after")
     Questionnaire.objects.filter(pk=questionnaire.pk).update(can_retake_after=timedelta(days=-1))
     questionnaire.refresh_from_db()

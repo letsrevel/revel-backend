@@ -36,23 +36,6 @@ def is_missing_or_expired(
     return approval_is_stale(org_questionnaire.max_submission_age, evaluation.updated_at)
 
 
-def is_retake_open(
-    org_questionnaire: OrganizationQuestionnaire,
-    submissions: list[QuestionnaireSubmission] | None,
-) -> bool:
-    """Whether the newest submission is REJECTED and the retake policy lets the user submit again now."""
-    if not org_questionnaire.requires_evaluation or not submissions:
-        return False
-    evaluation: QuestionnaireEvaluation | None = getattr(submissions[0], "evaluation", None)
-    if evaluation is None or evaluation.status != QuestionnaireEvaluation.QuestionnaireEvaluationStatus.REJECTED:
-        return False
-    assert submissions[0].submitted_at is not None  # Submissions with evaluations always have submitted_at
-    decision = evaluate_retake_policy(
-        org_questionnaire.questionnaire, last_submitted_at=submissions[0].submitted_at, attempts=len(submissions)
-    )
-    return decision.verdict is RetakeVerdict.RETAKE_NOW
-
-
 class QuestionnaireRequirementCheck:
     """Evaluate admission questionnaires against a user's submissions: missing, then pending review, then failed."""
 

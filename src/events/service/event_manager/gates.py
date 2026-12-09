@@ -25,7 +25,7 @@ from events.utils.membership_access import is_eligible_status
 from questionnaires.models import QuestionnaireSubmission
 
 from .enums import NextStep, Reasons
-from .questionnaire_requirements import QuestionnaireRequirementCheck, is_missing_or_expired, is_retake_open
+from .questionnaire_requirements import QuestionnaireRequirementCheck
 from .types import EventUserEligibility
 
 if t.TYPE_CHECKING:
@@ -254,39 +254,14 @@ class ApplyDeadlineGate(BaseEligibilityGate):
         return True
 
     def _needs_questionnaire(self) -> bool:
-        """Check if user needs to complete an admission questionnaire."""
-        # Get relevant questionnaires for this event
-        relevant_questionnaires: list[OrganizationQuestionnaire] = getattr(
-            self.event.organization, "relevant_org_questionnaires", []
-        )
+        """Check if user still has to submit an admission questionnaire.
 
-        if not relevant_questionnaires:
-            return False
-
-        # Check if invitation waives questionnaire
-        if getattr(self.handler.invitation, "waives_questionnaire", False):
-            return False
-
-        for org_questionnaire in relevant_questionnaires:
-            # Skip if user is member-exempt
-            if org_questionnaire.members_exempt and self.user.id in self.handler.member_ids:
-                continue
-
-            questionnaire_id = org_questionnaire.questionnaire_id
-
-            # Use event-scoped submissions when per_event is set
-            # submission_map lists are newest first, so [0] is the latest attempt
-            if org_questionnaire.per_event:
-                submissions = self.handler.event_submission_map.get(questionnaire_id)
-            else:
-                submissions = self.handler.submission_map.get(questionnaire_id)
-
-            # Same verdicts as the main questionnaire check, so the reason and next step agree.
-            # A rejection that is in cooldown or out of attempts is reported by the questionnaire gate.
-            if is_missing_or_expired(org_questionnaire, submissions) or is_retake_open(org_questionnaire, submissions):
-                return True
-
-        return False
+        Asks the questionnaire gate itself, so the reason and next step after the deadline
+        always match the ones before it, also when several questionnaires are in different states.
+        A rejection in cooldown or out of attempts is reported by that gate, not by this one.
+        """
+        verdict = QuestionnaireGate(self.handler).check()
+        return verdict is not None and verdict.next_step == NextStep.COMPLETE_QUESTIONNAIRE
 
 
 class InvitationGate(BaseEligibilityGate):
