@@ -167,7 +167,8 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "set_questionnaire_events",
         "Set the events of a questionnaire",
-        f"Set exactly which events use this questionnaire: pass every event id to keep. {Q} Needs confirm=true. {PREVIEW_PERM}",
+        f"Set exactly which events use this questionnaire: pass every event id to keep. {Q} "
+        f"Needs confirm=true. {PREVIEW_PERM}",
         "replace_questionnaire_events",
         "PUT",
         destructive=True,
@@ -177,7 +178,8 @@ QUESTIONNAIRE_TOOLS: tuple[Tool, ...] = (
     write(
         "set_questionnaire_series",
         "Set the series of a questionnaire",
-        f"Set exactly which event series use this questionnaire: pass every series id to keep. {Q} Needs confirm=true. {PREVIEW_PERM}",
+        f"Set exactly which event series use this questionnaire: pass every series id to keep. {Q} "
+        f"Needs confirm=true. {PREVIEW_PERM}",
         "replace_questionnaire_event_series",
         "PUT",
         destructive=True,
