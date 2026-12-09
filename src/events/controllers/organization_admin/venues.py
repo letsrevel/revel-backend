@@ -10,6 +10,7 @@ from ninja_extra.searching import Searching, searching
 
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
+from common.schema import ErrorDetail
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
 from events.controllers.permissions import IsOrganizationStaff, OrganizationPermission
@@ -314,13 +315,14 @@ class OrganizationAdminVenuesController(OrganizationAdminBaseController):
     @route.delete(
         "/venues/{venue_id}/sectors/{sector_id}",
         url_name="delete_venue_sector",
-        response={204: None},
+        response={204: None, 400: ErrorDetail},
     )
     def delete_sector(self, slug: str, venue_id: UUID, sector_id: UUID) -> tuple[int, None]:
         """Delete a sector and all its seats.
 
-        Tickets and ticket tiers that reference this sector
-        will have their sector field set to NULL.
+        Refused with 400 if any seat of the sector is referenced by a ticket (any status or event,
+        ever) or has an active hold. Decommission those seats instead. Ticket tiers that
+        reference this sector have their sector field set to NULL.
         """
         organization = self.get_one(slug)
         venue = get_object_or_404(models.Venue, pk=venue_id, organization=organization)

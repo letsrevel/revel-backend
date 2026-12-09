@@ -3,11 +3,12 @@ from uuid import UUID
 from django.shortcuts import get_object_or_404
 from ninja_extra import route
 
+from common.schema import ErrorDetail
 from events import models as event_models
 from oauth.permissions import RequireScope
 from questionnaires import models as questionnaires_models
 from questionnaires import schema as questionnaire_schema
-from questionnaires.service import QuestionnaireService
+from questionnaires.service import QuestionnaireService, delete_questionnaire_part
 
 from ..permissions import QuestionnairePermission
 from .base import QuestionnaireControllerBase
@@ -64,13 +65,14 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
     @route.delete(
         "/{org_questionnaire_id}/multiple-choice-questions/{question_id}",
         url_name="delete_mc_question",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), QuestionnairePermission("edit_questionnaire")],
     )
     def delete_mc_question(self, org_questionnaire_id: UUID, question_id: UUID) -> tuple[int, None]:
         """Delete a multiple choice question (admin only).
 
-        Removes the question and all its options. Requires 'edit_questionnaire' permission.
+        Removes the question and all its options. Refused with 409 if the questionnaire has submitted (READY) answers;
+        draft submissions do not block. Requires 'edit_questionnaire' permission.
         """
         org_questionnaire = self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id)
         question = get_object_or_404(
@@ -78,7 +80,7 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
             pk=question_id,
             questionnaire_id=org_questionnaire.questionnaire_id,
         )
-        question.delete()
+        delete_questionnaire_part(org_questionnaire.questionnaire_id, question)
         return 204, None
 
     @route.post(
@@ -132,13 +134,14 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
     @route.delete(
         "/{org_questionnaire_id}/multiple-choice-options/{option_id}",
         url_name="delete_mc_option",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), QuestionnairePermission("edit_questionnaire")],
     )
     def delete_mc_option(self, org_questionnaire_id: UUID, option_id: UUID) -> tuple[int, None]:
         """Delete a multiple choice option (admin only).
 
-        Removes the option from a question. Requires 'edit_questionnaire' permission.
+        Removes the option from a question. Refused with 409 if the questionnaire has submitted (READY) answers;
+        draft submissions do not block. Requires 'edit_questionnaire' permission.
         """
         org_questionnaire = self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id)
         option = get_object_or_404(
@@ -146,7 +149,7 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
             pk=option_id,
             question__questionnaire_id=org_questionnaire.questionnaire_id,
         )
-        option.delete()
+        delete_questionnaire_part(org_questionnaire.questionnaire_id, option)
         return 204, None
 
     @route.post(
@@ -191,13 +194,14 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
     @route.delete(
         "/{org_questionnaire_id}/free-text-questions/{question_id}",
         url_name="delete_ft_question",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), QuestionnairePermission("edit_questionnaire")],
     )
     def delete_ft_question(self, org_questionnaire_id: UUID, question_id: UUID) -> tuple[int, None]:
         """Delete a free text question (admin only).
 
-        Removes the question. Requires 'edit_questionnaire' permission.
+        Removes the question. Refused with 409 if the questionnaire has submitted (READY) answers;
+        draft submissions do not block. Requires 'edit_questionnaire' permission.
         """
         org_questionnaire = self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id)
         question = get_object_or_404(
@@ -205,7 +209,7 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
             pk=question_id,
             questionnaire_id=org_questionnaire.questionnaire_id,
         )
-        question.delete()
+        delete_questionnaire_part(org_questionnaire.questionnaire_id, question)
         return 204, None
 
     @route.post(
@@ -260,13 +264,14 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
     @route.delete(
         "/{org_questionnaire_id}/file-upload-questions/{question_id}",
         url_name="delete_fu_question",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), QuestionnairePermission("edit_questionnaire")],
     )
     def delete_fu_question(self, org_questionnaire_id: UUID, question_id: UUID) -> tuple[int, None]:
         """Delete a file upload question (admin only).
 
-        Removes the question. Requires 'edit_questionnaire' permission.
+        Removes the question. Refused with 409 if the questionnaire has submitted (READY) answers;
+        draft submissions do not block. Requires 'edit_questionnaire' permission.
         """
         org_questionnaire = self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id)
         question = get_object_or_404(
@@ -274,5 +279,5 @@ class QuestionnaireQuestionsMixin(QuestionnaireControllerBase):
             pk=question_id,
             questionnaire_id=org_questionnaire.questionnaire_id,
         )
-        question.delete()
+        delete_questionnaire_part(org_questionnaire.questionnaire_id, question)
         return 204, None

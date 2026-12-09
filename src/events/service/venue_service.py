@@ -375,7 +375,27 @@ def delete_sector(sector: models.VenueSector) -> None:
 
     Args:
         sector: The sector to delete
+
+    Raises:
+        HttpError: 400 if any seat of the sector is referenced by any ticket (any status/event, ever)
+            or has an unexpired hold
     """
+    # Same rule as delete_seat: a seat referenced by any ticket, ever, or held right now, is never hard-deleted.
+    seats = sector.seats.all()
+    if (
+        models.Ticket.objects.filter(seat__in=seats).exists()
+        or models.SeatHold.objects.active().filter(seat__in=seats).exists()
+    ):
+        raise HttpError(
+            400,
+            str(
+                _(
+                    "This sector has seats that are referenced by tickets or an active hold "
+                    "and cannot be deleted. Decommission its seats instead (set inactive)."
+                )
+            ),
+        )
+
     venue_id = sector.venue_id
     sector.delete()
     bump_chart_version(venue_id)
