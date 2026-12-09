@@ -22,10 +22,10 @@ from events.models import (
     WhitelistRequest,
 )
 from events.utils.membership_access import is_eligible_status
-from questionnaires.models import QuestionnaireEvaluation, QuestionnaireSubmission
+from questionnaires.models import QuestionnaireSubmission
 
 from .enums import NextStep, Reasons
-from .questionnaire_requirements import QuestionnaireRequirementCheck
+from .questionnaire_requirements import QuestionnaireRequirementCheck, is_missing_or_expired, is_retake_open
 from .types import EventUserEligibility
 
 if t.TYPE_CHECKING:
@@ -275,33 +275,15 @@ class ApplyDeadlineGate(BaseEligibilityGate):
             questionnaire_id = org_questionnaire.questionnaire_id
 
             # Use event-scoped submissions when per_event is set
+            # submission_map lists are newest first, so [0] is the latest attempt
             if org_questionnaire.per_event:
-                event_subs = self.handler.event_submission_map.get(questionnaire_id)
-                submission = event_subs[0] if event_subs else None
+                submissions = self.handler.event_submission_map.get(questionnaire_id)
             else:
-                # submission_map lists are newest first, so [0] is the latest attempt
-                global_subs = self.handler.submission_map.get(questionnaire_id)
-                submission = global_subs[0] if global_subs else None
+                submissions = self.handler.submission_map.get(questionnaire_id)
 
-            # No submission - needs to complete questionnaire
-            if not submission:
-                return True
-
-            # When evaluation is not required, submission existence is sufficient
-            if not org_questionnaire.requires_evaluation:
-                continue
-
-            # Check if submission is approved
-            evaluation = getattr(submission, "evaluation", None)
-            if (
-                not evaluation
-                or evaluation.status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW
-            ):
-                # Pending review - already submitted, doesn't need to apply
-                continue
-
-            if evaluation.status != QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED:
-                # Failed - may need to retake, which counts as needing to apply
+            # Same verdicts as the main questionnaire check, so the reason and next step agree.
+            # A rejection that is in cooldown or out of attempts is reported by the questionnaire gate.
+            if is_missing_or_expired(org_questionnaire, submissions) or is_retake_open(org_questionnaire, submissions):
                 return True
 
         return False

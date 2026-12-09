@@ -6,7 +6,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import Field, field_serializer
+from pydantic import Field, field_serializer, field_validator
 
 from events.models import OrganizationQuestionnaire
 from questionnaires import schema as questionnaires_schema
@@ -140,6 +140,8 @@ class OrganizationQuestionnaireUpdateSchema(Schema):
         description="Wait before a retake. ISO 8601 duration string (P1D = 1 day, PT12H = 12 hours).",
     )
     max_attempts: t.Annotated[int, Field(ge=0)] | None = None
+
+    _reject_negative_cooldown = field_validator("can_retake_after")(questionnaires_schema.reject_negative_cooldown)
 
     # OrganizationQuestionnaire wrapper fields
     max_submission_age: timedelta | None = Field(

@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.utils.translation import gettext as _
 from ninja import ModelSchema, Schema
 from pydantic import Field, TypeAdapter, field_serializer, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -113,6 +114,21 @@ def seconds_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:
             return _TIMEDELTA.validate_python(v)  # ISO 8601, as the field's schema advertises (#1790)
         v = int(v)
     return timedelta(seconds=v)
+
+
+def retake_cooldown_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:
+    """Like ``seconds_to_timedelta``, for input schemas: a negative cooldown is refused (#1791).
+
+    Not used on response schemas: a negative value stored before this check must still serialize.
+    """
+    return reject_negative_cooldown(seconds_to_timedelta(v))
+
+
+def reject_negative_cooldown(v: timedelta | None) -> timedelta | None:
+    """Refuse a negative retake cooldown; it would be stored as a silent "no cooldown"."""
+    if v is not None and v < timedelta(0):
+        raise ValueError(str(_("The retake cooldown cannot be negative.")))
+    return v
 
 
 _TIMEDELTA: TypeAdapter[timedelta] = TypeAdapter(timedelta)
@@ -836,7 +852,7 @@ class QuestionnaireCreateSchema(QuestionnaireBaseSchema):
     )
     max_attempts: t.Annotated[int, Field(ge=0)] = 1
 
-    _validate_can_retake_after = field_validator("can_retake_after", mode="before")(seconds_to_timedelta)
+    _validate_can_retake_after = field_validator("can_retake_after", mode="before")(retake_cooldown_to_timedelta)
     _serialize_can_retake_after = field_serializer("can_retake_after")(timedelta_to_seconds)
 
     @model_validator(mode="after")
