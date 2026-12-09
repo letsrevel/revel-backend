@@ -198,3 +198,35 @@ class TestFullRecurringEventLifecycle:
         backfill = recurrence_service.generate_series_events(series)
         assert len(backfill) >= 1
         assert series.events.filter(is_template=False).count() > initial_count
+
+
+class TestUpdateTemplateVisibilityMerge:
+    """``update_template`` merges visibility toggles onto the locked template row (#1783)."""
+
+    def test_toggle_changed_after_the_template_was_loaded_is_kept(self, organization: Organization) -> None:
+        from events.schema.recurring_event import TemplateEditSchema  # noqa: PLC0415
+
+        dtstart = timezone.now() + timedelta(days=1)
+        rule = RecurrenceRule.objects.create(frequency=RecurrenceRule.Frequency.DAILY, interval=1, dtstart=dtstart)
+        series = EventSeries.objects.create(
+            organization=organization, name="Merge series", recurrence_rule=rule, generation_window_weeks=4
+        )
+        template = Event.objects.create(
+            organization=organization,
+            event_series=series,
+            name="Template",
+            start=dtstart,
+            end=dtstart + timedelta(hours=2),
+            is_template=True,
+        )
+        series.template_event = template
+        series.save(update_fields=["template_event"])
+        loaded = EventSeries.objects.select_related("template_event").get(pk=series.pk)
+        Event.objects.filter(pk=template.pk).update(visibility_settings={"show_attendee_count": False})
+        payload = TemplateEditSchema.model_validate({"visibility_settings": {"show_capacity": False}})
+
+        recurrence_service.update_template(series=loaded, payload=payload, scope=PropagateScope.NONE)
+
+        stored = Event.objects.get(pk=template.pk).visibility_settings
+        assert stored["show_attendee_count"] is False
+        assert stored["show_capacity"] is False

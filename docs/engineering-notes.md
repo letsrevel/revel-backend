@@ -1166,9 +1166,9 @@ the same transaction and before the delete:
    committed between steps 1 and 3. Their sessions go into the same expire set.
 5. `discount_code_service.release_uses_of_pending_tickets(tickets)` gives back the discount code
    uses. It locks Payment, then TicketTier, then Ticket, then DiscountCode.
-   With `lock_tickets=True` (the tier delete and the admin ticket delete), every ticket is locked first,
-   in pk order, so all tickets are locked in one pass before the DiscountCode rows. The tier delete then
-   reads the ticket statuses under that lock (#1776).
+   With `lock_tickets=True` (the tier, event and series deletes and the admin ticket delete), every ticket is
+   locked first, in pk order, so all tickets are locked in one pass before the DiscountCode rows. The tier,
+   event and series deletes then read the ticket statuses under that lock (#1776, #1784).
 
 After commit, a named closure expires each session at Stripe, per Stripe account (best effort,
 `robust=True`). A rollback discards it.
@@ -1193,10 +1193,14 @@ expires nothing.
 The services are `event_update_service.delete_event`, `ticket_tier_deletion_service.delete_ticket_tier`,
 `ticket_service.delete_tickets` and `event_series_service.delete_event_series`. Call them, never `.delete()` on these models directly.
 A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a ticket that is not PENDING, because
-its payments are financial records. The check runs after the locks (#1776).
+its payments are financial records. The check runs after the locks (#1776). An event or series delete is refused
+the same way (`EventHasTicketsError`, 409) when one of its events has such a ticket: the organizer cancels the event
+instead. The check is `sold_ticket_guard.refuse_delete_with_sold_tickets`, after the locks (#1784). An organization
+delete is not guarded yet.
 
 The Django admin follows the same rule (#1499). Deleting an event, a tier or a series calls these
-services. Deleting a ticket calls `ticket_service.delete_tickets`: it takes the locks, gives back one place for
+services. Their `get_deleted_objects` lists a tier, event or series with such a ticket as protected, so the
+delete page and the bulk "delete selected" action refuse the whole selection, for superusers too (#1776, #1784). Deleting a ticket calls `ticket_service.delete_tickets`: it takes the locks, gives back one place for
 each ticket that is not CANCELLED (with a floor at zero), and queues the waitlist after commit. Deleting an
 organization calls `pending_checkout.lock_for_cascade_delete` directly. The organization "delete
 selected" action takes `lock_for_bulk_delete` for the whole selection, then runs `delete_model` once per

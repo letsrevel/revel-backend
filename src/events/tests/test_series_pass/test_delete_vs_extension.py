@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from accounts.models import RevelUser
+from events.exceptions import EventHasTicketsError
 from events.models import Event, HeldSeriesPass, SeriesPass, Ticket
 from events.service import event_update_service
 from events.tasks.series_pass import materialize_series_pass_holders
@@ -43,10 +44,10 @@ def _delete(event_pk: UUID) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_delete_waits_for_an_extension_in_flight_and_then_removes_its_ticket(
+def test_a_delete_waits_for_an_extension_in_flight_and_then_refuses_because_of_its_ticket(
     series_pass: SeriesPass, revel_user: RevelUser
 ) -> None:
-    """The extension holds the tier lock when the delete starts: the delete waits, then removes the new ticket."""
+    """The extension holds the tier lock first: the delete waits, sees the new ACTIVE ticket, refuses (#1784)."""
     event, _tier = cover(series_pass, "doomed", days=5)
     _holder(series_pass, revel_user)
     runner = _Runner()
@@ -61,9 +62,10 @@ def test_a_delete_waits_for_an_extension_in_flight_and_then_removes_its_ticket(
         runner.join()
 
     assert runner.outcome["extension"][0] == "ok", runner.outcome["extension"]
-    assert runner.outcome["delete"][0] == "ok", runner.outcome["delete"]
-    assert not Event.objects.filter(pk=event.pk).exists()
-    assert not Ticket.objects.filter(event_id=event.pk).exists()
+    assert runner.outcome["delete"][0] == "err", runner.outcome["delete"]
+    assert isinstance(runner.outcome["delete"][1], EventHasTicketsError)
+    assert Event.objects.filter(pk=event.pk).exists()
+    assert Ticket.objects.filter(event_id=event.pk, status=Ticket.TicketStatus.ACTIVE).count() == 1
 
 
 @pytest.mark.django_db(transaction=True)

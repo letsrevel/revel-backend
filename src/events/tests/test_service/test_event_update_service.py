@@ -263,3 +263,23 @@ def test_update_slug_same_slug_no_collision(event: Event) -> None:
     original = event.slug
     updated = event_service.update_slug(event, original)
     assert updated.slug == original
+
+
+# ---------------------------------------------------------------------------
+# update_event — visibility merge reads the locked row (#1783)
+# ---------------------------------------------------------------------------
+
+
+def test_update_event_merges_visibility_onto_the_locked_row(event: Event) -> None:
+    """A toggle changed after the caller loaded the event is kept: the merge uses the locked row, not the instance."""
+    stale = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(visibility_settings={"show_attendee_count": False})
+    payload = EventEditSchema.model_validate(
+        {"visibility": event.visibility, "visibility_settings": {"show_capacity": False}}
+    )
+
+    event_service.update_event(stale, payload)
+
+    stored = Event.objects.get(pk=event.pk).visibility_settings
+    assert stored["show_attendee_count"] is False
+    assert stored["show_capacity"] is False

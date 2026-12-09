@@ -30,12 +30,15 @@ def test_delete_event_by_owner(organization_owner_client: Client, event: Event) 
 def test_delete_event_with_tickets_survives_post_commit_waitlist_hook(
     organization_owner_client: Client, ticket: Ticket, django_capture_on_commit_callbacks: t.Any
 ) -> None:
-    """Deleting an event cascades its tickets; the ticket post_delete waitlist hook must not 500 on commit.
+    """Deleting an event cascades its PENDING tickets; the ticket post_delete waitlist hook must not 500 on commit.
+
+    Only PENDING tickets cascade: an issued ticket refuses the delete (#1784).
 
     pytest-django rolls the wrapping transaction back so on_commit callbacks never fire on their own;
     django_capture_on_commit_callbacks(execute=True) runs them, mirroring ATOMIC_REQUESTS in production.
     Regression test for #937.
     """
+    Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.PENDING)
     event_id = ticket.event_id
     url = reverse("api:delete_event", kwargs={"event_id": event_id})
 
@@ -44,6 +47,7 @@ def test_delete_event_with_tickets_survives_post_commit_waitlist_hook(
 
     assert response.status_code == 204
     assert not Event.objects.filter(pk=event_id).exists()
+    assert not Ticket.objects.filter(pk=ticket.pk).exists()
 
 
 def test_delete_event_with_rsvps_survives_post_commit_waitlist_hook(
@@ -320,7 +324,7 @@ def test_duplicate_event_requires_authentication(event: Event) -> None:
 def test_delete_event_releases_pending_discount_uses(
     organization_owner_client: Client, event: Event, organization_owner_user: RevelUser
 ) -> None:
-    """Deleting an event releases its PENDING tickets' uses (not ACTIVE ones, nor another event's)."""
+    """Deleting an event releases its PENDING tickets' uses (not another event's)."""
     from events.models.discount_code import DiscountCode
 
     tier = TicketTier.objects.create(event=event, name="Offline", price="10.00", total_quantity=10)
@@ -337,12 +341,11 @@ def test_delete_event_releases_pending_discount_uses(
         organization=event.organization, name="Other", slug="other-del", start=event.start
     )
     other_tier = TicketTier.objects.create(event=other_event, name="Offline", price="10.00", total_quantity=10)
-    confirmed_user = RevelUser.objects.create_user(username="del_confirmed", email="del_confirmed@example.com")
-    pending, active = Ticket.TicketStatus.PENDING, Ticket.TicketStatus.ACTIVE
+    other_user = RevelUser.objects.create_user(username="del_other", email="del_other@example.com")
+    pending = Ticket.TicketStatus.PENDING
     for ev, tr, usr, st in [
         (event, tier, organization_owner_user, pending),
-        (event, tier, confirmed_user, active),
-        (other_event, other_tier, confirmed_user, pending),
+        (other_event, other_tier, other_user, pending),
     ]:
         Ticket.objects.create(event=ev, tier=tr, user=usr, status=st, discount_code=code)
 

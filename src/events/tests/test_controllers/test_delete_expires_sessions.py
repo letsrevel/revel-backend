@@ -110,8 +110,7 @@ class TestEventDelete:
         # Two tickets of one batch share a session; it is expired once.
         _checkout(tier, member_user, "cs_batch")
         _checkout(tier, member_user, "cs_batch")
-        # An issued ticket and a not-yet-sessioned checkout have no open session.
-        _checkout(tier, member_user, "cs_paid", status=Payment.PaymentStatus.SUCCEEDED)
+        # A not-yet-sessioned checkout has no open session. (An issued ticket would refuse the delete, #1784.)
         unsessioned = _checkout(tier, member_user, "cs_unset")
         Payment.objects.filter(ticket=unsessioned).update(stripe_session_id="")
         # A checkout of another event stays open.
@@ -139,7 +138,6 @@ class TestEventDelete:
         tier = _tier(event)
         swept = _checkout(tier, member_user, "cs_swept")
         Payment.objects.filter(ticket=swept).update(status=Payment.PaymentStatus.FAILED)
-        Ticket.objects.filter(pk=swept.pk).update(status=Ticket.TicketStatus.CANCELLED)
         # A FAILED payment whose session already expired at Stripe needs no call.
         stale = _checkout(tier, member_user, "cs_stale")
         Payment.objects.filter(ticket=stale).update(
@@ -158,7 +156,8 @@ class TestEventDelete:
         member_user: RevelUser,
         django_capture_on_commit_callbacks: t.Any,
     ) -> None:
-        _checkout(_tier(event), member_user, "cs_paid", status=Payment.PaymentStatus.SUCCEEDED)
+        unsessioned = _checkout(_tier(event), member_user, "cs_unset")
+        Payment.objects.filter(ticket=unsessioned).update(stripe_session_id="")
 
         with patch(EXPIRE) as expire:
             with django_capture_on_commit_callbacks(execute=True) as callbacks:
