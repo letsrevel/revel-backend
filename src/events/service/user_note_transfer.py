@@ -32,7 +32,7 @@ def _merged_text(
     """Target body, a dated separator and the entry's body, capped. Returns (text, truncated, dropped).
 
     Built from the stored (already sanitized) bodies so the target's text is kept byte-identical. When the
-    whole does not fit, the entry's part is cut (never inside an HTML entity), the marker appended and the
+    whole does not fit, the entry's part is cut (never inside an HTML entity or tag), the marker appended and the
     result re-sanitized and re-measured; if no fitting text still carrying the marker is found, the entry's text
     is dropped and the target stays as it was (``dropped``).
     """
@@ -62,7 +62,10 @@ def _merged_text(
                 return candidate, True, False
             cut -= max(excess, 1)
         else:
-            cut -= 1
+            # A cut inside a tag whose attribute holds ">" is not trimmed above, so the marker is lost. Step back to
+            # the tag's "<" in one go; a step of one character would need too many attempts. Always below ``cut``.
+            tag_start = piece.rfind("<")
+            cut = tag_start if tag_start >= 0 else cut - 1
     return target.body, True, True
 
 
