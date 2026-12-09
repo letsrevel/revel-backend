@@ -643,3 +643,9 @@ def test_tier_tools_show_the_vat_exemption_reason(world: World) -> None:
     keys = _keys(ok(world.mcp, "list_ticket_tiers", {"event_id": world.event}))
     assert "vat_exemption_reason" in keys
     assert "vat_id" not in keys
+    updated = ok(
+        world.mcp,
+        "update_ticket_tier",
+        {"event_id": world.event, "tier_id": world.tier, "vat_exemption_reason": "Exempt under art. 2", "sales_paused": True},
+    )
+    assert updated["vat_exemption_reason"] == "Exempt under art. 2"

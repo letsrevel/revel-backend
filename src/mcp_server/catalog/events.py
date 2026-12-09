@@ -92,7 +92,7 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         "get_waitlist_settings",
         "Get waitlist settings",
         f"Waitlist settings of an event. {EVENT}",
-        "update_waitlist_settings",
+        "get_waitlist_settings",
     ),
     write(
         "update_waitlist_settings",
