@@ -171,7 +171,6 @@ _EMAIL_AUTOLINK_RE = re.compile(
     r"<[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+>"
 )
 _BACKTICK_RUN_RE = re.compile(r"`+")
-_URL_INTO_BACKTICK_RE = re.compile(r"(?:://|www\.)[^\s`]*`", re.IGNORECASE)  # marked's bare-URL link eats the "`"
 _OTHER_ENTITY_RE = re.compile(r"&(?:#|(?!(?:amp|lt|gt);)[A-Za-z][A-Za-z0-9]*;)")
 
 
@@ -195,10 +194,20 @@ def _mask_fences(lines: list[str]) -> list[str] | None:
     return None if opener is not None else out
 
 
+def _url_runs_into_backtick(word: str) -> bool:
+    """True when a "`" follows "://" or "www." in one word: marked's bare-URL link would take the backtick.
+
+    Linear on purpose: a regex search from every "://" of a long line is quadratic.
+    """
+    lowered = word.lower()
+    starts = [index for index in (lowered.find("://"), lowered.find("www.")) if index >= 0]
+    return bool(starts) and "`" in word[min(starts) :]
+
+
 def _mask_code_spans(line: str) -> str | None:
     """Replace autolinks and code spans of one line by the mask; ``None`` if a backtick run does not pair."""
     line = _EMAIL_AUTOLINK_RE.sub(_MASK, _URL_AUTOLINK_RE.sub(_MASK, line))
-    if _URL_INTO_BACKTICK_RE.search(line):
+    if any(_url_runs_into_backtick(word) for word in line.split()):
         return None
     out: list[str] = []
     runs = list(_BACKTICK_RUN_RE.finditer(line))
