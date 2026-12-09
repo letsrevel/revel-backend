@@ -153,3 +153,25 @@ def test_only_markdown_slots_skip_autoescape() -> None:
         assert "autoescape" not in text, stem
         assert "safeseq" not in text, stem
         assert text.count("|safe") == sum(1 for key in _SAFE_VAR_RE.findall(text)), stem
+
+
+_TELEGRAM_TAG_RE = re.compile(r'</?(?:b|strong|i|em|u|ins|s|strike|del|code|pre)>|<a href="[^"<>]*">|</a>')
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        '[x](https://example.org "a&quot;&gt;&lt;b&gt;")',
+        '[x](https://example.org "say \\"hi\\" <b>")',
+        '<a href="https://example.org" title="q &quot;x&quot; &lt;b&gt;">y</a> and &nbsp;&#39;text&#39;',
+    ],
+)
+def test_link_title_with_quotes_keeps_the_message_well_formed(nonmember_user: RevelUser, description: str) -> None:
+    """Telegram refuses a message whose tags it cannot parse: every tag is one it knows, with only a quoted href."""
+    message = _telegram_message(nonmember_user, NotificationType.EVENT_OPEN, "event_description", description, {})
+
+    tags = re.findall(r"<[^>]*>", message)
+    assert all(_TELEGRAM_TAG_RE.fullmatch(tag) for tag in tags), tags
+    for name in ("b", "strong", "i", "em", "code", "pre", "a"):
+        assert len(re.findall(rf"<{name}[ >]", message)) == message.count(f"</{name}>"), name
+    assert "title=" not in message

@@ -259,6 +259,17 @@ def format_event_link(
     return f"[{safe_name}]({event_url})"
 
 
+# A tag whose attribute values are double-quoted (nh3 output): a ">" inside quotes does not end it.
+_TAG_RE = re.compile(r'(<[^<>"]*(?:"[^"]*"[^<>"]*)*>)')
+_TELEGRAM_LINK_RE = re.compile(r'<a((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>')
+_HREF_RE = re.compile(r'\shref="[^"]*"')
+
+
+def _link_with_href_only(match: re.Match[str]) -> str:
+    href = _HREF_RE.search(match.group(1))
+    return f"<a{href.group() if href else ''}>"
+
+
 def sanitize_for_telegram(content_html: str) -> str:
     """Sanitize HTML for Telegram's HTML parser.
 
@@ -304,8 +315,14 @@ def sanitize_for_telegram(content_html: str) -> str:
     # Clean up excessive newlines
     result = re.sub(r"\n{3,}", "\n\n", result)
 
-    # Telegram knows only &lt; &gt; &amp; &quot;: decode every other entity (&nbsp;, &#39;, ...).
-    result = decode_entities(result, keep_amp=True)
+    # Telegram reads only href on a link: drop the other attributes (title, rel) and the escapes they hold.
+    result = _TELEGRAM_LINK_RE.sub(_link_with_href_only, result)
+
+    # Telegram knows only &lt; &gt; &amp; &quot;: decode every other entity (&nbsp;, &#39;, ...), in text only.
+    # Inside a tag, a decoded &quot; would end the attribute value and Telegram would refuse the message.
+    result = "".join(
+        part if _TAG_RE.fullmatch(part) else decode_entities(part, keep_amp=True) for part in _TAG_RE.split(result)
+    )
 
     # Strip leading/trailing whitespace
     result = result.strip()
