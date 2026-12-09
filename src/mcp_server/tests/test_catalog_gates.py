@@ -379,6 +379,15 @@ def test_update_potluck_item_cannot_claim(world: World) -> None:
     assert updated.name == "Pasta" and updated.assignee_id is None
 
 
+def test_update_potluck_item_hides_unannotated_flags(world: World) -> None:
+    """The PUT response is not annotated: on a claimed item it would say ``is_assigned: false``. The tool drops both."""
+    assert PotluckItem.objects.get(pk=world.potluck_item).assignee_id is not None
+    args = {"event_id": world.open_event, "item_id": world.potluck_item, "name": "Pasta", "item_type": "food"}
+    out = ok(world.mcp, "update_potluck_item", {**args, "confirm": True})
+    assert out["name"] == "Pasta"
+    assert not {"is_assigned", "is_owned", "note"} & set(out)
+
+
 def test_list_potluck_items_names_no_person(world: World) -> None:
     out = ok(world.mcp, "list_potluck_items", {"event_id": world.open_event})
     row = out["items"][0]

@@ -119,6 +119,8 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
         "remove_organization_tags",
         "cancel_series_occurrence",
         "archive_membership_plan",
+        "set_questionnaire_events",
+        "set_questionnaire_series",
     }
 )
 
@@ -502,7 +504,10 @@ def test_no_questionnaire_evaluation(tool: Tool) -> None:
 
 
 def _assert_no_delete(tool: Tool) -> None:
-    """Owner rule: no deletes in v1. No DELETE route, no ``delete_*`` or ``unassign_*`` tool."""
+    """Interim guard: no DELETE route and no ``delete_*`` or ``unassign_*`` tool yet.
+
+    ADR-0022 rule 7 allows deletes behind ``confirm: true``; this guard changes when the delete tools land.
+    """
     assert tool.method != "DELETE", f"{tool.name}: maps a DELETE route"
     assert not tool.name.startswith(("delete_", "unassign_")), f"{tool.name}: a delete or unassign tool"
 

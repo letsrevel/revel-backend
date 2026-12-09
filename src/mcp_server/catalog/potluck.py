@@ -5,7 +5,11 @@ from mcp_server.tool import Tool
 
 POTLUCK_NOTICE = "Changes a potluck item. People at the event get a notification about it."
 #: ``note`` is free text that any attendee can write on an item, so it stays out of results (hard rule 1).
+#: ``name`` and ``quantity`` stay: they are event content (what to bring), and no author or assignee is returned
+#: (owner decision via lead, 2026-12-09).
 DROP_NOTE = frozenset({"note"})
+#: The update response is not annotated, so ``is_assigned`` and ``is_owned`` always read false there: drop them.
+DROP_UPDATE = DROP_NOTE | {"is_assigned", "is_owned"}
 ITEM = "`item_id` is the potluck item id from list_potluck_items."
 
 POTLUCK_TOOLS: tuple[Tool, ...] = (
@@ -24,6 +28,6 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
         "PUT",
         confirm=always(POTLUCK_NOTICE),
         hidden=frozenset({"claim"}),
-        drop=DROP_NOTE,
+        drop=DROP_UPDATE,
     ),
 )
