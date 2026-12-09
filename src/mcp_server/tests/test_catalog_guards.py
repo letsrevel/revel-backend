@@ -560,6 +560,12 @@ def test_delete_guard_flags_a_violating_tool() -> None:
     with pytest.raises(AssertionError, match="destructive"):
         _assert_delete_is_gated(mild)
     _assert_delete_is_gated(dataclasses.replace(mild, destructive=True))
+    # A reversible remove skips only the confirm check: the destructive flag is still required.
+    reversible = Tool(
+        name="remove_event_tags", title="t", description="d", url_name="x", method="POST", write=True, destructive=False
+    )
+    with pytest.raises(AssertionError, match="destructive"):
+        _assert_delete_is_gated(reversible)
 
 
 def test_every_reversible_remove_tool_exists() -> None:

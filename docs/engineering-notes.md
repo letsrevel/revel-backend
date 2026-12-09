@@ -247,8 +247,11 @@ path if a capped plan ever sees rush-level traffic.
 One global order, everywhere a transaction locks more than one of these:
 
 **`RevelUser` (the account row of the buyer or of the deleted account, `FOR NO KEY UPDATE`) → `Payment` (pk order)
-→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `EventSeries` → `Event` → `Ticket` (pk order)
+→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `EventSeries` → `Event` → `VenueSector` (pk order)
+→ `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
+
+Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does.
 
 **Account row first (#1476).** The deletion task (`accounts.tasks.delete_user_account`) locks the account row
 before it locks or reads any holding of the account. Every checkout that writes a `Ticket`, `Payment` or

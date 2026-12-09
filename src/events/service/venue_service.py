@@ -14,6 +14,7 @@ from events import models, schema
 from events.schema.seating import CHART_SECTOR_METADATA_KEYS, project_chart_metadata
 from events.service.seating.chart import bump_chart_version
 from events.service.seating.paint_report import PriorPaint, build_report
+from events.utils.coverage_lock import lock_rows
 
 
 def _seat_model_kwargs(data: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -372,8 +373,11 @@ def update_sector(
 def _refuse_if_seats_in_use(seats: QuerySet[models.VenueSeat], message: str) -> None:
     """Lock the seats, then refuse when any of them is referenced by a ticket or an active hold.
 
-    Locks in pk order, like the seating engine, so a concurrent checkout either commits its ticket
-    or hold first (and this check sees it) or waits until the delete is done.
+    Locks the seat rows in pk order, like the seating engine. A checkout or a box-office sale locks the same rows,
+    so its ticket commits first (and this check sees it) or it waits and then finds no seat. A hold does not lock
+    the seat row: a hold that is not committed when the check runs is lost with the seat (its request fails, or
+    the cascade deletes it). Callers that also change TicketTier or Event rows by cascade (delete_sector,
+    delete_venue) lock those rows first; see the lock order in docs/engineering-notes.md.
 
     Args:
         seats: The seats that the caller is about to delete
@@ -382,7 +386,7 @@ def _refuse_if_seats_in_use(seats: QuerySet[models.VenueSeat], message: str) -> 
     Raises:
         HttpError: 400 if any seat is referenced by any ticket (any status/event, ever) or has an unexpired hold
     """
-    locked = list(seats.select_for_update().order_by("pk").values_list("pk", "label"))
+    locked = list(seats.select_for_update(of=("self",)).order_by("pk").values_list("pk", "label"))
     pks = [pk for pk, _label in locked]
     in_use = set(models.Ticket.objects.filter(seat_id__in=pks).values_list("seat_id", flat=True)) | set(
         models.SeatHold.objects.active().filter(seat_id__in=pks).values_list("seat_id", flat=True)
@@ -403,6 +407,14 @@ def delete_venue(venue: models.Venue) -> None:
         HttpError: 400 if any seat of the venue is referenced by any ticket (any status/event, ever)
             or has an unexpired hold
     """
+    # ponytail: Ticket rows are not pre-locked (the cascade updates them after tier and event, in scan order).
+    # A full pre-lock could touch every ticket ever sold at the venue. A tier or event linked after the pre-lock
+    # is locked late by the collector: Postgres stops the rare deadlock and the API answers 409 concurrent_change.
+    tier_pks = set(models.TicketTier.objects.filter(venue=venue).values_list("pk", flat=True)) | set(
+        models.TicketTier.objects.filter(sector__venue=venue).values_list("pk", flat=True)
+    )
+    lock_rows(models.TicketTier, tier_pks)
+    lock_rows(models.Event, set(models.Event.objects.filter(venue=venue).values_list("pk", flat=True)))
     _refuse_if_seats_in_use(
         models.VenueSeat.objects.filter(sector__venue=venue),
         str(
@@ -426,6 +438,8 @@ def delete_sector(sector: models.VenueSector) -> None:
         HttpError: 400 if any seat of the sector is referenced by any ticket (any status/event, ever)
             or has an unexpired hold
     """
+    # Lock order: TicketTier -> VenueSeat, as checkout. The cascade sets these tiers' sector to NULL.
+    lock_rows(models.TicketTier, set(models.TicketTier.objects.filter(sector=sector).values_list("pk", flat=True)))
     # Same rule as delete_seat: a seat referenced by any ticket, ever, or held right now, is never hard-deleted.
     _refuse_if_seats_in_use(
         sector.seats.all(),
@@ -625,7 +639,7 @@ def bulk_delete_seats(sector: models.VenueSector, labels: list[str]) -> int:
     )
 
     # All validations passed, delete the seats
-    deleted_count, _details = models.VenueSeat.objects.filter(sector=sector, label__in=labels).delete()
+    deleted_count, _details = models.VenueSeat.objects.filter(pk__in=[seat.pk for seat in seats]).delete()
     bump_chart_version(sector.venue_id)
     return deleted_count
 
