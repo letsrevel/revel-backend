@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from events.admin.event import EventRSVPAdmin
 from events.models import Event, EventRSVP, Organization
 
 pytestmark = pytest.mark.django_db
@@ -123,13 +124,11 @@ def test_note_column_is_truncated_and_sortable(admin_client: Client, event: Even
     """A long note is cut in the list, an empty note shows a dash, and the column sorts by note."""
     long_rsvp = _rsvp(event, "long", 1, note="x" * 200)
     empty_rsvp = _rsvp(event, "empty", 2)
-    model_admin = site._registry[EventRSVP]
+    model_admin = EventRSVPAdmin(EventRSVP, site)
 
     assert model_admin.short_note(long_rsvp) == "x" * 59 + "…"
     assert model_admin.short_note(empty_rsvp) == "—"
-    response = admin_client.get(
-        reverse(URL), {"o": str(list(model_admin.get_list_display(None)).index("short_note") + 1)}
-    )
+    response = admin_client.get(reverse(URL), {"o": str(model_admin.list_display.index("short_note") + 1)})
     assert _ids(response) == [empty_rsvp.pk, long_rsvp.pk]
 
 
