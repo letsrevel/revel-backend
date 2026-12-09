@@ -310,6 +310,35 @@ class TestReplaceEvents:
         assert exc_info.value.status_code == 400
         assert not orchestration_org_questionnaire.events.exists()
 
+    def test_keeps_template_event_links_not_named(
+        self,
+        orchestration_org: Organization,
+        orchestration_org_questionnaire: OrganizationQuestionnaire,
+        orchestration_event: Event,
+    ) -> None:
+        """A recurring-series template link survives a replace that does not name it.
+
+        Callers read the questionnaire through a queryset that hides template events,
+        so they cannot send the template id back.
+        """
+        template = Event.objects.create(
+            organization=orchestration_org,
+            name="Series Template",
+            slug="series-template",
+            visibility=Event.Visibility.PUBLIC,
+            event_type=Event.EventType.PUBLIC,
+            status=Event.EventStatus.DRAFT,
+            is_template=True,
+            start=timezone.now() + timedelta(days=1),
+            end=timezone.now() + timedelta(days=2),
+            requires_ticket=False,
+        )
+        orchestration_org_questionnaire.events.add(template, orchestration_event)
+
+        event_questionnaire_service.replace_events(orchestration_org_questionnaire, [])
+
+        assert set(orchestration_org_questionnaire.events.values_list("id", flat=True)) == {template.id}
+
 
 # --------------------------------------------------------------------------- #
 # replace_event_series
