@@ -7,10 +7,10 @@ request transaction. Both send one notice to the staff with ``manage_members``.
 import structlog
 from django.db import transaction
 
-from common.models import SiteSettings
 from events.models import OrganizationMember, OrganizationMembershipRequest
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.enums import NotificationType
+from notifications.membership_context_schemas import MembershipJoinedContext
 from notifications.service.notification_helpers import notify_org_staff
 
 logger = structlog.get_logger(__name__)
@@ -22,7 +22,7 @@ def notify_membership_request_created(application: OrganizationMembershipRequest
     def send() -> None:
         organization = application.organization
         requester = application.user
-        frontend_url = f"{SiteSettings.get_solo().frontend_base_url}/org/{organization.slug}/admin/members?tab=requests"
+        frontend_url = f"{frontend_base_url_for(organization)}/org/{organization.slug}/admin/members?tab=requests"
         notified = notify_org_staff(
             organization_id=organization.id,
             notification_type=NotificationType.MEMBERSHIP_REQUEST_CREATED,
@@ -57,20 +57,21 @@ def notify_membership_joined(application: OrganizationMembershipRequest, member:
     def send() -> None:
         organization = application.organization
         user = member.user
+        context: MembershipJoinedContext = {
+            "organization_id": str(organization.id),
+            "organization_name": organization.name,
+            "member_id": str(member.id),
+            "member_name": user.display_name,
+            "member_email": user.email,
+            "tier_name": member.tier.name if member.tier else "",
+            "plan_name": application.plan.name if application.plan else None,
+            "application_id": str(application.id),
+            "frontend_url": f"{frontend_base_url_for(organization)}/org/{organization.slug}/admin/members",
+        }
         notified = notify_org_staff(
             organization_id=organization.id,
             notification_type=NotificationType.MEMBERSHIP_JOINED,
-            context={
-                "organization_id": str(organization.id),
-                "organization_name": organization.name,
-                "member_id": str(member.id),
-                "member_name": user.display_name,
-                "member_email": user.email,
-                "tier_name": member.tier.name if member.tier else "",
-                "plan_name": application.plan.name if application.plan else None,
-                "application_id": str(application.id),
-                "frontend_url": f"{frontend_base_url_for(organization)}/org/{organization.slug}/admin/members",
-            },
+            context=context,
             sender=notify_membership_joined,
         )
         logger.info(

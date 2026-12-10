@@ -360,11 +360,7 @@ def advance_application(
                 if application.plan_id is None and own is not None and is_eligible_status(own.status):
                     _complete_free_application(application)
             elif application.plan_id is None and application.tier_id is not None:
-                member, joined = _complete_free_application(application)
-                if joined:
-                    # One notice per party (#1807): the applicant gets MEMBERSHIP_GRANTED, staff get MEMBERSHIP_JOINED.
-                    transaction.on_commit(lambda: notify_membership_granted(member))
-                    notify_membership_joined(application, member)
+                _complete_free_application(application, announce=True)
             elif application.plan is not None:
                 if (
                     application.plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE
@@ -604,11 +600,13 @@ def _validate_questionnaire_submission(
         raise ValidationError(_("Invalid questionnaire submission."))
 
 
-def _complete_free_application(application: OrganizationMembershipRequest) -> tuple[OrganizationMember, bool]:
+def _complete_free_application(application: OrganizationMembershipRequest, *, announce: bool = False) -> None:
     """Materialize the OrganizationMember for a free-path application and mark COMPLETED.
 
-    Returns the member and whether the person joined now (no ACTIVE row before). When they joined, the
-    post_save MEMBERSHIP_GRANTED is suppressed: the caller sends the single notice.
+    With ``announce`` it sends one notice per party (#1807) when the person joined now (no ACTIVE row before):
+    the applicant gets MEMBERSHIP_GRANTED, and staff get MEMBERSHIP_JOINED only on a first join (no member row
+    at all before; a CANCELLED member coming back is a revival). When they joined, the
+    post_save MEMBERSHIP_GRANTED is suppressed: this function sends the single notice.
 
     Precondition: ``application.tier_id`` must be set. Callers are responsible
     for routing tier-less applications through the staff-approval path instead.
@@ -670,14 +668,16 @@ def _complete_free_application(application: OrganizationMembershipRequest) -> tu
             ),
         )
 
-    joined = existing is None or existing.status != OrganizationMember.MembershipStatus.ACTIVE
+    # ``existing`` is an unlocked read: the write result below decides a first join, so a concurrent grant that
+    # created the row first is not announced twice.
+    joined = announce and (existing is None or existing.status != OrganizationMember.MembershipStatus.ACTIVE)
     with (
         member_register_service.record_source(
             MembershipRecord.Source.APPLICATION, questionnaire_submission=application.questionnaire_submission
         ),
         suppression.suppress_membership_granted() if joined else contextlib.nullcontext(),
     ):
-        member, _created = update_or_create_with_race_protection(
+        member, created = update_or_create_with_race_protection(
             OrganizationMember,
             {"organization": application.organization, "user": application.user},
             {
@@ -687,4 +687,8 @@ def _complete_free_application(application: OrganizationMembershipRequest) -> tu
         )
     application.status = OrganizationMembershipRequest.Status.COMPLETED
     application.save(update_fields=["status", "updated_at"])
-    return member, joined
+    # Lost the create race: the winner's post_save already sent MEMBERSHIP_GRANTED, so this path announces nothing.
+    if joined and (created or existing is not None):
+        transaction.on_commit(lambda: notify_membership_granted(member))
+        if created:
+            notify_membership_joined(application, member)

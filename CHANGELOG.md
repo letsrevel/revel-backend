@@ -37,6 +37,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A free tier join sends staff the new "member joined" notice and the person one welcome notice.
   - A paid or free plan sends "member joined" when the first payment completes the application, not at apply time.
   - An offline plan sends staff only the "joined, awaiting payment" notice.
+  - "Member joined" goes only on a first join (no earlier membership). A lapsed member who comes back gets one welcome notice, and staff get no "member joined".
   - The outbound webhook `membership.request_created` is not changed.
 - Questionnaires: future occurrences of a recurring series keep their questionnaire when the questionnaire's event list is replaced (#1762).
   - The replace and assign responses list the same events as the questionnaire read.
