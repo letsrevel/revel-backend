@@ -66,7 +66,8 @@ class PotluckController(UserAwareController):
         event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
         data = payload.model_dump(exclude={"claim"})
         assignee = self.user() if payload.claim else None
-        return potluck_service.create_potluck_item(event, created_by=self.user(), assignee=assignee, **data)
+        item = potluck_service.create_potluck_item(event, created_by=self.user(), assignee=assignee, **data)
+        return self._with_flags(PotluckItem.objects.filter(pk=item.pk)).get()
 
     @route.put(
         "/{item_id}",
@@ -119,7 +120,8 @@ class PotluckController(UserAwareController):
         """
         event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
         potluck_item = get_object_or_404(PotluckItem, id=item_id, event=event)
-        return potluck_service.claim_potluck_item(potluck_item, self.user())
+        potluck_service.claim_potluck_item(potluck_item, self.user())
+        return self._with_flags(PotluckItem.objects.filter(pk=potluck_item.pk)).get()
 
     @route.post(
         "/{item_id}/unclaim",
@@ -137,7 +139,8 @@ class PotluckController(UserAwareController):
         """
         event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
         potluck_item = get_object_or_404(PotluckItem, id=item_id, event=event, assignee=self.user())
-        return potluck_service.unclaim_potluck_item(potluck_item)
+        potluck_service.unclaim_potluck_item(potluck_item)
+        return self._with_flags(PotluckItem.objects.filter(pk=potluck_item.pk)).get()
 
     def _with_flags(self, items: QuerySet[PotluckItem]) -> QuerySet[PotluckItem]:
         """Annotate ``is_assigned`` (anyone holds it) and ``is_owned`` (the caller holds it)."""

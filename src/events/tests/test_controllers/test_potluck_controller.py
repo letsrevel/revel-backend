@@ -278,3 +278,22 @@ class TestPotluckUpdateFlags:
 
         assignee = nonmember_client.put(url, data=payload, content_type="application/json").json()
         assert assignee["is_assigned"] is True and assignee["is_owned"] is True
+
+    def test_create_claim_and_unclaim_report_flags(
+        self, nonmember_client: Client, event: Event, nonmember_user: RevelUser
+    ) -> None:
+        """Create-and-claim, claim and unclaim each return flags that match the stored row."""
+        event.potluck_open = True
+        event.save()
+        models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
+        create_url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
+        body = orjson.dumps({"name": "Chips", "item_type": "food", "claim": True})
+        created = nonmember_client.post(create_url, data=body, content_type="application/json").json()
+        assert created["is_assigned"] is True and created["is_owned"] is True
+
+        kwargs = {"event_id": event.id, "item_id": created["id"]}
+        unclaimed = nonmember_client.post(reverse("api:unclaim_potluck_item", kwargs=kwargs)).json()
+        assert unclaimed["is_assigned"] is False and unclaimed["is_owned"] is False
+
+        claimed = nonmember_client.post(reverse("api:claim_potluck_item", kwargs=kwargs)).json()
+        assert claimed["is_assigned"] is True and claimed["is_owned"] is True
