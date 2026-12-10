@@ -49,7 +49,7 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         confirm=always(
             "Deletes the ticket tier for good. Refused when people hold tickets of it: pause its sales instead. "
-            "Unfinished checkouts of this tier are lost."
+            "A discount code limited only to this tier is deactivated. Unfinished checkouts of this tier are lost."
         ),
         preview=EVENT_TIERS,
     ),
@@ -94,10 +94,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         confirm=always(
             "Deletes the event for good, with its ticket tiers, questionnaire links, RSVPs, invitations, waitlist, "
-            "potluck items, announcements and polls (a poll's questions and votes are kept). "
-            "A discount code limited to this event only "
-            "becomes valid for the whole organization. Refused when the event has a sold, checked-in or cancelled "
-            "ticket: cancel the event instead. Unfinished checkouts are lost."
+            "potluck items, announcements and polls with their questions and votes. "
+            "A discount code limited only to this event or its tiers is deactivated. "
+            "Refused when the event has a sold, checked-in or cancelled ticket, or when it has not ended and people "
+            "RSVPed yes or maybe: cancel the event instead. Unfinished checkouts are lost."
         ),
         # What goes: the event (with attendee_count) and its tiers (with their counts). Counts only, no person data.
         preview=GET_EVENT + EVENT_TIERS,
@@ -113,10 +113,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         confirm=always(
             "Deletes the event series for good, with its series passes and its events. Each event goes with its "
             "ticket tiers, questionnaire links, RSVPs, invitations, waitlist, potluck items, announcements and polls "
-            "(a poll's questions and votes are kept). "
-            "A discount code limited only to this series, or only to its events, becomes valid for "
-            "the whole organization. Refused when an event of the series has a sold, checked-in or cancelled "
-            "ticket (cancel those events instead), or when a series pass of it was ever held, even if the holder "
+            "with their questions and votes. "
+            "A discount code limited only to this series, its events or their tiers is deactivated. Refused when an "
+            "event of the series has a sold, checked-in or cancelled ticket, or has not ended and people RSVPed yes "
+            "or maybe (cancel those events instead), or when a series pass of it was ever held, even if the holder "
             "cancelled: such a series cannot be deleted. Unfinished checkouts are lost."
         ),
     ),
