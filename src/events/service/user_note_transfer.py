@@ -19,6 +19,24 @@ logger = structlog.get_logger(__name__)
 _TRUNCATED_MARKER = "…"
 _HALF_ENTITY_RE = re.compile(r"&#?[A-Za-z0-9]{0,32}$")
 _HALF_TAG_RE = re.compile(r"<[A-Za-z/!?][^<>]*$")
+_TAG_NAME_START_RE = re.compile(r"[A-Za-z/!?]")
+
+
+def _open_tag_start(text: str) -> int | None:
+    """Index of the tag left open at the end of ``text``; quoted attribute values may hold "<" and ">"."""
+    start: int | None = None
+    quote = ""
+    for index, char in enumerate(text):
+        if start is None:
+            if char == "<" and _TAG_NAME_START_RE.match(text, index + 1):
+                start = index
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == ">":
+            start = None
+    return start
 
 
 def _fits(candidate: str) -> bool:
@@ -62,10 +80,10 @@ def _merged_text(
                 return candidate, True, False
             cut -= max(excess, 1)
         else:
-            # A cut inside a tag whose attribute holds ">" is not trimmed above, so the marker is lost. Step back to
-            # the tag's "<" in one go; a step of one character would need too many attempts. Always below ``cut``.
-            tag_start = piece.rfind("<")
-            cut = tag_start if tag_start >= 0 else cut - 1
+            # A cut inside a tag whose quoted attribute holds ">" or "<" is not trimmed above, so the marker is lost.
+            # Step back to the start of that open tag in one go. Always below ``cut``.
+            tag_start = _open_tag_start(piece)
+            cut = tag_start if tag_start is not None else cut - 1
     return target.body, True, True
 
 
