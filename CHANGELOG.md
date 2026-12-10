@@ -24,6 +24,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Polls: deleting an event, or a series, also deletes the questions and votes of its polls (#1816).
 - Events: the refusal to delete a series whose series pass was ever held now says that such a series cannot be deleted and to cancel its events instead (#1815).
 
+### Changed
+
+- Questionnaires: `POST /events/{event_id}/questionnaire/{questionnaire_id}/submit` and `POST /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}/submit` take an optional `turnstile_token`. When bot protection is configured, a `ready` submission without a valid token gets a 400 before anything is saved or evaluated. Clients must send the token (drafts do not need one). The token is single-use, so a failed submit needs a fresh one (#1822).
+
 ## [3.12.0] - 2026-12-10
 
 ### Added
@@ -36,7 +40,6 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- Questionnaires: `POST /events/{event_id}/questionnaire/{questionnaire_id}/submit` and `POST /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}/submit` take an optional `turnstile_token`. When bot protection is configured, a `ready` submission without a valid token gets a 400 before anything is saved or evaluated. Clients must send the token (drafts do not need one). The token is single-use, so a failed submit needs a fresh one (#1822).
 - Events: `DELETE /api/event-admin/{event_id}` and `DELETE /api/event-series-admin/{series_id}/` refuse an event, or a series with an event, that has an active, checked-in or cancelled ticket, with a 409 that says to cancel the event instead (#1784).
   - An event with no tickets, or only unfinished checkouts, is still deleted.
   - The Django admin single and bulk deletes of events and series follow the same rule for every user.
