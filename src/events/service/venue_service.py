@@ -299,8 +299,8 @@ def create_sector(
         Unless any seat carries an explicit ``row_order``/``adjacency_index``
         (explicit wins wholesale), both ranks are derived for the sector.
     """
-    # Lock the venue like delete_venue does (FOR NO KEY UPDATE, the same mode, so they conflict). A venue delete that
-    # holds it has checked its seats; a new sector with seats would escape that check.
+    # A venue delete holds this row while it checks the seats; the chart bump below would wait for it anyway. Taking
+    # the lock first gives a clean 404 when the venue is gone, not an IntegrityError at commit.
     if not models.Venue.objects.select_for_update(no_key=True).filter(pk=venue.pk).exists():
         raise HttpError(404, str(_("Not found.")))
     sector_data = payload.model_dump(exclude={"seats"})
@@ -449,8 +449,8 @@ def delete_venue(venue: models.Venue) -> None:
         )
     )
     _refuse_if_seats_in_use(models.VenueSeat.objects.filter(sector__venue=venue), message)
-    # The venue row comes after the seats (the chart bump of seat writes updates it last). create_sector locks it
-    # first, so after this lock no new sector can appear. Check again: a sector created before the lock is visible now.
+    # The venue row comes after the seats: every seat write ends with the chart bump, an UPDATE of this row. So once
+    # this lock is held, no new sector or seat can commit. Check again: one committed before the lock is visible now.
     lock_rows(models.Venue, {venue.pk})
     _refuse_if_seats_in_use(models.VenueSeat.objects.filter(sector__venue=venue), message)
     _delete_or_refuse_late_reference(venue)

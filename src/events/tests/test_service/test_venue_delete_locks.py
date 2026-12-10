@@ -235,10 +235,10 @@ def test_venue_delete_sees_a_sector_created_during_its_seat_check(
         )
 
     def wrapper(*args: t.Any, **kwargs: t.Any) -> None:
-        if not calls:
+        real(*args, **kwargs)
+        if not calls:  # after the first check has read the seats
             _in_thread(add_sector_with_ticket)
         calls.append(1)
-        real(*args, **kwargs)
 
     venue_pk = venue.pk
     with patch(REFUSE, wrapper), pytest.raises(HttpError) as exc_info:
