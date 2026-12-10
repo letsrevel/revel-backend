@@ -160,6 +160,10 @@ class EventHasTicketsError(Exception):
     """Raised when deleting an event or a series would remove tickets other than PENDING ones (#1784)."""
 
 
+class EventHasRSVPsError(Exception):
+    """Raised when deleting an upcoming event would remove YES or MAYBE RSVPs (#1817)."""
+
+
 class MembershipTierInUseError(Exception):
     """Raised when deleting a MembershipTier would drop protected membership applications or subscriptions."""
 

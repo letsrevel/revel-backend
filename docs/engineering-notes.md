@@ -1199,7 +1199,26 @@ A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a 
 its payments are financial records. The check runs after the locks (#1776). An event or series delete is refused
 the same way (`EventHasTicketsError`, 409) when one of its events has such a ticket: the organizer cancels the event
 instead. The check is `sold_ticket_guard.refuse_delete_with_sold_tickets`, after the locks (#1784). An organization
-delete is not guarded yet. An event edit that puts the event in a series (the API `update_event` and the admin
+delete is not guarded yet.
+
+After that check, three more steps run in the same transaction, in this order (#1817, #1812, #1816):
+
+1. `sold_ticket_guard.refuse_delete_with_rsvps` locks every `EventRSVP` row of the events that have not ended
+   (`FOR UPDATE`, pk order), then refuses (`EventHasRSVPsError`, 409) when one is YES or MAYBE. It locks the NO rows
+   too, because a NO row can turn YES between the check and the delete. A new RSVP waits on the `Event` lock and
+   then fails its foreign-key check.
+2. `discount_code_service.deactivate_codes_orphaned_by_delete` locks the active codes linked to the deleted events,
+   series or tiers (`FOR UPDATE`, pk order) and deactivates each one that has no other target left. A code with no
+   target is valid for the whole organization, so the delete must not leave one behind. The tier delete calls it too.
+3. `Event.delete()`. The `pre_delete` receiver in `polls/signals.py` locks the event's `Poll` rows (pk order) and
+   deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. In a series
+   delete it runs once per event, inside the collector. The collector then deletes the poll rows that are already
+   gone, which affects no row.
+
+So the delete order continues after the global order above: `DiscountCode` (released uses) → `EventRSVP` (pk order)
+→ `DiscountCode` (orphaned codes, pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
+calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
+as protected. An event edit that puts the event in a series (the API `update_event` and the admin
 change form) locks that series `FOR NO KEY UPDATE` after the pass and tier locks and before the event
 (`event_series_service.lock_series_for_event_move`). Without it, the foreign-key check of the move does not wait for
 the delete's series lock, and the cascade removes the moved event and its tickets after the check.

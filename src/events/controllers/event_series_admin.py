@@ -63,8 +63,10 @@ class EventSeriesAdminController(UserAwareController):
         Removes the series and, by cascade, its events and their tickets. The open Stripe
         Checkout sessions of their pending checkouts are expired.
         409s if an event of the series has an issued ticket (active, checked in or cancelled):
-        cancel those events instead. 409s if any of the series' passes has a held-pass record
-        (even a cancelled one) — cancel or delete its passes first. Requires 'delete_event_series' permission
+        cancel those events instead. 409s if an event of the series has not ended and has a yes or maybe RSVP:
+        cancel those events instead. 409s if any of the series' passes has a held-pass record (even a cancelled
+        one): such a series cannot be deleted, cancel its events instead. A discount code limited only to the
+        series, its events or their tiers is deactivated. Requires 'delete_event_series' permission
         (typically organization owners only).
         """
         series = self.get_one(series_id)

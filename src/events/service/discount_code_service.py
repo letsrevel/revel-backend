@@ -8,7 +8,7 @@ from uuid import UUID
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import F, QuerySet, Value
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -204,6 +204,52 @@ def delete_discount_code(dc: DiscountCode) -> t.Literal["deleted", "deactivated"
     dc.is_active = False
     dc.save(update_fields=["is_active"])
     return "deactivated"
+
+
+def deactivate_codes_orphaned_by_delete(
+    *,
+    events: QuerySet[Event] | None = None,
+    series: QuerySet[EventSeries] | None = None,
+    tiers: QuerySet[TicketTier] | None = None,
+) -> int:
+    """Deactivate the active discount codes whose only scope targets are about to be deleted (#1812).
+
+    A code with no event, series or tier link is org-wide (``_check_scope_applicability``). The delete
+    cascades the scope rows, so a code scoped only to the deleted targets would widen to the whole
+    organization. Such a code is deactivated instead. A code with another target left is untouched.
+
+    Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
+    It locks the candidate codes ``FOR UPDATE`` in pk order, after the DiscountCode locks of
+    ``lock_for_cascade_delete`` (same model, pk order).
+
+    Returns:
+        The number of codes deactivated.
+    """
+    link = Q()
+    if events is not None:
+        link |= Q(events__in=events)
+    if series is not None:
+        link |= Q(series__in=series)
+    if tiers is not None:
+        link |= Q(tiers__in=tiers)
+    if not link:
+        return 0
+    candidates = DiscountCode.objects.filter(is_active=True).filter(
+        pk__in=DiscountCode.objects.filter(link).values("pk")
+    )
+    list(candidates.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
+    orphaned = candidates
+    for field, target, deleted in (
+        ("events", "event", events),
+        ("series", "eventseries", series),
+        ("tiers", "tickettier", tiers),
+    ):
+        # A link to a target that stays: the code is not orphaned.
+        remaining = getattr(DiscountCode, field).through.objects.filter(discountcode_id=OuterRef("pk"))
+        if deleted is not None:
+            remaining = remaining.exclude(**{f"{target}__in": deleted})
+        orphaned = orphaned.exclude(Exists(remaining))
+    return orphaned.update(is_active=False, updated_at=timezone.now())
 
 
 def _check_scope_applicability(dc: DiscountCode, tier: TicketTier) -> None:

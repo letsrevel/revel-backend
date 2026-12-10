@@ -33,8 +33,14 @@ from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
 from events.service import day_membership_service, event_series_service, series_pass_service
+from events.service.discount_code_service import deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
-from events.service.sold_ticket_guard import EVENT_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
+from events.service.sold_ticket_guard import (
+    EVENT_HAS_RSVPS_MESSAGE,
+    EVENT_HAS_TICKETS_MESSAGE,
+    refuse_delete_with_rsvps,
+    refuse_delete_with_sold_tickets,
+)
 from events.service.waitlist_service import enqueue_waitlist_processing, revoke_all_pending_offers
 from events.suppression import suppress_event_notifications_to
 from events.tasks import materialize_series_pass_holders
@@ -441,6 +447,9 @@ def delete_event(event: models.Event) -> None:
     Raises:
         EventHasTicketsError: The event has an ACTIVE, CHECKED_IN or CANCELLED ticket (#1784). Its payments are
             financial records we keep, so the organizer cancels the event instead.
+        EventHasRSVPsError: The event has not ended and has a YES or MAYBE RSVP (#1817).
+
+    A discount code whose only scope targets are deleted with the event is deactivated, not widened (#1812).
     """
     tickets = models.Ticket.objects.filter(event=event)
     # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
@@ -451,4 +460,8 @@ def delete_event(event: models.Event) -> None:
         lock_tickets=True,
     )
     refuse_delete_with_sold_tickets(tickets, EVENT_HAS_TICKETS_MESSAGE)
+    refuse_delete_with_rsvps(models.Event.objects.filter(pk=event.pk), EVENT_HAS_RSVPS_MESSAGE)
+    deactivate_codes_orphaned_by_delete(
+        events=models.Event.objects.filter(pk=event.pk), tiers=models.TicketTier.objects.filter(event=event)
+    )
     event.delete()

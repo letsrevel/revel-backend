@@ -102,8 +102,9 @@ class EventAdminCoreController(EventAdminBaseController):
     def delete_event(self, event_id: UUID) -> tuple[int, None]:
         """Delete event by ID.
 
-        409s if the event has an issued ticket (active, checked in or cancelled): cancel the event instead.
-        An event with no tickets, or only unfinished checkouts, is deleted.
+        409s if the event has an issued ticket (active, checked in or cancelled), or if it has not ended and
+        has a yes or maybe RSVP: cancel the event instead. An event with no tickets, or only unfinished
+        checkouts, is deleted. A discount code limited only to this event or its tiers is deactivated.
         """
         event = self.get_one(event_id)
         event_service.delete_event(event)

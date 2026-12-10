@@ -256,7 +256,7 @@ class TestAdminDeletes:
         site._registry[EventSeries].delete_model(request, event_series)
 
         assert EventSeries.objects.filter(pk=event_series.pk).exists()
-        assert any("sold series passes" in str(m) for m in request._messages)
+        assert any("series passes was held" in str(m) for m in request._messages)
 
     @pytest.mark.parametrize("via", ["delete_view", "delete_selected"])
     def test_ticket_delete(
