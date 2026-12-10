@@ -132,6 +132,12 @@ class DiscountCode(TimeStampedModel):
         related_name="discount_codes",
     )
 
+    scope_required = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="True when the code has, or had, a scope. An empty scope then means valid nowhere, not org-wide.",
+    )
+
     objects = DiscountCodeManager()
 
     class Meta:

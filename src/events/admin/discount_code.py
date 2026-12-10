@@ -1,12 +1,17 @@
 # src/events/admin/discount_code.py
 """Admin class for DiscountCode model."""
 
+import typing as t
+
 from django.contrib import admin
+from django.forms import BaseInlineFormSet
+from django.http import HttpRequest
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
 
 from events import models
 from events.admin.base import EditGuardForm, OrganizationLinkMixin, SaveEditedFieldsMixin
+from events.service import discount_code_service
 
 
 @admin.register(models.DiscountCode)
@@ -33,16 +38,31 @@ class DiscountCodeAdmin(SaveEditedFieldsMixin, ModelAdmin, OrganizationLinkMixin
     search_fields = ["code", "organization__name"]
     autocomplete_fields = ["organization"]
     filter_horizontal = ["series", "events", "tiers"]
-    readonly_fields = ["times_used", "created_at", "updated_at"]
+    readonly_fields = ["scope_required", "times_used", "created_at", "updated_at"]
     date_hierarchy = "created_at"
     fieldsets = [
         (None, {"fields": ["code", "organization", "is_active"]}),
         ("Discount", {"fields": ["discount_type", "discount_value", "currency"]}),
         ("Validity", {"fields": ["valid_from", "valid_until"]}),
         ("Usage Limits", {"fields": ["max_uses", "max_uses_per_user", "times_used", "min_purchase_amount"]}),
-        ("Scope (leave empty for org-wide)", {"fields": ["series", "events", "tiers"]}),
+        (
+            "Scope (leave empty for org-wide; a scope emptied by a delete means valid nowhere)",
+            {"fields": ["series", "events", "tiers", "scope_required"]},
+        ),
         ("Metadata", {"fields": [("created_at", "updated_at")]}),
     ]
+
+    def save_related(
+        self,
+        request: HttpRequest,
+        form: t.Any,
+        formsets: t.Iterable[BaseInlineFormSet[t.Any, t.Any, t.Any]],
+        change: bool,
+    ) -> None:
+        """Re-derive ``scope_required`` after an explicit scope edit (#1812)."""
+        super().save_related(request, form, formsets, change)
+        if not change or {"series", "events", "tiers"} & set(form.changed_data):
+            discount_code_service.sync_scope_required(form.instance)
 
     @admin.display(description="Discount")
     def discount_display(self, obj: models.DiscountCode) -> str:

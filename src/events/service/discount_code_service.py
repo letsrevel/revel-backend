@@ -8,7 +8,7 @@ from uuid import UUID
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Value
+from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -93,6 +93,26 @@ def _tier_currency(organization: Organization, tier_ids: list[UUID], requested: 
     return tier_currency
 
 
+def sync_scope_required(dc: DiscountCode) -> None:
+    """Set ``scope_required`` from the current scope links, in one UPDATE (#1812).
+
+    Call it after an explicit edit of the scope. A scope that is now empty means org-wide again,
+    so the flag becomes False. A delete never calls it: a delete keeps the flag True.
+
+    Args:
+        dc: The discount code. Its ``scope_required`` attribute is updated to match.
+    """
+    has_link = Q(
+        Exists(DiscountCode.events.through.objects.filter(discountcode_id=OuterRef("pk")))
+        | Exists(DiscountCode.series.through.objects.filter(discountcode_id=OuterRef("pk")))
+        | Exists(DiscountCode.tiers.through.objects.filter(discountcode_id=OuterRef("pk")))
+    )
+    DiscountCode.objects.filter(pk=dc.pk).update(
+        scope_required=ExpressionWrapper(has_link, output_field=BooleanField())
+    )
+    dc.refresh_from_db(fields=["scope_required"])
+
+
 @transaction.atomic
 def create_discount_code(
     organization: Organization,
@@ -133,6 +153,7 @@ def create_discount_code(
             raise DuplicateDiscountCodeError
         raise
     _set_m2m_relations(dc, m2m_data)
+    sync_scope_required(dc)
     return dc
 
 
@@ -169,6 +190,8 @@ def update_discount_code(
         dc = update_db_instance(dc, **data)
 
     _set_m2m_relations(dc, m2m_data)
+    if m2m_data:
+        sync_scope_required(dc)
 
     return DiscountCode.objects.prefetch_related("series", "events", "tiers").get(pk=dc.pk)
 
@@ -245,15 +268,16 @@ def deactivate_codes_orphaned_by_delete(
 ) -> int:
     """Deactivate the active codes of ``code_ids`` whose only scope targets are about to be deleted (#1812).
 
-    A code with no event, series or tier link is org-wide (``_check_scope_applicability``). The delete
-    cascades the scope rows, so a code scoped only to the deleted targets would widen to the whole
-    organization. Such a code is deactivated instead. A code with another target left is untouched.
+    A code that has or had a scope is never org-wide: an empty scope on such a code is valid nowhere
+    (``scope_required``). This function marks every code of ``code_ids`` as ``scope_required``. That covers
+    codes made by the previous release in a rolling deploy, which kept the default False.
 
-    ``code_ids`` are the codes that ``lock_for_cascade_delete(codes=codes_scoped_to(...))`` returned: it locked them
-    in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back. A link to a deleted event or
-    tier cannot appear after that read: those rows are locked ``FOR UPDATE``, so the insert waits and then fails. A
-    series is locked only ``FOR NO KEY UPDATE``, so a link to it can commit after the read. Those late codes are
-    checked too, so a code whose only scope was the series is deactivated, not widened.
+    The delete deactivates a code whose only targets it removes, so the organizer sees it as inactive.
+    A link that commits during the delete (a series is locked only FOR NO KEY UPDATE) goes with the cascade.
+    The code keeps ``scope_required=True``, so it is valid nowhere, not org-wide.
+
+    ``code_ids`` are the codes that ``lock_for_cascade_delete(codes=codes_scoped_to(...))`` returned. It locked
+    them in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back.
 
     Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
 
@@ -266,11 +290,8 @@ def deactivate_codes_orphaned_by_delete(
     Returns:
         The number of codes deactivated.
     """
-    # ponytail: a late series code is locked by the UPDATE below, outside the one pk-ordered pass. A concurrent
-    # delete that holds it can then deadlock; Postgres stops one of them (a retryable 409). Rare: it needs a code
-    # linked to the series while the series is being deleted. Upgrade path: lock the series FOR UPDATE.
-    late = codes_scoped_to(series=series).values("pk") if series is not None else DiscountCode.objects.none()
-    orphaned = DiscountCode.objects.filter(Q(pk__in=code_ids) | Q(pk__in=late), is_active=True)
+    DiscountCode.objects.filter(pk__in=code_ids, scope_required=False).update(scope_required=True)
+    orphaned = DiscountCode.objects.filter(pk__in=code_ids, is_active=True)
     for field, target, deleted in (
         ("events", "event", events),
         ("series", "eventseries", series),
@@ -292,6 +313,9 @@ def _check_scope_applicability(dc: DiscountCode, tier: TicketTier) -> None:
     """
     has_scope = dc.tiers.exists() or dc.events.exists() or dc.series.exists()
     if not has_scope:
+        if dc.scope_required:
+            # The code had a scope that a delete removed: valid nowhere, never org-wide.
+            raise HttpError(400, str(_("This discount code is not valid for this ticket tier.")))
         return  # No scope narrowing = org-wide
 
     tier_match = dc.tiers.filter(pk=tier.pk).exists()
