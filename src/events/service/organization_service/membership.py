@@ -732,10 +732,11 @@ def lock_membership_tiers_for_bulk_delete(tiers: QuerySet[MembershipTier]) -> No
     holds its tier row ``FOR UPDATE``. In one transaction, the next run would lock its own rows while it holds the
     earlier tier row, and a writer that holds such a row and links the earlier tier deadlocks with it (#1823). This
     takes, for the whole selection, the linked ticket tiers (``FOR NO KEY UPDATE``, pk order), then the members, then
-    their open STANDARD records (pk order): the order of ``delete_membership_tier``. Each run then locks again only
-    rows that it already holds. A ticket tier linked after this gives the 409 retry. These locks do not serialize
-    member joins or tier changes that happen during the delete; that is the same at base for the member register
-    (a detected deadlock, or a foreign-key error at the writer's commit).
+    their open STANDARD records (pk order): the order of ``delete_membership_tier``. Each run then normally locks
+    again only rows that it already holds. A ticket tier linked after this gives the 409 retry. These locks do not
+    serialize member joins or tier changes that happen during the delete. This was already so before #1823: the
+    outcome is a deadlock that Postgres detects, a foreign-key error at the writer's commit, or a member whose tier
+    the cascade sets to NULL without a register close and reopen. It is accepted here.
 
     Args:
         tiers: The membership tiers that the loop deletes. Call it inside the transaction that also runs the

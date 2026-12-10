@@ -335,7 +335,8 @@ It never locks a `TicketTier` while it holds the tier row. The admin bulk delete
 transaction, so it first locks, for the whole selection, the linked ticket tiers, then the members, then their open
 records, each in pk order (`lock_membership_tiers_for_bulk_delete`). These locks do not serialize member joins or
 tier changes that happen during a tier delete, single or bulk. That was already so before #1823: the outcome is a
-deadlock that Postgres detects, or a foreign-key error when the writer commits.
+deadlock that Postgres detects, a foreign-key error when the writer commits, or a member whose tier the cascade sets
+to NULL without a register close and reopen. It is accepted here; the register gap is a follow-up.
 
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:
