@@ -63,11 +63,15 @@ def _build_potluck_context(instance: PotluckItem, action: str, user: RevelUser) 
 @receiver(pre_save, sender=PotluckItem, dispatch_uid="potluck_item_remember_assignee")
 def remember_previous_assignee(sender: type[PotluckItem], instance: PotluckItem, **kwargs: t.Any) -> None:
     """Snapshot the stored assignee so ``post_save`` can tell a claim change from a plain edit (#1806)."""
-    instance._previous_assignee_id = (  # type: ignore[attr-defined]
-        PotluckItem.objects.filter(pk=instance.pk).values_list("assignee_id", flat=True).first()
-        if instance.pk and not instance._state.adding
-        else None
-    )
+    update_fields = kwargs.get("update_fields")
+    if update_fields is not None and not {"assignee", "assignee_id"} & set(update_fields):
+        # The save does not write the assignee, so it cannot change it: no query, no notice.
+        previous = instance.assignee_id
+    elif instance.pk and not instance._state.adding:
+        previous = PotluckItem.objects.filter(pk=instance.pk).values_list("assignee_id", flat=True).first()
+    else:
+        previous = None
+    instance._previous_assignee_id = previous  # type: ignore[attr-defined]
 
 
 @receiver(post_save, sender=PotluckItem, dispatch_uid="potluck_item_save_notification")

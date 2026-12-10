@@ -74,3 +74,20 @@ def test_claim_unclaim_and_reassign_each_send_one_notice(
         with django_capture_on_commit_callbacks(execute=True):
             item.save(update_fields=["assignee"])
         assert _types(send) == [expected]
+
+
+def test_partial_save_without_assignee_ignores_a_stale_assignee(
+    public_event: Event,
+    nonmember_user: RevelUser,
+    send: MagicMock,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """A stale instance saved with ``update_fields=['name']`` must not read as an unclaim."""
+    item = _item(public_event, None, django_capture_on_commit_callbacks)
+    stale = PotluckItem.objects.get(pk=item.pk)
+    PotluckItem.objects.filter(pk=item.pk).update(assignee=nonmember_user)
+    send.reset_mock()
+    stale.name = "Pasta"
+    with django_capture_on_commit_callbacks(execute=True):
+        stale.save(update_fields=["name"])
+    assert _types(send) == []

@@ -149,7 +149,7 @@ skip the digest) but **not** mandatory: the recipient can opt out of them.
 | `potluck_item_created_and_claimed` | A potluck item was added and claimed in one action |
 | `potluck_item_claimed` | Someone claimed a potluck item |
 | `potluck_item_unclaimed` | A potluck claim was removed |
-| `potluck_item_updated` | A potluck item was updated |
+| `potluck_item_updated` | Reserved. Not sent: a plain edit is silent, only a claim, unclaim or reassignment notifies |
 | `potluck_item_deleted` | A potluck item was deleted |
 
 ### Whitelist Requests
