@@ -11,6 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
+- Editing or scheduling an announcement now locks the row and checks its status on the locked row. A send that commits meanwhile is no longer overwritten: a sent announcement keeps its status, `sent_at` and `recipient_count`, and the request gets a 422. Both routes save only the fields they change. Deleting an announcement takes the same lock, so a delete cannot remove a row that was just sent. (#1809, #1634)
 - Editing a potluck item no longer sends a claimed or unclaimed notice. Only a change of assignee notifies. The update response now carries correct `is_assigned` and `is_owned` flags, so the MCP `update_potluck_item` tool needs no `confirm` and returns both flags. (#1806, #1808)
 
 ## [3.12.0] - 2026-12-10

@@ -195,7 +195,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
                 models.Announcement.AnnouncementStatus.SCHEDULED,
             ],
         )
-        announcement.delete()
+        announcement_service.delete_announcement(announcement)
         return 204, None
 
     @route.post(
