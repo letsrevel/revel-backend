@@ -400,7 +400,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "delete_potluck_item",
         "DELETE",
         destructive=True,
-        confirm=always("Deletes the potluck item for good, even if someone took it. People at the event are told."),
+        confirm=always(
+            "Deletes the potluck item for good, even if someone took it. "
+            "Eligible people at the event get a notification."
+        ),
         preview=POTLUCK,
         drop=DROP_NOTE,
     ),
