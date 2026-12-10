@@ -13,8 +13,14 @@ from django.utils.translation import gettext_lazy as _
 
 from events.exceptions import SeriesPassHasHoldersError
 from events.models import Event, EventSeries, SeriesPass, Ticket, TicketTier
+from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
-from events.service.sold_ticket_guard import SERIES_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
+from events.service.sold_ticket_guard import (
+    SERIES_HAS_RSVPS_MESSAGE,
+    SERIES_HAS_TICKETS_MESSAGE,
+    refuse_delete_with_rsvps,
+    refuse_delete_with_sold_tickets,
+)
 
 
 def lock_series_for_event_move(series_id: UUID | str | None, organization_id: UUID) -> None:
@@ -59,6 +65,7 @@ def delete_event_series(series: EventSeries) -> None:
     Raises:
         EventHasTicketsError: An event of the series has an ACTIVE, CHECKED_IN or CANCELLED ticket (#1784).
             Read under the locks; the organizer cancels those events instead.
+        EventHasRSVPsError: An event of the series has not ended and has a YES or MAYBE RSVP (#1817).
         SeriesPassHasHoldersError: If deleting would violate a protected FK from one of
             the series' passes' historical holder records.
     """
@@ -71,17 +78,25 @@ def delete_event_series(series: EventSeries) -> None:
             # (after commit; a ProtectedError discards it) and give back their discount code uses. The
             # payments, tiers, the series and its events are locked first, in the global lock order.
             tickets = Ticket.objects.filter(event__event_series=series)
-            lock_for_cascade_delete(
+            series_qs = EventSeries.objects.filter(pk=series.pk)
+            events = Event.objects.filter(event_series=series)
+            tiers = TicketTier.objects.filter(event__event_series=series)
+            code_ids = lock_for_cascade_delete(
                 tickets,
-                tiers=TicketTier.objects.filter(event__event_series=series),
-                parents=[EventSeries.objects.filter(pk=series.pk), Event.objects.filter(event_series=series)],
+                tiers=tiers,
+                parents=[series_qs, events],
                 passes=SeriesPass.objects.filter(event_series=series),
                 lock_tickets=True,
+                codes=codes_scoped_to(series=series_qs, events=events, tiers=tiers),
             )
             # Read under the locks: no PENDING ticket can be confirmed before the delete (#1784).
             refuse_delete_with_sold_tickets(tickets, SERIES_HAS_TICKETS_MESSAGE)
+            refuse_delete_with_rsvps(events, SERIES_HAS_RSVPS_MESSAGE)
+            deactivate_codes_orphaned_by_delete(code_ids, series=series_qs, events=events, tiers=tiers)
             series.delete()
     except ProtectedError as exc:
         raise SeriesPassHasHoldersError(
-            str(_("Cannot delete a series with sold series passes; cancel or delete its passes first."))
+            str(
+                _("This series cannot be deleted because one of its series passes was held. Cancel its events instead.")
+            )
         ) from exc

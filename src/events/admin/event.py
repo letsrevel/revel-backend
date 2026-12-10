@@ -43,7 +43,12 @@ from events.admin.base import (
     frontend_url,
     view_on_revel_link,
 )
-from events.exceptions import EventHasTicketsError, EventRefundsStartedError, SeriesPassHasHoldersError
+from events.exceptions import (
+    EventHasRSVPsError,
+    EventHasTicketsError,
+    EventRefundsStartedError,
+    SeriesPassHasHoldersError,
+)
 from events.models.event import EventQuerySet
 from events.service import (
     day_membership_service,
@@ -52,7 +57,14 @@ from events.service import (
     pending_checkout,
     series_pass_service,
 )
-from events.service.sold_ticket_guard import EVENT_HAS_TICKETS_MESSAGE, SERIES_HAS_TICKETS_MESSAGE, sold_tickets
+from events.service.sold_ticket_guard import (
+    EVENT_HAS_RSVPS_MESSAGE,
+    EVENT_HAS_TICKETS_MESSAGE,
+    SERIES_HAS_RSVPS_MESSAGE,
+    SERIES_HAS_TICKETS_MESSAGE,
+    blocking_rsvps,
+    sold_tickets,
+)
 from events.service.tokens import foreign_tier_ids
 
 
@@ -93,7 +105,7 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
     def get_deleted_objects(
         self, objs: t.Sequence[models.Event] | QuerySet[models.Event], request: HttpRequest
     ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
-        """List an event with sold tickets as protected: the delete page and the bulk action refuse it (#1784).
+        """List an event with sold tickets (#1784) or blocking RSVPs (#1817) as protected: the delete page refuses it.
 
         A protected row makes Django refuse the whole bulk selection, so no part of it is deleted. This applies
         to superusers too: there is no force delete.
@@ -101,13 +113,24 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
         deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
         sold = sold_tickets(models.Ticket.objects.filter(event__in=list(objs)))
         blocked = models.Event.objects.filter(pk__in=sold.values("event_id"))
-        return deleted, counts, perms_needed, [*protected, *(f"{e}: {EVENT_HAS_TICKETS_MESSAGE}" for e in blocked)]
+        rsvps = blocking_rsvps(models.Event.objects.filter(pk__in=[e.pk for e in objs]))
+        with_rsvps = models.Event.objects.filter(pk__in=rsvps.values("event_id")).exclude(pk__in=blocked)
+        return (
+            deleted,
+            counts,
+            perms_needed,
+            [
+                *protected,
+                *(f"{e}: {EVENT_HAS_TICKETS_MESSAGE}" for e in blocked),
+                *(f"{e}: {EVENT_HAS_RSVPS_MESSAGE}" for e in with_rsvps),
+            ],
+        )
 
     def delete_model(self, request: HttpRequest, obj: models.Event) -> None:
-        # get_deleted_objects refuses an event with sold tickets first; this catches one sold in the meantime (#1784).
+        # get_deleted_objects refuses an event with sold tickets or RSVPs first; this catches a late one (#1784, #1817).
         try:
             event_update_service.delete_event(obj)
-        except EventHasTicketsError as exc:
+        except (EventHasTicketsError, EventHasRSVPsError) as exc:
             # Raise, not a message: the request transaction rolls back (with the deletion LogEntry and, in the bulk
             # action, the events deleted before this one), and no success message follows.
             raise PermissionDenied(str(exc)) from exc
@@ -401,17 +424,30 @@ class EventSeriesAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin,
     def get_deleted_objects(
         self, objs: t.Sequence[models.EventSeries] | QuerySet[models.EventSeries], request: HttpRequest
     ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
-        """List a series with an event that has sold tickets as protected, as for events (#1784)."""
+        """List a series with an event that has sold tickets or blocking RSVPs as protected (#1784, #1817)."""
         deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
         sold = sold_tickets(models.Ticket.objects.filter(event__event_series__in=list(objs)))
         blocked = models.EventSeries.objects.filter(pk__in=sold.values("event__event_series_id"))
-        return deleted, counts, perms_needed, [*protected, *(f"{s}: {SERIES_HAS_TICKETS_MESSAGE}" for s in blocked)]
+        rsvps = blocking_rsvps(models.Event.objects.filter(event_series__in=[s.pk for s in objs]))
+        with_rsvps = models.EventSeries.objects.filter(pk__in=rsvps.values("event__event_series_id")).exclude(
+            pk__in=blocked
+        )
+        return (
+            deleted,
+            counts,
+            perms_needed,
+            [
+                *protected,
+                *(f"{s}: {SERIES_HAS_TICKETS_MESSAGE}" for s in blocked),
+                *(f"{s}: {SERIES_HAS_RSVPS_MESSAGE}" for s in with_rsvps),
+            ],
+        )
 
     def delete_model(self, request: HttpRequest, obj: models.EventSeries) -> None:
-        # get_deleted_objects refuses a series with sold tickets first; this catches one sold in the meantime (#1784).
+        # get_deleted_objects refuses a series with sold tickets or RSVPs first; this catches a late one (#1784, #1817).
         try:
             event_series_service.delete_event_series(obj)
-        except EventHasTicketsError as exc:
+        except (EventHasTicketsError, EventHasRSVPsError) as exc:
             raise PermissionDenied(str(exc)) from exc
         except SeriesPassHasHoldersError as exc:
             self.message_user(request, str(exc), messages.ERROR)

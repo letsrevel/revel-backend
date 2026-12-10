@@ -30,6 +30,7 @@ from events.exceptions import (
     CustomDomainConflictError,
     CustomDomainNotEnabledError,
     DuplicateDiscountCodeError,
+    EventHasRSVPsError,
     EventHasTicketsError,
     EventRefundsStartedError,
     GuestActionError,
@@ -350,6 +351,8 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     TicketTierHasTicketsError: make_simple_handler(409),
     # Deleting an event or a series would remove sold tickets and their payments → 409 (#1784).
     EventHasTicketsError: make_simple_handler(409),
+    # Deleting an upcoming event would remove YES or MAYBE RSVPs → 409 (#1817).
+    EventHasRSVPsError: make_simple_handler(409),
     # Books-vs-charge invariant breach (#739): a bug on our side, and one we must never
     # paper over — 500, with a generic message so the amounts stay in the logs only.
     SessionTotalMismatchError: make_static_handler(500, _("Payment processing failed. Please try again later.")),

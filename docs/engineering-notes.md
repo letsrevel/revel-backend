@@ -1199,7 +1199,42 @@ A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a 
 its payments are financial records. The check runs after the locks (#1776). An event or series delete is refused
 the same way (`EventHasTicketsError`, 409) when one of its events has such a ticket: the organizer cancels the event
 instead. The check is `sold_ticket_guard.refuse_delete_with_sold_tickets`, after the locks (#1784). An organization
-delete is not guarded yet. An event edit that puts the event in a series (the API `update_event` and the admin
+delete is not guarded yet.
+
+After that check, three more steps run in the same transaction, in this order (#1817, #1812, #1816):
+
+1. `sold_ticket_guard.refuse_delete_with_rsvps` locks every `EventRSVP` row of the events that have not ended
+   (`FOR UPDATE`, pk order), then refuses (`EventHasRSVPsError`, 409) when one is YES or MAYBE. It locks the NO rows
+   too, because a NO row can turn YES between the check and the delete. A new RSVP waits on the `Event` lock and
+   then fails its foreign-key check.
+2. `discount_code_service.deactivate_codes_orphaned_by_delete` deactivates each active code linked to the deleted
+   events, series or tiers that has no other target left. A code with no target is valid for the whole
+   organization, so the delete must not leave one behind. The tier delete calls it too. It takes no lock: it only
+   updates the codes that `lock_for_cascade_delete` locked (below).
+3. `Event.delete()`. The `pre_delete` receiver in `polls/signals.py` locks the event's `Poll` rows (pk order) and
+   deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. In a series
+   delete it runs once per event, inside the collector. The collector then deletes the poll rows that are already
+   gone, which affects no row.
+
+The delete passes the codes linked to its targets, active or not (`discount_code_service.codes_scoped_to`), to
+`lock_for_cascade_delete(codes=...)`. It reads them after its tier and parent locks and locks them in its one
+pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns
+their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. Step 2 also sets
+`scope_required` on those codes. A code with `scope_required` and no link is valid nowhere, never org-wide
+(`_check_scope_applicability`). So a link that commits during the delete (a series takes only `FOR NO KEY UPDATE`)
+cannot widen its code: the cascade removes the link, and the code is valid nowhere. This holds for writers of this
+release. While pods of the previous release still run (one rolling deploy), a link that they write, or a delete
+that they run, can still leave a code org-wide. Scope writers take no extra
+lock. Only an explicit edit that clears existing links can set the flag back to False: the API update
+(`scope_required_after_edit`, read before the M2M write, without a lock) and the admin save when a scope
+field changed. The value comes from the edit, never from a re-read of the links, which a concurrent cascade can
+empty. An edit that sends empty lists to a code with no links keeps the flag. A scope write that links a code to a
+target being deleted fails at commit (the foreign-key check finds the target gone). A scope write that also
+changes a scalar field locks the code row first (`update_db_instance`) and can deadlock with the delete instead. The admin bulk delete takes one pass per row, so two
+concurrent bulk deletes that share codes can deadlock too. So the delete order continues after the global order above: `DiscountCode` (one
+pass, pk order) → `EventRSVP` (pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
+calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
+as protected. An event edit that puts the event in a series (the API `update_event` and the admin
 change form) locks that series `FOR NO KEY UPDATE` after the pass and tier locks and before the event
 (`event_series_service.lock_series_for_event_move`). Without it, the foreign-key check of the move does not wait for
 the delete's series lock, and the cascade removes the moved event and its tickets after the check.

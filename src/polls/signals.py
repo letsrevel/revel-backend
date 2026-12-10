@@ -18,12 +18,14 @@ from django.db import transaction
 from django.db.models.signals import pre_delete, pre_save
 from django.dispatch import receiver
 
+from events.models import Event
 from polls.exceptions import PollQuestionLockedError
 from questionnaires.models import (
     FileUploadQuestion,
     FreeTextQuestion,
     MultipleChoiceOption,
     MultipleChoiceQuestion,
+    Questionnaire,
     QuestionnaireSection,
 )
 
@@ -109,3 +111,39 @@ def _block_save(sender: t.Any, instance: t.Any, **kwargs: t.Any) -> None:
 @receiver(pre_delete, sender=QuestionnaireSection)
 def _block_delete(sender: t.Any, instance: t.Any, **kwargs: t.Any) -> None:
     _guard(instance)
+
+
+@receiver(pre_delete, sender=Event)
+def _delete_event_polls(sender: t.Any, instance: Event, **kwargs: t.Any) -> None:
+    """Delete the polls of an event together with their questionnaires and votes (#1816).
+
+    ``Poll.event`` cascades from the event to the poll, but the poll's questionnaire (and the
+    ``QuestionnaireSubmission`` rows, which are the votes) hang on the other side of a OneToOne
+    that cascades the other way. Without this receiver they stay behind, orphaned. Owner decision:
+    the votes go with the event.
+
+    A receiver covers every Event delete path: REST, MCP, an event series delete (``pre_delete``
+    fires for each event inside the collector), Django admin, and the events that an organization
+    cascade deletes. It covers only polls with an event: organization-level polls (no event) are
+    not deleted here (#1832).
+
+    Lock order: this runs inside ``Event.delete()``, so after every lock the delete services take
+    (``lock_for_cascade_delete``, the guards, the discount code locks). Its own order is
+    Poll (by pk) -> Questionnaire and submissions. ``vote()`` locks the Poll row, so a concurrent
+    vote waits here and then finds no poll.
+
+    The outer collector later deletes the already-gone Poll rows by pk. That affects 0 rows and is
+    harmless. A refused cascade (``ProtectedError`` in ``collect``) never reaches this receiver.
+    """
+    from polls.models import Poll
+
+    questionnaire_ids = list(
+        Poll.objects.select_for_update()
+        .filter(event=instance)
+        .order_by("pk")
+        .values_list("questionnaire_id", flat=True)
+    )
+    if not questionnaire_ids:
+        return
+    with suppress_question_lock():
+        Questionnaire.objects.filter(pk__in=questionnaire_ids).delete()

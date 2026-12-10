@@ -114,7 +114,7 @@ Rules:
 - Backticks for code symbols (model names, field names, env vars, endpoints).
 - Bold prefix `**Name**:` only for headline features that warrant top-billing.
 - One sentence per bullet; sub-bullets for multi-part features.
-- No author/PR-number/issue-number references — those live in commit history and PRs.
+- End each entry with its issue number(s) in parentheses, e.g. `(#1780)`; no author names or PR numbers.
 
 ### 6. Insert into the file
 

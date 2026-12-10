@@ -363,3 +363,52 @@ def test_a_reservation_that_commits_during_the_delete_gets_its_session_expired(
     expired = {sid for call in expire.call_args_list for sid in call.args[0]}
     assert expired == {"cs_late"}
     assert not Payment.objects.filter(stripe_session_id="cs_late").exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("reserve", [True, False])
+@pytest.mark.parametrize("path", ["event", "series", "tier"])
+def test_scoped_codes_are_locked_in_the_same_pass_as_the_released_codes(
+    online_tier: TicketTier,
+    organization: Organization,
+    event_series: EventSeries,
+    buyer: RevelUser,
+    path: str,
+    reserve: bool,
+) -> None:
+    """One pk-ordered DiscountCode lock statement: the scoped codes (active or not) with the released code.
+
+    Two passes (released codes, then scoped codes) could deadlock two concurrent deletes (#1812). With no use to
+    give back, the scoped codes are still locked in that one statement.
+    """
+    Event.objects.filter(pk=online_tier.event_id).update(event_series=event_series)
+    released = _code(organization)
+    scoped, inactive = (
+        DiscountCode.objects.create(
+            code=name,
+            organization=organization,
+            discount_type=DiscountCode.DiscountType.PERCENTAGE,
+            discount_value=Decimal("10.00"),
+            is_active=active,
+        )
+        for name, active in (("SCOPED", True), ("PAUSED", False))
+    )
+    scoped.tiers.add(online_tier)
+    inactive.tiers.add(online_tier)
+    if reserve:
+        _reserve(online_tier, buyer, f"cs_{path}", released)
+
+    with patch(EXPIRE), CaptureQueriesContext(connection) as ctx:
+        if path == "event":
+            event_update_service.delete_event(Event.objects.get(pk=online_tier.event_id))
+        elif path == "series":
+            event_series_service.delete_event_series(event_series)
+        else:
+            ticket_tier_deletion_service.delete_ticket_tier(online_tier)
+
+    code_locks = [q["sql"] for q in ctx.captured_queries if _lock_table(q["sql"]) == '"events_discountcode"']
+    assert len(code_locks) == 1, code_locks
+    assert scoped.pk.hex in code_locks[0] and inactive.pk.hex in code_locks[0], code_locks[0]
+    assert (released.pk.hex in code_locks[0]) is reserve, code_locks[0]
+    scoped.refresh_from_db()
+    assert scoped.is_active is False

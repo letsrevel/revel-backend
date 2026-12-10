@@ -481,3 +481,24 @@ def test_update_poll_with_cross_org_event_id_raises(organization: Organization, 
 
     poll.refresh_from_db()
     assert poll.event_id is None  # validation BEFORE save = no mutation
+
+
+def test_delete_poll_locks_the_poll_before_it_deletes_anything(organization: Organization) -> None:
+    """Same lock order as the event delete receiver: Poll first, then the questionnaire rows (#1816)."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    poll = poll_service.create_poll(organization, _create_payload(organization))
+
+    with CaptureQueriesContext(connection) as ctx:
+        poll_service.delete_poll(poll)
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    poll_lock = next(
+        (i for i, sql in enumerate(sqls) if sql.startswith("SELECT") and "FOR UPDATE" in sql and '"polls_poll"' in sql),
+        None,
+    )
+    first_delete = next((i for i, sql in enumerate(sqls) if sql.startswith("DELETE")), None)
+    assert poll_lock is not None, "delete_poll must lock the Poll row"
+    assert first_delete is not None
+    assert poll_lock < first_delete

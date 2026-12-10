@@ -8,7 +8,7 @@ from uuid import UUID
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import F, QuerySet, Value
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -93,6 +93,51 @@ def _tier_currency(organization: Organization, tier_ids: list[UUID], requested: 
     return tier_currency
 
 
+def set_scope_required(dc: DiscountCode, value: bool | None) -> None:
+    """Write ``scope_required`` when ``value`` is not None (#1812).
+
+    The value comes from the edit's intent (``scope_required_after_edit`` or the admin form), never from a re-read
+    of the links: a concurrent delete can cascade the links away before such a re-read.
+
+    Args:
+        dc: The discount code. Its ``scope_required`` attribute is updated to match.
+        value: The new flag. None keeps the current flag.
+    """
+    if value is None:
+        return
+    # Compare with the row, not with ``dc``: the admin passes an instance read before the save.
+    DiscountCode.objects.filter(pk=dc.pk).exclude(scope_required=value).update(scope_required=value)
+    dc.scope_required = value
+
+
+def scope_required_after_edit(dc: DiscountCode, m2m_data: dict[str, list[UUID]]) -> bool | None:
+    """The ``scope_required`` value that an explicit scope edit gives, from the edit's intent (#1812, #1826).
+
+    - The scope after the edit (the sent lists, and the current links of the relations not sent) is not empty: True.
+    - The edit clears links that existed: False. The code is org-wide again.
+    - Nothing to clear (all empty before and after): None, the flag stays. A code that a delete left valid nowhere
+      stays valid nowhere when an edit sends empty lists, for example when the edit form turns it on again.
+
+    Call it before the M2M write. It takes no lock: a scope write that locks the code row before a delete locks it
+    lets Postgres pick the delete as the deadlock victim. A cascade that commits before the read leaves nothing to
+    clear, so the flag stays.
+
+    Args:
+        dc: The discount code. Not locked (only a scalar change in the same edit locks it, in ``update_db_instance``).
+        m2m_data: The scope lists that the edit sends, by schema field name.
+
+    Returns:
+        The new flag, or None to keep it.
+    """
+    before = {key: getattr(dc, attr).exists() for key, (attr, _model) in _M2M_FIELDS.items()}
+    after = {key: bool(m2m_data[key]) if key in m2m_data else before[key] for key in _M2M_FIELDS}
+    if any(after.values()):
+        return True
+    if any(before.values()):
+        return False
+    return None
+
+
 @transaction.atomic
 def create_discount_code(
     organization: Organization,
@@ -115,6 +160,7 @@ def create_discount_code(
     data["code"] = data["code"].upper()
     # Always pop M2M keys (they aren't model fields); keep only truthy values for .set()
     m2m_data = {key: val for key in _M2M_FIELDS if (val := data.pop(key, None))}
+    data["scope_required"] = bool(m2m_data)  # a code made with a scope is never org-wide (#1812)
     if data["discount_type"] == DiscountCode.DiscountType.FIXED_AMOUNT and "tier_ids" in m2m_data:
         data["currency"] = _tier_currency(organization, m2m_data["tier_ids"], data["currency"])
     # Reject duplicates race-safely (see #520). TimeStampedModel.save() runs full_clean(),
@@ -168,7 +214,9 @@ def update_discount_code(
     if data:
         dc = update_db_instance(dc, **data)
 
+    scope_required = scope_required_after_edit(dc, m2m_data) if m2m_data else None
     _set_m2m_relations(dc, m2m_data)
+    set_scope_required(dc, scope_required)
 
     return DiscountCode.objects.prefetch_related("series", "events", "tiers").get(pk=dc.pk)
 
@@ -206,6 +254,82 @@ def delete_discount_code(dc: DiscountCode) -> t.Literal["deleted", "deactivated"
     return "deactivated"
 
 
+def codes_scoped_to(
+    *,
+    events: QuerySet[Event] | None = None,
+    series: QuerySet[EventSeries] | None = None,
+    tiers: QuerySet[TicketTier] | None = None,
+) -> QuerySet[DiscountCode]:
+    """The discount codes, active or not, with a scope link to one of ``events``, ``series`` or ``tiers`` (#1812).
+
+    Inactive codes are included so that the delete also locks them: a code reactivated during the delete waits.
+
+    Args:
+        events: The events that a delete removes.
+        series: The series that a delete removes.
+        tiers: The ticket tiers that a delete removes.
+
+    Returns:
+        The codes linked to at least one of the targets. Empty when no target set is given.
+    """
+    link = Q()
+    if events is not None:
+        link |= Q(events__in=events)
+    if series is not None:
+        link |= Q(series__in=series)
+    if tiers is not None:
+        link |= Q(tiers__in=tiers)
+    if not link:
+        return DiscountCode.objects.none()
+    return DiscountCode.objects.filter(pk__in=DiscountCode.objects.filter(link).values("pk"))
+
+
+def deactivate_codes_orphaned_by_delete(
+    code_ids: t.Collection[UUID],
+    *,
+    events: QuerySet[Event] | None = None,
+    series: QuerySet[EventSeries] | None = None,
+    tiers: QuerySet[TicketTier] | None = None,
+) -> int:
+    """Deactivate the active codes of ``code_ids`` whose only scope targets are about to be deleted (#1812).
+
+    A code that has or had a scope is never org-wide: an empty scope on such a code is valid nowhere
+    (``scope_required``). This function marks every code of ``code_ids`` as ``scope_required``. That covers
+    codes made by the previous release in a rolling deploy, which kept the default False.
+
+    The delete deactivates a code whose only targets it removes, so the organizer sees it as inactive.
+    A link that commits during the delete (a series is locked only FOR NO KEY UPDATE) goes with the cascade.
+    The code keeps ``scope_required=True``, so it is valid nowhere, not org-wide.
+
+    ``code_ids`` are the codes that ``lock_for_cascade_delete(codes=codes_scoped_to(...))`` returned. It locked
+    them in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back.
+
+    Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
+
+    Args:
+        code_ids: The codes locked by ``lock_for_cascade_delete``.
+        events: The events that the delete removes.
+        series: The series that the delete removes.
+        tiers: The ticket tiers that the delete removes.
+
+    Returns:
+        The number of codes deactivated.
+    """
+    DiscountCode.objects.filter(pk__in=code_ids, scope_required=False).update(scope_required=True)
+    orphaned = DiscountCode.objects.filter(pk__in=code_ids, is_active=True)
+    for field, target, deleted in (
+        ("events", "event", events),
+        ("series", "eventseries", series),
+        ("tiers", "tickettier", tiers),
+    ):
+        # A link to a target that stays: the code is not orphaned.
+        remaining = getattr(DiscountCode, field).through.objects.filter(discountcode_id=OuterRef("pk"))
+        if deleted is not None:
+            remaining = remaining.exclude(**{f"{target}__in": deleted})
+        orphaned = orphaned.exclude(Exists(remaining))
+    return orphaned.update(is_active=False, updated_at=timezone.now())
+
+
 def _check_scope_applicability(dc: DiscountCode, tier: TicketTier) -> None:
     """Check if the discount code applies to the given tier (union logic).
 
@@ -214,6 +338,9 @@ def _check_scope_applicability(dc: DiscountCode, tier: TicketTier) -> None:
     """
     has_scope = dc.tiers.exists() or dc.events.exists() or dc.series.exists()
     if not has_scope:
+        if dc.scope_required:
+            # The code had a scope that a delete removed: valid nowhere, never org-wide.
+            raise HttpError(400, str(_("This discount code is not valid for this ticket tier.")))
         return  # No scope narrowing = org-wide
 
     tier_match = dc.tiers.filter(pk=tier.pk).exists()
@@ -647,7 +774,7 @@ def apply_discount(discount_code: DiscountCode, user: RevelUser, batch_size: int
     )
 
 
-def release_discount_uses(discount_code_ids: t.Iterable[UUID | None]) -> None:
+def release_discount_uses(discount_code_ids: t.Iterable[UUID | None], *, also_lock: t.Collection[UUID] = ()) -> None:
     """Give back the uses taken by PENDING tickets that are being removed or cancelled.
 
     Counterpart of :func:`apply_discount` for **unfinished checkouts only**: pass one
@@ -668,18 +795,23 @@ def release_discount_uses(discount_code_ids: t.Iterable[UUID | None]) -> None:
 
     Args:
         discount_code_ids: One entry per released PENDING ticket.
+        also_lock: More codes to lock in the same pk-ordered pass, also when there is no use to give back (a
+            delete that deactivates codes, #1812). The delete then takes one DiscountCode pass.
     """
     per_code: Counter[UUID] = Counter(cid for cid in discount_code_ids if cid is not None)
-    if not per_code:
+    lock_ids = set(per_code) | set(also_lock)
+    if not lock_ids:
         return
     # Materialise to take the row locks in pk order.
-    list(DiscountCode.objects.select_for_update().filter(pk__in=per_code).order_by("pk").values_list("pk", flat=True))
+    list(DiscountCode.objects.select_for_update().filter(pk__in=lock_ids).order_by("pk").values_list("pk", flat=True))
+    if not per_code:
+        return
     for code_id, count in sorted(per_code.items()):
         DiscountCode.objects.filter(pk=code_id).update(times_used=Greatest(F("times_used") - count, Value(0)))
     logger.info("discount_uses_released", released=sum(per_code.values()), codes=len(per_code))
 
 
-def release_uses_of_pending_tickets(tickets: QuerySet[Ticket]) -> None:
+def release_uses_of_pending_tickets(tickets: QuerySet[Ticket], *, also_lock: t.Collection[UUID] = ()) -> None:
     """Give back the uses of the PENDING ``tickets`` that a cascade delete is about to remove.
 
     Deleting an event, a ticket tier or an event series cascade-deletes its tickets, and a PENDING
@@ -698,6 +830,7 @@ def release_uses_of_pending_tickets(tickets: QuerySet[Ticket]) -> None:
     candidates = tickets.filter(discount_code_id__isnull=False)
     ticket_ids = list(candidates.values_list("pk", flat=True))
     if not ticket_ids:
+        release_discount_uses((), also_lock=also_lock)  # no use to give back: still lock ``also_lock``
         return
     list(
         Payment.objects.select_for_update().filter(ticket_id__in=ticket_ids).order_by("pk").values_list("pk", flat=True)
@@ -708,4 +841,4 @@ def release_uses_of_pending_tickets(tickets: QuerySet[Ticket]) -> None:
     still_pending = Ticket.objects.filter(
         pk__in=ticket_ids, status=Ticket.TicketStatus.PENDING, discount_code_id__isnull=False
     )
-    release_discount_uses(still_pending.values_list("discount_code_id", flat=True))
+    release_discount_uses(still_pending.values_list("discount_code_id", flat=True), also_lock=also_lock)
