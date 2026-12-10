@@ -81,7 +81,7 @@ def delete_event_series(series: EventSeries) -> None:
             series_qs = EventSeries.objects.filter(pk=series.pk)
             events = Event.objects.filter(event_series=series)
             tiers = TicketTier.objects.filter(event__event_series=series)
-            lock_for_cascade_delete(
+            code_ids = lock_for_cascade_delete(
                 tickets,
                 tiers=tiers,
                 parents=[series_qs, events],
@@ -92,7 +92,7 @@ def delete_event_series(series: EventSeries) -> None:
             # Read under the locks: no PENDING ticket can be confirmed before the delete (#1784).
             refuse_delete_with_sold_tickets(tickets, SERIES_HAS_TICKETS_MESSAGE)
             refuse_delete_with_rsvps(events, SERIES_HAS_RSVPS_MESSAGE)
-            deactivate_codes_orphaned_by_delete(series=series_qs, events=events, tiers=tiers)
+            deactivate_codes_orphaned_by_delete(code_ids, series=series_qs, events=events, tiers=tiers)
             series.delete()
     except ProtectedError as exc:
         raise SeriesPassHasHoldersError(

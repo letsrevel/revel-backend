@@ -1207,19 +1207,22 @@ After that check, three more steps run in the same transaction, in this order (#
    (`FOR UPDATE`, pk order), then refuses (`EventHasRSVPsError`, 409) when one is YES or MAYBE. It locks the NO rows
    too, because a NO row can turn YES between the check and the delete. A new RSVP waits on the `Event` lock and
    then fails its foreign-key check.
-2. `discount_code_service.deactivate_codes_orphaned_by_delete` locks the active codes linked to the deleted events,
-   series or tiers (`FOR UPDATE`, pk order) and deactivates each one that has no other target left. A code with no
-   target is valid for the whole organization, so the delete must not leave one behind. The tier delete calls it too.
+2. `discount_code_service.deactivate_codes_orphaned_by_delete` deactivates each active code linked to the deleted
+   events, series or tiers that has no other target left. A code with no target is valid for the whole
+   organization, so the delete must not leave one behind. The tier delete calls it too. It takes no lock: it only
+   updates the codes that `lock_for_cascade_delete` locked (below).
 3. `Event.delete()`. The `pre_delete` receiver in `polls/signals.py` locks the event's `Poll` rows (pk order) and
    deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. In a series
    delete it runs once per event, inside the collector. The collector then deletes the poll rows that are already
    gone, which affects no row.
 
-The delete passes the same codes (`discount_code_service.codes_scoped_to`) to
-`lock_for_cascade_delete(codes=...)`. They are locked in the one pk-ordered `DiscountCode` pass that gives back the
-uses, so step 2 only locks rows it already holds. Two separate passes could deadlock two concurrent deletes. So the
-delete order continues after the global order above: `DiscountCode` (one pass, pk order) → `EventRSVP` (pk order) →
-`Poll` (pk order) → `Questionnaire` and its rows. The Django admin
+The delete passes the codes linked to its targets, active or not (`discount_code_service.codes_scoped_to`), to
+`lock_for_cascade_delete(codes=...)`. It reads them after its parent locks and locks them in its one pk-ordered
+`DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns their pks, and
+step 2 updates only those. Two separate passes could deadlock two concurrent deletes. A code linked to a series
+after that read (a series takes only `FOR NO KEY UPDATE`) is left alone and keeps the scope it had. So the delete
+order continues after the global order above: `DiscountCode` (one pass, pk order) → `EventRSVP` (pk order) → `Poll`
+(pk order) → `Questionnaire` and its rows. The Django admin
 calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
 as protected. An event edit that puts the event in a series (the API `update_event` and the admin
 change form) locks that series `FOR NO KEY UPDATE` after the pass and tier locks and before the event

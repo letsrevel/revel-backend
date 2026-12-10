@@ -27,9 +27,9 @@ def delete_ticket_tier(tier: TicketTier) -> None:
     tickets = Ticket.objects.filter(tier=tier)
     # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
     tiers = TicketTier.objects.filter(pk=tier.pk)
-    lock_for_cascade_delete(tickets, tiers=tiers, lock_tickets=True, codes=codes_scoped_to(tiers=tiers))
+    code_ids = lock_for_cascade_delete(tickets, tiers=tiers, lock_tickets=True, codes=codes_scoped_to(tiers=tiers))
     statuses = set(tickets.values_list("status", flat=True))
     if statuses - {Ticket.TicketStatus.PENDING}:
         raise TicketTierHasTicketsError(str(TIER_HAS_TICKETS_MESSAGE))
-    deactivate_codes_orphaned_by_delete(tiers=tiers)
+    deactivate_codes_orphaned_by_delete(code_ids, tiers=tiers)
     tier.delete()

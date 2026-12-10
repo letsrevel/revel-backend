@@ -455,7 +455,7 @@ def delete_event(event: models.Event) -> None:
     events = models.Event.objects.filter(pk=event.pk)
     tiers = models.TicketTier.objects.filter(event=event)
     # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
-    lock_for_cascade_delete(
+    code_ids = lock_for_cascade_delete(
         tickets,
         tiers=tiers,
         parents=[events],
@@ -464,5 +464,5 @@ def delete_event(event: models.Event) -> None:
     )
     refuse_delete_with_sold_tickets(tickets, EVENT_HAS_TICKETS_MESSAGE)
     refuse_delete_with_rsvps(events, EVENT_HAS_RSVPS_MESSAGE)
-    deactivate_codes_orphaned_by_delete(events=events, tiers=tiers)
+    deactivate_codes_orphaned_by_delete(code_ids, events=events, tiers=tiers)
     event.delete()

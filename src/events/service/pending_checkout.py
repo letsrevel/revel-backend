@@ -277,7 +277,7 @@ def lock_for_cascade_delete(
     passes: QuerySet[SeriesPass] | None = None,
     lock_tickets: bool = False,
     codes: QuerySet[DiscountCode] | None = None,
-) -> None:
+) -> list[UUID]:
     """End the unfinished checkouts of ``tickets`` that a delete is about to cascade away.
 
     Call it inside the deleting transaction, before the delete. It takes the locks of the delete in the
@@ -318,8 +318,12 @@ def lock_for_cascade_delete(
         passes: The series passes that the delete removes (a series or an organization delete). Only used
             with ``tiers``.
         lock_tickets: Lock every row of ``tickets`` (pk order) before the discount release.
-        codes: Discount codes the caller locks later in the transaction (``codes_scoped_to``, #1812). They are
-            locked in the same pk-ordered pass as the codes of step 5, so the delete takes one DiscountCode pass.
+        codes: The discount codes linked to the deleted targets (``codes_scoped_to``, #1812). They are read after
+            step 3 and locked in the same pk-ordered pass as the codes of step 5, also when no use goes back. So the
+            delete takes one DiscountCode pass.
+
+    Returns:
+        The pks of ``codes`` that were locked, for ``deactivate_codes_orphaned_by_delete``.
     """
     sessions_by_account = _lock_unfinished_sessions(tickets)
     if tiers is not None:
@@ -328,9 +332,10 @@ def lock_for_cascade_delete(
             sessions_by_account[account_id] |= session_ids
     if lock_tickets:
         _lock_rows(tickets)
-    discount_code_service.release_uses_of_pending_tickets(tickets, also_lock=codes)
+    code_ids = list(codes.values_list("pk", flat=True)) if codes is not None else []
+    discount_code_service.release_uses_of_pending_tickets(tickets, also_lock=code_ids)
     if not sessions_by_account:
-        return
+        return code_ids
 
     # A named closure, not functools.partial: the robust on_commit path logs a failure by __qualname__.
     def expire_deleted_checkout_sessions() -> None:
@@ -338,6 +343,7 @@ def lock_for_cascade_delete(
             expire_stripe_sessions_best_effort(sorted(session_ids), account_id)
 
     transaction.on_commit(expire_deleted_checkout_sessions, robust=True)
+    return code_ids
 
 
 def _live_reservation_payments(reservation_id: UUID, *related: str) -> list[Payment]:
