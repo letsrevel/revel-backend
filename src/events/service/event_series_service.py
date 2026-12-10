@@ -13,7 +13,7 @@ from django.utils.translation import gettext_lazy as _
 
 from events.exceptions import SeriesPassHasHoldersError
 from events.models import Event, EventSeries, SeriesPass, Ticket, TicketTier
-from events.service.discount_code_service import deactivate_codes_orphaned_by_delete
+from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.sold_ticket_guard import (
     SERIES_HAS_RSVPS_MESSAGE,
@@ -78,21 +78,21 @@ def delete_event_series(series: EventSeries) -> None:
             # (after commit; a ProtectedError discards it) and give back their discount code uses. The
             # payments, tiers, the series and its events are locked first, in the global lock order.
             tickets = Ticket.objects.filter(event__event_series=series)
+            series_qs = EventSeries.objects.filter(pk=series.pk)
+            events = Event.objects.filter(event_series=series)
+            tiers = TicketTier.objects.filter(event__event_series=series)
             lock_for_cascade_delete(
                 tickets,
-                tiers=TicketTier.objects.filter(event__event_series=series),
-                parents=[EventSeries.objects.filter(pk=series.pk), Event.objects.filter(event_series=series)],
+                tiers=tiers,
+                parents=[series_qs, events],
                 passes=SeriesPass.objects.filter(event_series=series),
                 lock_tickets=True,
+                codes=codes_scoped_to(series=series_qs, events=events, tiers=tiers),
             )
             # Read under the locks: no PENDING ticket can be confirmed before the delete (#1784).
             refuse_delete_with_sold_tickets(tickets, SERIES_HAS_TICKETS_MESSAGE)
-            refuse_delete_with_rsvps(Event.objects.filter(event_series=series), SERIES_HAS_RSVPS_MESSAGE)
-            deactivate_codes_orphaned_by_delete(
-                series=EventSeries.objects.filter(pk=series.pk),
-                events=Event.objects.filter(event_series=series),
-                tiers=TicketTier.objects.filter(event__event_series=series),
-            )
+            refuse_delete_with_rsvps(events, SERIES_HAS_RSVPS_MESSAGE)
+            deactivate_codes_orphaned_by_delete(series=series_qs, events=events, tiers=tiers)
             series.delete()
     except ProtectedError as exc:
         raise SeriesPassHasHoldersError(

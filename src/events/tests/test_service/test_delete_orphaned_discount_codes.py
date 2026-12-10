@@ -91,6 +91,17 @@ class TestEventDelete:
         code.refresh_from_db()
         assert code.is_active is True
 
+    def test_code_with_a_series_scope_stays_active(
+        self, organization: Organization, event: Event, event_series: EventSeries
+    ) -> None:
+        code = _code(organization, "EVSER", events=[event], series=[event_series])
+
+        delete_event(event)
+
+        code.refresh_from_db()
+        assert code.is_active is True
+        assert list(code.series.all()) == [event_series]
+
     def test_inactive_code_is_untouched(self, organization: Organization, event: Event) -> None:
         code = _code(organization, "OFF", events=[event], is_active=False)
         before = DiscountCode.objects.get(pk=code.pk).updated_at
@@ -234,6 +245,17 @@ class TestTierDelete:
     def test_code_with_an_event_scope_stays_active(self, organization: Organization, event: Event) -> None:
         tier = TicketTier.objects.create(event=event, name="VIP", price=0)
         code = _code(organization, "T3", events=[event], tiers=[tier])
+
+        delete_ticket_tier(tier)
+
+        code.refresh_from_db()
+        assert code.is_active is True
+
+    def test_code_with_a_series_scope_stays_active(
+        self, organization: Organization, event: Event, event_series: EventSeries
+    ) -> None:
+        tier = TicketTier.objects.create(event=event, name="VIP", price=0)
+        code = _code(organization, "T5", tiers=[tier], series=[event_series])
 
         delete_ticket_tier(tier)
 

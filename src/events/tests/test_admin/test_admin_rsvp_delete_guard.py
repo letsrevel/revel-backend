@@ -1,5 +1,6 @@
 """The Django admin refuses to delete an upcoming event, or its series, with a YES or MAYBE RSVP (#1817)."""
 
+import html
 import typing as t
 from datetime import timedelta
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events.admin.event import EventAdmin, EventSeriesAdmin
 from events.models import Event, EventRSVP, EventSeries
+from events.service.sold_ticket_guard import EVENT_HAS_RSVPS_MESSAGE, SERIES_HAS_RSVPS_MESSAGE
 
 pytestmark = pytest.mark.django_db
 
@@ -46,15 +48,27 @@ def _delete(client: Client, model: str, pk: t.Any) -> t.Any:
     return client.post(reverse(f"admin:events_{model}_delete", args=[pk]), {"post": "yes"})
 
 
-@pytest.mark.parametrize(("model", "attr"), [("event", "pk"), ("eventseries", "event_series_id")])
+@pytest.mark.parametrize("via", ["delete_view", "delete_selected"])
+@pytest.mark.parametrize(
+    ("model", "attr", "message"),
+    [
+        ("event", "pk", EVENT_HAS_RSVPS_MESSAGE),
+        ("eventseries", "event_series_id", SERIES_HAS_RSVPS_MESSAGE),
+    ],
+)
 def test_delete_page_lists_an_upcoming_event_with_a_maybe_rsvp_as_protected(
-    admin_client: Client, upcoming: Event, member_user: RevelUser, model: str, attr: str
+    admin_client: Client, upcoming: Event, member_user: RevelUser, model: str, attr: str, message: t.Any, via: str
 ) -> None:
     EventRSVP.objects.create(event=upcoming, user=member_user, status=EventRSVP.RsvpStatus.MAYBE)
+    pk = getattr(upcoming, attr)
 
-    response = _delete(admin_client, model, getattr(upcoming, attr))
+    if via == "delete_view":
+        response = _delete(admin_client, model, pk)
+    else:
+        data = {"action": "delete_selected", "_selected_action": [str(pk)], "post": "yes"}
+        response = admin_client.post(reverse(f"admin:events_{model}_changelist"), data, follow=True)
 
-    assert "has upcoming events with RSVPs" in response.content.decode() or "has RSVPs" in response.content.decode()
+    assert html.escape(str(message)) in response.content.decode()
     assert Event.objects.filter(pk=upcoming.pk).exists()
     assert EventRSVP.objects.filter(event=upcoming).exists()
 

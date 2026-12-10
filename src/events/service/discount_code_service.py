@@ -206,6 +206,25 @@ def delete_discount_code(dc: DiscountCode) -> t.Literal["deleted", "deactivated"
     return "deactivated"
 
 
+def codes_scoped_to(
+    *,
+    events: QuerySet[Event] | None = None,
+    series: QuerySet[EventSeries] | None = None,
+    tiers: QuerySet[TicketTier] | None = None,
+) -> QuerySet[DiscountCode]:
+    """The active discount codes with a scope link to one of ``events``, ``series`` or ``tiers`` (#1812)."""
+    link = Q()
+    if events is not None:
+        link |= Q(events__in=events)
+    if series is not None:
+        link |= Q(series__in=series)
+    if tiers is not None:
+        link |= Q(tiers__in=tiers)
+    if not link:
+        return DiscountCode.objects.none()
+    return DiscountCode.objects.filter(is_active=True, pk__in=DiscountCode.objects.filter(link).values("pk"))
+
+
 def deactivate_codes_orphaned_by_delete(
     *,
     events: QuerySet[Event] | None = None,
@@ -219,24 +238,15 @@ def deactivate_codes_orphaned_by_delete(
     organization. Such a code is deactivated instead. A code with another target left is untouched.
 
     Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
-    It locks the candidate codes ``FOR UPDATE`` in pk order, after the DiscountCode locks of
-    ``lock_for_cascade_delete`` (same model, pk order).
+    Pass the same ``codes_scoped_to(...)`` to ``lock_for_cascade_delete(codes=...)`` first: then these codes are
+    locked in the same pk-ordered pass as the codes whose uses it gives back. Two separate passes could deadlock
+    two concurrent deletes.
 
     Returns:
         The number of codes deactivated.
     """
-    link = Q()
-    if events is not None:
-        link |= Q(events__in=events)
-    if series is not None:
-        link |= Q(series__in=series)
-    if tiers is not None:
-        link |= Q(tiers__in=tiers)
-    if not link:
-        return 0
-    candidates = DiscountCode.objects.filter(is_active=True).filter(
-        pk__in=DiscountCode.objects.filter(link).values("pk")
-    )
+    candidates = codes_scoped_to(events=events, series=series, tiers=tiers)
+    # Already locked when the caller passed the same codes to ``lock_for_cascade_delete(codes=...)``.
     list(candidates.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
     orphaned = candidates
     for field, target, deleted in (
@@ -693,7 +703,9 @@ def apply_discount(discount_code: DiscountCode, user: RevelUser, batch_size: int
     )
 
 
-def release_discount_uses(discount_code_ids: t.Iterable[UUID | None]) -> None:
+def release_discount_uses(
+    discount_code_ids: t.Iterable[UUID | None], *, also_lock: QuerySet[DiscountCode] | None = None
+) -> None:
     """Give back the uses taken by PENDING tickets that are being removed or cancelled.
 
     Counterpart of :func:`apply_discount` for **unfinished checkouts only**: pass one
@@ -714,18 +726,24 @@ def release_discount_uses(discount_code_ids: t.Iterable[UUID | None]) -> None:
 
     Args:
         discount_code_ids: One entry per released PENDING ticket.
+        also_lock: More codes to lock in the same pk-ordered pass, for a caller that locks them later in the
+            same transaction (a delete that deactivates codes, #1812). Only locked when there is a use to give back:
+            otherwise the caller's own lock is the only pass.
     """
     per_code: Counter[UUID] = Counter(cid for cid in discount_code_ids if cid is not None)
     if not per_code:
         return
+    lock_ids = set(per_code) | (set(also_lock.values_list("pk", flat=True)) if also_lock is not None else set())
     # Materialise to take the row locks in pk order.
-    list(DiscountCode.objects.select_for_update().filter(pk__in=per_code).order_by("pk").values_list("pk", flat=True))
+    list(DiscountCode.objects.select_for_update().filter(pk__in=lock_ids).order_by("pk").values_list("pk", flat=True))
     for code_id, count in sorted(per_code.items()):
         DiscountCode.objects.filter(pk=code_id).update(times_used=Greatest(F("times_used") - count, Value(0)))
     logger.info("discount_uses_released", released=sum(per_code.values()), codes=len(per_code))
 
 
-def release_uses_of_pending_tickets(tickets: QuerySet[Ticket]) -> None:
+def release_uses_of_pending_tickets(
+    tickets: QuerySet[Ticket], *, also_lock: QuerySet[DiscountCode] | None = None
+) -> None:
     """Give back the uses of the PENDING ``tickets`` that a cascade delete is about to remove.
 
     Deleting an event, a ticket tier or an event series cascade-deletes its tickets, and a PENDING
@@ -754,4 +772,4 @@ def release_uses_of_pending_tickets(tickets: QuerySet[Ticket]) -> None:
     still_pending = Ticket.objects.filter(
         pk__in=ticket_ids, status=Ticket.TicketStatus.PENDING, discount_code_id__isnull=False
     )
-    release_discount_uses(still_pending.values_list("discount_code_id", flat=True))
+    release_discount_uses(still_pending.values_list("discount_code_id", flat=True), also_lock=also_lock)

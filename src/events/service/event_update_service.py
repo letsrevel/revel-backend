@@ -33,7 +33,7 @@ from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
 from events.service import day_membership_service, event_series_service, series_pass_service
-from events.service.discount_code_service import deactivate_codes_orphaned_by_delete
+from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.sold_ticket_guard import (
     EVENT_HAS_RSVPS_MESSAGE,
@@ -452,16 +452,17 @@ def delete_event(event: models.Event) -> None:
     A discount code whose only scope targets are deleted with the event is deactivated, not widened (#1812).
     """
     tickets = models.Ticket.objects.filter(event=event)
+    events = models.Event.objects.filter(pk=event.pk)
+    tiers = models.TicketTier.objects.filter(event=event)
     # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
     lock_for_cascade_delete(
         tickets,
-        tiers=models.TicketTier.objects.filter(event=event),
-        parents=[models.Event.objects.filter(pk=event.pk)],
+        tiers=tiers,
+        parents=[events],
         lock_tickets=True,
+        codes=codes_scoped_to(events=events, tiers=tiers),
     )
     refuse_delete_with_sold_tickets(tickets, EVENT_HAS_TICKETS_MESSAGE)
-    refuse_delete_with_rsvps(models.Event.objects.filter(pk=event.pk), EVENT_HAS_RSVPS_MESSAGE)
-    deactivate_codes_orphaned_by_delete(
-        events=models.Event.objects.filter(pk=event.pk), tiers=models.TicketTier.objects.filter(event=event)
-    )
+    refuse_delete_with_rsvps(events, EVENT_HAS_RSVPS_MESSAGE)
+    deactivate_codes_orphaned_by_delete(events=events, tiers=tiers)
     event.delete()

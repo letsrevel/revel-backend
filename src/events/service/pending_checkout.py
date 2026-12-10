@@ -23,7 +23,7 @@ from stripe.checkout import Session
 
 from accounts.models import RevelUser
 from common.service.stripe_config import configure_stripe
-from events.models import EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
+from events.models import DiscountCode, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.service import discount_code_service
 from events.service.waitlist_service import enqueue_waitlist_processing
 
@@ -276,6 +276,7 @@ def lock_for_cascade_delete(
     parents: t.Sequence[QuerySet[t.Any]] = (),
     passes: QuerySet[SeriesPass] | None = None,
     lock_tickets: bool = False,
+    codes: QuerySet[DiscountCode] | None = None,
 ) -> None:
     """End the unfinished checkouts of ``tickets`` that a delete is about to cascade away.
 
@@ -317,6 +318,8 @@ def lock_for_cascade_delete(
         passes: The series passes that the delete removes (a series or an organization delete). Only used
             with ``tiers``.
         lock_tickets: Lock every row of ``tickets`` (pk order) before the discount release.
+        codes: Discount codes the caller locks later in the transaction (``codes_scoped_to``, #1812). They are
+            locked in the same pk-ordered pass as the codes of step 5, so the delete takes one DiscountCode pass.
     """
     sessions_by_account = _lock_unfinished_sessions(tickets)
     if tiers is not None:
@@ -325,7 +328,7 @@ def lock_for_cascade_delete(
             sessions_by_account[account_id] |= session_ids
     if lock_tickets:
         _lock_rows(tickets)
-    discount_code_service.release_uses_of_pending_tickets(tickets)
+    discount_code_service.release_uses_of_pending_tickets(tickets, also_lock=codes)
     if not sessions_by_account:
         return
 
