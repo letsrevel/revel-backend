@@ -1217,12 +1217,16 @@ After that check, three more steps run in the same transaction, in this order (#
    gone, which affects no row.
 
 The delete passes the codes linked to its targets, active or not (`discount_code_service.codes_scoped_to`), to
-`lock_for_cascade_delete(codes=...)`. It reads them after its parent locks and locks them in its one pk-ordered
-`DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns their pks, and
-step 2 updates only those. Two separate passes could deadlock two concurrent deletes. A code linked to a series
-after that read (a series takes only `FOR NO KEY UPDATE`) is left alone and keeps the scope it had. So the delete
-order continues after the global order above: `DiscountCode` (one pass, pk order) → `EventRSVP` (pk order) → `Poll`
-(pk order) → `Questionnaire` and its rows. The Django admin
+`lock_for_cascade_delete(codes=...)`. It reads them after its tier and parent locks and locks them in its one
+pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns
+their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. A link to a deleted
+event or tier cannot appear after the read (those rows are locked `FOR UPDATE`). A link to a series can (a series
+takes only `FOR NO KEY UPDATE`), so step 2 also checks the codes linked to the series at that time. Such a late code
+is locked outside the pass; in that rare case a deadlock is possible, and Postgres stops one transaction with a
+retryable 409. A code edit that links a code to a target being deleted can also deadlock with the delete in the
+same way; it would fail anyway. The admin bulk delete takes one pass per row, so two concurrent bulk deletes that
+share codes can deadlock too. So the delete order continues after the global order above: `DiscountCode` (one
+pass, pk order) → `EventRSVP` (pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
 calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
 as protected. An event edit that puts the event in a series (the API `update_event` and the admin
 change form) locks that series `FOR NO KEY UPDATE` after the pass and tier locks and before the event

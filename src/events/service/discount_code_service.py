@@ -250,10 +250,10 @@ def deactivate_codes_orphaned_by_delete(
     organization. Such a code is deactivated instead. A code with another target left is untouched.
 
     ``code_ids`` are the codes that ``lock_for_cascade_delete(codes=codes_scoped_to(...))`` returned: it locked them
-    in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back. This function takes no lock of
-    its own, so the delete never takes a second DiscountCode pass, which could deadlock two concurrent deletes. A
-    code linked to a target after that lock is left alone: its link goes with the target, and it keeps the scope
-    it had before.
+    in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back. A link to a deleted event or
+    tier cannot appear after that read: those rows are locked ``FOR UPDATE``, so the insert waits and then fails. A
+    series is locked only ``FOR NO KEY UPDATE``, so a link to it can commit after the read. Those late codes are
+    checked too, so a code whose only scope was the series is deactivated, not widened.
 
     Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
 
@@ -266,7 +266,11 @@ def deactivate_codes_orphaned_by_delete(
     Returns:
         The number of codes deactivated.
     """
-    orphaned = DiscountCode.objects.filter(pk__in=code_ids, is_active=True)
+    # ponytail: a late series code is locked by the UPDATE below, outside the one pk-ordered pass. A concurrent
+    # delete that holds it can then deadlock; Postgres stops one of them (a retryable 409). Rare: it needs a code
+    # linked to the series while the series is being deleted. Upgrade path: lock the series FOR UPDATE.
+    late = codes_scoped_to(series=series).values("pk") if series is not None else DiscountCode.objects.none()
+    orphaned = DiscountCode.objects.filter(Q(pk__in=code_ids) | Q(pk__in=late), is_active=True)
     for field, target, deleted in (
         ("events", "event", events),
         ("series", "eventseries", series),
