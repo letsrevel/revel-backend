@@ -11,15 +11,18 @@ from pydantic import ValidationError as PydanticValidationError
 from accounts.models import RevelUser
 from events import schema
 from events.exceptions import MembershipPolicyManageSubscriptionsOnlyError, RevenueReportCadenceOwnerOnlyError
-from events.models import Organization, TicketAttribution
+from events.models import Event, EventSeries, Organization, SeriesPass, Ticket, TicketAttribution, TicketTier
 from events.service import permission_snapshot
 from events.service.organization_service.contact import (
     create_and_send_contact_email_verification,
     validate_contact_method,
 )
+from events.service.pending_checkout import lock_for_cascade_delete
+from events.service.sold_ticket_guard import ORGANIZATION_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
 from events.utils.brand_theme import BrandTheme, derive_brand_theme
 from events.utils.branding import OrganizationBranding
 from events.utils.reserved_slug_tokens import find_reserved_token
+from webhooks.service.destinations import lock_organization_destinations
 
 # Canned message for the revenue-report-cadence owner-only guard. Co-located with
 # the service that raises ``RevenueReportCadenceOwnerOnlyError`` so the per-app
@@ -253,3 +256,36 @@ def preview_brand_theme(primary: str | None, accent: str | None) -> BrandTheme |
     except PydanticValidationError as exc:
         raise HttpError(400, exc.errors()[0]["msg"]) from None
     return derive_brand_theme(branding.primary_color, branding.accent_color)
+
+
+def delete_organization(organization: Organization) -> None:
+    """Permanently delete an organization, refusing when one of its events has a sold ticket (#1797).
+
+    The cascade also removes the PENDING tickets of its events, so their open Stripe Checkout sessions
+    are expired after commit. The rows are locked in the global lock order first. The webhook destinations
+    are locked last, so a concurrent disable cannot deadlock with the cascade (#1799).
+
+    Args:
+        organization: The organization to delete.
+
+    Raises:
+        EventHasTicketsError: An event has an ACTIVE, CHECKED_IN or CANCELLED ticket.
+            Read under the locks; the organizer cancels those events instead.
+    """
+    with transaction.atomic():
+        tickets = Ticket.objects.filter(event__organization=organization)
+        orgs = Organization.objects.filter(pk=organization.pk)
+        lock_for_cascade_delete(
+            tickets,
+            tiers=TicketTier.objects.filter(event__organization=organization),
+            parents=[
+                orgs,
+                EventSeries.objects.filter(organization=organization),
+                Event.objects.filter(organization=organization),
+            ],
+            passes=SeriesPass.objects.filter(event_series__organization=organization),
+            lock_tickets=True,
+        )
+        refuse_delete_with_sold_tickets(tickets, ORGANIZATION_HAS_TICKETS_MESSAGE)
+        lock_organization_destinations(orgs)
+        organization.delete()
