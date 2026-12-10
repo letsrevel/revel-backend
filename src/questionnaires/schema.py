@@ -260,6 +260,8 @@ class QuestionnaireSubmissionSchema(Schema):
         default_factory=list, max_length=MAX_SUBMISSION_ANSWERS
     )
     status: QuestionnaireSubmission.QuestionnaireSubmissionStatus
+    # Cloudflare Turnstile token. Checked by the two answer routes only, and only when Turnstile is configured.
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
     @model_validator(mode="after")
     def ensure_unique_question_ids(self) -> "QuestionnaireSubmissionSchema":

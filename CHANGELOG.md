@@ -24,6 +24,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Polls: deleting an event, or a series, also deletes the questions and votes of its polls (#1816).
 - Events: the refusal to delete a series whose series pass was ever held now says that such a series cannot be deleted and to cancel its events instead (#1815).
 
+### Changed
+
+- Questionnaires: `POST /events/{event_id}/questionnaire/{questionnaire_id}/submit` and `POST /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}/submit` take an optional `turnstile_token`. When bot protection is configured, a `ready` submission without a valid token gets a 400 before anything is saved or evaluated. Clients must send the token (drafts do not need one). The token is single-use, so a failed submit needs a fresh one (#1822).
+
 ## [3.12.0] - 2026-12-10
 
 ### Added

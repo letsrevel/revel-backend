@@ -1,10 +1,13 @@
 """Member-facing endpoints for the questionnaire that gates joining an organization."""
 
+import typing as t
 from uuid import UUID
 
+from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja_extra import route
 
+from accounts.service.turnstile import verify_turnstile_request
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.controllers import UserAwareController
@@ -13,6 +16,7 @@ from common.throttling import QuestionnaireSubmissionThrottle, UserDefaultThrott
 from events.models import Organization, OrganizationQuestionnaire
 from events.service import membership_questionnaire_service
 from oauth.permissions import RequireScope
+from questionnaires.models import QuestionnaireSubmission
 from questionnaires.schema import (
     QuestionnaireSchema,
     QuestionnaireSubmissionOrEvaluationSchema,
@@ -82,7 +86,15 @@ class MeMembershipQuestionnaireController(UserAwareController):
         Poll `GET /me/organizations/{slug}/join-eligibility` (or `GET /me/applications/{id}`)
         afterwards to advance the application; the returned submission id may also be passed to
         `POST /me/organizations/{slug}/apply` as `questionnaire_submission_id`.
+
+        When bot protection is configured, a `ready` submission needs a valid `turnstile_token` (400
+        otherwise); drafts do not.
+        The token is single-use: a submit that fails any later check also spends it, so a failed submit
+        needs a fresh token.
         """
+        # Drafts (autosave, no evaluation) are exempt: a single-use token cannot cover repeated saves.
+        if submission.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
+            verify_turnstile_request(submission.turnstile_token, t.cast(HttpRequest, self.context.request))  # type: ignore[union-attr]
         org_questionnaire = self._resolve(slug, questionnaire_id)
         db_submission = membership_questionnaire_service.submit_membership_questionnaire(
             user=self.user(),
