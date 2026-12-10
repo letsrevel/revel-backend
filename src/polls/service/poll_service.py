@@ -541,6 +541,10 @@ def delete_poll(poll: Poll) -> None:
     any lifecycle stage; the lockdown only exists to block *edits* to a live
     poll's questions.
 
+    Lock order: the Poll row first, then the questionnaire and its submissions and answers. The event delete
+    receiver (``polls.signals._delete_event_polls``) and ``vote()`` take the same order, so a concurrent event
+    delete waits here and then finds no poll, instead of a deadlock (#1816).
+
     Args:
         poll: The poll to delete. The function reads ``questionnaire_id``
             from the instance and deletes from the questionnaire side so the
@@ -550,6 +554,7 @@ def delete_poll(poll: Poll) -> None:
         None.
     """
     with transaction.atomic(), suppress_question_lock():
+        list(Poll.objects.select_for_update().filter(pk=poll.pk).values_list("pk", flat=True))
         Questionnaire.objects.filter(pk=poll.questionnaire_id).delete()
 
 
