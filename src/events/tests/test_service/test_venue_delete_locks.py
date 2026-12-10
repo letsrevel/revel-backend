@@ -187,7 +187,7 @@ def test_seat_creation_waits_for_a_sector_delete(sector: VenueSector, seat: Venu
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SET LOCAL lock_timeout = '200ms'")
-                venue_service.bulk_create_seats(sector, [VenueSeatInputSchema(label="B1")])
+                venue_service.bulk_create_seats(sector, [VenueSeatInputSchema(label="B1", number=None, position=None)])
         except OperationalError:
             return False
         return True
