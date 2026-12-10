@@ -219,7 +219,8 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         confirm=always(
             "Deletes the tier and its plans for good. Members on the tier stay members and lose the tier. Refused "
-            "while a membership application or a subscription uses it."
+            "while a membership application or a subscription uses it. "
+            "Ticket tiers restricted only to this tier are paused."
         ),
         preview=ORG_MEMBERSHIP_TIERS,
     ),

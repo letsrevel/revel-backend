@@ -4,7 +4,7 @@ import typing as t
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Max, ProtectedError, Q
+from django.db.models import Count, Max, ProtectedError, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -32,6 +32,7 @@ from events.models import (
     OrganizationMembershipRequest,
     OrganizationStaff,
     PermissionsSchema,
+    TicketTier,
 )
 from events.service.membership_manager.notifications import notify_membership_request_created
 from events.service.user_note_transfer import transfer_record_note
@@ -59,6 +60,8 @@ TIER_HAS_APPLICATIONS_MESSAGE = _(
 TIER_HAS_SUBSCRIPTIONS_MESSAGE = _(
     "Cannot delete a tier whose plans still have subscriptions. Archive the plans instead."
 )
+# A ticket tier was linked to the membership tier while it was being deleted (#1823).
+TIER_CHANGED_DURING_DELETE_MESSAGE = _("The ticket tiers of this membership tier changed during the delete. Try again.")
 
 
 def create_membership_request(
@@ -722,7 +725,7 @@ def update_membership_tier(tier: MembershipTier, payload: "MembershipTierUpdateS
     return update_db_instance(tier, payload)
 
 
-def delete_membership_tier(tier: MembershipTier) -> None:
+def delete_membership_tier(tier: MembershipTier) -> list[TicketTier]:
     """Delete a membership tier, refusing when protected rows still reference it.
 
     Members are detached (``OrganizationMember.tier`` is SET_NULL) and the tier's
@@ -740,23 +743,65 @@ def delete_membership_tier(tier: MembershipTier) -> None:
     DELETE, so nothing is half-deleted, and this also closes the race with a
     concurrent subscribe.
 
+    A ticket tier that only this tier restricts would become open to everyone once the
+    link row cascades away (#1823). Those ticket tiers get ``sales_paused=True`` instead.
+    A ticket tier with another restricting tier stays as it is.
+
+    Lock order, inside one transaction:
+
+    1. ``TicketTier`` rows linked to the tier (``FOR NO KEY UPDATE``, by pk). This is the
+       mode ``update_ticket_tier`` uses.
+    2. Member and record rows, in ``reopen_for_tier_deletion``.
+    3. The ``MembershipTier`` row (``FOR UPDATE``), last. Link writers hold the ticket tier
+       and member locks, then take ``KEY SHARE`` on the membership tier at commit. This
+       order cannot deadlock with them.
+
+    The link set is read before the locks and read again after the tier lock. A link
+    added in between gives a 409, not a missed pause.
+
     Args:
         tier: The tier to delete.
 
+    Returns:
+        The ticket tiers that were restricted only to this tier, paused ones included.
+        They are paused now and no longer restricted.
+
     Raises:
         MembershipTierInUseError: 409 — a protected application or subscription still
-            references the tier or one of its plans.
+            references the tier or one of its plans, or the ticket tiers linked to the
+            tier changed during the delete.
     """
     try:
         with transaction.atomic():
+            linked = tier.restricted_ticket_tiers
+            locked_pks = set(
+                TicketTier.objects.select_for_update(no_key=True, of=("self",))
+                .filter(pk__in=list(linked.values_list("pk", flat=True)))
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
             # SET_NULL on OrganizationMember.tier is a bulk UPDATE with no signals, so re-point
             # the register ourselves; a ProtectedError below rolls this back.
             member_register_service.reopen_for_tier_deletion(tier)
+            MembershipTier.objects.select_for_update().filter(pk=tier.pk).first()
+            if not set(linked.values_list("pk", flat=True)) <= locked_pks:
+                raise MembershipTierInUseError(str(TIER_CHANGED_DURING_DELETE_MESSAGE))
+            sole_pks = list(
+                TicketTier.objects.filter(pk__in=locked_pks)
+                .annotate(restricting_count=Count("restricted_to_membership_tiers"))
+                .filter(restricting_count=1)
+                .values_list("pk", flat=True)
+            )
+            # QuerySet.update on purpose: save() runs full_clean, and an old invalid tier could block the delete.
+            TicketTier.objects.filter(pk__in=sole_pks, sales_paused=False).update(
+                sales_paused=True, updated_at=timezone.now()
+            )
             tier.delete()
     except ProtectedError as exc:
         if any(isinstance(obj, OrganizationMembershipRequest) for obj in exc.protected_objects):
             raise MembershipTierInUseError(str(TIER_HAS_APPLICATIONS_MESSAGE)) from exc
         raise MembershipTierInUseError(str(TIER_HAS_SUBSCRIPTIONS_MESSAGE)) from exc
+    return list(TicketTier.objects.filter(pk__in=sole_pks).select_related("event").order_by("event__name", "name"))
 
 
 @transaction.atomic

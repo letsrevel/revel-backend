@@ -650,9 +650,16 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
     # re-pointed by the service; the stock admin delete would bypass it (#1318).
     def delete_model(self, request: HttpRequest, obj: models.MembershipTier) -> None:
         try:
-            membership_service.delete_membership_tier(obj)
+            paused = membership_service.delete_membership_tier(obj)
         except MembershipTierInUseError as exc:
             self.message_user(request, str(exc), messages.ERROR)
+            return
+        if paused:
+            # The ticket tiers that were restricted only to this tier are paused, not opened to everyone (#1823).
+            names = ", ".join(f"{tier.event.name}: {tier.name}" for tier in paused)
+            self.message_user(
+                request, f"Sales paused for ticket tiers restricted only to {obj.name}: {names}", messages.WARNING
+            )
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.MembershipTier]) -> None:
         for tier in queryset:
