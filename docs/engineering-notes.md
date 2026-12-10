@@ -1220,11 +1220,12 @@ The delete passes the codes linked to its targets, active or not (`discount_code
 `lock_for_cascade_delete(codes=...)`. It reads them after its tier and parent locks and locks them in its one
 pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns
 their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. A link to a deleted
-event or tier cannot appear after the read (those rows are locked `FOR UPDATE`). A link to a series can (a series
-takes only `FOR NO KEY UPDATE`), so step 2 also checks the codes linked to the series at that time. Such a late code
-is locked outside the pass; in that rare case a deadlock is possible, and Postgres stops one transaction with a
-retryable 409. A code edit that links a code to a target being deleted can also deadlock with the delete in the
-same way; it would fail anyway. The admin bulk delete takes one pass per row, so two concurrent bulk deletes that
+event or tier cannot appear after the read (those rows are locked `FOR UPDATE`). A link to a series cannot appear either: a scope
+write (`create_discount_code`, `update_discount_code`, the admin `DiscountCodeAdmin.save_model`) locks the affected
+series `FOR NO KEY UPDATE` first (`discount_code_service.lock_series_for_scope`), then the code row, then writes the
+M2M rows. The lock conflicts with the delete's series lock, so the write waits for the delete and then finds its
+target gone (400), or the delete waits for the write and then sees the link. Order: `EventSeries` (NO KEY) →
+`DiscountCode` → M2M rows. A scope-only edit locks the code row too, so it serializes with the delete's pass. The admin bulk delete takes one pass per row, so two concurrent bulk deletes that
 share codes can deadlock too. So the delete order continues after the global order above: `DiscountCode` (one
 pass, pk order) → `EventRSVP` (pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
 calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
