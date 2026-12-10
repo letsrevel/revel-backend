@@ -16,8 +16,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Events: an event delete, or a series delete, is refused with a 409 when an event that has not ended has a yes or maybe RSVP; the message says to cancel the event instead (#1817).
   - Past events, and events whose RSVPs are all "no", are still deleted.
 - Discount codes: a code limited only to the events, series or tiers that a delete removes is deactivated and kept, instead of becoming valid for the whole organization (#1812).
-  - A code that has or had a scope is never valid for the whole organization by accident. When a delete removes its last event, series or tier, the code is valid nowhere, also if it is turned on again (#1826).
-  - An organizer edit that removes all the events, series and tiers of a code (API, MCP or Django admin) still makes it valid for the whole organization. Saving a code that already has no scope does not.
+  - A code that has or had a scope is never valid for the whole organization by accident.
+  - When a delete removes the last event, series or tier of a code, the code is valid nowhere, also if it is turned on again (#1826).
+  - An organizer edit that removes all the events, series and tiers of a code (API, MCP or Django admin) still makes it valid for the whole organization.
+  - Saving a code that already has no scope does not make it valid for the whole organization.
   - Migration `events.0168` marks every existing code with a scope.
 - Polls: deleting an event, or a series, also deletes the questions and votes of its polls (#1816).
 - Events: the refusal to delete a series whose series pass was ever held now says that such a series cannot be deleted and to cancel its events instead (#1815).
