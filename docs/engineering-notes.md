@@ -1222,7 +1222,9 @@ pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also wh
 their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. Step 2 also sets
 `scope_required` on those codes. A code with `scope_required` and no link is valid nowhere, never org-wide
 (`_check_scope_applicability`). So a link that commits during the delete (a series takes only `FOR NO KEY UPDATE`)
-cannot widen its code: the cascade removes the link, and the code is valid nowhere. Scope writers take no extra
+cannot widen its code: the cascade removes the link, and the code is valid nowhere. This holds for writers of this
+release. While pods of the previous release still run (one rolling deploy), a link that they write, or a delete
+that they run, can still leave a code org-wide. Scope writers take no extra
 lock. Only an explicit edit that clears existing links can set the flag back to False: the API update
 (`scope_required_after_edit`, read before the M2M write, without a lock) and the admin save when a scope
 field changed. The value comes from the edit, never from a re-read of the links, which a concurrent cascade can
