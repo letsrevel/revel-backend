@@ -353,6 +353,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     ),
     "list_my_organizations": ("member", "organization", "owner", "page", "page_size", "search", "staff"),
     "list_organization_resources": ("page", "page_size", "resource_type", "search", "slug"),
+    "list_potluck_items": ("event_id",),
     "list_public_calendar": (
         "city_id",
         "country",
@@ -428,8 +429,11 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "visibility",
     ),
     "send_announcement": ("announcement_id", "confirm", "slug"),
+    "set_questionnaire_events": ("confirm", "event_ids", "org_questionnaire_id"),
+    "set_questionnaire_series": ("confirm", "event_series_ids", "org_questionnaire_id"),
     "set_questionnaire_status": ("confirm", "org_questionnaire_id", "status"),
     "unpublish_event": ("confirm", "event_id"),
+    "unschedule_announcement": ("announcement_id", "slug"),
     "update_announcement": (
         "announcement_id",
         "body",
@@ -600,6 +604,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "text",
         "visibility",
     ),
+    "update_potluck_item": ("confirm", "event_id", "item_id", "item_type", "name", "note", "quantity"),
     "update_questionnaire": (
         "can_retake_after",
         "confirm",

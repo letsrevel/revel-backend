@@ -109,6 +109,9 @@ FORBIDDEN_DELETE_HANDLERS: frozenset[str] = frozenset(
     }
 )
 
+#: PUT tools whose every save notifies people again, so a retry is not free.
+NOTIFYING_UPDATES: frozenset[str] = frozenset({"update_potluck_item"})
+
 DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
     {
         "unpublish_event",
@@ -119,6 +122,8 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
         "remove_organization_tags",
         "cancel_series_occurrence",
         "archive_membership_plan",
+        "set_questionnaire_events",
+        "set_questionnaire_series",
     }
 )
 
@@ -151,11 +156,16 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "update_series_recurrence",
         "update_organization",
         "update_organization_resource",
+        "update_potluck_item",
+        "set_questionnaire_events",
+        "set_questionnaire_series",
     }
 )
 
 #: The only READ routes a confirmation preview may dispatch (they return a count, never a person).
-PREVIEW_URL_NAMES: frozenset[str] = frozenset({"get_announcement_recipient_count", "get_announcement"})
+PREVIEW_URL_NAMES: frozenset[str] = frozenset(
+    {"get_announcement_recipient_count", "get_announcement", "get_org_questionnaire"}
+)
 
 #: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
 #: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.
@@ -497,7 +507,10 @@ def test_no_questionnaire_evaluation(tool: Tool) -> None:
 
 
 def _assert_no_delete(tool: Tool) -> None:
-    """Owner rule: no deletes in v1. No DELETE route, no ``delete_*`` or ``unassign_*`` tool."""
+    """Interim guard: no DELETE route and no ``delete_*`` or ``unassign_*`` tool yet.
+
+    ADR-0022 rule 7 allows deletes behind ``confirm: true``; this guard changes when the delete tools land.
+    """
     assert tool.method != "DELETE", f"{tool.name}: maps a DELETE route"
     assert not tool.name.startswith(("delete_", "unassign_")), f"{tool.name}: a delete or unassign tool"
 
@@ -527,7 +540,9 @@ def test_annotations(tool: Tool) -> None:
     assert ann["readOnlyHint"] == (not tool.write), f"{tool.name}: readOnlyHint"
     assert ann["destructiveHint"] == (tool.name in DESTRUCTIVE_TOOLS), f"{tool.name}: destructiveHint"
     assert ann["openWorldHint"] is False, f"{tool.name}: openWorldHint"
-    if tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
+    if tool.name in NOTIFYING_UPDATES:
+        assert ann["idempotentHint"] is False, f"{tool.name}: a retry notifies again"
+    elif tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
         assert ann["idempotentHint"] is True, f"{tool.name}: idempotentHint on {tool.method}"
     if tool.url_name == "update_event_status":
         assert ann["idempotentHint"] is True, f"{tool.name}: a status route is idempotent"

@@ -20,7 +20,9 @@ if t.TYPE_CHECKING:
     from mcp_server.tests.catalog_world import World
 
 ISSUER = "http://testserver"
-ALL_SCOPES = "org:read org:events org:tickets org:questionnaires org:announcements org:members org:settings me:read"
+ALL_SCOPES = (
+    "org:read org:events org:tickets org:questionnaires org:announcements org:potluck org:members org:settings me:read"
+)
 
 
 def make_token(

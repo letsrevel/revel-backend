@@ -31,8 +31,8 @@ permissions you approve when you connect it.
 3. Claude sends you to Revel. Log in and read the consent screen.
 4. Approve the permissions (called *scopes*) that you want to give the assistant. The assistant can use a tool
    only if you gave it the scope that the tool needs. The scopes that matter for organizers are
-   `org:read`, `org:settings`, `org:events`, `org:tickets`, `org:members`, `org:announcements` and
-   `org:questionnaires`.
+   `org:read`, `org:settings`, `org:events`, `org:tickets`, `org:members`, `org:announcements`,
+   `org:potluck` and `org:questionnaires`.
 
 To remove access, open *Settings → Connected apps* in Revel and remove the app. This deletes its tokens
 immediately.
@@ -50,12 +50,13 @@ The server offers more than 120 tools. Most tools are in these areas:
 | Events | Search public events. List and read your events. Create a draft, edit it, change the schedule and the slug, duplicate it, add tags, publish, unpublish, close or cancel it. Preview the refunds of a cancellation. Read and change the waitlist settings. |
 | Event series | Create series and recurring series. Edit the template and the recurrence. Pause, resume, generate or cancel occurrences. Check drift from the template. |
 | Tickets | Manage ticket tiers, series passes and discount codes. Block or release seats. |
-| Questionnaires | Build questionnaires: sections, questions and answer options. Duplicate them, set their status, assign them to events or series. |
+| Questionnaires | Build questionnaires: sections, questions and answer options. Duplicate them, set their status, assign them to events or series, or set the full list of events or series of a questionnaire. When you set the event list, links to recurring-series templates stay, so future occurrences keep the questionnaire. When you set the series list, every series that you leave out is removed. |
 | Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats and price categories. List and edit organization resources. |
 | Membership | Manage membership tiers and plans. |
 | Public information | Read what any visitor sees without signing in: an event by its slugs, the public calendar, ticket tiers, seating charts and free seats, public event series and passes, an organization's public profile, membership tiers, plans and resources, and the cities and countries list. |
 | Finance totals | Read event revenue, ticket sales by source (campaign tags) and membership subscription metrics. These are counts and sums only. |
-| Announcements | Write announcement drafts and check how many people they would reach. Send or schedule them. |
+| Announcements | Write announcement drafts and check how many people they would reach. Send, schedule or unschedule them. |
+| Potluck | List the potluck items of an event. Change an item (eligible people at the event get a notification, unless they turned notifications off). |
 
 Setup order for a new event: create the event (it starts as a draft), add ticket tiers, add questionnaires, and
 publish last. Publishing makes the event visible and open for purchase.

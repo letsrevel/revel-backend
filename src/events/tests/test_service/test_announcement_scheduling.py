@@ -3,6 +3,7 @@
 import datetime as dt
 
 import pytest
+from django.http import Http404
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -129,6 +130,49 @@ class TestUnscheduleAnnouncement:
 
     def test_unschedule_non_scheduled_rejected(self, draft: Announcement) -> None:
         with pytest.raises(ValueError):
+            announcement_service.unschedule_announcement(draft)
+
+    def test_unschedule_rejects_stale_instance_already_sent(self, draft: Announcement) -> None:
+        """A sweep that sent the announcement after the load must not be reverted to draft."""
+        announcement_service.schedule_announcement(
+            draft,
+            schedule_anchor=Announcement.ScheduleAnchor.EVENT_END,
+            schedule_offset_minutes=60,
+        )
+        sent_at = timezone.now()
+        Announcement.objects.filter(pk=draft.pk).update(status=Announcement.AnnouncementStatus.SENT, sent_at=sent_at)
+
+        with pytest.raises(ValueError):
+            announcement_service.unschedule_announcement(draft)
+
+        row = Announcement.objects.get(pk=draft.pk)
+        assert row.status == Announcement.AnnouncementStatus.SENT
+        assert row.sent_at == sent_at
+
+    def test_unschedule_updates_the_modification_time(self, draft: Announcement) -> None:
+        """The partial save still moves ``updated_at``, as the earlier full save did."""
+        announcement_service.schedule_announcement(
+            draft,
+            schedule_anchor=Announcement.ScheduleAnchor.EVENT_END,
+            schedule_offset_minutes=60,
+        )
+        before = timezone.now() - dt.timedelta(days=1)
+        Announcement.objects.filter(pk=draft.pk).update(updated_at=before)
+
+        announcement_service.unschedule_announcement(draft)
+
+        assert Announcement.objects.get(pk=draft.pk).updated_at > before
+
+    def test_unschedule_deleted_after_load_is_404(self, draft: Announcement) -> None:
+        """A row deleted after the caller loaded it gives Http404 (a 404), not DoesNotExist (a 500)."""
+        announcement_service.schedule_announcement(
+            draft,
+            schedule_anchor=Announcement.ScheduleAnchor.EVENT_END,
+            schedule_offset_minutes=60,
+        )
+        Announcement.objects.filter(pk=draft.pk).delete()
+
+        with pytest.raises(Http404):
             announcement_service.unschedule_announcement(draft)
 
 

@@ -598,11 +598,13 @@ def replace_events(
     """Replace the set of events assigned to this questionnaire.
 
     Validates that every supplied event id belongs to the same organization as the
-    questionnaire before performing the batch assignment.
+    questionnaire before performing the batch assignment. Links to recurring-series
+    template events are kept even when not named: reads hide templates, so a caller
+    cannot send their ids back, and generated occurrences copy the template's links.
 
     Args:
         org_questionnaire: The OrganizationQuestionnaire to update.
-        event_ids: The complete list of event ids that should be assigned.
+        event_ids: The complete list of visible event ids that should be assigned.
 
     Returns:
         The OrganizationQuestionnaire with its events relationship replaced.
@@ -614,7 +616,8 @@ def replace_events(
     if events.count() != len(set(event_ids)):
         raise HttpError(400, str(_("One or more events do not exist or belong to this organization.")))
 
-    org_questionnaire.events.set(events)
+    kept_templates = org_questionnaire.events.filter(is_template=True)
+    org_questionnaire.events.set([*events, *kept_templates])
     return org_questionnaire
 
 

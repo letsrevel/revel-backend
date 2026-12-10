@@ -12,6 +12,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Added
 
 - MCP: public event, series, organization and reference reads, event revenue, ticket attribution and subscription metrics aggregates, waitlist settings, and the tier VAT exemption reason in tier results (#1762).
+- MCP: potluck item list and update, unschedule an announcement, and set the events or series of a questionnaire (#1762).
 
 ### Changed
 
@@ -23,6 +24,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
+- Questionnaires: future occurrences of a recurring series keep their questionnaire when the questionnaire's event list is replaced (#1762).
+  - The replace and assign responses list the same events as the questionnaire read.
+- Announcements: an announcement that the scheduler sends while someone unschedules it stays sent and cannot be sent twice (#1762).
 - Admin: an RSVP that staff add in the Django admin has source "staff", not "self".
   - This covers the add form and the event page inline.
   - RSVPs that staff added before this fix keep source "self".
