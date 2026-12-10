@@ -97,7 +97,8 @@ DELETE_TOOLS: tuple[Tool, ...] = (
             "potluck items and announcements. Refused when the event has a sold, checked-in or cancelled ticket: "
             "cancel the event instead. Unfinished checkouts are lost."
         ),
-        preview=GET_EVENT,
+        # What goes: the event (with attendee_count) and its tiers (with their counts). Counts only, no person data.
+        preview=GET_EVENT + EVENT_TIERS,
     ),
     write(
         "delete_event_series",

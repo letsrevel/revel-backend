@@ -83,6 +83,10 @@ def test_deleting_an_event_with_an_active_ticket_is_refused_with_the_route_messa
     args = {"event_id": world.open_event}
     preview = ok(world.mcp, "delete_event", args)
     assert preview["preview"] is True and preview["details"]["name"] == "Open event"
+    # What goes: the attendee count and the tiers, counts only.
+    assert "attendee_count" in preview["details"]
+    tiers = preview["details"].get("items", preview["details"].get("results"))
+    assert tiers and str(world.open_tier) in {str(row["id"]) for row in tiers}
     result = world.mcp.call("delete_event", {**args, "confirm": True})
     assert result["isError"] is True and result["structuredContent"]["status"] == 409
     assert "Cancel the event instead" in result["content"][0]["text"]
