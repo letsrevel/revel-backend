@@ -10,7 +10,7 @@ from unfold.contrib.filters.admin import AutocompleteSelectFilter
 
 from events import models
 from events.admin.base import EditGuardForm, OrganizationLinkMixin, SaveEditedFieldsMixin
-from events.service.discount_code_service import lock_scope_targets
+from events.service.discount_code_service import lock_series_for_scope
 
 
 @admin.register(models.DiscountCode)
@@ -49,20 +49,18 @@ class DiscountCodeAdmin(SaveEditedFieldsMixin, ModelAdmin, OrganizationLinkMixin
     ]
 
     def save_model(self, request: HttpRequest, obj: models.DiscountCode, form: t.Any, change: bool) -> None:
-        """Lock the targets of a changed scope first, then write the code row (#1812).
+        """Lock the series of the submitted scope first, then write the code row (#1812).
 
-        Same order as ``update_discount_code``: tiers -> series -> events -> code row -> M2M rows (written later by
-        ``save_related``). A delete of a target then cannot read the codes before this link commits and leave the
-        code org-wide. A change that does not touch the scope takes no lock; a new code always does.
+        Same order as ``update_discount_code``: series -> code row -> M2M rows (written later by ``save_related``).
+        A series delete then cannot read the codes before this link commits and leave the code org-wide.
         """
-        if not change or {"series", "events", "tiers"} & set(form.changed_data):
-            data = form.cleaned_data
-            lock_scope_targets(
-                obj.organization,
-                series_ids=[s.pk for s in data.get("series", ())],
-                event_ids=[e.pk for e in data.get("events", ())],
-                tier_ids=[x.pk for x in data.get("tiers", ())],
-            )
+        data = form.cleaned_data
+        lock_series_for_scope(
+            obj.organization,
+            series_ids=[s.pk for s in data.get("series", ())],
+            event_ids=[e.pk for e in data.get("events", ())],
+            tier_ids=[x.pk for x in data.get("tiers", ())],
+        )
         super().save_model(request, obj, form, change)
 
     @admin.display(description="Discount")
