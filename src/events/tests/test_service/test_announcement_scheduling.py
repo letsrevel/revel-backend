@@ -149,6 +149,20 @@ class TestUnscheduleAnnouncement:
         assert row.status == Announcement.AnnouncementStatus.SENT
         assert row.sent_at == sent_at
 
+    def test_unschedule_updates_the_modification_time(self, draft: Announcement) -> None:
+        """The partial save still moves ``updated_at``, as the earlier full save did."""
+        announcement_service.schedule_announcement(
+            draft,
+            schedule_anchor=Announcement.ScheduleAnchor.EVENT_END,
+            schedule_offset_minutes=60,
+        )
+        before = timezone.now() - dt.timedelta(days=1)
+        Announcement.objects.filter(pk=draft.pk).update(updated_at=before)
+
+        announcement_service.unschedule_announcement(draft)
+
+        assert Announcement.objects.get(pk=draft.pk).updated_at > before
+
     def test_unschedule_deleted_after_load_is_404(self, draft: Announcement) -> None:
         """A row deleted after the caller loaded it gives Http404 (a 404), not DoesNotExist (a 500)."""
         announcement_service.schedule_announcement(

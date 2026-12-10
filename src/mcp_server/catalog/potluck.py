@@ -3,7 +3,7 @@
 from mcp_server.catalog.base import EVENT, always, read, write
 from mcp_server.tool import Tool
 
-POTLUCK_NOTICE = "Changes a potluck item. People at the event get a notification about it."
+POTLUCK_NOTICE = "Changes a potluck item. Eligible people at the event get a notification about it."
 #: ``note`` is free text that any attendee can write on an item, so it stays out of results (hard rule 1).
 #: ``name`` and ``quantity`` stay: they are event content (what to bring), and no author or assignee is returned
 #: (owner decision via lead, 2026-12-09).

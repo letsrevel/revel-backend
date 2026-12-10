@@ -325,7 +325,9 @@ def unschedule_announcement(announcement: Announcement) -> Announcement:
         locked.scheduled_at = None
         locked.schedule_anchor = None
         locked.schedule_offset_minutes = None
-        locked.save(update_fields=["status", "scheduled_at", "schedule_anchor", "schedule_offset_minutes"])
+        locked.save(
+            update_fields=["status", "scheduled_at", "schedule_anchor", "schedule_offset_minutes", "updated_at"]
+        )
     logger.info("announcement_unscheduled", announcement_id=str(locked.id))
     return locked
 
