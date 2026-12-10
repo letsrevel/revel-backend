@@ -123,7 +123,7 @@ def scope_required_after_edit(dc: DiscountCode, m2m_data: dict[str, list[UUID]])
     clear, so the flag stays.
 
     Args:
-        dc: The discount code, locked.
+        dc: The discount code. Not locked (only a scalar change in the same edit locks it, in ``update_db_instance``).
         m2m_data: The scope lists that the edit sends, by schema field name.
 
     Returns:
