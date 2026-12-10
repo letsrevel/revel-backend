@@ -320,8 +320,10 @@ statuses under those locks and refuses with 409 while a ticket is not PENDING. T
 webhook `Destination` rows (`FOR NO KEY UPDATE`, pk order, `lock_organization_destinations`), and then it deletes.
 A destination disable locks the destination row and then updates its deliveries. The cascade deletes the
 deliveries first, so without the destination lock the two could deadlock. Destinations are not in the chain: take
-them after the organization lock, and take no chain lock after them. The Django admin is the only organization
-delete path. Its bulk delete takes the chain locks of the whole selection first (`lock_for_bulk_delete`).
+them after the organization lock. A single delete takes no chain lock after them. The Django admin is the only
+organization delete path. Its bulk delete takes the chain locks of the whole selection first (`lock_for_bulk_delete`).
+Then each delete in the loop takes the Ticket, DiscountCode and Poll locks of its organization, also after the
+destinations of an earlier organization. That is safe: no path holds such a row and then locks a destination.
 
 **Membership tier delete (#1823).** `delete_membership_tier` pauses each ticket tier that is restricted only to the
 deleted tier. Lock order: the linked `TicketTier` rows (`FOR NO KEY UPDATE`, pk order), then the register reopen
@@ -329,7 +331,8 @@ deleted tier. Lock order: the linked `TicketTier` rows (`FOR NO KEY UPDATE`, pk 
 comes last because a writer that links it holds a `TicketTier` or `OrganizationMember` lock and takes `KEY SHARE` on
 the tier row at commit (deferred foreign keys). After the tier lock the delete reads the links again. A link that
 committed between the first read and the tier lock is not locked: the delete then answers 409 and asks for a retry.
-It never locks a `TicketTier` while it holds the tier row.
+It never locks a `TicketTier` while it holds the tier row. The admin bulk delete runs one delete per tier in one
+transaction, so it locks the linked ticket tiers of the whole selection first (pk order).
 
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:
@@ -1219,7 +1222,8 @@ A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a 
 its payments are financial records. The check runs after the locks (#1776). An event or series delete is refused
 the same way (`EventHasTicketsError`, 409) when one of its events has such a ticket: the organizer cancels the event
 instead. The check is `sold_ticket_guard.refuse_delete_with_sold_tickets`, after the locks (#1784). An organization
-delete is not guarded yet.
+delete (`organization_service.delete_organization`) is refused the same way when one of its events has such a ticket
+(#1797). See "Organization delete" in the lock order section.
 
 After that check, three more steps run in the same transaction, in this order (#1817, #1812, #1816):
 
@@ -1263,10 +1267,11 @@ change form) locks that series `FOR NO KEY UPDATE` after the pass and tier locks
 the delete's series lock, and the cascade removes the moved event and its tickets after the check.
 
 The Django admin follows the same rule (#1499). Deleting an event, a tier or a series calls these
-services. Their `get_deleted_objects` lists a tier, event or series with such a ticket as protected, so the
+services. Their `get_deleted_objects` lists a tier, event, series or organization with such a ticket as protected, so the
 delete page and the bulk "delete selected" action refuse the whole selection, for superusers too (#1776, #1784). Deleting a ticket calls `ticket_service.delete_tickets`: it takes the locks, gives back one place for
 each ticket that is not CANCELLED (with a floor at zero), and queues the waitlist after commit. Deleting an
-organization calls `pending_checkout.lock_for_cascade_delete` directly. The organization "delete
+organization calls `organization_service.delete_organization`, which takes the locks, the sold-ticket guard and the
+webhook destination locks (#1797, #1799). The organization "delete
 selected" action takes `lock_for_bulk_delete` for the whole selection, then runs `delete_model` once per
 row, so each organization delete also removes its image files (#1549). The tier and series inlines have `can_delete = False`, because an
 inline delete would call `.delete()` and skip the service. The admin also refuses to delete a

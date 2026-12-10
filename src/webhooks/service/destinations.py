@@ -38,7 +38,9 @@ def lock_organization_destinations(organizations: QuerySet["Organization"]) -> N
     An organization delete cascades to its destinations and deliveries. The cascade deletes the deliveries first.
     A disable locks the destination and then updates its deliveries. Without this lock, the two take the
     rows in opposite order and can deadlock (#1799). Call it after the organization lock.
-    Do not take a chain lock after it.
+    A single delete takes no chain lock after it. The admin bulk delete takes the Ticket, DiscountCode and Poll
+    locks of a later organization after the destinations of an earlier one. That is safe: no path holds such a row
+    and then locks a destination.
     """
     list(
         Destination.objects.select_for_update(no_key=True)

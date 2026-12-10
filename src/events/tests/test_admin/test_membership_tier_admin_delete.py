@@ -6,7 +6,9 @@ import pytest
 from django.contrib import admin
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
+from django.db import connection
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import RevelUser
 from events.admin.organization import MembershipTierAdmin
@@ -61,3 +63,33 @@ def test_admin_delete_without_sole_restricted_tiers_sends_no_warning(
 
     assert list(get_messages(request)) == []
     assert not MembershipTier.objects.filter(pk=tier.pk).exists()
+
+
+def test_admin_bulk_delete_locks_every_linked_ticket_tier_before_the_first_tier_row(
+    superuser: RevelUser, organization: Organization, event: Event
+) -> None:
+    """One transaction runs all deletes: no ticket tier lock may follow a held membership tier row (#1823)."""
+    gold = MembershipTier.objects.create(organization=organization, name="Gold")
+    silver = MembershipTier.objects.create(organization=organization, name="Silver")
+    gold_tt = _ticket_tier(event, "Gold only", gold)
+    silver_tt = _ticket_tier(event, "Silver only", silver)
+    model_admin = MembershipTierAdmin(MembershipTier, admin.site)
+
+    with CaptureQueriesContext(connection) as ctx:
+        model_admin.delete_queryset(
+            _request(superuser), MembershipTier.objects.filter(pk__in=[gold.pk, silver.pk]).order_by("pk")
+        )
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    tier_row_locks = [i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and 'FROM "events_membershiptier"' in sql]
+    first_bulk_lock = next(
+        i for i, sql in enumerate(sqls) if "FOR NO KEY UPDATE" in sql and 'FROM "events_tickettier"' in sql
+    )
+    assert tier_row_locks
+    assert first_bulk_lock < tier_row_locks[0]
+    # The first ticket tier lock is the bulk one: it selects through the restriction table, for the whole selection.
+    # A per-tier lock (pk list of one tier's links) would come first without the bulk lock.
+    assert '"events_tickettier_restricted_to_membership_tiers"' in sqls[first_bulk_lock]
+    gold_tt.refresh_from_db()
+    silver_tt.refresh_from_db()
+    assert gold_tt.sales_paused and silver_tt.sales_paused

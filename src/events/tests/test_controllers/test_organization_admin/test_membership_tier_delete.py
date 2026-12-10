@@ -6,6 +6,7 @@ Lives in its own module because ``test_members.py`` (tier CRUD) and
 """
 
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.db import connection
@@ -236,3 +237,29 @@ def test_delete_lock_order_ticket_tier_before_membership_tier(
         # Reopen queries (member and record locks) all run before the tier row lock.
         if "FOR UPDATE" in sql and ('"events_organizationmember"' in sql or '"events_membershiprecord"' in sql):
             assert ticket_lock < i < tier_lock
+
+
+def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
+    organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """A link that commits between the first read and the tier lock is not locked: 409, retry (#1823)."""
+    from events.exceptions import MembershipTierInUseError
+    from events.service import member_register_service
+
+    original = member_register_service.reopen_for_tier_deletion
+    late: list[TicketTier] = []
+
+    def link_late(t_: MembershipTier) -> int:
+        late.append(_ticket_tier(event, "Linked late", t_))
+        return original(t_)
+
+    with (
+        patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=link_late),
+        pytest.raises(MembershipTierInUseError),
+    ):
+        organization_service.delete_membership_tier(tier)
+
+    assert late  # The side effect ran: the link appeared after the first read.
+    assert MembershipTier.objects.filter(pk=tier.pk).exists()
+    # The whole delete rolled back: nothing was paused.
+    assert not TicketTier.objects.filter(event=event, sales_paused=True).exists()
