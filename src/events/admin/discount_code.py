@@ -46,7 +46,7 @@ class DiscountCodeAdmin(SaveEditedFieldsMixin, ModelAdmin, OrganizationLinkMixin
         ("Validity", {"fields": ["valid_from", "valid_until"]}),
         ("Usage Limits", {"fields": ["max_uses", "max_uses_per_user", "times_used", "min_purchase_amount"]}),
         (
-            "Scope (leave empty for org-wide; a scope emptied by a delete means valid nowhere)",
+            "Scope (empty = org-wide; once a delete empties a scope, the code is valid nowhere until a scope is set)",
             {"fields": ["series", "events", "tiers", "scope_required"]},
         ),
         ("Metadata", {"fields": [("created_at", "updated_at")]}),
@@ -59,10 +59,16 @@ class DiscountCodeAdmin(SaveEditedFieldsMixin, ModelAdmin, OrganizationLinkMixin
         formsets: t.Iterable[BaseInlineFormSet[t.Any, t.Any, t.Any]],
         change: bool,
     ) -> None:
-        """Re-derive ``scope_required`` after an explicit scope edit (#1812)."""
+        """Set ``scope_required`` from an explicit scope edit (#1812).
+
+        The value comes from the form, not from a re-read of the links (a concurrent delete can cascade them). A
+        change counts only when a scope field changed: saving the empty scope of a valid-nowhere code keeps it so.
+        """
         super().save_related(request, form, formsets, change)
-        if not change or {"series", "events", "tiers"} & set(form.changed_data):
-            discount_code_service.sync_scope_required(form.instance)
+        scope = ("series", "events", "tiers")
+        if not change or set(scope) & set(form.changed_data):
+            requested = any(form.cleaned_data[name].exists() for name in scope)
+            discount_code_service.set_scope_required(form.instance, requested)
 
     @admin.display(description="Discount")
     def discount_display(self, obj: models.DiscountCode) -> str:

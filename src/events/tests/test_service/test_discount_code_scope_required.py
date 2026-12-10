@@ -199,3 +199,46 @@ class TestDeleteDoesNotWiden:
         assert dc.is_active is True
         assert dc.scope_required is True
         _assert_not_valid(dc, other_tier)
+
+
+class TestEditIntent:
+    """The flag follows what the edit asks for, not a re-read of the links (#1812, #1826)."""
+
+    def test_edit_form_reactivation_with_empty_lists_stays_valid_nowhere(
+        self, organization: Organization, other_tier: TicketTier
+    ) -> None:
+        """The frontend edit form always sends the three scope lists, empty here."""
+        dc = _raw(organization, scope_required=True)
+        dc.is_active = False
+        dc.save(update_fields=["is_active"])
+
+        dc = _update(dc, is_active=True, series_ids=[], event_ids=[], tier_ids=[])
+
+        assert dc.scope_required is True
+        _assert_not_valid(dc, other_tier)
+
+    def test_links_cascaded_during_the_edit_do_not_clear_the_flag(
+        self, organization: Organization, event: Event, other_tier: TicketTier
+    ) -> None:
+        """A delete cascades the event link between the edit's read and its write: the edit did not clear it."""
+        dc = _raw(organization, events=[event], scope_required=True)
+        real_set = discount_code_service._set_m2m_relations
+
+        def cascade_then_set(code: DiscountCode, m2m_data: dict[str, t.Any]) -> None:
+            DiscountCode.events.through.objects.filter(discountcode_id=code.pk).delete()
+            real_set(code, m2m_data)
+
+        with patch.object(discount_code_service, "_set_m2m_relations", side_effect=cascade_then_set):
+            dc = _update(dc, tier_ids=[])
+
+        assert dc.scope_required is True
+        _assert_not_valid(dc, other_tier)
+
+    def test_scope_edit_of_a_hard_deleted_code_is_a_404(self, organization: Organization, event: Event) -> None:
+        from django.http import Http404
+
+        dc = _raw(organization)
+        DiscountCode.objects.filter(pk=dc.pk).delete()
+
+        with pytest.raises(Http404):
+            _update(dc, event_ids=[event.pk])

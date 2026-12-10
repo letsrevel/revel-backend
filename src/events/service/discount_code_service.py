@@ -8,7 +8,7 @@ from uuid import UUID
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import BooleanField, Exists, ExpressionWrapper, F, OuterRef, Q, QuerySet, Value
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -93,24 +93,46 @@ def _tier_currency(organization: Organization, tier_ids: list[UUID], requested: 
     return tier_currency
 
 
-def sync_scope_required(dc: DiscountCode) -> None:
-    """Set ``scope_required`` from the current scope links, in one UPDATE (#1812).
+def set_scope_required(dc: DiscountCode, value: bool | None) -> None:
+    """Write ``scope_required`` when ``value`` is not None and differs from the row (#1812).
 
-    Call it after an explicit edit of the scope. A scope that is now empty means org-wide again,
-    so the flag becomes False. A delete never calls it: a delete keeps the flag True.
+    The value comes from the edit's intent (``scope_required_after_edit`` or the admin form), never from a re-read
+    of the links: a concurrent delete can cascade the links away before such a re-read.
 
     Args:
         dc: The discount code. Its ``scope_required`` attribute is updated to match.
+        value: The new flag. None keeps the current flag.
     """
-    has_link = Q(
-        Exists(DiscountCode.events.through.objects.filter(discountcode_id=OuterRef("pk")))
-        | Exists(DiscountCode.series.through.objects.filter(discountcode_id=OuterRef("pk")))
-        | Exists(DiscountCode.tiers.through.objects.filter(discountcode_id=OuterRef("pk")))
-    )
-    DiscountCode.objects.filter(pk=dc.pk).update(
-        scope_required=ExpressionWrapper(has_link, output_field=BooleanField())
-    )
-    dc.refresh_from_db(fields=["scope_required"])
+    if value is None or value == dc.scope_required:
+        return
+    DiscountCode.objects.filter(pk=dc.pk).update(scope_required=value)
+    dc.scope_required = value
+
+
+def scope_required_after_edit(dc: DiscountCode, m2m_data: dict[str, list[UUID]]) -> bool | None:
+    """The ``scope_required`` value that an explicit scope edit gives, from the edit's intent (#1812, #1826).
+
+    - The scope after the edit (the sent lists, and the current links of the relations not sent) is not empty: True.
+    - The edit clears links that existed: False. The code is org-wide again.
+    - Nothing to clear (all empty before and after): None, the flag stays. A code that a delete left valid nowhere
+      stays valid nowhere when an edit sends empty lists, for example when the edit form turns it on again.
+
+    Read it under the code row lock and before the M2M write.
+
+    Args:
+        dc: The discount code, locked.
+        m2m_data: The scope lists that the edit sends, by schema field name.
+
+    Returns:
+        The new flag, or None to keep it.
+    """
+    before = {key: getattr(dc, attr).exists() for key, (attr, _model) in _M2M_FIELDS.items()}
+    after = {key: bool(m2m_data[key]) if key in m2m_data else before[key] for key in _M2M_FIELDS}
+    if any(after.values()):
+        return True
+    if any(before.values()):
+        return False
+    return None
 
 
 @transaction.atomic
@@ -135,6 +157,7 @@ def create_discount_code(
     data["code"] = data["code"].upper()
     # Always pop M2M keys (they aren't model fields); keep only truthy values for .set()
     m2m_data = {key: val for key in _M2M_FIELDS if (val := data.pop(key, None))}
+    data["scope_required"] = bool(m2m_data)  # a code made with a scope is never org-wide (#1812)
     if data["discount_type"] == DiscountCode.DiscountType.FIXED_AMOUNT and "tier_ids" in m2m_data:
         data["currency"] = _tier_currency(organization, m2m_data["tier_ids"], data["currency"])
     # Reject duplicates race-safely (see #520). TimeStampedModel.save() runs full_clean(),
@@ -153,7 +176,6 @@ def create_discount_code(
             raise DuplicateDiscountCodeError
         raise
     _set_m2m_relations(dc, m2m_data)
-    sync_scope_required(dc)
     return dc
 
 
@@ -177,6 +199,10 @@ def update_discount_code(
     # Pop M2M keys; treat explicit null as "clear relation"
     m2m_data = {key: (data.pop(key) or []) for key in _M2M_FIELDS if key in data}
 
+    # A scope edit locks the code row first: a hard delete then gives a 404, and the scope read below is stable.
+    if m2m_data:
+        dc = get_object_or_404(DiscountCode.objects.select_for_update(), pk=dc.pk)
+
     # Re-derive a tier-scoped fixed code's currency whenever its type, currency or tiers change
     discount_type = data.get("discount_type", dc.discount_type)
     touched = {"discount_type", "currency", "tier_ids"} & (data.keys() | m2m_data.keys())
@@ -189,9 +215,9 @@ def update_discount_code(
     if data:
         dc = update_db_instance(dc, **data)
 
+    scope_required = scope_required_after_edit(dc, m2m_data) if m2m_data else None
     _set_m2m_relations(dc, m2m_data)
-    if m2m_data:
-        sync_scope_required(dc)
+    set_scope_required(dc, scope_required)
 
     return DiscountCode.objects.prefetch_related("series", "events", "tiers").get(pk=dc.pk)
 
