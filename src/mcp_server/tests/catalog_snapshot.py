@@ -284,6 +284,8 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "venue_id",
     ),
     "delete_announcement": ("announcement_id", "confirm", "slug"),
+    "delete_event": ("confirm", "event_id"),
+    "delete_event_series": ("confirm", "series_id"),
     "delete_discount_code": ("code_id", "confirm", "slug"),
     "delete_membership_plan": ("confirm", "plan_id", "slug"),
     "delete_membership_tier": ("confirm", "slug", "tier_id"),

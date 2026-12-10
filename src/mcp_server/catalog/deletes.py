@@ -3,8 +3,7 @@
 Every tool is ``destructive`` and gated by ``always``: the first call returns a preview (the notice and, where a
 scoped READ route exists, a READ of the thing that goes away), the second call, with ``confirm=true``, runs
 the route. The preview reads never return a person field: ``drop`` still applies and the guard tests walk
-their schemas. Deleting an event or a series is not here (out of scope for now), nor is any delete of a
-person's data (members, invitations, RSVPs, waitlist).
+their schemas. Deleting a person's data (members, invitations, RSVPs, waitlist) is not here.
 """
 
 from mcp_server.catalog.base import EVENT, ORG, SERIES, always, write
@@ -83,6 +82,36 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         confirm=always("Deletes the discount code for good. A code that was used is only deactivated and stays."),
         preview=GET_CODE,
+    ),
+    # --- events and series -----------------------------------------------------------------------------------------
+    write(
+        "delete_event",
+        "Delete an event",
+        f"Delete an event that has no issued ticket. To stop an event that has tickets, cancel it instead. "
+        f"{EVENT} {CONFIRM}",
+        "delete_event",
+        "DELETE",
+        destructive=True,
+        confirm=always(
+            "Deletes the event for good, with its ticket tiers, questionnaire links, RSVPs, invitations, waitlist, "
+            "potluck items and announcements. Refused when the event has a sold, checked-in or cancelled ticket: "
+            "cancel the event instead. Unfinished checkouts are lost."
+        ),
+        preview=GET_EVENT,
+    ),
+    write(
+        "delete_event_series",
+        "Delete an event series",
+        f"Delete an event series with its events. To stop events that have tickets, cancel them instead. {SERIES} "
+        f"{CONFIRM}",
+        "delete_event_series",
+        "DELETE",
+        destructive=True,
+        confirm=always(
+            "Deletes the event series for good, with its events and its series passes. Refused when an event of the "
+            "series has a sold, checked-in or cancelled ticket, or when a series pass was ever held: cancel those "
+            "events instead. Unfinished checkouts are lost."
+        ),
     ),
     # --- announcements and resources ---------------------------------------------------------------------------------
     write(

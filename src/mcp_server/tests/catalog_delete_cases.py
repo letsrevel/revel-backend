@@ -111,6 +111,8 @@ def _unassign_series(w: World) -> dict[str, t.Any]:
 
 
 DELETE_CASES: dict[str, Case] = {
+    "delete_event": lambda w: {"event_id": w.event},
+    "delete_event_series": lambda w: {"series_id": w.series},
     "delete_ticket_tier": lambda w: {"event_id": w.event, "tier_id": w.tier},
     "delete_series_pass": lambda w: {"series_id": w.series, "pass_id": w.series_pass},
     "remove_series_pass_tier_link": _pass_link,

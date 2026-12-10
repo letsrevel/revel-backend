@@ -57,7 +57,7 @@ The server offers more than 120 tools. Most tools are in these areas:
 | Finance totals | Read event revenue, ticket sales by source (campaign tags) and membership subscription metrics. These are counts and sums only. |
 | Announcements | Write announcement drafts and check how many people they would reach. Send, schedule or unschedule them. |
 | Potluck | List the potluck items of an event. Change or delete an item (eligible people at the event get a notification, unless they turned notifications off). |
-| Deletes | Delete a ticket tier, series pass, discount code, announcement, venue (with sectors, seats and price categories), membership tier or plan, resource, questionnaire or a part of one, or a potluck item. Clear tags, remove logos and cover images, and unassign a questionnaire from an event or series. Each delete is previewed first. |
+| Deletes | Delete an event or an event series (refused when it has a sold, checked-in or cancelled ticket), a ticket tier, series pass, discount code, announcement, venue (with sectors, seats and price categories), membership tier or plan, resource, questionnaire or a part of one, or a potluck item. Clear tags, remove logos and cover images, and unassign a questionnaire from an event or series. Each delete is previewed first. |
 
 Setup order for a new event: create the event (it starts as a draft), add ticket tiers, add questionnaires, and
 publish last. Publishing makes the event visible and open for purchase.

@@ -94,18 +94,11 @@ EVAL_PROPERTIES: frozenset[str] = frozenset(
     {"score", "evaluation", "evaluation_result", "submission", "submissions", "answers", "pending_evaluations_count"}
 )
 
-#: Route handlers that delete a thing the owner wants to keep out of reach of an assistant.
-FORBIDDEN_DELETE_HANDLERS: frozenset[str] = frozenset(
-    {
-        "delete_event",
-        "delete_event_series",
-    }
-)
-
 #: PUT tools whose every save notifies people again, so a retry is not free.
 NOTIFYING_UPDATES: frozenset[str] = frozenset({"update_potluck_item"})
 
-#: The delete, clear, unassign and remove tools (#1762): all destructive, all confirm=always, all with a preview read.
+#: The delete, clear, unassign and remove tools (#1762): all destructive, all confirm=always;
+#: a preview read where an app-token read of the target exists.
 DELETE_TOOLS: frozenset[str] = frozenset(tool.name for tool in AREAS["deletes"])
 
 DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
@@ -580,7 +573,6 @@ def test_every_delete_tool_is_in_the_expected_set() -> None:
 @pytest.mark.parametrize("tool", _ALL, ids=_ids)
 def test_deletes_and_flags(tool: Tool) -> None:
     _op, handler, _perms = _handler_and_permissions(tool)
-    assert handler not in FORBIDDEN_DELETE_HANDLERS, f"{tool.name}: maps the forbidden route {handler}"
     _assert_delete_is_gated(tool)
     assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
     if tool.method == "GET":

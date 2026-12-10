@@ -8,6 +8,7 @@ from common.models.tags import TagAssignment
 from events.models import (
     Announcement,
     Event,
+    EventSeries,
     MembershipSubscriptionPlan,
     MembershipTier,
     OrganizationQuestionnaire,
@@ -34,6 +35,8 @@ GONE: dict[str, t.Callable[[World, dict[str, t.Any]], t.Any]] = {
     "delete_ticket_tier": lambda w, a: TicketTier.objects.filter(pk=a["tier_id"]),
     "delete_series_pass": lambda w, a: SeriesPass.objects.filter(pk=a["pass_id"]),
     "remove_series_pass_tier_link": lambda w, a: SeriesPassTierLink.objects.filter(series_pass_id=a["pass_id"]),
+    "delete_event": lambda w, a: Event.objects.filter(pk=a["event_id"]),
+    "delete_event_series": lambda w, a: EventSeries.objects.filter(pk=a["series_id"]),
     "delete_announcement": lambda w, a: Announcement.objects.filter(pk=a["announcement_id"]),
     "delete_venue": lambda w, a: Venue.objects.filter(pk=a["venue_id"]),
     "delete_venue_sector": lambda w, a: VenueSector.objects.filter(pk=a["sector_id"]),
@@ -74,6 +77,25 @@ def test_deleting_a_tier_with_a_sold_ticket_is_refused_with_the_route_error(worl
     result = world.mcp.call("delete_ticket_tier", {**args, "confirm": True})
     assert result["isError"] is True and result["structuredContent"]["status"] == 409
     assert TicketTier.objects.filter(pk=world.open_tier).exists()
+
+
+def test_deleting_an_event_with_an_active_ticket_is_refused_with_the_route_message(world: World) -> None:
+    args = {"event_id": world.open_event}
+    preview = ok(world.mcp, "delete_event", args)
+    assert preview["preview"] is True and preview["details"]["name"] == "Open event"
+    result = world.mcp.call("delete_event", {**args, "confirm": True})
+    assert result["isError"] is True and result["structuredContent"]["status"] == 409
+    assert "Cancel the event instead" in result["content"][0]["text"]
+    assert Event.objects.filter(pk=world.open_event).exists()
+
+
+def test_deleting_a_series_whose_event_has_a_ticket_is_refused_with_the_route_message(world: World) -> None:
+    Event.objects.filter(pk=world.open_event).update(event_series_id=world.series)
+    result = world.mcp.call("delete_event_series", {"series_id": world.series, "confirm": True})
+    assert result["isError"] is True and result["structuredContent"]["status"] == 409
+    assert "Cancel those events instead" in result["content"][0]["text"]
+    assert EventSeries.objects.filter(pk=world.series).exists()
+    assert Event.objects.filter(pk=world.open_event).exists()
 
 
 def test_a_price_category_that_a_tier_prices_is_refused_with_the_route_error(world: World) -> None:

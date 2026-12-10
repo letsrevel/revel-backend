@@ -82,8 +82,11 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      removal by name is reversible and exempt). Each is `destructive`, confirms on every call, and its
      preview is a READ of what goes away. Series and organization tags and images have no scoped READ
      route, so their preview is the notice only. A guard test enforces this by tool name and by HTTP method.
-     Deleting an event or an event series, and deleting data about people (members, invitations, RSVPs,
-     waitlist entries, blacklist), stay out.
+     `delete_event` and `delete_event_series` are tools too. The route refuses with a 409 when an event has
+     a sold, checked-in or cancelled ticket (be#1802); the tools copy no ticket check and show that 409 as a
+     tool error. Both need `confirm`. The event preview reads the event. The series preview is the notice only,
+     because the preview read cannot send a query filter and no app-token read of a series by id exists.
+     Deleting data about people (members, invitations, RSVPs, waitlist entries, blacklist) stays out.
 8. **Scopes.** Each tool needs exactly the scopes of its route. There is no `mcp` scope. A new
    scope, **`org:settings`**, maps the `edit_organization` permission (organization profile,
    branding, tags, venues, seating layouts, resources). ADR-0018 left that key unscoped. This
