@@ -234,11 +234,12 @@ class TestEditIntent:
         assert dc.scope_required is True
         _assert_not_valid(dc, other_tier)
 
-    def test_scope_edit_of_a_hard_deleted_code_is_a_404(self, organization: Organization, event: Event) -> None:
-        from django.http import Http404
+    def test_set_scope_required_writes_when_the_instance_is_stale(self, organization: Organization) -> None:
+        """The admin passes an instance read before the save: compare with the row, not with the instance."""
+        dc = _raw(organization, scope_required=False)
+        dc.scope_required = True  # stale: another editor cleared the flag after this read
 
-        dc = _raw(organization)
-        DiscountCode.objects.filter(pk=dc.pk).delete()
+        discount_code_service.set_scope_required(dc, True)
 
-        with pytest.raises(Http404):
-            _update(dc, event_ids=[event.pk])
+        dc.refresh_from_db()
+        assert dc.scope_required is True

@@ -94,7 +94,7 @@ def _tier_currency(organization: Organization, tier_ids: list[UUID], requested: 
 
 
 def set_scope_required(dc: DiscountCode, value: bool | None) -> None:
-    """Write ``scope_required`` when ``value`` is not None and differs from the row (#1812).
+    """Write ``scope_required`` when ``value`` is not None (#1812).
 
     The value comes from the edit's intent (``scope_required_after_edit`` or the admin form), never from a re-read
     of the links: a concurrent delete can cascade the links away before such a re-read.
@@ -103,9 +103,10 @@ def set_scope_required(dc: DiscountCode, value: bool | None) -> None:
         dc: The discount code. Its ``scope_required`` attribute is updated to match.
         value: The new flag. None keeps the current flag.
     """
-    if value is None or value == dc.scope_required:
+    if value is None:
         return
-    DiscountCode.objects.filter(pk=dc.pk).update(scope_required=value)
+    # Compare with the row, not with ``dc``: the admin passes an instance read before the save.
+    DiscountCode.objects.filter(pk=dc.pk).exclude(scope_required=value).update(scope_required=value)
     dc.scope_required = value
 
 
@@ -117,7 +118,9 @@ def scope_required_after_edit(dc: DiscountCode, m2m_data: dict[str, list[UUID]])
     - Nothing to clear (all empty before and after): None, the flag stays. A code that a delete left valid nowhere
       stays valid nowhere when an edit sends empty lists, for example when the edit form turns it on again.
 
-    Read it under the code row lock and before the M2M write.
+    Call it before the M2M write. It takes no lock: a scope write that locks the code row before a delete locks it
+    lets Postgres pick the delete as the deadlock victim. A cascade that commits before the read leaves nothing to
+    clear, so the flag stays.
 
     Args:
         dc: The discount code, locked.
@@ -198,10 +201,6 @@ def update_discount_code(
     data = payload.model_dump(exclude_unset=True)
     # Pop M2M keys; treat explicit null as "clear relation"
     m2m_data = {key: (data.pop(key) or []) for key in _M2M_FIELDS if key in data}
-
-    # A scope edit locks the code row first: a hard delete then gives a 404, and the scope read below is stable.
-    if m2m_data:
-        dc = get_object_or_404(DiscountCode.objects.select_for_update(), pk=dc.pk)
 
     # Re-derive a tier-scoped fixed code's currency whenever its type, currency or tiers change
     discount_type = data.get("discount_type", dc.discount_type)

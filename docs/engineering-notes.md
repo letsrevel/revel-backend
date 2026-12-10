@@ -1224,11 +1224,11 @@ their pks, and step 2 checks those. Two separate passes could deadlock two concu
 (`_check_scope_applicability`). So a link that commits during the delete (a series takes only `FOR NO KEY UPDATE`)
 cannot widen its code: the cascade removes the link, and the code is valid nowhere. Scope writers take no extra
 lock. Only an explicit edit that clears existing links can set the flag back to False: the API update
-(`scope_required_after_edit`, read under the code row lock before the M2M write) and the admin save when a scope
+(`scope_required_after_edit`, read before the M2M write, without a lock) and the admin save when a scope
 field changed. The value comes from the edit, never from a re-read of the links, which a concurrent cascade can
 empty. An edit that sends empty lists to a code with no links keeps the flag. A scope write that links a code to a
-target being deleted can deadlock with the delete (the write holds the code row, the delete holds the target); it
-would fail anyway, and Postgres stops one transaction. The admin bulk delete takes one pass per row, so two
+target being deleted fails at commit (the foreign-key check finds the target gone). A scope write that also
+changes a scalar field locks the code row first (`update_db_instance`) and can deadlock with the delete instead. The admin bulk delete takes one pass per row, so two
 concurrent bulk deletes that share codes can deadlock too. So the delete order continues after the global order above: `DiscountCode` (one
 pass, pk order) → `EventRSVP` (pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
 calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
