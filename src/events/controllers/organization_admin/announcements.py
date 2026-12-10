@@ -195,7 +195,10 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
                 models.Announcement.AnnouncementStatus.SCHEDULED,
             ],
         )
-        announcement.delete()
+        try:
+            announcement_service.delete_announcement(announcement)
+        except ValueError as e:
+            raise HttpError(422, str(e))
         return 204, None
 
     @route.post(

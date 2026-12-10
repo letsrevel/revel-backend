@@ -197,6 +197,14 @@ def _lock_announcement(
     Only the announcement row is locked (``of=("self",)``), never the joined organization or event.
     Call inside ``transaction.atomic``.
 
+    Args:
+        announcement: The caller's (possibly stale) instance. Only its pk is used.
+        allowed: Statuses the locked row may have.
+        error: Message of the ``ValueError`` raised when the locked row has another status.
+
+    Returns:
+        The locked row, freshly loaded. The argument is not mutated.
+
     Raises:
         Http404: If the announcement was deleted after the caller loaded it.
         ValueError: With ``error`` if the locked row is not in an allowed status.
@@ -346,6 +354,26 @@ def _schedule_locked(
     logger.info("announcement_scheduled", announcement_id=str(announcement.id), send_at=resolved.isoformat())
 
 
+def delete_announcement(announcement: Announcement) -> None:
+    """Delete a DRAFT or SCHEDULED announcement. Sent announcements are kept for audit.
+
+    Args:
+        announcement: Announcement to delete. Its status is re-checked on the locked row.
+
+    Raises:
+        Http404: If the announcement was deleted after the caller loaded it.
+        ValueError: If the announcement is not a draft or scheduled.
+    """
+    with transaction.atomic():
+        # Lock first: a send that committed after the caller's load must not lose its audit row.
+        locked = _lock_announcement(
+            announcement,
+            (Announcement.AnnouncementStatus.DRAFT, Announcement.AnnouncementStatus.SCHEDULED),
+            str(_("Only draft or scheduled announcements can be deleted")),
+        )
+        locked.delete()
+
+
 def unschedule_announcement(announcement: Announcement) -> Announcement:
     """Revert a SCHEDULED announcement to DRAFT and clear its schedule.
 
@@ -360,11 +388,11 @@ def unschedule_announcement(announcement: Announcement) -> Announcement:
         ValueError: If the announcement is not scheduled.
     """
     with transaction.atomic():
-        # Lock the row: the beat sweep and send_announcement write status/sent_at concurrently.
-        # A row deleted after the caller's load answers 404, not 500 (as in send_announcement).
-        locked = get_object_or_404(Announcement.objects.select_for_update(), pk=announcement.pk)
-        if locked.status != Announcement.AnnouncementStatus.SCHEDULED:
-            raise ValueError(str(_("Only scheduled announcements can be unscheduled")))
+        locked = _lock_announcement(
+            announcement,
+            (Announcement.AnnouncementStatus.SCHEDULED,),
+            str(_("Only scheduled announcements can be unscheduled")),
+        )
 
         locked.status = Announcement.AnnouncementStatus.DRAFT
         locked.scheduled_at = None

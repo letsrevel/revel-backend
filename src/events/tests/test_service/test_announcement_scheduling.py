@@ -405,3 +405,22 @@ class TestStaleInstanceAfterSend:
         draft.refresh_from_db()
         assert draft.title == "New title"
         assert draft.body == "changed elsewhere"
+
+    def test_delete_refuses_stale_instance(self, draft: Announcement) -> None:
+        stale = self._send_behind_the_back(draft)
+
+        with pytest.raises(ValueError, match="Only draft or scheduled announcements can be deleted"):
+            announcement_service.delete_announcement(stale)
+
+        self._assert_still_sent(draft)
+
+    def test_deleted_row_answers_404(self, draft: Announcement) -> None:
+        stale = Announcement.objects.get(pk=draft.pk)
+        draft.delete()
+
+        with pytest.raises(Http404):
+            announcement_service.update_announcement(stale, AnnouncementUpdateSchema(title="X"))
+        with pytest.raises(Http404):
+            announcement_service.schedule_announcement(stale, scheduled_at=timezone.now() + dt.timedelta(days=1))
+        with pytest.raises(Http404):
+            announcement_service.delete_announcement(stale)
