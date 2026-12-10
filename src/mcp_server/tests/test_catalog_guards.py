@@ -572,7 +572,7 @@ def test_every_delete_tool_is_in_the_expected_set() -> None:
 
 @pytest.mark.parametrize("tool", _ALL, ids=_ids)
 def test_deletes_and_flags(tool: Tool) -> None:
-    _op, handler, _perms = _handler_and_permissions(tool)
+    _op, _handler, _perms = _handler_and_permissions(tool)
     _assert_delete_is_gated(tool)
     assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
     if tool.method == "GET":

@@ -94,8 +94,9 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         confirm=always(
             "Deletes the event for good, with its ticket tiers, questionnaire links, RSVPs, invitations, waitlist, "
-            "potluck items and announcements. Refused when the event has a sold, checked-in or cancelled ticket: "
-            "cancel the event instead. Unfinished checkouts are lost."
+            "potluck items, announcements and polls with their votes. A discount code limited to this event only "
+            "becomes valid for the whole organization. Refused when the event has a sold, checked-in or cancelled "
+            "ticket: cancel the event instead. Unfinished checkouts are lost."
         ),
         # What goes: the event (with attendee_count) and its tiers (with their counts). Counts only, no person data.
         preview=GET_EVENT + EVENT_TIERS,
@@ -109,9 +110,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always(
-            "Deletes the event series for good, with its events and its series passes. Refused when an event of the "
-            "series has a sold, checked-in or cancelled ticket, or when a series pass was ever held: cancel those "
-            "events instead. Unfinished checkouts are lost."
+            "Deletes the event series for good, with its events and its series passes. A discount code limited to "
+            "this series only becomes valid for the whole organization. Refused when an event of the series has a "
+            "sold, checked-in or cancelled ticket (cancel those events instead), or when a series pass was ever held "
+            "(cancel or delete its passes first). Unfinished checkouts are lost."
         ),
     ),
     # --- announcements and resources ---------------------------------------------------------------------------------

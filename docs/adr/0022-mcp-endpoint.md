@@ -84,7 +84,7 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      route, so their preview is the notice only. A guard test enforces this by tool name and by HTTP method.
      `delete_event` and `delete_event_series` are tools too. The route refuses with a 409 when an event has
      a sold, checked-in or cancelled ticket (be#1802); the tools copy no ticket check and show that 409 as a
-     tool error. Both need `confirm`. The event preview reads the event. The series preview is the notice only,
+     tool error. Both need `confirm`. The event preview reads the event (with its attendee count) and its ticket tiers. The series preview is the notice only,
      because the preview read cannot send a query filter and no app-token read of a series by id exists.
      Deleting data about people (members, invitations, RSVPs, waitlist entries, blacklist) stays out.
 8. **Scopes.** Each tool needs exactly the scopes of its route. There is no `mcp` scope. A new
