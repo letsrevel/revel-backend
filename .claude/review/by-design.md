@@ -256,3 +256,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 ## MCP ticket attribution returns UTM tag values (#1762)
 - behaviour: `get_event_ticket_attribution` and `get_organization_ticket_attribution` return the `utm_source`, `utm_medium`, `utm_campaign` and `utm_content` values with a count per bucket, as the REST route does for the same organizer. The values are campaign labels from links the organizer made; the tools return no buyer field.
 - boundary: a tool that returns a buyer, ticket or user field next to a bucket, or attribution for an event the caller cannot manage, is a valid finding. Per-recipient tags that an organizer puts in their own links are the organizer's data, not a leak by the tool.
+
+## Questionnaire answers stay out of MCP and behind Turnstile (#1822)
+- behaviour: the two answer routes (`submit_questionnaire`, `submit_membership_questionnaire`) take session JWTs only and need a valid `turnstile_token` for a `ready` submission when Turnstile is configured. Draft saves skip the token (autosave cannot use a single-use token). No MCP tool, OAuth app token or API client may answer or submit a questionnaire. `test_no_tool_answers_a_questionnaire` guards the catalog.
+- boundary: a tool or app-token route that answers a questionnaire, an LLM evaluation started before the token check, or a `ready` submission accepted without a token while Turnstile is on is a valid finding. Turnstile on draft saves, poll votes or organizer editing is out of scope.
+- reference: maintainer decision 2026-12-10.

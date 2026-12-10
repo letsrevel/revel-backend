@@ -3,12 +3,14 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q
+from django.http import HttpRequest
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja import Body
 from ninja.errors import HttpError
 from ninja_extra import route
 
+from accounts.service.turnstile import verify_turnstile_request
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, OptionalAuth
 from common.schema import ErrorDetail, ResponseMessage
@@ -337,7 +339,15 @@ class EventPublicAttendanceController(EventPublicBaseController):
 
         For feedback questionnaires: Only accessible after the event has ended and only for users
         who attended the event. Feedback submissions are not evaluated (no approval/rejection).
+
+        When bot protection is configured, a `ready` submission needs a valid `turnstile_token` (400
+        otherwise); drafts do not.
+        The token is single-use: a submit that fails any later check also spends it, so a failed submit
+        needs a fresh token.
         """
+        # Drafts (autosave, no evaluation) are exempt: a single-use token cannot cover repeated saves.
+        if submission.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
+            verify_turnstile_request(submission.turnstile_token, t.cast(HttpRequest, self.context.request))  # type: ignore[union-attr]
         event = self.get_one(event_id)
         org_questionnaire = self.get_org_questionnaire_for_event(event, questionnaire_id)
         is_feedback = (

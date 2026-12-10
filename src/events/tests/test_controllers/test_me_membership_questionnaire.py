@@ -550,3 +550,67 @@ def test_submit_draft_skips_retake_validation(
     assert response.status_code == 200, response.content
     assert response.json()["status"] == "draft"
     mock_evaluate.assert_not_called()
+
+
+# --- Turnstile (#1822) --------------------------------------------------------
+
+
+@pytest.fixture
+def turnstile_on(settings: t.Any) -> t.Any:
+    settings.TURNSTILE_SITE_KEY = "site-key"
+    settings.TURNSTILE_SECRET_KEY = "secret-key"
+    return settings
+
+
+@patch(EVAL_TASK)
+def test_submit_without_token_rejected_when_turnstile_on(
+    mock_evaluate: MagicMock,
+    nonmember_client: Client,
+    organization: Organization,
+    membership_questionnaire: Questionnaire,
+    turnstile_on: t.Any,
+) -> None:
+    """Turnstile on + no token -> 400, no submission row, no evaluation."""
+    response = nonmember_client.post(
+        _submit_url(organization, membership_questionnaire.pk),
+        data=_payload(membership_questionnaire),
+        content_type="application/json",
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Bot verification failed. Please try again."}
+    assert QuestionnaireSubmission.objects.count() == 0
+    mock_evaluate.assert_not_called()
+
+
+@patch("accounts.service.turnstile.verify_turnstile")
+def test_submit_with_token_verifies_it(
+    mock_verify: MagicMock,
+    nonmember_client: Client,
+    organization: Organization,
+    membership_questionnaire: Questionnaire,
+    turnstile_on: t.Any,
+) -> None:
+    body = orjson.loads(_payload(membership_questionnaire))
+    body["turnstile_token"] = "tok"
+    response = nonmember_client.post(
+        _submit_url(organization, membership_questionnaire.pk),
+        data=orjson.dumps(body),
+        content_type="application/json",
+        REMOTE_ADDR="9.9.9.9",
+    )
+    assert response.status_code == 200, response.content
+    mock_verify.assert_called_once_with("tok", "9.9.9.9")
+
+
+def test_draft_save_needs_no_token(
+    nonmember_client: Client,
+    organization: Organization,
+    membership_questionnaire: Questionnaire,
+    turnstile_on: t.Any,
+) -> None:
+    response = nonmember_client.post(
+        _submit_url(organization, membership_questionnaire.pk),
+        data=_payload(membership_questionnaire, status="draft"),
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content

@@ -508,6 +508,28 @@ def test_no_questionnaire_evaluation(tool: Tool) -> None:
     assert not names & EVAL_PROPERTIES, f"{tool.name}: evaluation fields {sorted(names & EVAL_PROPERTIES)}"
 
 
+#: Owner rule 2026-12-10 (#1822): answering a questionnaire is a human-in-the-browser action behind Turnstile.
+ANSWER_URL_NAMES: frozenset[str] = frozenset({"submit_questionnaire", "submit_membership_questionnaire"})
+ANSWER_WORDING = re.compile(
+    r"\b(submit|fill (in|out))\b.{0,20}\bquestionnaire"
+    r"|\bquestionnaire (answers|submissions?)\b"
+    r"|\b(submit|give|send|post)\b.{0,15}\banswers\b",
+    re.I | re.S,
+)
+
+
+@pytest.mark.parametrize("tool", _ALL, ids=_ids)
+def test_no_tool_answers_a_questionnaire(tool: Tool) -> None:
+    assert tool.url_name not in ANSWER_URL_NAMES, f"{tool.name}: maps to a questionnaire answer route"
+    text = f"{tool.name} {tool.title} {tool.description}"
+    assert not ANSWER_WORDING.search(text), f"{tool.name}: describes answering or submitting a questionnaire"
+
+
+def test_the_answer_guard_catches_wording() -> None:
+    assert ANSWER_WORDING.search("Submit answers to a questionnaire.")
+    assert not ANSWER_WORDING.search("Create a questionnaire for an event.")
+
+
 # --- (d) deletes, write flags, annotations --------------------------------------------------------------------
 
 
