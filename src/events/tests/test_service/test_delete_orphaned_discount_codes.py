@@ -3,6 +3,7 @@
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -161,6 +162,18 @@ class TestSeriesDelete:
         code = _code(organization, "SER", series=[event_series])
 
         delete_event_series(event_series)
+
+        _assert_deactivated(code)
+
+    def test_code_linked_to_the_series_after_the_lock_read_is_deactivated(
+        self, organization: Organization, event_series: EventSeries
+    ) -> None:
+        """A series is locked FOR NO KEY UPDATE, so a link to it can commit after the codes were read and locked."""
+        code = _code(organization, "LATE", series=[event_series])
+
+        # The read under the locks misses the code, as if its link committed just after it.
+        with patch("events.service.event_series_service.codes_scoped_to", return_value=DiscountCode.objects.none()):
+            delete_event_series(event_series)
 
         _assert_deactivated(code)
 

@@ -68,42 +68,6 @@ def _set_m2m_relations(dc: DiscountCode, m2m_data: dict[str, list[UUID]]) -> Non
         getattr(dc, attr_name).set(scoped)
 
 
-def lock_series_for_scope(
-    organization: Organization,
-    *,
-    series_ids: t.Collection[UUID] = (),
-    event_ids: t.Collection[UUID] = (),
-    tier_ids: t.Collection[UUID] = (),
-) -> None:
-    """Lock, ``FOR NO KEY UPDATE``, the series that a discount code scope write points at (#1812).
-
-    The scope targets are the given series, the series of the given events and the series of the events of the given
-    tiers. A series delete holds its series row ``FOR NO KEY UPDATE`` until commit. This lock conflicts with it, so
-    a scope write waits for the delete and then finds the target gone (the 400 of ``_set_m2m_relations``), or the
-    delete waits for the write and then sees the new link. A link to a series that is being deleted therefore cannot
-    appear after the delete read the codes. ``NO KEY`` keeps an event duplicate, which takes ``KEY SHARE`` on the
-    series, from waiting.
-
-    Lock order: EventSeries (NO KEY) -> DiscountCode row -> M2M rows. Call it before the code row lock and before
-    the M2M write. Only series of ``organization`` are locked.
-    """
-    series_pks = (
-        Q(pk__in=list(series_ids))
-        | Q(pk__in=Event.objects.filter(pk__in=list(event_ids), event_series__isnull=False).values("event_series_id"))
-        | Q(
-            pk__in=TicketTier.objects.filter(pk__in=list(tier_ids), event__event_series__isnull=False).values(
-                "event__event_series_id"
-            )
-        )
-    )
-    list(
-        EventSeries.objects.select_for_update(no_key=True, of=("self",))
-        .filter(series_pks, organization=organization)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-
-
 def _tier_currency(organization: Organization, tier_ids: list[UUID], requested: str | None) -> str:
     """Resolve a tier-scoped fixed-amount code's currency from its tiers (#997).
 
@@ -151,12 +115,6 @@ def create_discount_code(
     data["code"] = data["code"].upper()
     # Always pop M2M keys (they aren't model fields); keep only truthy values for .set()
     m2m_data = {key: val for key in _M2M_FIELDS if (val := data.pop(key, None))}
-    lock_series_for_scope(
-        organization,
-        series_ids=m2m_data.get("series_ids", ()),
-        event_ids=m2m_data.get("event_ids", ()),
-        tier_ids=m2m_data.get("tier_ids", ()),
-    )
     if data["discount_type"] == DiscountCode.DiscountType.FIXED_AMOUNT and "tier_ids" in m2m_data:
         data["currency"] = _tier_currency(organization, m2m_data["tier_ids"], data["currency"])
     # Reject duplicates race-safely (see #520). TimeStampedModel.save() runs full_clean(),
@@ -197,17 +155,6 @@ def update_discount_code(
     data = payload.model_dump(exclude_unset=True)
     # Pop M2M keys; treat explicit null as "clear relation"
     m2m_data = {key: (data.pop(key) or []) for key in _M2M_FIELDS if key in data}
-
-    # Lock order: series -> code row -> M2M write (#1812). A scope write waits for a delete of its targets.
-    if any(m2m_data.values()):
-        lock_series_for_scope(
-            dc.organization,
-            series_ids=m2m_data.get("series_ids", ()),
-            event_ids=m2m_data.get("event_ids", ()),
-            tier_ids=m2m_data.get("tier_ids", ()),
-        )
-    if m2m_data:
-        get_object_or_404(DiscountCode.objects.select_for_update(), pk=dc.pk)
 
     # Re-derive a tier-scoped fixed code's currency whenever its type, currency or tiers change
     discount_type = data.get("discount_type", dc.discount_type)
@@ -305,8 +252,8 @@ def deactivate_codes_orphaned_by_delete(
     ``code_ids`` are the codes that ``lock_for_cascade_delete(codes=codes_scoped_to(...))`` returned: it locked them
     in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back. A link to a deleted event or
     tier cannot appear after that read: those rows are locked ``FOR UPDATE``, so the insert waits and then fails. A
-    series is locked only ``FOR NO KEY UPDATE``, but every scope write locks the series it points at first
-    (``lock_series_for_scope``), so it waits for the delete too: a late link cannot appear.
+    series is locked only ``FOR NO KEY UPDATE``, so a link to it can commit after the read. Those late codes are
+    checked too, so a code whose only scope was the series is deactivated, not widened.
 
     Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
 
@@ -319,7 +266,11 @@ def deactivate_codes_orphaned_by_delete(
     Returns:
         The number of codes deactivated.
     """
-    orphaned = DiscountCode.objects.filter(pk__in=code_ids, is_active=True)
+    # ponytail: a late series code is locked by the UPDATE below, outside the one pk-ordered pass. A concurrent
+    # delete that holds it can then deadlock; Postgres stops one of them (a retryable 409). Rare: it needs a code
+    # linked to the series while the series is being deleted. Upgrade path: lock the series FOR UPDATE.
+    late = codes_scoped_to(series=series).values("pk") if series is not None else DiscountCode.objects.none()
+    orphaned = DiscountCode.objects.filter(Q(pk__in=code_ids) | Q(pk__in=late), is_active=True)
     for field, target, deleted in (
         ("events", "event", events),
         ("series", "eventseries", series),

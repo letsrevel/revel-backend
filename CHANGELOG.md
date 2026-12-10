@@ -34,7 +34,6 @@ Release authors: a release that the previous release's code cannot run against n
 - Events: an event delete, or a series delete, is refused with a 409 when an event that has not ended has a yes or maybe RSVP; the message says to cancel the event instead (#1817).
   - Past events, and events whose RSVPs are all "no", are still deleted.
 - Discount codes: a code limited only to the events, series or tiers that a delete removes is deactivated and kept, instead of becoming valid for the whole organization (#1812).
-  - A scope-only edit of a discount code now waits for a delete of its events or series, so it can no longer remove the code's last target while the delete runs (#1812).
 - Polls: deleting an event, or a series, also deletes the questions and votes of its polls (#1816).
 - Events: the refusal to delete a series whose series pass was ever held now says that such a series cannot be deleted and to cancel its events instead (#1815).
 - Questionnaires and venues: deletes that would destroy submitted answers or seat links are refused (#1762).

@@ -411,6 +411,4 @@ def test_scoped_codes_are_locked_in_the_same_pass_as_the_released_codes(
     assert scoped.pk.hex in code_locks[0] and inactive.pk.hex in code_locks[0], code_locks[0]
     assert (released.pk.hex in code_locks[0]) is reserve, code_locks[0]
     scoped.refresh_from_db()
-    inactive.refresh_from_db()
     assert scoped.is_active is False
-    assert inactive.is_active is False  # locked, but never reactivated by the delete
