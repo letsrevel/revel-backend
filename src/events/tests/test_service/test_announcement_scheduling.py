@@ -358,3 +358,50 @@ class TestCreateSchemaResend:
     def test_resend_requires_event(self) -> None:
         with pytest.raises(ValueError):
             AnnouncementCreateSchema(title="t", body="b", target_all_members=True, resend_to_new_signups=True)
+
+
+class TestStaleInstanceAfterSend:
+    """A send that commits after the caller loaded the instance is never overwritten (#1809, #1634)."""
+
+    @staticmethod
+    def _send_behind_the_back(draft: Announcement) -> Announcement:
+        """Load a stale copy, then commit a send through the service; return the stale copy."""
+        stale = Announcement.objects.get(pk=draft.pk)
+        announcement_service.send_announcement(draft)
+        return stale
+
+    @staticmethod
+    def _assert_still_sent(draft: Announcement) -> None:
+        draft.refresh_from_db()
+        assert draft.status == Announcement.AnnouncementStatus.SENT
+        assert draft.sent_at is not None
+        assert draft.recipient_count is not None
+
+    def test_schedule_refuses_stale_instance(self, draft: Announcement) -> None:
+        stale = self._send_behind_the_back(draft)
+
+        with pytest.raises(ValueError, match="Only draft announcements can be scheduled"):
+            announcement_service.schedule_announcement(stale, scheduled_at=timezone.now() + dt.timedelta(days=1))
+
+        self._assert_still_sent(draft)
+        assert draft.scheduled_at is None
+
+    def test_update_refuses_stale_instance(self, draft: Announcement) -> None:
+        stale = self._send_behind_the_back(draft)
+
+        with pytest.raises(ValueError, match="Only draft or scheduled announcements can be updated"):
+            announcement_service.update_announcement(stale, AnnouncementUpdateSchema(title="Late edit"))
+
+        self._assert_still_sent(draft)
+        assert draft.title == "D"
+
+    def test_update_returns_locked_row_and_writes_only_sent_fields(self, draft: Announcement) -> None:
+        stale = Announcement.objects.get(pk=draft.pk)
+        Announcement.objects.filter(pk=draft.pk).update(body="changed elsewhere")
+
+        updated = announcement_service.update_announcement(stale, AnnouncementUpdateSchema(title="New title"))
+
+        assert updated.title == "New title"
+        draft.refresh_from_db()
+        assert draft.title == "New title"
+        assert draft.body == "changed elsewhere"
