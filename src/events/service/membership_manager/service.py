@@ -688,6 +688,8 @@ def _complete_free_application(application: OrganizationMembershipRequest, *, an
     application.status = OrganizationMembershipRequest.Status.COMPLETED
     application.save(update_fields=["status", "updated_at"])
     # Lost the create race: the winner's post_save already sent MEMBERSHIP_GRANTED, so this path announces nothing.
+    # ponytail: if the winner was a held (AWAITING_PAYMENT) row, nobody is told; main behaved the same. Upgrade path:
+    # lock the (org, user) member row first (needs an advisory lock, as the row may not exist yet).
     if joined and (created or existing is not None):
         transaction.on_commit(lambda: notify_membership_granted(member))
         if created:

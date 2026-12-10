@@ -236,6 +236,7 @@ def create_subscription(
     if is_free:
         # A new row gets MEMBERSHIP_GRANTED from the post_save signal. A CANCELLED or never-paid held row made ACTIVE
         # again gets no signal notice, so it gets the one welcome here (#1807); the card-update notice stays silent.
+        # ponytail: unlocked read; a row created concurrently between it and the write gets no welcome (as on main).
         prior = OrganizationMember.objects.filter(organization=organization, user=user).first()
         revived = prior is not None and (is_cancelled_status(prior.status) or is_awaiting_payment_status(prior.status))
         with (
