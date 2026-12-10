@@ -70,7 +70,9 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
      sending or editing an announcement; screening settings of a questionnaire; potluck item edits;
      questionnaire event/series replacement. The
      announcement preview shows the recipient count and the audience (title, all members,
-     staff only, tier names, event), never names.
+     staff only, tier names, event), never names. Previews fail closed: a preview read that the caller may not
+     make stops the call. Event previews read event-admin routes, which need the `invite_to_event` permission, so a
+     staff member without it cannot use preview-gated writes on that event. This is rare, since the default is True.
    - `create_event` cannot set a status, so events start as drafts. Cancelling never refunds.
    - A questionnaire PUT tool that replaces every field (questions, options, sections) requires
      every field, so an omitted field cannot silently reset scoring or order.

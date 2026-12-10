@@ -234,6 +234,11 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a way to set the marker from outside (header, query, environ), a tool mapped to a route that does not use `ScopedJWTAuth` (non-anonymous tools), a tool that returns person data (names, emails, attendee/member/holder lists), a questionnaire evaluation tool, a notifying/public write without the confirm gate, or a tool that deletes rows or replaces a set without `confirm: true` and a preview of what changes (ADR-0022 rule 7) is a valid finding.
 - reference: ADR-0022; owner decisions 2026-12-07.
 
+## MCP previews fail closed (#1762)
+- behaviour: a confirm-gated tool's preview reads REST routes with the caller's auth. A non-2xx preview read stops the call, so the user never confirms without the preview's facts. Event previews read event-admin routes that need `EventPermission("invite_to_event")`; a staff member with the write permission (for example `delete_event` or `manage_tickets`) but without `invite_to_event` gets a 403 from the preview and cannot use the tool. This is rare (the default is True) and safe.
+- boundary: a preview that proceeds without a required fact (for example the announcement audience), or a preview that shows person data, is a valid finding. A tool that is only stricter than its route through this preview gate is not.
+- reference: #1762; lead decision 2026-12-10. Follow-up idea: per-read required/optional preview reads.
+
 ## MCP potluck items: names are event content (#1762)
 - behaviour: `list_potluck_items` and `update_potluck_item` return an item's `name`, `item_type` and `quantity`, even for items an attendee created. They drop the attendee-written `note` and never return the creator or the assignee: the list returns only the `is_assigned` and `is_owned` booleans, and the update drops both (its response is not annotated, #1808).
 - boundary: a potluck tool that returns `note`, a creator or assignee id/name, or any claim history is a valid finding.
