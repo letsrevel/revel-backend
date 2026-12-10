@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-10
+
 ### Added
 
 - MCP: public event, series, organization and reference reads, event revenue, ticket attribution and subscription metrics aggregates, waitlist settings, and the tier VAT exemption reason in tier results (#1762).
