@@ -388,8 +388,10 @@ def _refuse_if_seats_in_use(seats: QuerySet[models.VenueSeat], message: str) -> 
     """
     locked = list(seats.select_for_update(of=("self",)).order_by("pk").values_list("pk", "label"))
     pks = [pk for pk, _label in locked]
-    in_use = set(models.Ticket.objects.filter(seat_id__in=pks).values_list("seat_id", flat=True)) | set(
-        models.SeatHold.objects.active().filter(seat_id__in=pks).values_list("seat_id", flat=True)
+    # order_by() clears the default ordering, so distinct() runs on seat_id alone: one row per seat, not per ticket.
+    in_use = set(models.Ticket.objects.filter(seat_id__in=pks).order_by().values_list("seat_id", flat=True).distinct())
+    in_use |= set(
+        models.SeatHold.objects.active().filter(seat_id__in=pks).order_by().values_list("seat_id", flat=True).distinct()
     )
     if in_use:
         labels = sorted(label for pk, label in locked if pk in in_use)
@@ -503,6 +505,11 @@ def bulk_create_seats(
     """
     if not seats:
         return []
+
+    # Lock the sector like delete_sector does (FOR NO KEY UPDATE, the same mode, so they conflict). A delete that holds
+    # the sector has checked its seats for tickets; a seat added before it commits would escape that check.
+    if not models.VenueSector.objects.select_for_update(no_key=True).filter(pk=sector.pk).exists():
+        raise HttpError(404, str(_("Not found.")))
 
     # Validate positions against sector shape if shape exists
     if sector.shape:

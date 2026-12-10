@@ -187,3 +187,14 @@ def test_every_delete_tool_has_a_case() -> None:
     assert set(DELETE_CASES) == {tool.name for tool in AREAS["deletes"]}
     # A notice-only preview is allowed where no scoped READ route exists (series and organization tags and images).
     assert all(tools.BY_NAME[name].confirm is not None for name in DELETE_CASES), "a delete tool without a notice"
+
+
+def test_tier_delete_preview_lists_the_tier_past_the_first_default_page(world: World) -> None:
+    """The list route pages by 20; the preview asks for more, so the tier it deletes is in it."""
+    last = None
+    for n in range(25):
+        last = TicketTier.objects.create(event_id=world.event, name=f"Tier {n:02d}", price=1, display_order=100 + n)
+    assert last is not None
+    preview = ok(world.mcp, "delete_ticket_tier", {"event_id": world.event, "tier_id": str(last.pk)})
+    rows = preview["details"].get("items", preview["details"].get("results"))
+    assert str(last.pk) in {str(row["id"]) for row in rows}

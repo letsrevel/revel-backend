@@ -15,6 +15,7 @@ from django.db.models.signals import post_delete
 from ninja.errors import HttpError
 
 from events.models import Event, Organization, TicketTier, Venue, VenueSeat, VenueSector
+from events.schema import VenueSeatInputSchema
 from events.service import venue_service
 from events.service.seating import overrides as overrides_service
 
@@ -174,6 +175,32 @@ def test_delete_venue_holds_pre_locks(
 
     assert blocked == {"tier": True, "event": True, "sector": True}
     assert not Venue.objects.filter(pk=venue.pk).exists()
+
+
+def test_seat_creation_waits_for_a_sector_delete(sector: VenueSector, seat: VenueSeat) -> None:
+    """While a sector delete checks its seats, a new seat in that sector waits: it cannot escape the check."""
+    created: list[bool] = []
+    real = venue_service._refuse_if_seats_in_use
+
+    def add_seat() -> bool:
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '200ms'")
+                venue_service.bulk_create_seats(sector, [VenueSeatInputSchema(label="B1")])
+        except OperationalError:
+            return False
+        return True
+
+    def wrapper(*args: t.Any, **kwargs: t.Any) -> None:
+        created.append(t.cast(bool, _in_thread(add_seat)))
+        real(*args, **kwargs)
+
+    with patch(REFUSE, wrapper):
+        venue_service.delete_sector(sector)
+
+    assert created == [False]
+    assert not VenueSeat.objects.filter(label="B1").exists()
 
 
 def test_apply_overrides_locks_seats_not_sectors(

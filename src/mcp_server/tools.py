@@ -411,6 +411,9 @@ def _detail(result: DispatchResult) -> t.Any:
 
 #: The announcement fields shown as the audience in a preview. Never a person field (``created_by_name`` is not
 #: here, and ``COMMON_DROP`` removes it anyway).
+#: Rows a preview asks of a list read (the most PageNumberPaginationExtra allows is 200).
+PREVIEW_PAGE_SIZE = 100
+
 _AUDIENCE_KEYS = (
     "title",
     "target_all_members",
@@ -446,7 +449,9 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
                 url_name=url_name,
                 method="GET",
                 path_kwargs={n: str(args[n]) for n in names if n in args},
-                query={},
+                # A list read shows its first 100 rows (routes without pagination ignore the parameter).
+                # ponytail: a list longer than that is cut; a single-row read or per-entry query is the upgrade.
+                query={"page_size": PREVIEW_PAGE_SIZE},
                 body=None,
                 anonymous=False,
             )
