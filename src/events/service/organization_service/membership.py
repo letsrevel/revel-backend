@@ -736,7 +736,7 @@ def lock_membership_tiers_for_bulk_delete(tiers: QuerySet[MembershipTier]) -> No
     again only rows that it already holds. A ticket tier linked after this gives the 409 retry. These locks do not
     serialize member joins or tier changes that happen during the delete. This was already so before #1823: the
     outcome is a deadlock that Postgres detects, a foreign-key error at the writer's commit, or a member whose tier
-    the cascade sets to NULL without a register close and reopen. It is accepted here.
+    the cascade sets to NULL without a register close and reopen. It is accepted here; the register gap is #1841.
 
     Args:
         tiers: The membership tiers that the loop deletes. Call it inside the transaction that also runs the
