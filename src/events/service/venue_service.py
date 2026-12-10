@@ -299,6 +299,10 @@ def create_sector(
         Unless any seat carries an explicit ``row_order``/``adjacency_index``
         (explicit wins wholesale), both ranks are derived for the sector.
     """
+    # Lock the venue like delete_venue does (FOR NO KEY UPDATE, the same mode, so they conflict). A venue delete that
+    # holds it has checked its seats; a new sector with seats would escape that check.
+    if not models.Venue.objects.select_for_update(no_key=True).filter(pk=venue.pk).exists():
+        raise HttpError(404, str(_("Not found.")))
     sector_data = payload.model_dump(exclude={"seats"})
     sector = models.VenueSector.objects.create(venue=venue, **sector_data)
 
@@ -438,15 +442,17 @@ def delete_venue(venue: models.Venue) -> None:
     lock_rows(models.TicketTier, tier_pks)
     lock_rows(models.Event, set(models.Event.objects.filter(venue=venue).values_list("pk", flat=True)))
     lock_rows(models.VenueSector, set(venue.sectors.values_list("pk", flat=True)))
-    _refuse_if_seats_in_use(
-        models.VenueSeat.objects.filter(sector__venue=venue),
-        str(
-            _(
-                "This venue has seats that are referenced by tickets or an active hold "
-                "and cannot be deleted. Decommission its seats instead (set inactive)."
-            )
-        ),
+    message = str(
+        _(
+            "This venue has seats that are referenced by tickets or an active hold "
+            "and cannot be deleted. Decommission its seats instead (set inactive)."
+        )
     )
+    _refuse_if_seats_in_use(models.VenueSeat.objects.filter(sector__venue=venue), message)
+    # The venue row comes after the seats (the chart bump of seat writes updates it last). create_sector locks it
+    # first, so after this lock no new sector can appear. Check again: a sector created before the lock is visible now.
+    lock_rows(models.Venue, {venue.pk})
+    _refuse_if_seats_in_use(models.VenueSeat.objects.filter(sector__venue=venue), message)
     _delete_or_refuse_late_reference(venue)
 
 

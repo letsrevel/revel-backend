@@ -14,8 +14,9 @@ from django.db.models import Model
 from django.db.models.signals import post_delete
 from ninja.errors import HttpError
 
-from events.models import Event, Organization, TicketTier, Venue, VenueSeat, VenueSector
-from events.schema import VenueSeatInputSchema
+from accounts.models import RevelUser
+from events.models import Event, Organization, Ticket, TicketTier, Venue, VenueSeat, VenueSector
+from events.schema import VenueSeatInputSchema, VenueSectorCreateSchema
 from events.service import venue_service
 from events.service.seating import overrides as overrides_service
 
@@ -201,6 +202,80 @@ def test_seat_creation_waits_for_a_sector_delete(sector: VenueSector, seat: Venu
 
     assert created == [False]
     assert not VenueSeat.objects.filter(label="B1").exists()
+
+
+def test_venue_delete_sees_a_sector_created_during_its_seat_check(
+    venue: Venue,
+    sector: VenueSector,
+    seat: VenueSeat,
+    tier: TicketTier,
+    event: Event,
+    organization_owner_user: RevelUser,
+) -> None:
+    """A sector with a ticketed seat, created while the delete checks the old seats, still blocks the delete."""
+    calls: list[int] = []
+    real = venue_service._refuse_if_seats_in_use
+
+    def add_sector_with_ticket() -> None:
+        new = venue_service.create_sector(
+            venue,
+            VenueSectorCreateSchema(
+                name="Balcony", seats=[VenueSeatInputSchema(label="B1", number=None, position=None)]
+            ),
+        )
+        Ticket.objects.create(
+            guest_name="Guest",
+            event=event,
+            user=organization_owner_user,
+            tier=tier,
+            seat=new.seats.get(),
+            sector=new,
+            venue=venue,
+            status=Ticket.TicketStatus.ACTIVE,
+        )
+
+    def wrapper(*args: t.Any, **kwargs: t.Any) -> None:
+        if not calls:
+            _in_thread(add_sector_with_ticket)
+        calls.append(1)
+        real(*args, **kwargs)
+
+    venue_pk = venue.pk
+    with patch(REFUSE, wrapper), pytest.raises(HttpError) as exc_info:
+        venue_service.delete_venue(venue)
+
+    assert exc_info.value.status_code == 400
+    assert Venue.objects.filter(pk=venue_pk).exists()
+    assert Ticket.objects.filter(seat__label="B1", seat__isnull=False).exists()
+
+
+def test_sector_creation_waits_for_a_venue_delete(venue: Venue, sector: VenueSector, seat: VenueSeat) -> None:
+    """Once the venue delete holds the venue row (before its second seat check), a new sector waits."""
+    created: list[bool] = []
+    calls: list[int] = []
+    real = venue_service._refuse_if_seats_in_use
+
+    def add_sector() -> bool:
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '200ms'")
+                venue_service.create_sector(venue, VenueSectorCreateSchema(name="Balcony"))
+        except OperationalError:
+            return False
+        return True
+
+    def wrapper(*args: t.Any, **kwargs: t.Any) -> None:
+        calls.append(1)
+        if len(calls) == 2:
+            created.append(t.cast(bool, _in_thread(add_sector)))
+        real(*args, **kwargs)
+
+    with patch(REFUSE, wrapper):
+        venue_service.delete_venue(venue)
+
+    assert created == [False]
+    assert not VenueSector.objects.filter(name="Balcony").exists()
 
 
 def test_apply_overrides_locks_seats_not_sectors(

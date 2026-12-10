@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 - MCP: potluck item list and update, unschedule an announcement, and set the events or series of a questionnaire (#1762).
 - MCP: delete tools for events, event series, ticket tiers, series passes, discount codes, announcements, venues, sectors, seats, price categories, membership tiers and plans, resources, questionnaires and their parts, and potluck items (#1762).
   - Also clear tags, remove logos and cover images, and unassign a questionnaire.
-  - Each tool previews first and needs `confirm: true`.
+  - A call without `confirm: true` returns a preview and changes nothing; the client shows it, then calls again with `confirm: true`.
 
 ### Changed
 
