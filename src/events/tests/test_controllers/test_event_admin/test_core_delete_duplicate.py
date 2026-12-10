@@ -1,11 +1,13 @@
 """Tests for event admin core endpoints (delete, duplicate, discount give-back)."""
 
 import typing as t
+from datetime import timedelta
 
 import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import Event, EventRSVP, OrganizationStaff, Ticket, TicketTier
@@ -53,7 +55,13 @@ def test_delete_event_with_tickets_survives_post_commit_waitlist_hook(
 def test_delete_event_with_rsvps_survives_post_commit_waitlist_hook(
     organization_owner_client: Client, event: Event, member_user: RevelUser, django_capture_on_commit_callbacks: t.Any
 ) -> None:
-    """Same as above for RSVP events: the EventRSVP post_delete hook shares the helper (#937)."""
+    """Same as above for RSVP events: the EventRSVP post_delete hook shares the helper (#937).
+
+    The event is past: an upcoming event with a YES RSVP cannot be deleted (#1817).
+    """
+    Event.objects.filter(pk=event.pk).update(
+        start=timezone.now() - timedelta(days=2), end=timezone.now() - timedelta(days=1)
+    )
     EventRSVP.objects.create(event=event, user=member_user, status=EventRSVP.RsvpStatus.YES)
     url = reverse("api:delete_event", kwargs={"event_id": event.pk})
 

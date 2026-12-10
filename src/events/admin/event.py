@@ -424,7 +424,7 @@ class EventSeriesAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin,
     def get_deleted_objects(
         self, objs: t.Sequence[models.EventSeries] | QuerySet[models.EventSeries], request: HttpRequest
     ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
-        """List a series with an event that has sold tickets or blocking RSVPs as protected, as for events (#1784, #1817)."""
+        """List a series with an event that has sold tickets or blocking RSVPs as protected (#1784, #1817)."""
         deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
         sold = sold_tickets(models.Ticket.objects.filter(event__event_series__in=list(objs)))
         blocked = models.EventSeries.objects.filter(pk__in=sold.values("event__event_series_id"))

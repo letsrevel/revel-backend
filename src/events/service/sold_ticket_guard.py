@@ -40,7 +40,7 @@ def refuse_delete_with_sold_tickets(tickets: QuerySet[Ticket], message: Promise)
 
 
 def refuse_delete_with_rsvps(events: QuerySet[Event], message: Promise) -> None:
-    """Raise ``EventHasRSVPsError(message)`` if an event of ``events`` has not ended and has a YES or MAYBE RSVP (#1817).
+    """Raise ``EventHasRSVPsError(message)`` if an event of ``events`` that has not ended has a YES or MAYBE RSVP.
 
     Call it after ``lock_for_cascade_delete``. Lock order: Event -> ... -> DiscountCode (release) -> EventRSVP.
     All RSVP rows of the upcoming events are locked, not only the YES and MAYBE ones: a NO row could turn

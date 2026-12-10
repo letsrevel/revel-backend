@@ -2567,11 +2567,11 @@ msgstr ""
 "cette organisation."
 
 msgid ""
-"Cannot delete a series with sold series passes; cancel or delete its passes "
-"first."
+"This series cannot be deleted because one of its series passes was held. "
+"Cancel its events instead."
 msgstr ""
-"Impossible de supprimer une série comportant des pass de série vendus ; "
-"annule ou supprime d'abord ses pass."
+"Cette série ne peut pas être supprimée, car l'un de ses pass de série a eu "
+"un détenteur. Annulez plutôt ses événements."
 
 msgid "An event with this slug already exists in your organization."
 msgstr "Un événement avec ce slug existe déjà dans ton organisation."
@@ -9581,8 +9581,20 @@ msgstr "Le délai d'attente avant une nouvelle tentative ne peut pas être néga
 msgid "This event has tickets and cannot be deleted. Cancel the event instead."
 msgstr "Cet événement a des billets et ne peut pas être supprimé. Annulez plutôt l'événement."
 
+msgid "This event has RSVPs and cannot be deleted. Cancel the event instead."
+msgstr ""
+"Cet événement a des réponses de participation et ne peut pas être supprimé. "
+"Annulez plutôt l'événement."
+
 msgid "This series has events with tickets and cannot be deleted. Cancel those events instead."
 msgstr "Cette série a des événements avec des billets et ne peut pas être supprimée. Annulez plutôt ces événements."
+
+msgid ""
+"This series has upcoming events with RSVPs and cannot be deleted. Cancel "
+"those events instead."
+msgstr ""
+"Cette série a des événements à venir avec des réponses de participation et "
+"ne peut pas être supprimée. Annulez plutôt ces événements."
 
 msgid "This sector has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
 msgstr "Ce secteur contient des places référencées par des billets ou une réservation active et ne peut pas être supprimé. Désactivez plutôt ses places (marquez-les comme inactives)."
