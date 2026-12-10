@@ -34,6 +34,13 @@ Release authors: a release that the previous release's code cannot run against n
   - Migration `events.0168` marks every existing code with a scope.
 - Polls: deleting an event, or a series, also deletes the questions and votes of its polls (#1816).
 - Events: the refusal to delete a series whose series pass was ever held now says that such a series cannot be deleted and to cancel its events instead (#1815).
+- Organizations: the Django admin refuses to delete an organization while one of its events has an active, checked-in or cancelled ticket. The message says to cancel those events instead (#1797).
+  - An organization with no tickets, or only unfinished checkouts, is still deleted.
+- Organizations: deleting an organization also deletes the questions and votes of its organization-level polls (#1820).
+- Organizations: deleting an organization in the Django admin no longer can deadlock with a webhook destination that is disabled at the same time (#1799).
+- Membership tiers: deleting a membership tier pauses the sales of each ticket tier that was restricted only to it. Before, such a ticket tier became open to every member (#1823).
+  - A ticket tier that is also restricted to another membership tier is not changed.
+  - The Django admin names the paused ticket tiers. The MCP `delete_membership_tier` confirm text says that they are paused.
 
 ### Changed
 

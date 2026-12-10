@@ -314,6 +314,23 @@ owner that the deletion task then cannot delete. The Django admin cannot edit `o
 a superuser uses the "Transfer ownership" view, which may give an owner a second organization. See
 [Ownership transfer](architecture/ownership-transfer.md).
 
+**Organization delete (#1797, #1799).** `organization_service.delete_organization` takes the chain locks of the
+cascade with `lock_for_cascade_delete` (Organization, EventSeries and Event as parents), then reads the ticket
+statuses under those locks and refuses with 409 while a ticket is not PENDING. Then it locks the organization's
+webhook `Destination` rows (`FOR NO KEY UPDATE`, pk order, `lock_organization_destinations`), and then it deletes.
+A destination disable locks the destination row and then updates its deliveries. The cascade deletes the
+deliveries first, so without the destination lock the two could deadlock. Destinations are not in the chain: take
+them after the organization lock, and take no chain lock after them. The Django admin is the only organization
+delete path. Its bulk delete takes the chain locks of the whole selection first (`lock_for_bulk_delete`).
+
+**Membership tier delete (#1823).** `delete_membership_tier` pauses each ticket tier that is restricted only to the
+deleted tier. Lock order: the linked `TicketTier` rows (`FOR NO KEY UPDATE`, pk order), then the register reopen
+(`OrganizationMember`, then `MembershipRecord`), then the `MembershipTier` row (`FOR UPDATE`) last. The tier row
+comes last because a writer that links it holds a `TicketTier` or `OrganizationMember` lock and takes `KEY SHARE` on
+the tier row at commit (deferred foreign keys). After the tier lock the delete reads the links again. A link that
+committed between the first read and the tier lock is not locked: the delete then answers 409 and asks for a retry.
+It never locks a `TicketTier` while it holds the tier row.
+
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:
 
