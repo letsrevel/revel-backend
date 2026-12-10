@@ -1208,8 +1208,9 @@ After that check, three more steps run in the same transaction, in this order (#
    too, because a NO row can turn YES between the check and the delete. A new RSVP waits on the `Event` lock and
    then fails its foreign-key check.
 2. `discount_code_service.deactivate_codes_orphaned_by_delete` deactivates each active code linked to the deleted
-   events, series or tiers that has no other target left. A code with no target is valid for the whole
-   organization, so the delete must not leave one behind. The tier delete calls it too. It takes no lock: it only
+   events, series or tiers that has no other target left. A code with no target and `scope_required` False is
+   valid for the whole organization; with `scope_required` True it is valid nowhere. The delete sets the flag and
+   deactivates such a code, so the organizer sees it as inactive. The tier delete calls it too. It takes no lock: it only
    updates the codes that `lock_for_cascade_delete` locked (below).
 3. `Event.delete()`. The `pre_delete` receiver in `polls/signals.py` locks the event's `Poll` rows (pk order) and
    deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. In a series
@@ -1222,7 +1223,9 @@ pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also wh
 their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. Step 2 also sets
 `scope_required` on those codes. A code with `scope_required` and no link is valid nowhere, never org-wide
 (`_check_scope_applicability`). So a link that commits during the delete (a series takes only `FOR NO KEY UPDATE`)
-cannot widen its code: the cascade removes the link, and the code is valid nowhere. This holds for writers of this
+cannot widen its code. There are two outcomes. The cascade removes the link, and the code is valid nowhere. Or the
+link commits after the delete removed the through rows and before it removed the series row: the delete then fails
+its deferred foreign-key check and rolls back, and nothing is deleted. This holds for writers of this
 release. While pods of the previous release still run (one rolling deploy), a link that they write, or a delete
 that they run, can still leave a code org-wide. Scope writers take no extra
 lock. Only an explicit edit that clears existing links can set the flag back to False: the API update
