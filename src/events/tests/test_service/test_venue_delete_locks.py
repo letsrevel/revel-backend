@@ -219,9 +219,7 @@ def test_venue_delete_sees_a_sector_created_during_its_seat_check(
     def add_sector_with_ticket() -> None:
         new = venue_service.create_sector(
             venue,
-            VenueSectorCreateSchema(
-                name="Balcony", seats=[VenueSeatInputSchema(label="B1", number=None, position=None)]
-            ),
+            VenueSectorCreateSchema.model_validate({"name": "Balcony", "seats": [{"label": "B1"}]}),
         )
         Ticket.objects.create(
             guest_name="Guest",
@@ -260,7 +258,7 @@ def test_sector_creation_waits_for_a_venue_delete(venue: Venue, sector: VenueSec
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SET LOCAL lock_timeout = '200ms'")
-                venue_service.create_sector(venue, VenueSectorCreateSchema(name="Balcony"))
+                venue_service.create_sector(venue, VenueSectorCreateSchema.model_validate({"name": "Balcony"}))
         except OperationalError:
             return False
         return True
