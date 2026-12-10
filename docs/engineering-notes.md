@@ -334,8 +334,9 @@ committed between the first read and the tier lock is not locked: the delete the
 It never locks a `TicketTier` while it holds the tier row. The admin bulk delete runs one delete per tier in one
 transaction, so it first locks, for the whole selection, the linked ticket tiers, then the members, then their open
 records, each in pk order (`lock_membership_tiers_for_bulk_delete`). A member that joins a selected tier after that
-lock is locked late, while an earlier tier row is held. Postgres then stops one side of the deadlock. A single
-delete has the same window for its own members; it is accepted.
+lock, and commits before its tier's run, is locked late while an earlier tier row is held. Postgres then stops one
+side of the deadlock; this bulk-only window is accepted. A join that is not committed yet is not locked: it fails its
+foreign-key check when the delete commits.
 
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:

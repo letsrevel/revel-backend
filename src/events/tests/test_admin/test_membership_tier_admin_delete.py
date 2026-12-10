@@ -98,12 +98,14 @@ def test_admin_bulk_delete_locks_every_linked_ticket_tier_before_the_first_tier_
     # The first ticket tier lock is the bulk one: it selects through the restriction table, for the whole selection.
     # A per-tier lock (pk list of one tier's links) would come first without the bulk lock.
     assert '"events_tickettier_restricted_to_membership_tiers"' in sqls[first_bulk_lock]
+    assert "ORDER BY" in sqls[first_bulk_lock]
     # The member and record rows of the whole selection are also locked before the first tier row. The first lock of
     # each is the bulk one (a subquery over the selection), not the per-tier one (one tier id).
     for table in ('"events_organizationmember"', '"events_membershiprecord"'):
         first = next(i for i, sql in enumerate(sqls) if f"FROM {table}" in sql and "FOR UPDATE" in sql)
         assert first < tier_row_locks[0], table
         assert "IN (SELECT" in sqls[first], table
+        assert "ORDER BY" in sqls[first], table
     gold_tt.refresh_from_db()
     silver_tt.refresh_from_db()
     assert gold_tt.sales_paused and silver_tt.sales_paused
