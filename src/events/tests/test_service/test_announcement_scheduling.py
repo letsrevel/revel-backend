@@ -409,7 +409,7 @@ class TestStaleInstanceAfterSend:
     def test_delete_refuses_stale_instance(self, draft: Announcement) -> None:
         stale = self._send_behind_the_back(draft)
 
-        with pytest.raises(ValueError, match="Only draft or scheduled announcements can be deleted"):
+        with pytest.raises(Http404):
             announcement_service.delete_announcement(stale)
 
         self._assert_still_sent(draft)

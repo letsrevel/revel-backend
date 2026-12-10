@@ -361,15 +361,16 @@ def delete_announcement(announcement: Announcement) -> None:
         announcement: Announcement to delete. Its status is re-checked on the locked row.
 
     Raises:
-        Http404: If the announcement was deleted after the caller loaded it.
-        ValueError: If the announcement is not a draft or scheduled.
+        Http404: If the announcement was deleted, or sent, after the caller loaded it.
+            This matches the controller lookup, which also answers 404 for a sent announcement.
     """
     with transaction.atomic():
         # Lock first: a send that committed after the caller's load must not lose its audit row.
-        locked = _lock_announcement(
-            announcement,
-            (Announcement.AnnouncementStatus.DRAFT, Announcement.AnnouncementStatus.SCHEDULED),
-            str(_("Only draft or scheduled announcements can be deleted")),
+        locked = get_object_or_404(
+            Announcement.objects.select_for_update().filter(
+                status__in=(Announcement.AnnouncementStatus.DRAFT, Announcement.AnnouncementStatus.SCHEDULED)
+            ),
+            pk=announcement.pk,
         )
         locked.delete()
 
