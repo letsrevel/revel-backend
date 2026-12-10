@@ -332,7 +332,8 @@ comes last because a writer that links it holds a `TicketTier` or `OrganizationM
 the tier row at commit (deferred foreign keys). After the tier lock the delete reads the links again. A link that
 committed between the first read and the tier lock is not locked: the delete then answers 409 and asks for a retry.
 It never locks a `TicketTier` while it holds the tier row. The admin bulk delete runs one delete per tier in one
-transaction, so it locks the linked ticket tiers of the whole selection first (pk order).
+transaction, so it first locks, for the whole selection, the linked ticket tiers, then the members, then their open
+records, each in pk order (`lock_membership_tiers_for_bulk_delete`).
 
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:

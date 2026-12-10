@@ -246,6 +246,7 @@ def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
     from events.exceptions import MembershipTierInUseError
     from events.service import member_register_service
 
+    sole = _ticket_tier(event, "Members only", tier)
     original = member_register_service.reopen_for_tier_deletion
     late: list[TicketTier] = []
 
@@ -261,5 +262,7 @@ def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
 
     assert late  # The side effect ran: the link appeared after the first read.
     assert MembershipTier.objects.filter(pk=tier.pk).exists()
-    # The whole delete rolled back: nothing was paused.
-    assert not TicketTier.objects.filter(event=event, sales_paused=True).exists()
+    # The refusal comes before the pause, and the whole delete rolled back: the existing tier is untouched.
+    sole.refresh_from_db()
+    assert sole.sales_paused is False
+    assert list(sole.restricted_to_membership_tiers.all()) == [tier]

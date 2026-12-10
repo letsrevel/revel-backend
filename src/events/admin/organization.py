@@ -662,14 +662,8 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
             )
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.MembershipTier]) -> None:
-        # All deletes run in one transaction. Lock the linked ticket tiers of the whole selection first (pk order), so a
-        # later delete does not lock a ticket tier while an earlier one holds its membership tier row (#1823).
-        list(
-            models.TicketTier.objects.select_for_update(no_key=True, of=("self",))
-            .filter(restricted_to_membership_tiers__in=queryset)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
+        # All deletes run in one transaction: lock the rows of the whole selection first (#1823).
+        membership_service.lock_membership_tiers_for_bulk_delete(queryset)
         for tier in queryset:
             self.delete_model(request, tier)
 

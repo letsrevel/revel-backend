@@ -75,13 +75,19 @@ def test_admin_bulk_delete_locks_every_linked_ticket_tier_before_the_first_tier_
     silver_tt = _ticket_tier(event, "Silver only", silver)
     model_admin = MembershipTierAdmin(MembershipTier, admin.site)
 
+    request = _request(superuser)
+    selection = model_admin.get_queryset(request).filter(pk__in=[gold.pk, silver.pk]).order_by("pk")
+
     with CaptureQueriesContext(connection) as ctx:
-        model_admin.delete_queryset(
-            _request(superuser), MembershipTier.objects.filter(pk__in=[gold.pk, silver.pk]).order_by("pk")
-        )
+        model_admin.delete_queryset(request, selection)
 
     sqls = [q["sql"] for q in ctx.captured_queries]
-    tier_row_locks = [i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and 'FROM "events_membershiptier"' in sql]
+    # The tier row lock of a delete: its main table is the tier table (other locks only use it in a subquery).
+    tier_row_locks = [
+        i
+        for i, sql in enumerate(sqls)
+        if sql.startswith('SELECT "events_membershiptier"') and sql.endswith("FOR UPDATE")
+    ]
     first_bulk_lock = next(
         i for i, sql in enumerate(sqls) if "FOR NO KEY UPDATE" in sql and 'FROM "events_tickettier"' in sql
     )
@@ -90,6 +96,9 @@ def test_admin_bulk_delete_locks_every_linked_ticket_tier_before_the_first_tier_
     # The first ticket tier lock is the bulk one: it selects through the restriction table, for the whole selection.
     # A per-tier lock (pk list of one tier's links) would come first without the bulk lock.
     assert '"events_tickettier_restricted_to_membership_tiers"' in sqls[first_bulk_lock]
+    # The member and record rows of the whole selection are also locked before the first tier row.
+    for table in ('"events_organizationmember"', '"events_membershiprecord"'):
+        assert any(table in sql and "FOR UPDATE" in sql for sql in sqls[first_bulk_lock : tier_row_locks[0]]), table
     gold_tt.refresh_from_db()
     silver_tt.refresh_from_db()
     assert gold_tt.sales_paused and silver_tt.sales_paused

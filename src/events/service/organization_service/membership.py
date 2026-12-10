@@ -4,7 +4,7 @@ import typing as t
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Count, Max, ProtectedError, Q
+from django.db.models import Count, Max, ProtectedError, Q, QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -723,6 +723,39 @@ def update_membership_tier(tier: MembershipTier, payload: "MembershipTierUpdateS
     if data.get("membership_questionnaire_id"):
         validate_membership_questionnaire(tier.organization, data["membership_questionnaire_id"])
     return update_db_instance(tier, payload)
+
+
+def lock_membership_tiers_for_bulk_delete(tiers: QuerySet[MembershipTier]) -> None:
+    """Lock the rows of several membership tier deletes at once, before a loop runs them in one transaction.
+
+    For the admin bulk delete. Each ``delete_membership_tier`` run locks its ticket tiers, members and records and then
+    holds its tier row ``FOR UPDATE``. In one transaction, the next run would lock its own rows while it holds the
+    earlier tier row, and a writer that holds such a row and links the earlier tier deadlocks with it (#1823). This
+    takes, for the whole selection, the linked ticket tiers (``FOR NO KEY UPDATE``, pk order), then the members, then
+    their open STANDARD records (pk order): the order of ``delete_membership_tier``. Each run then locks again only
+    rows that it already holds, or a link that committed after this, which gives the 409 retry.
+    """
+    tier_pks = tiers.values("pk")
+    list(
+        TicketTier.objects.select_for_update(no_key=True, of=("self",))
+        .filter(restricted_to_membership_tiers__in=tier_pks)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    list(
+        OrganizationMember.objects.select_for_update(of=("self",))
+        .filter(tier__in=tier_pks)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    list(
+        models.MembershipRecord.objects.open()
+        .unmerged()
+        .filter(tier__in=tier_pks, kind=models.MembershipRecord.Kind.STANDARD)
+        .select_for_update()
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
 
 
 def delete_membership_tier(tier: MembershipTier) -> list[TicketTier]:
