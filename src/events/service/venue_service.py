@@ -4,7 +4,7 @@ import re
 import typing as t
 from uuid import UUID
 
-from django.db import transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Case, Count, Exists, OuterRef, QuerySet, Value, When
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -396,6 +396,26 @@ def _refuse_if_seats_in_use(seats: QuerySet[models.VenueSeat], message: str) -> 
         raise HttpError(400, message.format(", ".join(labels)))
 
 
+def _delete_or_refuse_late_reference(obj: models.Venue | models.VenueSector) -> None:
+    """Delete a venue or a sector, and refuse with 409 when a row that refers to it committed during the delete.
+
+    The pre-locks are FOR NO KEY UPDATE (see the lock order in docs/engineering-notes.md). They do not block a
+    transaction that links a tier, event or ticket to this row: its deferred foreign key takes only FOR KEY SHARE,
+    at its commit. When that commit lands after the collector read the related rows, the delete would fail at the
+    request commit with an IntegrityError (a 500). Checking the deferred constraints right after the DELETE catches
+    every such row: once the DELETE holds the row, a later reference waits for this transaction to end.
+    ponytail: the other transaction then fails at its own commit; a fix belongs on those writers.
+    """
+    try:
+        with transaction.atomic():
+            obj.delete()
+            connection.check_constraints()
+    except IntegrityError:
+        raise HttpError(
+            409, str(_("Another change to the same item happened at the same time. Please try again."))
+        ) from None
+
+
 @transaction.atomic
 def delete_venue(venue: models.Venue) -> None:
     """Delete a venue and, by cascade, its sectors and seats.
@@ -405,11 +425,11 @@ def delete_venue(venue: models.Venue) -> None:
 
     Raises:
         HttpError: 400 if any seat of the venue is referenced by any ticket (any status/event, ever)
-            or has an unexpired hold
+            or has an unexpired hold; 409 if a tier, event or ticket was linked to the venue during the delete
     """
     # ponytail: Ticket rows are not pre-locked (the cascade updates them after tier and event, in scan order).
-    # A full pre-lock could touch every ticket ever sold at the venue. A tier or event linked after the pre-lock
-    # is locked late by the collector: Postgres stops the rare deadlock and the API answers 409 concurrent_change.
+    # A full pre-lock could touch every ticket ever sold at the venue. A row linked after the pre-lock is not
+    # blocked by it (see _delete_or_refuse_late_reference).
     tier_pks = set(models.TicketTier.objects.filter(venue=venue).values_list("pk", flat=True)) | set(
         models.TicketTier.objects.filter(sector__venue=venue).values_list("pk", flat=True)
     )
@@ -425,7 +445,7 @@ def delete_venue(venue: models.Venue) -> None:
             )
         ),
     )
-    venue.delete()
+    _delete_or_refuse_late_reference(venue)
 
 
 @transaction.atomic
@@ -437,11 +457,10 @@ def delete_sector(sector: models.VenueSector) -> None:
 
     Raises:
         HttpError: 400 if any seat of the sector is referenced by any ticket (any status/event, ever)
-            or has an unexpired hold
+            or has an unexpired hold; 409 if a tier or ticket was linked to the sector during the delete
     """
     # Lock order: TicketTier -> VenueSector -> VenueSeat, as checkout. The cascade sets these tiers' sector to NULL.
-    # ponytail: a tier linked after this pk read is locked late by the cascade. Postgres stops the rare deadlock
-    # and the API answers 409 concurrent_change.
+    # A tier linked after this pk read is not blocked by it (see _delete_or_refuse_late_reference).
     lock_rows(models.TicketTier, set(models.TicketTier.objects.filter(sector=sector).values_list("pk", flat=True)))
     lock_rows(models.VenueSector, {sector.pk})
     # Same rule as delete_seat: a seat referenced by any ticket, ever, or held right now, is never hard-deleted.
@@ -456,7 +475,7 @@ def delete_sector(sector: models.VenueSector) -> None:
     )
 
     venue_id = sector.venue_id
-    sector.delete()
+    _delete_or_refuse_late_reference(sector)
     bump_chart_version(venue_id)
 
 

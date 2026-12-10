@@ -251,7 +251,7 @@ One global order, everywhere a transaction locks more than one of these:
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
-Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does.
+Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does. These locks are `FOR NO KEY UPDATE` and do not block a tier, event or ticket that is linked to the sector or venue during the delete. So the delete checks the deferred foreign keys right after the `DELETE` and answers 409 when one fails (`_delete_or_refuse_late_reference`).
 
 **Account row first (#1476).** The deletion task (`accounts.tasks.delete_user_account`) locks the account row
 before it locks or reads any holding of the account. Every checkout that writes a `Ticket`, `Payment` or

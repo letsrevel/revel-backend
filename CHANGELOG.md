@@ -25,6 +25,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Questionnaires and venues: deletes that would destroy submitted answers or seat links are refused (#1762).
   - A questionnaire section, question or option delete answers 409 once the questionnaire has a submitted (READY) answer.
   - A venue sector or venue delete answers 400 when a seat has a ticket or an active hold.
+  - A venue sector or venue delete answers 409 (try again) when a tier, event or ticket is linked to it while the delete runs.
   - The frontend must regenerate its API client.
 
 ### Fixed
