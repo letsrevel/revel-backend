@@ -110,8 +110,10 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         "DELETE",
         destructive=True,
         confirm=always(
-            "Deletes the event series for good, with its events and its series passes. A discount code limited to "
-            "this series only becomes valid for the whole organization. Refused when an event of the series has a "
+            "Deletes the event series for good, with its series passes and its events. Each event goes with its "
+            "ticket tiers, questionnaire links, RSVPs, invitations, waitlist, potluck items, announcements and polls "
+            "with their votes. A discount code limited only to this series, or only to its events, becomes valid for "
+            "the whole organization. Refused when an event of the series has a "
             "sold, checked-in or cancelled ticket (cancel those events instead), or when a series pass was ever held "
             "(cancel or delete its passes first). Unfinished checkouts are lost."
         ),

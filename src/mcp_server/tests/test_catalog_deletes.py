@@ -11,6 +11,7 @@ from events.models import (
     EventSeries,
     MembershipSubscriptionPlan,
     MembershipTier,
+    Organization,
     OrganizationQuestionnaire,
     PotluckItem,
     PriceCategory,
@@ -26,7 +27,13 @@ from events.models.misc import AdditionalResource
 from mcp_server import tools
 from mcp_server.tests.catalog_delete_cases import DELETE_CASES
 from mcp_server.tests.catalog_world import World, ok, snapshot
-from questionnaires.models import FreeTextQuestion, MultipleChoiceOption, MultipleChoiceQuestion, QuestionnaireSection
+from questionnaires.models import (
+    FileUploadQuestion,
+    FreeTextQuestion,
+    MultipleChoiceOption,
+    MultipleChoiceQuestion,
+    QuestionnaireSection,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -54,6 +61,25 @@ GONE: dict[str, t.Callable[[World, dict[str, t.Any]], t.Any]] = {
     "delete_potluck_item": lambda w, a: PotluckItem.objects.filter(pk=a["item_id"]),
     "clear_event_tags": lambda w, a: TagAssignment.objects.filter(object_id=a["event_id"]),
     "clear_organization_tags": lambda w, a: TagAssignment.objects.filter(object_id=str(w.org.pk)),
+    "clear_event_series_tags": lambda w, a: TagAssignment.objects.filter(object_id=a["series_id"]),
+    "delete_questionnaire_fu_question": lambda w, a: FileUploadQuestion.objects.filter(pk=a["question_id"]),
+    "unassign_questionnaire_from_event": lambda w, a: OrganizationQuestionnaire.objects.filter(
+        pk=a["org_questionnaire_id"], events=a["event_id"]
+    ),
+    "unassign_questionnaire_from_series": lambda w, a: OrganizationQuestionnaire.objects.filter(
+        pk=a["org_questionnaire_id"], event_series=a["series_id"]
+    ),
+    # The image cases store "<field>/test.png"; the row matches until the image is removed.
+    "remove_event_logo": lambda w, a: Event.objects.filter(pk=a["event_id"], logo="logo/test.png"),
+    "remove_event_cover_art": lambda w, a: Event.objects.filter(pk=a["event_id"], cover_art="cover_art/test.png"),
+    "remove_series_logo": lambda w, a: EventSeries.objects.filter(pk=a["series_id"], logo="logo/test.png"),
+    "remove_series_cover_art": lambda w, a: EventSeries.objects.filter(
+        pk=a["series_id"], cover_art="cover_art/test.png"
+    ),
+    "remove_organization_logo": lambda w, a: Organization.objects.filter(pk=w.org.pk, logo="logo/test.png"),
+    "remove_organization_cover_art": lambda w, a: Organization.objects.filter(
+        pk=w.org.pk, cover_art="cover_art/test.png"
+    ),
 }
 
 
