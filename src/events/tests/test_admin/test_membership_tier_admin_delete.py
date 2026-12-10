@@ -16,7 +16,7 @@ pytestmark = pytest.mark.django_db
 
 
 def _request(superuser: RevelUser) -> t.Any:
-    request = RequestFactory().post("/")
+    request: t.Any = RequestFactory().post("/")
     request.user = superuser
     request.session = {}
     request._messages = FallbackStorage(request)

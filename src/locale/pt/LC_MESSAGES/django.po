@@ -9353,3 +9353,17 @@ msgstr "**%(name)s** candidatou-se a **%(org)s** e aguarda a tua análise."
 
 msgid "Review Application"
 msgstr "Analisar candidatura"
+
+msgid ""
+"This organization has events with tickets and cannot be deleted. Cancel "
+"those events instead."
+msgstr ""
+"Esta organização tem eventos com bilhetes e não pode ser eliminada. Cancele "
+"esses eventos em vez disso."
+
+msgid ""
+"The ticket tiers of this membership tier changed during the delete. Try "
+"again."
+msgstr ""
+"Os escalões de bilhetes deste nível de adesão mudaram durante a eliminação. "
+"Tente novamente."
