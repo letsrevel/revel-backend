@@ -235,7 +235,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: ADR-0022; owner decisions 2026-12-07.
 
 ## MCP previews fail closed (#1762)
-- behaviour: a confirm-gated tool's preview reads REST routes with the caller's auth. A non-2xx preview read stops the call, so the user never confirms without the preview's facts. Event previews read event-admin routes that need `EventPermission("invite_to_event")`; a staff member with the write permission (for example `delete_event` or `manage_tickets`) but without `invite_to_event` gets a 403 from the preview and cannot use the tool. This is rare (the default is True) and safe.
+- behaviour: a confirm-gated tool's preview reads REST routes with the caller's auth. A non-2xx preview read stops the call, so the user never confirms without the preview's facts. Event previews read event-admin routes that need `EventPermission("invite_to_event")`; a staff member with the write permission (for example `delete_event` or `manage_tickets`) but without `invite_to_event` gets a 403 from the preview, so the preview step fails for them. The workflow is preview, then confirm. A call that sends `confirm: true` at once skips the preview, and the write route applies its own permission check. This is rare (the default is True) and safe.
 - boundary: a preview that proceeds without a required fact (for example the announcement audience), or a preview that shows person data, is a valid finding. A tool that is only stricter than its route through this preview gate is not.
 - reference: #1762; lead decision 2026-12-10. Follow-up idea: per-read required/optional preview reads.
 

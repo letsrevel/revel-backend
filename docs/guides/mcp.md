@@ -81,7 +81,6 @@ changing a membership plan or series pass, and sending or scheduling an announce
 - **Payouts and billing.** Payment accounts, invoices and billing identity are not available.
 - **Ownership transfer.**
 - **Webhooks and tokens.**
-- **Deleting events and event series.** Deleting is not available for these yet.
 
 Do these tasks in Revel itself.
 
