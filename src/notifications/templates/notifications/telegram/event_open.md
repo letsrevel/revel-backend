@@ -6,7 +6,7 @@
 {% if context.event_location %}📍 {{ context.event_location }}{% endif %}
 
 {% if context.event_description %}
-{{ context.event_description }}
+{{ context.event_description|safe }}
 {% endif %}
 
 {% if context.registration_opens_at %}

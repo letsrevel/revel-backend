@@ -350,6 +350,58 @@ class TestTruncation:
         assert next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")["dropped"] is True
         assert not OrganizationUserNote.objects.filter(record__isnull=False).exists()
 
+    def test_cut_inside_a_tag_attribute_containing_gt_keeps_the_leading_text(
+        self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+    ) -> None:
+        """#1787: a cut inside ``title="a>..."`` must not drop the whole entry; a shorter cut still fits."""
+        target = "Target note"
+        head = "\n\n— From register entry (2026-03-02) —\n\n"
+        marker_len = len("… [truncated]")
+        link_start = ' <a href="https://example.com" title="a>'
+        # The cut lands 20 characters into the title value, after its ">": the tag then has no "<"-free tail.
+        cut = USER_NOTE_MAX_LENGTH - len(target) - len(head) - marker_len
+        lead = "lead " * ((cut - 20 - len(link_start)) // 5 + 1)
+        lead = lead[: cut - 20 - len(link_start)]
+        source_body = lead + link_start + "b" * 40 + '">link</a> and more text after the link'
+        record = make_record()
+        _stamp(_note(organization, source_body, record=record), STAMP)
+        _note(organization, target, user=claimant)
+        with capture_logs() as logs:
+            transfer_record_note(record, to_user_id=claimant.pk)
+        note = OrganizationUserNote.objects.get()
+        event = next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")
+        assert event["dropped"] is False
+        assert note.body.startswith(target + head)
+        assert note.body.endswith("… [truncated]")
+        assert "lead lead" in note.body
+        assert len(html.unescape(note.body)) <= USER_NOTE_MAX_LENGTH
+
+    def test_cut_inside_a_tag_attribute_holding_many_lt_keeps_the_leading_text(
+        self, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+    ) -> None:
+        """#1787: "<" inside the cut tag's quoted title must not make each attempt step back by only one "<"."""
+        target = "Target note"
+        head = "\n\n— From register entry (2026-03-02) —\n\n"
+        marker_len = len("… [truncated]")
+        link_start = ' <a href="https://example.com" title="' + "<3 " * 25
+        cut = USER_NOTE_MAX_LENGTH - len(target) - len(head) - marker_len
+        lead = ("lead " * (cut // 5 + 1))[: cut - 20 - len(link_start)]
+        source_body = lead + link_start + "b" * 40 + '">link</a> and more text after the link'
+        record = make_record()
+        source = _note(organization, source_body, record=record)
+        assert "<3 <3" in source.body  # stored as typed: raw "<" inside the attribute value
+        _stamp(source, STAMP)
+        _note(organization, target, user=claimant)
+        with capture_logs() as logs:
+            transfer_record_note(record, to_user_id=claimant.pk)
+        note = OrganizationUserNote.objects.get()
+        event = next(e for e in logs if e["event"] == "organizer_note_transfer_truncated")
+        assert event["dropped"] is False
+        assert note.body.startswith(target + head)
+        assert note.body.endswith("… [truncated]")
+        assert "lead lead" in note.body
+        assert len(html.unescape(note.body)) <= USER_NOTE_MAX_LENGTH
+
 
 class TestMarkdownCharactersKeptAsTyped:
     """#1772: ``&`` and ``<`` in a note body are stored raw, and the merge keeps the target byte-identical."""

@@ -9,7 +9,7 @@ from django.utils.html import strip_tags
 from django.utils.safestring import mark_safe
 from markdownify import MarkdownConverter
 
-from common.fields import render_markdown
+from common.fields import render_markdown, sanitize_markdown
 
 register = template.Library()
 
@@ -82,6 +82,15 @@ def _link_to_text(match: re.Match[str]) -> str:
     if not label or html.unescape(label) == html.unescape(url):
         return url
     return f"{label} ({url})"
+
+
+@register.filter
+def sanitized_markdown(value: str | None) -> str:
+    """Sanitize markdown again after a template filter changed it (e.g. ``truncatewords`` cut a tag open).
+
+    nh3 drops a half-written tag and closes an open one, so neither runs into the template text after it.
+    """
+    return sanitize_markdown(value)
 
 
 @register.filter

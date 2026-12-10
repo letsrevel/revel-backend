@@ -117,3 +117,69 @@ def test_sentinel_characters_in_the_input_are_still_sanitized() -> None:
     assert "onerror" not in out
     assert "<script" not in out.lower()
     assert sanitize_markdown(out) == out
+
+
+# Guards for the next attempt at #1781 (keeping code as typed): today plain nh3 removes all of these. Each case is an
+# input that a code-span detector and a markdown renderer can read differently. The inline <strong>/<em> that the
+# editor writes is kept.
+
+X = "<img src=x onerror=alert(1)>"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Markup outside code next to or around a code span or fence.
+        f"`ok` {X}",
+        f"{X}`ok`",
+        "`ok` <script>alert(1)</script>",
+        "```\nok\n```\n<script>alert(1)</script>",
+        f"<p>`{X}`</p>",
+        f"<em>\n`{X}`\n</em>",
+        f"<pre>\n```\n{X}\n```\n</pre>",
+        # A backtick inside an attribute of a kept tag.
+        '<a href="https://example.com" title="`" onmouseover="alert(1)`">x</a>',
+        '<code class="`" onmouseover="alert(1)`">x</code>',
+        # Backticks that CommonMark or marked pair differently from a naive detector.
+        f"\\`{X}`",
+        f"foo ` bar\n`{X}` baz",
+        f"``{X}`",
+        f"&#96;`{X}`",
+        f"| a | b |\n|---|---|\n| `x | {X} | y` |",
+        f"https://example.com/`{X}`",
+        f"www.example.com/`{X}`",
+        f"(https://example.com/a)`{X}`",
+        f'[a](/u "`") `{X}`',
+        f"[a](/u`) `{X}`",
+        f"[a](<`>) `{X}`",
+        f"[`] `{X}`\n\n[`]: /u",
+        # Fences that a renderer pairs or ends differently.
+        f"~~~\n```\n~~~\n{X}\n```",
+        f"~~~ x y\ncode\n~~~\n{X}\n~~~",
+        f"```\ncode\n```~~\n{X}\n```",
+        f"  ```\n```\n{X}\n",
+        f"> ```\n{X}\n```",
+        f"- ```\n{X}\n```",
+        f'[x]: /u "\n```\n"\n{X}\n```',
+        # Autolinks with a scheme that is not allowed, or that take a backtick.
+        "<javascript:alert(1)>",
+        # An autolink the detector does not mask (a backtick in the address) pairs backticks differently.
+        f"<`@x.co> `y` {X} `",
+        "<1`@x.co> `y` <script>alert(1)</script> `",
+        # Lowercasing changes the length of some characters: the URL check must not lose its place.
+        f"İİİİhttps://`a ` b ` {X} `",
+        # Characters that Python counts as whitespace and JavaScript does not.
+        *[f"{start}a.b{char}`{X}`" for start in ("http://", "www.") for char in "\x1c\x1d\x1e\x1f\x85"],
+        f"<https://a`> `{X}`",
+    ],
+)
+def test_disallowed_html_around_code_is_removed(text: str) -> None:
+    result = sanitize_markdown(text).lower()
+    for live in ("onerror", "onmouseover", "<script", "javascript:"):
+        assert live not in result
+
+
+def test_strong_and_em_are_kept() -> None:
+    text = "a <strong>bold</strong> and <em>soft</em> text"
+
+    assert sanitize_markdown(text) == text

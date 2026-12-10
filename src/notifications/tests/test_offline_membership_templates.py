@@ -63,7 +63,7 @@ class TestInstructionsAreMarkdown:
             body = sanitize_for_telegram(render_markdown(body))
 
         assert "<script" not in body.lower()
-        if channel != "html":  # the email sanitizer drops the element wholesale; the chat channels escape it
+        if channel == "in_app":  # in-app escapes it; email and Telegram (#1782) sanitize the markdown and drop it
             assert "alert(1)" in body
 
     @pytest.mark.parametrize("channel", ["in_app", "telegram"])
@@ -83,7 +83,7 @@ class TestInstructionsAreMarkdown:
 
         assert '<a href="https://pay.example/x?a=1&amp;b=2"' in body
         assert ">Pay here</a>" in body
-        assert "<b>x</b>" not in body  # staff HTML is escaped, never passed through
+        assert "<b>x</b>" in body  # allowed HTML in the markdown renders, as in email (#1782); the rest is sanitized
 
     def test_plain_text_is_unchanged(self, name: str, extra: dict[str, t.Any]) -> None:
         body = _render(name, "txt", payment_instructions="Pay by IBAN AT12", **extra)

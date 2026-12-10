@@ -33,6 +33,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Questionnaires: a negative retake cooldown is refused on create, update and in admin (#1791).
   - A stored negative value is set to zero.
 - Events: an event or series-template update without `If-Match` no longer drops a visibility toggle that another update changed at the same time (#1783).
+- Telegram messages show code spans, bold and italic from markdown fields correctly, and no longer fail on link titles with quotes; a merged register note no longer loses the entry's text in a rare truncation case; `resanitize_markdown` processes every row even when a legacy row fails validation (#1782, #1787, #1788).
 
 ## [3.11.1] - 2026-12-09
 

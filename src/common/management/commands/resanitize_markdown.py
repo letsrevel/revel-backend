@@ -25,6 +25,13 @@ fields that still hold legacy entities because decoding them is not safe. simple
 ``HistoricalLegal``) are decoded too, with the same cutoff, so a revert to an old version does not bring the
 entities back. The plain re-sanitize mode leaves them alone (audit rows keep what was stored) and refuses
 ``--model`` naming one.
+
+The plain mode streams the rows, then writes each changed row with a compare-and-set ``update()``: no ``save()``, so
+no ``full_clean()`` (a legacy row that fails today's validation does not stop the run) and no ``updated_at`` bump. A
+row edited during the run is left unchanged and counted. A new value that fails a field validator is still written;
+the summary lists it as ``app.Model(pk=...).field: messages`` (never the content). ``--dry-run`` reports the same.
+``update()`` also skips signals: no simple_history row is written for the change (a later revert still goes through
+the field's sanitizer on save), and the django-solo cache of a changed singleton is cleared by hand.
 """
 
 import dataclasses as dc
@@ -34,6 +41,7 @@ import re
 import typing as t
 
 from django.apps import apps
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import models
 from django.utils import timezone
@@ -84,6 +92,14 @@ class _DecodeTally:
         self.fields += other.fields
         self.legacy_left += other.legacy_left
         self.raced |= other.raced
+
+
+@dc.dataclass
+class _PlainTally:
+    """What the plain mode reports at the end: raced rows and fields that fail validation."""
+
+    raced: list[str] = dc.field(default_factory=list)
+    failures: list[str] = dc.field(default_factory=list)
 
 
 def _is_live_model(model_class: type[models.Model]) -> bool:
@@ -183,14 +199,15 @@ class Command(BaseCommand):
 
         total_processed = 0
         total_changed = 0
+        plain = _PlainTally()
         for model_class, field_names in registry.items():
             if _is_history(model_class):
                 self.stdout.write(f"\n{_label(model_class)}: skipped, history mirror (audit rows are not re-sanitized)")
                 continue
-            processed, changed = self._process_model(model_class, field_names, dry_run, verbose)
+            processed, changed = self._process_model(model_class, field_names, dry_run, verbose, plain)
             total_processed += processed
             total_changed += changed
-        self._print_summary(total_processed, total_changed, dry_run)
+        self._print_summary(total_processed, total_changed, dry_run, plain)
 
     def _run_decode(
         self,
@@ -440,58 +457,73 @@ class Command(BaseCommand):
         field_names: list[str],
         dry_run: bool,
         verbose: bool,
+        tally: _PlainTally,
     ) -> tuple[int, int]:
-        """Process all instances of a model."""
-        label = f"{model_class._meta.app_label}.{model_class.__name__}"
+        """Re-sanitize the rows of one model; return ``(processed, changed)``."""
+        label = _label(model_class)
         self.stdout.write(f"\n{label} ({', '.join(field_names)})")
 
         processed = 0
         changed = 0
-
-        for instance in model_class.objects.all():  # type: ignore[attr-defined]
+        # Read-only stream first, writes after it: no commit while the cursor is open (docs/engineering-notes.md).
+        # ponytail: keeps the pending changes in memory; fine for a one-off pass, batch by pk if a table gets huge.
+        pending: list[tuple[t.Any, dict[str, tuple[str, str]]]] = []
+        queryset = model_class._default_manager.order_by().only("pk", *field_names)
+        for row in queryset.iterator(chunk_size=500):
             processed += 1
-            changes = self._sanitize_instance(instance, field_names)
+            changes = self._sanitize_row(row, field_names)
+            if changes:
+                pending.append((row.pk, changes))
 
-            if not changes:
-                continue
-
-            changed += 1
-            if verbose:
-                self._print_changes(instance, changes)
+        for pk, changes in pending:
+            # Compare-and-set: an edit made during the run is never overwritten. update() skips save(), so no
+            # full_clean() (a legacy row that fails today's validation must not stop the run) and no updated_at bump.
             if not dry_run:
-                instance.save(update_fields=list(changes.keys()))
+                old_values = {name: old for name, (old, _new) in changes.items()}
+                new_values = {name: new for name, (_old, new) in changes.items()}
+                if not model_class._default_manager.filter(pk=pk, **old_values).update(**new_values):
+                    tally.raced.append(f"{label}(pk={pk})")
+                    continue
+            changed += 1
+            tally.failures.extend(self._validator_failures(model_class, pk, changes))
+            if verbose:
+                self._print_changes(model_class.__name__, pk, changes)
 
+        if changed and not dry_run and issubclass(model_class, SingletonModel):
+            model_class.clear_cache()  # update() skips save(), which is what refreshes the django-solo cache
         self.stdout.write(f"  {processed} processed, {changed} changed")
         return processed, changed
 
-    def _sanitize_instance(
-        self,
-        instance: models.Model,
-        field_names: list[str],
-    ) -> dict[str, tuple[str, str]]:
+    @staticmethod
+    def _sanitize_row(row: models.Model, field_names: list[str]) -> dict[str, tuple[str, str]]:
         """Sanitize fields and return dict of changes: {field: (old, new)}."""
         changes: dict[str, tuple[str, str]] = {}
-
         for field_name in field_names:
-            old_value = getattr(instance, field_name)
+            old_value = getattr(row, field_name)
             if old_value is None:
                 continue
-
             new_value = sanitize_markdown(old_value)
             if old_value != new_value:
                 changes[field_name] = (old_value, new_value)
-                setattr(instance, field_name, new_value)
-
         return changes
 
-    def _print_changes(
-        self,
-        instance: models.Model,
-        changes: dict[str, tuple[str, str]],
-    ) -> None:
-        """Print changes for an instance."""
+    @staticmethod
+    def _validator_failures(
+        model_class: type[models.Model], pk: t.Any, changes: dict[str, tuple[str, str]]
+    ) -> list[str]:
+        """Report lines for new values that fail the field validators. The row is still written; no content shown."""
+        failures: list[str] = []
+        for name, (_old, new) in changes.items():
+            try:
+                t.cast("models.Field[t.Any, t.Any]", model_class._meta.get_field(name)).run_validators(new)
+            except ValidationError as exc:
+                failures.append(f"{_label(model_class)}(pk={pk}).{name}: {'; '.join(exc.messages)}")
+        return failures
+
+    def _print_changes(self, model_name: str, pk: t.Any, changes: dict[str, tuple[str, str]]) -> None:
+        """Print changes for a row."""
         for field_name, (old, new) in changes.items():
-            self.stdout.write(f"    {instance._meta.model.__name__}(pk={instance.pk}).{field_name}")
+            self.stdout.write(f"    {model_name}(pk={pk}).{field_name}")
             self.stdout.write(f"      OLD: {self._truncate(old)}")
             self.stdout.write(f"      NEW: {self._truncate(new)}")
 
@@ -500,8 +532,16 @@ class Command(BaseCommand):
         value = value.replace("\n", "\\n")
         return value[:max_len] + "..." if len(value) > max_len else value
 
-    def _print_summary(self, processed: int, changed: int, dry_run: bool) -> None:
+    def _print_summary(self, processed: int, changed: int, dry_run: bool, tally: _PlainTally) -> None:
         """Print final summary."""
         action = "Would change" if dry_run else "Changed"
         self.stdout.write("")
         self.stdout.write(self.style.SUCCESS(f"{action} {changed}/{processed} records"))
+        if tally.raced:
+            self.stdout.write(f"{len(tally.raced)} rows changed during the run, left unchanged")
+        if tally.failures:
+            self.stdout.write(
+                self.style.WARNING(f"{len(tally.failures)} fields fail validation after sanitizing (written anyway):")
+            )
+            for line in tally.failures:
+                self.stdout.write(f"  {line}")
