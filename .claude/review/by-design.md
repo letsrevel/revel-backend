@@ -178,6 +178,10 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a path that gives back the use of a PENDING ticket twice, or that keeps the use of an unpaid checkout that ended, is a valid finding.
 - reference: owner decision 2026-11-28 (#1631 plan).
 
+## A discount code that had a scope is never org-wide
+- behaviour: a discount code that has or had a scope (`scope_required`) is never valid for the whole organization by accident. When a delete removes its last event, series or tier link, the code is valid nowhere, also after it is turned on again (#1812, #1826). An explicit organizer edit that clears the whole scope (API/MCP update or Django admin save with a changed scope field) sets `scope_required` False: the code is org-wide again. Scope writers take no lock against a delete; a link that commits during a delete is removed by the cascade and leaves the code valid nowhere.
+- boundary: a path that makes a code org-wide without an explicit scope edit (a delete, a cascade, a bulk update, a copy) is a valid finding. A code that is valid nowhere after a delete is not a finding. The API does not expose `scope_required`, so a valid-nowhere code shows an empty scope in the frontend.
+
 ## The outbound client does not bound name resolution
 - behaviour: `common.safe_http` starts its total deadline after the host is resolved. Name resolution uses the system resolver (`getaddrinfo`), which has no timeout argument, so a slow resolver can add its own timeout to a request. The module docstring lists this as a residual risk.
 - boundary: a slow connect, a slow header phase or a slow body that runs past the total deadline is a valid finding.
