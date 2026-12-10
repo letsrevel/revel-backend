@@ -1,7 +1,7 @@
 """Verify membership-application notifications still fire end-to-end.
 
 Uses ``transaction=True`` module-wide because every dispatch here happens via
-``transaction.on_commit`` (``notifications.signals.membership`` for the created
+``transaction.on_commit`` (``events.service.membership_manager.notifications`` for the created
 notification, ``events.service.organization_service.membership`` for the approved
 and rejected ones); in default pytest-django mode the wrapping transaction is
 rolled back and those callbacks never fire.
@@ -28,6 +28,7 @@ from events.models import (
     OrganizationQuestionnaire,
 )
 from events.service import organization_service
+from events.service.membership_manager.notifications import notify_membership_request_created
 from events.service.subscription import notifications as subscription_notifications
 from events.tasks import send_subscription_renewal_reminders
 from events.utils.subscription_periods import REMINDER_DAYS
@@ -71,7 +72,7 @@ def test_apply_fires_request_created_notification_for_staff(
         response = client.post(url, data={"tier_id": str(tier.id)}, content_type="application/json")
         assert response.status_code == 201
 
-    # The first POST creates a PENDING OMR → post_save signal fires.
+    # The first POST creates a PENDING OMR → the service notifies staff.
     types_sent = [call.kwargs.get("notification_type") for call in mock_send.call_args_list]
     assert NotificationType.MEMBERSHIP_REQUEST_CREATED in types_sent
 
@@ -213,10 +214,11 @@ def test_request_created_has_tier_and_plan(
     tier: MembershipTier,
     offline_plan: MembershipSubscriptionPlan,
 ) -> None:
-    with patch("notifications.signals.membership.notify_org_staff") as mock_notify:
-        OrganizationMembershipRequest.objects.create(
-            organization=organization, user=nonmember_user, tier=tier, plan=offline_plan
-        )
+    application = OrganizationMembershipRequest.objects.create(
+        organization=organization, user=nonmember_user, tier=tier, plan=offline_plan
+    )
+    with patch("events.service.membership_manager.notifications.notify_org_staff") as mock_notify:
+        notify_membership_request_created(application)  # on_commit runs at once (transaction=True)
     ctx = mock_notify.call_args.kwargs["context"]
     assert ctx["tier_name"] == "Standard"
     assert ctx["plan_name"] == "Yearly"

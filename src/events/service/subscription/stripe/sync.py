@@ -30,6 +30,7 @@ from events.models import (
 )
 from events.service import member_register_service, stripe_incidents
 from events.service.blacklist_service import check_user_hard_blacklisted
+from events.service.membership_manager.notifications import notify_membership_joined
 from events.service.subscription.stripe.calendar_stub import (
     StubPrice,
     invoice_period,
@@ -72,7 +73,7 @@ certainly no "welcome" notification.
 """
 
 
-def settle_originating_application(subscription: MembershipSubscription) -> None:
+def settle_originating_application(subscription: MembershipSubscription, *, announce_join: bool = True) -> None:
     """Complete the membership application that initiated this subscription, if any.
 
     The application pipeline hands a gated applicant to ``/subscribe`` once
@@ -84,13 +85,35 @@ def settle_originating_application(subscription: MembershipSubscription) -> None
     ``auto_now`` — without it a settled row keeps the timestamp of its last
     *real* save, so "when did this application complete?" reads as the approval
     time. Same fix as the application expiry sweep (3c58c725).
+
+    Staff get MEMBERSHIP_JOINED once per settled application (#1807), but not for an OFFLINE plan
+    (MEMBERSHIP_OFFLINE_JOINED told them) and not when ``announce_join`` is False: the caller passes
+    False when the person already had a member row (a plan change or a revival is not a join).
     """
-    subscription.originating_application.filter(
-        status__in=(
-            OrganizationMembershipRequest.Status.PENDING,
-            OrganizationMembershipRequest.Status.APPROVED,
+    open_statuses = (
+        OrganizationMembershipRequest.Status.PENDING,
+        OrganizationMembershipRequest.Status.APPROVED,
+    )
+    for application in subscription.originating_application.filter(status__in=open_statuses).select_related(
+        "organization", "plan", "user"
+    ):
+        # The status filter makes the update win once: a redelivered webhook or a concurrent settle gets 0 rows.
+        settled = OrganizationMembershipRequest.objects.filter(pk=application.pk, status__in=open_statuses).update(
+            status=OrganizationMembershipRequest.Status.COMPLETED, updated_at=timezone.now()
         )
-    ).update(status=OrganizationMembershipRequest.Status.COMPLETED, updated_at=timezone.now())
+        if (
+            not settled
+            or not announce_join
+            or subscription.plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE
+        ):
+            continue  # an offline join already told staff (MEMBERSHIP_OFFLINE_JOINED)
+        member = (
+            OrganizationMember.objects.select_related("tier", "user")
+            .filter(organization_id=subscription.organization_id, user_id=subscription.user_id)
+            .first()
+        )
+        if member is not None:
+            notify_membership_joined(application, member)
 
 
 def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivation:
@@ -145,7 +168,9 @@ def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivat
                 update_fields.append("tier")
             with member_register_service.record_source(MembershipRecord.Source.SUBSCRIPTION):
                 existing.save(update_fields=update_fields)
-        settle_originating_application(subscription)
+        # The person already had a member row: a plan change or a revival is not a join (#1807). The
+        # subscription post_save may have reactivated a CANCELLED row already, so its old status is not known here.
+        settle_originating_application(subscription, announce_join=False)
         return "existing"
 
     if check_user_hard_blacklisted(subscription.user, subscription.organization):

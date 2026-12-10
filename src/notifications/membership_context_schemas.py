@@ -52,6 +52,19 @@ class MembershipOfflineJoinedContext(BaseNotificationContext):
     plan_name: str
 
 
+class MembershipJoinedContext(BaseNotificationContext):
+    """Context for MEMBERSHIP_JOINED notification (to org staff: an application completed)."""
+
+    organization_id: str
+    organization_name: str
+    member_id: str
+    member_name: str
+    member_email: str
+    tier_name: str
+    plan_name: t.NotRequired[str | None]
+    application_id: str
+
+
 class MemberRecordLinkedContext(BaseNotificationContext):
     """Context for MEMBER_RECORD_LINKED notification (to the person whose account was linked)."""
 

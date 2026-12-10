@@ -1,0 +1,15 @@
+{% load i18n %}{% trans "New Member" %}
+
+{% if context.tier_name %}{% blocktranslate with name=context.member_name org=context.organization_name tier=context.tier_name %}{{ name }} joined {{ org }} ({{ tier }}).{% endblocktranslate %}{% else %}{% blocktranslate with name=context.member_name org=context.organization_name %}{{ name }} joined {{ org }}.{% endblocktranslate %}{% endif %}
+
+{% trans "Name:" %} {{ context.member_name }}
+{% trans "Email:" %} {{ context.member_email }}
+{% if context.tier_name %}{% trans "Tier:" %} {{ context.tier_name }}
+{% endif %}{% if context.plan_name %}{% trans "Plan:" %} {{ context.plan_name }}
+{% endif %}
+{% trans "View Members" %}:
+{{ context.frontend_url }}
+
+{% trans "This is an automated notification from your organization management system." %}
+
+{% include "notifications/email/_footer.txt" %}

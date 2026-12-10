@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import typing as t
@@ -16,6 +17,7 @@ from django.utils.translation import gettext as _
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from common.utils import get_or_create_with_race_protection, update_or_create_with_race_protection
+from events import suppression
 from events.models import (
     MembershipRecord,
     MembershipSubscription,
@@ -26,6 +28,7 @@ from events.models import (
     OrganizationMembershipRequest,
 )
 from events.service import member_register_service
+from events.service.member_register_linking import notify_membership_granted
 from events.utils.membership_access import is_eligible_status, is_own_tier_paid_start
 from events.utils.subscription_payment import is_never_paid_offline
 from notifications.enums import NotificationType
@@ -35,6 +38,7 @@ from webhooks.service import org_events
 
 from .enums import TERMINAL_REJECTION_CODES, MembershipNextStep, MembershipReasonCode, Reasons
 from .gates import MEMBERSHIP_ELIGIBILITY_GATES, BaseMembershipEligibilityGate
+from .notifications import notify_membership_joined, notify_membership_request_created
 from .resolvers import resolve_membership_questionnaire
 from .types import MembershipApplicationIneligibleError, MembershipEligibility
 
@@ -356,7 +360,11 @@ def advance_application(
                 if application.plan_id is None and own is not None and is_eligible_status(own.status):
                     _complete_free_application(application)
             elif application.plan_id is None and application.tier_id is not None:
-                _complete_free_application(application)
+                member, joined = _complete_free_application(application)
+                if joined:
+                    # One notice per party (#1807): the applicant gets MEMBERSHIP_GRANTED, staff get MEMBERSHIP_JOINED.
+                    transaction.on_commit(lambda: notify_membership_granted(member))
+                    notify_membership_joined(application, member)
             elif application.plan is not None:
                 if (
                     application.plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE
@@ -366,11 +374,15 @@ def advance_application(
                     # not mint a subscription or ask an existing member to pay.
                     # Opens the awaiting-payment subscription and links/approves the row; the verdict
                     # is recomputed so the caller sees WAIT_FOR_OFFLINE_PAYMENT, not allowed-with-no-step.
-                    # Self-serve (approval is off): nobody accepted anything, and staff already saw the application,
-                    # so no "accepted" lead and no staff notice (``member_facing`` would add one); the gates above
+                    # Self-serve (approval is off): nobody accepted anything, so no "accepted" lead. Staff get the
+                    # offline-joined notice from ``member_facing`` (no decision by staff yet); the gates above
                     # already require the plan to be on sale.
                     open_offline_subscription(
-                        application.plan, application.user, application=application, application_accepted=False
+                        application.plan,
+                        application.user,
+                        application=application,
+                        member_facing=True,
+                        application_accepted=False,
                     )
                     eligibility = MembershipEligibilityService(
                         user=application.user,
@@ -487,7 +499,11 @@ def apply_for_membership(
             if update_fields:
                 application.save(update_fields=[*update_fields, "updated_at"])
 
-    return advance_application(application)
+    application, eligibility = advance_application(application)
+    if created and application.status == OrganizationMembershipRequest.Status.PENDING:
+        # Only when staff must still decide. A completed or approved outcome has its own notice (#1807).
+        notify_membership_request_created(application)
+    return application, eligibility
 
 
 def cancel_application(application: OrganizationMembershipRequest) -> OrganizationMembershipRequest:
@@ -588,8 +604,11 @@ def _validate_questionnaire_submission(
         raise ValidationError(_("Invalid questionnaire submission."))
 
 
-def _complete_free_application(application: OrganizationMembershipRequest) -> None:
+def _complete_free_application(application: OrganizationMembershipRequest) -> tuple[OrganizationMember, bool]:
     """Materialize the OrganizationMember for a free-path application and mark COMPLETED.
+
+    Returns the member and whether the person joined now (no ACTIVE row before). When they joined, the
+    post_save MEMBERSHIP_GRANTED is suppressed: the caller sends the single notice.
 
     Precondition: ``application.tier_id`` must be set. Callers are responsible
     for routing tier-less applications through the staff-approval path instead.
@@ -651,10 +670,14 @@ def _complete_free_application(application: OrganizationMembershipRequest) -> No
             ),
         )
 
-    with member_register_service.record_source(
-        MembershipRecord.Source.APPLICATION, questionnaire_submission=application.questionnaire_submission
+    joined = existing is None or existing.status != OrganizationMember.MembershipStatus.ACTIVE
+    with (
+        member_register_service.record_source(
+            MembershipRecord.Source.APPLICATION, questionnaire_submission=application.questionnaire_submission
+        ),
+        suppression.suppress_membership_granted() if joined else contextlib.nullcontext(),
     ):
-        update_or_create_with_race_protection(
+        member, _created = update_or_create_with_race_protection(
             OrganizationMember,
             {"organization": application.organization, "user": application.user},
             {
@@ -664,3 +687,4 @@ def _complete_free_application(application: OrganizationMembershipRequest) -> No
         )
     application.status = OrganizationMembershipRequest.Status.COMPLETED
     application.save(update_fields=["status", "updated_at"])
+    return member, joined

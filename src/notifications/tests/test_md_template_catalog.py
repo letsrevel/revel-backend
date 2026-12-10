@@ -23,7 +23,9 @@ def test_whole_sentence_template_is_translated_with_natural_word_order() -> None
     context = {"requester_name": "Ada", "organization_name": "Chess Club", "frontend_url": "https://example.test/r"}
     with override("de"):
         rendered = render_to_string("notifications/in_app/membership_request_created.md", {"context": context})
-    assert "**Ada** hat eine Mitgliedschaft bei **Chess Club** beantragt." in rendered
+    assert (
+        "**Ada** hat sich um die Mitgliedschaft bei **Chess Club** beworben und wartet auf deine Prüfung." in rendered
+    )
 
 
 def test_contextual_single_word_is_translated() -> None:

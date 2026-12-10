@@ -22,6 +22,7 @@ from events.models import (
     OrganizationQuestionnaire,
     OrganizationStaff,
 )
+from events.service.membership_manager.notifications import notify_membership_request_created
 from notifications.enums import NotificationType
 from questionnaires.models import Questionnaire, QuestionnaireSubmission
 
@@ -55,7 +56,9 @@ def test_membership_request_respects_staff_preference(
 
     with patch("notifications.signals.notification_requested.send") as send_mock:
         with django_capture_on_commit_callbacks(execute=True):
-            OrganizationMembershipRequest.objects.create(organization=organization, user=member_user)
+            application = OrganizationMembershipRequest.objects.create(organization=organization, user=member_user)
+            # The service sends it once the outcome is known, no longer a post_save signal (#1807).
+            notify_membership_request_created(application)
 
     assert _was_notified(send_mock, NotificationType.MEMBERSHIP_REQUEST_CREATED, organization.owner) is enabled
 

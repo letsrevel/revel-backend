@@ -94,6 +94,8 @@ class NotificationType(TextChoices):
     MEMBER_RECORD_LINKED = "member_record_linked", _("Member register entry linked")
     # Staff heads-up: someone joined an offline plan directly (no application) and now owes a payment
     MEMBERSHIP_OFFLINE_JOINED = "membership_offline_joined", _("Offline membership joined")
+    # Staff heads-up: an application completed and the person is now a member (free join or first payment, #1807)
+    MEMBERSHIP_JOINED = "membership_joined", _("Member joined")
     # Staff heads-up: a register entry was linked to an account by verified-email match (#1319)
     STAFF_MEMBER_RECORD_AUTO_LINKED = "staff_member_record_auto_linked", _("Member record linked")
 

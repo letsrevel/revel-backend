@@ -142,7 +142,7 @@ def test_first_payment_receipt_for_upgrading_member_has_new_period_end(
     assert receipts[0]["context"]["period_end"] == sub.current_period_end.date().isoformat()
 
 
-def test_self_serve_apply_is_not_an_acceptance_and_no_staff_notice(
+def test_self_serve_apply_is_not_an_acceptance_and_staff_get_one_notice(
     tier: MembershipTier,
     org: Organization,
     nonmember_user: RevelUser,
@@ -159,8 +159,9 @@ def test_self_serve_apply_is_not_an_acceptance_and_no_staff_notice(
         )
 
     assert response.status_code == 201, response.content
-    # Staff hear about the application itself, never a second "joined offline" notice.
-    assert NotificationType.MEMBERSHIP_OFFLINE_JOINED not in _types(sent)
+    # #1807: staff get the one "joined offline" notice, never a request notice too.
+    assert _types(sent).count(NotificationType.MEMBERSHIP_OFFLINE_JOINED) == 1
+    assert NotificationType.MEMBERSHIP_REQUEST_CREATED not in _types(sent)
     requested = next(c for c in sent if c["type"] == NotificationType.MEMBERSHIP_PAYMENT_REQUESTED)
     assert requested["context"]["application_accepted"] is False
     assert requested["context"]["payment_window_days"] == APPLICATION_PAYMENT_WINDOW_DAYS
