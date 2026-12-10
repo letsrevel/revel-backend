@@ -636,7 +636,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "text",
         "visibility",
     ),
-    "update_potluck_item": ("confirm", "event_id", "item_id", "item_type", "name", "note", "quantity"),
+    "update_potluck_item": ("event_id", "item_id", "item_type", "name", "note", "quantity"),
     "update_questionnaire": (
         "can_retake_after",
         "confirm",

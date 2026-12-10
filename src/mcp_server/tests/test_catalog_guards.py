@@ -94,8 +94,8 @@ EVAL_PROPERTIES: frozenset[str] = frozenset(
     {"score", "evaluation", "evaluation_result", "submission", "submissions", "answers", "pending_evaluations_count"}
 )
 
-#: PUT tools whose every save notifies people again, so a retry is not free.
-NOTIFYING_UPDATES: frozenset[str] = frozenset({"update_potluck_item"})
+#: PUT tools whose every save notifies people again, so a retry is not free. None since #1806.
+NOTIFYING_UPDATES: frozenset[str] = frozenset()
 
 #: The delete, clear, unassign and remove tools (#1762): all destructive, all confirm=always;
 #: a preview read where an app-token read of the target exists.
@@ -146,7 +146,6 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "update_series_recurrence",
         "update_organization",
         "update_organization_resource",
-        "update_potluck_item",
         "set_questionnaire_events",
         "set_questionnaire_series",
         *DELETE_TOOLS,

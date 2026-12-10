@@ -45,23 +45,7 @@ class PotluckController(UserAwareController):
         what you've claimed.
         """
         event = self.get_object_or_exception(self.get_event_queryset(include_past=True), pk=event_id)
-        user_id = self.user().id
-        return (
-            PotluckItem.objects.filter(event=event)
-            .annotate(
-                is_assigned=Case(
-                    When(assignee_id__isnull=False, then=Value(True)),
-                    default=Value(False),
-                    output_field=BooleanField(),
-                ),
-                is_owned=Case(
-                    When(assignee_id=user_id, then=Value(True)),
-                    default=Value(False),
-                    output_field=BooleanField(),
-                ),
-            )
-            .distinct()
-        )
+        return self._with_flags(PotluckItem.objects.filter(event=event)).distinct()
 
     @route.post(
         "/",
@@ -100,7 +84,9 @@ class PotluckController(UserAwareController):
         """
         event = self.get_event(event_id)
         potluck_item = self.get_object_or_exception(PotluckItem, id=item_id, event=event)
-        return update_db_instance(potluck_item, payload)  # type: ignore[no-any-return]
+        update_db_instance(potluck_item, payload)
+        # ``update_db_instance`` returns a bare row: re-read it with the flags the list route sets (#1808).
+        return self._with_flags(PotluckItem.objects.filter(pk=item_id)).get()
 
     @route.delete(
         "/{item_id}",
@@ -152,6 +138,22 @@ class PotluckController(UserAwareController):
         event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
         potluck_item = get_object_or_404(PotluckItem, id=item_id, event=event, assignee=self.user())
         return potluck_service.unclaim_potluck_item(potluck_item)
+
+    def _with_flags(self, items: QuerySet[PotluckItem]) -> QuerySet[PotluckItem]:
+        """Annotate ``is_assigned`` (anyone holds it) and ``is_owned`` (the caller holds it)."""
+        user_id = self.user().id
+        return items.annotate(
+            is_assigned=Case(
+                When(assignee_id__isnull=False, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            is_owned=Case(
+                When(assignee_id=user_id, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+        )
 
     def get_event_queryset(self, include_past: bool = False) -> QuerySet[Event]:
         """Get the event queryset."""

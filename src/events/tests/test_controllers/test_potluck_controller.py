@@ -253,3 +253,28 @@ class TestCreatePotluckItemPermissions:
         payload = {"name": "Salad", "item_type": "food"}
         response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
         assert response.status_code == 403
+
+
+class TestPotluckUpdateFlags:
+    """The PUT response carries the same ``is_assigned`` / ``is_owned`` flags as the list (#1808)."""
+
+    def test_update_claimed_item_reports_flags_per_caller(
+        self,
+        organization_owner_client: Client,
+        nonmember_client: Client,
+        event: Event,
+        nonmember_user: RevelUser,
+    ) -> None:
+        models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
+        item = PotluckItem.objects.create(
+            event=event, name="Salad", item_type="food", assignee=nonmember_user, created_by=nonmember_user
+        )
+        url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": item.id})
+        payload = orjson.dumps({"name": "Pasta", "item_type": "food"})
+
+        organizer = organization_owner_client.put(url, data=payload, content_type="application/json").json()
+        assert organizer["name"] == "Pasta"
+        assert organizer["is_assigned"] is True and organizer["is_owned"] is False
+
+        assignee = nonmember_client.put(url, data=payload, content_type="application/json").json()
+        assert assignee["is_assigned"] is True and assignee["is_owned"] is True

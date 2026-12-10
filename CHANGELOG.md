@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing a potluck item no longer sends a claimed or unclaimed notice. Only a change of assignee notifies. The update response now carries correct `is_assigned` and `is_owned` flags, so the MCP `update_potluck_item` tool needs no `confirm` and returns both flags. (#1806, #1808)
+
 ## [3.12.0] - 2026-12-10
 
 ### Added

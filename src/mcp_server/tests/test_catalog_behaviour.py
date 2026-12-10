@@ -274,12 +274,6 @@ CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
         "resource_id": w.resource,
         "visibility": "public",
     },
-    "update_potluck_item": lambda w: {
-        "event_id": w.open_event,
-        "item_id": w.potluck_item,
-        "name": "Pasta",
-        "item_type": "food",
-    },
     "set_questionnaire_events": lambda w: {"org_questionnaire_id": w.questionnaire, "event_ids": [w.event]},
     "set_questionnaire_series": lambda w: {"org_questionnaire_id": w.questionnaire, "event_series_ids": [w.series]},
     "send_announcement": lambda w: {"slug": w.org.slug, "announcement_id": w.announcement},
