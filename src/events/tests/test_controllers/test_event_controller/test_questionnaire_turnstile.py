@@ -102,8 +102,10 @@ def test_good_token_submits(
 
 
 def test_no_token_needed_when_turnstile_is_off(
-    nonmember_client: Client, public_event: Event, event_questionnaire: Questionnaire
+    nonmember_client: Client, public_event: Event, event_questionnaire: Questionnaire, settings: t.Any
 ) -> None:
+    settings.TURNSTILE_SITE_KEY = ""
+    settings.TURNSTILE_SECRET_KEY = ""
     response = nonmember_client.post(
         _url(public_event, event_questionnaire), data=_body(event_questionnaire), content_type="application/json"
     )
@@ -121,20 +123,24 @@ def test_draft_save_needs_no_token(
     assert response.status_code == 200, response.content
 
 
-def test_non_jwt_bearer_cannot_answer(public_event: Event, event_questionnaire: Questionnaire) -> None:
-    """A non-JWT bearer (the shape of an OAuth app token) is refused."""
-    response = Client().post(
-        _url(public_event, event_questionnaire),
-        data=_body(event_questionnaire),
-        content_type="application/json",
-        HTTP_AUTHORIZATION="Bearer " + "a" * 30,
-    )
-    assert response.status_code == 401
-    assert QuestionnaireSubmission.objects.count() == 0
-
-
 @pytest.mark.parametrize("url_name", ["submit_questionnaire", "submit_membership_questionnaire"])
 def test_answer_routes_are_session_only(url_name: str) -> None:
     """Pin the auth class: ``ScopedJWTAuth`` or ``OptionalAuth`` would let app tokens or anonymous callers answer."""
     op = next(o for o in path_view_for(url_name).operations if "POST" in o.methods)
     assert [type(a) for a in op.auth_callbacks] == [I18nJWTAuth]
+
+
+def test_draft_cannot_become_ready_without_a_token(
+    nonmember_client: Client, public_event: Event, event_questionnaire: Questionnaire, turnstile_on: t.Any
+) -> None:
+    """A tokenless draft is saved, but finalizing it without a token is refused and the draft stays a draft."""
+    url = _url(public_event, event_questionnaire)
+    draft = nonmember_client.post(url, data=_body(event_questionnaire, status="draft"), content_type="application/json")
+    assert draft.status_code == 200, draft.content
+
+    ready = nonmember_client.post(url, data=_body(event_questionnaire), content_type="application/json")
+
+    assert ready.status_code == 400
+    assert ready.json() == {"detail": BOT_MESSAGE}
+    statuses = list(QuestionnaireSubmission.objects.values_list("status", flat=True))
+    assert statuses == [QuestionnaireSubmission.QuestionnaireSubmissionStatus.DRAFT]

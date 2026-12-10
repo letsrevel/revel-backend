@@ -11,6 +11,7 @@ from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.exceptions import TurnstileFailedError
 from accounts.models import RevelUser
 from events.models import MembershipTier, Organization, OrganizationQuestionnaire
 from questionnaires.models import (
@@ -614,3 +615,47 @@ def test_draft_save_needs_no_token(
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
+
+
+def test_draft_cannot_become_ready_without_a_token(
+    nonmember_client: Client,
+    organization: Organization,
+    membership_questionnaire: Questionnaire,
+    turnstile_on: t.Any,
+) -> None:
+    """A tokenless draft is saved, but finalizing it without a token is refused and the draft stays a draft."""
+    url = _submit_url(organization, membership_questionnaire.pk)
+    draft = nonmember_client.post(
+        url, data=_payload(membership_questionnaire, status="draft"), content_type="application/json"
+    )
+    assert draft.status_code == 200, draft.content
+
+    ready = nonmember_client.post(url, data=_payload(membership_questionnaire), content_type="application/json")
+
+    assert ready.status_code == 400
+    assert ready.json() == {"detail": "Bot verification failed. Please try again."}
+    statuses = list(QuestionnaireSubmission.objects.values_list("status", flat=True))
+    assert statuses == [QuestionnaireSubmission.QuestionnaireSubmissionStatus.DRAFT]
+
+
+@patch(
+    "accounts.service.turnstile.verify_turnstile",
+    side_effect=TurnstileFailedError("Bot verification failed. Please try again."),
+)
+def test_submit_with_rejected_token_returns_400(
+    mock_verify: MagicMock,
+    nonmember_client: Client,
+    organization: Organization,
+    membership_questionnaire: Questionnaire,
+    turnstile_on: t.Any,
+) -> None:
+    body = orjson.loads(_payload(membership_questionnaire))
+    body["turnstile_token"] = "bad"
+    response = nonmember_client.post(
+        _submit_url(organization, membership_questionnaire.pk),
+        data=orjson.dumps(body),
+        content_type="application/json",
+    )
+    assert response.status_code == 400
+    mock_verify.assert_called_once()
+    assert QuestionnaireSubmission.objects.count() == 0
