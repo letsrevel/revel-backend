@@ -11,6 +11,7 @@ unaffected.
 
 import dataclasses
 import datetime
+from contextlib import nullcontext
 from decimal import Decimal
 
 import structlog
@@ -32,12 +33,14 @@ from events.models import (
 )
 from events.service import member_register_service
 from events.service.blacklist_service import check_user_hard_blacklisted
+from events.service.member_register_linking import notify_membership_granted
 from events.service.subscription.notifications import _dispatch_renewal_succeeded
 from events.service.subscription.offline import (
     activate_on_first_payment,
     refuse_blacklisted_first_payment,
 )
 from events.service.subscription.sales import ensure_plan_sales_capacity
+from events.suppression import suppress_membership_granted
 from events.utils.membership_access import banned_memberships, is_awaiting_payment_status, is_cancelled_status
 from events.utils.subscription_payment import is_never_paid_offline
 from events.utils.subscription_periods import calculate_period_end, starts_mid_period
@@ -231,8 +234,16 @@ def create_subscription(
     is_free = plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.FREE
     held_member: bool | None = None
     if is_free:
-        with member_register_service.record_source(MembershipRecord.Source.SUBSCRIPTION):
-            update_or_create_with_race_protection(
+        # A new row gets MEMBERSHIP_GRANTED from the post_save signal. A CANCELLED or never-paid held row made ACTIVE
+        # again gets no signal notice, so it gets the one welcome here (#1807); the card-update notice stays silent.
+        # ponytail: unlocked read; a row created concurrently between it and the write gets no welcome (as on main).
+        prior = OrganizationMember.objects.filter(organization=organization, user=user).first()
+        revived = prior is not None and (is_cancelled_status(prior.status) or is_awaiting_payment_status(prior.status))
+        with (
+            member_register_service.record_source(MembershipRecord.Source.SUBSCRIPTION),
+            suppress_membership_granted() if revived else nullcontext(),
+        ):
+            free_member, _created = update_or_create_with_race_protection(
                 OrganizationMember,
                 {"organization": organization, "user": user},
                 {
@@ -240,6 +251,8 @@ def create_subscription(
                     "status": OrganizationMember.MembershipStatus.ACTIVE,
                 },
             )
+        if revived:
+            transaction.on_commit(lambda: notify_membership_granted(free_member))
     elif plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE:
         held_member = _hold_member_awaiting_payment(plan, user)
 

@@ -56,12 +56,13 @@ The following notification types are supported across all channels:
 | `membership_removed` | User was removed from an organization |
 | `membership_request_approved` | Membership request was approved |
 | `membership_request_rejected` | Membership request was rejected |
-| `membership_request_created` | Someone requested membership (staff notification) |
+| `membership_request_created` | Someone applied for membership and the application waits for a staff decision (staff notification). Not sent when the application completes or is approved at once |
 | `membership_granted` | User was granted membership directly |
 | `membership_card_updated` | The member's tier changed, so the wallet card needs re-adding |
 | `membership_payment_requested` | A membership on an offline plan is awaiting payment (to the member). Transactional and mandatory |
 | `membership_invitation_received` | Staff invited the user's account to become a member; it carries the personal accept link (valid 14 days). Delivered immediately, can be turned off |
-| `membership_offline_joined` | Staff heads-up: someone joined an offline plan directly and now owes a payment |
+| `membership_offline_joined` | Staff heads-up: someone joined an offline plan (directly, or through an application no staff member decided) and now owes a payment |
+| `membership_joined` | Staff heads-up: an application completed and the person is now a member (free tier at once, or the first payment of a free or online plan). Sent only on a first join (no member row before): not for an offline plan, a plan change, or a revival of a CANCELLED member |
 | `member_record_linked` | To the person: a verified email linked their account to an organization's member-register entries and they now hold an ACTIVE membership there (one per organization; replaces `membership_granted` on this path). Links to the organization page. See [Member register](member-register.md) |
 | `staff_member_record_auto_linked` | Staff heads-up: a member-register entry was linked to an account by verified-email match. See [Member register](member-register.md) |
 

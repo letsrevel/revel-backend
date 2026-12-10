@@ -203,6 +203,21 @@ class MembershipOfflineJoinedTemplate(NotificationTemplate):
         return _("New member awaiting payment: %(org)s") % {"org": notification.context.get("organization_name", "")}
 
 
+class MembershipJoinedTemplate(NotificationTemplate):
+    """Template for MEMBERSHIP_JOINED notification (to organizers)."""
+
+    def get_in_app_title(self, notification: Notification) -> str:
+        """Get title for in-app display."""
+        return _("%(user)s joined %(org)s") % {
+            "user": notification.context.get("member_name", ""),
+            "org": notification.context.get("organization_name", ""),
+        }
+
+    def get_email_subject(self, notification: Notification) -> str:
+        """Get email subject."""
+        return _("New member: %(org)s") % {"org": notification.context.get("organization_name", "")}
+
+
 class MembershipRequestCreatedTemplate(NotificationTemplate):
     """Template for MEMBERSHIP_REQUEST_CREATED notification (to organizers)."""
 
@@ -210,12 +225,15 @@ class MembershipRequestCreatedTemplate(NotificationTemplate):
         """Get title for in-app display."""
         requester_name = notification.context.get("requester_name", "")
         org_name = notification.context.get("organization_name", "")
-        return _("%(user)s requested to join %(org)s") % {"user": requester_name, "org": org_name}
+        return _("%(user)s applied to join %(org)s and is waiting for your review") % {
+            "user": requester_name,
+            "org": org_name,
+        }
 
     def get_email_subject(self, notification: Notification) -> str:
         """Get email subject."""
         org_name = notification.context.get("organization_name", "")
-        return _("New membership request: %(org)s") % {"org": org_name}
+        return _("New membership application: %(org)s") % {"org": org_name}
 
 
 class MembershipRequestRejectedTemplate(NotificationTemplate):
@@ -254,6 +272,7 @@ register_template(NotificationType.MEMBERSHIP_PROMOTED, MembershipPromotedTempla
 register_template(NotificationType.MEMBERSHIP_REMOVED, MembershipRemovedTemplate())
 register_template(NotificationType.MEMBERSHIP_CARD_UPDATED, MembershipCardUpdatedTemplate())
 register_template(NotificationType.MEMBERSHIP_OFFLINE_JOINED, MembershipOfflineJoinedTemplate())
+register_template(NotificationType.MEMBERSHIP_JOINED, MembershipJoinedTemplate())
 register_template(NotificationType.MEMBERSHIP_REQUEST_CREATED, MembershipRequestCreatedTemplate())
 register_template(NotificationType.MEMBERSHIP_REQUEST_APPROVED, MembershipRequestApprovedTemplate())
 register_template(NotificationType.MEMBERSHIP_REQUEST_REJECTED, MembershipRequestRejectedTemplate())

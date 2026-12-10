@@ -1,8 +1,8 @@
-{% load i18n %}{% trans "New Membership Request" %}
+{% load i18n %}{% trans "New Membership Application" %}
 
-{% blocktranslate with name=context.requester_name org=context.organization_name %}{{ name }} has requested to join {{ org }}.{% endblocktranslate %}
+{% blocktranslate with name=context.requester_name org=context.organization_name %}{{ name }} applied to join {{ org }} and is waiting for your review.{% endblocktranslate %}
 
-{% trans "Request Details:" %}
+{% trans "Application Details:" %}
 {% trans "Name:" %} {{ context.requester_name }}
 {% trans "Email:" %} {{ context.requester_email }}
 {% if context.tier_name %}{% trans "Tier:" %} {{ context.tier_name }}
@@ -12,7 +12,7 @@
 {{ context.request_message }}
 {% endif %}
 
-{% trans "View and manage this request:" %}
+{% trans "Review this application:" %}
 {{ context.frontend_url }}
 
 {% trans "This is an automated notification from your organization management system." %}

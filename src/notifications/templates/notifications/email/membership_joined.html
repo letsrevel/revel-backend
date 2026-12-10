@@ -1,0 +1,20 @@
+{% extends "emails/base.html" %}
+{% load i18n %}
+{% block content %}
+<h2>{% trans "New Member" %}</h2>
+
+<p>{% if context.tier_name %}{% blocktranslate with name=context.member_name org=context.organization_name tier=context.tier_name %}<strong>{{ name }}</strong> joined <strong>{{ org }}</strong> ({{ tier }}).{% endblocktranslate %}{% else %}{% blocktranslate with name=context.member_name org=context.organization_name %}<strong>{{ name }}</strong> joined <strong>{{ org }}</strong>.{% endblocktranslate %}{% endif %}</p>
+
+<div class="card card--info">
+    <div class="info-row"><strong>{% trans "Name:" %}</strong> {{ context.member_name }}</div>
+    <div class="info-row"><strong>{% trans "Email:" %}</strong> {{ context.member_email }}</div>
+    {% if context.tier_name %}<div class="info-row"><strong>{% trans "Tier:" %}</strong> {{ context.tier_name }}</div>{% endif %}
+    {% if context.plan_name %}<div class="info-row"><strong>{% trans "Plan:" %}</strong> {{ context.plan_name }}</div>{% endif %}
+</div>
+
+<center>
+    <a href="{{ context.frontend_url }}" class="button">{% trans "View Members" %}</a>
+</center>
+
+<p style="color: #666; font-size: 12px;">{% trans "This is an automated notification from your organization management system." %}</p>
+{% endblock %}

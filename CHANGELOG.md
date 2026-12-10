@@ -32,6 +32,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
+- Notifications: a membership application now sends one notice for each party that matches the outcome (#1807).
+  - Staff get "applied to join" only when the application waits for their review.
+  - A free tier join sends staff the new "member joined" notice and the person one welcome notice.
+  - A paid or free plan sends "member joined" when the first payment completes the application, not at apply time.
+  - An offline plan sends staff only the "joined, awaiting payment" notice.
+  - "Member joined" goes only on a first join: the person had no member record in the organization before. A lapsed (cancelled) member who comes back is not a first join.
+  - A cancelled member made active again by a free tier or a free plan (also when staff create the free subscription) gets one welcome notice. On an online plan they get the payment receipt, as before.
+  - The outbound webhook `membership.request_created` is not changed.
 - Questionnaires: future occurrences of a recurring series keep their questionnaire when the questionnaire's event list is replaced (#1762).
   - The replace and assign responses list the same events as the questionnaire read.
 - Announcements: an announcement that the scheduler sends while someone unschedules it stays sent and cannot be sent twice (#1762).

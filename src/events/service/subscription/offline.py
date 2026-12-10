@@ -175,8 +175,8 @@ def open_offline_subscription(
         transaction.on_commit(
             lambda: dispatch_membership_payment_requested(subscription, application_accepted=application_accepted)
         )
-        if member_facing and application is None:
-            # A direct join (no application to approve): staff would otherwise never learn of it.
+        if member_facing and (application is None or application.decided_by_id is None):
+            # A direct join, or a self-serve application no staff decided: staff would otherwise never learn of it.
             transaction.on_commit(lambda: dispatch_membership_offline_joined(subscription))
     return subscription
 

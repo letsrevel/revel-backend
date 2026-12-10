@@ -33,6 +33,7 @@ from events.models import (
     OrganizationStaff,
     PermissionsSchema,
 )
+from events.service.membership_manager.notifications import notify_membership_request_created
 from events.service.user_note_transfer import transfer_record_note
 from events.utils.frontend_urls import frontend_base_url_for
 from events.utils.membership_access import active_member_refused_plan, banned_memberships
@@ -106,6 +107,7 @@ def create_membership_request(
     if not created:
         raise PendingMembershipRequestExistsError
     org_events.emit_membership_request_created(application)
+    notify_membership_request_created(application)
     return application
 
 

@@ -307,8 +307,9 @@ Code: `src/events/service/subscription/offline.py`; predicates in
   refused (`refuse_blacklisted_first_payment`, 400).
 - **Notifications.** `MEMBERSHIP_PAYMENT_REQUESTED` goes to the member (mandatory
   type) and carries the plan's `effective_payment_instructions`;
-  `MEMBERSHIP_OFFLINE_JOINED` goes to staff when a member joins directly, i.e.
-  without an application that staff already saw.
+  `MEMBERSHIP_OFFLINE_JOINED` goes to staff when a member joins directly, or
+  through a self-serve application that no staff member decided (#1807). It is the
+  only staff notice for an offline apply: no `MEMBERSHIP_REQUEST_CREATED` too.
 - **Voiding the only payment.** `void_payment` / `update_payment` leave the row
   never-paid again; `revert_to_awaiting_payment` then holds the member as
   `AWAITING_PAYMENT` once more (only when `held_member` / the legacy heuristic
@@ -359,7 +360,7 @@ The offline join flow; see [Offline join flow](#offline-join-flow).
 
 | Function | Responsibility |
 |---|---|
-| `open_offline_subscription` | Idempotently opens the PENDING subscription of a user joining an OFFLINE plan, links/approves the originating application, and dispatches `MEMBERSHIP_PAYMENT_REQUESTED` (plus `MEMBERSHIP_OFFLINE_JOINED` to staff for direct member joins) on commit |
+| `open_offline_subscription` | Idempotently opens the PENDING subscription of a user joining an OFFLINE plan, links/approves the originating application, and dispatches `MEMBERSHIP_PAYMENT_REQUESTED` (plus `MEMBERSHIP_OFFLINE_JOINED` to staff for a direct join or a self-serve application no staff member decided) on commit |
 | `activate_on_first_payment` | Applies the first SUCCEEDED payment: `AWAITING_PAYMENT` member → ACTIVE (+ `MEMBERSHIP_GRANTED`), tier follows the plan, application settles COMPLETED |
 | `close_unpaid_offline` | After a never-paid OFFLINE row is terminalised: cancels its application and the member held for it |
 | `revert_to_awaiting_payment` | After a void leaves the row never-paid: member back to `AWAITING_PAYMENT` |
@@ -716,7 +717,7 @@ Telegram templates under `notifications/templates/notifications/{email,in_app,te
   the organization (the plan's `effective_payment_instructions`). Mandatory (cannot
   be opted out of) and transactional.
 - `MEMBERSHIP_OFFLINE_JOINED` — to org staff when a member joins an OFFLINE plan
-  directly, with no application that staff already handled.
+  directly, or through a self-serve application that no staff member decided.
 
 Two existing types gain variants for never-paid OFFLINE rows:
 `SUBSCRIPTION_EXPIRED` renders a `lapsed` branch when the 30-day sweep cancels an

@@ -3910,14 +3910,6 @@ msgid "Welcome to %(org)s - Request Approved"
 msgstr "Ti diamo il benvenuto in %(org)s - Richiesta approvata"
 
 #, python-format
-msgid "%(user)s requested to join %(org)s"
-msgstr "%(user)s ha richiesto di unirsi a %(org)s"
-
-#, python-format
-msgid "New membership request: %(org)s"
-msgstr "Nuova richiesta di iscrizione: %(org)s"
-
-#, python-format
 msgid "Membership Request Declined: %(org)s"
 msgstr "Richiesta di iscrizione rifiutata: %(org)s"
 
@@ -4705,24 +4697,11 @@ msgstr "Iscrizione rimossa"
 msgid "Request Approved"
 msgstr "Richiesta approvata"
 
-msgid "New Membership Request"
-msgstr "Nuova richiesta di iscrizione"
-
-#, python-format
-msgid ""
-"<strong>%(name)s</strong> has requested to join <strong>%(org)s</strong>."
-msgstr ""
-"<strong>%(name)s</strong> ha richiesto di unirsi a <strong>%(org)s</strong>."
-
 msgid ""
 "This is an automated notification from your organization management system."
 msgstr ""
 "Questa è una notifica automatica dal tuo sistema di gestione "
 "dell'organizzazione."
-
-#, python-format
-msgid "%(name)s has requested to join %(org)s."
-msgstr "%(name)s ha richiesto di unirsi a %(org)s."
 
 msgid "Request Declined"
 msgstr "Richiesta rifiutata"
@@ -8806,9 +8785,6 @@ msgstr ""
 msgid "Your verification for **%(org)s** was not approved at this time."
 msgstr "La tua verifica per **%(org)s** non è stata approvata al momento."
 
-msgid "**%(name)s** requested to join **%(org)s**."
-msgstr "**%(name)s** ha chiesto di iscriversi a **%(org)s**."
-
 msgid "**%(email)s** requested an invitation to **%(event)s**."
 msgstr "**%(email)s** ha richiesto un invito a **%(event)s**."
 
@@ -9576,3 +9552,76 @@ msgstr "Questa sede ha posti referenziati da biglietti o da una prenotazione att
 
 msgid "This questionnaire has submitted answers. Its questions, options and sections can no longer be deleted."
 msgstr "Questo questionario ha risposte inviate. Le sue domande, opzioni e sezioni non possono più essere eliminate."
+
+msgid "Member joined"
+msgstr "Nuovo membro"
+
+#, python-format
+msgid "%(user)s joined %(org)s"
+msgstr "%(user)s si è unito a %(org)s"
+
+#, python-format
+msgid "New member: %(org)s"
+msgstr "Nuovo membro: %(org)s"
+
+#, python-format
+msgid "%(user)s applied to join %(org)s and is waiting for your review"
+msgstr "%(user)s ha chiesto di unirsi a %(org)s ed è in attesa della tua revisione"
+
+#, python-format
+msgid "New membership application: %(org)s"
+msgstr "Nuova domanda di iscrizione: %(org)s"
+
+msgid "New Member"
+msgstr "Nuovo membro"
+
+#, python-format
+msgid "<strong>%(name)s</strong> joined <strong>%(org)s</strong> (%(tier)s)."
+msgstr "<strong>%(name)s</strong> si è unito a <strong>%(org)s</strong> (%(tier)s)."
+
+#, python-format
+msgid "<strong>%(name)s</strong> joined <strong>%(org)s</strong>."
+msgstr "<strong>%(name)s</strong> si è unito a <strong>%(org)s</strong>."
+
+#, python-format
+msgid "%(name)s joined %(org)s (%(tier)s)."
+msgstr "%(name)s si è unito a %(org)s (%(tier)s)."
+
+#, python-format
+msgid "%(name)s joined %(org)s."
+msgstr "%(name)s si è unito a %(org)s."
+
+#, python-format
+msgid "**%(name)s** joined **%(org)s** (%(tier)s)."
+msgstr "**%(name)s** si è unito a **%(org)s** (%(tier)s)."
+
+#, python-format
+msgid "**%(name)s** joined **%(org)s**."
+msgstr "**%(name)s** si è unito a **%(org)s**."
+
+msgid "View Members"
+msgstr "Visualizza i membri"
+
+msgid "New Membership Application"
+msgstr "Nuova domanda di iscrizione"
+
+#, python-format
+msgid "<strong>%(name)s</strong> applied to join <strong>%(org)s</strong> and is waiting for your review."
+msgstr "<strong>%(name)s</strong> ha chiesto di unirsi a <strong>%(org)s</strong> ed è in attesa della tua revisione."
+
+msgid "Application Details:"
+msgstr "Dettagli della domanda:"
+
+#, python-format
+msgid "%(name)s applied to join %(org)s and is waiting for your review."
+msgstr "%(name)s ha chiesto di unirsi a %(org)s ed è in attesa della tua revisione."
+
+msgid "Review this application:"
+msgstr "Esamina questa domanda:"
+
+#, python-format
+msgid "**%(name)s** applied to join **%(org)s** and is waiting for your review."
+msgstr "**%(name)s** ha chiesto di unirsi a **%(org)s** ed è in attesa della tua revisione."
+
+msgid "Review Application"
+msgstr "Esamina la domanda"

@@ -76,7 +76,7 @@ class TestCreateNotificationPreferences:
         assert DeliveryChannel.EMAIL in prefs.enabled_channels
 
         # But have 28 notification types disabled
-        assert len(prefs.notification_type_settings) == 28
+        assert len(prefs.notification_type_settings) == 29
 
         # Verify specific disabled types
         disabled_types = [
@@ -99,6 +99,7 @@ class TestCreateNotificationPreferences:
             NotificationType.MEMBERSHIP_INVITATION_RECEIVED,
             NotificationType.MEMBER_RECORD_LINKED,
             NotificationType.MEMBERSHIP_OFFLINE_JOINED,
+            NotificationType.MEMBERSHIP_JOINED,
             NotificationType.ORG_ANNOUNCEMENT,
         ]
 

@@ -16,7 +16,12 @@ neither money module grows a dependency on ``membership_manager``.
 
 from accounts.models import RevelUser
 from events.exceptions import AlreadyMemberError
-from events.models import MembershipSubscription, MembershipSubscriptionPlan, OrganizationMembershipRequest
+from events.models import (
+    MembershipSubscription,
+    MembershipSubscriptionPlan,
+    OrganizationMember,
+    OrganizationMembershipRequest,
+)
 from events.service.membership_manager import MembershipApplicationIneligibleError, MembershipEligibilityService
 from events.service.membership_manager.enums import MembershipReasonCode
 from events.service.subscription.core import create_subscription
@@ -125,6 +130,8 @@ def subscribe_to_plan(plan: MembershipSubscriptionPlan, user: RevelUser) -> tupl
     if payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE:
         # Opens the awaiting-payment subscription and links/approves the application itself.
         return open_offline_subscription(plan, user, application=application, member_facing=True), None
+    # Staff get MEMBERSHIP_JOINED only for a first join: no member row before (#1807). A rejoin is a revival.
+    first_join = not OrganizationMember.objects.filter(organization_id=plan.tier.organization_id, user=user).exists()
     if payment_method == MembershipSubscriptionPlan.PaymentMethod.FREE:
         subscription = create_subscription(plan, user)
     else:
@@ -137,7 +144,7 @@ def subscribe_to_plan(plan: MembershipSubscriptionPlan, user: RevelUser) -> tupl
         # this module back, so a top-level import would cycle.
         from events.service.subscription.stripe.sync import settle_originating_application
 
-        settle_originating_application(subscription)
+        settle_originating_application(subscription, announce_join=first_join)
     return subscription, checkout_url
 
 
