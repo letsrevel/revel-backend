@@ -1220,12 +1220,18 @@ The delete passes the codes linked to its targets, active or not (`discount_code
 `lock_for_cascade_delete(codes=...)`. It reads them after its tier and parent locks and locks them in its one
 pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns
 their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. A link to a deleted
-event or tier cannot appear after the read (those rows are locked `FOR UPDATE`). A link to a series cannot appear either: a scope
-write (`create_discount_code`, `update_discount_code`, the admin `DiscountCodeAdmin.save_model`) locks the affected
-series `FOR NO KEY UPDATE` first (`discount_code_service.lock_series_for_scope`), then the code row, then writes the
-M2M rows. The lock conflicts with the delete's series lock, so the write waits for the delete and then finds its
-target gone (400), or the delete waits for the write and then sees the link. Order: `EventSeries` (NO KEY) →
-`DiscountCode` → M2M rows. A scope-only edit locks the code row too, so it serializes with the delete's pass. The admin bulk delete takes one pass per row, so two concurrent bulk deletes that
+event or tier cannot appear after the read (those rows are locked `FOR UPDATE`). A link to a series cannot appear
+either. A scope write (`create_discount_code`, `update_discount_code`, the admin `DiscountCodeAdmin.save_model` when the
+scope changed) first takes the delete's locks on its targets, in the delete's order
+(`discount_code_service.lock_scope_targets`): the given `TicketTier` rows, the `EventSeries` rows (the given series and
+the series of the given events and tiers), then the given `Event` rows, each in pk order. Django has no `FOR KEY
+SHARE`, so tiers and events take `FOR NO KEY UPDATE` (it conflicts with the delete's `FOR UPDATE`). The series takes
+`FOR NO KEY UPDATE` too, never `FOR UPDATE`: an event duplicate takes `KEY SHARE` on it. Then the write locks the code
+row and writes the M2M rows. Order: `TicketTier` (NO KEY) → `EventSeries` (NO KEY) → `Event` (NO KEY) →
+`DiscountCode` → M2M rows. Without it the write would reach the tiers and events only through the commit-time foreign
+key check of the M2M insert, and would cross the delete's order and deadlock. A write that waited for a delete finds
+its target gone and answers 400 (the validation of `_set_m2m_relations` runs after the locks), not 500. A scope-only
+edit locks the code row too, so it serializes with the delete's pass. The admin bulk delete takes one pass per row, so two concurrent bulk deletes that
 share codes can deadlock too. So the delete order continues after the global order above: `DiscountCode` (one
 pass, pk order) → `EventRSVP` (pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
 calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP

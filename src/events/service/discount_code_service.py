@@ -68,30 +68,49 @@ def _set_m2m_relations(dc: DiscountCode, m2m_data: dict[str, list[UUID]]) -> Non
         getattr(dc, attr_name).set(scoped)
 
 
-def lock_series_for_scope(
+def lock_scope_targets(
     organization: Organization,
     *,
     series_ids: t.Collection[UUID] = (),
     event_ids: t.Collection[UUID] = (),
     tier_ids: t.Collection[UUID] = (),
 ) -> None:
-    """Lock, ``FOR NO KEY UPDATE``, the series that a discount code scope write points at (#1812).
+    """Lock the rows that a discount code scope write points at, in the delete lock order (#1812).
 
-    The scope targets are the given series, the series of the given events and the series of the events of the given
-    tiers. A series delete holds its series row ``FOR NO KEY UPDATE`` until commit. This lock conflicts with it, so
-    a scope write waits for the delete and then finds the target gone (the 400 of ``_set_m2m_relations``), or the
-    delete waits for the write and then sees the new link. A link to a series that is being deleted therefore cannot
-    appear after the delete read the codes. ``NO KEY`` keeps an event duplicate, which takes ``KEY SHARE`` on the
-    series, from waiting.
+    A delete of a tier, an event or a series holds those rows ``FOR UPDATE`` (tiers, events) and ``FOR NO KEY UPDATE``
+    (series) until commit, and takes them in the global order Tier -> EventSeries -> Event -> ... -> DiscountCode. A
+    scope write that reached the targets only through the commit-time foreign key check of the M2M insert would cross
+    that order and deadlock. This function takes the same locks, in the same order, before the code row is locked.
+    The locks conflict with the delete's locks, so the write waits for the delete and then finds its target gone (the
+    400 of ``_set_m2m_relations``), or the delete waits for the write and then sees the new link.
 
-    Lock order: EventSeries (NO KEY) -> DiscountCode row -> M2M rows. Call it before the code row lock and before
-    the M2M write. Only series of ``organization`` are locked.
+    Locks, each in pk order and only for rows of ``organization`` (tiers through their event):
+
+    1. the given ``TicketTier`` rows;
+    2. the ``EventSeries`` rows: the given series, the series of the given events and the series of the events of
+       the given tiers;
+    3. the given ``Event`` rows.
+
+    Django has no ``FOR KEY SHARE``, so tiers and events take ``FOR NO KEY UPDATE``: it conflicts with the delete's
+    ``FOR UPDATE`` and does not block the ``KEY SHARE`` of other writers. The series takes ``FOR NO KEY UPDATE``
+    and never plain ``FOR UPDATE``: an event duplicate takes ``KEY SHARE`` on the series and must not wait.
+
+    Lock order: TicketTier -> EventSeries -> Event -> DiscountCode row -> M2M rows. Call it before the code row lock,
+    before the insert and before ``_set_m2m_relations`` validates the targets.
     """
+    tier_pks = list(tier_ids)
+    event_pks = list(event_ids)
+    list(
+        TicketTier.objects.select_for_update(no_key=True, of=("self",))
+        .filter(pk__in=tier_pks, event__organization=organization)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
     series_pks = (
         Q(pk__in=list(series_ids))
-        | Q(pk__in=Event.objects.filter(pk__in=list(event_ids), event_series__isnull=False).values("event_series_id"))
+        | Q(pk__in=Event.objects.filter(pk__in=event_pks, event_series__isnull=False).values("event_series_id"))
         | Q(
-            pk__in=TicketTier.objects.filter(pk__in=list(tier_ids), event__event_series__isnull=False).values(
+            pk__in=TicketTier.objects.filter(pk__in=tier_pks, event__event_series__isnull=False).values(
                 "event__event_series_id"
             )
         )
@@ -99,6 +118,12 @@ def lock_series_for_scope(
     list(
         EventSeries.objects.select_for_update(no_key=True, of=("self",))
         .filter(series_pks, organization=organization)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    list(
+        Event.objects.select_for_update(no_key=True, of=("self",))
+        .filter(pk__in=event_pks, organization=organization)
         .order_by("pk")
         .values_list("pk", flat=True)
     )
@@ -151,7 +176,7 @@ def create_discount_code(
     data["code"] = data["code"].upper()
     # Always pop M2M keys (they aren't model fields); keep only truthy values for .set()
     m2m_data = {key: val for key in _M2M_FIELDS if (val := data.pop(key, None))}
-    lock_series_for_scope(
+    lock_scope_targets(
         organization,
         series_ids=m2m_data.get("series_ids", ()),
         event_ids=m2m_data.get("event_ids", ()),
@@ -198,9 +223,9 @@ def update_discount_code(
     # Pop M2M keys; treat explicit null as "clear relation"
     m2m_data = {key: (data.pop(key) or []) for key in _M2M_FIELDS if key in data}
 
-    # Lock order: series -> code row -> M2M write (#1812). A scope write waits for a delete of its targets.
+    # Lock order: tiers -> series -> events -> code row -> M2M write (#1812). A scope write waits for a delete.
     if any(m2m_data.values()):
-        lock_series_for_scope(
+        lock_scope_targets(
             dc.organization,
             series_ids=m2m_data.get("series_ids", ()),
             event_ids=m2m_data.get("event_ids", ()),
@@ -306,7 +331,7 @@ def deactivate_codes_orphaned_by_delete(
     in its one pk-ordered DiscountCode pass, with the codes whose uses it gives back. A link to a deleted event or
     tier cannot appear after that read: those rows are locked ``FOR UPDATE``, so the insert waits and then fails. A
     series is locked only ``FOR NO KEY UPDATE``, but every scope write locks the series it points at first
-    (``lock_series_for_scope``), so it waits for the delete too: a late link cannot appear.
+    (``lock_scope_targets``), so it waits for the delete too: a late link cannot appear.
 
     Call it after the guards and before the delete, with querysets evaluated against the pre-delete rows.
 
