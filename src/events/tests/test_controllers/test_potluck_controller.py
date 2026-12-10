@@ -1,4 +1,6 @@
+import typing as t
 from datetime import timedelta
+from unittest.mock import patch
 
 import orjson
 import pytest
@@ -253,3 +255,69 @@ class TestCreatePotluckItemPermissions:
         payload = {"name": "Salad", "item_type": "food"}
         response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
         assert response.status_code == 403
+
+
+class TestPotluckUpdateFlags:
+    """The PUT response carries the same ``is_assigned`` / ``is_owned`` flags as the list (#1808)."""
+
+    def test_update_claimed_item_reports_flags_per_caller(
+        self,
+        organization_owner_client: Client,
+        nonmember_client: Client,
+        event: Event,
+        nonmember_user: RevelUser,
+    ) -> None:
+        models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
+        item = PotluckItem.objects.create(
+            event=event, name="Salad", item_type="food", assignee=nonmember_user, created_by=nonmember_user
+        )
+        url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": item.id})
+        payload = orjson.dumps({"name": "Pasta", "item_type": "food"})
+
+        organizer = organization_owner_client.put(url, data=payload, content_type="application/json").json()
+        assert organizer["name"] == "Pasta"
+        assert organizer["is_assigned"] is True and organizer["is_owned"] is False
+
+        assignee = nonmember_client.put(url, data=payload, content_type="application/json").json()
+        assert assignee["is_assigned"] is True and assignee["is_owned"] is True
+
+    def test_put_route_sends_no_notice(
+        self,
+        organization_owner_client: Client,
+        event: Event,
+        nonmember_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
+    ) -> None:
+        """Going through the route (``update_db_instance``) must stay silent too, not only a direct save."""
+        item = PotluckItem.objects.create(
+            event=event, name="Salad", item_type="food", assignee=nonmember_user, created_by=nonmember_user
+        )
+        url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": item.id})
+        with (
+            patch("notifications.signals.potluck.notification_requested.send") as send_mock,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = organization_owner_client.put(
+                url, data=orjson.dumps({"name": "Pasta", "item_type": "food"}), content_type="application/json"
+            )
+        assert response.status_code == 200
+        send_mock.assert_not_called()
+
+    def test_create_claim_and_unclaim_report_flags(
+        self, nonmember_client: Client, event: Event, nonmember_user: RevelUser
+    ) -> None:
+        """Create-and-claim, claim and unclaim each return flags that match the stored row."""
+        event.potluck_open = True
+        event.save()
+        models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
+        create_url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
+        body = orjson.dumps({"name": "Chips", "item_type": "food", "claim": True})
+        created = nonmember_client.post(create_url, data=body, content_type="application/json").json()
+        assert created["is_assigned"] is True and created["is_owned"] is True
+
+        kwargs = {"event_id": event.id, "item_id": created["id"]}
+        unclaimed = nonmember_client.post(reverse("api:unclaim_potluck_item", kwargs=kwargs)).json()
+        assert unclaimed["is_assigned"] is False and unclaimed["is_owned"] is False
+
+        claimed = nonmember_client.post(reverse("api:claim_potluck_item", kwargs=kwargs)).json()
+        assert claimed["is_assigned"] is True and claimed["is_owned"] is True

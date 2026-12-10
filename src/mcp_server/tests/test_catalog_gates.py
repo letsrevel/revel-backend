@@ -371,21 +371,22 @@ def test_update_potluck_item_cannot_claim(world: World) -> None:
     PotluckItem.objects.filter(pk=item.pk).update(assignee=None)
     args = {"event_id": world.open_event, "item_id": world.potluck_item, "name": "Pasta", "item_type": "food"}
     assert "claim" not in tools.BY_NAME["update_potluck_item"].listing()["inputSchema"]["properties"]
-    result = world.mcp.call("update_potluck_item", {**args, "claim": True, "confirm": True})
+    result = world.mcp.call("update_potluck_item", {**args, "claim": True})
     assert result["isError"] is True
     assert PotluckItem.objects.get(pk=item.pk).name == "Salad"
-    ok(world.mcp, "update_potluck_item", {**args, "confirm": True})
+    ok(world.mcp, "update_potluck_item", args)
     updated = PotluckItem.objects.get(pk=item.pk)
     assert updated.name == "Pasta" and updated.assignee_id is None
 
 
-def test_update_potluck_item_hides_unannotated_flags(world: World) -> None:
-    """The PUT response is not annotated: on a claimed item it would say ``is_assigned: false``. The tool drops both."""
+def test_update_potluck_item_returns_flags_without_confirm(world: World) -> None:
+    """The PUT response carries real flags (#1808) and an edit is silent, so no confirm is needed (#1806)."""
     assert PotluckItem.objects.get(pk=world.potluck_item).assignee_id is not None
     args = {"event_id": world.open_event, "item_id": world.potluck_item, "name": "Pasta", "item_type": "food"}
-    out = ok(world.mcp, "update_potluck_item", {**args, "confirm": True})
+    out = ok(world.mcp, "update_potluck_item", args)
     assert out["name"] == "Pasta"
-    assert not {"is_assigned", "is_owned", "note"} & set(out)
+    assert out["is_assigned"] is True and out["is_owned"] is True
+    assert "note" not in out
 
 
 def test_list_potluck_items_names_no_person(world: World) -> None:
