@@ -123,7 +123,9 @@ def _delete_event_polls(sender: t.Any, instance: Event, **kwargs: t.Any) -> None
     the votes go with the event.
 
     A receiver covers every Event delete path: REST, MCP, an event series delete (``pre_delete``
-    fires for each event inside the collector), Django admin and the organization cascade.
+    fires for each event inside the collector), Django admin, and the events that an organization
+    cascade deletes. It covers only polls with an event: organization-level polls (no event) are
+    not deleted here (#1832).
 
     Lock order: this runs inside ``Event.delete()``, so after every lock the delete services take
     (``lock_for_cascade_delete``, the guards, the discount code locks). Its own order is
