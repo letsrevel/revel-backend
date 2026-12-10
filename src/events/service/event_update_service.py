@@ -32,8 +32,9 @@ from common.utils import update_db_instance
 from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
-from events.service import day_membership_service, series_pass_service
+from events.service import day_membership_service, event_series_service, series_pass_service
 from events.service.pending_checkout import lock_for_cascade_delete
+from events.service.sold_ticket_guard import EVENT_HAS_TICKETS_MESSAGE, refuse_delete_with_sold_tickets
 from events.service.waitlist_service import enqueue_waitlist_processing, revoke_all_pending_offers
 from events.suppression import suppress_event_notifications_to
 from events.tasks import materialize_series_pass_holders
@@ -168,43 +169,51 @@ def update_event(
         requested_by: The user performing the edit. They get no "Event
             Updated" for their own change (#1769); other staff still do.
         if_match: The ``If-Match`` header value, or ``None``. The compare runs under the event row lock,
-            after the pass and tier locks (lock order #1618). A mismatch raises ``PreconditionFailedError``.
+            after the pass, tier and target-series locks (lock order #1618, #1784). A mismatch raises
+            ``PreconditionFailedError``.
 
     Returns:
         The refreshed ``Event`` instance after the update.
     """
-    # Snapshot for occurrence diff. Comparing against ``model_dump`` gives
-    # us exactly the fields the client tried to set, which is what
-    # ``update_db_instance`` will write.
-    track_is_modified = event.occurrence_index is not None and not event.is_modified
-    pre_values: dict[str, t.Any] = {}
-    if track_is_modified:
-        payload_fields = set(payload.model_dump(exclude_unset=True).keys())
-        pre_values = {f: getattr(event, f, None) for f in payload_fields if hasattr(event, f)}
-
-    # Snapshot waitlist-relevant state before the update so we can detect
-    # capacity increases and waitlist_open True -> False transitions.
-    old_effective_capacity = event.effective_capacity
-    was_waitlist_open = event.waitlist_open
-    old_start, old_end = event.start, event.end
-
     if payload.series_pass_links:
         # The event save below locks the event row, so the pass and tier rows of the new links come first (#1618).
+        # The event itself is locked below, after the series: no event here.
         series_pass_service.lock_for_tier_links(
             {link.series_pass_id for link in payload.series_pass_links},
             {link.tier_id for link in payload.series_pass_links},
-            [event.pk],
+            [],
         )
+    # A move into a series must wait for a delete of that series, or the delete cascades the moved event (#1784).
+    event_series_service.lock_series_for_event_move(payload.event_series_id, event.organization_id)
 
     # Merge partial visibility toggles onto the stored blob rather than replacing
-    # it: naming one toggle must not silently re-enable the ones left out.
+    # it: naming one toggle must not silently re-enable the ones left out. Merge onto
+    # the locked row, not the instance the caller loaded earlier, or a concurrent
+    # toggle change is lost (#1783). The event lock comes after the tier locks (#1618).
+    locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+
+    # Snapshot waitlist-relevant state before the update so we can detect capacity increases and
+    # waitlist_open True -> False transitions. From the locked row: another edit may have committed since the load.
+    old_effective_capacity = locked.effective_capacity
+    was_waitlist_open = locked.waitlist_open
+    old_start, old_end = locked.start, locked.end
+
+    # Snapshot for occurrence diff, from the locked row too: a template propagation that committed since the
+    # caller loaded the event must not read as a change of this edit. Comparing against ``model_dump`` gives
+    # us exactly the fields the client tried to set, which is what ``update_db_instance`` will write.
+    track_is_modified = locked.occurrence_index is not None and not locked.is_modified
+    pre_values: dict[str, t.Any] = {}
+    if track_is_modified:
+        payload_fields = set(payload.model_dump(exclude_unset=True).keys())
+        pre_values = {f: getattr(locked, f, None) for f in payload_fields if hasattr(locked, f)}
+
     with suppress_event_notifications_to(requested_by.id if requested_by else None):
         updated_event = update_db_instance(
             event,
             payload,
             exclude={"series_pass_links"},
             if_match=if_match,
-            **build_visibility_settings_update(event.visibility_settings, payload),
+            **build_visibility_settings_update(locked.visibility_settings, payload),
         )
     _link_series_passes(updated_event, payload.series_pass_links)
 
@@ -422,14 +431,24 @@ SLUG_ALREADY_EXISTS_MESSAGE = _("An event with this slug already exists in your 
 
 @transaction.atomic
 def delete_event(event: models.Event) -> None:
-    """Delete an event; its PENDING tickets cascade, so their discount code uses are given back first.
+    """Delete an event with no tickets, or only PENDING ones; those cascade, so their discount code uses are given back.
 
     The open Stripe Checkout sessions of the cascaded PENDING payments are expired after commit. The
-    payments, tiers and the event are locked first, in the global lock order (``lock_for_cascade_delete``).
+    payments, tiers, the event and its tickets are locked first, in the global lock order
+    (``lock_for_cascade_delete``). The statuses are read under those locks, so no PENDING ticket can be confirmed
+    between the check and the delete.
+
+    Raises:
+        EventHasTicketsError: The event has an ACTIVE, CHECKED_IN or CANCELLED ticket (#1784). Its payments are
+            financial records we keep, so the organizer cancels the event instead.
     """
+    tickets = models.Ticket.objects.filter(event=event)
+    # lock_tickets: a ticket with no Payment row (an offline series pass) could otherwise become ACTIVE meanwhile.
     lock_for_cascade_delete(
-        models.Ticket.objects.filter(event=event),
+        tickets,
         tiers=models.TicketTier.objects.filter(event=event),
         parents=[models.Event.objects.filter(pk=event.pk)],
+        lock_tickets=True,
     )
+    refuse_delete_with_sold_tickets(tickets, EVENT_HAS_TICKETS_MESSAGE)
     event.delete()

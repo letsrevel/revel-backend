@@ -10,7 +10,7 @@ from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
 from common.controllers import UserAwareController
 from common.models import Tag
-from common.schema import TagSchema, ValidationErrorResponse
+from common.schema import ErrorDetail, TagSchema, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import WriteThrottle
 from common.thumbnails.service import delete_image_with_derivatives
@@ -54,7 +54,7 @@ class EventSeriesAdminController(UserAwareController):
     @route.delete(
         "/",
         url_name="delete_event_series",
-        response={204: None},
+        response={204: None, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), EventSeriesPermission("delete_event_series")],
     )
     def delete_event_series(self, series_id: UUID) -> tuple[int, None]:
@@ -62,8 +62,9 @@ class EventSeriesAdminController(UserAwareController):
 
         Removes the series and, by cascade, its events and their tickets. The open Stripe
         Checkout sessions of their pending checkouts are expired.
-        409s if any of the series' passes has a held-pass record (even a cancelled one) —
-        cancel or delete its passes first. Requires 'delete_event_series' permission
+        409s if an event of the series has an issued ticket (active, checked in or cancelled):
+        cancel those events instead. 409s if any of the series' passes has a held-pass record
+        (even a cancelled one) — cancel or delete its passes first. Requires 'delete_event_series' permission
         (typically organization owners only).
         """
         series = self.get_one(series_id)

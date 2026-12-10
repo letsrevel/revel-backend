@@ -21,6 +21,7 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
+from events.exceptions import EventHasTicketsError
 from events.models import Event, Organization, Payment, Ticket, TicketTier
 from events.models.discount_code import DiscountCode
 from events.service import (
@@ -471,18 +472,33 @@ class TestOrganizerCancelOnlineTicket:
 
 
 class TestCascadeDeletes:
-    def test_event_delete_releases_pending_keeps_confirmed(
+    def test_event_delete_releases_pending_uses(
         self, offline_tier: TicketTier, organization: Organization, user_a: RevelUser, user_b: RevelUser
     ) -> None:
         code = _code(organization, "EVTDEL")
         _reserve(offline_tier, user_a, code, with_payment=False)
-        (confirmed,) = _reserve(offline_tier, user_b, code, with_payment=False)
-        Ticket.objects.filter(pk=confirmed.pk).update(status=Ticket.TicketStatus.ACTIVE)
+        _reserve(offline_tier, user_b, code, with_payment=False)
         assert _used(code) == 2
 
         event_service.delete_event(offline_tier.event)
 
-        assert _used(code) == 1
+        assert _used(code) == 0
+
+    def test_event_delete_with_a_confirmed_ticket_is_refused_and_releases_nothing(
+        self, offline_tier: TicketTier, organization: Organization, user_a: RevelUser, user_b: RevelUser
+    ) -> None:
+        """A confirmed ticket refuses the delete (#1784): the pending use stays taken, nothing cascades."""
+        code = _code(organization, "EVTREF")
+        (pending,) = _reserve(offline_tier, user_a, code, with_payment=False)
+        (confirmed,) = _reserve(offline_tier, user_b, code, with_payment=False)
+        Ticket.objects.filter(pk=confirmed.pk).update(status=Ticket.TicketStatus.ACTIVE)
+        assert _used(code) == 2
+
+        with pytest.raises(EventHasTicketsError):
+            event_service.delete_event(offline_tier.event)
+
+        assert _used(code) == 2
+        assert Ticket.objects.filter(pk__in=[pending.pk, confirmed.pk]).count() == 2
 
     def test_account_deletion_releases_pending_uses(
         self, offline_tier: TicketTier, organization: Organization, user_a: RevelUser, user_b: RevelUser
@@ -499,9 +515,10 @@ class TestCascadeDeletes:
         assert _used(code) == 1
         assert not RevelUser.objects.filter(pk=user_a.pk).exists()
 
-    def test_user_cancelled_offline_ticket_not_released_twice_by_event_delete(
+    def test_user_cancelled_offline_ticket_is_not_released_again_by_a_refused_event_delete(
         self, offline_tier: TicketTier, organization: Organization, user_a: RevelUser, user_b: RevelUser
     ) -> None:
+        """A cancelled ticket refuses the event delete (#1784), so it can never be released a second time."""
         code = _code(organization, "CXLTHENDEL")
         (ticket,) = _reserve(offline_tier, user_a, code, with_payment=False)
         (sibling,) = _reserve(offline_tier, user_b, code, with_payment=False)
@@ -510,25 +527,37 @@ class TestCascadeDeletes:
 
         _user_cancel(ticket, user_a)
         assert _used(code) == 1
-        event_service.delete_event(offline_tier.event)
+        with pytest.raises(EventHasTicketsError):
+            event_service.delete_event(offline_tier.event)
 
-        # The cancelled ticket was already released; a second release would drop this to 0.
         assert _used(code) == 1
+        assert Ticket.objects.filter(pk=ticket.pk).exists()
 
     def test_unconfirmed_offline_ticket_is_released_once_by_event_delete(
         self, offline_tier: TicketTier, organization: Organization, user_a: RevelUser, user_b: RevelUser
     ) -> None:
         code = _code(organization, "UNCONFDEL")
         (ticket,) = _reserve(offline_tier, user_a, code, with_payment=False)
-        (confirmed,) = _reserve(offline_tier, user_b, code, with_payment=False)
-        Ticket.objects.filter(pk__in=[ticket.pk, confirmed.pk]).update(status=Ticket.TicketStatus.ACTIVE)
+        Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.ACTIVE)
+        # A pending ticket of another event keeps its use, so a double release would show.
+        other_event = Event.objects.create(organization=organization, name="Other", start=offline_tier.event.start)
+        other_tier = TicketTier.objects.create(
+            event=other_event,
+            name="Offline",
+            price=Decimal("20.00"),
+            currency="EUR",
+            payment_method=TicketTier.PaymentMethod.OFFLINE,
+            price_type=TicketTier.PriceType.FIXED,
+            total_quantity=10,
+        )
+        _reserve(other_tier, user_b, code, with_payment=False)
         assert _used(code) == 2
 
         ticket.refresh_from_db()
         ticket_service.unconfirm_ticket_payment(ticket)
         event_service.delete_event(offline_tier.event)
 
-        assert _used(code) == 1  # the unconfirmed ticket is released, the confirmed one keeps its use
+        assert _used(code) == 1  # the unconfirmed ticket is released once; the other event's use stays
 
     def test_cascade_release_lock_order_payment_tier_ticket_then_code(
         self, online_tier: TicketTier, organization: Organization, user_a: RevelUser

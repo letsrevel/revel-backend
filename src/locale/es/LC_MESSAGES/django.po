@@ -9507,3 +9507,9 @@ msgstr "Este tipo de entrada tiene entradas y no se puede eliminar. Pausa sus ve
 
 msgid "The retake cooldown cannot be negative."
 msgstr "La espera antes de un nuevo intento no puede ser negativa."
+
+msgid "This event has tickets and cannot be deleted. Cancel the event instead."
+msgstr "Este evento tiene entradas y no se puede eliminar. Cancela el evento en su lugar."
+
+msgid "This series has events with tickets and cannot be deleted. Cancel those events instead."
+msgstr "Esta serie tiene eventos con entradas y no se puede eliminar. Cancela esos eventos en su lugar."

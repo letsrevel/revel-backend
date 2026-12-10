@@ -13,6 +13,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 - MCP: public event, series, organization and reference reads, event revenue, ticket attribution and subscription metrics aggregates, waitlist settings, and the tier VAT exemption reason in tier results (#1762).
 
+### Changed
+
+- Events: `DELETE /api/event-admin/{event_id}` and `DELETE /api/event-series-admin/{series_id}/` refuse an event, or a series with an event, that has an active, checked-in or cancelled ticket, with a 409 that says to cancel the event instead (#1784).
+  - An event with no tickets, or only unfinished checkouts, is still deleted.
+  - The Django admin single and bulk deletes of events and series follow the same rule for every user.
+  - An organization delete is not guarded yet (#1797).
+  - The frontend must regenerate its API client.
+
 ### Fixed
 
 - Admin: an RSVP that staff add in the Django admin has source "staff", not "self".
@@ -24,6 +32,7 @@ Release authors: a release that the previous release's code cannot run against n
   - An expired approval after the deadline now gets `APPLICATION_DEADLINE_PASSED`; before, it got `QUESTIONNAIRE_MISSING`. The user stays denied.
 - Questionnaires: a negative retake cooldown is refused on create, update and in admin (#1791).
   - A stored negative value is set to zero.
+- Events: an event or series-template update without `If-Match` no longer drops a visibility toggle that another update changed at the same time (#1783).
 
 ## [3.11.1] - 2026-12-09
 

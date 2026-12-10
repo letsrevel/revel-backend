@@ -263,3 +263,56 @@ def test_update_slug_same_slug_no_collision(event: Event) -> None:
     original = event.slug
     updated = event_service.update_slug(event, original)
     assert updated.slug == original
+
+
+# ---------------------------------------------------------------------------
+# update_event — visibility merge reads the locked row (#1783)
+# ---------------------------------------------------------------------------
+
+
+def test_update_event_merges_visibility_onto_the_locked_row(event: Event) -> None:
+    """A toggle changed after the caller loaded the event is kept: the merge uses the locked row, not the instance."""
+    stale = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(visibility_settings={"show_attendee_count": False})
+    payload = EventEditSchema.model_validate(
+        {"visibility": event.visibility, "visibility_settings": {"show_capacity": False}}
+    )
+
+    event_service.update_event(stale, payload)
+
+    stored = Event.objects.get(pk=event.pk).visibility_settings
+    assert stored["show_attendee_count"] is False
+    assert stored["show_capacity"] is False
+
+
+def test_update_event_no_op_after_a_concurrent_propagation_keeps_occurrence_unmodified(event: Event) -> None:
+    """A template propagation that commits after the load is not this edit's change: ``is_modified`` stays False.
+
+    Propagation writes ``visibility_settings`` and leaves ``is_modified`` alone. The snapshot for the diff comes
+    from the locked row, so a no-op edit does not detach the occurrence from future propagation.
+    """
+    event.occurrence_index = 0
+    event.is_modified = False
+    event.save(update_fields=["occurrence_index", "is_modified"])
+    stale = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(visibility_settings={"show_attendee_count": False})
+    payload = EventEditSchema.model_validate({"visibility": event.visibility, "visibility_settings": {}})
+
+    updated = event_service.update_event(stale, payload)
+
+    assert updated.is_modified is False
+    assert Event.objects.get(pk=event.pk).visibility_settings["show_attendee_count"] is False
+
+
+def test_update_event_revokes_offers_when_the_waitlist_opened_after_the_load(event: Event) -> None:
+    """The waitlist snapshot comes from the locked row: a waitlist opened after the load, closed now, revokes offers."""
+    event.waitlist_open = False
+    event.save(update_fields=["waitlist_open"])
+    stale = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(waitlist_open=True)
+    payload = EventEditSchema.model_validate({"waitlist_open": False, "visibility": event.visibility})
+
+    with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as revoke_mock:
+        event_service.update_event(stale, payload)
+
+    revoke_mock.assert_called_once_with(event.id)

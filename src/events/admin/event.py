@@ -7,7 +7,7 @@ import uuid
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.utils import unquote
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
@@ -43,7 +43,7 @@ from events.admin.base import (
     frontend_url,
     view_on_revel_link,
 )
-from events.exceptions import EventRefundsStartedError, SeriesPassHasHoldersError
+from events.exceptions import EventHasTicketsError, EventRefundsStartedError, SeriesPassHasHoldersError
 from events.models.event import EventQuerySet
 from events.service import (
     day_membership_service,
@@ -52,6 +52,7 @@ from events.service import (
     pending_checkout,
     series_pass_service,
 )
+from events.service.sold_ticket_guard import EVENT_HAS_TICKETS_MESSAGE, SERIES_HAS_TICKETS_MESSAGE, sold_tickets
 from events.service.tokens import foreign_tier_ids
 
 
@@ -89,8 +90,27 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
         fields = list(super().get_readonly_fields(request, obj))
         return [*fields, "requires_ticket", "status"] if obj is not None else fields
 
+    def get_deleted_objects(
+        self, objs: t.Sequence[models.Event] | QuerySet[models.Event], request: HttpRequest
+    ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
+        """List an event with sold tickets as protected: the delete page and the bulk action refuse it (#1784).
+
+        A protected row makes Django refuse the whole bulk selection, so no part of it is deleted. This applies
+        to superusers too: there is no force delete.
+        """
+        deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
+        sold = sold_tickets(models.Ticket.objects.filter(event__in=list(objs)))
+        blocked = models.Event.objects.filter(pk__in=sold.values("event_id"))
+        return deleted, counts, perms_needed, [*protected, *(f"{e}: {EVENT_HAS_TICKETS_MESSAGE}" for e in blocked)]
+
     def delete_model(self, request: HttpRequest, obj: models.Event) -> None:
-        event_update_service.delete_event(obj)
+        # get_deleted_objects refuses an event with sold tickets first; this catches one sold in the meantime (#1784).
+        try:
+            event_update_service.delete_event(obj)
+        except EventHasTicketsError as exc:
+            # Raise, not a message: the request transaction rolls back (with the deletion LogEntry and, in the bulk
+            # action, the events deleted before this one), and no success message follows.
+            raise PermissionDenied(str(exc)) from exc
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.Event]) -> None:
         # Each delete_event locks only its own rows, so lock the rows of the whole selection in the global order
@@ -153,7 +173,7 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
     def changeform_view(
         self, request: HttpRequest, object_id: str | None = None, form_url: str = "", extra_context: t.Any = None
     ) -> t.Any:
-        """Lock the event's passes, tiers and the event, in the global order, before a change is validated (#1618).
+        """Lock the event's passes, tiers, target series and the event, in the global order, before a change (#1618).
 
         The submit writes the event and then its tier inlines, and its checks lock the event and then a tier. A new
         series pass link (``add_tier_links``) locks the pass, then the tier, then the event, so without this lock the
@@ -169,8 +189,14 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
                 series_pass_service.lock_for_tier_links(
                     set(models.SeriesPassTierLink.objects.filter(event=event).values_list("series_pass_id", flat=True)),
                     list(event.ticket_tiers.values_list("pk", flat=True)),
-                    [event.pk],
+                    [],
                 )
+                # The series that the form puts the event in comes before the event: a move must wait for a delete
+                # of that series, or the delete cascades the moved event (#1784).
+                event_series_service.lock_series_for_event_move(
+                    request.POST.get("event_series") or None, event.organization_id
+                )
+                series_pass_service.lock_for_tier_links((), (), [event.pk])
             return super().changeform_view(request, object_id, form_url, extra_context)
 
     def save_model(self, request: HttpRequest, obj: models.Event, form: t.Any, change: bool) -> None:
@@ -372,9 +398,21 @@ class EventSeriesAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin,
             return f"Visible through the event {event.name!r} ({event.get_visibility_display()})"
         return "Hidden: the organization is not public and no event of the series is visible to the public"
 
+    def get_deleted_objects(
+        self, objs: t.Sequence[models.EventSeries] | QuerySet[models.EventSeries], request: HttpRequest
+    ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
+        """List a series with an event that has sold tickets as protected, as for events (#1784)."""
+        deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
+        sold = sold_tickets(models.Ticket.objects.filter(event__event_series__in=list(objs)))
+        blocked = models.EventSeries.objects.filter(pk__in=sold.values("event__event_series_id"))
+        return deleted, counts, perms_needed, [*protected, *(f"{s}: {SERIES_HAS_TICKETS_MESSAGE}" for s in blocked)]
+
     def delete_model(self, request: HttpRequest, obj: models.EventSeries) -> None:
+        # get_deleted_objects refuses a series with sold tickets first; this catches one sold in the meantime (#1784).
         try:
             event_series_service.delete_event_series(obj)
+        except EventHasTicketsError as exc:
+            raise PermissionDenied(str(exc)) from exc
         except SeriesPassHasHoldersError as exc:
             self.message_user(request, str(exc), messages.ERROR)
 

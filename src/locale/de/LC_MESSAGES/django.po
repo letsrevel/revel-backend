@@ -9578,3 +9578,9 @@ msgstr "Diese Ticket-Stufe hat Tickets und kann nicht gelöscht werden. Pausiere
 
 msgid "The retake cooldown cannot be negative."
 msgstr "Die Wartezeit für eine Wiederholung darf nicht negativ sein."
+
+msgid "This event has tickets and cannot be deleted. Cancel the event instead."
+msgstr "Diese Veranstaltung hat Tickets und kann nicht gelöscht werden. Sage die Veranstaltung stattdessen ab."
+
+msgid "This series has events with tickets and cannot be deleted. Cancel those events instead."
+msgstr "Diese Reihe hat Veranstaltungen mit Tickets und kann nicht gelöscht werden. Sage stattdessen diese Veranstaltungen ab."

@@ -156,6 +156,10 @@ class TicketTierHasTicketsError(Exception):
     """Raised when deleting a TicketTier would remove tickets other than PENDING ones, and their payments (#1776)."""
 
 
+class EventHasTicketsError(Exception):
+    """Raised when deleting an event or a series would remove tickets other than PENDING ones (#1784)."""
+
+
 class MembershipTierInUseError(Exception):
     """Raised when deleting a MembershipTier would drop protected membership applications or subscriptions."""
 

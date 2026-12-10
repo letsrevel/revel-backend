@@ -518,7 +518,9 @@ def update_template(
     # Merge partial visibility toggles onto the template's stored blob instead of
     # replacing it, so an edit that names one toggle can't silently re-enable the
     # others — and so occurrences receive the merged value, not the partial one.
-    visibility_update = build_visibility_settings_update(template.visibility_settings, payload)
+    # Merge onto the locked row, not the loaded instance, or a concurrent toggle change is lost (#1783).
+    locked = get_object_or_404(Event.objects.select_for_update(), pk=template.pk)
+    visibility_update = build_visibility_settings_update(locked.visibility_settings, payload)
     changed_data.update(visibility_update)
     update_db_instance(template, payload, **visibility_update)
 
