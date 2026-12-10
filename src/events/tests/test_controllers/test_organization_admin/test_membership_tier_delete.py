@@ -5,6 +5,7 @@ Lives in its own module because ``test_members.py`` (tier CRUD) and
 1000-line file limit.
 """
 
+import re
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -233,10 +234,14 @@ def test_delete_lock_order_ticket_tier_before_membership_tier(
     ticket_lock = first("FOR NO KEY UPDATE", '"events_tickettier"')
     tier_lock = first("FOR UPDATE", '"events_membershiptier"')
     assert ticket_lock < tier_lock
+    reopen_locks = 0
     for i, sql in enumerate(sqls):
-        # Reopen queries (member and record locks) all run before the tier row lock.
+        # Reopen queries (member and record locks) all run before the tier row lock, in pk order.
         if "FOR UPDATE" in sql and ('"events_organizationmember"' in sql or '"events_membershiprecord"' in sql):
             assert ticket_lock < i < tier_lock
+            assert re.search(r'ORDER BY "\w+"\."id" ASC FOR UPDATE', sql), sql
+            reopen_locks += 1
+    assert reopen_locks == 2
 
 
 def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
