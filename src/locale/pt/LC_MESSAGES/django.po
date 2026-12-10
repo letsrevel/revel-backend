@@ -9283,3 +9283,12 @@ msgstr "Este evento tem bilhetes e não pode ser eliminado. Cancele o evento."
 
 msgid "This series has events with tickets and cannot be deleted. Cancel those events instead."
 msgstr "Esta série tem eventos com bilhetes e não pode ser eliminada. Cancele esses eventos."
+
+msgid "This sector has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
+msgstr "Este setor tem lugares referenciados por bilhetes ou por uma reserva ativa e não pode ser eliminado. Desative antes os seus lugares (defina-os como inativos)."
+
+msgid "This venue has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
+msgstr "Este local tem lugares referenciados por bilhetes ou por uma reserva ativa e não pode ser eliminado. Desative antes os seus lugares (defina-os como inativos)."
+
+msgid "This questionnaire has submitted answers. Its questions, options and sections can no longer be deleted."
+msgstr "Este questionário tem respostas enviadas. As suas perguntas, opções e secções já não podem ser eliminadas."

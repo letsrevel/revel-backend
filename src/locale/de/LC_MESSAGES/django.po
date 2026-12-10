@@ -9584,3 +9584,12 @@ msgstr "Diese Veranstaltung hat Tickets und kann nicht gelöscht werden. Sage di
 
 msgid "This series has events with tickets and cannot be deleted. Cancel those events instead."
 msgstr "Diese Reihe hat Veranstaltungen mit Tickets und kann nicht gelöscht werden. Sage stattdessen diese Veranstaltungen ab."
+
+msgid "This sector has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
+msgstr "Dieser Sektor hat Sitzplätze, die von Tickets oder einer aktiven Reservierung referenziert werden, und kann nicht gelöscht werden. Deaktiviere stattdessen seine Sitzplätze (auf inaktiv setzen)."
+
+msgid "This venue has seats that are referenced by tickets or an active hold and cannot be deleted. Decommission its seats instead (set inactive)."
+msgstr "Dieser Veranstaltungsort hat Sitzplätze, die von Tickets oder einer aktiven Reservierung referenziert werden, und kann nicht gelöscht werden. Deaktiviere stattdessen seine Sitzplätze (auf inaktiv setzen)."
+
+msgid "This questionnaire has submitted answers. Its questions, options and sections can no longer be deleted."
+msgstr "Dieser Fragebogen hat eingereichte Antworten. Seine Fragen, Optionen und Abschnitte können nicht mehr gelöscht werden."

@@ -4,8 +4,8 @@ import re
 import typing as t
 from uuid import UUID
 
-from django.db import transaction
-from django.db.models import Case, Count, Exists, OuterRef, Value, When
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Case, Count, Exists, OuterRef, QuerySet, Value, When
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -14,6 +14,7 @@ from events import models, schema
 from events.schema.seating import CHART_SECTOR_METADATA_KEYS, project_chart_metadata
 from events.service.seating.chart import bump_chart_version
 from events.service.seating.paint_report import PriorPaint, build_report
+from events.utils.coverage_lock import lock_rows
 
 
 def _seat_model_kwargs(data: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -298,6 +299,10 @@ def create_sector(
         Unless any seat carries an explicit ``row_order``/``adjacency_index``
         (explicit wins wholesale), both ranks are derived for the sector.
     """
+    # A venue delete holds this row while it checks the seats; the chart bump below would wait for it anyway. Taking
+    # the lock first gives a clean 404 when the venue is gone, not an IntegrityError at commit.
+    if not models.Venue.objects.select_for_update(no_key=True).filter(pk=venue.pk).exists():
+        raise HttpError(404, str(_("Not found.")))
     sector_data = payload.model_dump(exclude={"seats"})
     sector = models.VenueSector.objects.create(venue=venue, **sector_data)
 
@@ -369,15 +374,116 @@ def update_sector(
     return sector
 
 
+def _refuse_if_seats_in_use(seats: QuerySet[models.VenueSeat], message: str) -> None:
+    """Lock the seats, then refuse when any of them is referenced by a ticket or an active hold.
+
+    Locks the seat rows in pk order, like the seating engine. A checkout or a box-office sale locks the same rows,
+    so its ticket commits first (and this check sees it) or it waits and then finds no seat. A hold does not lock
+    the seat row: a hold that is not committed when the check runs is lost with the seat (its request fails, or
+    the cascade deletes it). Callers that also change TicketTier or Event rows by cascade (delete_sector,
+    delete_venue) lock those rows first; see the lock order in docs/engineering-notes.md.
+
+    Args:
+        seats: The seats that the caller is about to delete
+        message: The translated 400 message. ``{}`` is replaced by the sorted labels of the blocking seats.
+
+    Raises:
+        HttpError: 400 if any seat is referenced by any ticket (any status/event, ever) or has an unexpired hold
+    """
+    locked = list(seats.select_for_update(of=("self",)).order_by("pk").values_list("pk", "label"))
+    pks = [pk for pk, _label in locked]
+    # order_by() clears the default ordering, so distinct() runs on seat_id alone: one row per seat, not per ticket.
+    in_use = set(models.Ticket.objects.filter(seat_id__in=pks).order_by().values_list("seat_id", flat=True).distinct())
+    in_use |= set(
+        models.SeatHold.objects.active().filter(seat_id__in=pks).order_by().values_list("seat_id", flat=True).distinct()
+    )
+    if in_use:
+        labels = sorted(label for pk, label in locked if pk in in_use)
+        raise HttpError(400, message.format(", ".join(labels)))
+
+
+def _delete_or_refuse_late_reference(obj: models.Venue | models.VenueSector) -> None:
+    """Delete a venue or a sector, and refuse with 409 when a row that refers to it committed during the delete.
+
+    The pre-locks are FOR NO KEY UPDATE (see the lock order in docs/engineering-notes.md). They do not block a
+    transaction that links a tier, event or ticket to this row: its deferred foreign key takes only FOR KEY SHARE,
+    at its commit. When that commit lands after the collector read the related rows, the delete would fail at the
+    request commit with an IntegrityError (a 500). Checking the deferred constraints right after the DELETE catches
+    every such row: once the DELETE holds the row, a later reference waits for this transaction to end.
+    ponytail: the other transaction then fails at its own commit; a fix belongs on those writers.
+    """
+    try:
+        with transaction.atomic():
+            obj.delete()
+            connection.check_constraints()
+    except IntegrityError:
+        raise HttpError(
+            409, str(_("Another change to the same item happened at the same time. Please try again."))
+        ) from None
+
+
+@transaction.atomic
+def delete_venue(venue: models.Venue) -> None:
+    """Delete a venue and, by cascade, its sectors and seats.
+
+    Args:
+        venue: The venue to delete
+
+    Raises:
+        HttpError: 400 if any seat of the venue is referenced by any ticket (any status/event, ever)
+            or has an unexpired hold; 409 if a tier, event or ticket was linked to the venue during the delete
+    """
+    # ponytail: Ticket rows are not pre-locked (the cascade updates them after tier and event, in scan order).
+    # A full pre-lock could touch every ticket ever sold at the venue. A row linked after the pre-lock is not
+    # blocked by it (see _delete_or_refuse_late_reference).
+    tier_pks = set(models.TicketTier.objects.filter(venue=venue).values_list("pk", flat=True)) | set(
+        models.TicketTier.objects.filter(sector__venue=venue).values_list("pk", flat=True)
+    )
+    lock_rows(models.TicketTier, tier_pks)
+    lock_rows(models.Event, set(models.Event.objects.filter(venue=venue).values_list("pk", flat=True)))
+    lock_rows(models.VenueSector, set(venue.sectors.values_list("pk", flat=True)))
+    message = str(
+        _(
+            "This venue has seats that are referenced by tickets or an active hold "
+            "and cannot be deleted. Decommission its seats instead (set inactive)."
+        )
+    )
+    _refuse_if_seats_in_use(models.VenueSeat.objects.filter(sector__venue=venue), message)
+    # The venue row comes after the seats: every seat write ends with the chart bump, an UPDATE of this row. So once
+    # this lock is held, no new sector or seat can commit. Check again: one committed before the lock is visible now.
+    lock_rows(models.Venue, {venue.pk})
+    _refuse_if_seats_in_use(models.VenueSeat.objects.filter(sector__venue=venue), message)
+    _delete_or_refuse_late_reference(venue)
+
+
 @transaction.atomic
 def delete_sector(sector: models.VenueSector) -> None:
     """Delete a sector and (by cascade) its seats.
 
     Args:
         sector: The sector to delete
+
+    Raises:
+        HttpError: 400 if any seat of the sector is referenced by any ticket (any status/event, ever)
+            or has an unexpired hold; 409 if a tier or ticket was linked to the sector during the delete
     """
+    # Lock order: TicketTier -> VenueSector -> VenueSeat, as checkout. The cascade sets these tiers' sector to NULL.
+    # A tier linked after this pk read is not blocked by it (see _delete_or_refuse_late_reference).
+    lock_rows(models.TicketTier, set(models.TicketTier.objects.filter(sector=sector).values_list("pk", flat=True)))
+    lock_rows(models.VenueSector, {sector.pk})
+    # Same rule as delete_seat: a seat referenced by any ticket, ever, or held right now, is never hard-deleted.
+    _refuse_if_seats_in_use(
+        sector.seats.all(),
+        str(
+            _(
+                "This sector has seats that are referenced by tickets or an active hold "
+                "and cannot be deleted. Decommission its seats instead (set inactive)."
+            )
+        ),
+    )
+
     venue_id = sector.venue_id
-    sector.delete()
+    _delete_or_refuse_late_reference(sector)
     bump_chart_version(venue_id)
 
 
@@ -405,6 +511,11 @@ def bulk_create_seats(
     """
     if not seats:
         return []
+
+    # Lock the sector like delete_sector does (FOR NO KEY UPDATE, the same mode, so they conflict). A delete that holds
+    # the sector has checked its seats for tickets; a seat added before it commits would escape that check.
+    if not models.VenueSector.objects.select_for_update(no_key=True).filter(pk=sector.pk).exists():
+        raise HttpError(404, str(_("Not found.")))
 
     # Validate positions against sector shape if shape exists
     if sector.shape:
@@ -493,6 +604,7 @@ def update_seat(
     return seat
 
 
+@transaction.atomic
 def delete_seat(seat: models.VenueSeat) -> None:
     """Delete a seat.
 
@@ -504,19 +616,15 @@ def delete_seat(seat: models.VenueSeat) -> None:
             or has an unexpired hold
     """
     # A seat referenced by any ticket, ever, or held right now, is never hard-deleted.
-    blocking_ticket_exists = models.Ticket.objects.filter(seat=seat).exists()
-    blocking_hold_exists = models.SeatHold.objects.active().filter(seat=seat).exists()
-
-    if blocking_ticket_exists or blocking_hold_exists:
-        raise HttpError(
-            400,
-            str(
-                _(
-                    "Seat '{}' is referenced by tickets or an active hold and cannot be deleted. "
-                    "Decommission it instead (set inactive)."
-                ).format(seat.label)
-            ),
-        )
+    _refuse_if_seats_in_use(
+        models.VenueSeat.objects.filter(pk=seat.pk),
+        str(
+            _(
+                "Seat '{}' is referenced by tickets or an active hold and cannot be deleted. "
+                "Decommission it instead (set inactive)."
+            )
+        ),
+    )
 
     venue_id = seat.sector.venue_id
     seat.delete()
@@ -556,27 +664,18 @@ def bulk_delete_seats(sector: models.VenueSector, labels: list[str]) -> int:
         )
 
     # A seat referenced by any ticket, ever, or held right now, is never hard-deleted.
-    blocking_ticket_labels = set(
-        models.Ticket.objects.filter(seat__in=seats).values_list("seat__label", flat=True).distinct()
+    _refuse_if_seats_in_use(
+        models.VenueSeat.objects.filter(pk__in=[seat.pk for seat in seats]),
+        str(
+            _(
+                "Seats referenced by tickets or active holds cannot be deleted: {}. "
+                "Decommission them instead (set inactive)."
+            )
+        ),
     )
-    blocking_hold_labels = set(
-        models.SeatHold.objects.active().filter(seat__in=seats).values_list("seat__label", flat=True).distinct()
-    )
-    blocking_labels = blocking_ticket_labels | blocking_hold_labels
-
-    if blocking_labels:
-        raise HttpError(
-            400,
-            str(
-                _(
-                    "Seats referenced by tickets or active holds cannot be deleted: {}. "
-                    "Decommission them instead (set inactive)."
-                ).format(", ".join(sorted(blocking_labels)))
-            ),
-        )
 
     # All validations passed, delete the seats
-    deleted_count, _details = models.VenueSeat.objects.filter(sector=sector, label__in=labels).delete()
+    deleted_count, _details = models.VenueSeat.objects.filter(pk__in=[seat.pk for seat in seats]).delete()
     bump_chart_version(sector.venue_id)
     return deleted_count
 

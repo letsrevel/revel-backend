@@ -1,6 +1,7 @@
 """The MCP tool catalog, one module per area. ``tools`` assembles ``CATALOG`` into ``TOOLS``."""
 
 from mcp_server.catalog.announcements import ANNOUNCEMENT_TOOLS
+from mcp_server.catalog.deletes import DELETE_TOOLS
 from mcp_server.catalog.events import EVENT_TOOLS
 from mcp_server.catalog.finance import FINANCE_TOOLS
 from mcp_server.catalog.membership import MEMBERSHIP_TOOLS
@@ -24,6 +25,7 @@ AREAS: dict[str, tuple[Tool, ...]] = {
     "membership": MEMBERSHIP_TOOLS,
     "announcements": ANNOUNCEMENT_TOOLS,
     "potluck": POTLUCK_TOOLS,
+    "deletes": DELETE_TOOLS,
     "public": PUBLIC_TOOLS,
     "finance": FINANCE_TOOLS,
 }

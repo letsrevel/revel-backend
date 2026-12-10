@@ -248,6 +248,7 @@ class TestVenueSeatManagement:
 
         assert response.status_code == 400
         assert "decommission" in response.json()["detail"].lower()
+        assert "'A1'" in response.json()["detail"]
         # Seat should still exist
         assert VenueSeat.objects.filter(id=seat.id).exists()
 
@@ -286,6 +287,7 @@ class TestVenueSeatManagement:
 
         assert response.status_code == 400
         assert "decommission" in response.json()["detail"].lower()
+        assert "'A1'" in response.json()["detail"]
 
     def test_delete_seat_blocked_by_cancelled_ticket(
         self, organization_owner_client: Client, organization: Organization, organization_owner_user: RevelUser
@@ -322,6 +324,7 @@ class TestVenueSeatManagement:
 
         assert response.status_code == 400
         assert "decommission" in response.json()["detail"].lower()
+        assert "'A1'" in response.json()["detail"]
         assert VenueSeat.objects.filter(id=seat.id).exists()
 
     def test_delete_seat_blocked_by_past_event_ticket(
@@ -359,6 +362,7 @@ class TestVenueSeatManagement:
 
         assert response.status_code == 400
         assert "decommission" in response.json()["detail"].lower()
+        assert "'A1'" in response.json()["detail"]
         assert VenueSeat.objects.filter(id=seat.id).exists()
 
     def test_delete_seat_blocked_by_checked_in_ticket(
@@ -398,6 +402,7 @@ class TestVenueSeatManagement:
 
         assert response.status_code == 400
         assert "decommission" in response.json()["detail"].lower()
+        assert "'A1'" in response.json()["detail"]
         assert VenueSeat.objects.filter(id=seat.id).exists()
 
     def test_seat_operations_by_staff_without_permission(
@@ -509,6 +514,7 @@ class TestVenueSeatManagement:
 
         assert response.status_code == 400
         assert "A1" in response.json()["detail"]
+        assert "A2" not in response.json()["detail"]
         # Both seats should still exist (atomic rollback)
         assert sector.seats.count() == 2
 

@@ -13,6 +13,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 - MCP: public event, series, organization and reference reads, event revenue, ticket attribution and subscription metrics aggregates, waitlist settings, and the tier VAT exemption reason in tier results (#1762).
 - MCP: potluck item list and update, unschedule an announcement, and set the events or series of a questionnaire (#1762).
+- MCP: delete tools for events, event series, ticket tiers, series passes, discount codes, announcements, venues, sectors, seats, price categories, membership tiers and plans, resources, questionnaires and their parts, and potluck items (#1762).
+  - Also clear tags, remove logos and cover images, and unassign a questionnaire.
+  - A call without `confirm: true` returns a preview and changes nothing; the client shows it, then calls again with `confirm: true`.
 
 ### Changed
 
@@ -20,6 +23,11 @@ Release authors: a release that the previous release's code cannot run against n
   - An event with no tickets, or only unfinished checkouts, is still deleted.
   - The Django admin single and bulk deletes of events and series follow the same rule for every user.
   - An organization delete is not guarded yet (#1797).
+  - The frontend must regenerate its API client.
+- Questionnaires and venues: deletes that would destroy submitted answers or seat links are refused (#1762).
+  - A questionnaire section, question or option delete answers 409 once the questionnaire has a submitted (READY) answer.
+  - A venue sector or venue delete answers 400 when a seat has a ticket or an active hold.
+  - A venue sector or venue delete answers 409 (try again) when a tier, event or ticket is linked to it while the delete runs.
   - The frontend must regenerate its API client.
 
 ### Fixed

@@ -39,7 +39,7 @@ def apply_overrides(
         locked_ids = set(
             VenueSeat.objects.filter(id__in=all_ids, sector__venue_id=event.venue_id)
             .order_by("pk")
-            .select_for_update()
+            .select_for_update(of=("self",))  # seats only: the sector join must not lock sector rows in seat order
             .values_list("id", flat=True)
         )
     rejected: dict[uuid.UUID, str] = {sid: "unknown_seat" for sid in all_ids if sid not in locked_ids}

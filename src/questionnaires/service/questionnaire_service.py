@@ -1,8 +1,9 @@
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Model, Prefetch
 from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 from questionnaires.models import (
     FileUploadQuestion,
@@ -11,6 +12,7 @@ from questionnaires.models import (
     MultipleChoiceQuestion,
     Questionnaire,
     QuestionnaireSection,
+    QuestionnaireSubmission,
 )
 
 from ..exceptions import (
@@ -39,6 +41,42 @@ QuestionSchemaUnion = MultipleChoiceQuestionSchema | FreeTextQuestionSchema | Fi
 QuestionCreatePayload = (
     MultipleChoiceQuestionCreateSchema | FreeTextQuestionCreateSchema | FileUploadQuestionCreateSchema
 )
+
+
+@transaction.atomic
+def delete_questionnaire_part(questionnaire_id: UUID, part: Model) -> None:
+    """Delete a section, question or option, unless the questionnaire has submitted answers.
+
+    The cascade would delete the submitted answers that point at the part. So the delete is refused
+    while any READY submission exists. DRAFT submissions do not block it.
+
+    The Questionnaire row is locked first. A READY submission that commits later then waits for
+    this transaction at its foreign-key check, so it cannot slip in between the check and the delete.
+
+    Args:
+        questionnaire_id: The questionnaire that owns the part.
+        part: The section, question or option to delete.
+
+    Raises:
+        HttpError: 409 if the questionnaire has any READY submission.
+    """
+    # ponytail: ceiling = questionnaire-level check (any READY submission blocks every part);
+    # upgrade = check only for answers that reference this part.
+    Questionnaire.objects.select_for_update().get(pk=questionnaire_id)
+    if QuestionnaireSubmission.objects.filter(
+        questionnaire_id=questionnaire_id,
+        status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
+    ).exists():
+        raise HttpError(
+            409,
+            str(
+                _(
+                    "This questionnaire has submitted answers. "
+                    "Its questions, options and sections can no longer be deleted."
+                )
+            ),
+        )
+    part.delete()
 
 
 def load_questionnaire_with_relations(questionnaire_id: UUID) -> Questionnaire:
