@@ -20,12 +20,28 @@ from common.fields import sanitize_markdown
 MAX_FAQ_ENTRIES = 50
 
 
+def _has_visible_text(text: str) -> bool:
+    """Return True when ``text`` has a character that shows, after format characters (zero-width space) go."""
+    # ponytail: a character-class check, not a font check. Blank fillers outside category Cf (U+3164, U+2800,
+    # lone combining marks) count as text, and visible Cf signs (U+0600) do not. Extend the class list here
+    # if organizers ever hit one of these.
+    return bool("".join(c for c in text if unicodedata.category(c) != "Cf").strip())
+
+
 class FaqEntry(BaseModel):
     """One question and its answer. Public, like the description. The list order is the display order."""
 
     # Plain text, the frontend escapes it. Stripped first, so a question of only spaces fails ``min_length``.
     question: t.Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     answer: str = Field(min_length=1, max_length=2000)  # rendered as markdown by the frontend
+
+    @field_validator("question")
+    @classmethod
+    def _question_not_blank(cls, v: str) -> str:
+        """Reject a question with no visible text (for example only a zero-width space)."""
+        if not _has_visible_text(v):
+            raise ValueError("The question must not be empty.")
+        return v
 
     @field_validator("answer", mode="before")
     @classmethod
@@ -46,13 +62,12 @@ class FaqEntry(BaseModel):
 
         Leading and trailing whitespace is markdown (an indented code block, a hard line break), so it stays.
         Empty markup such as ``<p> </p>``, ``<br>`` or ``&nbsp;``, and format characters such as a zero-width
-        space, count as no text.
+        space, count as no text (see ``_has_visible_text`` for the limits of that check).
         """
         # ponytail: a text check on the markdown source, not on rendered output. Empty markdown syntax
         # (``[](url)``, ``#``) passes, and an answer that is only a code block showing an empty tag is refused.
         # Upgrade path: run ``common.sanitizers.render_markdown`` first, if the cost on every detail read is fine.
-        text = html.unescape(nh3.clean(v, tags=set()))
-        if not "".join(c for c in text if unicodedata.category(c) != "Cf").strip():
+        if not _has_visible_text(html.unescape(nh3.clean(v, tags=set()))):
             raise ValueError("The answer must not be empty.")
         return v
 

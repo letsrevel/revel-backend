@@ -40,6 +40,15 @@ class TestFaqEntry:
         assert "<script>" not in entry.answer
         assert "**ok**" in entry.answer
 
+    @pytest.mark.parametrize("question", ["\u200b", "\ufeff", " \u200b "])
+    def test_question_of_only_format_characters_is_rejected(self, question: str) -> None:
+        with pytest.raises(ValidationError):
+            FaqEntry(question=question, answer="ok")
+
+    def test_question_markup_is_plain_text_and_counts(self) -> None:
+        # The question is not markup: "<b></b>" is visible text, shown literally by the frontend.
+        assert FaqEntry(question="<b></b>", answer="ok").question == "<b></b>"
+
     @pytest.mark.parametrize("field", ["question", "answer"])
     def test_whitespace_only_is_rejected(self, field: str) -> None:
         with pytest.raises(ValidationError):
