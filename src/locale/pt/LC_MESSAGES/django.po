@@ -9367,3 +9367,8 @@ msgid ""
 msgstr ""
 "Os escalões de bilhetes deste nível de adesão mudaram durante a eliminação. "
 "Tente novamente."
+
+msgid ""
+"When True, people need a profile picture, pronouns and a name before they "
+"can become members."
+msgstr "Se True, as pessoas precisam de uma foto de perfil, pronomes e um nome antes de se tornarem membros."

@@ -461,6 +461,11 @@ class Organization(
         default=False,
         help_text=_("When True, every membership application requires manual staff approval."),
     )
+    requires_full_profile = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=_("When True, people need a profile picture, pronouns and a name before they can become members."),
+    )
 
     # White-label custom domain (#1148). ``custom_domain_enabled`` is the platform-admin gate (Django admin
     # only, never in an API edit schema). ``custom_domain`` is a denormalized copy of the ACTIVE

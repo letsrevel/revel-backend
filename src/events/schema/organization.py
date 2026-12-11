@@ -96,6 +96,7 @@ class OrganizationEditSchema(CityEditMixin, SocialMediaSchemaEditMixin):
     # is validated (org-scoped, MEMBERSHIP type) in the service layer before persisting.
     default_membership_questionnaire_id: UUID | None = None
     default_requires_membership_approval: bool = False
+    requires_full_profile: bool = False
 
 
 class OrganizationProfileEditSchema(CityEditMixin, SocialMediaSchemaEditMixin):
@@ -465,6 +466,7 @@ class OrganizationAdminDetailSchema(
     # Membership eligibility policy defaults
     default_membership_questionnaire_id: UUID | None = None
     default_requires_membership_approval: bool
+    requires_full_profile: bool
     # Platform-fee VAT context (issue #866): computed, read-only. Tells the FE what VAT
     # applies to Revel's platform fee so net-payout previews can account for it.
     platform_fee_vat_rate: str

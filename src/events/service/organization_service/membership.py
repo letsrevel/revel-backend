@@ -34,6 +34,7 @@ from events.models import (
     PermissionsSchema,
     TicketTier,
 )
+from events.service.membership_manager.gates import require_full_profile_to_join
 from events.service.membership_manager.notifications import notify_membership_request_created
 from events.service.user_note_transfer import transfer_record_note
 from events.utils.frontend_urls import frontend_base_url_for
@@ -81,6 +82,7 @@ def create_membership_request(
         HttpError: If the organization does not accept requests, or the user is blacklisted.
         AlreadyMemberError: If the user is already a member.
         PendingMembershipRequestExistsError: If a pending request already exists.
+        MembershipApplicationIneligibleError: If the organization requires a full profile and the user lacks one.
     """
     if not organization.accept_membership_requests:
         raise HttpError(400, str(_("The organization does not accept new members.")))
@@ -90,6 +92,19 @@ def create_membership_request(
 
     if models.OrganizationMember.objects.filter(organization=organization, user=user).exists():
         raise AlreadyMemberError
+
+    # A duplicate pending request keeps its 400 (PendingMembershipRequestExistsError), so the profile check runs
+    # only when none exists.
+    if (
+        organization.requires_full_profile
+        and not OrganizationMembershipRequest.objects.filter(
+            organization=organization,
+            user=user,
+            tier__isnull=True,
+            status=OrganizationMembershipRequest.Status.PENDING,
+        ).exists()
+    ):
+        require_full_profile_to_join(user, organization)
 
     # ``unique_pending_application_per_user_org_tier`` (partial, nulls_distinct=False)
     # turns a concurrent double-submit — double-click, or web + Telegram at once —

@@ -9667,3 +9667,8 @@ msgid ""
 msgstr ""
 "Die Ticketstufen dieser Mitgliedsstufe haben sich während des Löschens "
 "geändert. Versuche es erneut."
+
+msgid ""
+"When True, people need a profile picture, pronouns and a name before they "
+"can become members."
+msgstr "Wenn True, brauchen Personen ein Profilbild, Pronomen und einen Namen, bevor sie Mitglied werden können."

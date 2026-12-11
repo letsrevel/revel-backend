@@ -6,6 +6,9 @@ import pytest
 from accounts.models import RevelUser
 from events.models import Blacklist, Event, EventInvitationRequest, EventWaitList, Organization, WhitelistRequest
 from events.service.event_manager import EventUserEligibility, NextStep, UserIsIneligibleError
+from events.service.membership_manager import MembershipApplicationIneligibleError
+from events.service.membership_manager.enums import MembershipNextStep, MembershipReasonCode
+from events.service.membership_manager.types import MembershipEligibility
 from events.suppression import suppress_event_notifications
 from telegram.models import TelegramUser
 from telegram.routers.events import (
@@ -374,6 +377,36 @@ class TestHandleBecomeMember:
 
         text = mock_callback_query.message.answer.call_args.args[0]
         assert "something went wrong" in text.lower()
+
+    @pytest.mark.asyncio
+    async def test_incomplete_profile_asks_to_complete_profile(
+        self,
+        mock_callback_query: AsyncMock,
+        django_user: RevelUser,
+        organization: Organization,
+    ) -> None:
+        """A refusal for an incomplete profile gets the complete-profile answer, not the generic error (#1853)."""
+        tg_user = await _get_tg_user(django_user)
+        await _make_org_visible(organization)
+        mock_callback_query.data = f"become_member:{organization.id}"
+        eligibility = MembershipEligibility(
+            allowed=False,
+            organization_id=organization.id,
+            reason_code=MembershipReasonCode.REQUIRES_FULL_PROFILE,
+            next_step=MembershipNextStep.COMPLETE_PROFILE,
+            missing_profile_fields=["profile_picture"],
+        )
+
+        with patch("telegram.routers.events.organization_service") as mock_svc:
+            mock_svc.create_membership_request = MagicMock(
+                side_effect=MembershipApplicationIneligibleError("Requires full profile.", eligibility)
+            )
+
+            await cb_handle_become_member(mock_callback_query, user=django_user, tg_user=tg_user)
+
+        text = mock_callback_query.message.answer.call_args.args[0]
+        assert "complete profile" in text.lower()
+        assert "something went wrong" not in text.lower()
 
     @pytest.mark.asyncio
     async def test_invisible_organization(

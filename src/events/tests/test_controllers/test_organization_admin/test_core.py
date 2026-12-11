@@ -168,6 +168,24 @@ def test_update_revival_window_and_eligibility_policy(
     assert organization.default_requires_membership_approval is True
 
 
+def test_update_requires_full_profile_persists_and_is_returned(
+    organization_owner_client: Client, organization: Organization
+) -> None:
+    """The full-profile flag is writable via PUT and shows in the admin read schema (#1853)."""
+    url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
+    payload = {"visibility": "public", "requires_full_profile": True}
+
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
+
+    assert response.status_code == 200
+    assert response.json()["requires_full_profile"] is True
+    organization.refresh_from_db()
+    assert organization.requires_full_profile is True
+    detail = organization_owner_client.get(reverse("api:get_organization_admin", kwargs={"slug": organization.slug}))
+    assert detail.status_code == 200
+    assert detail.json()["requires_full_profile"] is True
+
+
 def test_update_revival_window_rejects_negative(organization_owner_client: Client, organization: Organization) -> None:
     """A negative revival window is rejected at the schema boundary (ge=0)."""
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})

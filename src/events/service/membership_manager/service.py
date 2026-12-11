@@ -38,7 +38,7 @@ from questionnaires.models import QuestionnaireSubmission
 from webhooks.service import org_events
 
 from .enums import TERMINAL_REJECTION_CODES, MembershipNextStep, MembershipReasonCode, Reasons
-from .gates import MEMBERSHIP_ELIGIBILITY_GATES, BaseMembershipEligibilityGate
+from .gates import MEMBERSHIP_ELIGIBILITY_GATES, BaseMembershipEligibilityGate, FullProfileGate
 from .notifications import notify_membership_joined, notify_membership_request_created
 from .resolvers import resolve_membership_questionnaire
 from .types import MembershipApplicationIneligibleError, MembershipEligibility
@@ -215,6 +215,14 @@ class MembershipEligibilityService:
     def whitelist_request(self) -> "WhitelistRequest | None":
         """Pending whitelist request, if any — None unless fuzzy-matched and not whitelisted."""
         return self._blacklist_state.whitelist_request
+
+    def full_profile_block(self) -> MembershipEligibility | None:
+        """Run :class:`FullProfileGate` alone, with all its exemptions.
+
+        ``/apply`` calls it when the preview refuses: a recoverable block earlier in the chain (a pending whitelist
+        request) stops the preview before the gate, and the PENDING row ``/apply`` would create is exempt later.
+        """
+        return FullProfileGate(self).check()
 
     def check_eligibility(self) -> MembershipEligibility:
         """Run the gate chain and return the first blocking/allowing verdict.

@@ -197,6 +197,8 @@ If any fields are missing, returns `allowed=False` with `next_step=COMPLETE_PROF
 !!! note
     This gate cannot be waived by invitations.
 
+The field list comes from `accounts.utils.profile.missing_profile_fields`. The membership pipeline uses the same helper for an organization's `requires_full_profile` (see [Membership eligibility → FullProfileGate](membership-eligibility.md#7-fullprofilegate)).
+
 **Source:** `events/service/event_manager/gates.py`: `FullProfileGate`
 
 ---

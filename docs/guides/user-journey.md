@@ -239,6 +239,11 @@ Users join organizations through the membership-eligibility pipeline:
    `200` with the existing application (no second row or staff notification); `409` carries
    `reason_code` and `next_step` (for example when the person is already an active member). The
    member can cancel the pending request themselves.
+5. **Complete profile.** An organization can require a complete profile (profile picture, pronouns and
+   a name) to join (`requires_full_profile`). Until the profile is complete, the preview answers
+   `next_step=complete_profile` with `missing_profile_fields`, and `apply` answers `400` with the same
+   body and creates no application. Existing members, pending or approved applications and open
+   subscriptions are not affected.
 
 Private organizations answer 404 on both endpoints (no existence leak). See
 [Membership Eligibility](../architecture/membership-eligibility.md).

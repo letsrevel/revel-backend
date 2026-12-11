@@ -322,6 +322,50 @@ def test_offline_awaiting_payment_blocks_with_wait_step(
     assert result.application_id == app.pk
 
 
+def test_awaiting_offline_payment_survives_full_profile_flag(
+    user: RevelUser, organization: Organization, tier: MembershipTier, offline_plan: MembershipSubscriptionPlan
+) -> None:
+    """A subscription opened before ``requires_full_profile`` was switched on keeps its payment answer (#1853).
+
+    No application row exists (approval is off), so only the open subscription can exempt it.
+    """
+    _awaiting_sub(user, organization, offline_plan)
+    organization.requires_full_profile = True
+    organization.save(update_fields=["requires_full_profile"])
+    RevelUser.objects.filter(pk=user.pk).update(pronouns="")
+    user.refresh_from_db()
+
+    result = _verdict(user, organization, tier, offline_plan)
+
+    assert result.reason_code == MembershipReasonCode.AWAITING_OFFLINE_PAYMENT
+    assert result.next_step == MembershipNextStep.WAIT_FOR_OFFLINE_PAYMENT
+
+
+def test_open_subscription_on_another_tier_does_not_exempt_full_profile(
+    user: RevelUser, organization: Organization, tier: MembershipTier, offline_plan: MembershipSubscriptionPlan
+) -> None:
+    """Only the subscription being resumed is exempt; a join at another tier still needs a full profile (#1853)."""
+    _awaiting_sub(user, organization, offline_plan)
+    other_tier = MembershipTier.objects.create(organization=organization, name="Other", display_order=9)
+    _require_approval(other_tier)
+    other_plan = MembershipSubscriptionPlan.objects.create(
+        tier=other_tier,
+        name="Other offline",
+        price=Decimal("5.00"),
+        currency="EUR",
+        payment_method=SubscriptionPaymentMethod.OFFLINE,
+    )
+    organization.requires_full_profile = True
+    organization.save(update_fields=["requires_full_profile"])
+    RevelUser.objects.filter(pk=user.pk).update(pronouns="")
+    user.refresh_from_db()
+
+    result = _verdict(user, organization, other_tier, other_plan)
+
+    assert result.reason_code == MembershipReasonCode.REQUIRES_FULL_PROFILE
+    assert result.next_step == MembershipNextStep.COMPLETE_PROFILE
+
+
 def test_paid_pending_offline_subscription_is_not_awaiting(
     user: RevelUser, organization: Organization, tier: MembershipTier, offline_plan: MembershipSubscriptionPlan
 ) -> None:

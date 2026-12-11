@@ -20,6 +20,7 @@ class MembershipNextStep(StrEnum):
     WAIT_FOR_OFFLINE_PAYMENT = "wait_for_offline_payment"
     ALREADY_MEMBER = "already_member"
     REAPPLY = "reapply"
+    COMPLETE_PROFILE = "complete_profile"
 
 
 class MembershipReasonCode(StrEnum):
@@ -48,6 +49,7 @@ class MembershipReasonCode(StrEnum):
     MEMBERSHIP_QUESTIONNAIRE_RETAKE_COOLDOWN = "membership_questionnaire_retake_cooldown"
     MEMBERSHIP_QUESTIONNAIRE_ATTEMPTS_EXHAUSTED = "membership_questionnaire_attempts_exhausted"
     REQUIRES_APPROVAL = "requires_approval"
+    REQUIRES_FULL_PROFILE = "requires_full_profile"
     TIER_REQUIRES_SUBSCRIPTION = "tier_requires_subscription"
     # No longer emitted (OFFLINE plans are allowed); kept for API and client compatibility.
     PLAN_NOT_ONLINE = "plan_not_online"
@@ -99,6 +101,7 @@ class Reasons(StrEnum):
     # the refusal a user would hit by submitting anyway must read identically.
     MEMBERSHIP_QUESTIONNAIRE_ATTEMPTS_EXHAUSTED = gettext_noop("You have reached the maximum number of attempts.")
     REQUIRES_APPROVAL = gettext_noop("Your application is awaiting staff approval.")
+    REQUIRES_FULL_PROFILE = gettext_noop("Requires full profile.")
     TIER_REQUIRES_SUBSCRIPTION = gettext_noop("This tier requires a paid subscription. Subscribe to a plan to join.")
     # No longer emitted (OFFLINE plans are allowed); kept for API and client compatibility.
     PLAN_NOT_ONLINE = gettext_noop("This plan is not configured for online checkout.")

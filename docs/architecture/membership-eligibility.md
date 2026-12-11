@@ -15,7 +15,7 @@ The same gate stack powers two things:
 
 ## Pipeline Overview
 
-The pipeline consists of **10 gates** executed in strict order. The first gate to return a verdict (blocking *or* allowing) short-circuits the pipeline; no subsequent gates are evaluated.
+The pipeline consists of **11 gates** executed in strict order. The first gate to return a verdict (blocking *or* allowing) short-circuits the pipeline; no subsequent gates are evaluated.
 
 ```mermaid
 flowchart TD
@@ -49,24 +49,28 @@ flowchart TD
     G6 -->|"No"| Rejected5([Rejected: tier/plan_unavailable])
     G6 -->|"Free apply + tier has an active plan"| Rejected5b([Rejected: tier_requires_subscription])
 
-    G7{"7. ApplicationStatusGate<br/>Latest application REJECTED?"}
-    G7 -->|"No"| G8
-    G7 -->|"Yes"| Rejected6([Rejected: application_rejected → reapply<br/>or the terminal questionnaire verdict])
+    G7{"7. FullProfileGate<br/>Org requires a full profile?"}
+    G7 -->|"Not required / complete / member /<br/>PENDING or APPROVED application / open subscription"| G8
+    G7 -->|"Profile incomplete"| Rejected5c([Rejected: requires_full_profile → complete_profile])
 
-    G8{"8. MembershipQuestionnaireGate<br/>Resolved questionnaire passed?"}
-    G8 -->|"Passed / None required / Member exempt"| G9
-    G8 -->|"Missing / Pending / Failed"| Rejected7([Rejected: questionnaire status])
+    G8{"8. ApplicationStatusGate<br/>Latest application REJECTED?"}
+    G8 -->|"No"| G9
+    G8 -->|"Yes"| Rejected6([Rejected: application_rejected → reapply<br/>or the terminal questionnaire verdict])
 
-    G9{"9. ManualApprovalGate<br/>Approval policy satisfied?"}
-    G9 -->|"Not required / APPROVED / no application yet<br/>(annotates requires_approval)"| G10
-    G9 -->|"PENDING application — awaiting staff"| Rejected8([Rejected: requires_approval])
+    G9{"9. MembershipQuestionnaireGate<br/>Resolved questionnaire passed?"}
+    G9 -->|"Passed / None required / Member exempt"| G10
+    G9 -->|"Missing / Pending / Failed"| Rejected7([Rejected: questionnaire status])
 
-    G10{"10. PaymentReadyGate<br/>Plan-bearing application?"}
-    G10 -->|"No plan"| Eligible
-    G10 -->|"Plan payable, approval satisfied"| Allowed2([Allowed: proceed_to_payment])
-    G10 -->|"Never-paid OFFLINE subscription on this plan"| Rejected9b([Rejected: awaiting_offline_payment → wait_for_offline_payment])
-    G10 -->|"Approval required, nothing on file"| Rejected9([Rejected: requires_approval → submit_application])
-    G10 -->|"Not on sale / at cap /<br/>online but org not Stripe-ready / duplicate subscription"| Rejected10([Rejected: plan_unavailable ·<br/>org_not_stripe_connected · duplicate_active_subscription])
+    G10{"10. ManualApprovalGate<br/>Approval policy satisfied?"}
+    G10 -->|"Not required / APPROVED / no application yet<br/>(annotates requires_approval)"| G11
+    G10 -->|"PENDING application — awaiting staff"| Rejected8([Rejected: requires_approval])
+
+    G11{"11. PaymentReadyGate<br/>Plan-bearing application?"}
+    G11 -->|"No plan"| Eligible
+    G11 -->|"Plan payable, approval satisfied"| Allowed2([Allowed: proceed_to_payment])
+    G11 -->|"Never-paid OFFLINE subscription on this plan"| Rejected9b([Rejected: awaiting_offline_payment → wait_for_offline_payment])
+    G11 -->|"Approval required, nothing on file"| Rejected9([Rejected: requires_approval → submit_application])
+    G11 -->|"Not on sale / at cap /<br/>online but org not Stripe-ready / duplicate subscription"| Rejected10([Rejected: plan_unavailable ·<br/>org_not_stripe_connected · duplicate_active_subscription])
 
     style Eligible fill:#2e7d32,color:#fff
     style Allowed1 fill:#2e7d32,color:#fff
@@ -78,6 +82,7 @@ flowchart TD
     style Rejected4 fill:#c62828,color:#fff
     style Rejected5 fill:#c62828,color:#fff
     style Rejected5b fill:#c62828,color:#fff
+    style Rejected5c fill:#c62828,color:#fff
     style Rejected6 fill:#c62828,color:#fff
     style Rejected7 fill:#c62828,color:#fff
     style Rejected8 fill:#c62828,color:#fff
@@ -163,13 +168,36 @@ Sanity-checks the target tier and (optional) plan:
 
 ---
 
-### 7. ApplicationStatusGate
+### 7. FullProfileGate
+
+When the organization has `requires_full_profile=True` (#1853), blocks a person without a complete profile with reason `REQUIRES_FULL_PROFILE`, `next_step=COMPLETE_PROFILE` and a `missing_profile_fields` list (`profile_picture`, `pronouns`, `name`). The definition is the one the event [`FullProfileGate`](eligibility-pipeline.md#8-fullprofilegate) uses, through the shared helper `accounts.utils.profile.missing_profile_fields`.
+
+The check runs only when someone joins. It does not apply to:
+
+- a person with an ACTIVE membership at any tier of the organization;
+- a person whose current application for the target tier is `PENDING` or `APPROVED` (it was filed before the rule applied);
+- a person with an open (non-terminal) subscription on the target plan, for example one awaiting offline payment or an online checkout to resume, which may have no application row. An open subscription on another plan does not exempt a join at another tier;
+- owners and staff, who pass `PrivilegedAccessGate` first;
+- memberships that staff grant (approval, member register, personal invitations) and memberships that a payment activates.
+
+The gate sits **before** `ApplicationStatusGate` on purpose. With a `REJECTED` latest row, `ApplicationStatusGate` offers `REAPPLY`. A fresh `POST /apply` would then create a `PENDING` row, which this gate exempts. Placed first, a rejected person with an incomplete profile sees `COMPLETE_PROFILE`, and `REAPPLY` after they complete it.
+
+Join paths outside the gate chain call `require_full_profile_to_join` and answer with the same 400 eligibility body. Owners and staff are exempt there too:
+
+- the legacy `POST /organizations/{slug}/membership-requests` (also used by the Telegram bot, which tells the person to complete the profile). An existing `PENDING` request keeps its 400 (`PendingMembershipRequestExistsError`);
+- `POST /organizations/claim-invitation/{token}` for an open invitation link that grants membership only. A token that grants staff status and a personal invitation are not checked.
+
+**Source:** `events/service/membership_manager/gates.py`: `FullProfileGate`, `require_full_profile_to_join`
+
+---
+
+### 8. ApplicationStatusGate
 
 Blocks when the user's **most recent** application for this (org, tier) is `REJECTED`, with reason `APPLICATION_REJECTED` and `next_step=REAPPLY`.
 
 `REJECTED` is terminal for the **row**, not for the user: a fresh `POST /apply` creates a new `PENDING` row (the partial unique constraint only forbids duplicate `PENDING` rows), and since this gate only inspects the *latest* application per tier, the new `PENDING` row supersedes the old `REJECTED` one and the gates evaluate the fresh attempt from scratch.
 
-Before offering `REAPPLY` the gate **re-evaluates the questionnaire gate** (#8). If that returns a terminal verdict (`TERMINAL_REJECTION_CODES`, i.e. attempts exhausted), the gate returns that verdict with `next_step=None` and the application id instead: a fresh row would be auto-rejected (and re-notified) on its first read, an unbounded junk-row and notification loop. The `/apply` pre-gate then answers 403.
+Before offering `REAPPLY` the gate **re-evaluates the questionnaire gate** (#9). If that returns a terminal verdict (`TERMINAL_REJECTION_CODES`, i.e. attempts exhausted), the gate returns that verdict with `next_step=None` and the application id instead: a fresh row would be auto-rejected (and re-notified) on its first read, an unbounded junk-row and notification loop. The `/apply` pre-gate then answers 403.
 
 !!! info "Permanently blocking a user"
     Organizations that want to permanently keep someone out must **blacklist** them —
@@ -179,7 +207,7 @@ Before offering `REAPPLY` the gate **re-evaluates the questionnaire gate** (#8).
 
 ---
 
-### 8. MembershipQuestionnaireGate
+### 9. MembershipQuestionnaireGate
 
 Enforces the **resolved membership questionnaire**: the tier-level `membership_questionnaire` override wins; otherwise the organization's `default_membership_questionnaire` applies; `NULL` on both means no questionnaire is required (see [Policy resolution](#policy-resolution-tier-overrides-org-defaults)).
 
@@ -216,7 +244,7 @@ The join is `apply_for_membership`, the same path as the Join button: same race 
 
 ---
 
-### 9. ManualApprovalGate
+### 10. ManualApprovalGate
 
 When the resolved manual-approval policy is on (tier-level `requires_membership_approval` override when not `NULL`, else org `default_requires_membership_approval`):
 
@@ -229,14 +257,14 @@ When the resolved manual-approval policy is on (tier-level `requires_membership_
 !!! note "The fall-through is deliberate, not an `_allow`"
     A returned verdict short-circuits the chain, and `PaymentReadyGate` runs *after* this
     gate — so a plan-bearing check with no application must still fall through to reach
-    gate #10's `requires_approval` → `submit_application` block (driven by the
+    gate #11's `requires_approval` → `submit_application` block (driven by the
     `approval_required_annotation` this fall-through sets).
 
 **Source:** `events/service/membership_manager/gates.py`: `ManualApprovalGate`
 
 ---
 
-### 10. PaymentReadyGate
+### 11. PaymentReadyGate
 
 The final pre-payment readiness check. A no-op when no plan is supplied. A plan-bearing check that survives every prior gate ends here in an **allowing** `PROCEED_TO_PAYMENT` verdict — `POST /subscribe` acts on it, opening Stripe Checkout for an ONLINE plan, activating a FREE one outright (null `checkout_url`), or opening the awaiting-payment subscription of an OFFLINE one (null `checkout_url`, PENDING subscription).
 
@@ -274,6 +302,7 @@ class MembershipEligibility(BaseModel):
     questionnaire_id: uuid.UUID | None = None
     application_id: uuid.UUID | None = None
     retry_on: AwareDatetime | None = None
+    missing_profile_fields: list[str] | None = None
 ```
 
 | Field | Type | Description |
@@ -288,6 +317,7 @@ class MembershipEligibility(BaseModel):
 | `questionnaire_id` | `UUID \| None` | The questionnaire to submit / being evaluated |
 | `application_id` | `UUID \| None` | The application row to poll (injected by `/apply` and `GET /applications/{id}`) |
 | `retry_on` | `AwareDatetime \| None` | When a failed questionnaire can be retaken |
+| `missing_profile_fields` | `list[str] \| None` | With `complete_profile`: the profile fields to fill in (`profile_picture`, `pronouns`, `name`) |
 
 !!! note
     Unlike the event pipeline, `allowed=True` can carry a `next_step`
@@ -312,6 +342,7 @@ All possible `MembershipNextStep` values and when they are returned:
 | `proceed_to_payment` | PaymentReadyGate | Plan-bearing check passed every gate (allowing verdict) — `POST /subscribe` opens Checkout (ONLINE), opens the awaiting-payment subscription (OFFLINE) or activates immediately (FREE); the latter two return a null `checkout_url` |
 | `wait_for_offline_payment` | PaymentReadyGate | The caller has a never-paid OFFLINE subscription on this plan; the membership starts when the organization records the payment |
 | `already_member` | AlreadyMemberGate | ACTIVE membership at the target tier, or an ACTIVE member with no live subscription picking a FREE plan, or applying plan-less for another tier (#1518) (allowing verdict). `POST /subscribe` refuses the FREE-plan case with 400 `already_member` |
+| `complete_profile` | FullProfileGate | The organization requires a full profile and `missing_profile_fields` lists what is missing; `POST /apply` answers 400 with this body and creates no row |
 | `reapply` | ApplicationStatusGate | Latest application was rejected; a fresh `POST /apply` starts over |
 
 ---
@@ -333,6 +364,7 @@ As in the event pipeline, reasons are emitted in two forms: `reason` (translated
 | `tier_requires_subscription` | "This tier requires a paid subscription. Subscribe to a plan to join." |
 | `plan_unavailable` | "The requested plan is not available." |
 | `application_rejected` | "Your application was rejected." |
+| `requires_full_profile` | "Requires full profile." |
 | `membership_questionnaire_missing` | "Membership questionnaire has not been filled." |
 | `membership_questionnaire_pending` | "Waiting for questionnaire evaluation." |
 | `membership_questionnaire_failed` | "Membership questionnaire evaluation was insufficient." (no longer emitted; kept for API compatibility) |
@@ -454,6 +486,8 @@ Both `GET /join-eligibility` and `POST /apply` resolve the organization through 
 - queueing noisy staff notifications for dead-end applications.
 
 Recoverable blocks (questionnaire pending, manual approval, whitelist pending) **do** create the row — it is exactly the polling record that drives advance-on-read. A `REJECTED`-latest-row verdict carries `next_step=REAPPLY` and likewise passes the pre-gate: the fresh `PENDING` row supersedes the rejected one.
+
+A `COMPLETE_PROFILE` verdict (#1853) answers **400** with the eligibility body (`MembershipApplicationIneligibleError`, the same shape `/subscribe` uses). No row is created and staff get no notice. A refusal from an earlier gate (a pending whitelist request) stops the preview before `FullProfileGate`, so for any refusing preview `/apply` also runs `FullProfileGate` alone (`MembershipEligibilityService.full_profile_block`), with all its exemptions. Otherwise the `PENDING` row it creates would be exempt, and a later whitelist approval would complete the join with an incomplete profile.
 
 Additional `/apply` behavior:
 

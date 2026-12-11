@@ -323,6 +323,7 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
                     "city",
                     "visibility",
                     "accept_membership_requests",
+                    "requires_full_profile",
                     "contact_email",
                     "contact_email_verified",
                     "attribution",

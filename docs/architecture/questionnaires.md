@@ -264,7 +264,7 @@ Questionnaires support configurable retry behavior:
 For **all** questionnaires (admission and membership), `max_attempts` alone controls **whether** retakes are possible; `can_retake_after` only controls the **cooldown duration** between attempts. For example, `max_attempts=3` with `can_retake_after=null` allows up to 3 attempts with no waiting period between failures.
 
 !!! note "History"
-    Membership questionnaires used to read a `null` `can_retake_after` as "never retake" (`MEMBERSHIP_QUESTIONNAIRE_FAILED`), which made `max_attempts` useless there. Both paths now share the admission reading. The `membership_questionnaire_failed` reason code still exists in the API but the questionnaire gate no longer emits it. See [Membership eligibility → MembershipQuestionnaireGate](membership-eligibility.md#8-membershipquestionnairegate).
+    Membership questionnaires used to read a `null` `can_retake_after` as "never retake" (`MEMBERSHIP_QUESTIONNAIRE_FAILED`), which made `max_attempts` useless there. Both paths now share the admission reading. The `membership_questionnaire_failed` reason code still exists in the API but the questionnaire gate no longer emits it. See [Membership eligibility → MembershipQuestionnaireGate](membership-eligibility.md#9-membershipquestionnairegate).
 
 The rule lives in one place — `questionnaires/utils/retake_policy.py`. The eligibility gates and the submit endpoints share it, so a gate can never promise a submission the endpoint would reject. The cooldown blocks only while `retry_on` is still in the future: at exactly `retry_on` the retake is allowed.
 

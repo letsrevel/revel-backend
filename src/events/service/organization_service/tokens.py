@@ -27,6 +27,7 @@ from events.models import (
     OrganizationToken,
 )
 from events.service import blacklist_service, member_register_service, permission_snapshot
+from events.service.membership_manager.gates import require_full_profile_to_join
 from events.service.organization_service.lifecycle import locked_owner_id
 
 # Canned messages for the organization-token guard exceptions. Co-located with
@@ -299,6 +300,17 @@ def claim_invitation(user: RevelUser, token: str) -> Organization | None:
     # Guard both grant paths explicitly, mirroring request_membership.
     if blacklist_service.check_user_hard_blacklisted(user, organization_token.organization):
         return None
+
+    # Staff-status tokens and personal (staff-picked) invitations are never gated.
+    # An existing member keeps the old answer.
+    if (
+        organization_token.grants_membership
+        and not organization_token.grants_staff_status
+        and organization_token.invitee_id is None
+        and organization_token.organization.requires_full_profile
+        and not OrganizationMember.objects.filter(organization=organization_token.organization, user=user).exists()
+    ):
+        require_full_profile_to_join(user, organization_token.organization)
 
     # Apply every grant the token carries. A token may grant both staff status and
     # membership (grants_membership defaults to True), so the paths are evaluated

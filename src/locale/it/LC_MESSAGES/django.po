@@ -9651,3 +9651,8 @@ msgid ""
 msgstr ""
 "Le tipologie di biglietto di questo livello di iscrizione sono cambiate "
 "durante l'eliminazione. Riprova."
+
+msgid ""
+"When True, people need a profile picture, pronouns and a name before they "
+"can become members."
+msgstr "Se True, le persone devono avere un'immagine del profilo, i pronomi e un nome prima di poter diventare membri."
