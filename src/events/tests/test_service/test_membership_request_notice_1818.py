@@ -20,7 +20,7 @@ from events.models import (
     OrganizationQuestionnaire,
     WhitelistRequest,
 )
-from events.service import organization_service, whitelist_service
+from events.service import membership_questionnaire_service, organization_service, whitelist_service
 from events.service.membership_manager import advance_application, apply_for_membership
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -236,3 +236,73 @@ def test_whitelist_approval_notifies_staff_without_an_applicant_read(
     assert _request_notices(sent) == 1
     application.refresh_from_db()
     assert application.staff_notified_at is not None
+
+
+def test_informational_questionnaire_submitted_after_apply_notifies_staff_once(
+    org: Organization, nonmember_user: RevelUser, sent: list[NotificationType]
+) -> None:
+    """No evaluation runs for an informational questionnaire, so the submit itself must advance the row."""
+    tier, questionnaire = _gated_tier(org, approval=True)
+    OrganizationQuestionnaire.objects.filter(questionnaire=questionnaire).update(requires_evaluation=False)
+    org_questionnaire = OrganizationQuestionnaire.objects.get(questionnaire=questionnaire)
+    application = _apply(nonmember_user, org, tier)
+    assert _request_notices(sent) == 0
+
+    service = mock.MagicMock()
+    service.questionnaire = questionnaire
+    service.submit.side_effect = lambda user, schema: _submit(user, questionnaire, None)
+    schema = mock.MagicMock(status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY)
+    membership_questionnaire_service.submit_membership_questionnaire(
+        user=nonmember_user,
+        org_questionnaire=org_questionnaire,
+        questionnaire_service=service,
+        submission_schema=schema,
+    )
+
+    assert _request_notices(sent) == 1
+    application.refresh_from_db()
+    assert application.staff_notified_at is not None
+
+    advance_application(application)
+    assert _request_notices(sent) == 1
+
+
+def test_draft_informational_submission_sends_no_notice(
+    org: Organization, nonmember_user: RevelUser, sent: list[NotificationType]
+) -> None:
+    """A DRAFT submission leaves the questionnaire incomplete: staff hear nothing yet."""
+    tier, questionnaire = _gated_tier(org, approval=True)
+    OrganizationQuestionnaire.objects.filter(questionnaire=questionnaire).update(requires_evaluation=False)
+    org_questionnaire = OrganizationQuestionnaire.objects.get(questionnaire=questionnaire)
+    _apply(nonmember_user, org, tier)
+
+    service = mock.MagicMock()
+    service.questionnaire = questionnaire
+    service.submit.return_value = mock.MagicMock()
+    schema = mock.MagicMock(status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.DRAFT)
+    membership_questionnaire_service.submit_membership_questionnaire(
+        user=nonmember_user,
+        org_questionnaire=org_questionnaire,
+        questionnaire_service=service,
+        submission_schema=schema,
+    )
+
+    assert _request_notices(sent) == 0
+
+
+def test_background_approval_that_completes_a_free_application_sends_one_notice(
+    org: Organization, nonmember_user: RevelUser, sent: list[NotificationType]
+) -> None:
+    """Auto-join declines (two gated tiers), the advance completes the free row: welcome only, no result notice."""
+    tier, questionnaire = _gated_tier(org, approval=False)
+    oq = OrganizationQuestionnaire.objects.get(questionnaire=questionnaire)
+    MembershipTier.objects.create(organization=org, name="Other", membership_questionnaire=oq)
+    _apply(nonmember_user, org, tier)
+    submission = _submit(nonmember_user, questionnaire, Evaluation.PENDING_REVIEW)
+
+    evaluation = QuestionnaireEvaluation.objects.get(submission=submission)
+    evaluation.status = Evaluation.APPROVED
+    evaluation.save()
+
+    assert sent.count(NotificationType.MEMBERSHIP_GRANTED) == 1
+    assert sent.count(NotificationType.QUESTIONNAIRE_EVALUATION_RESULT) == 0

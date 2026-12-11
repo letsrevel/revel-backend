@@ -171,5 +171,15 @@ def submit_membership_questionnaire(
         )
     ):
         transaction.on_commit(lambda: evaluate_questionnaire_submission.delay(str(db_submission.pk)))
+    elif submission_schema.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
+        # #1818: no evaluation will run, so no evaluation signal will move a waiting application into the staff
+        # queue. Advance it here so staff get their one request notice without another applicant read.
+        def advance_applications() -> None:
+            # lazy: membership_manager imports models that import this service layer.
+            from events.service.membership_manager import advance_pending_applications
+
+            advance_pending_applications(user, org_questionnaire.organization)
+
+        transaction.on_commit(advance_applications, robust=True)
 
     return db_submission

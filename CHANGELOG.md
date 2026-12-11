@@ -23,7 +23,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Staff now get the "membership request" notice when an application starts to wait for their decision, not when the row is created (#1818).
   - An application that still waits on the applicant, a questionnaire evaluation or a whitelist step sends no notice yet.
   - The notice is sent once for each application. A new column `staff_notified_at` records it.
-  - A questionnaire evaluation that is approved later, or a whitelist approval, also sends the notice. The applicant does not need to open the application again.
+  - A questionnaire evaluation that is approved later, a whitelist approval, or a submitted questionnaire that needs no evaluation, also sends the notice. The applicant does not need to open the application again.
   - Applications that are pending at upgrade time count as already notified.
   - An application that the previous release creates during a rolling deploy can send one extra notice.
 - Organizations: the Django admin refuses to delete an organization while one of its events has an active, checked-in or cancelled ticket (#1797).

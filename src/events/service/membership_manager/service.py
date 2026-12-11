@@ -425,17 +425,27 @@ def advance_application(
         return application, eligibility
 
 
-def advance_pending_applications(user: RevelUser, organization: Organization) -> None:
+def advance_pending_applications(user: RevelUser, organization: Organization) -> bool:
     """Advance the user's PENDING applications to the organization (#1818).
 
     Call this when an event outside the applicant's own requests may move an application into the staff queue
-    (a questionnaire evaluation is approved, a whitelist request is approved). It sends the one request notice
-    through :func:`advance_application`, so staff hear about it even if the applicant never reads again.
+    (a questionnaire evaluation is approved, a whitelist request is approved, an informational questionnaire is
+    submitted). It sends the one request notice through :func:`advance_application`, so staff hear about it even
+    if the applicant never reads again.
+
+    Returns True when an application completed and joined a user who was not an active member before. That
+    path sends the welcome notice, so a caller that also sends a result notice can skip it.
     """
+    was_active = OrganizationMember.objects.filter(
+        organization=organization, user=user, status=OrganizationMember.MembershipStatus.ACTIVE
+    ).exists()
+    completed = False
     for pk in OrganizationMembershipRequest.objects.filter(
         user=user, organization=organization, status=OrganizationMembershipRequest.Status.PENDING
     ).values_list("pk", flat=True):
-        advance_application(OrganizationMembershipRequest(pk=pk))
+        application, _ = advance_application(OrganizationMembershipRequest(pk=pk))
+        completed = completed or application.status == OrganizationMembershipRequest.Status.COMPLETED
+    return completed and not was_active
 
 
 def apply_for_membership(

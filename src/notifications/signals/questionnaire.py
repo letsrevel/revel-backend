@@ -186,7 +186,9 @@ def _schedule_membership_follow_ups(
     def advance_applications() -> None:
         from events.service.membership_manager import advance_pending_applications
 
-        advance_pending_applications(submission.user, org_questionnaire.organization)
+        nonlocal joined
+        # An advance that completes a free application sends the welcome too: one notice is enough.
+        joined = advance_pending_applications(submission.user, org_questionnaire.organization) or joined
 
     transaction.on_commit(auto_join, robust=True)
     transaction.on_commit(advance_applications, robust=True)
