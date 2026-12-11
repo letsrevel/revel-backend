@@ -8,7 +8,7 @@ from datetime import datetime
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
-from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, QuerySet, Subquery
 from django.db.models.functions import Coalesce
@@ -42,11 +42,12 @@ from events.admin.base import (
     view_on_revel_link,
 )
 from events.admin.ownership_transfer import transfer_ownership_view
-from events.exceptions import MembershipTierInUseError
-from events.service import custom_domain_service, pending_checkout, turnstile_hostname_service
+from events.exceptions import EventHasTicketsError, MembershipTierInUseError
+from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service
 from events.service.organization_service import contact as contact_service
 from events.service.organization_service import membership as membership_service
 from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
+from events.service.sold_ticket_guard import ORGANIZATION_HAS_TICKETS_MESSAGE, sold_tickets
 from events.service.tenant_service import invalidate_tenant_cache
 
 
@@ -188,34 +189,42 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
         """Open the admin ownership transfer form for this organization."""
         return transfer_ownership_view(self, request, object_id)
 
+    def get_deleted_objects(
+        self, objs: t.Sequence[models.Organization] | QuerySet[models.Organization], request: HttpRequest
+    ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
+        """List an organization with an event that has sold tickets as protected (#1797)."""
+        deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
+        sold = sold_tickets(models.Ticket.objects.filter(event__organization__in=[o.pk for o in objs]))
+        blocked = models.Organization.objects.filter(pk__in=sold.values("event__organization_id"))
+        return (
+            deleted,
+            counts,
+            perms_needed,
+            [*protected, *(f"{o}: {ORGANIZATION_HAS_TICKETS_MESSAGE}" for o in blocked)],
+        )
+
     def delete_model(self, request: HttpRequest, obj: models.Organization) -> None:
-        self._lock_for_delete(models.Organization.objects.filter(pk=obj.pk))
-        super().delete_model(request, obj)
+        # get_deleted_objects refuses an organization with sold tickets first; this catches a late one (#1797).
+        try:
+            organization_service.delete_organization(obj)
+        except EventHasTicketsError as exc:
+            raise PermissionDenied(str(exc)) from exc
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.Organization]) -> None:
         # As for events and series: lock the rows of the whole selection in the global order, then one delete()
         # per row. A queryset delete skips the image-file cleanup (#1549). Each delete_model ends its own checkouts.
-        self._lock_for_delete(queryset, bulk=True)
+        pending_checkout.lock_for_bulk_delete(
+            models.Ticket.objects.filter(event__organization__in=queryset),
+            tiers=models.TicketTier.objects.filter(event__organization__in=queryset),
+            parents=[
+                queryset,
+                models.EventSeries.objects.filter(organization__in=queryset),
+                models.Event.objects.filter(organization__in=queryset),
+            ],
+            passes=models.SeriesPass.objects.filter(event_series__organization__in=queryset),
+        )
         for organization in queryset:
             self.delete_model(request, organization)
-
-    @staticmethod
-    def _lock_for_delete(organizations: QuerySet[models.Organization], *, bulk: bool = False) -> None:
-        """End the unfinished checkouts that the delete removes; lock its rows in the global lock order first.
-
-        ``bulk`` only takes the locks, for the whole selection, and ends no checkout.
-        """
-        lock = pending_checkout.lock_for_bulk_delete if bulk else pending_checkout.lock_for_cascade_delete
-        lock(
-            models.Ticket.objects.filter(event__organization__in=organizations),
-            tiers=models.TicketTier.objects.filter(event__organization__in=organizations),
-            parents=[
-                organizations,
-                models.EventSeries.objects.filter(organization__in=organizations),
-                models.Event.objects.filter(organization__in=organizations),
-            ],
-            passes=models.SeriesPass.objects.filter(event_series__organization__in=organizations),
-        )
 
     def save_model(self, request: HttpRequest, obj: models.Organization, form: t.Any, change: bool) -> None:
         """Drop the tenant-cache entry when the custom-domain kill switch flips.
@@ -641,11 +650,20 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
     # re-pointed by the service; the stock admin delete would bypass it (#1318).
     def delete_model(self, request: HttpRequest, obj: models.MembershipTier) -> None:
         try:
-            membership_service.delete_membership_tier(obj)
+            paused = membership_service.delete_membership_tier(obj)
         except MembershipTierInUseError as exc:
             self.message_user(request, str(exc), messages.ERROR)
+            return
+        if paused:
+            # The ticket tiers that were restricted only to this tier are paused, not opened to everyone (#1823).
+            names = ", ".join(f"{tier.event.name}: {tier.name}" for tier in paused)
+            self.message_user(
+                request, f"Sales paused for ticket tiers restricted only to {obj.name}: {names}", messages.WARNING
+            )
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.MembershipTier]) -> None:
+        # All deletes run in one transaction: lock the rows of the whole selection first (#1823).
+        membership_service.lock_membership_tiers_for_bulk_delete(queryset)
         for tier in queryset:
             self.delete_model(request, tier)
 

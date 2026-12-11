@@ -242,12 +242,13 @@ def reopen_for_tier_deletion(tier: MembershipTier) -> int:
     count = 0
     with transaction.atomic():
         # Lock the affected member rows first: same member -> record order as mirror_member.
-        list(OrganizationMember.objects.select_for_update(of=("self",)).filter(tier=tier))
+        list(OrganizationMember.objects.select_for_update(of=("self",)).filter(tier=tier).order_by("pk"))
         records = list(
             MembershipRecord.objects.open()
             .unmerged()
             .filter(tier=tier, kind=MembershipRecord.Kind.STANDARD)
             .select_for_update()
+            .order_by("pk")
         )
         now = timezone.now()
         for record in records:

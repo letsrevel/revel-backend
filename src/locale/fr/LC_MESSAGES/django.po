@@ -9677,3 +9677,17 @@ msgstr "**%(name)s** a demandé à rejoindre **%(org)s** et attend votre examen.
 
 msgid "Review Application"
 msgstr "Examiner la demande"
+
+msgid ""
+"This organization has events with tickets and cannot be deleted. Cancel "
+"those events instead."
+msgstr ""
+"Cette organisation a des événements avec des billets et ne peut pas être "
+"supprimée. Annulez plutôt ces événements."
+
+msgid ""
+"The ticket tiers of this membership tier changed during the delete. Try "
+"again."
+msgstr ""
+"Les catégories de billets de ce niveau d'adhésion ont changé pendant la "
+"suppression. Réessayez."

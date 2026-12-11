@@ -15,6 +15,9 @@ EVENT_HAS_TICKETS_MESSAGE = _("This event has tickets and cannot be deleted. Can
 SERIES_HAS_TICKETS_MESSAGE = _(
     "This series has events with tickets and cannot be deleted. Cancel those events instead."
 )
+ORGANIZATION_HAS_TICKETS_MESSAGE = _(
+    "This organization has events with tickets and cannot be deleted. Cancel those events instead."
+)
 EVENT_HAS_RSVPS_MESSAGE = _("This event has RSVPs and cannot be deleted. Cancel the event instead.")
 SERIES_HAS_RSVPS_MESSAGE = _(
     "This series has upcoming events with RSVPs and cannot be deleted. Cancel those events instead."

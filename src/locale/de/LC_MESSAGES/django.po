@@ -9653,3 +9653,17 @@ msgstr "**%(name)s** hat sich um die Mitgliedschaft bei **%(org)s** beworben und
 
 msgid "Review Application"
 msgstr "Bewerbung prüfen"
+
+msgid ""
+"This organization has events with tickets and cannot be deleted. Cancel "
+"those events instead."
+msgstr ""
+"Diese Organisation hat Veranstaltungen mit Tickets und kann nicht gelöscht "
+"werden. Sage stattdessen diese Veranstaltungen ab."
+
+msgid ""
+"The ticket tiers of this membership tier changed during the delete. Try "
+"again."
+msgstr ""
+"Die Ticketstufen dieser Mitgliedsstufe haben sich während des Löschens "
+"geändert. Versuche es erneut."

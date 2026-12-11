@@ -21,12 +21,33 @@ from webhooks.service.delivery_outcome import ACTIVE
 from webhooks.service.org_notifications import notify_destination_disabled
 from webhooks.types import InvalidCredentialsError
 
+if t.TYPE_CHECKING:
+    from events.models import Organization
+
 DISABLED_BY_ADMIN = "disabled by an admin"
 DISABLED_BY_ORGANIZATION = "disabled by the organization"
 DISABLED_BY_OWNERSHIP_TRANSFER = REASON_OWNERSHIP_TRANSFER
 _ONLINE_CHECKED_FIELDS = ("app_token", "user_key")
 # Keys the server owns. A caller cannot set them; only the service writes them.
 SERVER_OWNED_KEYS = frozenset({"secret", "previous_secret", "previous_valid_until"})
+
+
+def lock_organization_destinations(organizations: QuerySet["Organization"]) -> None:
+    """Lock the webhook destinations of ``organizations`` (``FOR NO KEY UPDATE``, in pk order).
+
+    An organization delete cascades to its destinations and deliveries. The cascade deletes the deliveries first.
+    A disable locks the destination and then updates its deliveries. Without this lock, the two take the
+    rows in opposite order and can deadlock (#1799). Call it after the organization lock.
+    A single delete takes no chain lock after it. The admin bulk delete takes the Ticket, DiscountCode and Poll
+    locks of a later organization after the destinations of an earlier one. That is safe: no path holds such a row
+    and then locks a destination.
+    """
+    list(
+        Destination.objects.select_for_update(no_key=True)
+        .filter(organization__in=organizations)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
 
 
 def allow_private_targets(destination: Destination) -> bool:

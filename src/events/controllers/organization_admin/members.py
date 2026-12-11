@@ -330,6 +330,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         Members assigned to this tier will have their tier set to NULL (due to SET_NULL on the FK),
         and the tier's subscription plans are deleted along with it. Answers 409 when a membership
         application or a subscription still references the tier or one of its plans.
+        Ticket tiers restricted only to this tier have their sales paused, so they do not open to everyone (#1823).
         """
         organization = self.get_one(slug)
         tier = get_object_or_404(models.MembershipTier, pk=tier_id, organization=organization)

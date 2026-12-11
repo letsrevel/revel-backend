@@ -18,7 +18,7 @@ from django.db import transaction
 from django.db.models.signals import pre_delete, pre_save
 from django.dispatch import receiver
 
-from events.models import Event
+from events.models import Event, Organization
 from polls.exceptions import PollQuestionLockedError
 from questionnaires.models import (
     FileUploadQuestion,
@@ -124,8 +124,8 @@ def _delete_event_polls(sender: t.Any, instance: Event, **kwargs: t.Any) -> None
 
     A receiver covers every Event delete path: REST, MCP, an event series delete (``pre_delete``
     fires for each event inside the collector), Django admin, and the events that an organization
-    cascade deletes. It covers only polls with an event: organization-level polls (no event) are
-    not deleted here (#1832).
+    cascade deletes. It covers only polls with an event. Organization-level polls (no event) are
+    deleted by :func:`_delete_organization_polls` (#1820).
 
     Lock order: this runs inside ``Event.delete()``, so after every lock the delete services take
     (``lock_for_cascade_delete``, the guards, the discount code locks). Its own order is
@@ -140,6 +140,34 @@ def _delete_event_polls(sender: t.Any, instance: Event, **kwargs: t.Any) -> None
     questionnaire_ids = list(
         Poll.objects.select_for_update()
         .filter(event=instance)
+        .order_by("pk")
+        .values_list("questionnaire_id", flat=True)
+    )
+    if not questionnaire_ids:
+        return
+    with suppress_question_lock():
+        Questionnaire.objects.filter(pk__in=questionnaire_ids).delete()
+
+
+@receiver(pre_delete, sender=Organization)
+def _delete_organization_polls(sender: t.Any, instance: Organization, **kwargs: t.Any) -> None:
+    """Delete the organization-level polls with their questionnaires and votes (#1820).
+
+    ``Poll.organization`` cascades from the organization to the poll, but the poll's questionnaire
+    (and the ``QuestionnaireSubmission`` rows, which are the votes) hang on the other side of a
+    OneToOne that cascades the other way. Without this receiver they stay behind, orphaned.
+
+    It covers only polls without an event. Event polls are handled by :func:`_delete_event_polls`
+    when the cascade deletes the events.
+
+    Lock order: this runs inside ``Organization.delete()``, so after the locks the delete service
+    takes. Its own order is Poll (by pk) -> Questionnaire and submissions.
+    """
+    from polls.models import Poll
+
+    questionnaire_ids = list(
+        Poll.objects.select_for_update()
+        .filter(organization=instance, event__isnull=True)
         .order_by("pk")
         .values_list("questionnaire_id", flat=True)
     )

@@ -5,19 +5,26 @@ Lives in its own module because ``test_members.py`` (tier CRUD) and
 1000-line file limit.
 """
 
+import re
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
+from django.db import connection
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import RevelUser
 from events.models import (
+    Event,
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
     OrganizationMembershipRequest,
+    TicketTier,
 )
+from events.service import organization_service
 from events.service.subscription import lifecycle as subscription_lifecycle
 from events.service.subscription import plans as subscription_plans
 
@@ -120,3 +127,173 @@ def test_delete_tier_with_membership_application_returns_409(
     assert response.status_code == 409
     assert "applications" in response.json()["detail"]
     assert MembershipTier.objects.filter(id=tier.id).exists()
+
+
+def _ticket_tier(event: Event, name: str, *restricted_to: MembershipTier, paused: bool = False) -> TicketTier:
+    ticket_tier = TicketTier.objects.create(
+        event=event, name=name, payment_method=TicketTier.PaymentMethod.FREE, sales_paused=paused
+    )
+    if restricted_to:
+        ticket_tier.restricted_to_membership_tiers.set(restricted_to)
+    return ticket_tier
+
+
+def test_delete_pauses_ticket_tier_restricted_only_to_tier(
+    organization_owner_client: Client, organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """A ticket tier restricted only to the deleted tier is paused, not widened (#1823)."""
+    ticket_tier = _ticket_tier(event, "Members only", tier)
+    before = ticket_tier.updated_at
+
+    response = organization_owner_client.delete(_url(organization, tier))
+
+    assert response.status_code == 204
+    ticket_tier.refresh_from_db()
+    assert ticket_tier.sales_paused is True
+    assert ticket_tier.restricted_to_membership_tiers.count() == 0
+    assert ticket_tier.updated_at > before
+
+
+def test_delete_keeps_ticket_tier_with_another_restricting_tier(
+    organization_owner_client: Client, organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """A ticket tier that another membership tier still restricts is left as it is."""
+    other = MembershipTier.objects.create(organization=organization, name="Other Tier")
+    ticket_tier = _ticket_tier(event, "Two tiers", tier, other)
+
+    response = organization_owner_client.delete(_url(organization, tier))
+
+    assert response.status_code == 204
+    ticket_tier.refresh_from_db()
+    assert ticket_tier.sales_paused is False
+    assert list(ticket_tier.restricted_to_membership_tiers.all()) == [other]
+
+
+def test_delete_leaves_unrestricted_ticket_tier_alone(
+    organization_owner_client: Client, organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """An unrelated ticket tier without restrictions stays on sale."""
+    ticket_tier = _ticket_tier(event, "Open")
+
+    response = organization_owner_client.delete(_url(organization, tier))
+
+    assert response.status_code == 204
+    ticket_tier.refresh_from_db()
+    assert ticket_tier.sales_paused is False
+
+
+def test_delete_service_returns_sole_restricted_tiers(
+    organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """The service returns the ticket tiers restricted only to the tier, paused ones included."""
+    other = MembershipTier.objects.create(organization=organization, name="Other Tier")
+    sole = _ticket_tier(event, "Sole", tier)
+    already_paused = _ticket_tier(event, "Paused", tier, paused=True)
+    _ticket_tier(event, "Shared", tier, other)
+    _ticket_tier(event, "Open")
+
+    result = organization_service.delete_membership_tier(tier)
+
+    assert {tt.pk for tt in result} == {sole.pk, already_paused.pk}
+    assert all(tt.sales_paused for tt in result)
+
+
+def test_delete_blocked_by_protected_row_does_not_pause_ticket_tier(
+    organization_owner_client: Client,
+    organization: Organization,
+    tier: MembershipTier,
+    event: Event,
+    subscriber: RevelUser,
+) -> None:
+    """A 409 rolls the pause back."""
+    ticket_tier = _ticket_tier(event, "Members only", tier)
+    OrganizationMembershipRequest.objects.create(organization=organization, user=subscriber, tier=tier)
+
+    response = organization_owner_client.delete(_url(organization, tier))
+
+    assert response.status_code == 409
+    ticket_tier.refresh_from_db()
+    assert ticket_tier.sales_paused is False
+    assert list(ticket_tier.restricted_to_membership_tiers.all()) == [tier]
+
+
+def test_delete_lock_order_ticket_tier_before_membership_tier(
+    organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """The ticket tier rows lock first, the membership tier row last (#1823)."""
+    _ticket_tier(event, "Members only", tier)
+
+    with CaptureQueriesContext(connection) as ctx:
+        organization_service.delete_membership_tier(tier)
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+
+    def first(*needles: str) -> int:
+        return next(i for i, sql in enumerate(sqls) if all(n in sql for n in needles))
+
+    ticket_lock = first("FOR NO KEY UPDATE", '"events_tickettier"')
+    tier_lock = first("FOR UPDATE", '"events_membershiptier"')
+    assert ticket_lock < tier_lock
+    reopen_tables: set[str] = set()
+    for i, sql in enumerate(sqls):
+        # Reopen queries (member and record locks) all run before the tier row lock, in pk order.
+        for table in ('"events_organizationmember"', '"events_membershiprecord"'):
+            if "FOR UPDATE" in sql and f"FROM {table}" in sql:
+                assert ticket_lock < i < tier_lock
+                assert re.search(r'ORDER BY "\w+"\."id" ASC FOR UPDATE', sql), sql
+                reopen_tables.add(table)
+    assert reopen_tables == {'"events_organizationmember"', '"events_membershiprecord"'}
+
+
+def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
+    organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """A link that commits between the first read and the tier lock is not locked: 409, retry (#1823)."""
+    from events.exceptions import MembershipTierInUseError
+    from events.service import member_register_service
+
+    sole = _ticket_tier(event, "Members only", tier)
+    original = member_register_service.reopen_for_tier_deletion
+    late: list[TicketTier] = []
+
+    def link_late(t_: MembershipTier) -> int:
+        late.append(_ticket_tier(event, "Linked late", t_))
+        return original(t_)
+
+    with (
+        patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=link_late),
+        pytest.raises(MembershipTierInUseError),
+    ):
+        organization_service.delete_membership_tier(tier)
+
+    assert late  # The side effect ran: the link appeared after the first read.
+    assert MembershipTier.objects.filter(pk=tier.pk).exists()
+    # The refusal comes before the pause, and the whole delete rolled back: the existing tier is untouched.
+    sole.refresh_from_db()
+    assert sole.sales_paused is False
+    assert list(sole.restricted_to_membership_tiers.all()) == [tier]
+
+
+def test_delete_does_not_pause_a_ticket_tier_unlinked_during_the_delete(
+    organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """A ticket tier moved to another membership tier after the first read keeps selling (#1823)."""
+    from events.service import member_register_service
+
+    other = MembershipTier.objects.create(organization=organization, name="Other Tier")
+    moved = _ticket_tier(event, "Moved", tier)
+    original = member_register_service.reopen_for_tier_deletion
+
+    def move_link(t_: MembershipTier) -> int:
+        # An organizer edit that held the ticket tier before the delete's first read, and replaced the restriction,
+        # commits while the delete waits for that row.
+        moved.restricted_to_membership_tiers.set([other])
+        return original(t_)
+
+    with patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=move_link):
+        paused = organization_service.delete_membership_tier(tier)
+
+    assert paused == []
+    moved.refresh_from_db()
+    assert moved.sales_paused is False
+    assert list(moved.restricted_to_membership_tiers.all()) == [other]

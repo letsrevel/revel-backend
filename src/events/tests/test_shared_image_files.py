@@ -229,6 +229,7 @@ def test_an_organization_admin_bulk_delete_deletes_the_files_of_its_events(
     """
     from events.admin.organization import OrganizationAdmin
     from events.service import pending_checkout
+    from events.service.organization_service import lifecycle
 
     other_org = Organization.objects.create(name="Other", slug="other-1549", owner=admin_user)
     other_event = Event.objects.create(organization=other_org, name="Other", slug="other-1549", start=template.start)
@@ -245,7 +246,7 @@ def test_an_organization_admin_bulk_delete_deletes_the_files_of_its_events(
 
     with (
         patch.object(
-            pending_checkout, "lock_for_cascade_delete", wraps=pending_checkout.lock_for_cascade_delete
+            lifecycle, "lock_for_cascade_delete", wraps=pending_checkout.lock_for_cascade_delete
         ) as end_checkouts,
         django_capture_on_commit_callbacks(execute=True),
     ):
