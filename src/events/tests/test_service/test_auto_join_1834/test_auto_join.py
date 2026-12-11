@@ -22,18 +22,29 @@ from events.models import (
     OrganizationMember,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
-    OrganizationStaff,
     SubscriptionPaymentMethod,
 )
 from events.models.membership import MembershipTierKind
-from events.service.membership_manager import (
-    MembershipApplicationIneligibleError,
-    MembershipEligibility,
-    MembershipEligibilityService,
-)
 from events.service.membership_manager.service import apply_for_membership
-from notifications.enums import NotificationType
-from notifications.signals import notification_requested
+from events.tests.test_service.test_auto_join_1834.helpers import (
+    EMIT,
+    NT,
+    EvalStatus,
+    Omr,
+    Sent,
+    _approve,
+    _assert_held_not_joined,
+    _assert_joined_once,
+    _assert_not_joined,
+    _general_tier,
+    _member,
+    _of,
+    _oq,
+    _privileged,
+    _staff_decide,
+    _submission,
+    _tier,
+)
 from questionnaires.evaluator import SubmissionEvaluator
 from questionnaires.llms.llm_backends import MockEvaluator
 from questionnaires.models import (
@@ -42,121 +53,9 @@ from questionnaires.models import (
     MultipleChoiceQuestion,
     Questionnaire,
     QuestionnaireEvaluation,
-    QuestionnaireSubmission,
 )
-from questionnaires.schema import EvaluationCreateSchema
-from questionnaires.service import SubmissionService
-from webhooks.models import OutboundEvent
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-NT = NotificationType
-EvalStatus = QuestionnaireEvaluation.QuestionnaireEvaluationStatus
-Omr = OrganizationMembershipRequest.Status
-
-EMIT = "events.service.membership_manager.service.org_events.emit_membership_request_created"
-
-
-class Sent(t.NamedTuple):
-    """One captured notification."""
-
-    type: NotificationType
-    user: RevelUser
-    context: dict[str, t.Any]
-
-
-@pytest.fixture
-def sent() -> t.Iterator[list[Sent]]:
-    calls: list[Sent] = []
-    with mock.patch.object(
-        notification_requested,
-        "send",
-        side_effect=lambda *a, **kw: calls.append(Sent(kw["notification_type"], kw["user"], kw.get("context", {}))),
-    ):
-        yield calls
-
-
-def _of(sent: list[Sent], type_: NotificationType, user: RevelUser | None = None) -> list[Sent]:
-    return [s for s in sent if s.type == type_ and (user is None or s.user == user)]
-
-
-@pytest.fixture
-def org(organization: Organization) -> Organization:
-    organization.visibility = Organization.Visibility.PUBLIC
-    organization.accept_membership_requests = True
-    organization.save()
-    return organization
-
-
-def _oq(org: Organization, name: str = "Join form", **kw: t.Any) -> OrganizationQuestionnaire:
-    questionnaire = Questionnaire.objects.create(name=name, status=Questionnaire.QuestionnaireStatus.PUBLISHED, **kw)
-    return OrganizationQuestionnaire.objects.create(
-        organization=org,
-        questionnaire=questionnaire,
-        questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.MEMBERSHIP,
-    )
-
-
-def _tier(org: Organization, name: str = "Free", **kw: t.Any) -> MembershipTier:
-    return MembershipTier.objects.create(organization=org, name=name, **kw)
-
-
-def _general_tier(org: Organization) -> MembershipTier:
-    """The "General membership" tier every new organization gets from a signal: the org's only STANDARD tier."""
-    return MembershipTier.objects.standard().get(organization=org)
-
-
-def _submission(user: RevelUser, oq: OrganizationQuestionnaire) -> QuestionnaireSubmission:
-    return QuestionnaireSubmission.objects.create(
-        user=user,
-        questionnaire=oq.questionnaire,
-        status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
-    )
-
-
-def _staff_decide(
-    submission: QuestionnaireSubmission,
-    staff: RevelUser,
-    status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus = EvalStatus.APPROVED,
-) -> QuestionnaireEvaluation:
-    payload = EvaluationCreateSchema(status=status, score=None, comments="ok")
-    return SubmissionService(submission.questionnaire_id).evaluate_submission(submission.id, payload, staff)
-
-
-def _approve(
-    capture: t.Any,
-    submission: QuestionnaireSubmission,
-    staff: RevelUser,
-    status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus = EvalStatus.APPROVED,
-) -> None:
-    with capture(execute=True):
-        _staff_decide(submission, staff, status)
-
-
-def _member(org: Organization, user: RevelUser) -> OrganizationMember | None:
-    return OrganizationMember.objects.filter(organization=org, user=user).first()
-
-
-def _assert_joined_once(
-    sent: list[Sent], user: RevelUser, owner: RevelUser, org: Organization, tier: MembershipTier
-) -> None:
-    member = _member(org, user)
-    assert member is not None
-    assert member.status == OrganizationMember.MembershipStatus.ACTIVE
-    assert member.tier == tier
-    assert [s.type for s in sent if s.user == user] == [NT.MEMBERSHIP_GRANTED]
-    assert not _of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT)
-    assert len(_of(sent, NT.MEMBERSHIP_JOINED, owner)) == 1
-
-
-def _assert_not_joined(sent: list[Sent], user: RevelUser, org: Organization, org_slug: str) -> None:
-    assert _member(org, user) is None
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=user).exists()
-    result = _of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, user)
-    assert len(result) == 1
-    assert result[0].context["membership_url"].endswith(f"/org/{org_slug}/membership")
-    assert not _of(sent, NT.MEMBERSHIP_GRANTED)
-    assert not _of(sent, NT.MEMBERSHIP_JOINED)
 
 
 def test_tier_questionnaire_staff_approval_joins_user(
@@ -532,20 +431,6 @@ def test_already_active_member_reapproved_gets_no_second_notices(
     assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
 
 
-def _privileged(role: str, org: Organization, owner: RevelUser, staff: RevelUser) -> RevelUser:
-    if role == "owner":
-        return owner
-    OrganizationStaff.objects.create(organization=org, user=staff)
-    return staff
-
-
-def _assert_held_not_joined(sent: list[Sent], emit: mock.MagicMock, org: Organization, user: RevelUser) -> None:
-    emit.assert_not_called()
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=user).exists()
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, user)) == 1
-    assert not _of(sent, NT.MEMBERSHIP_GRANTED)
-
-
 @pytest.mark.parametrize("role", ["owner", "staff"])
 @pytest.mark.parametrize(
     "member_status",
@@ -726,221 +611,6 @@ def test_regular_user_holding_a_member_row_is_not_auto_joined(
     assert member.tier != tier
 
 
-REQUEST_CREATED = "membership.request_created"
-
-
-@pytest.fixture
-def webhooks_on(settings: t.Any) -> None:
-    settings.WEBHOOKS_ORG_ENABLED = True
-
-
-def _request_events(org: Organization) -> int:
-    return OutboundEvent.objects.filter(organization=org, type=REQUEST_CREATED).count()
-
-
-def test_join_click_between_precheck_and_apply_leaves_one_request_and_one_webhook(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """The user's own Join commits after the auto-join pre-check: the auto-join's extra row and webhook roll back."""
-    oq = _oq(org)
-    tier = _tier(org, membership_questionnaire=oq)
-    submission = _submission(nonmember_user, oq)
-    sent.clear()
-
-    class _JoinWhileChecking(MembershipEligibilityService):
-        def check_eligibility(self) -> MembershipEligibility:
-            verdict = super().check_eligibility()
-            # The Join button, committed on its own (the callback runs in autocommit).
-            apply_for_membership(
-                user=nonmember_user, organization=org, tier=tier, notes=None, questionnaire_submission_id=submission.pk
-            )
-            return verdict
-
-    with mock.patch("events.service.membership_manager.auto_join.MembershipEligibilityService", _JoinWhileChecking):
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    assert OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).count() == 1
-    assert _request_events(org) == 1
-    assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1  # from the user's own Join
-    # The auto-join cannot tell whether the race winner sent a welcome, so it keeps the result notice.
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
-    assert len(_of(sent, NT.MEMBERSHIP_JOINED, organization_owner_user)) == 1
-
-
-def test_join_clicked_before_approval_completes_the_pending_request(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """Common flow: Join while the questionnaire waits for review leaves a PENDING request; approval completes it."""
-    oq = _oq(org)
-    tier = _tier(org, membership_questionnaire=oq)
-    submission = _submission(nonmember_user, oq)
-    with django_capture_on_commit_callbacks(execute=True):
-        pending, _verdict = apply_for_membership(
-            user=nonmember_user, organization=org, tier=tier, notes=None, questionnaire_submission_id=submission.pk
-        )
-    assert pending.status == Omr.PENDING
-    assert _request_events(org) == 1
-    sent.clear()
-
-    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    assert _request_events(org) == 1  # no second membership.request_created
-    _assert_joined_once(sent, nonmember_user, organization_owner_user, org, tier)
-    request = OrganizationMembershipRequest.objects.get(organization=org, user=nonmember_user)
-    assert request.pk == pending.pk
-    assert request.status == Omr.COMPLETED
-    assert request.questionnaire_submission_id == submission.pk
-
-
-def test_refusal_inside_the_join_rolls_back_request_and_webhook(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """A refusal raised after the request row was written leaves no row and no webhook; the result notice still goes."""
-    oq = _oq(org)
-    _tier(org, membership_questionnaire=oq)
-    submission = _submission(nonmember_user, oq)
-    sent.clear()
-    refusal = MembershipApplicationIneligibleError(
-        "refused", MembershipEligibility(allowed=False, organization_id=org.pk)
-    )
-
-    with mock.patch(
-        "events.service.membership_manager.service._complete_free_application", side_effect=refusal
-    ) as complete:
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    complete.assert_called_once()
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
-    assert _request_events(org) == 0
-    assert _member(org, nonmember_user) is None
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
-
-
-def test_join_that_does_not_complete_leaves_no_request_webhook_or_staff_notice(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """Staff close membership requests after the pre-check: the second gate run leaves the row PENDING (no raise).
-
-    The auto-join must roll back the row, its webhook and the staff "request created" notice, and keep the result.
-    """
-    oq = _oq(org)
-    _tier(org, membership_questionnaire=oq)
-    submission = _submission(nonmember_user, oq)
-    sent.clear()
-
-    class _CloseRequestsWhileChecking(MembershipEligibilityService):
-        def check_eligibility(self) -> MembershipEligibility:
-            verdict = super().check_eligibility()
-            Organization.objects.filter(pk=org.pk).update(accept_membership_requests=False)
-            return verdict
-
-    with mock.patch(
-        "events.service.membership_manager.auto_join.MembershipEligibilityService", _CloseRequestsWhileChecking
-    ):
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
-    assert _request_events(org) == 0
-    assert not _of(sent, NT.MEMBERSHIP_REQUEST_CREATED)
-    assert _member(org, nonmember_user) is None
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
-
-
-def test_join_that_does_not_complete_leaves_an_earlier_pending_request_as_it_was(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """Join first (PENDING row), then requests close during the auto-join window: the user's row is kept unchanged."""
-    oq = _oq(org)
-    tier = _tier(org, membership_questionnaire=oq)
-    submission = _submission(nonmember_user, oq)
-    with django_capture_on_commit_callbacks(execute=True):
-        pending, _verdict = apply_for_membership(
-            user=nonmember_user, organization=org, tier=tier, notes=None, questionnaire_submission_id=submission.pk
-        )
-    sent.clear()
-
-    class _CloseRequestsWhileChecking(MembershipEligibilityService):
-        def check_eligibility(self) -> MembershipEligibility:
-            verdict = super().check_eligibility()
-            Organization.objects.filter(pk=org.pk).update(accept_membership_requests=False)
-            return verdict
-
-    with mock.patch(
-        "events.service.membership_manager.auto_join.MembershipEligibilityService", _CloseRequestsWhileChecking
-    ):
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    request = OrganizationMembershipRequest.objects.get(organization=org, user=nonmember_user)
-    assert request.pk == pending.pk
-    assert request.status == Omr.PENDING
-    assert request.questionnaire_submission_id == submission.pk
-    assert _request_events(org) == 1  # only the user's own Join
-    assert _member(org, nonmember_user) is None
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
-
-
-def test_join_at_another_tier_meanwhile_keeps_the_result_notice(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """The user joins another tier after the pre-check: no auto-join row survives and the result notice still goes."""
-    oq = _oq(org)
-    _tier(org, membership_questionnaire=oq)
-    other = _tier(org, "Other")
-    submission = _submission(nonmember_user, oq)
-    sent.clear()
-
-    class _JoinOtherTierWhileChecking(MembershipEligibilityService):
-        def check_eligibility(self) -> MembershipEligibility:
-            verdict = super().check_eligibility()
-            OrganizationMember.objects.create(
-                organization=org, user=nonmember_user, tier=other, status=OrganizationMember.MembershipStatus.ACTIVE
-            )
-            return verdict
-
-    with mock.patch(
-        "events.service.membership_manager.auto_join.MembershipEligibilityService", _JoinOtherTierWhileChecking
-    ):
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
-    assert _request_events(org) == 0
-    member = _member(org, nonmember_user)
-    assert member is not None and member.tier == other
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
-    assert not _of(sent, NT.MEMBERSHIP_REQUEST_CREATED)
-    assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1  # the other tier's own welcome, none from us
-
-
 def test_tier_override_without_approval_wins_over_org_default(
     org: Organization,
     nonmember_user: RevelUser,
@@ -959,75 +629,3 @@ def test_tier_override_without_approval_wins_over_org_default(
     _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
 
     _assert_joined_once(sent, nonmember_user, organization_owner_user, org, tier)
-
-
-def test_staff_reactivation_during_the_window_keeps_the_result_notice(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """Staff reactivate the user's CANCELLED row at this tier after the pre-check: that update sends no welcome."""
-    oq = _oq(org)
-    tier = _tier(org, membership_questionnaire=oq)
-    member = OrganizationMember.objects.create(
-        organization=org, user=nonmember_user, tier=tier, status=OrganizationMember.MembershipStatus.CANCELLED
-    )
-    submission = _submission(nonmember_user, oq)
-    sent.clear()
-
-    class _ReactivateWhileChecking(MembershipEligibilityService):
-        def check_eligibility(self) -> MembershipEligibility:
-            verdict = super().check_eligibility()
-            member.status = OrganizationMember.MembershipStatus.ACTIVE
-            member.save(update_fields=["status"])
-            return verdict
-
-    with mock.patch(
-        "events.service.membership_manager.auto_join.MembershipEligibilityService", _ReactivateWhileChecking
-    ):
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
-    assert _request_events(org) == 0
-    assert not _of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
-
-
-def test_row_held_for_payment_during_the_window_is_not_taken_over(
-    org: Organization,
-    nonmember_user: RevelUser,
-    organization_owner_user: RevelUser,
-    sent: list[Sent],
-    django_capture_on_commit_callbacks: t.Any,
-    webhooks_on: None,
-) -> None:
-    """Another path holds a member row for payment after the pre-check: the auto-join leaves it and keeps the notice."""
-    oq = _oq(org)
-    _tier(org, membership_questionnaire=oq)
-    paid = _tier(org, "Paid")
-    submission = _submission(nonmember_user, oq)
-    sent.clear()
-
-    class _HoldWhileChecking(MembershipEligibilityService):
-        def check_eligibility(self) -> MembershipEligibility:
-            verdict = super().check_eligibility()
-            OrganizationMember.objects.create(
-                organization=org,
-                user=nonmember_user,
-                tier=paid,
-                status=OrganizationMember.MembershipStatus.AWAITING_PAYMENT,
-            )
-            return verdict
-
-    with mock.patch("events.service.membership_manager.auto_join.MembershipEligibilityService", _HoldWhileChecking):
-        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
-
-    member = _member(org, nonmember_user)
-    assert member is not None
-    assert (member.status, member.tier) == (OrganizationMember.MembershipStatus.AWAITING_PAYMENT, paid)
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
-    assert _request_events(org) == 0
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
