@@ -24,6 +24,7 @@ __all__ = [
     "MembershipReasonCode",
     "Reasons",
     "advance_application",
+    "advance_pending_applications",
     "apply_for_membership",
     "cancel_application",
     "resolve_membership_questionnaire",
