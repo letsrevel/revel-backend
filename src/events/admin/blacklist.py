@@ -133,23 +133,42 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
         return t.cast(HttpResponse, super().response_change(request, obj))
 
     def delete_model(self, request: HttpRequest, obj: models.Blacklist) -> None:
-        """Lock the organization, then delete. An entry that is already gone is not an error."""
-        from events.service.blacklist_service import lock_organization_for_staff_changes
+        """Lock the organization, then delete. An entry that is already gone is not an error.
+
+        After the commit, waiting membership applications of the organization are advanced, like a removal
+        through the service, so staff get their request notice.
+        """
+        from events.service.blacklist_service import (
+            advance_waiting_applications_on_commit,
+            lock_organization_for_staff_changes,
+        )
 
         lock_organization_for_staff_changes(obj.organization)
         models.Blacklist.objects.filter(pk=obj.pk).delete()
+        advance_waiting_applications_on_commit(obj.organization)
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.Blacklist]) -> None:
-        """Lock the organizations of the entries in pk order, then delete."""
-        from events.service.blacklist_service import lock_organization_for_staff_changes
+        """Lock the organizations of the entries in pk order, then delete.
+
+        After the commit, waiting membership applications of each affected organization are advanced.
+        """
+        from events.service.blacklist_service import (
+            advance_waiting_applications_on_commit,
+            lock_organization_for_staff_changes,
+        )
 
         # The locks need a transaction of their own: the admin action is not atomic by itself.
         with transaction.atomic():
-            for organization in models.Organization.objects.filter(
-                pk__in=queryset.values_list("organization_id", flat=True)
-            ).order_by("pk"):
+            organizations = list(
+                models.Organization.objects.filter(pk__in=queryset.values_list("organization_id", flat=True)).order_by(
+                    "pk"
+                )
+            )
+            for organization in organizations:
                 lock_organization_for_staff_changes(organization)
             queryset.delete()
+            for organization in organizations:
+                advance_waiting_applications_on_commit(organization)
 
     @admin.display(description="User")
     def user_link(self, obj: models.Blacklist) -> str | None:
@@ -201,6 +220,17 @@ class WhitelistRequestAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  
         ("Matched Entries", {"fields": ["matched_blacklist_entries"]}),
         ("Metadata", {"fields": [("created_at", "updated_at")]}),
     ]
+
+    def save_model(self, request: HttpRequest, obj: models.WhitelistRequest, form: t.Any, change: bool) -> None:
+        """Save, then advance the user's waiting applications when the status changed (#1855).
+
+        Staff may free an application that waited on this request. They then get the request notice at once.
+        """
+        from events.service.whitelist_service import advance_applications_on_commit
+
+        super().save_model(request, obj, form, change)
+        if change and "status" in form.changed_data:
+            advance_applications_on_commit(obj.user, obj.organization)
 
     @admin.display(description="Status")
     def status_display(self, obj: models.WhitelistRequest) -> str:

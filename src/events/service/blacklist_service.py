@@ -22,7 +22,13 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from accounts.utils.email_normalization import normalize_telegram_for_matching
 from accounts.validators import normalize_phone_number
-from events.models import Blacklist, Organization, OrganizationMember, OrganizationStaff
+from events.models import (
+    Blacklist,
+    Organization,
+    OrganizationMember,
+    OrganizationMembershipRequest,
+    OrganizationStaff,
+)
 from events.service import day_membership_service
 from events.service.holder_visibility import is_known_holder
 from events.utils.blacklist import telegram_username_match, users_matching_entries
@@ -578,6 +584,45 @@ def add_user_to_blacklist(
     )
 
 
+def advance_waiting_applications_on_commit(organization: Organization) -> None:
+    """After the transaction commits, advance the PENDING applications of the organization that staff have not seen.
+
+    Call this inside the transaction that deletes a blacklist entry (#1855). A removed entry may have held an
+    application back, and staff would otherwise hear about it only when the applicant next reads it.
+
+    The whole un-notified PENDING queue of the organization is advanced, not only the entry's matches: a fuzzy
+    name entry may have blocked people that cannot be found once it is gone. ``advance_application`` re-runs the
+    full gate chain per row, so a row that another entry, a whitelist step or a questionnaire still holds back
+    gets no notice. The marker under the row lock keeps the notice idempotent.
+
+    Args:
+        organization: The organization that lost a blacklist entry.
+    """
+    # ponytail: bounded by the organization's un-notified PENDING queue; if that queue grows large, advance only
+    # the users the removed entries matched.
+    organization_id = organization.pk
+
+    def advance_waiting_applications() -> None:
+        # lazy: membership_manager imports models that import this service layer.
+        from events.service.membership_manager import MembershipApplicationIneligibleError, advance_application
+
+        pks = list(
+            OrganizationMembershipRequest.objects.filter(
+                organization_id=organization_id,
+                status=OrganizationMembershipRequest.Status.PENDING,
+                staff_notified_at__isnull=True,
+            ).values_list("pk", flat=True)
+        )
+        for pk in pks:
+            try:
+                advance_application(OrganizationMembershipRequest(pk=pk))
+            except MembershipApplicationIneligibleError:
+                # The free completion refused this row (its own transaction rolled back); the others still advance.
+                continue
+
+    transaction.on_commit(advance_waiting_applications, robust=True)
+
+
 @transaction.atomic
 def remove_from_blacklist(entry: Blacklist) -> None:
     """Remove an entry from the blacklist.
@@ -587,6 +632,9 @@ def remove_from_blacklist(entry: Blacklist) -> None:
     membership left over from :func:`apply_blacklist_consequences` is transitioned to ``CANCELLED`` so the
     user regains visibility of the organization. ``CANCELLED`` is used instead of restoring ``ACTIVE`` to avoid
     implicitly re-granting membership privileges that may have pre-existed the ban.
+
+    After the commit, pending membership applications of the organization that the entry may have held back are
+    advanced, so staff get their request notice at once (:func:`advance_waiting_applications_on_commit`).
 
     Args:
         entry: The Blacklist entry to remove
@@ -623,6 +671,7 @@ def remove_from_blacklist(entry: Blacklist) -> None:
 
     for holder in holders.values():
         _lift_ban_if_clear(holder, organization)
+    advance_waiting_applications_on_commit(organization)
 
 
 def _lift_ban_if_clear(user: RevelUser, organization: Organization) -> None:
