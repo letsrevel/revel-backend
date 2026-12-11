@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from accounts.models import RevelUser
@@ -409,6 +410,18 @@ def advance_application(
             application.save(update_fields=["status", "updated_at"])
             _notify_rejection(application)
 
+        # Staff hear about the application once, when it starts to wait for their decision (#1818). Rows that
+        # wait on the applicant, a questionnaire evaluation or a whitelist step are not there yet; rows that
+        # complete or are approved by the system have their own notices. The marker is set under the row lock.
+        if (
+            application.status == OrganizationMembershipRequest.Status.PENDING
+            and eligibility.next_step == MembershipNextStep.WAIT_FOR_APPROVAL
+            and application.staff_notified_at is None
+        ):
+            application.staff_notified_at = timezone.now()
+            application.save(update_fields=["staff_notified_at", "updated_at"])
+            notify_membership_request_created(application)
+
         return application, eligibility
 
 
@@ -496,9 +509,6 @@ def apply_for_membership(
                 application.save(update_fields=[*update_fields, "updated_at"])
 
     application, eligibility = advance_application(application)
-    if created and application.status == OrganizationMembershipRequest.Status.PENDING:
-        # Only when staff must still decide. A completed or approved outcome has its own notice (#1807).
-        notify_membership_request_created(application)
     return application, eligibility
 
 

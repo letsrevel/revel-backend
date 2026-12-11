@@ -105,7 +105,7 @@ def create_membership_request(
             tier__isnull=True,
             status=OrganizationMembershipRequest.Status.PENDING,
         ),
-        {"organization": organization, "user": user, "message": message},
+        {"organization": organization, "user": user, "message": message, "staff_notified_at": timezone.now()},
     )
     if not created:
         raise PendingMembershipRequestExistsError
