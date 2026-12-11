@@ -28,6 +28,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from accounts.models import RevelUser
+from common.concurrency import check_if_match
 from common.utils import update_db_instance
 from events import models
 from events.exceptions import EventRefundsStartedError
@@ -414,19 +415,28 @@ def update_slug(event: models.Event, slug: str) -> models.Event:
 
 
 @transaction.atomic
-def update_event_schedule(event: models.Event, sessions: list[EventScheduleSession]) -> models.Event:
+def update_event_schedule(
+    event: models.Event, sessions: list[EventScheduleSession], *, if_match: str | None = None
+) -> models.Event:
     """Replace an event's schedule with the provided sessions (full-array replace).
 
     Args:
-        event: The event to update.
+        event: The event to update. The function locks and re-reads it.
         sessions: Validated schedule sessions (order preserved as authored).
+        if_match: The ``If-Match`` header value. It is compared with the locked row before the write.
+            ``None`` or an empty value skips the check.
 
     Returns:
         The updated event.
+
+    Raises:
+        PreconditionFailedError: ``if_match`` is set and does not match the event.
     """
-    event.schedule = [s.model_dump(mode="json") for s in sessions]
-    event.save(update_fields=["schedule", "updated_at"])  # full_clean re-validates via clean()
-    return event
+    locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+    check_if_match(locked, if_match)
+    locked.schedule = [s.model_dump(mode="json") for s in sessions]
+    locked.save(update_fields=["schedule", "updated_at"])  # full_clean re-validates via clean()
+    return locked
 
 
 # Translated message used by the controller when surfacing

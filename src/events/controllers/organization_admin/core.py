@@ -3,7 +3,7 @@ import typing as t
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
-from ninja import File, Query
+from ninja import File, Header, Query
 from ninja.errors import HttpError
 from ninja.files import UploadedFile
 from ninja_extra import route
@@ -13,7 +13,7 @@ from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.concurrency import etag_for
 from common.permissions import NotImpersonated
-from common.schema import EmailSchema, ErrorDetail, ValidationErrorResponse
+from common.schema import EmailSchema, ErrorDetail, PreconditionFailedSchema, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from common.thumbnails.service import delete_image_with_derivatives
@@ -24,7 +24,7 @@ from events.controllers.permissions import (
     OrganizationPermission,
     require_series_pass_link_access,
 )
-from events.service import event_service, organization_service, stripe_service
+from events.service import event_service, faq_service, organization_service, stripe_service
 from events.utils.brand_theme import BrandTheme
 from events.utils.branding import OrganizationBranding
 from oauth.permissions import RequireScope
@@ -63,8 +63,13 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         throttle=UserDefaultThrottle(),
     )
     def get_organization(self, slug: str) -> models.Organization:
-        """Get comprehensive organization details including all platform fee and Stripe fields."""
-        return self.get_one(slug)
+        """Get comprehensive organization details including all platform fee and Stripe fields.
+
+        The response carries an ``ETag``. Send it back as ``If-Match`` on ``PUT /{slug}/faq``.
+        """
+        organization = self.get_one(slug)
+        self.context.response["ETag"] = etag_for(organization)  # type: ignore[union-attr,index]
+        return organization
 
     @route.put(
         "",
@@ -123,6 +128,35 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         """
         organization = self.get_one(slug)
         return organization_service.update_branding(organization, payload)
+
+    @route.put(
+        "/faq",
+        url_name="update_organization_faq",
+        response={
+            200: schema.OrganizationAdminDetailSchema,
+            400: ValidationErrorResponse,
+            412: PreconditionFailedSchema,
+        },
+        permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
+    )
+    def update_organization_faq(
+        self,
+        slug: str,
+        payload: schema.FaqUpdateSchema,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Organization:
+        """Replace the organization's FAQ list with the provided entries.
+
+        Full-array replace: the supplied ``entries`` list becomes the new FAQ, in the given order. An empty
+        list clears it. At most 50 entries. The answer is markdown and is sanitized.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the organization changed
+        since, the route returns 412 with code ``precondition_failed`` and writes nothing. Without the
+        header, there is no check. The response carries the new ``ETag``.
+        """
+        organization = faq_service.replace_faq(self.get_one(slug), payload.entries, if_match=if_match)
+        self.context.response["ETag"] = etag_for(organization)  # type: ignore[union-attr,index]
+        return organization
 
     @route.get(
         "/brand-theme-preview",

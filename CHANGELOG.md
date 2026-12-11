@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- FAQ lists on events, event series and organizations: each entry is a plain-text question (1 to 200 characters) and a Markdown answer (up to 2000 characters), at most 50 entries. The list is public and is returned in the event, series and organization detail responses. Organizers replace the whole list with `PUT /event-admin/{event_id}/faq`, `PUT /event-series-admin/{series_id}/faq` and `PUT /organization-admin/{slug}/faq`, or with the MCP tools `update_event_faq`, `update_series_faq` and `update_organization_faq`. Event duplicates and new series occurrences copy the event FAQ. These routes and the event schedule route accept `If-Match` and return 412 on a stale version (#1801).
+
 ## [3.13.0] - 2026-12-11
 
 ### Fixed

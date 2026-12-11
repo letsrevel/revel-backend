@@ -14,8 +14,8 @@ from pydantic import ValidationError as PydanticValidationError
 from accounts.models import RevelUser
 from common.fields import MarkdownField
 from common.models import TagAssignment, TaggableMixin, TimeStampedModel
-from events.utils.membership_access import visible_memberships
 from events.utils.faq import clean_faq
+from events.utils.membership_access import visible_memberships
 from events.utils.schedule import validate_schedule
 from events.utils.visibility import (
     get_excluded_org_ids,

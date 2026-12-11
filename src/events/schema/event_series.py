@@ -7,6 +7,7 @@ from ninja import Schema
 from pydantic import AwareDatetime
 
 from common.schema import OneToOneFiftyString, StrippedString
+from events.utils.faq import FaqEntry
 
 from .mixins import LogoCoverArtThumbnailMixin, TaggableSchemaMixin
 from .organization import MinimalOrganizationSchema
@@ -65,6 +66,7 @@ class EventSeriesRetrieveSchema(TaggableSchemaMixin, LogoCoverArtThumbnailMixin)
     is_active: bool = True
     auto_publish: bool = False
     is_recurring: bool = False
+    faq: list[FaqEntry] = []
 
     @staticmethod
     def resolve_is_recurring(obj: t.Any) -> bool:  # noqa: ANN401

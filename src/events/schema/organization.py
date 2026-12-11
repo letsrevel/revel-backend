@@ -40,6 +40,7 @@ from events.models.organization import Organization as OrganizationModel
 from events.service.attendee_invoice_service import einvoice_missing_fields
 from events.service.small_business_scheme_service import live_tiers_charging_vat
 from events.utils import get_organization_timezone
+from events.utils.faq import FaqEntry
 from events.utils.small_business import SmallBusinessScheme
 from questionnaires.models import QuestionnaireEvaluation
 
@@ -391,6 +392,7 @@ class OrganizationRetrieveSchema(
     membership_refund_policy: str = ""
     membership_grace_period_days: int = 7
     membership_subscription_revival_window_days: int = 30
+    faq: list[FaqEntry] = []
 
     @staticmethod
     def resolve_contact_email(obj: Organization, context: t.Any) -> str | None:
@@ -413,6 +415,7 @@ class OrganizationAdminDetailSchema(
     name: str
     slug: str
     description: str | None = ""
+    faq: list[FaqEntry] = []
     logo: str | None = None
     cover_art: str | None = None
     visibility: Organization.Visibility

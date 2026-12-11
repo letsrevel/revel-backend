@@ -20,6 +20,7 @@ from common.schema import (
 from events.compliance import AttendeeInvoicingCapability, PaymentChannelCapability
 from events.compliance.enforcement import event_compliance
 from events.models import Event, ResourceVisibility
+from events.utils.faq import FaqEntries, FaqEntry
 from events.utils.schedule import EventScheduleSession
 from events.utils.visibility_settings import EventVisibilitySettings
 from geo.schema import CitySchema
@@ -110,6 +111,16 @@ class EventScheduleUpdateSchema(Schema):
     """Full-array replace payload for an event's schedule."""
 
     sessions: t.Annotated[list[EventScheduleSessionSchema], Len(max_length=200)] = []
+
+
+# Re-export the pydantic FAQ entry as the API schema (single source of truth), like the schedule session above.
+FaqEntrySchema = FaqEntry
+
+
+class FaqUpdateSchema(Schema):
+    """Full-array replace payload for the FAQ list of an event, an event series or an organization."""
+
+    entries: FaqEntries = []
 
 
 class EventDuplicateSchema(Schema):
@@ -323,6 +334,7 @@ class EventDetailSchema(EventBaseSchema):
     check_in_starts_at: AwareDatetime | None = None
     check_in_ends_at: AwareDatetime | None = None
     schedule: list[EventScheduleSessionSchema] = []
+    faq: list[FaqEntrySchema] = []
     vat_country_code: str = ""
     effective_vat_country: str = ""
     vat_country_mismatch: bool = Field(

@@ -697,10 +697,13 @@ A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 wi
   client can read the tag and send it back.
 - Every route that returns or changes the object sends the new ETag, a 204 response too. The client then
   chains a second write without a false 412. On events these are the event-admin detail, update, slug,
-  schedule, status, image upload and delete, waitlist settings and duplicate routes, and the
+  schedule, FAQ, status, image upload and delete, waitlist settings and duplicate routes, and the
   organization-admin create route. A new route that changes the event must send it too. The series
   template routes (`get_series_template_event`, `generate_series_events`) do not send it yet: series
-  objects follow in #1778. Only the event update route (`PUT`) checks `If-Match` today.
+  objects follow in #1778. The event update (`PUT`), schedule and FAQ routes check `If-Match`.
+- Series and organizations (#1801): only the series detail GET, the organization-admin detail GET and the
+  two FAQ routes send the ETag, and only the FAQ routes check `If-Match`. The other series and
+  organization edit routes follow in #1778.
 - The body and the tag must come from the same row. A route that saves an instance it loaded without a
   lock (a partial `update_fields` save) reads the row again before it computes the tag
   (`_with_etag(event, reload=True)`). Else another editor's change between the load and the save is

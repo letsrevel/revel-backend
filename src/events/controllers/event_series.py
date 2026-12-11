@@ -9,6 +9,7 @@ from ninja_extra.searching import Searching, searching
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, OptionalAuth
+from common.concurrency import etag_for
 from common.controllers import DistinctSearching, UserAwareController
 from common.throttling import WriteThrottle
 from events import filters, models, schema
@@ -72,7 +73,9 @@ class EventSeriesController(UserAwareController):
         Returns series information including description, organization, and settings. Use this
         to display the series profile page and list related events.
         """
-        return t.cast(models.EventSeries, self.get_object_or_exception(self.get_queryset(), pk=series_id))
+        series = t.cast(models.EventSeries, self.get_object_or_exception(self.get_queryset(), pk=series_id))
+        self.context.response["ETag"] = etag_for(series)  # type: ignore[union-attr,index]
+        return series
 
     @route.get(
         "/{series_id}/resources",
@@ -223,7 +226,9 @@ class EventSeriesController(UserAwareController):
         Use this for clean URLs like /event-series/tech-meetup/monthly-sessions. Returns 404
         if the series doesn't exist or you don't have permission to view it.
         """
-        return t.cast(
+        series = t.cast(
             models.EventSeries,
             self.get_object_or_exception(self.get_queryset(), slug=series_slug, organization__slug=org_slug),
         )
+        self.context.response["ETag"] = etag_for(series)  # type: ignore[union-attr,index]
+        return series

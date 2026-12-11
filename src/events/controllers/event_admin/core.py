@@ -22,7 +22,7 @@ from events.controllers.permissions import (
     require_series_pass_link_access,
     scope_allows,
 )
-from events.service import event_service, refund_service
+from events.service import event_service, faq_service, refund_service
 from oauth.permissions import RequireScope
 
 from .base import EventAdminBaseController
@@ -131,17 +131,52 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.put(
         "/schedule",
         url_name="update_event_schedule",
-        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse},
+        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse, 412: PreconditionFailedSchema},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def update_event_schedule(self, event_id: UUID, payload: schema.EventScheduleUpdateSchema) -> models.Event:
+    def update_event_schedule(
+        self,
+        event_id: UUID,
+        payload: schema.EventScheduleUpdateSchema,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Event:
         """Replace this event's schedule (timeline) with the provided sessions.
 
         Full-array replace: the supplied ``sessions`` list becomes the new schedule,
         in the given order. Times are relative offsets (minutes) from the event start.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
         """
         event = self.get_one(event_id)
-        return self._with_etag(event_service.update_event_schedule(event, payload.sessions), reload=True)
+        return self._with_etag(
+            event_service.update_event_schedule(event, payload.sessions, if_match=if_match), reload=True
+        )
+
+    @route.put(
+        "/faq",
+        url_name="update_event_faq",
+        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse, 412: PreconditionFailedSchema},
+        permissions=[RequireScope("org:read"), EventPermission("edit_event")],
+    )
+    def update_event_faq(
+        self,
+        event_id: UUID,
+        payload: schema.FaqUpdateSchema,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Event:
+        """Replace this event's FAQ list with the provided entries.
+
+        Full-array replace: the supplied ``entries`` list becomes the new FAQ, in the given order. An empty
+        list clears it. At most 50 entries. The answer is markdown and is sanitized.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
+        """
+        event = self.get_one(event_id)
+        return self._with_etag(faq_service.replace_faq(event, payload.entries, if_match=if_match), reload=True)
 
     @route.post(
         "/duplicate",
