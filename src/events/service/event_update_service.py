@@ -476,7 +476,7 @@ def upload_event_image(
     Raises:
         PreconditionFailedError: ``if_match`` is set and does not match the event.
     """
-    locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+    locked = get_object_or_404(models.Event.objects.select_for_update(no_key=True), pk=event.pk)
     check_if_match(locked, if_match)
     return safe_save_uploaded_file(instance=locked, field=field, file=file, uploader=uploader)
 
@@ -490,7 +490,7 @@ def delete_event_image(
     Raises:
         PreconditionFailedError: ``if_match`` is set and does not match the event.
     """
-    locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+    locked = get_object_or_404(models.Event.objects.select_for_update(no_key=True), pk=event.pk)
     check_if_match(locked, if_match)
     delete_image_with_derivatives(locked, field)
     return locked
