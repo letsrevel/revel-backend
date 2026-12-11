@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-11
+
 ### Fixed
 
 - Editing or scheduling an announcement now locks the row and checks its status on the locked row. A send that commits meanwhile is no longer overwritten: a sent announcement keeps its status, `sent_at` and `recipient_count`, and the request gets a 422. Both routes save only the fields they change. Deleting an announcement takes the same lock, so a delete cannot remove a row that was just sent. (#1809, #1634)
