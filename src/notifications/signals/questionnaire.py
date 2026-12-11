@@ -221,7 +221,28 @@ def handle_questionnaire_evaluation(
     status = instance.status
     user_id = str(instance.submission.user_id)
 
+    # #1834: an approved membership questionnaire that leaves nothing to choose joins the user. The join runs
+    # first, in its own robust callback: a crash is logged and never fails the evaluation. When it joined the
+    # user, the membership-granted welcome is their one notice and this result notice is skipped.
+    auto_joined = False
+    if (
+        status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED
+        and org_questionnaire.questionnaire_type == OrganizationQuestionnaire.QuestionnaireType.MEMBERSHIP
+    ):
+        submission = instance.submission
+
+        def auto_join() -> None:
+            from events.service.membership_manager.auto_join import auto_join_after_approval
+
+            nonlocal auto_joined
+            auto_joined = auto_join_after_approval(submission, org_questionnaire)
+
+        transaction.on_commit(auto_join, robust=True)
+
     def send_notification() -> None:
+        if auto_joined:
+            logger.info("questionnaire_evaluation_notification_replaced_by_join", evaluation_id=evaluation_id)
+            return
         notification_requested.send(
             sender=sender,
             user=submission_user,

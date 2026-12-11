@@ -200,6 +200,20 @@ Evaluation against the user's most recent `READY` submission:
 
 **Source:** `events/service/membership_manager/gates.py`: `MembershipQuestionnaireGate`; the retake/staleness rules themselves in `questionnaires/utils/retake_policy.py` (shared with the submit endpoint).
 
+#### Auto-join on approval (#1834)
+
+When the evaluation of a membership questionnaire turns `APPROVED` (staff evaluation, automatic evaluation or an admin edit), the user joins at once if nothing is left to choose. All of these must hold:
+
+- The tier is fixed: exactly one STANDARD tier resolves to the questionnaire (its override is the questionnaire, or it has no override and the questionnaire is the organization default). A tier that gets the questionnaire only through the organization default must also be the organization's one STANDARD tier. TEMPORARY tiers do not count.
+- That tier has no active plan.
+- `resolve_requires_membership_approval(org, tier)` is false.
+- The user has no member row other than CANCELLED (ACTIVE, PAUSED, BANNED, held for payment) and no open subscription. The Join button still decides those cases as before. The check also covers owners and staff, who pass `PrivilegedAccessGate` before `AlreadyMemberGate`.
+- The gate stack allows a plain free join (`allowed`, no `next_step`, no `reason_code`). A refused user (banned, blacklisted, paused, open subscription, already a member) gets no application row, no staff notice and no webhook.
+
+The join is `apply_for_membership`, the same path as the Join button: same race protection, member-register source with the submission, `membership.request_created` webhook, `MEMBERSHIP_GRANTED` to the user and `MEMBERSHIP_JOINED` to staff on a first join only (#1807). If the user became a member between the pre-check and the join (their own Join, a poll, or staff), the auto-join rolls back its extra request row and webhook. It cannot tell whether that path sent a welcome, so the result notice goes out, and a race can give two notices. The join repeats the held-membership check inside its transaction; the one remaining window is the unlocked member-row race in `_complete_free_application` (#1845): a row written in that window (held, paused or banned) can be overwritten, and the Join button has the same window. If the join does not complete for another reason (for example, requests were closed after the pre-check), the auto-join rolls back everything it wrote: the request row, its webhook and the staff notice. A request row the user made earlier with their own Join stays as it was before the approval, and the result notice goes out. It runs in a robust `on_commit` callback that the `QuestionnaireEvaluation` post_save handler registers, so a failure is logged and never fails the evaluation. When the auto-join itself joined the user, the `QUESTIONNAIRE_EVALUATION_RESULT` notice is skipped: the welcome is the one notice. Otherwise the result notice goes out as before. A later `REJECTED` evaluation does not remove the membership, and approvals from before #1834 are not joined.
+
+**Source:** `events/service/membership_manager/auto_join.py`; wiring in `notifications/signals/questionnaire.py` (`handle_questionnaire_evaluation`).
+
 ---
 
 ### 9. ManualApprovalGate
