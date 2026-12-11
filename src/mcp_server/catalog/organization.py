@@ -61,6 +61,16 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
         "update_organization_branding",
         "PUT",
     ),
+    write(
+        "update_organization_faq",
+        "Update the organization FAQ",
+        f"Replace the whole FAQ list of an organization, in order. {ORG} "
+        "Each entry is a public plain-text `question` (1-200 characters) and a markdown `answer` (up to 2000), "
+        "at most 50 entries; an empty list clears it. "
+        "Pass the `version` from your previous FAQ update to refuse the update if the organization changed meanwhile.",
+        "update_organization_faq",
+        "PUT",
+    ),
     read(
         "preview_brand_theme",
         "Preview a brand theme",

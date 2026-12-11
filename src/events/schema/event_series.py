@@ -7,6 +7,7 @@ from ninja import Schema
 from pydantic import AwareDatetime
 
 from common.schema import OneToOneFiftyString, StrippedString
+from events.utils.faq import FaqEntry
 
 from .mixins import LogoCoverArtThumbnailMixin, TaggableSchemaMixin
 from .organization import MinimalOrganizationSchema
@@ -78,6 +79,12 @@ class EventSeriesRetrieveSchema(TaggableSchemaMixin, LogoCoverArtThumbnailMixin)
         if annotated is not None:
             return bool(annotated)
         return bool(getattr(obj, "recurrence_rule_id", None))
+
+
+class EventSeriesDetailSchema(EventSeriesRetrieveSchema):
+    """One series with its public FAQ (#1801). Lists use ``EventSeriesRetrieveSchema``, so pages stay small."""
+
+    faq: list[FaqEntry] = []
 
 
 class EventSeriesEditSchema(Schema):

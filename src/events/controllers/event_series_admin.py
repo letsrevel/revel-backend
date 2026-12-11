@@ -2,20 +2,21 @@ import typing as t
 from uuid import UUID
 
 from django.db.models import QuerySet
-from ninja import File
+from ninja import File, Header
 from ninja.files import UploadedFile
 from ninja_extra import route
 
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
+from common.concurrency import etag_for
 from common.controllers import UserAwareController
 from common.models import Tag
-from common.schema import ErrorDetail, TagSchema, ValidationErrorResponse
+from common.schema import ErrorDetail, PreconditionFailedSchema, TagSchema, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import WriteThrottle
 from common.thumbnails.service import delete_image_with_derivatives
 from events import models, schema
-from events.service import event_series_service, update_db_instance
+from events.service import event_series_service, faq_service, update_db_instance
 from oauth.permissions import RequireScope
 
 from .permissions import EventSeriesPermission
@@ -50,6 +51,30 @@ class EventSeriesAdminController(UserAwareController):
         """
         series = self.get_one(series_id)
         return update_db_instance(series, payload)
+
+    @route.put(
+        "/faq",
+        url_name="update_event_series_faq",
+        response={200: schema.EventSeriesDetailSchema, 400: ValidationErrorResponse, 412: PreconditionFailedSchema},
+    )
+    def update_event_series_faq(
+        self,
+        series_id: UUID,
+        payload: schema.FaqUpdateSchema,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.EventSeries:
+        """Replace this series' FAQ list with the provided entries.
+
+        Full-array replace: the supplied ``entries`` list becomes the new FAQ, in the given order. An empty
+        list clears it. At most 50 entries. The answer is markdown and is sanitized.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the series changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
+        """
+        series = faq_service.replace_faq(self.get_one(series_id), payload.entries, if_match=if_match)
+        self.context.response["ETag"] = etag_for(series)  # type: ignore[union-attr,index]
+        return series
 
     @route.delete(
         "/",

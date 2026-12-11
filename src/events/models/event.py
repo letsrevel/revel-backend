@@ -14,6 +14,7 @@ from pydantic import ValidationError as PydanticValidationError
 from accounts.models import RevelUser
 from common.fields import MarkdownField
 from common.models import TagAssignment, TaggableMixin, TimeStampedModel
+from events.utils.faq import clean_faq
 from events.utils.membership_access import visible_memberships
 from events.utils.schedule import validate_schedule
 from events.utils.visibility import (
@@ -300,6 +301,12 @@ class Event(
         default=list,
         blank=True,
         help_text="Ordered list of timeline sessions (relative offsets from event start). Display-only.",
+    )
+    faq = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=Value([], output_field=models.JSONField()),
+        help_text="Ordered list of FAQ entries (question, markdown answer). Public, like the description.",
     )
     visibility_settings = models.JSONField(
         default=dict,
@@ -805,6 +812,7 @@ class Event(
             validate_schedule(self.schedule)
         except PydanticValidationError as exc:
             raise DjangoValidationError({"schedule": str(exc)}) from exc
+        self.faq = clean_faq(self.faq)
 
         # Validate the visibility toggles (also guards the admin raw-JSON widget).
         try:

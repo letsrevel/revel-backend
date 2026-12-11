@@ -3,11 +3,12 @@ import typing as t
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.gis.db import models
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db.models import Exists, OuterRef, Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q, Value
 
 from accounts.models import RevelUser
 from common.fields import MarkdownField
 from common.models import TagAssignment, TaggableMixin, TimeStampedModel
+from events.utils.faq import clean_faq
 from events.utils.visibility import get_excluded_org_ids, not_excluded_q, owner_or_staff_q
 
 from .mixins import IMAGE_PATH_FIELDS, LogoCoverValidationMixin, SlugFromNameMixin
@@ -143,6 +144,12 @@ class EventSeriesManager(models.Manager["EventSeries"]):
 class EventSeries(SlugFromNameMixin, TimeStampedModel, LogoCoverValidationMixin, TaggableMixin):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="event_series")
     description = MarkdownField(null=True, blank=True, db_index=True)
+    faq = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=Value([], output_field=models.JSONField()),
+        help_text="Ordered list of FAQ entries (question, markdown answer). Public, like the description.",
+    )
     name = models.CharField(max_length=255, db_index=True)
     slug = models.SlugField(max_length=255, db_index=True)
 
@@ -190,6 +197,11 @@ class EventSeries(SlugFromNameMixin, TimeStampedModel, LogoCoverValidationMixin,
 
     def __str__(self) -> str:
         return self.name
+
+    def clean(self) -> None:
+        """Validate the FAQ list and store it with sanitized answers (also guards the admin raw-JSON widget)."""
+        super().clean()
+        self.faq = clean_faq(self.faq)
 
     def cascaded_image_paths(self) -> list[str]:
         """The image paths of the events that the series delete removes (template and occurrences)."""

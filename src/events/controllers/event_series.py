@@ -9,6 +9,7 @@ from ninja_extra.searching import Searching, searching
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, OptionalAuth
+from common.concurrency import etag_for
 from common.controllers import DistinctSearching, UserAwareController
 from common.throttling import WriteThrottle
 from events import filters, models, schema
@@ -65,14 +66,16 @@ class EventSeriesController(UserAwareController):
         qs = self.get_discovery_queryset()
         return params.filter(qs).distinct()
 
-    @route.get("/{series_id}", url_name="get_event_series", response=schema.EventSeriesRetrieveSchema)
+    @route.get("/{series_id}", url_name="get_event_series", response=schema.EventSeriesDetailSchema)
     def get_event_series(self, series_id: UUID) -> models.EventSeries:
         """Retrieve full event series details by ID.
 
         Returns series information including description, organization, and settings. Use this
         to display the series profile page and list related events.
         """
-        return t.cast(models.EventSeries, self.get_object_or_exception(self.get_queryset(), pk=series_id))
+        series = t.cast(models.EventSeries, self.get_object_or_exception(self.get_queryset(), pk=series_id))
+        self.context.response["ETag"] = etag_for(series)  # type: ignore[union-attr,index]
+        return series
 
     @route.get(
         "/{series_id}/resources",
@@ -215,7 +218,7 @@ class EventSeriesController(UserAwareController):
     @route.get(
         "/{org_slug}/{series_slug}",
         url_name="get_event_series_by_slugs",
-        response=schema.EventSeriesRetrieveSchema,
+        response=schema.EventSeriesDetailSchema,
     )
     def get_event_series_by_slugs(self, org_slug: str, series_slug: str) -> models.EventSeries:
         """Retrieve event series details using human-readable organization and series slugs.
@@ -223,7 +226,9 @@ class EventSeriesController(UserAwareController):
         Use this for clean URLs like /event-series/tech-meetup/monthly-sessions. Returns 404
         if the series doesn't exist or you don't have permission to view it.
         """
-        return t.cast(
+        series = t.cast(
             models.EventSeries,
             self.get_object_or_exception(self.get_queryset(), slug=series_slug, organization__slug=org_slug),
         )
+        self.context.response["ETag"] = etag_for(series)  # type: ignore[union-attr,index]
+        return series
