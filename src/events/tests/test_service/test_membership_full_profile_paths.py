@@ -141,6 +141,31 @@ def test_claim_staff_token_works_with_incomplete_profile(
     assert OrganizationStaff.objects.filter(organization=organization, user=nonmember_user).exists()
 
 
+def test_claim_staff_and_membership_token_works_with_incomplete_profile(
+    nonmember_user: RevelUser, organization: Organization, organization_owner_user: RevelUser
+) -> None:
+    """A token that grants staff status is not gated, even when it also grants membership (the default)."""
+    token = _token(organization, organization_owner_user, grants_staff_status=True, grants_membership=True)
+
+    result = organization_service.claim_invitation(nonmember_user, str(token.pk))
+
+    assert result == organization
+    assert OrganizationStaff.objects.filter(organization=organization, user=nonmember_user).exists()
+    assert OrganizationMember.objects.filter(organization=organization, user=nonmember_user).exists()
+
+
+def test_claim_open_link_by_existing_member_keeps_old_answer(
+    member_user: RevelUser, organization: Organization, organization_owner_user: RevelUser
+) -> None:
+    """An existing member with an incomplete profile gets the old answer (nothing granted), not the profile error."""
+    OrganizationMember.objects.create(organization=organization, user=member_user)
+    token = _token(organization, organization_owner_user)
+
+    assert organization_service.claim_invitation(member_user, str(token.pk)) is None
+    token.refresh_from_db()
+    assert token.uses == 0
+
+
 def test_claim_personal_invitation_works_with_incomplete_profile(
     nonmember_user: RevelUser, organization: Organization, organization_owner_user: RevelUser
 ) -> None:
