@@ -107,14 +107,19 @@ def _submission(user: RevelUser, oq: OrganizationQuestionnaire) -> Questionnaire
 
 
 def _staff_decide(
-    submission: QuestionnaireSubmission, staff: RevelUser, status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus = EvalStatus.APPROVED
+    submission: QuestionnaireSubmission,
+    staff: RevelUser,
+    status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus = EvalStatus.APPROVED,
 ) -> QuestionnaireEvaluation:
     payload = EvaluationCreateSchema(status=status, score=None, comments="ok")
     return SubmissionService(submission.questionnaire_id).evaluate_submission(submission.id, payload, staff)
 
 
 def _approve(
-    capture: t.Any, submission: QuestionnaireSubmission, staff: RevelUser, status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus = EvalStatus.APPROVED
+    capture: t.Any,
+    submission: QuestionnaireSubmission,
+    staff: RevelUser,
+    status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus = EvalStatus.APPROVED,
 ) -> None:
     with capture(execute=True):
         _staff_decide(submission, staff, status)
