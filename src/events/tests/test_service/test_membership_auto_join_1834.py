@@ -522,3 +522,31 @@ def test_already_active_member_reapproved_gets_no_second_notices(
     assert not _of(sent, NT.MEMBERSHIP_GRANTED)
     assert not _of(sent, NT.MEMBERSHIP_JOINED)
     assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
+
+
+@pytest.mark.parametrize(
+    "member_status", [OrganizationMember.MembershipStatus.ACTIVE, OrganizationMember.MembershipStatus.PAUSED]
+)
+def test_owner_holding_a_membership_is_not_auto_joined(
+    org: Organization,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    member_status: OrganizationMember.MembershipStatus,
+) -> None:
+    """Owners pass PrivilegedAccessGate before AlreadyMemberGate: an ACTIVE or PAUSED owner must not get a new
+    application row or a webhook, and keeps today's evaluation notice."""
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    OrganizationMember.objects.create(organization=org, user=organization_owner_user, tier=tier, status=member_status)
+    submission = _submission(organization_owner_user, oq)
+    sent.clear()
+
+    with mock.patch(EMIT) as emit:
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    emit.assert_not_called()
+    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=organization_owner_user).exists()
+    assert OrganizationMember.objects.get(organization=org, user=organization_owner_user).status == member_status
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, organization_owner_user)) == 1
+    assert not _of(sent, NT.MEMBERSHIP_GRANTED)

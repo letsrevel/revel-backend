@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import structlog
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q
 
 from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
+    OrganizationMember,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
 )
@@ -54,20 +56,27 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
         return False
 
     log = logger.bind(submission_id=str(submission.pk), organization_id=str(organization.pk), tier_id=str(tier.pk))
-    eligibility = MembershipEligibilityService(
-        user=submission.user, organization=organization, tier=tier
-    ).check_eligibility()
+    service = MembershipEligibilityService(user=submission.user, organization=organization, tier=tier)
+    # Owners and staff pass PrivilegedAccessGate before AlreadyMemberGate runs, so mirror the refusals of
+    # _complete_free_application here: an ACTIVE or PAUSED member row, or an open subscription, means no join.
+    held = (OrganizationMember.MembershipStatus.ACTIVE, OrganizationMember.MembershipStatus.PAUSED)
+    if service.has_non_terminal_subscription or any(m.status in held for m in service.user_memberships.values()):
+        log.info("membership_auto_join_skipped", reason="already_holds_membership")
+        return False
+    eligibility = service.check_eligibility()
     if not eligibility.allowed or eligibility.next_step is not None or eligibility.reason_code is not None:
         log.info("membership_auto_join_skipped", reason_code=eligibility.reason_code, next_step=eligibility.next_step)
         return False
     try:
-        application, _eligibility = apply_for_membership(
-            user=submission.user,
-            organization=organization,
-            tier=tier,
-            notes=None,
-            questionnaire_submission_id=submission.pk,
-        )
+        # Savepoint/transaction: a refusal raised after the row was created rolls the row and its webhook back.
+        with transaction.atomic():
+            application, _eligibility = apply_for_membership(
+                user=submission.user,
+                organization=organization,
+                tier=tier,
+                notes=None,
+                questionnaire_submission_id=submission.pk,
+            )
     except (MembershipApplicationIneligibleError, ValidationError) as exc:
         log.info("membership_auto_join_refused", error=str(exc))
         return False
