@@ -1,10 +1,10 @@
 """Ticket tiers that members cannot buy ("non-members only", #1316)."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.core.exceptions import ValidationError
 from django.http import HttpRequest
@@ -214,7 +214,7 @@ class TestCheckout:
         _join(organization, member_user)
         response = _client(member_user).post(
             reverse("api:multi_tier_checkout", kwargs={"event_id": event.pk}),
-            data=orjson.dumps({"items": [{"tier_id": str(nm_tier.pk), "tickets": [{"guest_name": "A"}]}]}),
+            data=json.dumps({"items": [{"tier_id": str(nm_tier.pk), "tickets": [{"guest_name": "A"}]}]}),
             content_type="application/json",
         )
         assert response.status_code == 400, response.content
@@ -316,7 +316,7 @@ class TestAdminValidation:
         payload = {"name": "T", "price": 0, "payment_method": "free", **extra}
         return client.post(
             reverse("api:create_ticket_tier", kwargs={"event_id": event.pk}),
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -324,7 +324,7 @@ class TestAdminValidation:
     def _update(client: Client, tier: TicketTier, **payload: t.Any) -> t.Any:
         return client.put(
             reverse("api:update_ticket_tier", kwargs={"event_id": tier.event_id, "tier_id": tier.pk}),
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

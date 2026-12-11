@@ -1,8 +1,8 @@
 """Tests for organization admin token endpoints."""
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.db.models import Q
 from django.test.client import Client
@@ -43,7 +43,7 @@ def test_create_organization_token(organization_owner_client: Client, organizati
         "expires_at": (timezone.now() + timedelta(days=30)).isoformat(),
         "membership_tier_id": str(default_tier.id),
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["name"] == "New Token"
@@ -62,7 +62,7 @@ def test_create_organization_token_with_duration_zero_never_expires(
         "membership_tier_id": str(default_tier.id),
         "max_uses": 1,
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["expires_at"] is None
@@ -87,7 +87,7 @@ def test_create_organization_token_with_positive_duration_sets_future_expiry(
         "max_uses": 1,
     }
     before = timezone.now()
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["expires_at"] is not None
@@ -102,7 +102,7 @@ def test_update_organization_token(
     """Test that an organization owner can update a token."""
     url = reverse("api:edit_organization_token", kwargs={"slug": organization.slug, "token_id": organization_token.id})
     payload = {"name": "Updated Token Name"}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["name"] == "Updated Token Name"
@@ -147,7 +147,7 @@ def test_create_staff_granting_token_by_non_owner_returns_403(
         "grants_membership": True,
         "membership_tier_id": str(default_tier.id),
     }
-    response = staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = staff_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 403
 
 
@@ -163,7 +163,7 @@ def test_create_staff_granting_token_by_owner_succeeds(
         "grants_membership": True,
         "membership_tier_id": str(default_tier.id),
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     assert response.json()["grants_staff_status"] is True
 
@@ -175,7 +175,7 @@ def test_update_token_to_grant_staff_status_by_non_owner_returns_403(
     staff_client = _make_staff_client(organization, organization_staff_user)
     url = reverse("api:edit_organization_token", kwargs={"slug": organization.slug, "token_id": organization_token.id})
     payload = {"grants_staff_status": True}
-    response = staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = staff_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 403
     organization_token.refresh_from_db()
     assert not organization_token.grants_staff_status
@@ -187,7 +187,7 @@ def test_update_token_to_grant_staff_status_by_owner_succeeds(
     """Organization owner can update a token to grant staff status."""
     url = reverse("api:edit_organization_token", kwargs={"slug": organization.slug, "token_id": organization_token.id})
     payload = {"grants_staff_status": True}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     assert response.json()["grants_staff_status"] is True
 
@@ -266,7 +266,7 @@ def test_create_token_with_grants_membership_only_succeeds(
         "grants_staff_status": False,
         "membership_tier_id": str(default_tier.id),
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["grants_membership"] is True
@@ -283,7 +283,7 @@ def test_create_token_with_grants_staff_status_only_succeeds(
         "grants_membership": False,
         "grants_staff_status": True,
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["grants_membership"] is False
@@ -300,7 +300,7 @@ def test_create_token_with_both_grants_succeeds(organization_owner_client: Clien
         "grants_staff_status": True,
         "membership_tier_id": str(default_tier.id),
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["grants_membership"] is True
@@ -315,7 +315,7 @@ def test_create_token_with_no_grants_returns_422(organization_owner_client: Clie
         "grants_membership": False,
         "grants_staff_status": False,
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 422
 
 
@@ -328,7 +328,7 @@ def test_update_token_to_no_grants_both_explicit_returns_422(
         "grants_membership": False,
         "grants_staff_status": False,
     }
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 422
     # Verify the token was not modified
     organization_token.refresh_from_db()
@@ -345,7 +345,7 @@ def test_update_token_disable_membership_when_staff_already_false_returns_422(
 
     url = reverse("api:edit_organization_token", kwargs={"slug": organization.slug, "token_id": organization_token.id})
     payload = {"grants_membership": False}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 422
     # Verify the token was not modified
     organization_token.refresh_from_db()
@@ -371,7 +371,7 @@ def test_update_token_grant_membership_without_tier_returns_422(
     )
     url = reverse("api:edit_organization_token", kwargs={"slug": organization.slug, "token_id": staff_token.id})
     payload = {"grants_membership": True}  # no membership_tier_id provided
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 422
     assert "detail" in response.json()
     staff_token.refresh_from_db()
@@ -395,7 +395,7 @@ def test_update_token_disable_staff_when_membership_true_succeeds(
     )
     url = reverse("api:edit_organization_token", kwargs={"slug": organization.slug, "token_id": staff_token.id})
     payload = {"grants_staff_status": False}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["grants_staff_status"] is False
@@ -442,7 +442,7 @@ def test_create_token_applies_documented_schema_defaults(
     default_tier = MembershipTier.objects.get(organization=organization, name="General membership")
     url = reverse("api:create_organization_token", kwargs={"slug": organization.slug})
     payload = {"name": "Defaults", "membership_tier_id": str(default_tier.id)}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     token = OrganizationToken.objects.get(pk=response.json()["id"])
     assert token.max_uses == 1
@@ -467,12 +467,12 @@ def test_token_writes_are_refused_in_an_impersonated_session(
 
     created = client.post(
         reverse("api:create_organization_token", kwargs={"slug": slug}),
-        data=orjson.dumps({"name": "Nope", "membership_tier_id": str(default_tier.id)}),
+        data=json.dumps({"name": "Nope", "membership_tier_id": str(default_tier.id)}),
         content_type="application/json",
     )
     updated = client.put(
         reverse("api:edit_organization_token", kwargs={"slug": slug, "token_id": organization_token.id}),
-        data=orjson.dumps({"name": "Renamed"}),
+        data=json.dumps({"name": "Renamed"}),
         content_type="application/json",
     )
     deleted = client.delete(
@@ -527,7 +527,7 @@ def test_token_writes_are_refused_without_manage_members(
 
     created = client.post(
         reverse("api:create_organization_token", kwargs={"slug": slug}),
-        data=orjson.dumps(
+        data=json.dumps(
             {
                 "name": "Unauthorised Token",
                 "duration": 60,
@@ -540,7 +540,7 @@ def test_token_writes_are_refused_without_manage_members(
     )
     updated = client.put(
         reverse("api:edit_organization_token", kwargs={"slug": slug, "token_id": organization_token.id}),
-        data=orjson.dumps({"name": "Renamed By Non Manager"}),
+        data=json.dumps({"name": "Renamed By Non Manager"}),
         content_type="application/json",
     )
     deleted = client.delete(

@@ -2,11 +2,11 @@
 """Tests for the self-served email change flow (issue #421)."""
 
 import datetime
+import json
 import typing as t
 from unittest.mock import MagicMock, patch
 
 import jwt as pyjwt
-import orjson
 import pytest
 from django.conf import settings
 from django.test.client import Client
@@ -310,7 +310,7 @@ def test_email_change_request_endpoint(mock_send: MagicMock, auth_client: Client
     url = reverse("api:email-change-request")
     response = auth_client.post(
         url,
-        data=orjson.dumps({"new_email": "fresh@example.com", "password": "strong-password-123!"}),
+        data=json.dumps({"new_email": "fresh@example.com", "password": "strong-password-123!"}),
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
@@ -323,7 +323,7 @@ def test_email_change_request_requires_auth(client: Client) -> None:
     url = reverse("api:email-change-request")
     response = client.post(
         url,
-        data=orjson.dumps({"new_email": "a@example.com", "password": "x"}),
+        data=json.dumps({"new_email": "a@example.com", "password": "x"}),
         content_type="application/json",
     )
     assert response.status_code == 401
@@ -339,7 +339,7 @@ def test_email_change_confirm_endpoint(
     url = reverse("api:email-change-confirm")
     response = client.post(
         url,
-        data=orjson.dumps({"token": token}),
+        data=json.dumps({"token": token}),
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
@@ -363,7 +363,7 @@ def test_full_flow_old_refresh_tokens_invalidated(
 
     token = _make_change_token(user, "newer@example.com")
     confirm_url = reverse("api:email-change-confirm")
-    confirm_resp = client.post(confirm_url, data=orjson.dumps({"token": token}), content_type="application/json")
+    confirm_resp = client.post(confirm_url, data=json.dumps({"token": token}), content_type="application/json")
     assert confirm_resp.status_code == 200, confirm_resp.content
 
     # Every refresh token outstanding before the swap must now be blacklisted.

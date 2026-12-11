@@ -1,9 +1,9 @@
 """Manual tier edits are refused while a live subscription exists (the tier follows the plan)."""
 
+import json
 import typing as t
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -55,7 +55,7 @@ def sub(plan: MembershipSubscriptionPlan, subscriber: RevelUser) -> MembershipSu
 
 def _put(client: Client, org: Organization, user: RevelUser, body: dict[str, t.Any]) -> t.Any:
     url = reverse("api:update_organization_member", kwargs={"slug": org.slug, "user_id": user.id})
-    return client.put(url, data=orjson.dumps(body), content_type="application/json")
+    return client.put(url, data=json.dumps(body), content_type="application/json")
 
 
 def _member(org: Organization, user: RevelUser) -> OrganizationMember:

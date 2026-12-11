@@ -1,9 +1,9 @@
 """Tests for event admin core endpoints (delete, duplicate, discount give-back)."""
 
+import json
 import typing as t
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -142,7 +142,7 @@ def test_duplicate_event_by_owner(organization_owner_client: Client, event: Even
         "start": new_start.isoformat(),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -175,7 +175,7 @@ def test_duplicate_event_by_staff_with_permission(
         "start": new_start.isoformat(),
     }
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -201,7 +201,7 @@ def test_duplicate_event_by_staff_without_permission(
         "start": new_start.isoformat(),
     }
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -223,7 +223,7 @@ def test_duplicate_event_by_unauthorized_users(
         "start": new_start.isoformat(),
     }
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == expected_status_code
 
@@ -241,7 +241,7 @@ def test_duplicate_event_preserves_ticket_tiers(
         "start": new_start.isoformat(),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -278,7 +278,7 @@ def test_duplicate_event_shifts_dates(organization_owner_client: Client, event: 
         "start": new_start.isoformat(),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -307,7 +307,7 @@ def test_duplicate_event_nonexistent(organization_owner_client: Client) -> None:
         "start": new_start.isoformat(),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -324,7 +324,7 @@ def test_duplicate_event_requires_authentication(event: Event) -> None:
         "start": new_start.isoformat(),
     }
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 401
 
@@ -378,7 +378,7 @@ def test_duplicate_event_copies_a_legacy_free_tier_with_a_price_as_price_zero(
     url = reverse("api:duplicate_event", kwargs={"event_id": event.pk})
     payload = {"name": "Copy", "start": (event.start + timedelta(days=7)).isoformat()}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     copied = TicketTier.objects.get(event_id=response.json()["id"], name="Legacy Free")

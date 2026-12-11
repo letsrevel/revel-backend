@@ -62,7 +62,6 @@ dependencies = [
     "opentelemetry-instrumentation-psycopg>=0.65b0,<0.67",
     "opentelemetry-instrumentation-redis>=0.65b0,<0.67",
     "opentelemetry-sdk>=1.44.0",
-    "orjson>=3.11.9",
     "pillow>=13.0.0",
     "pillow-heif>=1.9.0",
     "prometheus-client>=0.26.0",

@@ -1,4 +1,5 @@
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -22,7 +23,7 @@ class TestOrganizationTagEndpoints:
         # Add tags
         add_payload = {"tags": ["Community", "Official Event "]}  # Note trailing space
         response_add = organization_owner_client.post(
-            add_url, data=orjson.dumps(add_payload), content_type="application/json"
+            add_url, data=json.dumps(add_payload), content_type="application/json"
         )
         assert response_add.status_code == 200
         tags = {tag["name"] for tag in response_add.json()}
@@ -34,7 +35,7 @@ class TestOrganizationTagEndpoints:
         # Remove a specific tag
         remove_payload = {"tags": ["Community"]}
         response_remove = organization_owner_client.post(
-            remove_url, data=orjson.dumps(remove_payload), content_type="application/json"
+            remove_url, data=json.dumps(remove_payload), content_type="application/json"
         )
         assert response_remove.status_code == 200
         tags = {tag["name"] for tag in response_remove.json()}
@@ -55,7 +56,7 @@ class TestOrganizationTagEndpoints:
         # Permission is granted in the fixture
         url = reverse("api:add_organization_tags", kwargs={"slug": organization.slug})
         payload = {"tags": ["Staff Tag"]}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         assert "Staff Tag" in [tag["name"] for tag in response.json()]
 
@@ -71,7 +72,7 @@ class TestOrganizationTagEndpoints:
 
         url = reverse("api:add_organization_tags", kwargs={"slug": organization.slug})
         payload = {"tags": ["Forbidden Tag"]}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
     @pytest.mark.parametrize(
@@ -89,7 +90,7 @@ class TestOrganizationTagEndpoints:
         client: Client = request.getfixturevalue(client_fixture)
         url = reverse("api:add_organization_tags", kwargs={"slug": organization.slug})
         payload = {"tags": ["Unauthorized Tag"]}
-        response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == expected_status
 
 
@@ -105,7 +106,7 @@ class TestEventTagEndpoints:
         # Add tags
         add_payload = {"tags": ["Party", "Music"]}
         response_add = organization_owner_client.post(
-            add_url, data=orjson.dumps(add_payload), content_type="application/json"
+            add_url, data=json.dumps(add_payload), content_type="application/json"
         )
         assert response_add.status_code == 200
         assert {tag["name"] for tag in response_add.json()} == {"Party", "Music"}
@@ -115,7 +116,7 @@ class TestEventTagEndpoints:
         # Remove a tag
         remove_payload = {"tags": ["Party"]}
         response_remove = organization_owner_client.post(
-            remove_url, data=orjson.dumps(remove_payload), content_type="application/json"
+            remove_url, data=json.dumps(remove_payload), content_type="application/json"
         )
         assert response_remove.status_code == 200
         assert {tag["name"] for tag in response_remove.json()} == {"Music"}
@@ -135,7 +136,7 @@ class TestEventTagEndpoints:
         # Default permission map gives edit_event=True
         url = reverse("api:add_event_tags", kwargs={"event_id": event.pk})
         payload = {"tags": ["Staff Tag"]}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         assert "Staff Tag" in [tag["name"] for tag in response.json()]
 
@@ -151,7 +152,7 @@ class TestEventTagEndpoints:
 
         url = reverse("api:add_event_tags", kwargs={"event_id": event.pk})
         payload = {"tags": ["Forbidden Tag"]}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
 
@@ -167,7 +168,7 @@ class TestEventSeriesTagEndpoints:
         # Add tags
         add_payload = {"tags": ["Festival", "Annual"]}
         response_add = organization_owner_client.post(
-            add_url, data=orjson.dumps(add_payload), content_type="application/json"
+            add_url, data=json.dumps(add_payload), content_type="application/json"
         )
         assert response_add.status_code == 200
         assert {tag["name"] for tag in response_add.json()} == {"Festival", "Annual"}
@@ -177,7 +178,7 @@ class TestEventSeriesTagEndpoints:
         # Remove a tag
         remove_payload = {"tags": ["Festival"]}
         response_remove = organization_owner_client.post(
-            remove_url, data=orjson.dumps(remove_payload), content_type="application/json"
+            remove_url, data=json.dumps(remove_payload), content_type="application/json"
         )
         assert response_remove.status_code == 200
         assert {tag["name"] for tag in response_remove.json()} == {"Annual"}
@@ -201,7 +202,7 @@ class TestEventSeriesTagEndpoints:
 
         url = reverse("api:add_event_series_tags", kwargs={"series_id": event_series.pk})
         payload = {"tags": ["Staff Tag"]}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         assert "Staff Tag" in [tag["name"] for tag in response.json()]
 
@@ -217,5 +218,5 @@ class TestEventSeriesTagEndpoints:
 
         url = reverse("api:add_event_series_tags", kwargs={"series_id": event_series.pk})
         payload = {"tags": ["Forbidden Tag"]}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403

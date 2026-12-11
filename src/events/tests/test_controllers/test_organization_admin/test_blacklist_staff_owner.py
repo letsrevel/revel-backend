@@ -1,8 +1,8 @@
 """Only the organization owner can create a blacklist entry that matches a current staff member."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -48,7 +48,7 @@ def other_staff(organization: Organization, django_user_model: type[RevelUser]) 
 
 def _post(client: Client, organization: Organization, payload: dict[str, str]) -> t.Any:
     url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
-    return client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.post(url, data=json.dumps(payload), content_type="application/json")
 
 
 MATCHING_PAYLOADS = [
@@ -168,7 +168,7 @@ def test_update_by_non_owner_cannot_change_the_matched_identity(
     url = reverse("api:update_blacklist_entry", kwargs={"slug": organization.slug, "entry_id": entry.id})
     payload = {"reason": "Updated", "phone_number": other_staff.phone_number, "email": other_staff.email}
 
-    response = manager_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = manager_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     entry.refresh_from_db()

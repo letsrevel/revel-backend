@@ -1,8 +1,8 @@
 """Tests for organization admin blacklist endpoints."""
 
+import json
 import uuid
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -73,7 +73,7 @@ class TestCreateBlacklistEntry:
             "reason": "Violated terms of service",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -91,7 +91,7 @@ class TestCreateBlacklistEntry:
             "reason": "Spam behavior",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -109,7 +109,7 @@ class TestCreateBlacklistEntry:
             "reason": "Harassment",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -125,7 +125,7 @@ class TestCreateBlacklistEntry:
             "reason": "Test",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 404
 
@@ -177,7 +177,7 @@ class TestUpdateBlacklistEntry:
         url = reverse("api:update_blacklist_entry", kwargs={"slug": organization.slug, "entry_id": entry.id})
         payload = {"reason": "Updated reason"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -200,7 +200,7 @@ class TestUpdateBlacklistEntry:
         url = reverse("api:update_blacklist_entry", kwargs={"slug": organization.slug, "entry_id": entry.id})
         payload = {"first_name": "Updated", "preferred_name": "Nick"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()

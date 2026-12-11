@@ -154,7 +154,8 @@ class TestLineInputBounds:
     def test_out_of_range_line_values_are_422(
         self, organization: Organization, event: Event, member_user: RevelUser, field: str, value: str
     ) -> None:
-        import orjson
+        import json
+
         from django.test.client import Client
         from django.urls import reverse
         from ninja_jwt.tokens import RefreshToken
@@ -165,7 +166,7 @@ class TestLineInputBounds:
         url = reverse("api:update_attendee_invoice", kwargs={"slug": organization.slug, "invoice_id": str(invoice.id)})
         line = {k: str(v) for k, v in _NONSENSE_LINE.items()} | {field: value}
 
-        response = client.patch(url, data=orjson.dumps({"line_items": [line]}), content_type="application/json")
+        response = client.patch(url, data=json.dumps({"line_items": [line]}), content_type="application/json")
 
         assert response.status_code == 422, response.content
         assert field in response.content.decode()

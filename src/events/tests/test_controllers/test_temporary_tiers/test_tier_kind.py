@@ -1,8 +1,8 @@
 """MembershipTier.kind on the API and the TEMPORARY-tier model rules (#1320)."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.core.exceptions import ValidationError
 from django.test.client import Client
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.django_db
 
 
 def _json(client: Client, method: str, url: str, payload: dict[str, object]) -> t.Any:
-    return getattr(client, method)(url, data=orjson.dumps(payload), content_type="application/json")
+    return getattr(client, method)(url, data=json.dumps(payload), content_type="application/json")
 
 
 class TestKindOnTheApi:

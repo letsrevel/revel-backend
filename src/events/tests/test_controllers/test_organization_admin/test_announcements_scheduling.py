@@ -4,9 +4,9 @@ This module tests the schedule/unschedule endpoints and that update/delete
 work on SCHEDULED announcements.
 """
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -104,7 +104,7 @@ class TestScheduleAnnouncement(TestAnnouncementSchedulingFixtures):
 
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -133,7 +133,7 @@ class TestScheduleAnnouncement(TestAnnouncementSchedulingFixtures):
 
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -163,7 +163,7 @@ class TestScheduleAnnouncement(TestAnnouncementSchedulingFixtures):
 
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -234,7 +234,7 @@ class TestEditScheduledAnnouncement(TestAnnouncementSchedulingFixtures):
 
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -298,7 +298,7 @@ class TestEditScheduledAnnouncement(TestAnnouncementSchedulingFixtures):
 
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

@@ -1,11 +1,11 @@
 """Admin series-pass controller tests: permissions, CRUD, tier-link extend, holders, offline confirm, cancel."""
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -101,11 +101,11 @@ def _create_payload(**overrides: t.Any) -> dict[str, t.Any]:
 
 
 def _post_json(client: Client, url: str, payload: t.Any) -> t.Any:
-    return client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.post(url, data=json.dumps(payload), content_type="application/json")
 
 
 def _patch_json(client: Client, url: str, payload: t.Any) -> t.Any:
-    return client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.patch(url, data=json.dumps(payload), content_type="application/json")
 
 
 # ---- Permissions ----

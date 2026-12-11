@@ -5,11 +5,11 @@ reads makes the locked read find no row. The locked read raises ``Http404``, whi
 "Not found." body.
 """
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -42,7 +42,7 @@ def test_a_pass_deleted_before_the_locked_update_answers_404(
     url = reverse("api:update_series_pass", kwargs={"series_id": event_series.pk, "pass_id": series_pass.pk})
 
     with _delete_then_lock(series_pass):
-        response = client.patch(url, data=orjson.dumps({"name": "Renamed"}), content_type="application/json")
+        response = client.patch(url, data=json.dumps({"name": "Renamed"}), content_type="application/json")
 
     assert response.status_code == 404, response.content
     assert response.json() == {"detail": "Not found."}

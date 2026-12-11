@@ -1,11 +1,11 @@
 """Tests for editing/voiding manual membership payments and backdated first payments."""
 
 import datetime
+import json
 import typing as t
 from decimal import Decimal
 from unittest import mock
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -77,12 +77,12 @@ def _record(sub: MembershipSubscription, owner: RevelUser, **kwargs: t.Any) -> M
 
 def _patch(client: Client, org: Organization, payment: MembershipPayment, body: dict[str, t.Any]) -> t.Any:
     url = reverse("api:update_subscription_payment", kwargs={"slug": org.slug, "payment_id": payment.id})
-    return client.patch(url, data=orjson.dumps(body), content_type="application/json")
+    return client.patch(url, data=json.dumps(body), content_type="application/json")
 
 
 def _void(client: Client, org: Organization, payment: MembershipPayment, body: dict[str, t.Any] | None = None) -> t.Any:
     url = reverse("api:void_subscription_payment", kwargs={"slug": org.slug, "payment_id": payment.id})
-    return client.post(url, data=orjson.dumps(body or {}), content_type="application/json")
+    return client.post(url, data=json.dumps(body or {}), content_type="application/json")
 
 
 class TestBackdatedInitialPayment:
@@ -92,7 +92,7 @@ class TestBackdatedInitialPayment:
         OrganizationMembershipRequest.objects.get_or_create(organization=org, user=user)
         payload = {"plan_id": str(plan.id), "user_id": str(user.id), **extra}
         url = reverse("api:create_subscription", kwargs={"slug": org.slug})
-        return client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        return client.post(url, data=json.dumps(payload), content_type="application/json")
 
     def _pay(self, **kw: t.Any) -> dict[str, t.Any]:
         return {"initial_payment_amount": "10.00", "initial_payment_currency": "EUR", **kw}

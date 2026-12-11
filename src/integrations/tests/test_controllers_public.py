@@ -1,9 +1,9 @@
 """OAuth callback (redirects, never JSON) and the webhook receiver (records only in phase 1)."""
 
+import json
 import typing as t
 from urllib.parse import parse_qs, urlparse
 
-import orjson
 import pytest
 from django.http import HttpResponse
 from django.test.client import Client
@@ -114,7 +114,7 @@ def test_webhook_records_delivery(
     url = reverse("api:integration_webhook", kwargs={"provider": "fake", "secret": conn.webhook_secret})
     with django_capture_on_commit_callbacks(execute=False) as callbacks:
         response = Client().post(
-            url, data=orjson.dumps({"action": "order.placed", "path": "/orders/1/"}), content_type="application/json"
+            url, data=json.dumps({"action": "order.placed", "path": "/orders/1/"}), content_type="application/json"
         )
     assert response.status_code == 200
     assert len(callbacks) == 1
@@ -133,7 +133,7 @@ def test_webhook_is_not_throttled(organization: Organization, fake_provider: Fak
     conn = _connected(organization)
     url = reverse("api:integration_webhook", kwargs={"provider": "fake", "secret": conn.webhook_secret})
     client = Client()
-    body = orjson.dumps({"action": "order.placed", "path": "/orders/1/"})
+    body = json.dumps({"action": "order.placed", "path": "/orders/1/"})
     statuses = {
         client.post(url, data=body, content_type="application/json").status_code for _ in range(160)
     }  # well past AnonDefaultThrottle's 150/min

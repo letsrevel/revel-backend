@@ -1,9 +1,9 @@
 """Turnstile on the questionnaire answer routes (#1822)."""
 
+import json
 import typing as t
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -32,7 +32,7 @@ def _url(event: Event, questionnaire: Questionnaire) -> str:
     return reverse("api:submit_questionnaire", kwargs={"event_id": event.pk, "questionnaire_id": questionnaire.pk})
 
 
-def _body(questionnaire: Questionnaire, status: str = "ready", **extra: t.Any) -> bytes:
+def _body(questionnaire: Questionnaire, status: str = "ready", **extra: t.Any) -> str:
     mcq = questionnaire.multiplechoicequestion_questions.first()
     assert mcq is not None
     option = mcq.options.first()
@@ -43,7 +43,7 @@ def _body(questionnaire: Questionnaire, status: str = "ready", **extra: t.Any) -
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],
         **extra,
     }
-    return orjson.dumps(body)
+    return json.dumps(body)
 
 
 @patch(EVAL_TASK)

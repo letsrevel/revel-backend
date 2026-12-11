@@ -4,10 +4,10 @@ The coverage gate (#1332) accepts only PUBLIC events of the pass's series. A lat
 tickets that the event's own rule forbids, so the change is refused. The tier side of the same rule is #1341.
 """
 
+import json
 import re
 import typing as t
 
-import orjson
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import connection
@@ -34,7 +34,7 @@ def owner_client(organization_owner_user: RevelUser) -> Client:
 
 def _put(client: Client, event: Event, **fields: object) -> t.Any:
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
-    return client.put(url, data=orjson.dumps({"name": event.name, **fields}), content_type="application/json")
+    return client.put(url, data=json.dumps({"name": event.name, **fields}), content_type="application/json")
 
 
 @pytest.mark.parametrize("stricter", [T.PRIVATE, T.MEMBERS_ONLY])

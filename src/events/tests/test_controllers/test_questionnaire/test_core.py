@@ -3,11 +3,11 @@
 Tests for create, list, get, update, delete, and status update operations.
 """
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test import Client
@@ -501,7 +501,7 @@ def test_update_org_questionnaire_success(organization: Organization, organizati
     }  # 1 hour
 
     url = reverse("api:update_org_questionnaire", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -538,7 +538,7 @@ def test_update_org_questionnaire_underlying_questionnaire(
     }
 
     url = reverse("api:update_org_questionnaire", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -579,7 +579,7 @@ def test_update_org_questionnaire_partial(organization: Organization, organizati
     payload = {"llm_guidelines": "New guidelines"}
 
     url = reverse("api:update_org_questionnaire", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -600,7 +600,7 @@ def test_update_org_questionnaire_permission_denied(organization: Organization, 
     payload = {"max_submission_age": 60}
 
     url = reverse("api:update_org_questionnaire", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = nonmember_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -619,7 +619,7 @@ def test_update_org_questionnaire_to_auto_with_free_text_rejected_when_llm_disab
 
     payload = {"evaluation_mode": Questionnaire.QuestionnaireEvaluationMode.AUTOMATIC}
     url = reverse("api:update_org_questionnaire", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -637,7 +637,7 @@ def test_update_org_questionnaire_to_auto_without_free_text_allowed_when_llm_dis
 
     payload = {"evaluation_mode": Questionnaire.QuestionnaireEvaluationMode.AUTOMATIC}
     url = reverse("api:update_org_questionnaire", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     questionnaire.refresh_from_db()

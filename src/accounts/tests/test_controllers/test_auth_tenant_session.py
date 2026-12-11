@@ -5,12 +5,12 @@ dies with the domain, so an organization owner who repoints the domain's DNS at 
 cannot harvest live sessions from the refresh cookies the browsers send them.
 """
 
+import json
 import time
 import typing as t
 from datetime import timedelta
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
@@ -60,7 +60,7 @@ def _login(client: Client, user: RevelUser, origin: str | None = None) -> dict[s
     headers = {"Origin": origin} if origin else {}
     response = client.post(
         reverse("api:token_obtain_pair"),
-        data=orjson.dumps({"username": user.username, "password": PASSWORD}),
+        data=json.dumps({"username": user.username, "password": PASSWORD}),
         content_type="application/json",
         headers=headers,
     )
@@ -72,7 +72,7 @@ def _refresh(client: Client, refresh: str, origin: str | None = None) -> t.Any:
     headers = {"Origin": origin} if origin else {}
     return client.post(
         reverse("api:token_refresh"),
-        data=orjson.dumps({"refresh": refresh}),
+        data=json.dumps({"refresh": refresh}),
         content_type="application/json",
         headers=headers,
     )
@@ -173,7 +173,7 @@ def _otp_login(client: Client, user: RevelUser, origin: str | None) -> dict[str,
     with patch.object(auth_service, "verify_otp_jwt", return_value=(user, True)):
         response = client.post(
             reverse("api:token_obtain_pair_otp"),
-            data=orjson.dumps({"token": "temp.jwt.token", "otp": "123456"}),
+            data=json.dumps({"token": "temp.jwt.token", "otp": "123456"}),
             content_type="application/json",
             headers=headers,
         )

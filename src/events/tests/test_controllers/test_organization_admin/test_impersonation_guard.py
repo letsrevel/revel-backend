@@ -1,8 +1,8 @@
 """Owner-only organization writes refuse impersonated sessions."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.urls import reverse
 
@@ -23,7 +23,7 @@ def test_stripe_connect_refused_in_an_impersonated_session(
 ) -> None:
     url = reverse("api:stripe_connect", kwargs={"slug": organization.slug})
     response = impersonated_client(organization_owner_user, superuser).post(
-        url, data=orjson.dumps({"email": "owner@example.com"}), content_type="application/json"
+        url, data=json.dumps({"email": "owner@example.com"}), content_type="application/json"
     )
     _refused(response)
 
@@ -52,7 +52,7 @@ def test_update_staff_permissions_refused_in_an_impersonated_session(
     payload = {"default": {"manage_members": True}, "event_overrides": {}}
 
     response = impersonated_client(organization_owner_user, superuser).put(
-        url, data=orjson.dumps(payload), content_type="application/json"
+        url, data=json.dumps(payload), content_type="application/json"
     )
 
     _refused(response)

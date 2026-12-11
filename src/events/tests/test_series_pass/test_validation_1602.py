@@ -3,11 +3,11 @@
 An existing row that already breaks a rule stays editable for other fields.
 """
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -55,11 +55,11 @@ def _create_payload(**overrides: t.Any) -> dict[str, t.Any]:
 
 
 def _post_json(client: Client, url: str, payload: t.Any) -> t.Any:
-    return client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.post(url, data=json.dumps(payload), content_type="application/json")
 
 
 def _patch_json(client: Client, url: str, payload: t.Any) -> t.Any:
-    return client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.patch(url, data=json.dumps(payload), content_type="application/json")
 
 
 def _series_url(name: str, series_pass: SeriesPass) -> str:
@@ -88,7 +88,7 @@ def test_create_series_pass_refuses_a_sales_end_at_or_before_the_sales_start(
         response = _post_json(organization_owner_client, url, payload)
 
         assert response.status_code == 400
-        assert "sales_end_at" in orjson.dumps(response.json()).decode()
+        assert "sales_end_at" in json.dumps(response.json())
     assert not SeriesPass.objects.filter(event_series=event_series).exists()
 
 
@@ -136,7 +136,7 @@ def test_create_series_pass_refuses_a_free_pass_with_a_price(
     response = _post_json(organization_owner_client, url, _create_payload(payment_method="free", price="10.00"))
 
     assert response.status_code == 400
-    assert "price" in orjson.dumps(response.json()).decode()
+    assert "price" in json.dumps(response.json())
     assert not SeriesPass.objects.filter(event_series=event_series).exists()
 
 

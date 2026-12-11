@@ -1,10 +1,10 @@
 """Per-account TOTP failure lock (#1429) across login step 2 and OTP enable/disable."""
 
+import json
 import threading
 import typing as t
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pyotp
 import pytest
 from django.core.cache import cache
@@ -45,7 +45,7 @@ def mock_email() -> t.Generator[MagicMock]:
 
 
 def _post(client: Client, name: str, data: dict[str, str]) -> t.Any:
-    return client.post(reverse(f"api:{name}"), data=orjson.dumps(data), content_type="application/json")
+    return client.post(reverse(f"api:{name}"), data=json.dumps(data), content_type="application/json")
 
 
 def _otp_step(client: Client, user: RevelUser, otp: str) -> t.Any:
@@ -151,7 +151,7 @@ def test_locked_message_follows_the_request_language(
     with translation.override("de"):
         response = client.post(
             reverse("api:token_obtain_pair_otp"),
-            data=orjson.dumps({"token": token, "otp": WRONG}),
+            data=json.dumps({"token": token, "otp": WRONG}),
             content_type="application/json",
             headers={"Accept-Language": "de"},
         )

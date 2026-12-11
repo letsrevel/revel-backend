@@ -8,12 +8,12 @@ materialized link; the CREATE 404/400 cases and the UPDATE happy path exercise t
 unmocked flow end-to-end.
 """
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -74,7 +74,7 @@ def test_create_event_with_series_pass_links_wires_the_call(
         "series_pass_links": [{"series_pass_id": str(series_pass.id), "tier_id": str(tier_id)}],
     }
 
-    response = owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     created_event_id = UUID(response.json()["id"])
@@ -99,7 +99,7 @@ def test_create_event_with_series_pass_links_wrong_series_404(
         "series_pass_links": [{"series_pass_id": str(foreign_series_pass.id), "tier_id": str(uuid4())}],
     }
 
-    response = owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
     assert not Event.objects.filter(name="New Series Event").exists()
@@ -124,7 +124,7 @@ def test_create_event_with_series_pass_links_tier_mismatch_400(
         "series_pass_links": [{"series_pass_id": str(series_pass.id), "tier_id": str(other_event_tier.id)}],
     }
 
-    response = owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert not Event.objects.filter(name="New Series Event").exists()
@@ -141,7 +141,7 @@ def test_create_event_without_series_pass_links_is_a_no_op(owner_client: Client,
         "start": timezone.now().timestamp(),
     }
 
-    response = owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert Event.objects.filter(name="Plain Event").exists()
@@ -173,7 +173,7 @@ def test_update_event_with_series_pass_links_happy_path_dispatches_materializati
         patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay,
         django_capture_on_commit_callbacks(execute=True),
     ):
-        response = owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert SeriesPassTierLink.objects.filter(series_pass=series_pass, event=event, tier=ticket_tier).exists()
@@ -200,7 +200,7 @@ def test_update_event_re_sending_existing_series_pass_link_is_a_noop_and_other_f
         "series_pass_links": [{"series_pass_id": str(series_pass.id), "tier_id": str(ticket_tier.id)}],
     }
 
-    response = owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event.refresh_from_db()
@@ -218,7 +218,7 @@ def test_update_event_with_series_pass_links_wrong_series_404(
         "series_pass_links": [{"series_pass_id": str(foreign_series_pass.id), "tier_id": str(uuid4())}],
     }
 
-    response = owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
     assert SeriesPassTierLink.objects.count() == 0
@@ -251,7 +251,7 @@ def test_update_event_without_event_series_and_links_404(
         "series_pass_links": [{"series_pass_id": str(series_pass.id), "tier_id": str(uuid4())}],
     }
 
-    response = owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -261,7 +261,7 @@ def test_update_event_without_series_pass_links_is_a_no_op(owner_client: Client,
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     payload = {"name": "Renamed Event"}
 
-    response = owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event.refresh_from_db()

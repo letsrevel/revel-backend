@@ -1,10 +1,10 @@
 """Staff change-plan endpoint: immediate OFFLINE/FREE swap, tier follows, coded 409 refusals."""
 
+import json
 import typing as t
 import uuid
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db.models import Q
 from django.test.client import Client
@@ -68,7 +68,7 @@ def sub(plan: MembershipSubscriptionPlan, subscriber: RevelUser) -> MembershipSu
 
 def _post(client: Client, org: Organization, sub_id: uuid.UUID, plan_id: uuid.UUID) -> t.Any:
     url = reverse("api:staff_change_subscription_plan", kwargs={"slug": org.slug, "sub_id": sub_id})
-    return client.post(url, data=orjson.dumps({"plan_id": str(plan_id)}), content_type="application/json")
+    return client.post(url, data=json.dumps({"plan_id": str(plan_id)}), content_type="application/json")
 
 
 def test_offline_cross_tier_happy_path(

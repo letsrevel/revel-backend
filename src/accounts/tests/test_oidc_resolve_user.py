@@ -1,9 +1,9 @@
 """Tests for linking/creating a Revel user from verified OIDC claims."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.db.models import Q
 from django.test.client import Client
@@ -84,7 +84,7 @@ def test_adopting_unverified_account_drops_password(client: Client, unverified_u
     assert not unverified_user.has_usable_password()
     response = client.post(
         reverse("api:token_obtain_pair"),
-        data=orjson.dumps({"username": unverified_user.username, "password": "strong-password-123!"}),
+        data=json.dumps({"username": unverified_user.username, "password": "strong-password-123!"}),
         content_type="application/json",
     )
     assert response.status_code == 401
@@ -258,7 +258,7 @@ def test_password_login_works_with_linked_identity(client: Client, user: RevelUs
     ExternalIdentity.objects.create(user=user, provider="google", subject="1")
     response = client.post(
         reverse("api:token_obtain_pair"),
-        data=orjson.dumps({"username": user.username, "password": "strong-password-123!"}),
+        data=json.dumps({"username": user.username, "password": "strong-password-123!"}),
         content_type="application/json",
     )
     assert response.status_code == 200

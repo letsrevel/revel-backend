@@ -1,6 +1,7 @@
 """Tests for user preferences controller."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -26,7 +27,7 @@ class TestUserPreferencesController:
         """Test updating global preferences."""
         url = reverse("api:update_general_preferences")
         payload = {"show_me_on_attendee_list": "always"}
-        response = member_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = member_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()

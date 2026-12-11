@@ -3,10 +3,10 @@
 Tests for list, detail, and evaluate submission endpoints.
 """
 
+import json
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -468,7 +468,7 @@ def test_evaluate_submission_approve(
     url = reverse(
         "api:evaluate_submission", kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id}
     )
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -507,7 +507,7 @@ def test_evaluate_submission_reject(
     url = reverse(
         "api:evaluate_submission", kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id}
     )
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -549,7 +549,7 @@ def test_evaluate_submission_update_existing(
     url = reverse(
         "api:evaluate_submission", kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id}
     )
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -581,7 +581,7 @@ def test_evaluate_submission_invalid_score(
     url = reverse(
         "api:evaluate_submission", kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id}
     )
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
 
@@ -603,7 +603,7 @@ def test_evaluate_submission_permission_denied(
     url = reverse(
         "api:evaluate_submission", kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id}
     )
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -637,7 +637,7 @@ def test_evaluate_feedback_questionnaire_fails(
         "api:evaluate_submission",
         kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id},
     )
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "cannot be evaluated" in response.json()["detail"]
@@ -675,7 +675,7 @@ def test_evaluate_admission_questionnaire_succeeds(
         "api:evaluate_submission",
         kwargs={"org_questionnaire_id": org_questionnaire.id, "submission_id": submission.id},
     )
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert QuestionnaireEvaluation.objects.filter(submission=submission).exists()

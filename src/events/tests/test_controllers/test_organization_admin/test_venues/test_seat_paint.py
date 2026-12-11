@@ -1,8 +1,8 @@
 """Tests for the bulk seat painting endpoint (PUT /venues/{venue_id}/seats/paint)."""
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -46,7 +46,7 @@ class TestPaintSeatsEndpoint:
         payload = {"seat_ids": [str(s.id) for s in seats[:2]], "price_category_id": str(category.id)}
 
         response = organization_owner_client.put(
-            _url(organization, venue), data=orjson.dumps(payload), content_type="application/json"
+            _url(organization, venue), data=json.dumps(payload), content_type="application/json"
         )
 
         assert response.status_code == 200, response.content
@@ -65,7 +65,7 @@ class TestPaintSeatsEndpoint:
         payload = {"seat_ids": [str(seat.id)], "price_category_id": None}
 
         response = organization_owner_client.put(
-            _url(organization, venue), data=orjson.dumps(payload), content_type="application/json"
+            _url(organization, venue), data=json.dumps(payload), content_type="application/json"
         )
 
         assert response.status_code == 200, response.content
@@ -86,7 +86,7 @@ class TestPaintSeatsEndpoint:
         payload = {"seat_ids": [str(seat.id)], "price_category_id": str(foreign_category.id)}
 
         response = organization_owner_client.put(
-            _url(organization, venue), data=orjson.dumps(payload), content_type="application/json"
+            _url(organization, venue), data=json.dumps(payload), content_type="application/json"
         )
 
         assert response.status_code == 400, response.content
@@ -106,7 +106,7 @@ class TestPaintSeatsEndpoint:
         payload = {"seat_ids": [str(foreign_seat.id)], "price_category_id": str(category.id)}
 
         response = organization_owner_client.put(
-            _url(organization, venue), data=orjson.dumps(payload), content_type="application/json"
+            _url(organization, venue), data=json.dumps(payload), content_type="application/json"
         )
 
         assert response.status_code == 404, response.content
@@ -127,7 +127,7 @@ class TestPaintSeatsEndpoint:
 
         paint = organization_owner_client.put(
             _url(organization, venue),
-            data=orjson.dumps({"seat_ids": [str(painted.id)], "price_category_id": str(category.id)}),
+            data=json.dumps({"seat_ids": [str(painted.id)], "price_category_id": str(category.id)}),
             content_type="application/json",
         )
         assert paint.status_code == 200, paint.content
@@ -196,7 +196,7 @@ class TestPaintSeatsEndpoint:
 
         response = organization_owner_client.put(
             _url(organization, venue),
-            data=orjson.dumps({"seat_ids": [str(seat.id)], "price_category_id": str(balcony.id)}),
+            data=json.dumps({"seat_ids": [str(seat.id)], "price_category_id": str(balcony.id)}),
             content_type="application/json",
         )
 
@@ -245,7 +245,7 @@ class TestPaintSeatsEndpoint:
 
         response = organization_owner_client.put(
             _url(organization, venue),
-            data=orjson.dumps({"seat_ids": [str(seat.id)], "price_category_id": str(standard.id)}),
+            data=json.dumps({"seat_ids": [str(seat.id)], "price_category_id": str(standard.id)}),
             content_type="application/json",
         )
 
@@ -298,7 +298,7 @@ class TestPaintSeatsEndpoint:
 
         response = organization_owner_client.put(
             _url(organization, venue),
-            data=orjson.dumps({"seat_ids": [str(seat.id)], "price_category_id": None}),
+            data=json.dumps({"seat_ids": [str(seat.id)], "price_category_id": None}),
             content_type="application/json",
         )
 
@@ -338,7 +338,7 @@ class TestPaintSeatsEndpoint:
             seat_assignment_mode=TicketTier.SeatAssignmentMode.USER_CHOICE,
             category_prices={str(category.id): "80.00", str(standard.id): "30.00"},
         )
-        body = orjson.dumps({"seat_ids": [str(seat.id)], "price_category_id": str(standard.id)})
+        body = json.dumps({"seat_ids": [str(seat.id)], "price_category_id": str(standard.id)})
         before = VenueSeat.objects.values_list("id", "default_price_category_id", "updated_at").get()
 
         preview = organization_owner_client.put(
@@ -375,7 +375,7 @@ class TestPaintSeatsEndpoint:
 
         response = organization_owner_client.put(
             f"{_url(organization, venue)}?preview={preview}",
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -399,7 +399,7 @@ class TestPaintSeatsEndpoint:
 
         response = organization_owner_client.put(
             f"{_url(organization, venue)}?preview={preview}",
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -421,7 +421,7 @@ class TestPaintSeatsEndpoint:
 
         response = nonmember_client.put(
             f"{_url(organization, venue)}?preview=true",
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -439,7 +439,7 @@ class TestPaintSeatsEndpoint:
         payload = {"seat_ids": [str(seat.id)], "price_category_id": str(category.id)}
 
         response = nonmember_client.put(
-            _url(organization, venue), data=orjson.dumps(payload), content_type="application/json"
+            _url(organization, venue), data=json.dumps(payload), content_type="application/json"
         )
 
         assert response.status_code in (403, 404)

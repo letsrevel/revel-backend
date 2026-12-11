@@ -4,10 +4,10 @@ Covers both the handler table itself (status, body, log) and the wiring from
 :meth:`wallet.apps.WalletConfig.ready` — a handler nobody registers is dead code.
 """
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test import RequestFactory
 from django.test.client import Client
@@ -34,7 +34,7 @@ def test_handler_renders_static_503_with_a_stable_code(exc_type: type[Exception]
     response = HANDLERS[exc_type](RequestFactory().get("/"), exc_type("boom"))
 
     assert response.status_code == 503
-    body = orjson.loads(response.content)
+    body = json.loads(response.content)
     assert body == {"detail": str(PASS_UNAVAILABLE_MESSAGE), "code": "wallet_pass_unavailable"}
     assert body["code"] == WalletPassErrorCode.PASS_UNAVAILABLE.value
 

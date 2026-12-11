@@ -4,11 +4,11 @@ A tier's window is two optional offsets from the event start; each falls back
 independently to the event's check-in window, then to the event start/end.
 """
 
+import json
 import typing as t
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import orjson
 import pytest
 from django.contrib.gis.geos import Point
 from django.core.exceptions import ValidationError
@@ -180,7 +180,7 @@ def test_admin_rejects_out_of_range_offset(organization_owner_client: Client, ev
     )
     payload = {"check_in_closes_offset": "P999999999D"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422  # rejected by the schema bound, before any datetime arithmetic
 
@@ -213,7 +213,7 @@ def test_admin_sets_offsets_as_iso_durations(organization_owner_client: Client, 
     )
     payload = {"check_in_opens_offset": "-PT1H", "check_in_closes_offset": "P1DT2H"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     event_ticket_tier.refresh_from_db()
@@ -227,7 +227,7 @@ def test_admin_rejects_inverted_offsets(organization_owner_client: Client, event
     )
     payload = {"check_in_opens_offset": "PT2H", "check_in_closes_offset": "PT1H"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 

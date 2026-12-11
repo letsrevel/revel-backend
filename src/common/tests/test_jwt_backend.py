@@ -1,8 +1,8 @@
 """ninja-jwt tokens keep verifying across a SECRET_KEY rotation."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -22,7 +22,7 @@ def _me(access: str) -> int:
 def _refresh(refresh: str) -> int:
     return (
         Client()
-        .post(reverse("api:token_refresh"), data=orjson.dumps({"refresh": refresh}), content_type="application/json")
+        .post(reverse("api:token_refresh"), data=json.dumps({"refresh": refresh}), content_type="application/json")
         .status_code
     )
 

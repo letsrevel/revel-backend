@@ -8,7 +8,6 @@ from decimal import Decimal
 from io import BytesIO
 from unittest.mock import Mock, patch
 
-import orjson
 import pytest
 from django.contrib.gis.geos import Point
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -238,7 +237,7 @@ def test_gdpr_json_encoder_serializes_point_to_geojson(user: RevelUser) -> None:
             assert isinstance(data, dict)
 
 
-# Tests for _default_serializer function (orjson custom handler)
+# Tests for _default_serializer function (custom JSON handler)
 
 
 def test_default_serializer_handles_field_file_with_url() -> None:
@@ -325,39 +324,74 @@ def test_default_serializer_handles_object_without_str() -> None:
     assert result == "[This field could not be exported]"
 
 
-# Integration tests for orjson serialization
+# Integration tests for JSON serialization (stdlib json + the export's default handler)
 
 
-def test_orjson_serializes_datetime_natively() -> None:
-    """Test that orjson handles datetime without calling default handler."""
-    from datetime import datetime
+def test_json_serializes_datetime_as_iso_format() -> None:
+    """Datetimes serialize as ISO 8601 strings (aware: +00:00 offset, naive: none, no zero microseconds)."""
+    from datetime import UTC, datetime
 
-    data = {"created_at": datetime(2025, 1, 15, 12, 30, 45)}
+    data = {
+        "naive": datetime(2025, 1, 15, 12, 30, 45),
+        "aware": datetime(2025, 1, 15, 12, 30, 45, tzinfo=UTC),
+        "micro": datetime(2025, 1, 15, 12, 30, 45, 123456, tzinfo=UTC),
+    }
 
-    # orjson should handle datetime natively (won't call default)
-    result = orjson.dumps(data, default=gdpr._default_serializer)
-    parsed = orjson.loads(result)
+    parsed = json.loads(json.dumps(data, default=gdpr._default_serializer))
 
-    assert "created_at" in parsed
-    assert isinstance(parsed["created_at"], str)
-    assert "2025-01-15" in parsed["created_at"]
+    assert parsed == {
+        "naive": "2025-01-15T12:30:45",
+        "aware": "2025-01-15T12:30:45+00:00",
+        "micro": "2025-01-15T12:30:45.123456+00:00",
+    }
 
 
-def test_orjson_serializes_uuid_natively() -> None:
-    """Test that orjson handles UUID without calling default handler."""
+def test_json_serializes_date_time_and_uuid_as_strings() -> None:
+    """date, time and UUID serialize to the same strings the export has always used."""
+    from datetime import date, time
     from uuid import UUID
 
-    test_uuid = UUID("550e8400-e29b-41d4-a716-446655440000")
-    data = {"id": test_uuid}
+    data = {
+        "id": UUID("550e8400-e29b-41d4-a716-446655440000"),
+        "day": date(2025, 1, 15),
+        "at": time(9, 5),
+    }
 
-    result = orjson.dumps(data, default=gdpr._default_serializer)
-    parsed = orjson.loads(result)
+    parsed = json.loads(json.dumps(data, default=gdpr._default_serializer))
 
-    assert parsed["id"] == "550e8400-e29b-41d4-a716-446655440000"
+    assert parsed == {"id": "550e8400-e29b-41d4-a716-446655440000", "day": "2025-01-15", "at": "09:05:00"}
 
 
-def test_orjson_with_default_handles_mixed_types() -> None:
-    """Test that orjson + default handler handles both native and custom types."""
+def test_json_export_row_format_is_unchanged() -> None:
+    """A row with a UUID and a datetime serializes byte-for-byte as it did with json."""
+    from datetime import UTC, datetime
+    from uuid import UUID
+
+    row = {
+        "id": UUID("550e8400-e29b-41d4-a716-446655440000"),
+        "name": "Zoë Müller",
+        "created_at": datetime(2025, 1, 15, 12, 30, 45, tzinfo=UTC),
+        3: None,
+    }
+
+    result = json.dumps(
+        gdpr._sanitize_dict_keys({"row": row}), default=gdpr._default_serializer, indent=2, ensure_ascii=False
+    )
+
+    assert result == (
+        "{\n"
+        '  "row": {\n'
+        '    "id": "550e8400-e29b-41d4-a716-446655440000",\n'
+        '    "name": "Zoë Müller",\n'
+        '    "created_at": "2025-01-15T12:30:45+00:00",\n'
+        '    "3": null\n'
+        "  }\n"
+        "}"
+    )
+
+
+def test_json_with_default_handles_mixed_types() -> None:
+    """Stdlib json + default handler handles both plain and custom types."""
     from datetime import datetime
     from uuid import UUID
 
@@ -374,10 +408,9 @@ def test_orjson_with_default_handles_mixed_types() -> None:
         "name": "Test",
     }
 
-    result = orjson.dumps(data, default=gdpr._default_serializer, option=orjson.OPT_INDENT_2)
-    parsed = orjson.loads(result)
+    result = json.dumps(data, default=gdpr._default_serializer, indent=2)
+    parsed = json.loads(result)
 
-    # Native types handled by orjson
     assert parsed["id"] == "550e8400-e29b-41d4-a716-446655440000"
     assert "2025-01-15" in parsed["created_at"]
     assert parsed["name"] == "Test"
@@ -557,15 +590,13 @@ def test_export_of_an_ownership_transfer_leaves_out_the_counterparty(django_user
         pinned_referral_id=owner.pk,
     )
 
-    received = orjson.loads(
-        orjson.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(recipient)), default=str)
-    )
+    received = json.loads(json.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(recipient)), default=str))
     (row,) = received["ownership_transfers_received"]
     assert row["recipient_email"] == recipient.email
     assert not {"from_user", "from_user_email", "pinned_referral_id"} & row.keys()
-    assert owner.email not in orjson.dumps(received, default=str).decode()
+    assert owner.email not in json.dumps(received, default=str)
 
-    given = orjson.loads(orjson.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(owner)), default=str))
+    given = json.loads(json.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(owner)), default=str))
     (row,) = given["ownership_transfers_given"]
     assert "to_user" not in row
-    assert str(recipient.pk) not in orjson.dumps(given, default=str).decode()
+    assert str(recipient.pk) not in json.dumps(given, default=str)

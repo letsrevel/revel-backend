@@ -1,6 +1,7 @@
 """Tests for venue sector CRUD endpoints."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -50,7 +51,7 @@ class TestVenueSectorManagement:
         url = reverse("api:create_venue_sector", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "General Admission", "capacity": 500, "display_order": 1}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -72,7 +73,7 @@ class TestVenueSectorManagement:
             ],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -101,7 +102,7 @@ class TestVenueSectorManagement:
             ],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -123,7 +124,7 @@ class TestVenueSectorManagement:
             ],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Schema validation returns 422 for invalid input
         assert response.status_code == 422
@@ -139,7 +140,7 @@ class TestVenueSectorManagement:
         url = reverse("api:create_venue_sector", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "Balcony"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -173,7 +174,7 @@ class TestVenueSectorManagement:
         )
         payload = {"name": "New Name", "capacity": 200}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -224,7 +225,7 @@ class TestVenueSectorManagement:
         )
         payload = {"name": "Orchestra", "metadata": metadata}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         assert response.json()["metadata"] == metadata
@@ -244,7 +245,7 @@ class TestVenueSectorManagement:
         )
         payload = {"metadata": new_metadata}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["metadata"] == new_metadata
@@ -263,7 +264,7 @@ class TestSectorKind:
         url = reverse("api:create_venue_sector", kwargs={"slug": organization.slug, "venue_id": venue.id})
 
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"name": "Floor"}), content_type="application/json"
+            url, data=json.dumps({"name": "Floor"}), content_type="application/json"
         )
 
         assert response.status_code == 201
@@ -275,7 +276,7 @@ class TestSectorKind:
         url = reverse("api:create_venue_sector", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "Pit", "kind": "standing", "capacity": 300}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         sector = VenueSector.objects.get(venue=venue, name="Pit")
@@ -290,7 +291,7 @@ class TestSectorKind:
         )
 
         response = organization_owner_client.put(
-            url, data=orjson.dumps({"kind": "standing"}), content_type="application/json"
+            url, data=json.dumps({"kind": "standing"}), content_type="application/json"
         )
 
         assert response.status_code == 200
@@ -309,7 +310,7 @@ class TestSectorKind:
         )
 
         response = organization_owner_client.put(
-            url, data=orjson.dumps({"kind": "standing"}), content_type="application/json"
+            url, data=json.dumps({"kind": "standing"}), content_type="application/json"
         )
 
         assert response.status_code == 400

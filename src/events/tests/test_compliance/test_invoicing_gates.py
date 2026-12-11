@@ -1,9 +1,9 @@
 """Attendee-invoicing gates per country (#1058-#1060, #1062-#1067)."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -81,7 +81,7 @@ class TestEnablingInvoicing:
         _ready_in(organization, "PT", Organization.InvoicingMode.NONE)
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
 
-        response = owner_client.patch(url, data=orjson.dumps({"mode": "auto"}), content_type="application/json")
+        response = owner_client.patch(url, data=json.dumps({"mode": "auto"}), content_type="application/json")
 
         assert response.status_code == 422
         body = response.json()

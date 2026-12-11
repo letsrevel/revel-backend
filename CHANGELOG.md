@@ -40,6 +40,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Routine dependency update: celery 5.7.0, httpx 0.29.0, django-unfold 0.112.0, django-solo 2.8.0, euinvoice 0.2.2, instructor 1.18.0 and other patch and minor bumps (#1850).
 
+### Security
+
+- Dropped the `orjson` dependency in favour of the stdlib `json` module, which removes its open advisories from the dependency tree. The GDPR data export keeps the same output format (#1848).
+
 ## [3.13.0] - 2026-12-11
 
 ### Fixed

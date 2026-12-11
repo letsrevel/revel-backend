@@ -1,11 +1,11 @@
 """Tests for the organization webhook flag, the summary and attendee-name fields, and the objection (#1683)."""
 
 import datetime
+import json
 import typing as t
 from unittest.mock import patch
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.contrib.gis.geos import Point
 from django.db import connection
@@ -59,11 +59,11 @@ def _body(**extra: t.Any) -> dict[str, t.Any]:
 
 
 def _post(client: Client, url: str, body: dict[str, t.Any]) -> t.Any:
-    return client.post(url, data=orjson.dumps(body), content_type=JSON)
+    return client.post(url, data=json.dumps(body), content_type=JSON)
 
 
 def _patch(client: Client, url: str, body: dict[str, t.Any]) -> t.Any:
-    return client.patch(url, data=orjson.dumps(body), content_type=JSON)
+    return client.patch(url, data=json.dumps(body), content_type=JSON)
 
 
 # --- feature flag -------------------------------------------------------------------------------------------
@@ -94,7 +94,7 @@ def test_flag_off_every_route_is_404(
     method, suffix, body = _routes(destination.pk)[index]
     kwargs: dict[str, t.Any] = {"content_type": JSON}
     if body is not None:
-        kwargs["data"] = orjson.dumps(body)
+        kwargs["data"] = json.dumps(body)
     response = getattr(organization_owner_client, method)(base + suffix, **kwargs)
     assert response.status_code == 404, response.content
     assert response.json()["code"] == "org_webhooks_disabled"

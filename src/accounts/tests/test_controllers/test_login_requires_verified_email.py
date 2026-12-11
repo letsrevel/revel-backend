@@ -1,8 +1,8 @@
 """Password login, its 2FA step and refresh rotation refuse a non-guest account whose email is unverified."""
 
+import json
 import typing as t
 
-import orjson
 import pyotp
 import pytest
 from django.test.client import Client
@@ -25,7 +25,7 @@ def unverified(django_user_model: type[RevelUser]) -> RevelUser:
 
 
 def _post(client: Client, name: str, payload: dict[str, t.Any]) -> t.Any:
-    return client.post(reverse(f"api:{name}"), data=orjson.dumps(payload), content_type="application/json")
+    return client.post(reverse(f"api:{name}"), data=json.dumps(payload), content_type="application/json")
 
 
 def test_unverified_account_with_correct_password_gets_403_with_code(client: Client, unverified: RevelUser) -> None:

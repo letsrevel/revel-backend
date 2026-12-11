@@ -1,12 +1,12 @@
 # src/accounts/tests/test_controllers/test_auth_otp_controllers.py
 """test_auth_otp_controllers.py: Integration tests for AuthController and OtpController."""
 
+import json
 import typing as t
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
-import orjson
 import pyotp
 import pytest
 from django.test.client import Client
@@ -26,7 +26,7 @@ def test_obtain_token_pair_success(client: Client, user: RevelUser) -> None:
     """Test successful token acquisition for a non-TOTP user."""
     url = reverse("api:token_obtain_pair")
     payload = {"username": user.username, "password": "strong-password-123!"}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -38,7 +38,7 @@ def test_obtain_token_pair_for_totp_user(client: Client, totp_user: RevelUser) -
     """Test that a user with TOTP enabled receives a temporary token."""
     url = reverse("api:token_obtain_pair")
     payload = {"username": totp_user.username, "password": "strong-password-123!"}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -50,7 +50,7 @@ def test_obtain_token_with_invalid_credentials(client: Client, user: RevelUser) 
     """Test that wrong credentials return a 401."""
     url = reverse("api:token_obtain_pair")
     payload = {"username": user.username, "password": "wrong-password"}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 401
 
 
@@ -69,7 +69,7 @@ def test_obtain_token_with_otp_success(
 
     url = reverse("api:token_obtain_pair_otp")
     payload = {"token": "temp.jwt.token", "otp": "123456"}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["access"] == "final_access_token"
@@ -84,7 +84,7 @@ def test_otp_step_refuses_a_temp_token_issued_before_a_credential_change(client:
 
     response = client.post(
         reverse("api:token_obtain_pair_otp"),
-        data=orjson.dumps({"token": token, "otp": code}),
+        data=json.dumps({"token": token, "otp": code}),
         content_type="application/json",
     )
 
@@ -98,7 +98,7 @@ def test_otp_step_accepts_a_temp_token_issued_after_a_credential_change(client: 
 
     response = client.post(
         reverse("api:token_obtain_pair_otp"),
-        data=orjson.dumps({"token": token, "otp": code}),
+        data=json.dumps({"token": token, "otp": code}),
         content_type="application/json",
     )
 
@@ -144,7 +144,7 @@ def test_the_last_setup_call_wins(settings: t.Any, auth_client: Client, user: Re
     def enable(secret: str) -> t.Any:
         return auth_client.post(
             reverse("api:enable-otp"),
-            data=orjson.dumps({"otp": pyotp.TOTP(secret).now(), "password": "strong-password-123!"}),
+            data=json.dumps({"otp": pyotp.TOTP(secret).now(), "password": "strong-password-123!"}),
             content_type="application/json",
         )
 
@@ -158,7 +158,7 @@ def test_enable_otp_success(mock_verify: MagicMock, auth_client: Client, user: R
     assert not user.totp_active
     url = reverse("api:enable-otp")
     payload = {"otp": "123456", "password": "strong-password-123!"}
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     user.refresh_from_db()
@@ -171,7 +171,7 @@ def test_enable_otp_invalid_code(mock_verify: MagicMock, auth_client: Client, us
     """Test that enabling TOTP fails with an invalid code."""
     url = reverse("api:enable-otp")
     payload = {"otp": "654321", "password": "strong-password-123!"}
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
     assert "Invalid OTP" in response.json()["detail"]
@@ -186,7 +186,7 @@ def test_disable_otp_success(mock_verify: MagicMock, auth_client: Client, user: 
     user.save()
     url = reverse("api:disable-otp")
     payload = {"otp": "123456", "password": "strong-password-123!"}
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     user.refresh_from_db()
@@ -208,7 +208,7 @@ def test_an_otp_change_does_not_write_back_an_account_state_that_changed_during_
     with patch("accounts.service.totp_settings.totp_service.verify_totp", side_effect=confirm_meanwhile):
         response = auth_client.post(
             reverse(f"api:{url_name}"),
-            data=orjson.dumps({"otp": "123456", "password": "strong-password-123!"}),
+            data=json.dumps({"otp": "123456", "password": "strong-password-123!"}),
             content_type="application/json",
         )
 

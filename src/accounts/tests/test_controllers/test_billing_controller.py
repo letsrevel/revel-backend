@@ -1,8 +1,8 @@
 """Integration tests for the UserBillingController."""
 
+import json
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -69,7 +69,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_name": "John Doe",
                     "billing_address": "123 Main St",
@@ -90,7 +90,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": "Jane Doe"}),
+            data=json.dumps({"billing_name": "Jane Doe"}),
             content_type="application/json",
         )
 
@@ -107,7 +107,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": "Jane Doe", "self_billing_agreed": True}),
+            data=json.dumps({"billing_name": "Jane Doe", "self_billing_agreed": True}),
             content_type="application/json",
         )
 
@@ -120,7 +120,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": "Duplicate"}),
+            data=json.dumps({"billing_name": "Duplicate"}),
             content_type="application/json",
         )
 
@@ -131,7 +131,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": ""}),
+            data=json.dumps({"billing_name": ""}),
             content_type="application/json",
         )
 
@@ -142,7 +142,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": "Test", "vat_country_code": "XX"}),
+            data=json.dumps({"billing_name": "Test", "vat_country_code": "XX"}),
             content_type="application/json",
         )
 
@@ -153,7 +153,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": "Test", "vat_country_code": "US"}),
+            data=json.dumps({"billing_name": "Test", "vat_country_code": "US"}),
             content_type="application/json",
         )
 
@@ -165,7 +165,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = auth_client.post(
             url,
-            data=orjson.dumps({"billing_name": "Test", "vat_country_code": "us"}),
+            data=json.dumps({"billing_name": "Test", "vat_country_code": "us"}),
             content_type="application/json",
         )
 
@@ -177,7 +177,7 @@ class TestCreateBillingProfile:
         url = reverse("api:create_billing_profile")
         response = client.post(
             url,
-            data=orjson.dumps({"billing_name": "Test"}),
+            data=json.dumps({"billing_name": "Test"}),
             content_type="application/json",
         )
 
@@ -195,7 +195,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_name": "New Name",
                     "vat_country_code": "DE",
@@ -224,7 +224,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"billing_name": "Test User", "self_billing_agreed": agreed}),
+            data=json.dumps({"billing_name": "Test User", "self_billing_agreed": agreed}),
             content_type="application/json",
         )
 
@@ -243,7 +243,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"billing_name": "New Name"}),
+            data=json.dumps({"billing_name": "New Name"}),
             content_type="application/json",
         )
 
@@ -257,7 +257,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"billing_name": "Test", "vat_country_code": "ZZ"}),
+            data=json.dumps({"billing_name": "Test", "vat_country_code": "ZZ"}),
             content_type="application/json",
         )
 
@@ -274,7 +274,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"billing_name": "Test", "vat_country_code": "DE"}),
+            data=json.dumps({"billing_name": "Test", "vat_country_code": "DE"}),
             content_type="application/json",
         )
 
@@ -291,7 +291,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"billing_name": "Test", "vat_country_code": "IT"}),
+            data=json.dumps({"billing_name": "Test", "vat_country_code": "IT"}),
             content_type="application/json",
         )
 
@@ -302,7 +302,7 @@ class TestUpdateBillingProfile:
         url = reverse("api:update_billing_profile")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"billing_name": "No Profile"}),
+            data=json.dumps({"billing_name": "No Profile"}),
             content_type="application/json",
         )
 
@@ -318,7 +318,7 @@ class TestUpdateBillingProfileStructuredAddress:
         """PUT accepts the VAT prefix ``el`` and stores ISO ``GR`` for the address."""
         response = auth_client.put(
             reverse(self.URL_NAME),
-            data=orjson.dumps({"billing_country_code": "el"}),
+            data=json.dumps({"billing_country_code": "el"}),
             content_type="application/json",
         )
 
@@ -330,7 +330,7 @@ class TestUpdateBillingProfileStructuredAddress:
         """PUT stores the structured address and upper-cases the country."""
         response = auth_client.put(
             reverse(self.URL_NAME),
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_address_line1": "Musterstraße 42",
                     "billing_postal_code": "1010",
@@ -351,7 +351,7 @@ class TestUpdateBillingProfileStructuredAddress:
         """An unknown ISO country code is a 422."""
         response = auth_client.put(
             reverse(self.URL_NAME),
-            data=orjson.dumps({"billing_country_code": "XX"}),
+            data=json.dumps({"billing_country_code": "XX"}),
             content_type="application/json",
         )
 
@@ -365,7 +365,7 @@ class TestUpdateBillingProfileStructuredAddress:
         billing_profile.save()
 
         response = auth_client.put(
-            reverse(self.URL_NAME), data=orjson.dumps({"billing_name": "X"}), content_type="application/json"
+            reverse(self.URL_NAME), data=json.dumps({"billing_name": "X"}), content_type="application/json"
         )
 
         assert response.status_code == 200
@@ -391,7 +391,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "IT12345678901"}),
+            data=json.dumps({"vat_id": "IT12345678901"}),
             content_type="application/json",
         )
 
@@ -411,7 +411,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "IT00000000000"}),
+            data=json.dumps({"vat_id": "IT00000000000"}),
             content_type="application/json",
         )
 
@@ -433,7 +433,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "IT00000000000"}),
+            data=json.dumps({"vat_id": "IT00000000000"}),
             content_type="application/json",
         )
 
@@ -451,7 +451,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "IT12345678901"}),
+            data=json.dumps({"vat_id": "IT12345678901"}),
             content_type="application/json",
         )
 
@@ -466,7 +466,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "INVALID"}),
+            data=json.dumps({"vat_id": "INVALID"}),
             content_type="application/json",
         )
 
@@ -477,7 +477,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "US12345678901"}),
+            data=json.dumps({"vat_id": "US12345678901"}),
             content_type="application/json",
         )
 
@@ -488,7 +488,7 @@ class TestSetVATId:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "IT12345678901"}),
+            data=json.dumps({"vat_id": "IT12345678901"}),
             content_type="application/json",
         )
 
@@ -515,7 +515,7 @@ class TestSetVATIdGreece:
         url = reverse("api:set_billing_vat_id")
         response = auth_client.put(
             url,
-            data=orjson.dumps({"vat_id": "EL123456789"}),
+            data=json.dumps({"vat_id": "EL123456789"}),
             content_type="application/json",
         )
 
@@ -608,7 +608,7 @@ class TestCreateBillingProfileStructuredAddress:
         """POST accepts and stores the structured address (country upper-cased)."""
         response = auth_client.post(
             reverse("api:create_billing_profile"),
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_name": "John Doe",
                     "billing_address_line1": "Musterstraße 42",
@@ -629,7 +629,7 @@ class TestCreateBillingProfileStructuredAddress:
     def test_create_rejects_overlong_postal_code(self, auth_client: Client) -> None:
         response = auth_client.post(
             reverse("api:create_billing_profile"),
-            data=orjson.dumps({"billing_name": "John Doe", "billing_postal_code": "x" * 30}),
+            data=json.dumps({"billing_name": "John Doe", "billing_postal_code": "x" * 30}),
             content_type="application/json",
         )
         assert response.status_code == 422

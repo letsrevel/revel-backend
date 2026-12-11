@@ -1,11 +1,11 @@
 """Tests for the reactivate, manual-create, and schema-enrichment waitlist features."""
 
 import datetime as dt
+import json
 import typing as t
 import uuid
 from unittest import mock
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -46,7 +46,7 @@ def test_reactivate_expired_offer_resets_status_and_expiry(
 
     with mock.patch("events.tasks.send_waitlist_offer_notification_task") as task_mock:
         with django_capture_on_commit_callbacks(execute=True):
-            response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+            response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
 
     assert response.status_code == 200, response.content
     offer.refresh_from_db()
@@ -78,7 +78,7 @@ def test_reactivate_with_custom_expires_at(
 
     with mock.patch("events.tasks.send_waitlist_offer_notification_task"):
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"expires_at": new_expiry}), content_type="application/json"
+            url, data=json.dumps({"expires_at": new_expiry}), content_type="application/json"
         )
 
     assert response.status_code == 200, response.content
@@ -101,7 +101,7 @@ def test_reactivate_already_pending_returns_404(
         status=WaitlistOffer.WaitlistOfferStatus.PENDING,
     )
     url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": offer.pk})
-    response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 404
 
 
@@ -121,7 +121,7 @@ def test_reactivate_already_claimed_returns_404(
         claimed_at=timezone.now(),
     )
     url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": offer.pk})
-    response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 404
 
 
@@ -147,7 +147,7 @@ def test_reactivate_conflicts_with_other_pending_offer(
         status=WaitlistOffer.WaitlistOfferStatus.PENDING,
     )
     url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": expired.pk})
-    response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 409
 
 
@@ -167,7 +167,7 @@ def test_reactivate_without_window_or_payload_returns_400(
         status=WaitlistOffer.WaitlistOfferStatus.EXPIRED,
     )
     url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": offer.pk})
-    response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 400
 
 
@@ -192,7 +192,7 @@ def test_reactivate_without_window_uses_payload_expires_at(
         with django_capture_on_commit_callbacks(execute=True):
             response = organization_owner_client.post(
                 url,
-                data=orjson.dumps({"expires_at": custom_expiry}),
+                data=json.dumps({"expires_at": custom_expiry}),
                 content_type="application/json",
             )
     assert response.status_code == 200, response.content
@@ -218,7 +218,7 @@ def test_reactivate_dispatches_notification(
     url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": offer.pk})
     with mock.patch("events.tasks.send_waitlist_offer_notification_task") as task_mock:
         with django_capture_on_commit_callbacks(execute=True):
-            response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+            response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 200
     task_mock.delay.assert_called_once_with(str(offer.id))
 
@@ -241,7 +241,7 @@ def test_reactivate_does_not_dispatch_before_commit(
     # Without django_capture_on_commit_callbacks, the test runs inside an
     # outer transaction that never commits, so the on_commit hook never fires.
     with mock.patch("events.tasks.send_waitlist_offer_notification_task") as task_mock:
-        response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 200
     task_mock.delay.assert_not_called()
 
@@ -267,7 +267,7 @@ def test_reactivate_race_loss_returns_409(
         "events.controllers.event_admin.waitlist_offers.reactivate_admin_offer",
         side_effect=IntegrityError("duplicate pending"),
     ):
-        response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 409
 
 
@@ -294,7 +294,7 @@ def test_reactivate_at_capacity_returns_409(
         status=WaitlistOffer.WaitlistOfferStatus.EXPIRED,
     )
     url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": offer.pk})
-    response = organization_owner_client.post(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 409
     offer.refresh_from_db()
     # Offer stays in its original (EXPIRED) state.
@@ -318,7 +318,7 @@ def test_create_offer_from_entry(
         with django_capture_on_commit_callbacks(execute=True):
             response = organization_owner_client.post(
                 url,
-                data=orjson.dumps({"waitlist_entry_id": str(entry.pk)}),
+                data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
                 content_type="application/json",
             )
     assert response.status_code == 201, response.content
@@ -345,7 +345,7 @@ def test_create_offer_with_custom_expires_at(
     with mock.patch("events.tasks.send_waitlist_offer_notification_task"):
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps({"waitlist_entry_id": str(entry.pk), "expires_at": new_expiry}),
+            data=json.dumps({"waitlist_entry_id": str(entry.pk), "expires_at": new_expiry}),
             content_type="application/json",
         )
     assert response.status_code == 201, response.content
@@ -372,7 +372,7 @@ def test_create_offer_when_user_already_has_pending_returns_409(
     url = reverse("api:create_waitlist_offer", kwargs={"event_id": event.pk})
     response = organization_owner_client.post(
         url,
-        data=orjson.dumps({"waitlist_entry_id": str(entry.pk)}),
+        data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
         content_type="application/json",
     )
     assert response.status_code == 409
@@ -390,7 +390,7 @@ def test_create_offer_without_window_or_payload_returns_400(
     url = reverse("api:create_waitlist_offer", kwargs={"event_id": event.pk})
     response = organization_owner_client.post(
         url,
-        data=orjson.dumps({"waitlist_entry_id": str(entry.pk)}),
+        data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
         content_type="application/json",
     )
     assert response.status_code == 400
@@ -410,7 +410,7 @@ def test_create_offer_without_window_uses_payload_expires_at(
     with mock.patch("events.tasks.send_waitlist_offer_notification_task"):
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps({"waitlist_entry_id": str(entry.pk), "expires_at": custom_expiry}),
+            data=json.dumps({"waitlist_entry_id": str(entry.pk), "expires_at": custom_expiry}),
             content_type="application/json",
         )
     assert response.status_code == 201, response.content
@@ -436,7 +436,7 @@ def test_create_offer_race_loss_returns_409(
     ):
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps({"waitlist_entry_id": str(entry.pk)}),
+            data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
             content_type="application/json",
         )
     assert response.status_code == 409
@@ -461,7 +461,7 @@ def test_create_offer_at_capacity_returns_409(
     url = reverse("api:create_waitlist_offer", kwargs={"event_id": event.pk})
     response = organization_owner_client.post(
         url,
-        data=orjson.dumps({"waitlist_entry_id": str(entry.pk)}),
+        data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
         content_type="application/json",
     )
     assert response.status_code == 409
@@ -476,7 +476,7 @@ def test_create_offer_with_unknown_entry_returns_404(
     url = reverse("api:create_waitlist_offer", kwargs={"event_id": event.pk})
     response = organization_owner_client.post(
         url,
-        data=orjson.dumps({"waitlist_entry_id": str(uuid.uuid4())}),
+        data=json.dumps({"waitlist_entry_id": str(uuid.uuid4())}),
         content_type="application/json",
     )
     assert response.status_code == 404
@@ -496,7 +496,7 @@ def test_create_offer_dispatches_notification(
         with django_capture_on_commit_callbacks(execute=True):
             response = organization_owner_client.post(
                 url,
-                data=orjson.dumps({"waitlist_entry_id": str(entry.pk)}),
+                data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
                 content_type="application/json",
             )
     assert response.status_code == 201

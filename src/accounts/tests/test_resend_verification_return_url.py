@@ -1,11 +1,11 @@
 """``verify-resend`` ``return_url`` round-trip through the verification email (issue #1024)."""
 
+import json
 import re
 import typing as t
 from unittest.mock import ANY, MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -66,7 +66,7 @@ def test_schema_shares_register_return_url_constraints() -> None:
 def test_resend_rejects_non_relative_return_url(mock_resend: MagicMock, client: Client, return_url: str) -> None:
     response = client.post(
         reverse("api:resend-verification-email"),
-        data=orjson.dumps({"email": "u@example.com", "return_url": return_url}),
+        data=json.dumps({"email": "u@example.com", "return_url": return_url}),
         content_type="application/json",
     )
 
@@ -128,7 +128,7 @@ def test_resend_link_unchanged_without_return_url(
 def test_endpoint_threads_return_url_to_task(mock_delay: MagicMock, client: Client, unverified_user: RevelUser) -> None:
     response = client.post(
         reverse("api:resend-verification-email"),
-        data=orjson.dumps({"email": unverified_user.email, "return_url": _OAUTH_RETURN_URL}),
+        data=json.dumps({"email": unverified_user.email, "return_url": _OAUTH_RETURN_URL}),
         content_type="application/json",
     )
 

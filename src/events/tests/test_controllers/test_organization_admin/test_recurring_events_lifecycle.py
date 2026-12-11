@@ -6,12 +6,12 @@ template/recurrence updates. Shared helpers live in
 ``_recurring_events_helpers.py``.
 """
 
+import json
 import typing as t
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -50,7 +50,7 @@ class TestCancelOccurrence:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -86,7 +86,7 @@ class TestCancelOccurrence:
         # Act
         response = nonmember_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -157,7 +157,7 @@ class TestGenerateEvents:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

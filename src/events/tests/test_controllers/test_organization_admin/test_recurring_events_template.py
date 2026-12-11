@@ -5,10 +5,10 @@ files under the project's 1000-line limit. Sibling files cover create and
 lifecycle operations. Shared helpers live in ``_recurring_events_helpers.py``.
 """
 
+import json
 from unittest.mock import patch
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -44,7 +44,7 @@ class TestUpdateRecurrence:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -70,7 +70,7 @@ class TestUpdateRecurrence:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -96,7 +96,7 @@ class TestUpdateRecurrence:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -121,7 +121,7 @@ class TestUpdateRecurrence:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -151,7 +151,7 @@ class TestUpdateRecurrence:
         # Act
         response = nonmember_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -188,7 +188,7 @@ class TestUpdateTemplate:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -221,7 +221,7 @@ class TestUpdateTemplate:
 
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -241,7 +241,7 @@ class TestUpdateTemplate:
                 "api:update_series_template",
                 kwargs={"slug": organization.slug, "series_id": str(series.id)},
             ),
-            data=orjson.dumps({"address_visibility": "staff-only"}),
+            data=json.dumps({"address_visibility": "staff-only"}),
             content_type="application/json",
         )
 
@@ -278,7 +278,7 @@ class TestUpdateTemplate:
         # Act
         response = organization_owner_client.patch(
             f"{url}?propagate=future_unmodified",
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -308,7 +308,7 @@ class TestUpdateTemplate:
         # Act
         response = organization_owner_client.patch(
             f"{url}?propagate=bogus_scope",
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -338,7 +338,7 @@ class TestUpdateTemplate:
         # Act
         response = nonmember_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -372,7 +372,7 @@ class TestUpdateTemplate:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -402,7 +402,7 @@ class TestUpdateTemplate:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -432,7 +432,7 @@ class TestUpdateTemplate:
         # Act
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

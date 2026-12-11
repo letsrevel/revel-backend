@@ -7,9 +7,9 @@ This module tests:
 - GET /questionnaires/{id}/submissions/{id} - Submission detail includes FU answers
 """
 
+import json
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.client import Client
@@ -110,7 +110,7 @@ class TestCreateFileUploadQuestion:
         }
 
         # Act
-        response = org_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = org_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -142,7 +142,7 @@ class TestCreateFileUploadQuestion:
         }
 
         # Act
-        response = org_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = org_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -169,7 +169,7 @@ class TestCreateFileUploadQuestion:
         }
 
         # Act
-        response = org_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = org_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -194,7 +194,7 @@ class TestCreateFileUploadQuestion:
         payload = {"question": "Anonymous upload"}
 
         # Act
-        response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 401
@@ -234,7 +234,7 @@ class TestUpdateFileUploadQuestion:
         }
 
         # Act
-        response = org_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = org_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -271,7 +271,7 @@ class TestUpdateFileUploadQuestion:
         }
 
         # Act
-        response = org_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = org_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -295,7 +295,7 @@ class TestUpdateFileUploadQuestion:
         payload = {"question": "Not found"}
 
         # Act
-        response = org_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = org_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 404

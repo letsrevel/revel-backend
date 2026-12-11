@@ -1,9 +1,9 @@
 """Owner-only remote listing and import endpoints."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -38,7 +38,7 @@ def test_remote_events_and_import_flow(  # type: ignore[no-untyped-def]
     url = reverse("api:integration_import", kwargs={"slug": organization.slug, "provider": "fake"})
     with django_capture_on_commit_callbacks(execute=True):
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"remote_ids": ["ev-1"]}), content_type="application/json"
+            url, data=json.dumps({"remote_ids": ["ev-1"]}), content_type="application/json"
         )
     assert response.status_code == 202
     body = response.json()
@@ -67,6 +67,6 @@ def test_import_validation(organization_owner_client: Client, organization, conn
     url = reverse("api:integration_import", kwargs={"slug": organization.slug, "provider": "fake"})
     for bad in ([], ["x" * 256]):  # empty list; an id longer than the column it is now stored in
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"remote_ids": bad}), content_type="application/json"
+            url, data=json.dumps({"remote_ids": bad}), content_type="application/json"
         )
         assert response.status_code == 422

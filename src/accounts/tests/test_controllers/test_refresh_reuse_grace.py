@@ -5,6 +5,7 @@ Concurrency is serialized by the user-row lock plus the atomic ``cache.add``;
 """
 
 import contextlib
+import json
 import threading
 import time
 import typing as t
@@ -12,7 +13,6 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import jwt
-import orjson
 import pytest
 from django.core.cache import cache
 from django.db import connection
@@ -43,7 +43,7 @@ def _login(user: RevelUser) -> str:
 
 
 def _post(client: Client, name: str, refresh: str) -> t.Any:
-    return client.post(reverse(f"api:{name}"), data=orjson.dumps({"refresh": refresh}), content_type="application/json")
+    return client.post(reverse(f"api:{name}"), data=json.dumps({"refresh": refresh}), content_type="application/json")
 
 
 def _refresh(client: Client, refresh: str) -> t.Any:

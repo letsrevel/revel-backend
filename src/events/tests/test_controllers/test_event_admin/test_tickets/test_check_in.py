@@ -1,6 +1,7 @@
 """Tests for event check-in window and check-in process."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -27,7 +28,7 @@ def test_update_event_check_in_window(organization_owner_client: Client, event: 
         "check_in_ends_at": check_in_end.isoformat(),
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event.refresh_from_db()

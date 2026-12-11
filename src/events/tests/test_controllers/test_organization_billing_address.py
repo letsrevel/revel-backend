@@ -1,6 +1,7 @@
 """Tests for the structured billing address on organizations (billing-info endpoints)."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -23,7 +24,7 @@ def test_patch_billing_info_sets_structured_address(
         "billing_country_code": "at",
     }
 
-    response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     got = organization_owner_client.get(reverse("api:get_billing_info", kwargs={"slug": organization.slug}))
@@ -39,7 +40,7 @@ def test_patch_rejects_invalid_country(organization_owner_client: Client, organi
     url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"billing_country_code": "XX"}), content_type="application/json"
+        url, data=json.dumps({"billing_country_code": "XX"}), content_type="application/json"
     )
 
     assert response.status_code == 422
@@ -55,7 +56,7 @@ def test_patch_without_address_fields_leaves_them_untouched(
     url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"billing_name": "Acme"}), content_type="application/json"
+        url, data=json.dumps({"billing_name": "Acme"}), content_type="application/json"
     )
 
     assert response.status_code == 200
@@ -73,7 +74,7 @@ def test_whitespace_only_address_field_becomes_empty(
     url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"billing_city": "   "}), content_type="application/json"
+        url, data=json.dumps({"billing_city": "   "}), content_type="application/json"
     )
 
     assert response.status_code == 200
@@ -102,7 +103,7 @@ def test_patch_billing_info_strips_vat_exemption_reason(
     url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"vat_exemption_reason": "  Art. 132  "}), content_type="application/json"
+        url, data=json.dumps({"vat_exemption_reason": "  Art. 132  "}), content_type="application/json"
     )
 
     assert response.status_code == 200
@@ -117,7 +118,7 @@ def test_patch_billing_info_rejects_overlong_vat_exemption_reason(
     url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"vat_exemption_reason": "x" * 256}), content_type="application/json"
+        url, data=json.dumps({"vat_exemption_reason": "x" * 256}), content_type="application/json"
     )
 
     assert response.status_code == 422
@@ -130,7 +131,7 @@ def test_patch_greek_billing_country_is_stored_as_gr(
     url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
     payload = {"billing_country_code": "el"}
 
-    response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     organization.refresh_from_db()

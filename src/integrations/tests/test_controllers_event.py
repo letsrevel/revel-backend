@@ -1,8 +1,8 @@
 """Event-level integration endpoints: manage-event staff allowed, member/stranger not; push is 202 + dispatch."""
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -104,7 +104,7 @@ def test_staff_without_manage_event_is_forbidden(
     assert (
         organization_staff_client.patch(
             _url("event_integration_update", clean_event, "fake"),
-            data=orjson.dumps({"auto_sync": True}),
+            data=json.dumps({"auto_sync": True}),
             content_type="application/json",
         ).status_code
         == 403
@@ -140,7 +140,7 @@ def test_publish_and_patch(
     assert response.status_code == 200 and response.json()["remote_status"] == "live"
     response = organization_owner_client.patch(
         _url("event_integration_update", clean_event, "fake"),
-        data=orjson.dumps({"auto_sync": True}),
+        data=json.dumps({"auto_sync": True}),
         content_type="application/json",
     )
     assert response.status_code == 200 and response.json()["effective_auto_sync"] is True

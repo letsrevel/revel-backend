@@ -1,9 +1,9 @@
 """Tests for organization admin VAT/billing info endpoints (billing-info, vat-id)."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -139,7 +139,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"billing_name": "My Legal Entity GmbH"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -156,7 +156,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_country_code": "DE"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -173,7 +173,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"billing_address": "Musterstrasse 1, 1010 Wien, Austria"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -190,7 +190,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"billing_email": "invoices@example.com"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -209,7 +209,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_rate": "22.00"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -230,7 +230,7 @@ class TestUpdateBillingInfo:
             "billing_email": "france@example.com",
         }
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -258,7 +258,7 @@ class TestUpdateBillingInfo:
             "billing_email": None,
         }
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -273,7 +273,7 @@ class TestUpdateBillingInfo:
 
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
 
-        response = organization_owner_client.patch(url, data=orjson.dumps({}), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps({}), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -296,7 +296,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_country_code": "DE"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -313,7 +313,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_country_code": "DE"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["vat_country_code"] == "DE"
@@ -329,7 +329,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_country_code": "AT"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["vat_country_code"] == "AT"
@@ -343,7 +343,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_country_code": "US"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["vat_country_code"] == "US"
@@ -357,7 +357,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"vat_country_code": "ZZ"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -370,7 +370,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"billing_address": "Hack attempt"}
 
-        response = organization_staff_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 403
 
@@ -383,7 +383,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"billing_address": "Hack attempt"}
 
-        response = nonmember_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code in (403, 404)
 
@@ -396,7 +396,7 @@ class TestUpdateBillingInfo:
         url = reverse("api:update_billing_info", kwargs={"slug": organization.slug})
         payload = {"billing_address": "Anonymous attempt"}
 
-        response = client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 401
 
@@ -431,7 +431,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "IT12345678901"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         mock_validate.assert_called_once()
@@ -459,7 +459,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "IT00000000000"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -489,7 +489,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "DE123456789"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 503
         assert response.json()["code"] == "vies_unavailable_saved_pending"
@@ -524,7 +524,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "ATU12345678"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         organization.refresh_from_db()
@@ -554,7 +554,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "DE123456789"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         called_org = mock_validate.call_args[0][0]
@@ -573,7 +573,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "123"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -586,7 +586,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "US123456789"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -607,7 +607,7 @@ class TestSetVatId:
             url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
             payload = {"vat_id": "it12345678901"}
 
-            response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+            response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
             assert response.status_code == 200
             organization.refresh_from_db()
@@ -622,7 +622,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "IT12345678901"}
 
-        response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 403
 
@@ -635,7 +635,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "IT12345678901"}
 
-        response = nonmember_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code in (403, 404)
 
@@ -648,7 +648,7 @@ class TestSetVatId:
         url = reverse("api:set_vat_id", kwargs={"slug": organization.slug})
         payload = {"vat_id": "IT12345678901"}
 
-        response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 401
 

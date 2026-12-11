@@ -1,6 +1,7 @@
 """IntegrationError renders {detail, code, provider_message} with the error's status."""
 
-import orjson
+import json
+
 from django.test import RequestFactory
 
 from integrations.enums import IntegrationErrorCode
@@ -14,7 +15,7 @@ def test_handler_renders_code_and_provider_message() -> None:
     )
     response = HANDLERS[IntegrationError](RequestFactory().get("/"), exc)
     assert response.status_code == 502
-    assert orjson.loads(response.content) == {
+    assert json.loads(response.content) == {
         "detail": "Eventbrite rejected the request.",
         "code": "provider_rejected",
         "provider_message": "SUMMARY_TOO_LONG",

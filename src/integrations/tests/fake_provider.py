@@ -86,9 +86,9 @@ class FakeProvider:
         self.webhooks.pop(remote_webhook_id, None)
 
     def parse_webhook(self, request: HttpRequest) -> WebhookNotification:
-        import orjson
+        import json
 
-        body: dict[str, t.Any] = orjson.loads(request.body or b"{}")
+        body: dict[str, t.Any] = json.loads(request.body or b"{}")
         if "action" not in body or "path" not in body:
             raise ProviderError(IntegrationErrorCode.PROVIDER_REJECTED, "malformed")
         return WebhookNotification(action=body["action"], resource_path=body["path"], raw=body)

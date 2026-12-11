@@ -1,10 +1,10 @@
 """Per-connection intake limit and one budget-deferred delivery per connection (#1466)."""
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest import mock
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -44,7 +44,7 @@ def pushed(event: Event, connected: PlatformConnection) -> EventLink:
 def _post(conn: PlatformConnection, path: str) -> int:
     url = reverse("api:integration_webhook", kwargs={"provider": "fake", "secret": conn.webhook_secret})
     response = Client().post(
-        url, data=orjson.dumps({"action": "order.placed", "path": path}), content_type="application/json"
+        url, data=json.dumps({"action": "order.placed", "path": path}), content_type="application/json"
     )
     return response.status_code
 

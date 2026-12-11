@@ -1,10 +1,10 @@
 """Tests for invitation request endpoints."""
 
+import json
 import random
 import string
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -24,7 +24,7 @@ def test_request_invitation_success(nonmember_client: Client, public_event: Even
     """Test that a user can successfully request an invitation to a private event."""
     url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
     payload = {"message": "Please let me in!"}
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -41,7 +41,7 @@ def test_request_invitation_duplicate_fails(
 
     url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
     payload = {"message": "Second try"}
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "You have already requested an invitation to this event" in response.json()["detail"]
@@ -55,7 +55,7 @@ def test_request_invitation_fails_after_deadline(nonmember_client: Client, publi
 
     url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
     payload = {"message": "Please let me in!"}
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "deadline has passed" in response.json()["detail"]
@@ -69,7 +69,7 @@ def test_request_invitation_succeeds_before_deadline(nonmember_client: Client, p
 
     url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
     payload = {"message": "Please let me in!"}
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     assert models.EventInvitationRequest.objects.count() == 1
@@ -79,7 +79,7 @@ def test_request_invitation_rejects_oversized_message(nonmember_client: Client, 
     """Test that an oversized invitation-request message is rejected by schema validation."""
     url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
     payload = {"message": "x" * 5000}
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
     assert models.EventInvitationRequest.objects.count() == 0

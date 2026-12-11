@@ -1,9 +1,9 @@
 """Email-change confirm refusals return a stable machine-readable ``code`` alongside the translated detail."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.conf import settings
 from django.db import IntegrityError
@@ -35,7 +35,7 @@ def _make_change_token(user: RevelUser, new_email: str) -> str:
 def _confirm(client: Client, token: str) -> t.Any:
     return client.post(
         reverse("api:email-change-confirm"),
-        data=orjson.dumps({"token": token}),
+        data=json.dumps({"token": token}),
         content_type="application/json",
     )
 
@@ -68,7 +68,7 @@ def test_email_taken_code_is_stable_in_another_locale(
 
     response = client.post(
         reverse("api:email-change-confirm"),
-        data=orjson.dumps({"token": token}),
+        data=json.dumps({"token": token}),
         content_type="application/json",
         HTTP_ACCEPT_LANGUAGE="de",
     )

@@ -1,8 +1,8 @@
 """Box-office endpoints: POST /event-admin/{event_id}/seating/sell and /seating/reseat."""
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -39,7 +39,7 @@ def test_owner_can_sell_to_guest_email(
         "email": "walkup@example.com",
         "guest_name": "Walk Up",
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 200, resp.content
     body = resp.json()
     assert body["status"] == Ticket.TicketStatus.ACTIVE
@@ -64,7 +64,7 @@ def test_owner_can_sell_to_existing_user(
         "payment_method": "free",
         "user_id": str(public_user.id),
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 200, resp.content
     ticket = Ticket.objects.get(pk=resp.json()["id"])
     assert ticket.user == public_user
@@ -84,7 +84,7 @@ def test_sell_by_user_id_refuses_account_without_relationship(
         "payment_method": "free",
         "user_id": str(public_user.id),
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 400, resp.content
     assert resp.json()["code"] == "invitation_required"
     assert not Ticket.objects.filter(event=event, user=public_user).exists()
@@ -109,7 +109,7 @@ def test_sell_response_masks_account_staff_did_not_link(
         "payment_method": "at_the_door",
         "email": public_user.email,
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 200, resp.content
     user = resp.json()["user"]
     assert user["id"] == str(public_user.id)
@@ -136,7 +136,7 @@ def test_sell_by_email_of_unverified_account_is_refused(
         "payment_method": "at_the_door",
         "email": public_user.email,
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 400, resp.content
     assert resp.json()["code"] == "guest_account_exists"
     assert not Ticket.objects.filter(event=event).exists()
@@ -154,7 +154,7 @@ def test_sell_requires_exactly_one_recipient(
     neither = base
     for payload in (both, neither):
         resp = organization_owner_client.post(
-            _sell_url(event), data=orjson.dumps(payload), content_type="application/json"
+            _sell_url(event), data=json.dumps(payload), content_type="application/json"
         )
         assert resp.status_code == 422, resp.content
 
@@ -169,7 +169,7 @@ def test_sell_rejects_online_payment_method(
         "payment_method": "online",
         "email": "walkup@example.com",
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 422, resp.content
 
 
@@ -189,7 +189,7 @@ def test_sell_tier_must_belong_to_event(
         "payment_method": "free",
         "email": "walkup@example.com",
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 404
 
 
@@ -211,7 +211,7 @@ def test_staff_with_manage_tickets_can_sell(
         "payment_method": "at_the_door",
         "email": "walkup@example.com",
     }
-    resp = organization_staff_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_staff_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 200, resp.content
 
 
@@ -233,7 +233,7 @@ def test_staff_without_manage_tickets_cannot_sell(
         "payment_method": "free",
         "email": "walkup@example.com",
     }
-    resp = organization_staff_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_staff_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 403
 
 
@@ -247,7 +247,7 @@ def test_nonmember_cannot_sell(
         "payment_method": "free",
         "email": "walkup@example.com",
     }
-    resp = nonmember_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = nonmember_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 403
 
 
@@ -262,7 +262,7 @@ def test_sell_killed_seat_returns_400(
         "payment_method": "at_the_door",
         "email": "walkup@example.com",
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 400
 
 
@@ -279,7 +279,7 @@ def test_sell_rsvp_only_event_returns_400_and_creates_no_user(
         "payment_method": "at_the_door",
         "email": email,
     }
-    resp = organization_owner_client.post(_sell_url(event), data=orjson.dumps(payload), content_type="application/json")
+    resp = organization_owner_client.post(_sell_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 400
     assert resp.json()["detail"] == "This event is RSVP-only and does not sell tickets."
     assert not RevelUser.objects.filter(email=email).exists()
@@ -301,9 +301,7 @@ def test_owner_can_reseat(
 ) -> None:
     event, seats = seated_event
     payload = {"ticket_id": str(seated_ticket.id), "target_seat_id": str(seats[3].id)}
-    resp = organization_owner_client.post(
-        _reseat_url(event), data=orjson.dumps(payload), content_type="application/json"
-    )
+    resp = organization_owner_client.post(_reseat_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 200, resp.content
     assert resp.json()["seat"]["id"] == str(seats[3].id)
     seated_ticket.refresh_from_db()
@@ -323,9 +321,7 @@ def test_staff_without_manage_tickets_cannot_reseat(
 
     event, seats = seated_event
     payload = {"ticket_id": str(seated_ticket.id), "target_seat_id": str(seats[3].id)}
-    resp = organization_staff_client.post(
-        _reseat_url(event), data=orjson.dumps(payload), content_type="application/json"
-    )
+    resp = organization_staff_client.post(_reseat_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 403
 
 
@@ -336,7 +332,5 @@ def test_reseat_checked_in_ticket_returns_400(
     seated_ticket.status = Ticket.TicketStatus.CHECKED_IN
     seated_ticket.save(update_fields=["status"])
     payload = {"ticket_id": str(seated_ticket.id), "target_seat_id": str(seats[3].id)}
-    resp = organization_owner_client.post(
-        _reseat_url(event), data=orjson.dumps(payload), content_type="application/json"
-    )
+    resp = organization_owner_client.post(_reseat_url(event), data=json.dumps(payload), content_type="application/json")
     assert resp.status_code == 400

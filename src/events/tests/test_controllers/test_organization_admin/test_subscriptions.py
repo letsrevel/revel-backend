@@ -1,11 +1,11 @@
 """Tests for the staff subscription admin controller."""
 
 import datetime
+import json
 from decimal import Decimal
 from unittest import mock
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -189,7 +189,7 @@ class TestSubscriptionEndpoints:
             "initial_payment_currency": "EUR",
             "initial_payment_notes": "manual cash",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
         sub = MembershipSubscription.objects.get(user=subscriber)
         assert sub.payments.count() == 1
@@ -203,7 +203,7 @@ class TestSubscriptionEndpoints:
     ) -> None:
         url = reverse("api:create_subscription", kwargs={"slug": organization.slug})
         payload = {"plan_id": str(plan.id), "user_id": str(subscriber.id)}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 400
         assert response.json()["code"] == "invitation_required"
         assert not MembershipSubscription.objects.filter(user=subscriber).exists()
@@ -219,7 +219,7 @@ class TestSubscriptionEndpoints:
         RevelUser.objects.filter(pk=subscriber.pk).update(is_active=False)
         url = reverse("api:create_subscription", kwargs={"slug": organization.slug})
         payload = {"plan_id": str(plan.id), "user_id": str(subscriber.id)}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 404
         assert not MembershipSubscription.objects.filter(user=subscriber).exists()
 
@@ -233,7 +233,7 @@ class TestSubscriptionEndpoints:
         sub = subscription_lifecycle.create_subscription(plan, subscriber)
         url = reverse("api:record_subscription_payment", kwargs={"slug": organization.slug, "sub_id": sub.id})
         payload = {"amount": "10.00", "currency": "EUR"}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
         sub.refresh_from_db()
         assert sub.status == MembershipSubscription.SubscriptionStatus.ACTIVE
@@ -251,7 +251,7 @@ class TestSubscriptionEndpoints:
         backfill = (timezone.now() - datetime.timedelta(days=10)).isoformat()
         url = reverse("api:record_subscription_payment", kwargs={"slug": organization.slug, "sub_id": sub.id})
         payload = {"amount": "10.00", "currency": "EUR", "occurred_at": backfill}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
         body = response.json()
         assert body["occurred_at"] is not None
@@ -268,7 +268,7 @@ class TestSubscriptionEndpoints:
         future = (timezone.now() + datetime.timedelta(days=1)).isoformat()
         url = reverse("api:record_subscription_payment", kwargs={"slug": organization.slug, "sub_id": sub.id})
         payload = {"amount": "10.00", "currency": "EUR", "occurred_at": future}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 400
 
     def test_cancel_pause_resume(
@@ -295,7 +295,7 @@ class TestSubscriptionEndpoints:
 
         cancel_url = reverse("api:cancel_subscription", kwargs={"slug": organization.slug, "sub_id": sub.id})
         response = organization_owner_client.post(
-            cancel_url, data=orjson.dumps({"immediate": True}), content_type="application/json"
+            cancel_url, data=json.dumps({"immediate": True}), content_type="application/json"
         )
         assert response.status_code == 200
         sub.refresh_from_db()
@@ -320,7 +320,7 @@ class TestSubscriptionEndpoints:
         )
         url = reverse("api:cancel_subscription", kwargs={"slug": organization.slug, "sub_id": sub.id})
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"immediate": False}), content_type="application/json"
+            url, data=json.dumps({"immediate": False}), content_type="application/json"
         )
         assert response.status_code == 200
         sub.refresh_from_db()
@@ -341,7 +341,7 @@ class TestSubscriptionEndpoints:
             "user_id": str(subscriber.id),
             "initial_payment_amount": "10.00",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         # Pydantic validation errors surface as 422.
         assert response.status_code == 422
 
@@ -367,7 +367,7 @@ class TestSubscriptionEndpoints:
             kwargs={"slug": organization.slug, "payment_id": payment.id},
         )
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"notes": "refund test"}), content_type="application/json"
+            url, data=json.dumps({"notes": "refund test"}), content_type="application/json"
         )
         assert response.status_code == 200
         payment.refresh_from_db()
@@ -382,7 +382,7 @@ class TestSubscriptionEndpoints:
     ) -> None:
         url = reverse("api:create_subscription", kwargs={"slug": organization.slug})
         payload = {"plan_id": str(plan.id), "user_id": str(subscriber.id)}
-        response = member_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = member_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
 
@@ -528,7 +528,7 @@ class TestOnlinePlanGuards:
     ) -> None:
         url = reverse("api:create_subscription", kwargs={"slug": organization.slug})
         payload = {"plan_id": str(online_plan.id), "user_id": str(subscriber.id)}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 400
 
     def test_record_payment_refuses_online_subscription(
@@ -548,7 +548,7 @@ class TestOnlinePlanGuards:
         url = reverse("api:record_subscription_payment", kwargs={"slug": organization.slug, "sub_id": sub.id})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps({"amount": "10.00", "currency": "EUR"}),
+            data=json.dumps({"amount": "10.00", "currency": "EUR"}),
             content_type="application/json",
         )
         assert response.status_code == 400
@@ -689,7 +689,7 @@ class TestOnlinePlanGuards:
             kwargs={"slug": organization.slug, "payment_id": payment.id},
         )
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"notes": "should be refused"}), content_type="application/json"
+            url, data=json.dumps({"notes": "should be refused"}), content_type="application/json"
         )
         assert response.status_code == 400
         payment.refresh_from_db()
@@ -716,7 +716,7 @@ class TestCrossOrgIsolation:
             kwargs={"slug": organization.slug, "plan_id": other_plan.id},
         )
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"price": "1.00"}), content_type="application/json"
+            url, data=json.dumps({"price": "1.00"}), content_type="application/json"
         )
         assert response.status_code == 404
 
@@ -726,6 +726,6 @@ class TestCrossOrgIsolation:
             kwargs={"slug": organization.slug, "plan_id": uuid4()},
         )
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"price": "1.00"}), content_type="application/json"
+            url, data=json.dumps({"price": "1.00"}), content_type="application/json"
         )
         assert response.status_code == 404

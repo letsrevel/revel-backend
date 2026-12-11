@@ -4,9 +4,9 @@ This module tests the integration of file upload answers when submitting
 questionnaires through the event controller endpoints.
 """
 
+import json
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.client import Client
@@ -171,7 +171,7 @@ class TestSubmitQuestionnaireWithFileUpload:
         }
 
         # Act
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -214,7 +214,7 @@ class TestSubmitQuestionnaireWithFileUpload:
         }
 
         # Act
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -244,7 +244,7 @@ class TestSubmitQuestionnaireWithFileUpload:
         }
 
         # Act
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 400
@@ -280,7 +280,7 @@ class TestSubmitQuestionnaireWithFileUpload:
         }
 
         # Act
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 422
@@ -320,7 +320,7 @@ class TestSubmitQuestionnaireWithFileUpload:
         }
 
         # Act
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -372,7 +372,7 @@ class TestSubmitQuestionnaireWithFileUpload:
         }
 
         # Act
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 422

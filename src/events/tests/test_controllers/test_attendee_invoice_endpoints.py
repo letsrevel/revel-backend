@@ -11,11 +11,11 @@ Tests cover:
 - GET /dashboard/invoices/{id}/download -- download invoice PDF
 """
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -113,7 +113,7 @@ class TestSetInvoicingModeEndpoint:
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"mode": "none"}),
+            data=json.dumps({"mode": "none"}),
             content_type="application/json",
         )
 
@@ -126,7 +126,7 @@ class TestSetInvoicingModeEndpoint:
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"mode": "hybrid"}),
+            data=json.dumps({"mode": "hybrid"}),
             content_type="application/json",
         )
 
@@ -140,7 +140,7 @@ class TestSetInvoicingModeEndpoint:
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"mode": "hybrid"}),
+            data=json.dumps({"mode": "hybrid"}),
             content_type="application/json",
         )
 
@@ -154,7 +154,7 @@ class TestSetInvoicingModeEndpoint:
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"mode": "auto"}),
+            data=json.dumps({"mode": "auto"}),
             content_type="application/json",
         )
 
@@ -170,7 +170,7 @@ class TestSetInvoicingModeEndpoint:
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
         response = organization_staff_client.patch(
             url,
-            data=orjson.dumps({"mode": "none"}),
+            data=json.dumps({"mode": "none"}),
             content_type="application/json",
         )
 
@@ -182,7 +182,7 @@ class TestSetInvoicingModeEndpoint:
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
         response = client.patch(
             url,
-            data=orjson.dumps({"mode": "none"}),
+            data=json.dumps({"mode": "none"}),
             content_type="application/json",
         )
 
@@ -212,7 +212,7 @@ class TestVATPreviewEndpoint:
 
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Mario Rossi",
@@ -251,7 +251,7 @@ class TestVATPreviewEndpoint:
         url = reverse("api:vat_preview", kwargs={"event_id": str(event.id)})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Buyer GmbH",
@@ -290,7 +290,7 @@ class TestVATPreviewEndpoint:
         url = reverse("api:vat_preview", kwargs={"event_id": str(event.id)})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Buyer GmbH",
@@ -324,7 +324,7 @@ class TestVATPreviewEndpoint:
         url = reverse("api:vat_preview", kwargs={"event_id": str(event.id)})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Bad VAT",
@@ -353,7 +353,7 @@ class TestVATPreviewEndpoint:
         url = reverse("api:vat_preview", kwargs={"event_id": str(event.id)})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {"billing_name": "Buyer"},
                     "items": [{"tier_id": "00000000-0000-0000-0000-000000000000", "count": 1}],
@@ -440,7 +440,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"buyer_name": "Updated Buyer"}),
+            data=json.dumps({"buyer_name": "Updated Buyer"}),
             content_type="application/json",
         )
 
@@ -463,7 +463,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"buyer_name": "Hacked"}),
+            data=json.dumps({"buyer_name": "Hacked"}),
             content_type="application/json",
         )
 
@@ -488,7 +488,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"seller_name": "Hacked Corp"}),
+            data=json.dumps({"seller_name": "Hacked Corp"}),
             content_type="application/json",
         )
 
@@ -513,7 +513,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({field: "999.00"}),
+            data=json.dumps({field: "999.00"}),
             content_type="application/json",
         )
 
@@ -536,7 +536,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "line_items": [
                         {
@@ -577,7 +577,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         line = {**invoice.line_items[0], "vat_category": submitted}
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"line_items": [line]}), content_type="application/json"
+            url, data=json.dumps({"line_items": [line]}), content_type="application/json"
         )
 
         assert response.status_code == 200
@@ -598,7 +598,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"line_items": None}),
+            data=json.dumps({"line_items": None}),
             content_type="application/json",
         )
 
@@ -623,7 +623,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"total_gross": None}),
+            data=json.dumps({"total_gross": None}),
             content_type="application/json",
         )
 
@@ -644,7 +644,7 @@ class TestUpdateAttendeeInvoiceEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"buyer_vat_id": None}),
+            data=json.dumps({"buyer_vat_id": None}),
             content_type="application/json",
         )
 

@@ -1,10 +1,10 @@
 """Org-level guards for the "paid online 0% tier needs an exemption reason" rule (#1234)."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test import Client
@@ -47,7 +47,7 @@ def _org(organization: Organization, *, mode: Organization.InvoicingMode, vat_ra
 def _patch(client: Client, org: Organization, data: dict[str, t.Any]) -> t.Any:
     return client.patch(
         reverse("api:update_billing_info", kwargs={"slug": org.slug}),
-        data=orjson.dumps(data),
+        data=json.dumps(data),
         content_type="application/json",
     )
 

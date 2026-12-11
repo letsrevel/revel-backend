@@ -1,8 +1,8 @@
 """A FREE tier cannot have a price (#1602); a stored tier that breaks the rule stays editable for other fields."""
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.core.exceptions import ValidationError
 from django.test.client import Client
@@ -63,7 +63,7 @@ def test_create_api_refuses_a_free_tier_with_a_price(organization_owner_client: 
     url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
     payload = {"name": "Free Priced", "price": "10.00", "currency": "EUR", "payment_method": "free"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert not TicketTier.objects.filter(event=event, name="Free Priced").exists()
@@ -81,7 +81,7 @@ def test_update_api_refuses_a_price_or_method_change_that_leaves_a_free_tier_wit
 
     def put(tier: TicketTier, body: dict[str, str]) -> int:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": tier.pk})
-        return organization_owner_client.put(url, data=orjson.dumps(body), content_type="application/json").status_code
+        return organization_owner_client.put(url, data=json.dumps(body), content_type="application/json").status_code
 
     assert put(free, {"price": "3.00"}) == 400
     assert put(paid, {"payment_method": "free"}) == 400
@@ -97,9 +97,7 @@ def test_update_api_edits_another_field_of_a_stored_free_tier_with_a_price(
     tier = _free_tier_with_price(event)
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": tier.pk})
 
-    response = organization_owner_client.put(
-        url, data=orjson.dumps({"name": "Renamed"}), content_type="application/json"
-    )
+    response = organization_owner_client.put(url, data=json.dumps({"name": "Renamed"}), content_type="application/json")
 
     assert response.status_code == 200
     tier.refresh_from_db()

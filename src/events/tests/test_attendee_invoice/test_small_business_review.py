@@ -6,11 +6,11 @@ outside the scheme's country (venue abroad, cross-border virtual), the single ze
 the compliance decision for drafts, the seller snapshot and the exemption-note bookkeeping.
 """
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -64,7 +64,7 @@ def owner_client(organization_owner_user: RevelUser) -> Client:
 def _patch(client: Client, org: Organization, data: dict[str, t.Any]) -> t.Any:
     return client.patch(
         reverse("api:update_billing_info", kwargs={"slug": org.slug}),
-        data=orjson.dumps(data),
+        data=json.dumps(data),
         content_type="application/json",
     )
 

@@ -1,10 +1,10 @@
 """Tests for the undo link of a confirmed email change (issue #1667)."""
 
 import datetime
+import json
 import typing as t
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pyotp
 import pytest
 from django.conf import settings
@@ -353,7 +353,7 @@ class TestRevert:
         with patch("accounts.tasks.send_account_email.delay"):
             response = client.post(
                 reverse("api:email-change-revert"),
-                data=orjson.dumps({"token": token}),
+                data=json.dumps({"token": token}),
                 content_type="application/json",
             )
         assert response.status_code == 200, response.content
@@ -363,7 +363,7 @@ class TestRevert:
     def test_endpoint_invalid_token_is_400_with_code(self, client: Client) -> None:
         response = client.post(
             reverse("api:email-change-revert"),
-            data=orjson.dumps({"token": "nope"}),
+            data=json.dumps({"token": "nope"}),
             content_type="application/json",
         )
         assert response.status_code == 400

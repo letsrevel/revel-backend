@@ -1,10 +1,10 @@
 """TicketTier.grants_membership_tier validation and plumbing (#1320)."""
 
+import json
 import typing as t
 import uuid
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -18,7 +18,7 @@ pytestmark = pytest.mark.django_db
 
 
 def _json(client: Client, method: str, url: str, payload: dict[str, t.Any]) -> t.Any:
-    return getattr(client, method)(url, data=orjson.dumps(payload), content_type="application/json")
+    return getattr(client, method)(url, data=json.dumps(payload), content_type="application/json")
 
 
 def _create(client: Client, event: Event, **extra: t.Any) -> t.Any:

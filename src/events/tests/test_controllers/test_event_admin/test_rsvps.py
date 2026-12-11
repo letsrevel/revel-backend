@@ -1,6 +1,7 @@
 """Tests for event RSVP management endpoints."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -96,7 +97,7 @@ def test_admin_create_rsvp_with_note_ignores_flag(
 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": EventRSVP.RsvpStatus.YES, "note": "phoned in"}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     rsvp = EventRSVP.objects.get(event=event, user=member_user)
@@ -111,7 +112,7 @@ def test_admin_create_rsvp_refuses_account_without_relationship(
     """Staff cannot put an account with no connection to the organization on the attendee list."""
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(nonmember_user.id), "status": EventRSVP.RsvpStatus.YES}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert response.json()["code"] == "invitation_required"
@@ -129,7 +130,7 @@ def test_admin_create_rsvp_allows_attendee_of_another_org_event(
 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(nonmember_user.id), "status": EventRSVP.RsvpStatus.YES}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     assert EventRSVP.objects.filter(event=event, user=nonmember_user).exists()
@@ -148,7 +149,7 @@ def test_admin_create_rsvp_staff_rsvp_elsewhere_is_no_standing(
 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(nonmember_user.id), "status": EventRSVP.RsvpStatus.YES}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert response.json()["code"] == "invitation_required"
@@ -160,7 +161,7 @@ def test_admin_create_rsvp_marks_new_row_as_staff_made(
 ) -> None:
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": EventRSVP.RsvpStatus.YES}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     assert EventRSVP.objects.get(event=event, user=member_user).source == EventRSVP.Source.STAFF
@@ -175,7 +176,7 @@ def test_admin_create_rsvp_keeps_origin_of_existing_row(
 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": EventRSVP.RsvpStatus.YES}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     rsvp = EventRSVP.objects.get(event=event, user=member_user)
@@ -192,7 +193,7 @@ def test_admin_update_rsvp_note(
 
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": EventRSVP.RsvpStatus.YES, "note": "new"}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     rsvp.refresh_from_db()
@@ -209,7 +210,7 @@ def test_admin_update_omitting_note_keeps_existing(
 
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": EventRSVP.RsvpStatus.MAYBE}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     rsvp.refresh_from_db()
@@ -225,7 +226,7 @@ def test_admin_create_rsvp_refuses_deactivated_account(
 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": EventRSVP.RsvpStatus.YES}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
     assert not EventRSVP.objects.filter(event=event, user=member_user).exists()

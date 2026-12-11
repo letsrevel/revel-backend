@@ -1,8 +1,8 @@
 """Tests for the event series FAQ list endpoint and the series detail ETag (#1801)."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.django_db
 def _put(client: Client, series: EventSeries, entries: list[dict[str, str]], if_match: str | None = None) -> t.Any:
     url = reverse("api:update_event_series_faq", kwargs={"series_id": series.pk})
     headers = None if if_match is None else {"If-Match": if_match}
-    return client.put(url, data=orjson.dumps({"entries": entries}), content_type="application/json", headers=headers)
+    return client.put(url, data=json.dumps({"entries": entries}), content_type="application/json", headers=headers)
 
 
 def _entry(i: int = 1) -> dict[str, str]:

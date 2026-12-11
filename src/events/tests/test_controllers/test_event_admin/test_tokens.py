@@ -1,6 +1,7 @@
 """Tests for event token management endpoints."""
 
-import orjson
+import json
+
 import pytest
 from django.db.models import Q
 from django.test.client import Client
@@ -19,7 +20,7 @@ def test_create_event_token(organization_owner_client: Client, event: Event, eve
     """Test creating an event token."""
     url = reverse("api:create_event_token", kwargs={"event_id": event.pk})
     payload = {"name": "Test Token", "max_uses": 10, "ticket_tier_id": str(event_ticket_tier.id)}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["name"] == "Test Token"
@@ -46,7 +47,7 @@ def test_create_event_token_with_full_payload_including_invitation(
         },
         "ticket_tier_id": str(event_ticket_tier.id),
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
     data = response.json()
     assert data["name"] == "Token with Invitation"
@@ -73,7 +74,7 @@ def test_create_event_token_with_duration_zero_never_expires(
         "max_uses": 1,
         "ticket_tier_id": str(event_ticket_tier.id),
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["expires_at"] is None
@@ -96,7 +97,7 @@ def test_create_event_token_with_positive_duration_sets_future_expiry(
         "ticket_tier_id": str(event_ticket_tier.id),
     }
     before = timezone.now()
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     data = response.json()
     assert data["expires_at"] is not None
@@ -125,7 +126,7 @@ def test_update_event_token(organization_owner_client: Client, event_token: Even
     """Test updating an event token."""
     url = reverse("api:edit_event_token", kwargs={"event_id": event_token.event_id, "token_id": event_token.pk})
     payload = {"name": "Updated Token Name"}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200, response.json()
     event_token.refresh_from_db()
     assert event_token.name == "Updated Token Name"
@@ -144,9 +145,7 @@ def test_update_event_token_scoped_to_event(
         start=timezone.now(),
     )
     url = reverse("api:edit_event_token", kwargs={"event_id": other_event.pk, "token_id": event_token.pk})
-    response = organization_owner_client.put(
-        url, data=orjson.dumps({"name": "Hacked"}), content_type="application/json"
-    )
+    response = organization_owner_client.put(url, data=json.dumps({"name": "Hacked"}), content_type="application/json")
     assert response.status_code == 404
     event_token.refresh_from_db()
     assert event_token.name != "Hacked"
