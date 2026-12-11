@@ -45,6 +45,11 @@ class TestFaqEntry:
         with pytest.raises(ValidationError):
             FaqEntry(**{"question": "Q?", "answer": "ok", field: "   "})
 
+    @pytest.mark.parametrize("answer", ["<p> </p>", "<p></p>", "<br>", "&nbsp;"])
+    def test_answer_of_only_empty_markup_is_rejected(self, answer: str) -> None:
+        with pytest.raises(ValidationError):
+            FaqEntry(question="Q?", answer=answer)
+
     def test_answer_that_sanitizes_to_nothing_is_rejected(self) -> None:
         # The length check runs on the sanitized text, so this is a request error, not a failed save.
         with pytest.raises(ValidationError):

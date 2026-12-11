@@ -5,8 +5,10 @@ Safe to import from models, admin, schemas, and service code alike.
 Mirrors ``events/utils/schedule.py``.
 """
 
+import html
 import typing as t
 
+import nh3
 from annotated_types import Len
 from django.core.exceptions import ValidationError as DjangoValidationError
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator
@@ -39,11 +41,12 @@ class FaqEntry(BaseModel):
     @field_validator("answer")
     @classmethod
     def _answer_not_blank(cls, v: str) -> str:
-        """Reject an answer of only whitespace, but store the answer as typed.
+        """Reject an answer with no visible text, but store the answer as typed.
 
         Leading and trailing whitespace is markdown (an indented code block, a hard line break), so it stays.
+        Empty markup such as ``<p> </p>``, ``<br>`` or ``&nbsp;`` counts as no text.
         """
-        if not v.strip():
+        if not html.unescape(nh3.clean(v, tags=set())).strip():
             raise ValueError("The answer must not be empty.")
         return v
 
