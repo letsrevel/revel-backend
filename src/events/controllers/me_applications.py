@@ -24,6 +24,7 @@ from events.models import (
     OrganizationMembershipRequest,
 )
 from events.service.membership_manager import (
+    MembershipApplicationIneligibleError,
     MembershipEligibilityService,
     advance_application,
     apply_for_membership,
@@ -145,6 +146,9 @@ class MeMembershipApplicationsController(UserAwareController):
             MembershipNextStep.REQUIRES_INVITATION,
         }:
             raise HttpError(403, preview.reason or _("Not allowed."))
+        # Incomplete profile: answer 400 with the eligibility body. No row, no staff notice.
+        if preview.next_step == MembershipNextStep.COMPLETE_PROFILE:
+            raise MembershipApplicationIneligibleError(str(preview.reason or _("Not allowed.")), preview)
         # ALREADY_MEMBER is an *allowing* verdict (the eligibility service answers
         # "you're already in at this tier" for preview purposes), but there is
         # nothing to apply for: creating a row here would mint a junk PENDING

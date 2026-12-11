@@ -19,6 +19,7 @@ from events.models import (
 )
 from events.service import event_service, organization_service, whitelist_service
 from events.service.event_manager import EligibilityService, EventManager, NextStep, UserIsIneligibleError
+from events.service.membership_manager import MembershipApplicationIneligibleError
 from events.service.waitlist_service import enqueue_waitlist_processing
 from telegram.keyboards import PENDING_STATUS_CALLBACK, get_event_eligible_keyboard
 from telegram.middleware import AuthorizationMiddleware
@@ -157,6 +158,11 @@ async def cb_handle_become_member(callback: CallbackQuery, user: RevelUser, tg_u
         await callback.message.answer(
             f"✅ Your membership request for <b>{escape(organization.name)}</b> has been sent to the organizers. "
             f"You'll be notified when they respond."
+        )
+    except MembershipApplicationIneligibleError:
+        await callback.message.answer(
+            "❌ This organization requires a complete profile (profile picture, pronouns and name). "
+            "Complete your profile on Revel, then try again."
         )
     except Exception as e:
         logger.exception("failed_to_create_membership_request", org_id=str(org_id), user_id=str(user.id), error=str(e))

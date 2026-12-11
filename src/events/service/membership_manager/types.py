@@ -20,6 +20,7 @@ class MembershipEligibility(BaseModel):
     questionnaire_id: uuid.UUID | None = None
     application_id: uuid.UUID | None = None
     retry_on: AwareDatetime | None = None
+    missing_profile_fields: list[str] | None = None
 
 
 class MembershipApplicationIneligibleError(Exception):

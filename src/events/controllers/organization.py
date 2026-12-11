@@ -16,7 +16,7 @@ from ninja_extra.searching import Searching, searching
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, OptionalAuth
 from common.controllers import DistinctSearching, UserAwareController
-from common.schema import ResponseMessage
+from common.schema import ErrorDetail, ResponseMessage
 from common.throttling import (
     UserRequestThrottle,
     WriteThrottle,
@@ -324,7 +324,10 @@ class OrganizationController(UserAwareController):
     @route.post(
         "/{slug}/membership-requests",
         url_name="create_membership_request",
-        response=schema.OrganizationMembershipRequestRetrieve,
+        response={
+            200: schema.OrganizationMembershipRequestRetrieve,
+            400: schema.MembershipEligibilitySchema | ErrorDetail,
+        },
         auth=I18nJWTAuth(),
         throttle=UserRequestThrottle(),
     )
@@ -336,6 +339,9 @@ class OrganizationController(UserAwareController):
         Creates a membership request that organization admins can approve or reject. Being a
         member may be required to access certain members-only events. Returns the created
         request for tracking status.
+
+        Returns 400 with an eligibility body when the organization requires a complete profile
+        and yours is not complete.
         """
         organization = self.get_one(slug)
         return organization_service.create_membership_request(organization, self.user(), message=payload.message)
@@ -457,7 +463,7 @@ class OrganizationController(UserAwareController):
     @route.post(
         "/claim-invitation/{token}",
         url_name="organization_claim_invitation",
-        response={200: schema.OrganizationRetrieveSchema, 400: ResponseMessage},
+        response={200: schema.OrganizationRetrieveSchema, 400: ResponseMessage | schema.MembershipEligibilitySchema},
         auth=I18nJWTAuth(),
     )
     def claim_invitation(self, token: str) -> tuple[int, models.Organization | ResponseMessage]:
@@ -465,7 +471,8 @@ class OrganizationController(UserAwareController):
 
         Creates an OrganizationMember record, granting you member status. Members may have
         access to members-only events and resources. Returns the organization on success,
-        or 400 if the token is invalid/expired.
+        or 400 if the token is invalid/expired. A 400 with the eligibility body means the
+        organization requires a complete profile and yours is not complete.
         """
         if organization := organization_service.claim_invitation(self.user(), token):
             return 200, organization

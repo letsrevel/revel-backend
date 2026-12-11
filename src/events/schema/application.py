@@ -42,6 +42,7 @@ class MembershipEligibilitySchema(Schema):
     questionnaire_id: UUID4 | None = None
     application_id: UUID4 | None = None
     retry_on: AwareDatetime | None = None
+    missing_profile_fields: list[str] | None = None
 
     @classmethod
     def from_eligibility(cls, eligibility: MembershipEligibility) -> "MembershipEligibilitySchema":

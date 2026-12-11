@@ -12,6 +12,7 @@ import uuid
 
 from django.utils.translation import gettext as _
 
+from accounts.utils.profile import missing_profile_fields
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -31,7 +32,7 @@ from questionnaires.utils.retake_policy import RetakeVerdict, approval_is_stale,
 
 from .enums import TERMINAL_REJECTION_CODES, MembershipNextStep, MembershipReasonCode, Reasons
 from .resolvers import resolve_requires_membership_approval
-from .types import MembershipEligibility
+from .types import MembershipApplicationIneligibleError, MembershipEligibility
 
 if t.TYPE_CHECKING:
     import datetime
@@ -270,8 +271,43 @@ class TierAvailabilityGate(BaseMembershipEligibilityGate):
         return None
 
 
+class FullProfileGate(BaseMembershipEligibilityGate):
+    """Gate #7: When the org requires a full profile, a joiner needs one before applying.
+
+    Existing members (any tier) and people with a PENDING or APPROVED application
+    are not affected: the application was filed before the rule applied.
+
+    This gate sits BEFORE :class:`ApplicationStatusGate` on purpose. With a REJECTED
+    latest row, ``ApplicationStatusGate`` returns REAPPLY. ``/apply`` would then
+    create a fresh PENDING row, and this gate exempts PENDING rows. That would be a
+    bypass. Checking the profile first closes it. Owners and staff pass earlier at
+    :class:`PrivilegedAccessGate`.
+    """
+
+    def check(self) -> MembershipEligibility | None:
+        """Block when the org requires a full profile and the user lacks one."""
+        if not self.organization.requires_full_profile:
+            return None
+        if self._has_active_membership():
+            return None
+        app = self.handler.current_application
+        if app is not None and app.status in {
+            OrganizationMembershipRequest.Status.PENDING,
+            OrganizationMembershipRequest.Status.APPROVED,
+        }:
+            return None
+        missing = missing_profile_fields(self.user)
+        if not missing:
+            return None
+        return self._block(
+            Reasons.REQUIRES_FULL_PROFILE,
+            next_step=MembershipNextStep.COMPLETE_PROFILE,
+            missing_profile_fields=missing,
+        )
+
+
 class ApplicationStatusGate(BaseMembershipEligibilityGate):
-    """Gate #7: Block on terminal REJECTED application; let other states pass through.
+    """Gate #8: Block on terminal REJECTED application; let other states pass through.
 
     REJECTED is terminal for **this** application instance — once an OMR row
     flips to REJECTED it never advances again (see ``advance_application``).
@@ -327,7 +363,7 @@ class ApplicationStatusGate(BaseMembershipEligibilityGate):
 
 
 class MembershipQuestionnaireGate(BaseMembershipEligibilityGate):
-    """Gate #8: Enforce the resolved membership questionnaire (tier override or org default)."""
+    """Gate #9: Enforce the resolved membership questionnaire (tier override or org default)."""
 
     def check(self) -> MembershipEligibility | None:
         """Evaluate the resolved membership questionnaire against the user's latest submission."""
@@ -431,7 +467,7 @@ class MembershipQuestionnaireGate(BaseMembershipEligibilityGate):
 
 
 class ManualApprovalGate(BaseMembershipEligibilityGate):
-    """Gate #9: Enforce the manual-approval policy against the user's latest application.
+    """Gate #10: Enforce the manual-approval policy against the user's latest application.
 
     When approval is required:
 
@@ -478,7 +514,7 @@ class ManualApprovalGate(BaseMembershipEligibilityGate):
 
 
 class PaymentReadyGate(BaseMembershipEligibilityGate):
-    """Gate #10: Final pre-payment readiness check. No-op when plan is not provided.
+    """Gate #11: Final pre-payment readiness check. No-op when plan is not provided.
 
     A plan-bearing check that survives every prior gate ends here with an
     *allowing* ``PROCEED_TO_PAYMENT`` verdict — ``/subscribe`` opens Checkout on
@@ -575,8 +611,38 @@ MEMBERSHIP_ELIGIBILITY_GATES: list[type[BaseMembershipEligibilityGate]] = [
     AlreadyMemberGate,
     AcceptRequestsGate,
     TierAvailabilityGate,
+    FullProfileGate,
     ApplicationStatusGate,
     MembershipQuestionnaireGate,
     ManualApprovalGate,
     PaymentReadyGate,
 ]
+
+
+def require_full_profile_to_join(user: "RevelUser", organization: Organization) -> None:
+    """Raise when the organization requires a full profile and the user lacks one.
+
+    Use this on join paths outside the gate chain (the legacy membership request
+    and the open invite link).
+
+    Args:
+        user: The person who wants to join.
+        organization: The organization they want to join.
+
+    Raises:
+        MembershipApplicationIneligibleError: The organization requires a full profile and the profile is incomplete.
+    """
+    if not organization.requires_full_profile:
+        return
+    missing = missing_profile_fields(user)
+    if not missing:
+        return
+    eligibility = MembershipEligibility(
+        allowed=False,
+        organization_id=organization.pk,
+        reason=_(Reasons.REQUIRES_FULL_PROFILE),
+        reason_code=MembershipReasonCode.REQUIRES_FULL_PROFILE,
+        next_step=MembershipNextStep.COMPLETE_PROFILE,
+        missing_profile_fields=missing,
+    )
+    raise MembershipApplicationIneligibleError(str(eligibility.reason), eligibility)

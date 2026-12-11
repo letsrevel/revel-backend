@@ -13,6 +13,7 @@ import typing as t
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from accounts.utils.profile import missing_profile_fields
 from events import models
 from events.models import (
     EventInvitationRequest,
@@ -368,16 +369,9 @@ class FullProfileGate(BaseEligibilityGate):
         if not self.event.requires_full_profile:
             return None
 
-        missing_profile_fields = []
+        missing_fields = missing_profile_fields(self.user)
 
-        if not self.user.profile_picture:
-            missing_profile_fields.append("profile_picture")
-        if not self.user.pronouns:
-            missing_profile_fields.append("pronouns")
-        if not (self.user.first_name or self.user.last_name or self.user.preferred_name):
-            missing_profile_fields.append("name")
-
-        if not missing_profile_fields:
+        if not missing_fields:
             return None
 
         return EventUserEligibility(
@@ -386,7 +380,7 @@ class FullProfileGate(BaseEligibilityGate):
             reason=_(Reasons.REQUIRES_FULL_PROFILE),
             reason_code=Reasons.REQUIRES_FULL_PROFILE.code,
             next_step=NextStep.COMPLETE_PROFILE,
-            missing_profile_fields=missing_profile_fields,
+            missing_profile_fields=missing_fields,
         )
 
 
