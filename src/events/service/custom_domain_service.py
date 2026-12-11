@@ -68,7 +68,7 @@ PENDING_EXPIRED_MESSAGE = "Ownership of the hostname was not proven within 7 day
 
 def _lock_organization(domain: OrganizationDomain) -> Organization:
     """Lock the domain's organization row and refresh the domain's status under that lock."""
-    organization = Organization.objects.select_for_update().get(pk=domain.organization_id)
+    organization = get_object_or_404(Organization.objects.select_for_update(), pk=domain.organization_id)
     domain.refresh_from_db(fields=["status"])
     domain.organization = organization
     return organization

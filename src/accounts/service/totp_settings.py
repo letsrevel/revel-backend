@@ -107,6 +107,18 @@ def rotate_totp_secret(user: RevelUser) -> RevelUser:
     return user
 
 
+def _lock_own_account(user: RevelUser, *fields: str) -> RevelUser:
+    """Lock the caller's own account row (``FOR NO KEY UPDATE``) and read ``fields`` from it.
+
+    Raises:
+        HttpError: 403 when the account was deleted after the request signed in (#1701).
+    """
+    locked = RevelUser.objects.select_for_update(no_key=True).only(*fields or ("pk",)).filter(pk=user.pk).first()
+    if locked is None:
+        raise HttpError(status.HTTP_403_FORBIDDEN, str(_("This account is being deleted.")))
+    return locked
+
+
 def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     """Activate 2FA after the password and the TOTP code both check out.
 
@@ -126,7 +138,7 @@ def enable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     # with a secret the user never scanned would lock them out, so compare under a row lock. The
     # secret field is encrypted (not comparable in SQL), and verify_totp stays outside this block.
     with transaction.atomic():
-        current = RevelUser.objects.select_for_update(no_key=True).only("totp_secret", "totp_active").get(pk=user.pk)
+        current = _lock_own_account(user, "totp_secret", "totp_active")
         if current.totp_active or current.totp_secret != user.totp_secret:
             raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
         user.totp_active = True
@@ -148,7 +160,9 @@ def disable_totp(user: RevelUser, otp: str, password: str) -> RevelUser:
     if not totp_service.verify_totp(user, otp, reason="disable"):
         raise HttpError(status.HTTP_403_FORBIDDEN, str(_("Invalid OTP")))
     check_password_budgeted(user, password)
-    user.totp_active = False
-    user.totp_changed_at = timezone.now()
-    user.save(update_fields=["totp_active", "totp_changed_at"])
+    with transaction.atomic():
+        _lock_own_account(user)
+        user.totp_active = False
+        user.totp_changed_at = timezone.now()
+        user.save(update_fields=["totp_active", "totp_changed_at"])
     return user

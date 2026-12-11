@@ -17,6 +17,40 @@ from events.service.seating.paint_report import PriorPaint, build_report
 from events.utils.coverage_lock import lock_rows
 
 
+def lock_venue_link(organization_id: UUID, *, venue_id: UUID | None = None, sector_id: UUID | None = None) -> None:
+    """Lock the venue and the sector that a write links a tier or an event to, ``FOR NO KEY UPDATE`` (#1814).
+
+    ``delete_sector`` and ``delete_venue`` lock these rows in the same mode. The deferred foreign-key check of the
+    link takes only ``FOR KEY SHARE``, at commit, which does not wait for them. With this lock the write waits for
+    the delete and then finds the row gone, or the delete waits for the write (and then sets the new link to NULL).
+    Lock order: the sector after the tier and event locks of the caller, the venue last (see the lock order in
+    docs/engineering-notes.md). Call it before the write: ``clean()`` reads the venue and the sector.
+
+    Args:
+        organization_id: Only rows of this organization are locked; another organization's row counts as missing.
+        venue_id: The venue that the write sets, or ``None``.
+        sector_id: The sector that the write sets, or ``None``.
+
+    Raises:
+        HttpError: 404 when a requested venue or sector does not exist (deleted at the same time, or never existed).
+    """
+    missing = False
+    if sector_id is not None:
+        missing = not list(
+            models.VenueSector.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=sector_id, venue__organization_id=organization_id)
+            .values_list("pk", flat=True)
+        )
+    if venue_id is not None and not missing:
+        missing = not list(
+            models.Venue.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=venue_id, organization_id=organization_id)
+            .values_list("pk", flat=True)
+        )
+    if missing:
+        raise HttpError(404, str(_("The selected venue or sector does not exist.")))
+
+
 def _seat_model_kwargs(data: dict[str, t.Any]) -> dict[str, t.Any]:
     """Map API seat fields onto model fields.
 

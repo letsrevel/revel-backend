@@ -197,6 +197,11 @@ class CapacityMixin(BatchTicketContext):
             for sector in VenueSector.objects.select_for_update().filter(pk__in=sorted(demand)).order_by("pk")
         }
 
+        if demand.keys() - locked_sectors.keys():
+            # A sector deleted between the cart read and the lock (#1810). The cart's tiers were read before it, so
+            # refuse before anything is written.
+            raise HttpError(409, str(_("The seating changed while you were checking out. Please try again.")))
+
         for sector_id, count in sorted(demand.items()):
             sector = locked_sectors[sector_id]
             capacity = sector.capacity

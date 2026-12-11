@@ -11,6 +11,7 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -267,7 +268,7 @@ def create_destination(
     _apply_credentials(destination, credentials)
     with transaction.atomic():
         # The locked row carries the current owner: a transfer that committed meanwhile must get the notice.
-        destination.organization = Organization.objects.select_for_update().get(pk=organization.pk)
+        destination.organization = get_object_or_404(Organization.objects.select_for_update(), pk=organization.pk)
         count = organization.webhook_destinations.filter(scope=Destination.Scope.ORGANIZATION).count()
         if count >= settings.WEBHOOKS_MAX_DESTINATIONS_PER_ORG:
             raise DestinationLimitError(str(_("This organization has reached the maximum number of destinations.")))

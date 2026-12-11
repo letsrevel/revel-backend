@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.html import strip_tags
 from django.utils.translation import gettext_lazy as _
@@ -121,7 +122,7 @@ def submit_application(*, email: str, code: str, note: str) -> ReferralApplicati
 
 def _require_pending(application: ReferralApplication) -> ReferralApplication:
     """Re-read the row under lock and insist it is still PENDING."""
-    locked = ReferralApplication.objects.select_for_update().get(pk=application.pk)
+    locked = get_object_or_404(ReferralApplication.objects.select_for_update(), pk=application.pk)
     if locked.status != ReferralApplication.Status.PENDING:
         raise ReferralApplicationConflictError(
             str(_("This application has already been decided.")), code="already_decided"

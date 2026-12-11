@@ -33,7 +33,7 @@ from common.utils import update_db_instance
 from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
-from events.service import day_membership_service, event_series_service, series_pass_service
+from events.service import day_membership_service, event_series_service, series_pass_service, venue_service
 from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.sold_ticket_guard import (
@@ -137,6 +137,15 @@ def create_event(
     # never holds a ``ResourceVisibility`` member, mirroring the edit path's
     # ``build_visibility_settings_update``.
     create_kwargs["visibility_settings"] = payload.visibility_settings.model_dump(mode="json")
+    if payload.series_pass_links:
+        # The pass and tier locks of the links come before the venue lock below (lock order, #1618).
+        series_pass_service.lock_for_tier_links(
+            {link.series_pass_id for link in payload.series_pass_links},
+            {link.tier_id for link in payload.series_pass_links},
+            [],
+        )
+    # Before the insert: clean() reads the venue, and a venue delete must not slip in under the new link (#1814).
+    venue_service.lock_venue_link(organization.pk, venue_id=payload.venue_id)
     with suppress_event_notifications_to(created_by.id if created_by else None):
         event = models.Event.objects.create(organization=organization, **create_kwargs)
     _link_series_passes(event, payload.series_pass_links)
@@ -198,6 +207,8 @@ def update_event(
     # the locked row, not the instance the caller loaded earlier, or a concurrent
     # toggle change is lost (#1783). The event lock comes after the tier locks (#1618).
     locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+    # The venue comes after the event in the lock order; before the write, as clean() reads the venue (#1814).
+    venue_service.lock_venue_link(event.organization_id, venue_id=payload.venue_id)
 
     # Snapshot waitlist-relevant state before the update so we can detect capacity increases and
     # waitlist_open True -> False transitions. From the locked row: another edit may have committed since the load.

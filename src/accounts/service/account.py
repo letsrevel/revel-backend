@@ -827,7 +827,7 @@ def _execute_account_deletion(token: str, user: RevelUser, force: bool, link_ema
     # Lock the user row, then check again: an email change or its undo may have committed since the unlocked check.
     # The lock also keeps a deletion from overlapping an ownership change (#1669). Lock order: the user row, then
     # the organization.
-    user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+    user = get_object_or_404(RevelUser.objects.select_for_update(no_key=True), pk=user.pk)
     if link_email.lower() != user.email.lower():
         return False
     if has_live_email_revert(user):
