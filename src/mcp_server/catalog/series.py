@@ -91,7 +91,8 @@ SERIES_TOOLS: tuple[Tool, ...] = (
         f"Replace the whole FAQ list of a series, in order: the series page shows it. {SERIES} "
         "Each entry is a public plain-text `question` (1-200 characters) and a markdown `answer` (up to 2000), "
         "at most 50 entries; an empty list clears it. "
-        "Pass the `version` from get_public_event_series to refuse the update if the series changed meanwhile.",
+        "Pass the `version` from get_public_event_series, or from your previous FAQ update for a non-public series, "
+        "to refuse the update if the series changed meanwhile.",
         "update_event_series_faq",
         "PUT",
     ),

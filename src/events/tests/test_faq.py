@@ -54,6 +54,14 @@ class TestFaqEntry:
         # 2000 characters of text plus a stripped tag: valid, because the stored answer fits.
         assert len(FaqEntry(question="Q?", answer="<script>x</script>" + "a" * 2000).answer) == 2000
 
+    def test_answer_markdown_whitespace_is_kept(self) -> None:
+        # A leading indented code block and a trailing hard line break are markdown, not noise.
+        answer = "    docker run app\n\nThen open the page.  "
+        assert FaqEntry(question="  How?  ", answer=answer).answer == answer
+
+    def test_question_is_stripped(self) -> None:
+        assert FaqEntry(question="  How?  ", answer="ok").question == "How?"
+
     def test_question_is_plain_text_and_not_mutated(self) -> None:
         # The frontend escapes the question; the backend keeps it verbatim.
         assert FaqEntry(question="A < B?", answer="ok").question == "A < B?"

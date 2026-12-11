@@ -9,7 +9,7 @@ import typing as t
 
 from annotated_types import Len
 from django.core.exceptions import ValidationError as DjangoValidationError
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from common.fields import sanitize_markdown
@@ -20,10 +20,8 @@ MAX_FAQ_ENTRIES = 50
 class FaqEntry(BaseModel):
     """One question and its answer. Public, like the description. The list order is the display order."""
 
-    # Strip first, so a question or answer of only spaces fails ``min_length``.
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    question: str = Field(min_length=1, max_length=200)  # plain text, the frontend escapes it
+    # Plain text, the frontend escapes it. Stripped first, so a question of only spaces fails ``min_length``.
+    question: t.Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     answer: str = Field(min_length=1, max_length=2000)  # rendered as markdown by the frontend
 
     @field_validator("answer", mode="before")
@@ -37,6 +35,17 @@ class FaqEntry(BaseModel):
         past the limit, is a 422 on the request, not a failed save.
         """
         return sanitize_markdown(v) if isinstance(v, str) else v
+
+    @field_validator("answer")
+    @classmethod
+    def _answer_not_blank(cls, v: str) -> str:
+        """Reject an answer of only whitespace, but store the answer as typed.
+
+        Leading and trailing whitespace is markdown (an indented code block, a hard line break), so it stays.
+        """
+        if not v.strip():
+            raise ValueError("The answer must not be empty.")
+        return v
 
 
 FaqEntries = t.Annotated[list[FaqEntry], Len(max_length=MAX_FAQ_ENTRIES)]
