@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import structlog
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from events.models import (
     MembershipSubscriptionPlan,
@@ -23,20 +24,15 @@ logger = structlog.get_logger(__name__)
 def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier | None:
     """Return the one tier this questionnaire gates, or None when the user would still have to choose.
 
-    A tier-specific questionnaire fixes its tier when exactly one STANDARD tier uses it. The org default
-    fixes the tier only when the org has exactly one STANDARD tier and that tier has no questionnaire of
-    its own. TEMPORARY tiers never count.
+    A STANDARD tier is gated by the questionnaire when its override is this questionnaire, or when it has no
+    override and this questionnaire is the org default (as in ``resolve_membership_questionnaire``). The tier is
+    fixed only when exactly one STANDARD tier is gated. TEMPORARY tiers never count.
     """
-    standard = MembershipTier.objects.standard().filter(organization_id=org_questionnaire.organization_id)
-    own = list(standard.filter(membership_questionnaire=org_questionnaire)[:2])
-    if own:
-        return own[0] if len(own) == 1 else None
-    if org_questionnaire.organization.default_membership_questionnaire_id != org_questionnaire.pk:
-        return None
-    tiers = list(standard[:2])
-    if len(tiers) != 1 or tiers[0].membership_questionnaire_id is not None:
-        return None
-    return tiers[0]
+    gated = Q(membership_questionnaire=org_questionnaire)
+    if org_questionnaire.organization.default_membership_questionnaire_id == org_questionnaire.pk:
+        gated |= Q(membership_questionnaire__isnull=True)
+    tiers = list(MembershipTier.objects.standard().filter(gated, organization_id=org_questionnaire.organization_id)[:2])
+    return tiers[0] if len(tiers) == 1 else None
 
 
 def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionnaire: OrganizationQuestionnaire) -> bool:

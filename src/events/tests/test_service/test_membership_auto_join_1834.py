@@ -171,6 +171,67 @@ def test_tier_questionnaire_staff_approval_joins_user(
     assert omr.questionnaire_submission == submission
 
 
+def test_pending_review_then_staff_approval_joins_user(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """HYBRID/MANUAL flow: the evaluation exists as PENDING_REVIEW, then staff approve it (a status transition)."""
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user, EvalStatus.PENDING_REVIEW)
+    assert _member(org, nonmember_user) is None
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_joined_once(sent, nonmember_user, organization_owner_user, org, tier)
+
+
+def test_resaving_an_approved_evaluation_does_not_join_again(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """A save that keeps the status APPROVED (e.g. a comment edit) is not a transition: nothing is sent or joined."""
+    oq = _oq(org)
+    _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+    OrganizationMember.objects.filter(organization=org, user=nonmember_user).delete()
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    assert _member(org, nonmember_user) is None
+    assert not sent
+
+
+def test_default_that_is_also_one_tier_override_does_not_join_when_another_tier_uses_it(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """Q is the org default and tier A's override; the General tier has no override, so it also resolves to Q."""
+    oq = _oq(org)
+    org.default_membership_questionnaire = oq
+    org.save(update_fields=["default_membership_questionnaire"])
+    _tier(org, "A", membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_not_joined(sent, nonmember_user, org, org.slug)
+
+
 def test_org_default_questionnaire_joins_the_only_standard_tier(
     org: Organization,
     nonmember_user: RevelUser,
