@@ -425,6 +425,19 @@ def advance_application(
         return application, eligibility
 
 
+def advance_pending_applications(user: RevelUser, organization: Organization) -> None:
+    """Advance the user's PENDING applications to the organization (#1818).
+
+    Call this when an event outside the applicant's own requests may move an application into the staff queue
+    (a questionnaire evaluation is approved, a whitelist request is approved). It sends the one request notice
+    through :func:`advance_application`, so staff hear about it even if the applicant never reads again.
+    """
+    for pk in OrganizationMembershipRequest.objects.filter(
+        user=user, organization=organization, status=OrganizationMembershipRequest.Status.PENDING
+    ).values_list("pk", flat=True):
+        advance_application(OrganizationMembershipRequest(pk=pk))
+
+
 def apply_for_membership(
     *,
     user: RevelUser,

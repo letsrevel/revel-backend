@@ -13,12 +13,14 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import (
+    Blacklist,
     MembershipTier,
     Organization,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
+    WhitelistRequest,
 )
-from events.service import organization_service
+from events.service import organization_service, whitelist_service
 from events.service.membership_manager import advance_application, apply_for_membership
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -153,7 +155,9 @@ def test_rollback_leaves_the_marker_unset_and_sends_nothing(
 ) -> None:
     tier, questionnaire = _gated_tier(org, approval=True)
     application = _apply(nonmember_user, org, tier)
-    _submit(nonmember_user, questionnaire, Evaluation.APPROVED)
+    submission = _submit(nonmember_user, questionnaire, Evaluation.PENDING_REVIEW)
+    # .update() skips the post_save signal, so only the advance_application call below can send the notice.
+    QuestionnaireEvaluation.objects.filter(submission=submission).update(status=Evaluation.APPROVED)
 
     with pytest.raises(RuntimeError), transaction.atomic():
         advance_application(application)
@@ -188,3 +192,49 @@ def test_reapplying_after_a_rejection_is_a_new_request_with_a_new_notice(
     second = _apply(nonmember_user, org, tier)
     assert second.pk != first.pk
     assert _request_notices(sent) == 2
+
+
+def test_evaluation_approved_in_background_notifies_staff_without_an_applicant_read(
+    org: Organization, nonmember_user: RevelUser, sent: list[NotificationType]
+) -> None:
+    """The evaluation finishes later (task or staff review); nobody reads the application again."""
+    tier, questionnaire = _gated_tier(org, approval=True)
+    application = _apply(nonmember_user, org, tier)
+    submission = _submit(nonmember_user, questionnaire, Evaluation.PENDING_REVIEW)
+    assert _request_notices(sent) == 0
+
+    evaluation = QuestionnaireEvaluation.objects.get(submission=submission)
+    evaluation.status = Evaluation.APPROVED
+    evaluation.save()  # fires the post_save signal, as the evaluator and the staff review do
+
+    assert _request_notices(sent) == 1
+    application.refresh_from_db()
+    assert application.staff_notified_at is not None
+
+    advance_application(application)
+    assert _request_notices(sent) == 1
+
+
+def test_whitelist_approval_notifies_staff_without_an_applicant_read(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """An application that waited on a whitelist decision reaches the staff queue once staff approve it."""
+    nonmember_user.first_name, nonmember_user.last_name = "John", "Doe"
+    nonmember_user.save()
+    Blacklist.objects.create(
+        organization=org, first_name="John", last_name="Doe", created_by=organization_owner_user
+    )
+    tier = MembershipTier.objects.create(organization=org, name="Gated", requires_membership_approval=True)
+    application = _apply(nonmember_user, org, tier)
+    whitelist_request = WhitelistRequest.objects.create(organization=org, user=nonmember_user, message="me")
+    assert application.status == Omr.PENDING
+    assert _request_notices(sent) == 0
+
+    whitelist_service.approve_whitelist_request(whitelist_request, organization_owner_user)
+
+    assert _request_notices(sent) == 1
+    application.refresh_from_db()
+    assert application.staff_notified_at is not None

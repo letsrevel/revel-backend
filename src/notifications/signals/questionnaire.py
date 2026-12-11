@@ -239,6 +239,16 @@ def handle_questionnaire_evaluation(
 
         transaction.on_commit(auto_join, robust=True)
 
+        # #1818: an approval can also move a PENDING application into the staff queue (approval-required tier).
+        # Advance it so staff get the one request notice even if the applicant never reads it again. After the
+        # join, a completed application is terminal and this is a no-op.
+        def advance_applications() -> None:
+            from events.service.membership_manager import advance_pending_applications
+
+            advance_pending_applications(submission.user, org_questionnaire.organization)
+
+        transaction.on_commit(advance_applications, robust=True)
+
     def send_notification() -> None:
         if auto_joined:
             logger.info("questionnaire_evaluation_notification_replaced_by_join", evaluation_id=evaluation_id)

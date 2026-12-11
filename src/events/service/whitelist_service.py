@@ -173,6 +173,15 @@ def approve_whitelist_request(
 
     transaction.on_commit(send_notification)
 
+    # #1818: an application that waited on this whitelist step may now wait for staff; tell them once.
+    def advance_applications() -> None:
+        # lazy: membership_manager imports models that import this service layer.
+        from events.service.membership_manager import advance_pending_applications
+
+        advance_pending_applications(request.user, request.organization)
+
+    transaction.on_commit(advance_applications, robust=True)
+
     return request
 
 
