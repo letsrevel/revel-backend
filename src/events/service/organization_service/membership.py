@@ -824,10 +824,12 @@ def delete_membership_tier(tier: MembershipTier) -> list[TicketTier]:
             # the register ourselves; a ProtectedError below rolls this back.
             member_register_service.reopen_for_tier_deletion(tier)
             MembershipTier.objects.select_for_update().filter(pk=tier.pk).first()
-            if not set(linked.values_list("pk", flat=True)) <= locked_pks:
+            # The links as they are now, under the tier lock: a ticket tier unlinked meanwhile is not paused.
+            current_pks = set(linked.values_list("pk", flat=True))
+            if not current_pks <= locked_pks:
                 raise MembershipTierInUseError(str(TIER_CHANGED_DURING_DELETE_MESSAGE))
             sole_pks = list(
-                TicketTier.objects.filter(pk__in=locked_pks)
+                TicketTier.objects.filter(pk__in=current_pks)
                 .annotate(restricting_count=Count("restricted_to_membership_tiers"))
                 .filter(restricting_count=1)
                 .values_list("pk", flat=True)

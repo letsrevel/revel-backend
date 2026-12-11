@@ -272,3 +272,27 @@ def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
     sole.refresh_from_db()
     assert sole.sales_paused is False
     assert list(sole.restricted_to_membership_tiers.all()) == [tier]
+
+
+def test_delete_does_not_pause_a_ticket_tier_unlinked_during_the_delete(
+    organization: Organization, tier: MembershipTier, event: Event
+) -> None:
+    """A ticket tier moved to another membership tier after the first read keeps selling (#1823)."""
+    from events.service import member_register_service
+
+    other = MembershipTier.objects.create(organization=organization, name="Other Tier")
+    moved = _ticket_tier(event, "Moved", tier)
+    original = member_register_service.reopen_for_tier_deletion
+
+    def move_link(t_: MembershipTier) -> int:
+        # An organizer edit that replaces the restriction commits between the first read and the tier lock.
+        moved.restricted_to_membership_tiers.set([other])
+        return original(t_)
+
+    with patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=move_link):
+        paused = organization_service.delete_membership_tier(tier)
+
+    assert paused == []
+    moved.refresh_from_db()
+    assert moved.sales_paused is False
+    assert list(moved.restricted_to_membership_tiers.all()) == [other]

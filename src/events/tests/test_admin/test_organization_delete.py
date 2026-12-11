@@ -1,6 +1,7 @@
 """Deleting an organization is refused while an event has a ticket that is not PENDING (#1797, #1799)."""
 
 import html
+import re
 import typing as t
 
 import pytest
@@ -146,7 +147,8 @@ def test_delete_locks_destinations_after_the_organization_in_pk_order_before_the
     ]
     assert org_locks and dest_locks and deletes
     assert org_locks[0] < dest_locks[0] < deletes[0]
-    assert "ORDER BY" in sql[dest_locks[0]]
-    assert sql[dest_locks[0]].index('"webhooks_destination"."id"') < sql[dest_locks[0]].index("ORDER BY")
+    # The destinations are locked in ascending pk order. The query selects only the pk, so "ORDER BY 1" is the pk.
+    assert sql[dest_locks[0]].startswith('SELECT "webhooks_destination"."id" AS "pk" FROM')
+    assert re.search(r'ORDER BY (1|"webhooks_destination"\."id") ASC FOR NO KEY UPDATE$', sql[dest_locks[0]])
     assert not Destination.objects.filter(pk__in=[d.pk for d in dests]).exists()
     assert not Delivery.objects.exists()

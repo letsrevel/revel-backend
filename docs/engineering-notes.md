@@ -316,7 +316,8 @@ a superuser uses the "Transfer ownership" view, which may give an owner a second
 
 **Organization delete (#1797, #1799).** `organization_service.delete_organization` takes the chain locks of the
 cascade with `lock_for_cascade_delete` (Organization, EventSeries and Event as parents), then reads the ticket
-statuses under those locks and refuses with 409 while a ticket is not PENDING. Then it locks the organization's
+statuses under those locks and raises `EventHasTicketsError` while a ticket is not PENDING. The Django admin shows it as
+a 403 (`PermissionDenied`) and lists such an organization as protected on the delete page. Then it locks the organization's
 webhook `Destination` rows (`FOR NO KEY UPDATE`, pk order, `lock_organization_destinations`), and then it deletes.
 A destination disable locks the destination row and then updates its deliveries. The cascade deletes the
 deliveries first, so without the destination lock the two could deadlock. Destinations are not in the chain: take
@@ -1226,8 +1227,9 @@ A tier delete is refused (`TicketTierHasTicketsError`, 409) when the tier has a 
 its payments are financial records. The check runs after the locks (#1776). An event or series delete is refused
 the same way (`EventHasTicketsError`, 409) when one of its events has such a ticket: the organizer cancels the event
 instead. The check is `sold_ticket_guard.refuse_delete_with_sold_tickets`, after the locks (#1784). An organization
-delete (`organization_service.delete_organization`) is refused the same way when one of its events has such a ticket
-(#1797). See "Organization delete" in the lock order section.
+delete (`organization_service.delete_organization`) raises the same `EventHasTicketsError` when one of its events has
+such a ticket (#1797); the Django admin, its only caller, shows it as a 403. See "Organization delete" in the lock
+order section.
 
 After that check, three more steps run in the same transaction, in this order (#1817, #1812, #1816):
 
