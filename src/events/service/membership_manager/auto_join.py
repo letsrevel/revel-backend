@@ -10,9 +10,11 @@ from django.db import transaction
 from django.db.models import Q
 
 from events.models import (
+    MembershipSubscription,
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
+    OrganizationMember,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
 )
@@ -81,8 +83,7 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
     # An unprompted join never touches a membership the user already holds: any member row except CANCELLED
     # (ACTIVE, PAUSED, BANNED, held for payment), or an open subscription, means no join. The Join button still
     # works as before. This also covers owners and staff, who pass PrivilegedAccessGate before AlreadyMemberGate.
-    # ponytail: unlocked read, like the Join button path; a row changed between here and the locked advance step is
-    # judged by the gates only. Upgrade path: repeat this check inside advance_application under the OMR lock.
+    # _join repeats it with a fresh read inside the join's transaction, to shrink the race with other grant paths.
     if service.has_non_terminal_subscription or any(
         not is_cancelled_status(m.status) for m in service.user_memberships.values()
     ):
@@ -103,6 +104,12 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
     try:
         # Savepoint/transaction: a refusal raised after the row was created rolls the row and its webhook back.
         with transaction.atomic():
+            if _holds_membership(submission, organization):
+                # A grant path (their own Join, staff, a subscription) gave the user a membership after the pre-check;
+                # it may have sent no welcome, so keep the result notice.
+                # ponytail: a row created between this read and the member write is the race noted in
+                # _complete_free_application (nobody is told if the winner is a held row); main has it too.
+                raise _JoinedMeanwhile
             application, verdict = apply_for_membership(
                 user=submission.user,
                 organization=organization,
@@ -131,3 +138,17 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
         return False
     log.info("membership_auto_join_done", application_id=str(application.pk))
     return True
+
+
+def _holds_membership(submission: QuestionnaireSubmission, organization: Organization) -> bool:
+    """Fresh read: the user has a member row other than CANCELLED, or an open subscription, in the organization."""
+    statuses = OrganizationMember.objects.filter(organization=organization, user=submission.user).values_list(
+        "status", flat=True
+    )
+    if any(not is_cancelled_status(status) for status in statuses):
+        return True
+    return (
+        MembershipSubscription.objects.filter(organization=organization, user=submission.user)
+        .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
+        .exists()
+    )
