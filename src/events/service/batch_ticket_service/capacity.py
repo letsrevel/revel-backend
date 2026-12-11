@@ -199,7 +199,7 @@ class CapacityMixin(BatchTicketContext):
 
         if demand.keys() - locked_sectors.keys():
             # A sector deleted between the cart read and the lock (#1810). The cart's tiers were read before it, so
-            # refuse before anything is written.
+            # refuse before create_batch writes anything (like the other capacity refusals here).
             raise HttpError(409, str(_("The seating changed while you were checking out. Please try again.")))
 
         for sector_id, count in sorted(demand.items()):

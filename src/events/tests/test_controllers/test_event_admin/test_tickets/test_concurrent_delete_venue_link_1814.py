@@ -1,6 +1,7 @@
 """The tier update route answers 404, not 500, when the linked sector is deleted before the save (#1814)."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -21,7 +22,7 @@ def test_update_ticket_tier_with_deleted_sector_answers_404(
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
 
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"sector_id": str(sector_id)}), content_type="application/json"
+        url, data=json.dumps({"sector_id": str(sector_id)}), content_type="application/json"
     )
 
     assert response.status_code == 404
