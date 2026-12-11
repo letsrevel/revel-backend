@@ -27,7 +27,13 @@ Release authors: a release that the previous release's code cannot run against n
 ### Changed
 
 - Questionnaires: `POST /events/{event_id}/questionnaire/{questionnaire_id}/submit` and `POST /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}/submit` take an optional `turnstile_token`. When bot protection is configured, a `ready` submission without a valid token gets a 400 before anything is saved or evaluated. Clients must send the token (drafts do not need one). The token is single-use, so a failed submit needs a fresh one (#1822).
-- Membership: when a membership questionnaire is approved and the user has nothing left to choose, the user becomes a member at once and gets the membership welcome instead of the "continue joining" result notice. This applies when the tier is fixed (a tier-specific questionnaire, or the organization default with exactly one standard tier), that tier has no active plans, and no staff approval is required. Refused users (for example banned or paused) stay approved and not joined, and a membership the user already holds (any status except cancelled) is never changed. Earlier approvals are not changed (#1834).
+- Membership: when a membership questionnaire is approved and the user has nothing left to choose, the user becomes a member at once (#1834).
+  - The user gets the membership welcome instead of the "continue joining" result notice.
+  - The tier must be fixed: a tier-specific questionnaire, or the organization default with exactly one standard tier.
+  - That tier must have no active plans, and no staff approval may be required.
+  - Refused users (for example banned or paused) stay approved and not joined.
+  - A membership the user already holds (any status except cancelled) is never changed.
+  - Earlier approvals are not changed.
 
 ## [3.12.0] - 2026-12-10
 
