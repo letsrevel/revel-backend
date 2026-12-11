@@ -4,7 +4,6 @@ Each test deletes the row, then calls the service with the stale instance. This 
 commits before the lock does.
 """
 
-import typing as t
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +13,7 @@ from ninja.errors import HttpError
 from accounts.models import ReferralApplication, RevelUser
 from accounts.service import account as account_service
 from accounts.service import referral_application_service, totp_settings
+from accounts.service import totp as totp_service
 
 pytestmark = pytest.mark.django_db
 
@@ -70,7 +70,7 @@ def test_enable_totp_for_a_deleted_user_answers_403(password_user: RevelUser) ->
 
     with (
         patch.object(totp_settings, "check_password_budgeted"),
-        patch.object(totp_settings.totp_service, "verify_totp", return_value=True),
+        patch.object(totp_service, "verify_totp", return_value=True),
         pytest.raises(HttpError) as exc,
     ):
         totp_settings.enable_totp(password_user, "123456", "strong-password-123!")
@@ -88,7 +88,7 @@ def test_disable_totp_for_a_deleted_user_answers_403(password_user: RevelUser) -
 
     with (
         patch.object(totp_settings, "check_password_budgeted"),
-        patch.object(totp_settings.totp_service, "verify_totp", return_value=True),
+        patch.object(totp_service, "verify_totp", return_value=True),
         pytest.raises(HttpError) as exc,
     ):
         totp_settings.disable_totp(password_user, "123456", "strong-password-123!")
@@ -105,10 +105,10 @@ def test_disable_totp_for_a_live_user_still_works(password_user: RevelUser) -> N
 
     with (
         patch.object(totp_settings, "check_password_budgeted"),
-        patch.object(totp_settings.totp_service, "verify_totp", return_value=True),
+        patch.object(totp_service, "verify_totp", return_value=True),
     ):
         result = totp_settings.disable_totp(password_user, "123456", "strong-password-123!")
 
-    assert t.cast(RevelUser, result).totp_active is False
+    assert result.totp_active is False
     password_user.refresh_from_db()
     assert password_user.totp_active is False
