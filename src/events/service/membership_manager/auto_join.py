@@ -67,6 +67,8 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
     # An unprompted join never touches a membership the user already holds: any member row except CANCELLED
     # (ACTIVE, PAUSED, BANNED, held for payment), or an open subscription, means no join. The Join button still
     # works as before. This also covers owners and staff, who pass PrivilegedAccessGate before AlreadyMemberGate.
+    # ponytail: unlocked read, like the Join button path; a row changed between here and the locked advance step is
+    # judged by the gates only. Upgrade path: repeat this check inside advance_application under the OMR lock.
     if service.has_non_terminal_subscription or any(
         m.status != OrganizationMember.MembershipStatus.CANCELLED for m in service.user_memberships.values()
     ):

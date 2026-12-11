@@ -698,7 +698,11 @@ def test_regular_user_holding_a_member_row_is_not_auto_joined(
     django_capture_on_commit_callbacks: t.Any,
     member_status: OrganizationMember.MembershipStatus,
 ) -> None:
-    """A held row (also one held for payment with no open subscription) is never changed by an unprompted join."""
+    """A held row is never changed by an unprompted join.
+
+    AWAITING_PAYMENT with no open subscription is the case only the held-row check refuses (the gates allow it).
+    PAUSED and BANNED pin existing behaviour: the gates already refuse them.
+    """
     oq = _oq(org)
     tier = _tier(org, membership_questionnaire=oq)
     OrganizationMember.objects.create(
