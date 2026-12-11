@@ -9597,3 +9597,8 @@ msgid ""
 msgstr ""
 "Los niveles de entrada de este nivel de membresía cambiaron durante la "
 "eliminación. Inténtalo de nuevo."
+
+msgid ""
+"When True, people need a profile picture, pronouns and a name before they "
+"can become members."
+msgstr "Si es True, las personas necesitan una foto de perfil, pronombres y un nombre antes de poder hacerse miembros."

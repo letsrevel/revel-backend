@@ -9691,3 +9691,8 @@ msgid ""
 msgstr ""
 "Les catégories de billets de ce niveau d'adhésion ont changé pendant la "
 "suppression. Réessayez."
+
+msgid ""
+"When True, people need a profile picture, pronouns and a name before they "
+"can become members."
+msgstr "Si True, les personnes doivent avoir une photo de profil, des pronoms et un nom avant de pouvoir devenir membres."
