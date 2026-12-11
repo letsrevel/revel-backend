@@ -26,6 +26,11 @@ from events.models import (
     SubscriptionPaymentMethod,
 )
 from events.models.membership import MembershipTierKind
+from events.service.membership_manager import (
+    MembershipApplicationIneligibleError,
+    MembershipEligibility,
+    MembershipEligibilityService,
+)
 from events.service.membership_manager.service import apply_for_membership
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -41,6 +46,7 @@ from questionnaires.models import (
 )
 from questionnaires.schema import EvaluationCreateSchema
 from questionnaires.service import SubmissionService
+from webhooks.models import OutboundEvent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -718,3 +724,107 @@ def test_regular_user_holding_a_member_row_is_not_auto_joined(
     member = OrganizationMember.objects.get(organization=org, user=nonmember_user)
     assert member.status == member_status
     assert member.tier != tier
+
+
+REQUEST_CREATED = "membership.request_created"
+
+
+@pytest.fixture
+def webhooks_on(settings: t.Any) -> None:
+    settings.WEBHOOKS_ORG_ENABLED = True
+
+
+def _request_events(org: Organization) -> int:
+    return OutboundEvent.objects.filter(organization=org, type=REQUEST_CREATED).count()
+
+
+def test_join_click_between_precheck_and_apply_leaves_one_request_and_one_webhook(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    webhooks_on: None,
+) -> None:
+    """The user's own Join commits after the auto-join pre-check: the auto-join's extra row and webhook roll back."""
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    class _JoinWhileChecking(MembershipEligibilityService):
+        def check_eligibility(self) -> MembershipEligibility:
+            verdict = super().check_eligibility()
+            # The Join button, committed on its own (the callback runs in autocommit).
+            apply_for_membership(
+                user=nonmember_user, organization=org, tier=tier, notes=None, questionnaire_submission_id=submission.pk
+            )
+            return verdict
+
+    with mock.patch("events.service.membership_manager.auto_join.MembershipEligibilityService", _JoinWhileChecking):
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    assert OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).count() == 1
+    assert _request_events(org) == 1
+    assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1
+    assert not _of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT)
+    assert len(_of(sent, NT.MEMBERSHIP_JOINED, organization_owner_user)) == 1
+
+
+def test_join_clicked_before_approval_completes_the_pending_request(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    webhooks_on: None,
+) -> None:
+    """Common flow: Join while the questionnaire waits for review leaves a PENDING request; approval completes it."""
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    with django_capture_on_commit_callbacks(execute=True):
+        pending, _verdict = apply_for_membership(
+            user=nonmember_user, organization=org, tier=tier, notes=None, questionnaire_submission_id=submission.pk
+        )
+    assert pending.status == Omr.PENDING
+    assert _request_events(org) == 1
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    assert _request_events(org) == 1  # no second membership.request_created
+    _assert_joined_once(sent, nonmember_user, organization_owner_user, org, tier)
+    request = OrganizationMembershipRequest.objects.get(organization=org, user=nonmember_user)
+    assert request.pk == pending.pk
+    assert request.status == Omr.COMPLETED
+    assert request.questionnaire_submission_id == submission.pk
+
+
+def test_refusal_inside_the_join_rolls_back_request_and_webhook(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    webhooks_on: None,
+) -> None:
+    """A refusal raised after the request row was written leaves no row and no webhook; the result notice still goes."""
+    oq = _oq(org)
+    _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+    refusal = MembershipApplicationIneligibleError(
+        "refused", MembershipEligibility(allowed=False, organization_id=org.pk)
+    )
+
+    with mock.patch(
+        "events.service.membership_manager.service._complete_free_application", side_effect=refusal
+    ) as complete:
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    complete.assert_called_once()
+    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
+    assert _request_events(org) == 0
+    assert _member(org, nonmember_user) is None
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1

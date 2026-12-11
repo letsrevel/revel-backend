@@ -16,11 +16,16 @@ from events.models import (
 )
 from questionnaires.models import QuestionnaireSubmission
 
+from .enums import MembershipNextStep
 from .resolvers import resolve_requires_membership_approval
 from .service import MembershipEligibilityService, apply_for_membership
 from .types import MembershipApplicationIneligibleError
 
 logger = structlog.get_logger(__name__)
+
+
+class _JoinedMeanwhile(Exception):
+    """Raised inside the join's transaction to roll it back when the user became a member meanwhile."""
 
 
 def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier | None:
@@ -81,13 +86,20 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
     try:
         # Savepoint/transaction: a refusal raised after the row was created rolls the row and its webhook back.
         with transaction.atomic():
-            application, _eligibility = apply_for_membership(
+            application, verdict = apply_for_membership(
                 user=submission.user,
                 organization=organization,
                 tier=tier,
                 notes=None,
                 questionnaire_submission_id=submission.pk,
             )
+            if verdict.next_step == MembershipNextStep.ALREADY_MEMBER:
+                # The user's own Join (or a poll) completed the membership after the pre-check. Roll back this
+                # second request row and its webhook; the user already has their welcome.
+                raise _JoinedMeanwhile
+    except _JoinedMeanwhile:
+        log.info("membership_auto_join_skipped", reason="joined_meanwhile")
+        return True
     except (MembershipApplicationIneligibleError, ValidationError) as exc:
         log.info("membership_auto_join_refused", error=str(exc))
         return False
