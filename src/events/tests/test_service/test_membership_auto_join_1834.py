@@ -630,3 +630,53 @@ def test_default_questionnaire_does_not_join_when_another_tier_has_its_own(
     _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
 
     _assert_not_joined(sent, nonmember_user, org, org.slug)
+
+
+@pytest.mark.parametrize("own_form", ["default", "other"])
+def test_default_questionnaire_with_the_only_tier_overriding(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    own_form: str,
+) -> None:
+    """The org's one STANDARD tier names a form of its own: the default itself joins, another form does not."""
+    oq = _oq(org)
+    org.default_membership_questionnaire = oq
+    org.save(update_fields=["default_membership_questionnaire"])
+    tier = _general_tier(org)
+    tier.membership_questionnaire = oq if own_form == "default" else _oq(org, "Other form")
+    tier.save(update_fields=["membership_questionnaire"])
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    if own_form == "default":
+        _assert_joined_once(sent, nonmember_user, organization_owner_user, org, tier)
+    else:
+        _assert_not_joined(sent, nonmember_user, org, org.slug)
+
+
+def test_tier_override_equal_to_default_joins_when_no_tier_inherits_the_default(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """Default Q; VIP overrides to Q; General overrides to Q2: only VIP resolves to Q, so the tier is fixed."""
+    oq = _oq(org)
+    org.default_membership_questionnaire = oq
+    org.save(update_fields=["default_membership_questionnaire"])
+    general = _general_tier(org)
+    general.membership_questionnaire = _oq(org, "General form")
+    general.save(update_fields=["membership_questionnaire"])
+    vip = _tier(org, "VIP", membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_joined_once(sent, nonmember_user, organization_owner_user, org, vip)
