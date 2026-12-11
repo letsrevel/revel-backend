@@ -19,6 +19,7 @@ from events.models import (
     Organization,
     OrganizationMember,
     OrganizationMembershipRequest,
+    OrganizationStaff,
     WhitelistRequest,
 )
 from events.utils.membership_access import (
@@ -641,7 +642,7 @@ def require_full_profile_to_join(user: "RevelUser", organization: Organization) 
     """Raise when the organization requires a full profile and the user lacks one.
 
     Use this on join paths outside the gate chain (the legacy membership request
-    and the open invite link).
+    and the open invite link). Owners and staff are exempt, as in the gate chain.
 
     Args:
         user: The person who wants to join.
@@ -654,6 +655,12 @@ def require_full_profile_to_join(user: "RevelUser", organization: Organization) 
         return
     missing = missing_profile_fields(user)
     if not missing:
+        return
+    # Owners and staff pass the gate chain at PrivilegedAccessGate; keep them exempt here too.
+    if (
+        organization.owner_id == user.pk
+        or OrganizationStaff.objects.filter(organization=organization, user=user).exists()
+    ):
         return
     eligibility = MembershipEligibility(
         allowed=False,

@@ -93,7 +93,8 @@ def create_membership_request(
     if models.OrganizationMember.objects.filter(organization=organization, user=user).exists():
         raise AlreadyMemberError
 
-    # A duplicate pending request keeps its 409, so the profile check runs only when none exists.
+    # A duplicate pending request keeps its 400 (PendingMembershipRequestExistsError), so the profile check runs
+    # only when none exists.
     if (
         organization.requires_full_profile
         and not OrganizationMembershipRequest.objects.filter(

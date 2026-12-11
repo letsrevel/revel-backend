@@ -138,17 +138,17 @@ class MeMembershipApplicationsController(UserAwareController):
             # Treat invisible orgs as 404 to avoid org-existence enumeration.
             raise HttpError(404, _("Not found."))
 
-        preview = MembershipEligibilityService(
-            user=user, organization=organization, tier=tier, plan=plan
-        ).check_eligibility()
+        service = MembershipEligibilityService(user=user, organization=organization, tier=tier, plan=plan)
+        preview = service.check_eligibility()
         if not preview.allowed and preview.next_step in {
             None,
             MembershipNextStep.REQUIRES_INVITATION,
         }:
             raise HttpError(403, preview.reason or _("Not allowed."))
-        # Incomplete profile: answer 400 with the eligibility body. No row, no staff notice.
-        if preview.next_step == MembershipNextStep.COMPLETE_PROFILE:
-            raise MembershipApplicationIneligibleError(str(preview.reason or _("Not allowed.")), preview)
+        # Incomplete profile: answer 400 with the eligibility body. No row, no staff notice. A refusal from an
+        # earlier gate (a pending whitelist request) hides the profile gate, so run it alone for any refusal.
+        if not preview.allowed and (profile_block := service.full_profile_block()) is not None:
+            raise MembershipApplicationIneligibleError(str(profile_block.reason or _("Not allowed.")), profile_block)
         # ALREADY_MEMBER is an *allowing* verdict (the eligibility service answers
         # "you're already in at this tier" for preview purposes), but there is
         # nothing to apply for: creating a row here would mint a junk PENDING

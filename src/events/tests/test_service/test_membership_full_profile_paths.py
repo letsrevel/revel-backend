@@ -166,6 +166,25 @@ def test_claim_open_link_by_existing_member_keeps_old_answer(
     assert token.uses == 0
 
 
+@pytest.mark.parametrize("role", ["owner", "staff"])
+def test_claim_open_link_by_owner_or_staff_works_with_incomplete_profile(
+    role: str,
+    nonmember_user: RevelUser,
+    organization: Organization,
+    organization_owner_user: RevelUser,
+) -> None:
+    """Owners and staff pass the gate chain at PrivilegedAccessGate; an open link does not refuse them either."""
+    claimer = organization_owner_user if role == "owner" else nonmember_user
+    if role == "staff":
+        OrganizationStaff.objects.create(organization=organization, user=nonmember_user)
+    RevelUser.objects.filter(pk=claimer.pk).update(profile_picture="", pronouns="")
+    claimer.refresh_from_db()
+    token = _token(organization, organization_owner_user)
+
+    assert organization_service.claim_invitation(claimer, str(token.pk)) == organization
+    assert OrganizationMember.objects.filter(organization=organization, user=claimer).exists()
+
+
 def test_claim_personal_invitation_works_with_incomplete_profile(
     nonmember_user: RevelUser, organization: Organization, organization_owner_user: RevelUser
 ) -> None:

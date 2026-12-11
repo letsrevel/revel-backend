@@ -182,9 +182,9 @@ The check runs only when someone joins. It does not apply to:
 
 The gate sits **before** `ApplicationStatusGate` on purpose. With a `REJECTED` latest row, `ApplicationStatusGate` offers `REAPPLY`. A fresh `POST /apply` would then create a `PENDING` row, which this gate exempts. Placed first, a rejected person with an incomplete profile sees `COMPLETE_PROFILE`, and `REAPPLY` after they complete it.
 
-Join paths outside the gate chain call `require_full_profile_to_join` and answer with the same 400 eligibility body:
+Join paths outside the gate chain call `require_full_profile_to_join` and answer with the same 400 eligibility body. Owners and staff are exempt there too:
 
-- the legacy `POST /organizations/{slug}/membership-requests` (also used by the Telegram bot, which tells the person to complete the profile). An existing `PENDING` request keeps its 409;
+- the legacy `POST /organizations/{slug}/membership-requests` (also used by the Telegram bot, which tells the person to complete the profile). An existing `PENDING` request keeps its 400 (`PendingMembershipRequestExistsError`);
 - `POST /organizations/claim-invitation/{token}` for an open invitation link that grants membership only. A token that grants staff status and a personal invitation are not checked.
 
 **Source:** `events/service/membership_manager/gates.py`: `FullProfileGate`, `require_full_profile_to_join`
@@ -487,7 +487,7 @@ Both `GET /join-eligibility` and `POST /apply` resolve the organization through 
 
 Recoverable blocks (questionnaire pending, manual approval, whitelist pending) **do** create the row — it is exactly the polling record that drives advance-on-read. A `REJECTED`-latest-row verdict carries `next_step=REAPPLY` and likewise passes the pre-gate: the fresh `PENDING` row supersedes the rejected one.
 
-A `COMPLETE_PROFILE` verdict (#1853) answers **400** with the eligibility body (`MembershipApplicationIneligibleError`, the same shape `/subscribe` uses). No row is created and staff get no notice.
+A `COMPLETE_PROFILE` verdict (#1853) answers **400** with the eligibility body (`MembershipApplicationIneligibleError`, the same shape `/subscribe` uses). No row is created and staff get no notice. A refusal from an earlier gate (a pending whitelist request) stops the preview before `FullProfileGate`, so for any refusing preview `/apply` also runs `FullProfileGate` alone (`MembershipEligibilityService.full_profile_block`), with all its exemptions. Otherwise the `PENDING` row it creates would be exempt, and a later whitelist approval would complete the join with an incomplete profile.
 
 Additional `/apply` behavior:
 

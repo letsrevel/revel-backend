@@ -97,6 +97,32 @@ def test_apply_with_incomplete_profile_is_400_and_creates_nothing(
     sent.assert_not_called()
 
 
+def test_apply_with_pending_whitelist_request_and_incomplete_profile_is_400(
+    nonmember_user: RevelUser, organization: Organization, tier: MembershipTier, sent: mock.MagicMock
+) -> None:
+    """A pending whitelist request stops the preview before the profile gate; /apply must still refuse.
+
+    Otherwise the PENDING row it creates is exempt, and a whitelist approval completes the join with an
+    incomplete profile.
+    """
+    from events.models import Blacklist, WhitelistRequest
+
+    WhitelistRequest.objects.create(
+        organization=organization, user=nonmember_user, status=WhitelistRequest.Status.PENDING
+    )
+    url = reverse("api:apply_for_membership", kwargs={"slug": organization.slug})
+
+    with mock.patch(
+        "events.service.blacklist_fuzzy.get_fuzzy_blacklist_matches",
+        return_value=[(Blacklist(organization=organization, first_name="Jane", last_name="Doe"), 90)],
+    ):
+        response = _client(nonmember_user).post(url, data={"tier_id": str(tier.id)}, content_type="application/json")
+
+    assert response.status_code == 400, response.content
+    _assert_complete_profile_body(response.json(), organization)
+    assert not OrganizationMembershipRequest.objects.filter(organization=organization, user=nonmember_user).exists()
+
+
 def test_apply_works_after_the_profile_is_completed(
     nonmember_user: RevelUser, organization: Organization, tier: MembershipTier
 ) -> None:
