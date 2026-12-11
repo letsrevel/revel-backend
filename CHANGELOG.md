@@ -32,7 +32,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- Routine dependency update: celery 5.7.0, httpx 0.29.0, django-unfold 0.112.0, django-solo 2.8.0, euinvoice 0.2.2, instructor 1.18.0 and other patch and minor bumps. Held back: `django-stubs` below 6.1.3 and the OpenTelemetry instrumentation packages below 0.67 (both break `mypy --strict`), and `pytest` below 9.2 (its `monkeypatch.setattr` breaks 10 tests) (#1850).
+- Routine dependency update: celery 5.7.0, httpx 0.29.0, django-unfold 0.112.0, django-solo 2.8.0, euinvoice 0.2.2, instructor 1.18.0 and other patch and minor bumps (#1850).
 
 ## [3.13.0] - 2026-12-11
 
