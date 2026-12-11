@@ -274,8 +274,9 @@ class TierAvailabilityGate(BaseMembershipEligibilityGate):
 class FullProfileGate(BaseMembershipEligibilityGate):
     """Gate #7: When the org requires a full profile, a joiner needs one before applying.
 
-    Existing members (any tier) and people with a PENDING or APPROVED application
-    are not affected: the application was filed before the rule applied.
+    Existing members (any tier), people with a PENDING or APPROVED application and
+    people with an open (non-terminal) subscription in the org are not affected: the
+    join was started before the rule applied.
 
     This gate sits BEFORE :class:`ApplicationStatusGate` on purpose. With a REJECTED
     latest row, ``ApplicationStatusGate`` returns REAPPLY. ``/apply`` would then
@@ -289,6 +290,10 @@ class FullProfileGate(BaseMembershipEligibilityGate):
         if not self.organization.requires_full_profile:
             return None
         if self._has_active_membership():
+            return None
+        # A join already in progress through a subscription (awaiting offline payment, or an online checkout to
+        # resume) may have no application row; it keeps its payment answer from PaymentReadyGate.
+        if self.handler.has_non_terminal_subscription:
             return None
         app = self.handler.current_application
         if app is not None and app.status in {

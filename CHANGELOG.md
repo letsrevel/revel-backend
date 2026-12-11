@@ -21,7 +21,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The new organization setting `requires_full_profile` is off by default. It is in the organization edit and admin read schemas and in the Django admin.
   - The join eligibility check answers `requires_full_profile` with the next step `complete_profile` and a new `missing_profile_fields` list. The definition is the same as for events.
   - `POST /apply`, `POST /subscribe`, the legacy membership request and an open invitation link answer 400 with the eligibility body, and create no application. The Telegram bot tells the person to complete the profile.
-  - Existing members, applications that are pending or approved, staff, and memberships that staff grant are not affected.
+  - Existing members, applications that are pending or approved, open subscriptions, staff, and memberships that staff grant are not affected.
 
 ### Fixed
 

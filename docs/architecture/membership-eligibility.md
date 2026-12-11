@@ -50,7 +50,7 @@ flowchart TD
     G6 -->|"Free apply + tier has an active plan"| Rejected5b([Rejected: tier_requires_subscription])
 
     G7{"7. FullProfileGate<br/>Org requires a full profile?"}
-    G7 -->|"Not required / complete / member /<br/>PENDING or APPROVED application"| G8
+    G7 -->|"Not required / complete / member /<br/>PENDING or APPROVED application / open subscription"| G8
     G7 -->|"Profile incomplete"| Rejected5c([Rejected: requires_full_profile → complete_profile])
 
     G8{"8. ApplicationStatusGate<br/>Latest application REJECTED?"}
@@ -176,6 +176,7 @@ The check runs only when someone joins. It does not apply to:
 
 - a person with an ACTIVE membership at any tier of the organization;
 - a person whose current application for the target tier is `PENDING` or `APPROVED` (it was filed before the rule applied);
+- a person with an open (non-terminal) subscription in the organization, for example one awaiting offline payment or an online checkout to resume, which may have no application row;
 - owners and staff, who pass `PrivilegedAccessGate` first;
 - memberships that staff grant (approval, member register, personal invitations) and memberships that a payment activates.
 
