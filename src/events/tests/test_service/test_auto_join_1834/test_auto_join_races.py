@@ -46,7 +46,7 @@ def test_join_click_between_precheck_and_apply_leaves_one_request_and_one_webhoo
     django_capture_on_commit_callbacks: t.Any,
     webhooks_on: None,
 ) -> None:
-    """The user's own Join commits after the auto-join pre-check: the auto-join's extra row and webhook roll back."""
+    """The user's own Join commits after the pre-check: the re-check in the join's transaction stops it."""
     oq = _oq(org)
     tier = _tier(org, membership_questionnaire=oq)
     submission = _submission(nonmember_user, oq)
@@ -308,6 +308,38 @@ def test_row_held_for_payment_during_the_window_is_not_taken_over(
     member = _member(org, nonmember_user)
     assert member is not None
     assert (member.status, member.tier) == (OrganizationMember.MembershipStatus.AWAITING_PAYMENT, paid)
+    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
+    assert _request_events(org) == 0
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
+
+
+def test_member_at_the_gate_run_rolls_back_the_request_and_keeps_the_notice(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    webhooks_on: None,
+) -> None:
+    """The user is a member by the time the Join path runs its gates (after the re-check): ALREADY_MEMBER rolls back.
+
+    The member row is written inside the join's transaction here, so the rollback also removes it; the test pins that
+    the request row and its webhook never survive this branch and that the result notice goes out.
+    """
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    def becomes_member(*args: t.Any, **kwargs: t.Any) -> bool:
+        OrganizationMember.objects.create(
+            organization=org, user=nonmember_user, tier=tier, status=OrganizationMember.MembershipStatus.ACTIVE
+        )
+        return False
+
+    with mock.patch("events.service.membership_manager.auto_join._holds_membership", side_effect=becomes_member):
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
     assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
     assert _request_events(org) == 0
     assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1

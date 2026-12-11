@@ -106,10 +106,11 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
         with transaction.atomic():
             if _holds_membership(submission, organization):
                 # A grant path (their own Join, staff, a subscription) gave the user a membership after the pre-check;
-                # it may have sent no welcome, so keep the result notice.
-                # ponytail: a row created between this read and the member write is the race noted in
-                # _complete_free_application (nobody is told if the winner is a held row); main has it too.
-                raise _JoinedMeanwhile
+                # it may have sent no welcome, so keep the result notice. Nothing is written yet.
+                # ponytail: a member row written between this read and the member write (held, paused or banned) is
+                # the unlocked-row race of _complete_free_application (#1845); the Join button has it too.
+                log.info("membership_auto_join_skipped", reason="holds_membership")
+                return False
             application, verdict = apply_for_membership(
                 user=submission.user,
                 organization=organization,
