@@ -936,3 +936,5 @@ def test_join_at_another_tier_meanwhile_keeps_the_result_notice(
     member = _member(org, nonmember_user)
     assert member is not None and member.tier == other
     assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
+    assert not _of(sent, NT.MEMBERSHIP_REQUEST_CREATED)
+    assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1  # the other tier's own welcome, none from us

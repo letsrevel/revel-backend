@@ -56,7 +56,9 @@ def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier 
 
 
 def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionnaire: OrganizationQuestionnaire) -> bool:
-    """Make the submitter a member when the approval leaves nothing to choose. Return True when they are one.
+    """Make the submitter a member when the approval leaves nothing to choose.
+
+    Return True when the user is an ACTIVE member at the fixed tier, so their welcome replaces the result notice.
 
     Runs after the APPROVED evaluation commits. Joins only when the tier is fixed, the tier has no active
     plan, and neither the tier nor the org requires staff approval. The gate stack must then allow a plain
@@ -94,7 +96,10 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
 
 
 def _join(submission: QuestionnaireSubmission, organization: Organization, tier: MembershipTier, log: t.Any) -> bool:
-    """Run the Join path in one transaction; roll it back unless it completed the membership. True when a member."""
+    """Run the Join path in one transaction; roll it back unless it completed the membership.
+
+    Return True when the user is an ACTIVE member at ``tier`` afterwards (their welcome is sent).
+    """
     try:
         # Savepoint/transaction: a refusal raised after the row was created rolls the row and its webhook back.
         with transaction.atomic():
@@ -114,7 +119,9 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
                 # staff notice, so the user stays approved and not joined, as before #1834.
                 raise _NotJoined
     except _JoinedMeanwhile:
-        # A member at this tier already has their welcome; a member at another tier still needs the result notice.
+        # A member row created at this tier sent MEMBERSHIP_GRANTED (post_save), so the welcome is out; a member at
+        # another tier still needs the result notice. An earlier PENDING row of the user that the rollback restored
+        # is completed again on their next read (advance_application runs on every poll).
         member_here = OrganizationMember.objects.filter(
             organization=organization,
             user=submission.user,
