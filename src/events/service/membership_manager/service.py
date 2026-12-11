@@ -30,7 +30,7 @@ from events.models import (
 )
 from events.service import member_register_service
 from events.service.member_register_linking import notify_membership_granted
-from events.utils.membership_access import is_eligible_status, is_own_tier_paid_start
+from events.utils.membership_access import is_eligible_member, is_eligible_status, is_own_tier_paid_start
 from events.utils.subscription_payment import is_never_paid_offline
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -436,9 +436,7 @@ def advance_pending_applications(user: RevelUser, organization: Organization) ->
     Returns True when an application completed and joined a user who was not an active member before. That
     path sends the welcome notice, so a caller that also sends a result notice can skip it.
     """
-    was_active = OrganizationMember.objects.filter(
-        organization=organization, user=user, status=OrganizationMember.MembershipStatus.ACTIVE
-    ).exists()
+    was_active = is_eligible_member(user, organization.pk)
     completed = False
     for pk in OrganizationMembershipRequest.objects.filter(
         user=user, organization=organization, status=OrganizationMembershipRequest.Status.PENDING
