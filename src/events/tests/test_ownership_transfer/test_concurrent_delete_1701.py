@@ -75,13 +75,21 @@ def test_accept_with_the_account_deleted_after_the_load_answers_403(
     assert exc.value.message == "This account is being deleted."
 
 
-def test_accept_with_the_organization_deleted_after_the_load_answers_invalid_link(
+def test_accept_with_the_transfer_deleted_after_the_token_lookup_answers_invalid_link(
     org: Organization, recipient: RevelUser, offered: OrganizationOwnershipTransfer, offer_token: str
 ) -> None:
-    """The organization delete takes the transfer and its token with it; the link is dead."""
-    Organization.objects.filter(pk=org.pk).delete()
+    """The token lookup finds the offer; the organization delete takes the transfer before its organization is read."""
+    real_manager = OrganizationOwnershipTransfer.objects
+    manager = MagicMock(wraps=real_manager)
 
-    with pytest.raises(OwnershipTransferError) as exc:
+    def filter_after_delete(*args: t.Any, **kwargs: t.Any) -> t.Any:
+        if kwargs == {"pk": offered.pk}:  # the organization read of _accept_locked
+            Organization.objects.filter(pk=org.pk).delete()
+        return real_manager.filter(*args, **kwargs)
+
+    manager.filter.side_effect = filter_after_delete
+
+    with patch.object(OrganizationOwnershipTransfer, "objects", manager), pytest.raises(OwnershipTransferError) as exc:
         _accept(recipient, offer_token)
 
     assert exc.value.code == "invalid_token"
