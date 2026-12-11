@@ -28,7 +28,7 @@ from events.models import (
     OrganizationMember,
     OrganizationMembershipRequest,
 )
-from events.service import member_register_service
+from events.service import blacklist_service, member_register_service
 from events.service.member_register_linking import notify_membership_granted
 from events.utils.membership_access import is_eligible_member, is_eligible_status, is_own_tier_paid_start
 from events.utils.subscription_payment import is_never_paid_offline
@@ -653,7 +653,10 @@ def _complete_free_application(application: OrganizationMembershipRequest, *, an
 
     Defense-in-depth: refuse to clobber an OrganizationMember row if the user
     has any non-terminal :class:`MembershipSubscription` for this organization,
-    or if the user's existing membership is PAUSED. The gate chain
+    if the user's existing membership is PAUSED, or if the user is BANNED or
+    hard-blacklisted (parity with the staff path, #1856). The member row is
+    locked (``select_for_update``) before these checks, so a concurrent staff
+    pause that commits first is seen, not overwritten (#1845). The gate chain
     (:class:`AlreadyMemberGate`) is the primary line of defense, but it is NOT
     airtight here: :class:`PrivilegedAccessGate` allows owners/staff before it
     runs, so these guards are reachable and raise
@@ -665,6 +668,19 @@ def _complete_free_application(application: OrganizationMembershipRequest, *, an
         # they don't auto-complete. advance_application only routes tier-bearing rows here, so this
         # is a genuine programming-error backstop.
         raise ValueError("Cannot auto-complete tier-less free application; staff must assign a tier.")
+
+    # (org, user) is unique on OrganizationMember, so look the row up WITHOUT a
+    # tier filter — the update_or_create below writes that same row regardless
+    # of the applied-for tier, and a tier-scoped check would let a paused
+    # member self-un-pause by applying at a different tier. The row is locked
+    # BEFORE the checks, so a staff pause that commits first is seen, not overwritten (#1845).
+    # No subscription lock on purpose: the caller holds the application row lock, and the
+    # subscription -> application order must not invert.
+    existing = (
+        OrganizationMember.objects.select_for_update(of=("self",))
+        .filter(organization=application.organization, user=application.user)
+        .first()
+    )
 
     if (
         MembershipSubscription.objects.filter(organization=application.organization, user=application.user)
@@ -685,14 +701,6 @@ def _complete_free_application(application: OrganizationMembershipRequest, *, an
             ),
         )
 
-    # (org, user) is unique on OrganizationMember, so look the row up WITHOUT a
-    # tier filter — the update_or_create below writes that same row regardless
-    # of the applied-for tier, and a tier-scoped check would let a paused
-    # member self-un-pause by applying at a different tier.
-    existing = OrganizationMember.objects.filter(
-        organization=application.organization,
-        user=application.user,
-    ).first()
     if existing is not None and existing.status == OrganizationMember.MembershipStatus.PAUSED:
         # PAUSED is admin/Stripe-imposed; user must not self-clear it via free apply.
         raise MembershipApplicationIneligibleError(
@@ -707,8 +715,25 @@ def _complete_free_application(application: OrganizationMembershipRequest, *, an
             ),
         )
 
-    # ``existing`` is an unlocked read: the write result below decides a first join, so a concurrent grant that
-    # created the row first is not announced twice.
+    if (
+        existing is not None and existing.status == OrganizationMember.MembershipStatus.BANNED
+    ) or blacklist_service.check_user_hard_blacklisted(application.user, application.organization):
+        # PrivilegedAccessGate lets owners/staff through before BlacklistGate, so a banned or
+        # blacklisted staff user would otherwise be silently set ACTIVE (un-banned) here (#1856).
+        raise MembershipApplicationIneligibleError(
+            "Cannot auto-complete free application; user is banned or blacklisted in this organization.",
+            MembershipEligibility(
+                allowed=False,
+                organization_id=application.organization_id,
+                tier_id=application.tier_id,
+                reason=_(Reasons.BLACKLISTED),
+                reason_code=MembershipReasonCode.BLACKLISTED,
+                application_id=application.pk,
+            ),
+        )
+
+    # ``existing`` is locked when the row exists. With no row the write result below decides a first join, so a
+    # concurrent grant that created the row first is not announced twice.
     joined = announce and (existing is None or existing.status != OrganizationMember.MembershipStatus.ACTIVE)
     with (
         member_register_service.record_source(
@@ -727,8 +752,9 @@ def _complete_free_application(application: OrganizationMembershipRequest, *, an
     application.status = OrganizationMembershipRequest.Status.COMPLETED
     application.save(update_fields=["status", "updated_at"])
     # Lost the create race: the winner's post_save already sent MEMBERSHIP_GRANTED, so this path announces nothing.
-    # ponytail: if the winner was a held (AWAITING_PAYMENT) row, nobody is told; main behaved the same. Upgrade path:
-    # lock the (org, user) member row first (needs an advisory lock, as the row may not exist yet).
+    # ponytail: if the winner was a held (AWAITING_PAYMENT) row, nobody is told; main behaved the same. The row lock
+    # above covers only an existing row; a create race (no row yet) still relies on the race helper. Upgrade path:
+    # an advisory lock on (org, user) before the read.
     if joined and (created or existing is not None):
         transaction.on_commit(lambda: notify_membership_granted(member))
         if created:
