@@ -141,7 +141,9 @@ def test_dashboard_list_does_not_carry_faq(organization_owner_client: Client, or
     assert all("faq" not in item for item in items)
 
 
-def test_faq_put_response_has_no_admin_only_fields(organization_owner_client: Client, organization: Organization) -> None:
+def test_faq_put_response_has_no_admin_only_fields(
+    organization_owner_client: Client, organization: Organization
+) -> None:
     """The route is app-token reachable, so it returns the public schema even to a session (R-101)."""
     response = _put(organization_owner_client, organization, [_entry()])
     assert response.status_code == 200, response.content

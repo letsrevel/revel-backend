@@ -121,7 +121,12 @@ def test_entity_decode_pass_covers_faq_answers(
     model: type[models.Model], event: Event, event_series: EventSeries, organization: Organization
 ) -> None:
     """faq/answer is in the markdown JSON-list registry, so the #1772 ``--decode-entities`` pass reaches it."""
-    obj = {Event: event, EventSeries: event_series, Organization: organization}[model]
+    objects: dict[type[models.Model], models.Model] = {
+        Event: event,
+        EventSeries: event_series,
+        Organization: organization,
+    }
+    obj = objects[model]
     legacy = [{"question": "Q&amp;A?", "answer": "Tom &amp; Jerry"}]
     old = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
     model.objects.filter(pk=obj.pk).update(faq=legacy, updated_at=old)  # type: ignore[attr-defined]
