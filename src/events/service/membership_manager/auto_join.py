@@ -13,10 +13,10 @@ from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
-    OrganizationMember,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
 )
+from events.utils.membership_access import is_cancelled_status
 from questionnaires.models import QuestionnaireSubmission
 
 from .enums import MembershipNextStep
@@ -58,7 +58,7 @@ def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier 
 def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionnaire: OrganizationQuestionnaire) -> bool:
     """Make the submitter a member when the approval leaves nothing to choose.
 
-    Return True when the user is an ACTIVE member at the fixed tier, so their welcome replaces the result notice.
+    Return True only when this call joined the user, so its welcome replaces the result notice.
 
     Runs after the APPROVED evaluation commits. Joins only when the tier is fixed, the tier has no active
     plan, and neither the tier nor the org requires staff approval. The gate stack must then allow a plain
@@ -84,7 +84,7 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
     # ponytail: unlocked read, like the Join button path; a row changed between here and the locked advance step is
     # judged by the gates only. Upgrade path: repeat this check inside advance_application under the OMR lock.
     if service.has_non_terminal_subscription or any(
-        m.status != OrganizationMember.MembershipStatus.CANCELLED for m in service.user_memberships.values()
+        not is_cancelled_status(m.status) for m in service.user_memberships.values()
     ):
         log.info("membership_auto_join_skipped", reason="holds_membership")
         return False
@@ -98,7 +98,7 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
 def _join(submission: QuestionnaireSubmission, organization: Organization, tier: MembershipTier, log: t.Any) -> bool:
     """Run the Join path in one transaction; roll it back unless it completed the membership.
 
-    Return True when the user is an ACTIVE member at ``tier`` afterwards (their welcome is sent).
+    Return True only when this call completed the membership (its welcome is sent).
     """
     try:
         # Savepoint/transaction: a refusal raised after the row was created rolls the row and its webhook back.
@@ -111,25 +111,18 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
                 questionnaire_submission_id=submission.pk,
             )
             if verdict.next_step == MembershipNextStep.ALREADY_MEMBER:
-                # The user's own Join (or a poll) completed the membership after the pre-check. Roll back this
-                # second request row and its webhook; the user already has their welcome.
+                # The user became a member after the pre-check (their own Join, a poll, staff). Roll back this
+                # second request row and its webhook.
                 raise _JoinedMeanwhile
             if application.status != OrganizationMembershipRequest.Status.COMPLETED:
                 # Something changed after the pre-check (e.g. requests closed): undo the row, its webhook and the
                 # staff notice, so the user stays approved and not joined, as before #1834.
                 raise _NotJoined
     except _JoinedMeanwhile:
-        # A member row created at this tier sent MEMBERSHIP_GRANTED (post_save), so the welcome is out; a member at
-        # another tier still needs the result notice. An earlier PENDING row of the user that the rollback restored
-        # is completed again on their next read (advance_application runs on every poll).
-        member_here = OrganizationMember.objects.filter(
-            organization=organization,
-            user=submission.user,
-            tier=tier,
-            status=OrganizationMember.MembershipStatus.ACTIVE,
-        ).exists()
-        log.info("membership_auto_join_skipped", reason="joined_meanwhile", member_here=member_here)
-        return member_here
+        # Someone else made the user a member meanwhile (their own Join, a poll, staff). We cannot tell whether that
+        # path sent a welcome (a staff reactivation does not), so keep the result notice: never leave the user silent.
+        log.info("membership_auto_join_skipped", reason="joined_meanwhile")
+        return False
     except _NotJoined:
         log.info("membership_auto_join_skipped", reason="not_completed")
         return False

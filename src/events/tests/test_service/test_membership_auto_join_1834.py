@@ -766,8 +766,9 @@ def test_join_click_between_precheck_and_apply_leaves_one_request_and_one_webhoo
 
     assert OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).count() == 1
     assert _request_events(org) == 1
-    assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1
-    assert not _of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT)
+    assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1  # from the user's own Join
+    # The auto-join cannot tell whether the race winner sent a welcome, so it keeps the result notice.
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
     assert len(_of(sent, NT.MEMBERSHIP_JOINED, organization_owner_user)) == 1
 
 
@@ -938,3 +939,23 @@ def test_join_at_another_tier_meanwhile_keeps_the_result_notice(
     assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
     assert not _of(sent, NT.MEMBERSHIP_REQUEST_CREATED)
     assert len(_of(sent, NT.MEMBERSHIP_GRANTED, nonmember_user)) == 1  # the other tier's own welcome, none from us
+
+
+def test_tier_override_without_approval_wins_over_org_default(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """The org requires approval, but the tier explicitly does not: the resolved policy (as for Join) lets it join."""
+    org.default_requires_membership_approval = True
+    org.save(update_fields=["default_requires_membership_approval"])
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq, requires_membership_approval=False)
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_joined_once(sent, nonmember_user, organization_owner_user, org, tier)
