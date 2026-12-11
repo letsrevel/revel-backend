@@ -81,6 +81,7 @@ class EventPublicGuestController(EventPublicBaseController):
             200: schema.GuestCheckoutResponseSchema,
             400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema,
             404: ErrorDetail,
+            409: ErrorDetail,  # a cart sector deleted during the checkout (#1810)
             422: ErrorDetail,
         },
         throttle=WriteThrottle(),
