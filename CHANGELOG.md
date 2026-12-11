@@ -27,6 +27,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
+- The event slug route (`PATCH /event-admin/{event_id}/slug`) and the four event logo and cover art routes accept an optional `If-Match` header (#1857, #1859).
+  - A stale version returns 412 `precondition_failed` and changes nothing. Without the header, there is no check.
+  - The routes send the new `ETag`. The two delete routes send it as a header on the 204 response.
 - Staff now get the "membership request" notice when an application starts to wait for their decision, not when the row is created (#1818).
   - An application that still waits on the applicant, a questionnaire evaluation or a whitelist step sends no notice yet.
   - The notice is sent once for each application. A new column `staff_notified_at` records it.

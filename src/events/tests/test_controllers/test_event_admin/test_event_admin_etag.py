@@ -256,3 +256,133 @@ def test_partial_write_returns_the_row_it_tags(
     assert response.json()["name"] == "Changed by another editor"
     event.refresh_from_db()
     assert response["ETag"] == etag_for(event)
+
+
+# --- If-Match on the slug route and the four image routes (#1857) ---
+
+_IMAGE_ROUTES = [
+    ("event_upload_logo", "logo", "post"),
+    ("event_upload_cover_art", "cover_art", "post"),
+    ("event_delete_logo", "logo", "delete"),
+    ("event_delete_cover_art", "cover_art", "delete"),
+]
+
+
+def _patch_slug(client: Client, event: Event, slug: str, if_match: str | None = None) -> t.Any:
+    url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
+    headers = None if if_match is None else {"If-Match": if_match}
+    return client.patch(url, data=json.dumps({"slug": slug}), content_type="application/json", headers=headers)
+
+
+def test_slug_patch_with_stale_tag_is_412_and_slug_unchanged(organization_owner_client: Client, event: Event) -> None:
+    old_slug = event.slug
+    stale = _get_etag(organization_owner_client, event)
+    assert _put(organization_owner_client, event, {"name": "Moved on"}).status_code == 200
+    response = _patch_slug(organization_owner_client, event, "stale-slug", if_match=stale)
+    assert response.status_code == 412
+    assert response.json()["code"] == "precondition_failed"
+    event.refresh_from_db()
+    assert event.slug == old_slug
+
+
+def test_slug_patch_with_matching_tag_works_and_tag_moves(organization_owner_client: Client, event: Event) -> None:
+    etag = _get_etag(organization_owner_client, event)
+    response = _patch_slug(organization_owner_client, event, "matching-slug", if_match=etag)
+    assert response.status_code == 200
+    assert response["ETag"] != etag
+    event.refresh_from_db()
+    assert event.slug == "matching-slug"
+    assert response["ETag"] == etag_for(event)
+
+
+def test_slug_patch_without_header_is_not_checked(organization_owner_client: Client, event: Event) -> None:
+    assert _patch_slug(organization_owner_client, event, "no-header-slug").status_code == 200
+
+
+def _png() -> t.Any:
+    import io
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buf, format="PNG")
+    return SimpleUploadedFile("pic.png", buf.getvalue(), content_type="image/png")
+
+
+def _call_image_route(
+    client: Client, event: Event, url_name: str, field: str, verb: str, if_match: str | None
+) -> t.Any:
+    url = reverse(f"api:{url_name}", kwargs={"event_id": event.pk})
+    headers = None if if_match is None else {"If-Match": if_match}
+    if verb == "post":
+        return client.post(url, data={field: _png()}, headers=headers)
+    return client.delete(url, headers=headers)
+
+
+def _give_image(event: Event, field: str) -> str:
+    from django.core.files.base import ContentFile
+
+    getattr(event, field).save("x.png", ContentFile(b"not-read"), save=False)
+    Event.objects.filter(pk=event.pk).update(**{field: getattr(event, field).name})
+    return str(getattr(event, field).name)
+
+
+@pytest.fixture(autouse=True)
+def _media_root(settings: t.Any, tmp_path: t.Any) -> None:
+    settings.MEDIA_ROOT = str(tmp_path)
+
+
+@pytest.mark.parametrize(("url_name", "field", "verb"), _IMAGE_ROUTES)
+def test_image_route_with_stale_tag_is_412_and_image_unchanged(
+    organization_owner_client: Client, event: Event, url_name: str, field: str, verb: str
+) -> None:
+    before = _give_image(event, field)
+    stale = _get_etag(organization_owner_client, event)
+    assert _put(organization_owner_client, event, {"name": "Moved on"}).status_code == 200
+    response = _call_image_route(organization_owner_client, event, url_name, field, verb, stale)
+    assert response.status_code == 412
+    assert response.json()["code"] == "precondition_failed"
+    event.refresh_from_db()
+    assert getattr(event, field).name == before
+
+
+@pytest.mark.parametrize(("url_name", "field", "verb"), _IMAGE_ROUTES)
+def test_image_route_with_matching_tag_works_and_tag_moves(
+    organization_owner_client: Client, event: Event, url_name: str, field: str, verb: str
+) -> None:
+    before = _give_image(event, field)
+    etag = _get_etag(organization_owner_client, event)
+    response = _call_image_route(organization_owner_client, event, url_name, field, verb, etag)
+    assert response.status_code in (200, 204)
+    assert response["ETag"] != etag
+    event.refresh_from_db()
+    assert response["ETag"] == etag_for(event)
+    assert getattr(event, field).name != before if verb == "post" else not getattr(event, field)
+
+
+@pytest.mark.parametrize(("url_name", "field", "verb"), _IMAGE_ROUTES)
+def test_image_route_without_header_is_not_checked(
+    organization_owner_client: Client, event: Event, url_name: str, field: str, verb: str
+) -> None:
+    _give_image(event, field)
+    response = _call_image_route(organization_owner_client, event, url_name, field, verb, None)
+    assert response.status_code in (200, 204)
+
+
+@pytest.mark.parametrize(
+    "url_name",
+    ["edit_event_slug", "event_upload_logo", "event_upload_cover_art", "event_delete_logo", "event_delete_cover_art"],
+)
+def test_openapi_declares_if_match_and_412_on_slug_and_image_routes(url_name: str) -> None:
+    from api.api import api
+
+    schema = api.get_openapi_schema()
+    path = reverse(f"api:{url_name}", kwargs={"event_id": "00000000-0000-0000-0000-000000000000"}).replace(
+        "00000000-0000-0000-0000-000000000000", "{event_id}"
+    )
+    # the schema paths have no "/api" prefix when the api is mounted there
+    ops = next(v for k, v in schema["paths"].items() if path.endswith(k))
+    op = next(iter(ops.values()))
+    assert any(p["name"] == "If-Match" and p["in"] == "header" for p in op["parameters"])
+    assert 412 in op["responses"]

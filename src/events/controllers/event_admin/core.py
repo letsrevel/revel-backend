@@ -12,9 +12,7 @@ from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
 from common.models import Tag
 from common.schema import ErrorDetail, PreconditionFailedSchema, TagSchema, ValidationErrorResponse
-from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDefaultThrottle, WriteThrottle
-from common.thumbnails.service import delete_image_with_derivatives
 from events import models, schema
 from events.controllers.permissions import (
     CanDuplicateEvent,
@@ -113,18 +111,31 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.patch(
         "/slug",
         url_name="edit_event_slug",
-        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail},
+        response={
+            200: schema.EventDetailSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            412: PreconditionFailedSchema,
+        },
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def edit_slug(self, event_id: UUID, payload: schema.EventEditSlugSchema) -> models.Event:
+    def edit_slug(
+        self,
+        event_id: UUID,
+        payload: schema.EventEditSlugSchema,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Event:
         """Update the event's slug (URL-friendly identifier).
 
         The slug must be unique within the organization and must be a valid slug format
         (lowercase letters, numbers, and hyphens only).
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
         """
         event = self.get_one(event_id)
         try:
-            return self._with_etag(event_service.update_slug(event, payload.slug), reload=True)
+            return self._with_etag(event_service.update_slug(event, payload.slug, if_match=if_match), reload=True)
         except event_service.SlugAlreadyExistsError as exc:
             raise HttpError(400, str(event_service.SLUG_ALREADY_EXISTS_MESSAGE)) from exc
 
@@ -301,50 +312,88 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.post(
         "/upload-logo",
         url_name="event_upload_logo",
-        response=schema.EventDetailSchema,
+        response={200: schema.EventDetailSchema, 412: PreconditionFailedSchema},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def upload_logo(self, event_id: UUID, logo: File[UploadedFile]) -> models.Event:
-        """Upload logo to event."""
+    def upload_logo(
+        self,
+        event_id: UUID,
+        logo: File[UploadedFile],
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Event:
+        """Upload logo to event.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
+        """
         event = self.get_one(event_id)
-        event = safe_save_uploaded_file(instance=event, field="logo", file=logo, uploader=self.user())
+        event = event_service.upload_event_image(event, "logo", logo, self.user(), if_match=if_match)
         return self._with_etag(event)  # safe_save_uploaded_file already read the row again
 
     @route.post(
         "/upload-cover-art",
         url_name="event_upload_cover_art",
-        response=schema.EventDetailSchema,
+        response={200: schema.EventDetailSchema, 412: PreconditionFailedSchema},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def upload_cover_art(self, event_id: UUID, cover_art: File[UploadedFile]) -> models.Event:
-        """Upload cover art to event."""
+    def upload_cover_art(
+        self,
+        event_id: UUID,
+        cover_art: File[UploadedFile],
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> models.Event:
+        """Upload cover art to event.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The response carries the new ``ETag``.
+        """
         event = self.get_one(event_id)
-        event = safe_save_uploaded_file(instance=event, field="cover_art", file=cover_art, uploader=self.user())
+        event = event_service.upload_event_image(event, "cover_art", cover_art, self.user(), if_match=if_match)
         return self._with_etag(event)  # safe_save_uploaded_file already read the row again
 
     @route.delete(
         "/delete-logo",
         url_name="event_delete_logo",
-        response={204: None},
+        response={204: None, 412: PreconditionFailedSchema},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def delete_logo(self, event_id: UUID) -> tuple[int, None]:
-        """Delete logo and its derivatives from event."""
+    def delete_logo(
+        self,
+        event_id: UUID,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> tuple[int, None]:
+        """Delete logo and its derivatives from event.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The 204 response carries the new ``ETag`` header.
+        """
         event = self.get_one(event_id)
-        delete_image_with_derivatives(event, "logo")
+        event = event_service.delete_event_image(event, "logo", if_match=if_match)
         self._with_etag(event)  # no body; the save above wrote updated_at on this instance
         return 204, None
 
     @route.delete(
         "/delete-cover-art",
         url_name="event_delete_cover_art",
-        response={204: None},
+        response={204: None, 412: PreconditionFailedSchema},
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
     )
-    def delete_cover_art(self, event_id: UUID) -> tuple[int, None]:
-        """Delete cover art and its derivatives from event."""
+    def delete_cover_art(
+        self,
+        event_id: UUID,
+        if_match: t.Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> tuple[int, None]:
+        """Delete cover art and its derivatives from event.
+
+        An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
+        route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
+        no check. The 204 response carries the new ``ETag`` header.
+        """
         event = self.get_one(event_id)
-        delete_image_with_derivatives(event, "cover_art")
+        event = event_service.delete_event_image(event, "cover_art", if_match=if_match)
         self._with_etag(event)  # no body; the save above wrote updated_at on this instance
         return 204, None
 

@@ -21,10 +21,12 @@ from events.service.event_update_service import (
     SlugAlreadyExistsError,
     create_event,
     delete_event,
+    delete_event_image,
     update_event,
     update_event_schedule,
     update_slug,
     update_status,
+    upload_event_image,
 )
 from events.service.invitations import (
     approve_invitation_request,
@@ -50,6 +52,7 @@ __all__ = [
     "create_event_token",
     "create_invitation_request",
     "delete_event",
+    "delete_event_image",
     "duplicate_event",
     "filter_to_calendar_period",
     "get_event_dietary_summary",
@@ -63,4 +66,5 @@ __all__ = [
     "update_event_token",
     "update_slug",
     "update_status",
+    "upload_event_image",
 ]
