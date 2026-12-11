@@ -129,6 +129,16 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         "PUT",
     ),
     write(
+        "update_event_faq",
+        "Update the event FAQ",
+        f"Replace the whole FAQ list of an event, in order. {EVENT} "
+        "Each entry is a public plain-text `question` (1-200 characters) and a markdown `answer` (up to 2000), "
+        "at most 50 entries; an empty list clears it. "
+        "Pass the `version` from the last read to refuse the update if it changed meanwhile.",
+        "update_event_faq",
+        "PUT",
+    ),
+    write(
         "update_event_slug",
         "Change the event slug",
         f"Change the URL slug of an event. {EVENT}",

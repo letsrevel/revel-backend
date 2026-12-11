@@ -531,7 +531,8 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "visibility_settings",
         "waitlist_open",
     ),
-    "update_event_schedule": ("event_id", "sessions"),
+    "update_event_faq": ("entries", "event_id", "version"),
+    "update_event_schedule": ("event_id", "sessions", "version"),
     "update_event_series": ("description", "name", "series_id"),
     "update_event_slug": ("event_id", "slug"),
     "update_file_upload_question": (
@@ -623,6 +624,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "visibility",
     ),
     "update_organization_branding": ("accent_color", "primary_color", "slug"),
+    "update_organization_faq": ("entries", "slug", "version"),
     "update_organization_resource": (
         "confirm",
         "description",
@@ -662,6 +664,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "org_questionnaire_id",
         "section_id",
     ),
+    "update_series_faq": ("entries", "series_id", "version"),
     "update_series_pass": (
         "confirm",
         "currency",
