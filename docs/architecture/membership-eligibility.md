@@ -176,7 +176,7 @@ The check runs only when someone joins. It does not apply to:
 
 - a person with an ACTIVE membership at any tier of the organization;
 - a person whose current application for the target tier is `PENDING` or `APPROVED` (it was filed before the rule applied);
-- a person with an open (non-terminal) subscription in the organization, for example one awaiting offline payment or an online checkout to resume, which may have no application row;
+- a person with an open (non-terminal) subscription on the target plan, for example one awaiting offline payment or an online checkout to resume, which may have no application row. An open subscription on another plan does not exempt a join at another tier;
 - owners and staff, who pass `PrivilegedAccessGate` first;
 - memberships that staff grant (approval, member register, personal invitations) and memberships that a payment activates.
 

@@ -275,8 +275,8 @@ class FullProfileGate(BaseMembershipEligibilityGate):
     """Gate #7: When the org requires a full profile, a joiner needs one before applying.
 
     Existing members (any tier), people with a PENDING or APPROVED application and
-    people with an open (non-terminal) subscription in the org are not affected: the
-    join was started before the rule applied.
+    people with an open (non-terminal) subscription on the target plan are not
+    affected: the join was started before the rule applied.
 
     This gate sits BEFORE :class:`ApplicationStatusGate` on purpose. With a REJECTED
     latest row, ``ApplicationStatusGate`` returns REAPPLY. ``/apply`` would then
@@ -291,10 +291,6 @@ class FullProfileGate(BaseMembershipEligibilityGate):
             return None
         if self._has_active_membership():
             return None
-        # A join already in progress through a subscription (awaiting offline payment, or an online checkout to
-        # resume) may have no application row; it keeps its payment answer from PaymentReadyGate.
-        if self.handler.has_non_terminal_subscription:
-            return None
         app = self.handler.current_application
         if app is not None and app.status in {
             OrganizationMembershipRequest.Status.PENDING,
@@ -304,10 +300,27 @@ class FullProfileGate(BaseMembershipEligibilityGate):
         missing = missing_profile_fields(self.user)
         if not missing:
             return None
+        if self._has_open_subscription_on_target_plan():
+            return None
         return self._block(
             Reasons.REQUIRES_FULL_PROFILE,
             next_step=MembershipNextStep.COMPLETE_PROFILE,
             missing_profile_fields=missing,
+        )
+
+    def _has_open_subscription_on_target_plan(self) -> bool:
+        """True when the user already holds a non-terminal subscription on the target plan.
+
+        A join already in progress through a subscription (awaiting offline payment, or an online checkout to
+        resume) may have no application row; it keeps its payment answer from PaymentReadyGate. Scoped to the
+        target plan: an open subscription elsewhere in the org must not exempt a new join at another tier.
+        """
+        if self.plan is None or not self.handler.has_non_terminal_subscription:
+            return False
+        return (
+            MembershipSubscription.objects.filter(user=self.user, plan=self.plan)
+            .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
+            .exists()
         )
 
 
