@@ -1,0 +1,80 @@
+"""Join the user when a membership questionnaire approval leaves nothing to choose (#1834)."""
+
+from __future__ import annotations
+
+import structlog
+from django.core.exceptions import ValidationError
+
+from events.models import (
+    MembershipSubscriptionPlan,
+    MembershipTier,
+    OrganizationMembershipRequest,
+    OrganizationQuestionnaire,
+)
+from questionnaires.models import QuestionnaireSubmission
+
+from .resolvers import resolve_requires_membership_approval
+from .service import MembershipEligibilityService, apply_for_membership
+from .types import MembershipApplicationIneligibleError
+
+logger = structlog.get_logger(__name__)
+
+
+def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier | None:
+    """Return the one tier this questionnaire gates, or None when the user would still have to choose.
+
+    A tier-specific questionnaire fixes its tier when exactly one STANDARD tier uses it. The org default
+    fixes the tier only when the org has exactly one STANDARD tier and that tier has no questionnaire of
+    its own. TEMPORARY tiers never count.
+    """
+    standard = MembershipTier.objects.standard().filter(organization_id=org_questionnaire.organization_id)
+    own = list(standard.filter(membership_questionnaire=org_questionnaire)[:2])
+    if own:
+        return own[0] if len(own) == 1 else None
+    if org_questionnaire.organization.default_membership_questionnaire_id != org_questionnaire.pk:
+        return None
+    tiers = list(standard[:2])
+    if len(tiers) != 1 or tiers[0].membership_questionnaire_id is not None:
+        return None
+    return tiers[0]
+
+
+def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionnaire: OrganizationQuestionnaire) -> bool:
+    """Make the submitter a member when the approval leaves nothing to choose. Return True when they are one.
+
+    Runs after the APPROVED evaluation commits. Joins only when the tier is fixed, the tier has no active
+    plan, and neither the tier nor the org requires staff approval. The gate stack must then allow a plain
+    free join (no next step, no reason code), so a refused user (banned, blacklisted, paused, open
+    subscription, already a member) gets no application row, no staff notice and no webhook. The join itself
+    is :func:`apply_for_membership`, the same path as the Join button.
+    """
+    organization = org_questionnaire.organization
+    tier = _fixed_tier(org_questionnaire)
+    if tier is None:
+        return False
+    if MembershipSubscriptionPlan.objects.filter(tier=tier, is_active=True).exists():
+        return False
+    if resolve_requires_membership_approval(organization, tier):
+        return False
+
+    log = logger.bind(submission_id=str(submission.pk), organization_id=str(organization.pk), tier_id=str(tier.pk))
+    eligibility = MembershipEligibilityService(
+        user=submission.user, organization=organization, tier=tier
+    ).check_eligibility()
+    if not eligibility.allowed or eligibility.next_step is not None or eligibility.reason_code is not None:
+        log.info("membership_auto_join_skipped", reason_code=eligibility.reason_code, next_step=eligibility.next_step)
+        return False
+    try:
+        application, _eligibility = apply_for_membership(
+            user=submission.user,
+            organization=organization,
+            tier=tier,
+            notes=None,
+            questionnaire_submission_id=submission.pk,
+        )
+    except (MembershipApplicationIneligibleError, ValidationError) as exc:
+        log.info("membership_auto_join_refused", error=str(exc))
+        return False
+    joined = application.status == OrganizationMembershipRequest.Status.COMPLETED
+    log.info("membership_auto_join_done", joined=joined, application_id=str(application.pk))
+    return joined
