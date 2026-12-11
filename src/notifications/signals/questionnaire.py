@@ -154,6 +154,47 @@ def _add_link_context(
             context["requires_ticket"] = first_event.requires_ticket
 
 
+def _schedule_membership_follow_ups(
+    instance: QuestionnaireEvaluation, org_questionnaire: "OrganizationQuestionnaire"
+) -> t.Callable[[], bool]:
+    """Queue the follow-ups of an approved membership questionnaire; return a check for "the user was joined".
+
+    #1834: an approved membership questionnaire that leaves nothing to choose joins the user. The join runs
+    first, in its own robust callback: a crash is logged and never fails the evaluation. When it joined the
+    user, the membership-granted welcome is their one notice and the result notice is skipped.
+
+    #1818: the approval can also move a PENDING application into the staff queue (approval-required tier).
+    Advancing it sends staff their one request notice even if the applicant never reads it again. After a join,
+    the application is terminal and this is a no-op.
+    """
+    from events.models import OrganizationQuestionnaire
+
+    joined = False
+    if (
+        instance.status != QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED
+        or org_questionnaire.questionnaire_type != OrganizationQuestionnaire.QuestionnaireType.MEMBERSHIP
+    ):
+        return lambda: False
+    submission = instance.submission
+
+    def auto_join() -> None:
+        from events.service.membership_manager.auto_join import auto_join_after_approval
+
+        nonlocal joined
+        joined = auto_join_after_approval(submission, org_questionnaire)
+
+    def advance_applications() -> None:
+        from events.service.membership_manager import advance_pending_applications
+
+        nonlocal joined
+        # An advance that completes a free application sends the welcome too: one notice is enough.
+        joined = advance_pending_applications(submission.user, org_questionnaire.organization) or joined
+
+    transaction.on_commit(auto_join, robust=True)
+    transaction.on_commit(advance_applications, robust=True)
+    return lambda: joined
+
+
 @receiver(post_save, sender=QuestionnaireEvaluation)
 def handle_questionnaire_evaluation(
     sender: type[QuestionnaireEvaluation], instance: QuestionnaireEvaluation, created: bool, **kwargs: t.Any
@@ -221,26 +262,10 @@ def handle_questionnaire_evaluation(
     status = instance.status
     user_id = str(instance.submission.user_id)
 
-    # #1834: an approved membership questionnaire that leaves nothing to choose joins the user. The join runs
-    # first, in its own robust callback: a crash is logged and never fails the evaluation. When it joined the
-    # user, the membership-granted welcome is their one notice and this result notice is skipped.
-    auto_joined = False
-    if (
-        status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED
-        and org_questionnaire.questionnaire_type == OrganizationQuestionnaire.QuestionnaireType.MEMBERSHIP
-    ):
-        submission = instance.submission
-
-        def auto_join() -> None:
-            from events.service.membership_manager.auto_join import auto_join_after_approval
-
-            nonlocal auto_joined
-            auto_joined = auto_join_after_approval(submission, org_questionnaire)
-
-        transaction.on_commit(auto_join, robust=True)
+    joined = _schedule_membership_follow_ups(instance, org_questionnaire)
 
     def send_notification() -> None:
-        if auto_joined:
+        if joined():
             logger.info("questionnaire_evaluation_notification_replaced_by_join", evaluation_id=evaluation_id)
             return
         notification_requested.send(

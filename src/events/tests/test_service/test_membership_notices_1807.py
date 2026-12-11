@@ -384,7 +384,7 @@ def test_joined_reaches_only_staff_with_manage_members(
     assert not _of(sent, NT.MEMBERSHIP_JOINED, organization_staff_user)
 
 
-def test_pending_questionnaire_gate_notifies_staff_of_request_not_join(
+def test_pending_questionnaire_gate_sends_no_request_notice_yet(
     org: Organization,
     nonmember_user: RevelUser,
     organization_owner_user: RevelUser,
@@ -404,7 +404,7 @@ def test_pending_questionnaire_gate_notifies_staff_of_request_not_join(
     application = OrganizationMembershipRequest.objects.get(organization=org, user=nonmember_user)
     assert application.status == Omr.PENDING
     assert not OrganizationMember.objects.filter(organization=org, user=nonmember_user).exists()
-    assert len(_of(sent, NT.MEMBERSHIP_REQUEST_CREATED, organization_owner_user)) == 1
+    assert not _of(sent, NT.MEMBERSHIP_REQUEST_CREATED)  # waits on the questionnaire evaluation, not on staff (#1818)
     assert not _of(sent, NT.MEMBERSHIP_JOINED)
 
 

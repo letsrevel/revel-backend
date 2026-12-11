@@ -329,6 +329,8 @@ class OrganizationMembershipRequest(UserRequestMixin):
         related_name="+",
         help_text=_("Submission that satisfied the questionnaire gate, if applicable."),
     )
+    # When the staff were told this application waits for their decision. Set once, so they get one notice (#1818).
+    staff_notified_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [

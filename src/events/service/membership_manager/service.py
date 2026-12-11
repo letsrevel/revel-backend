@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from accounts.models import RevelUser
@@ -29,7 +30,7 @@ from events.models import (
 )
 from events.service import member_register_service
 from events.service.member_register_linking import notify_membership_granted
-from events.utils.membership_access import is_eligible_status, is_own_tier_paid_start
+from events.utils.membership_access import is_eligible_member, is_eligible_status, is_own_tier_paid_start
 from events.utils.subscription_payment import is_never_paid_offline
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -409,7 +410,40 @@ def advance_application(
             application.save(update_fields=["status", "updated_at"])
             _notify_rejection(application)
 
+        # Staff hear about the application once, when it starts to wait for their decision (#1818). Rows that
+        # wait on the applicant, a questionnaire evaluation or a whitelist step are not there yet; rows that
+        # complete or are approved by the system have their own notices. The marker is set under the row lock.
+        if (
+            application.status == OrganizationMembershipRequest.Status.PENDING
+            and eligibility.next_step == MembershipNextStep.WAIT_FOR_APPROVAL
+            and application.staff_notified_at is None
+        ):
+            application.staff_notified_at = timezone.now()
+            application.save(update_fields=["staff_notified_at", "updated_at"])
+            notify_membership_request_created(application)
+
         return application, eligibility
+
+
+def advance_pending_applications(user: RevelUser, organization: Organization) -> bool:
+    """Advance the user's PENDING applications to the organization (#1818).
+
+    Call this when an event outside the applicant's own requests may move an application into the staff queue
+    (a questionnaire evaluation is approved, a whitelist request is approved, an informational questionnaire is
+    submitted). It sends the one request notice through :func:`advance_application`, so staff hear about it even
+    if the applicant never reads again.
+
+    Returns True when an application completed and joined a user who was not an active member before. That
+    path sends the welcome notice, so a caller that also sends a result notice can skip it.
+    """
+    was_active = is_eligible_member(user, organization.pk)
+    completed = False
+    for pk in OrganizationMembershipRequest.objects.filter(
+        user=user, organization=organization, status=OrganizationMembershipRequest.Status.PENDING
+    ).values_list("pk", flat=True):
+        application, _ = advance_application(OrganizationMembershipRequest(pk=pk))
+        completed = completed or application.status == OrganizationMembershipRequest.Status.COMPLETED
+    return completed and not was_active
 
 
 def apply_for_membership(
@@ -496,9 +530,6 @@ def apply_for_membership(
                 application.save(update_fields=[*update_fields, "updated_at"])
 
     application, eligibility = advance_application(application)
-    if created and application.status == OrganizationMembershipRequest.Status.PENDING:
-        # Only when staff must still decide. A completed or approved outcome has its own notice (#1807).
-        notify_membership_request_created(application)
     return application, eligibility
 
 
