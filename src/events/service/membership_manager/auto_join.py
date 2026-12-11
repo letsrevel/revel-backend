@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import typing as t
+
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -10,6 +12,7 @@ from django.db.models import Q
 from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
+    Organization,
     OrganizationMember,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
@@ -26,6 +29,10 @@ logger = structlog.get_logger(__name__)
 
 class _JoinedMeanwhile(Exception):
     """Raised inside the join's transaction to roll it back when the user became a member meanwhile."""
+
+
+class _NotJoined(Exception):
+    """Raised inside the join's transaction to roll it back when the join did not complete."""
 
 
 def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier | None:
@@ -83,6 +90,11 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
     if not eligibility.allowed or eligibility.next_step is not None or eligibility.reason_code is not None:
         log.info("membership_auto_join_skipped", reason_code=eligibility.reason_code, next_step=eligibility.next_step)
         return False
+    return _join(submission, organization, tier, log)
+
+
+def _join(submission: QuestionnaireSubmission, organization: Organization, tier: MembershipTier, log: t.Any) -> bool:
+    """Run the Join path in one transaction; roll it back unless it completed the membership. True when a member."""
     try:
         # Savepoint/transaction: a refusal raised after the row was created rolls the row and its webhook back.
         with transaction.atomic():
@@ -97,12 +109,18 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
                 # The user's own Join (or a poll) completed the membership after the pre-check. Roll back this
                 # second request row and its webhook; the user already has their welcome.
                 raise _JoinedMeanwhile
+            if application.status != OrganizationMembershipRequest.Status.COMPLETED:
+                # Something changed after the pre-check (e.g. requests closed): undo the row, its webhook and the
+                # staff notice, so the user stays approved and not joined, as before #1834.
+                raise _NotJoined
     except _JoinedMeanwhile:
         log.info("membership_auto_join_skipped", reason="joined_meanwhile")
         return True
+    except _NotJoined:
+        log.info("membership_auto_join_skipped", reason="not_completed")
+        return False
     except (MembershipApplicationIneligibleError, ValidationError) as exc:
         log.info("membership_auto_join_refused", error=str(exc))
         return False
-    joined = application.status == OrganizationMembershipRequest.Status.COMPLETED
-    log.info("membership_auto_join_done", joined=joined, application_id=str(application.pk))
-    return joined
+    log.info("membership_auto_join_done", application_id=str(application.pk))
+    return True
