@@ -125,6 +125,8 @@ class EventPublicTicketsController(EventPublicBaseController):
             200: schema.BatchCheckoutResponse,
             400: EventUserEligibility | ErrorDetail,
             404: ErrorDetail,
+            # A cart sector deleted during the checkout (#1810).
+            409: ErrorDetail,
             # Paid cart for an organizer whose country blocks paid ticketing (EU layer 1).
             422: ErrorDetail,
         },

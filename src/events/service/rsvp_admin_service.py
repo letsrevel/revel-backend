@@ -2,6 +2,9 @@
 
 import typing as t
 
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+
 from events import models
 from events.service import update_db_instance
 from events.service.waitlist_service import enqueue_waitlist_processing
@@ -14,11 +17,14 @@ if t.TYPE_CHECKING:
 _YES = models.EventRSVP.RsvpStatus.YES
 
 
+@transaction.atomic
 def upsert_rsvp(event: models.Event, user: "RevelUser", status: str, note: str) -> models.EventRSVP:
     """Create or update the RSVP of ``user`` on behalf of staff, and wake the waitlist when a YES goes away.
 
     A new row is staff-made. An existing row keeps its origin.
     """
+    # First lock, as in EventManager.rsvp: an event deleted meanwhile answers 404, not a foreign-key error (#1824).
+    get_object_or_404(models.Event.objects.select_for_update(no_key=True).only("pk"), pk=event.pk)
     # Capture the prior status (if any) before the upsert: a YES -> non-YES change frees a seat.
     prior_status = models.EventRSVP.objects.filter(event=event, user=user).values_list("status", flat=True).first()
     rsvp, _created = models.EventRSVP.objects.update_or_create(

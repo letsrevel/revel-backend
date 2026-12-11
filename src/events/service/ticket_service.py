@@ -34,7 +34,7 @@ from events.models import (
     TicketTier,
 )
 from events.models.ticket import CancellationSource
-from events.service import discount_code_service, small_business_scheme_service, tier_eligibility
+from events.service import discount_code_service, small_business_scheme_service, tier_eligibility, venue_service
 from events.service.attendee_vat_service import get_effective_vat_rate
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
@@ -391,6 +391,10 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
         Event.objects.select_for_update().filter(pk=event.pk).first()
         current_max = TicketTier.objects.filter(event=event).aggregate(m=Max("display_order"))["m"]
         payload_dict["display_order"] = 0 if current_max is None else current_max + 1
+    # After the event lock (checkout locks Event, then VenueSector), before the insert: see lock_venue_link (#1814).
+    venue_service.lock_venue_link(
+        event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")
+    )
 
     # Create the ticket tier (save() will call full_clean() automatically)
     tier = TicketTier.objects.create(event=event, **payload_dict)
@@ -510,6 +514,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
+    # After the tier lock, before the write: a venue or sector delete must not slip in under the new link (#1814).
+    venue_service.lock_venue_link(
+        tier.event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")
+    )
 
     # Resuming a paused tier is the other way to put an ONLINE tier on sale (the Eventbrite import
     # creates paid tiers paused when the org has no Stripe Connect), so gate it like a create (#945):

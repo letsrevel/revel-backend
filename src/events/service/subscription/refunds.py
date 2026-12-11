@@ -10,6 +10,7 @@ from decimal import Decimal
 import structlog
 from django.db import transaction
 from django.db.models import Sum
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -100,7 +101,7 @@ def refund_payment(
     re-calling for an already-REFUNDED payment is a no-op. A VOIDED payment is
     refused (409 ``payment_voided``).
     """
-    payment = MembershipPayment.objects.select_for_update().get(pk=payment.pk)
+    payment = get_object_or_404(MembershipPayment.objects.select_for_update(), pk=payment.pk)
     if payment.status == MembershipPayment.PaymentStatus.REFUNDED:
         return payment
     if payment.status == MembershipPayment.PaymentStatus.VOIDED:

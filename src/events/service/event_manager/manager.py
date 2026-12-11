@@ -61,7 +61,11 @@ class EventManager:
             UserIsIneligibleError
             HttpError: 400 when setting or changing a note while the event does not
                 accept RSVP notes.
+            Http404: The event was deleted (#1824).
         """
+        # First lock of the RSVP: delete_event locks the event FOR UPDATE, so an RSVP either sees it gone (404) or
+        # commits before the delete reads the RSVPs. Without it, the insert fails at commit on its foreign key.
+        get_object_or_404(models.Event.objects.select_for_update(no_key=True).only("pk"), pk=self.event.pk)
         if note and not self.event.accept_rsvp_notes:
             stored_note = (
                 EventRSVP.objects.filter(user=self.user, event=self.event).values_list("note", flat=True).first()

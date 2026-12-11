@@ -4,6 +4,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.http import Http404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 from pydantic import ValidationError as PydanticValidationError
@@ -50,10 +51,19 @@ def locked_owner_id(organization_id: UUID) -> UUID:
 
     An ownership transfer locks the same row before it changes the owner and resets staff rows and staff links. So
     an owner-only change is either written before the transfer (which then cleans it up), or refused here (#1668).
+
+    Raises:
+        Http404: The organization was deleted.
     """
-    return (
-        Organization.objects.select_for_update(no_key=True).values_list("owner_id", flat=True).get(pk=organization_id)
+    owner_id: UUID | None = (
+        Organization.objects.select_for_update(no_key=True)
+        .filter(pk=organization_id)
+        .values_list("owner_id", flat=True)
+        .first()
     )
+    if owner_id is None:  # the organization was deleted after the caller read it (#1701)
+        raise Http404
+    return owner_id
 
 
 def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
@@ -71,11 +81,11 @@ def lock_user_and_check_can_own(user: RevelUser) -> RevelUser:
         The locked user row, read fresh from the database.
 
     Raises:
-        HttpError: 403 if the account is erased or waits for its deletion; 400 if the user is not a superuser and
-            already owns an organization.
+        HttpError: 403 if the account is erased, deleted (#1701) or waits for its deletion; 400 if the user is not a
+            superuser and already owns an organization.
     """
-    locked = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
-    if locked.erased_at is not None or locked.deletion_requested_at is not None:
+    locked = RevelUser.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+    if locked is None or locked.erased_at is not None or locked.deletion_requested_at is not None:
         # A deletion that committed while this call waited for the lock: an owner would block it (PROTECT).
         raise HttpError(403, str(_("This account is being deleted.")))
     if not locked.is_superuser and Organization.objects.filter(owner=locked).exists():

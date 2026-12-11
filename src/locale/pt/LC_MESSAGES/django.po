@@ -9372,3 +9372,9 @@ msgid ""
 "When True, people need a profile picture, pronouns and a name before they "
 "can become members."
 msgstr "Se True, as pessoas precisam de uma foto de perfil, pronomes e um nome antes de se tornarem membros."
+
+msgid "The seating changed while you were checking out. Please try again."
+msgstr "A distribuição de lugares mudou durante a sua compra. Tente novamente."
+
+msgid "The selected venue or sector does not exist."
+msgstr "O local ou o setor selecionado não existe."
