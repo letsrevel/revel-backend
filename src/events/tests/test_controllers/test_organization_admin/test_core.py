@@ -175,7 +175,7 @@ def test_update_requires_full_profile_persists_and_is_returned(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "requires_full_profile": True}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["requires_full_profile"] is True
