@@ -45,7 +45,7 @@ class TestFaqEntry:
         with pytest.raises(ValidationError):
             FaqEntry(**{"question": "Q?", "answer": "ok", field: "   "})
 
-    @pytest.mark.parametrize("answer", ["<p> </p>", "<p></p>", "<br>", "&nbsp;"])
+    @pytest.mark.parametrize("answer", ["<p> </p>", "<p></p>", "<br>", "&nbsp;", "\u200b", "&#8203;", "<p>\ufeff</p>"])
     def test_answer_of_only_empty_markup_is_rejected(self, answer: str) -> None:
         with pytest.raises(ValidationError):
             FaqEntry(question="Q?", answer=answer)

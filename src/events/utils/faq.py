@@ -7,6 +7,7 @@ Mirrors ``events/utils/schedule.py``.
 
 import html
 import typing as t
+import unicodedata
 
 import nh3
 from annotated_types import Len
@@ -44,9 +45,14 @@ class FaqEntry(BaseModel):
         """Reject an answer with no visible text, but store the answer as typed.
 
         Leading and trailing whitespace is markdown (an indented code block, a hard line break), so it stays.
-        Empty markup such as ``<p> </p>``, ``<br>`` or ``&nbsp;`` counts as no text.
+        Empty markup such as ``<p> </p>``, ``<br>`` or ``&nbsp;``, and format characters such as a zero-width
+        space, count as no text.
         """
-        if not html.unescape(nh3.clean(v, tags=set())).strip():
+        # ponytail: a text check on the markdown source, not on rendered output. Empty markdown syntax
+        # (``[](url)``, ``#``) passes, and an answer that is only a code block showing an empty tag is refused.
+        # Upgrade path: run ``common.sanitizers.render_markdown`` first, if the cost on every detail read is fine.
+        text = html.unescape(nh3.clean(v, tags=set()))
+        if not "".join(c for c in text if unicodedata.category(c) != "Cf").strip():
             raise ValueError("The answer must not be empty.")
         return v
 
