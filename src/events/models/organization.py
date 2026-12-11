@@ -18,6 +18,7 @@ from accounts.models import Referral, RevelUser
 from common.fields import MarkdownField
 from common.models import BillingPostalAddressMixin, StripeConnectMixin, TagAssignment, TaggableMixin, TimeStampedModel
 from events.utils.branding import OrganizationBranding
+from events.utils.faq import clean_faq
 from events.utils.small_business import SmallBusinessScheme
 from events.utils.visibility import get_excluded_org_ids, get_valid_member_org_ids
 
@@ -277,6 +278,12 @@ class Organization(
     name = models.CharField(max_length=255, unique=True)
     slug = models.SlugField(max_length=255, unique=True)
     description = MarkdownField(null=True, blank=True)
+    faq = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=Value([], output_field=models.JSONField()),
+        help_text="Ordered list of FAQ entries (question, markdown answer). Public, like the description.",
+    )
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -542,9 +549,10 @@ class Organization(
         is admin-only and not enforced on direct ORM ``save()``, so this check matters.
 
         Also validates ``branding`` against :class:`~events.utils.branding.OrganizationBranding`
-        and stores its normalized form (uppercase hex colors, defaults filled in).
+        and stores its normalized form (uppercase hex colors, defaults filled in), and the ``faq`` list.
         """
         super().clean()
+        clean_faq(self.faq)
         try:
             self.branding = OrganizationBranding.model_validate(self.branding or {}).model_dump(mode="json")
         except PydanticValidationError:
