@@ -224,9 +224,7 @@ def test_whitelist_approval_notifies_staff_without_an_applicant_read(
     """An application that waited on a whitelist decision reaches the staff queue once staff approve it."""
     nonmember_user.first_name, nonmember_user.last_name = "John", "Doe"
     nonmember_user.save()
-    Blacklist.objects.create(
-        organization=org, first_name="John", last_name="Doe", created_by=organization_owner_user
-    )
+    Blacklist.objects.create(organization=org, first_name="John", last_name="Doe", created_by=organization_owner_user)
     tier = MembershipTier.objects.create(organization=org, name="Gated", requires_membership_approval=True)
     application = _apply(nonmember_user, org, tier)
     whitelist_request = WhitelistRequest.objects.create(organization=org, user=nonmember_user, message="me")
