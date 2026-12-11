@@ -285,7 +285,8 @@ def test_delete_does_not_pause_a_ticket_tier_unlinked_during_the_delete(
     original = member_register_service.reopen_for_tier_deletion
 
     def move_link(t_: MembershipTier) -> int:
-        # An organizer edit that replaces the restriction commits between the first read and the tier lock.
+        # An organizer edit that held the ticket tier before the delete's first read, and replaced the restriction,
+        # commits while the delete waits for that row.
         moved.restricted_to_membership_tiers.set([other])
         return original(t_)
 

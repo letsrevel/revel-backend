@@ -797,7 +797,8 @@ def delete_membership_tier(tier: MembershipTier) -> list[TicketTier]:
        order cannot deadlock with them.
 
     The link set is read before the locks and read again after the tier lock. A link
-    added in between gives a 409, not a missed pause.
+    added in between gives a 409, not a missed pause. A ticket tier unlinked in
+    between is not paused.
 
     Args:
         tier: The tier to delete.
