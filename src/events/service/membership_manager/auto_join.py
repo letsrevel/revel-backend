@@ -5,7 +5,6 @@ from __future__ import annotations
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 
 from events.models import (
     MembershipSubscriptionPlan,
@@ -26,15 +25,18 @@ logger = structlog.get_logger(__name__)
 def _fixed_tier(org_questionnaire: OrganizationQuestionnaire) -> MembershipTier | None:
     """Return the one tier this questionnaire gates, or None when the user would still have to choose.
 
-    A STANDARD tier is gated by the questionnaire when its override is this questionnaire, or when it has no
-    override and this questionnaire is the org default (as in ``resolve_membership_questionnaire``). The tier is
-    fixed only when exactly one STANDARD tier is gated. TEMPORARY tiers never count.
+    The org default fixes the tier only when the org has exactly one STANDARD tier and that tier resolves to it
+    (no override, or the same questionnaire as override). Otherwise, a tier-specific questionnaire fixes the tier
+    when exactly one STANDARD tier uses it. TEMPORARY tiers never count.
     """
-    gated = Q(membership_questionnaire=org_questionnaire)
+    standard = MembershipTier.objects.standard().filter(organization_id=org_questionnaire.organization_id)
     if org_questionnaire.organization.default_membership_questionnaire_id == org_questionnaire.pk:
-        gated |= Q(membership_questionnaire__isnull=True)
-    tiers = list(MembershipTier.objects.standard().filter(gated, organization_id=org_questionnaire.organization_id)[:2])
-    return tiers[0] if len(tiers) == 1 else None
+        tiers = list(standard[:2])
+        fixed = len(tiers) == 1 and tiers[0].membership_questionnaire_id in (None, org_questionnaire.pk)
+    else:
+        tiers = list(standard.filter(membership_questionnaire=org_questionnaire)[:2])
+        fixed = len(tiers) == 1
+    return tiers[0] if fixed else None
 
 
 def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionnaire: OrganizationQuestionnaire) -> bool:
@@ -57,11 +59,12 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
 
     log = logger.bind(submission_id=str(submission.pk), organization_id=str(organization.pk), tier_id=str(tier.pk))
     service = MembershipEligibilityService(user=submission.user, organization=organization, tier=tier)
-    # Owners and staff pass PrivilegedAccessGate before AlreadyMemberGate runs, so mirror the refusals of
-    # _complete_free_application here: an ACTIVE or PAUSED member row, or an open subscription, means no join.
-    held = (OrganizationMember.MembershipStatus.ACTIVE, OrganizationMember.MembershipStatus.PAUSED)
-    if service.has_non_terminal_subscription or any(m.status in held for m in service.user_memberships.values()):
-        log.info("membership_auto_join_skipped", reason="already_holds_membership")
+    # Owners and staff pass PrivilegedAccessGate, so AlreadyMemberGate never refuses them. Do it here: any member
+    # row except CANCELLED (ACTIVE, PAUSED, BANNED, held for payment), or an open subscription, means no join.
+    if service.has_non_terminal_subscription or any(
+        m.status != OrganizationMember.MembershipStatus.CANCELLED for m in service.user_memberships.values()
+    ):
+        log.info("membership_auto_join_skipped", reason="holds_membership")
         return False
     eligibility = service.check_eligibility()
     if not eligibility.allowed or eligibility.next_step is not None or eligibility.reason_code is not None:

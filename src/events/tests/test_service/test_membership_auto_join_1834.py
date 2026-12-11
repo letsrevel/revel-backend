@@ -15,12 +15,14 @@ from django.db import transaction
 from accounts.models import RevelUser
 from events.models import (
     Blacklist,
+    MembershipSubscription,
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
     OrganizationMember,
     OrganizationMembershipRequest,
     OrganizationQuestionnaire,
+    OrganizationStaff,
     SubscriptionPaymentMethod,
 )
 from events.models.membership import MembershipTierKind
@@ -524,29 +526,107 @@ def test_already_active_member_reapproved_gets_no_second_notices(
     assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
 
 
+def _privileged(role: str, org: Organization, owner: RevelUser, staff: RevelUser) -> RevelUser:
+    if role == "owner":
+        return owner
+    OrganizationStaff.objects.create(organization=org, user=staff)
+    return staff
+
+
+def _assert_privileged_not_joined(sent: list[Sent], emit: mock.MagicMock, org: Organization, user: RevelUser) -> None:
+    emit.assert_not_called()
+    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=user).exists()
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, user)) == 1
+    assert not _of(sent, NT.MEMBERSHIP_GRANTED)
+
+
+@pytest.mark.parametrize("role", ["owner", "staff"])
 @pytest.mark.parametrize(
-    "member_status", [OrganizationMember.MembershipStatus.ACTIVE, OrganizationMember.MembershipStatus.PAUSED]
+    "member_status",
+    [
+        OrganizationMember.MembershipStatus.ACTIVE,
+        OrganizationMember.MembershipStatus.PAUSED,
+        OrganizationMember.MembershipStatus.BANNED,
+    ],
 )
-def test_owner_holding_a_membership_is_not_auto_joined(
+def test_privileged_user_holding_a_membership_is_not_auto_joined(
     org: Organization,
     organization_owner_user: RevelUser,
+    organization_staff_user: RevelUser,
     sent: list[Sent],
     django_capture_on_commit_callbacks: t.Any,
+    role: str,
     member_status: OrganizationMember.MembershipStatus,
 ) -> None:
-    """Owners pass PrivilegedAccessGate before AlreadyMemberGate: an ACTIVE or PAUSED owner must not get a new
-    application row or a webhook, and keeps today's evaluation notice."""
+    """Owners and staff pass PrivilegedAccessGate before AlreadyMemberGate: a member row that is not CANCELLED
+    must not get a new application row, a webhook or a status change, and keeps today's evaluation notice."""
+    user = _privileged(role, org, organization_owner_user, organization_staff_user)
     oq = _oq(org)
     tier = _tier(org, membership_questionnaire=oq)
-    OrganizationMember.objects.create(organization=org, user=organization_owner_user, tier=tier, status=member_status)
-    submission = _submission(organization_owner_user, oq)
+    OrganizationMember.objects.create(organization=org, user=user, tier=tier, status=member_status)
+    submission = _submission(user, oq)
     sent.clear()
 
     with mock.patch(EMIT) as emit:
         _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
 
-    emit.assert_not_called()
-    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=organization_owner_user).exists()
-    assert OrganizationMember.objects.get(organization=org, user=organization_owner_user).status == member_status
-    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, organization_owner_user)) == 1
-    assert not _of(sent, NT.MEMBERSHIP_GRANTED)
+    _assert_privileged_not_joined(sent, emit, org, user)
+    assert OrganizationMember.objects.get(organization=org, user=user).status == member_status
+
+
+@pytest.mark.parametrize("role", ["owner", "staff"])
+def test_privileged_user_with_open_subscription_is_not_auto_joined(
+    org: Organization,
+    organization_owner_user: RevelUser,
+    organization_staff_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    role: str,
+) -> None:
+    """An open subscription on another tier (no member row) also blocks the auto-join for owners and staff."""
+    user = _privileged(role, org, organization_owner_user, organization_staff_user)
+    oq = _oq(org)
+    _tier(org, membership_questionnaire=oq)
+    paid = _tier(org, "Paid")
+    plan = MembershipSubscriptionPlan.objects.create(
+        tier=paid,
+        name="Plan",
+        price=Decimal("10.00"),
+        currency="EUR",
+        period_unit="month",
+        payment_method=SubscriptionPaymentMethod.OFFLINE,
+        is_active=True,
+    )
+    MembershipSubscription.objects.create(
+        user=user, plan=plan, organization=org, status=MembershipSubscription.SubscriptionStatus.ACTIVE
+    )
+    submission = _submission(user, oq)
+    sent.clear()
+
+    with mock.patch(EMIT) as emit:
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_privileged_not_joined(sent, emit, org, user)
+    assert not OrganizationMember.objects.filter(
+        organization=org, user=user, status=OrganizationMember.MembershipStatus.ACTIVE
+    ).exists()
+
+
+def test_default_questionnaire_does_not_join_when_another_tier_has_its_own(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """Spec: the org default fixes the tier only when the org has exactly one STANDARD tier."""
+    oq = _oq(org)
+    org.default_membership_questionnaire = oq
+    org.save(update_fields=["default_membership_questionnaire"])
+    _tier(org, "Premium", membership_questionnaire=_oq(org, "Premium form"))
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_not_joined(sent, nonmember_user, org, org.slug)

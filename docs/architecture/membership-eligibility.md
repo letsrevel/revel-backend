@@ -204,9 +204,10 @@ Evaluation against the user's most recent `READY` submission:
 
 When the evaluation of a membership questionnaire turns `APPROVED` (staff evaluation, automatic evaluation or an admin edit), the user joins at once if nothing is left to choose. All of these must hold:
 
-- The tier is fixed: exactly one STANDARD tier uses the questionnaire as its override, or the questionnaire is the organization default and the organization has exactly one STANDARD tier with no override. TEMPORARY tiers do not count.
+- The tier is fixed. If the questionnaire is the organization default, the organization has exactly one STANDARD tier, and that tier has no override (or the same questionnaire as override). Otherwise, exactly one STANDARD tier uses the questionnaire as its override. TEMPORARY tiers do not count.
 - That tier has no active plan.
 - `resolve_requires_membership_approval(org, tier)` is false.
+- The user has no member row other than CANCELLED and no open subscription. Owners and staff pass `PrivilegedAccessGate` before `AlreadyMemberGate`, so this check refuses them where the gates do not.
 - The gate stack allows a plain free join (`allowed`, no `next_step`, no `reason_code`). A refused user (banned, blacklisted, paused, open subscription, already a member) gets no application row, no staff notice and no webhook.
 
 The join is `apply_for_membership`, the same path as the Join button: same race protection, member-register source with the submission, `membership.request_created` webhook, `MEMBERSHIP_GRANTED` to the user and `MEMBERSHIP_JOINED` to staff on a first join only (#1807). It runs in a robust `on_commit` callback that the `QuestionnaireEvaluation` post_save handler registers, so a failure is logged and never fails the evaluation. When the user joined, the `QUESTIONNAIRE_EVALUATION_RESULT` notice is skipped: the welcome is the one notice. Otherwise the result notice goes out as before. A later `REJECTED` evaluation does not remove the membership, and approvals from before #1834 are not joined.
