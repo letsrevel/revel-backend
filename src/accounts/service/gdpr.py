@@ -109,9 +109,6 @@ def _default_serializer(obj: t.Any) -> t.Any:
 
     Returns:
         JSON-serializable representation
-
-    Raises:
-        TypeError: If object type cannot be serialized (never raised in practice)
     """
     # datetime is a subclass of date; isoformat() gives RFC 3339 style output
     # ("+00:00" offset for aware values, no offset for naive, no ".000000").

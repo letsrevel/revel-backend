@@ -233,6 +233,14 @@ def test_parse_webhook_rejects_malformed() -> None:
         _provider(Recorder({})).parse_webhook(request)
 
 
+def test_parse_webhook_rejects_deeply_nested_body_as_malformed() -> None:
+    """Deep nesting makes stdlib ``json`` raise ``RecursionError``; it must surface as ``PROVIDER_REJECTED``."""
+    request = RequestFactory().post("/x", data=b"[" * 100000, content_type="application/json")
+    with pytest.raises(ProviderError) as exc:
+        _provider(Recorder({})).parse_webhook(request)
+    assert exc.value.code == IntegrationErrorCode.PROVIDER_REJECTED
+
+
 def test_resolve_notification_ignores_a_vanished_order() -> None:
     """A 404 on the order fetch resolves to ``ignored``: there is no event to refresh, ever."""
     rec = Recorder({})  # every route 404s

@@ -136,7 +136,7 @@ class EventbriteProvider:
             action = str(raw["config"]["action"])
             parts = urlsplit(api_url)
             port_ok = parts.port in (None, 443)
-        except (json.JSONDecodeError, KeyError, TypeError, AttributeError, ValueError) as e:
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError, ValueError, RecursionError) as e:
             raise ProviderError(IntegrationErrorCode.PROVIDER_REJECTED, "malformed webhook body") from e
         if parts.scheme != "https" or parts.hostname != API_HOST or not port_ok or not parts.path.startswith("/v3/"):
             raise ProviderError(IntegrationErrorCode.PROVIDER_REJECTED, "unexpected resource host")
