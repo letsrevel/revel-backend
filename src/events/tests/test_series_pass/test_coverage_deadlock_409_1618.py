@@ -4,10 +4,10 @@ The late pass lock of a tier change is out of the global lock order, so Postgres
 with SQLSTATE 40P01. The global ``OperationalError`` handler answers that with a 409 and a stable code.
 """
 
+import json
 import typing as t
 from unittest.mock import Mock, patch
 
-import orjson
 import psycopg
 import pytest
 from django.db import OperationalError, transaction
@@ -35,7 +35,7 @@ def _put_stricter_rule(series_pass: SeriesPass, user: RevelUser, error: Operatio
     with patch("events.models.ticket.lock_rows", side_effect=error):  # the pass lock of the tier check
         response = client.put(
             url,
-            data=orjson.dumps({"purchasable_by": TicketTier.PurchasableBy.MEMBERS}),
+            data=json.dumps({"purchasable_by": TicketTier.PurchasableBy.MEMBERS}),
             content_type="application/json",
         )
     return tier, response
@@ -75,7 +75,7 @@ def test_a_deadlock_saves_nothing_of_the_request(series_pass: SeriesPass, organi
         raise _error(psycopg.errors.DeadlockDetected())
 
     with patch("events.service.ticket_service.update_ticket_tier", side_effect=write_then_deadlock):
-        response = client.put(url, data=orjson.dumps({"name": "x"}), content_type="application/json")
+        response = client.put(url, data=json.dumps({"name": "x"}), content_type="application/json")
 
     assert response.status_code == 409, response.content
     assert TicketTier.objects.get(pk=tier.pk).name == tier.name

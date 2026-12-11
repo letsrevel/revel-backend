@@ -5,10 +5,10 @@ rollback mark of the general handler, it commits the writes that the request mad
 request's ``on_commit`` callbacks. A handler that an app maps to a status keeps committing (see the VIES 503 tests).
 """
 
+import json
 import typing as t
 from unittest.mock import Mock, patch
 
-import orjson
 import pytest
 from django.db import transaction
 from django.test.client import Client
@@ -41,7 +41,7 @@ def test_an_unhandled_error_drops_the_earlier_write_and_the_callback(
         patch("events.service.ticket_service.update_ticket_tier", side_effect=write_then_fail),
         django_capture_on_commit_callbacks(execute=True) as callbacks,
     ):
-        response = client.put(url, data=orjson.dumps({"name": "x"}), content_type="application/json")
+        response = client.put(url, data=json.dumps({"name": "x"}), content_type="application/json")
 
     assert response.status_code == 500, response.content
     assert TicketTier.objects.get(pk=tier.pk).name == tier.name

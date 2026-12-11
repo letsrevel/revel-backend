@@ -1,8 +1,8 @@
 """Per-organization daily cap on invitation emails to people without a Revel account (#1035)."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.core.cache import cache
 from django.test.client import Client
@@ -18,7 +18,7 @@ pytestmark = pytest.mark.django_db
 
 def _invite(client: Client, event: Event, emails: list[str]) -> t.Any:
     url = reverse("api:create_direct_invitations", kwargs={"event_id": event.pk})
-    return client.post(url, data=orjson.dumps({"emails": emails}), content_type="application/json")
+    return client.post(url, data=json.dumps({"emails": emails}), content_type="application/json")
 
 
 def _spent(organization: Organization) -> t.Any:

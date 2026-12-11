@@ -4,10 +4,10 @@ The ``organization`` fixture is PRIVATE and the ``event`` fixture is a PUBLIC, O
 passes, discovery and the admin controllers keep the organization rule.
 """
 
+import json
 import typing as t
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection
@@ -177,7 +177,7 @@ class TestPathsThatKeepTheOrganizationRule:
     ) -> None:
         url = reverse("api:edit_event_series", kwargs={"series_id": private_series_with_public_event.pk})
 
-        response = nonmember_client.put(url, data=orjson.dumps({"name": "X"}), content_type="application/json")
+        response = nonmember_client.put(url, data=json.dumps({"name": "X"}), content_type="application/json")
 
         assert response.status_code == 404
 
@@ -199,7 +199,7 @@ class TestFollow:
     ) -> None:
         url = reverse("api:follow_event_series", kwargs={"series_id": private_series_with_public_event.pk})
 
-        response = nonmember_client.post(url, data=orjson.dumps({}), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps({}), content_type="application/json")
 
         assert response.status_code == 201, response.content
         assert EventSeriesFollow.objects.filter(
@@ -215,7 +215,7 @@ class TestFollow:
         assert series is not None
         url = reverse("api:follow_event_series", kwargs={"series_id": series.pk})
 
-        assert nonmember_client.post(url, data=orjson.dumps({}), content_type="application/json").status_code == 404
+        assert nonmember_client.post(url, data=json.dumps({}), content_type="application/json").status_code == 404
 
     def test_a_follow_stays_manageable_after_its_event_is_hidden(
         self,
@@ -227,7 +227,7 @@ class TestFollow:
         """The user followed through a public event that later became private: they can still manage the follow."""
         kwargs = {"series_id": private_series_with_public_event.pk}
         nonmember_client.post(
-            reverse("api:follow_event_series", kwargs=kwargs), data=orjson.dumps({}), content_type="application/json"
+            reverse("api:follow_event_series", kwargs=kwargs), data=json.dumps({}), content_type="application/json"
         )
         Event.objects.filter(pk=event.pk).update(visibility=Event.Visibility.PRIVATE)
         assert nonmember_client.get(_detail_urls(private_series_with_public_event)[0]).status_code == 404
@@ -236,7 +236,7 @@ class TestFollow:
         assert status.status_code == 200 and status.json()["is_following"] is True
         patch = nonmember_client.patch(
             reverse("api:update_event_series_follow", kwargs=kwargs),
-            data=orjson.dumps({"notify_new_events": False}),
+            data=json.dumps({"notify_new_events": False}),
             content_type="application/json",
         )
         assert patch.status_code == 200
@@ -282,7 +282,7 @@ class TestBans:
         for url in _detail_urls(private_series_with_public_event):
             assert nonmember_client.get(url).status_code == 404, url
         follow = reverse("api:follow_event_series", kwargs={"series_id": private_series_with_public_event.pk})
-        assert nonmember_client.post(follow, data=orjson.dumps({}), content_type="application/json").status_code == 404
+        assert nonmember_client.post(follow, data=json.dumps({}), content_type="application/json").status_code == 404
         assert not EventSeriesFollow.objects.filter(user=nonmember_user).exists()
 
     def test_a_blacklist_row_that_matches_the_owner_does_not_hide_the_series(

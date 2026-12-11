@@ -1,11 +1,11 @@
 """Every deletion path erases in place, and an erased account can no longer sign in (#1476)."""
 
+import json
 import typing as t
 import uuid
 from datetime import timedelta
 from unittest.mock import call, patch
 
-import orjson
 import pytest
 from django.conf import settings
 from django.http import Http404
@@ -92,14 +92,14 @@ def test_the_unverified_sweep_erases_and_then_skips_the_account(
 
 def _refresh(refresh: str) -> t.Any:
     return Client().post(
-        reverse("api:token_refresh"), data=orjson.dumps({"refresh": refresh}), content_type="application/json"
+        reverse("api:token_refresh"), data=json.dumps({"refresh": refresh}), content_type="application/json"
     )
 
 
 def _login(username: str, password: str) -> t.Any:
     return Client().post(
         reverse("api:token_obtain_pair"),
-        data=orjson.dumps({"username": username, "password": password}),
+        data=json.dumps({"username": username, "password": password}),
         content_type="application/json",
     )
 

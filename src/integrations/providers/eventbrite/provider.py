@@ -1,11 +1,11 @@
 """Eventbrite implementation of ``ListingProvider``."""
 
+import json
 import re
 import typing as t
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-import orjson
 from django.core.cache import cache
 from django.http import HttpRequest
 
@@ -131,12 +131,12 @@ class EventbriteProvider:
         Refuses foreign hosts (SSRF guard, spec §8).
         """
         try:
-            raw = t.cast(dict[str, t.Any], orjson.loads(request.body or b""))
+            raw = t.cast(dict[str, t.Any], json.loads(request.body or b""))
             api_url = str(raw["api_url"])
             action = str(raw["config"]["action"])
             parts = urlsplit(api_url)
             port_ok = parts.port in (None, 443)
-        except (orjson.JSONDecodeError, KeyError, TypeError, AttributeError, ValueError) as e:
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError, ValueError) as e:
             raise ProviderError(IntegrationErrorCode.PROVIDER_REJECTED, "malformed webhook body") from e
         if parts.scheme != "https" or parts.hostname != API_HOST or not port_ok or not parts.path.startswith("/v3/"):
             raise ProviderError(IntegrationErrorCode.PROVIDER_REJECTED, "unexpected resource host")

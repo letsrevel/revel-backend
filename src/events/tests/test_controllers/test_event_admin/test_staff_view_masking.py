@@ -1,10 +1,10 @@
 """Staff-facing responses mask an account that only staff linked to the organization."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -202,7 +202,7 @@ def test_check_in_masks_box_office_holder_without_phone(
     ticket = _ticket(event, event_ticket_tier, profiled, TicketSaleSource.BOX_OFFICE_COMP)
     resp = organization_owner_client.post(
         reverse("api:check_in_ticket", kwargs={"event_id": event.pk, "code": str(ticket.pk)}),
-        data=orjson.dumps({}),
+        data=json.dumps({}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -215,7 +215,7 @@ def test_check_in_known_holder_has_no_phone(
     ticket = _ticket(event, event_ticket_tier, profiled, TicketSaleSource.CHECKOUT)
     resp = organization_owner_client.post(
         reverse("api:check_in_ticket", kwargs={"event_id": event.pk, "code": str(ticket.pk)}),
-        data=orjson.dumps({}),
+        data=json.dumps({}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -236,7 +236,7 @@ def test_check_in_of_a_pending_offline_ticket_unmasks_only_a_self_made_ticket(
     Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.PENDING)
     resp = organization_owner_client.post(
         reverse("api:check_in_ticket", kwargs={"event_id": event.pk, "code": str(ticket.pk)}),
-        data=orjson.dumps({}),
+        data=json.dumps({}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -257,7 +257,7 @@ def test_check_in_of_an_unconfirmed_guest_offline_ticket_stays_masked(
     Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.PENDING)
     resp = organization_owner_client.post(
         reverse("api:check_in_ticket", kwargs={"event_id": event.pk, "code": str(ticket.pk)}),
-        data=orjson.dumps({}),
+        data=json.dumps({}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -290,7 +290,7 @@ def test_sell_by_email_masks_account_and_shows_typed_name(
     }
     resp = organization_owner_client.post(
         reverse("api:event_seating_sell", kwargs={"event_id": event.pk}),
-        data=orjson.dumps(payload),
+        data=json.dumps(payload),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -314,7 +314,7 @@ def test_sell_without_ticket_name_uses_the_typed_name_not_the_account_name(
     }
     resp = organization_owner_client.post(
         reverse("api:event_seating_sell", kwargs={"event_id": event.pk}),
-        data=orjson.dumps(payload),
+        data=json.dumps(payload),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -338,7 +338,7 @@ def test_sell_to_known_member_is_unmasked(
     }
     resp = organization_owner_client.post(
         reverse("api:event_seating_sell", kwargs={"event_id": event.pk}),
-        data=orjson.dumps(payload),
+        data=json.dumps(payload),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -358,7 +358,7 @@ def test_reseat_masks_box_office_holder_and_unmasks_self_bought(
     )
     resp = organization_owner_client.post(
         url,
-        data=orjson.dumps({"ticket_id": str(ticket.id), "target_seat_id": str(seats[1].id)}),
+        data=json.dumps({"ticket_id": str(ticket.id), "target_seat_id": str(seats[1].id)}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -367,7 +367,7 @@ def test_reseat_masks_box_office_holder_and_unmasks_self_bought(
     Ticket.objects.filter(pk=ticket.pk).update(sale_source=TicketSaleSource.CHECKOUT)
     resp = organization_owner_client.post(
         url,
-        data=orjson.dumps({"ticket_id": str(ticket.id), "target_seat_id": str(seats[2].id)}),
+        data=json.dumps({"ticket_id": str(ticket.id), "target_seat_id": str(seats[2].id)}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content
@@ -427,7 +427,7 @@ def test_rsvp_detail_and_update_mask_staff_rsvp(
     _assert_masked(detail.json()["user"], profiled, profiled.email)
     updated = organization_owner_client.put(
         reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk}),
-        data=orjson.dumps({"status": "no"}),
+        data=json.dumps({"status": "no"}),
         content_type="application/json",
     )
     assert updated.status_code == 200, updated.content
@@ -463,7 +463,7 @@ def test_invitation_list_masks_account_invited_by_email_and_never_includes_phone
 def _invite_without_message(client: Client, event: Event, *accounts: RevelUser) -> None:
     resp = client.post(
         reverse("api:create_direct_invitations", kwargs={"event_id": event.pk}),
-        data=orjson.dumps({"emails": [a.email for a in accounts]}),
+        data=json.dumps({"emails": [a.email for a in accounts]}),
         content_type="application/json",
     )
     assert resp.status_code == 200, resp.content

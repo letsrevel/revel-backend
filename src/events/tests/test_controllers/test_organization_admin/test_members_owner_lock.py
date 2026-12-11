@@ -1,9 +1,9 @@
 """Owner-only staff routes read the stored owner under the organization row lock (#1668)."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -60,7 +60,7 @@ class TestOwnerOnlyStaffRoutesUseTheStoredOwner:
         payload = {"default": {"manage_members": True}, "event_overrides": {}}
 
         with self._transfer_after_read(new_owner):
-            response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+            response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 403
         staff_member.refresh_from_db()

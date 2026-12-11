@@ -1,6 +1,7 @@
 """Org-level integration endpoints: owner-only, connect/select/update/disconnect via FakeProvider."""
 
-import orjson
+import json
+
 import pytest
 from django.conf import settings
 from django.test.client import Client
@@ -126,7 +127,7 @@ def test_accounts_and_select(
     ]
     select_url = reverse("api:integration_select_account", kwargs={"slug": organization.slug, "provider": "fake"})
     response = organization_owner_client.post(
-        select_url, data=orjson.dumps({"remote_id": "b"}), content_type="application/json"
+        select_url, data=json.dumps({"remote_id": "b"}), content_type="application/json"
     )
     assert response.status_code == 200
     assert (response.json()["status"], response.json()["remote_account_name"]) == ("active", "B")
@@ -139,7 +140,7 @@ def test_update_auto_sync_and_disconnect(
     connection_service.complete_connect(start.state, "c")
     url = reverse("api:integration_update", kwargs={"slug": organization.slug, "provider": "fake"})
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"auto_sync": True}), content_type="application/json"
+        url, data=json.dumps({"auto_sync": True}), content_type="application/json"
     )
     assert response.status_code == 200 and response.json()["auto_sync"] is True
     response = organization_owner_client.delete(
@@ -154,6 +155,6 @@ def test_update_when_not_connected_404(
 ) -> None:
     url = reverse("api:integration_update", kwargs={"slug": organization.slug, "provider": "fake"})
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"auto_sync": True}), content_type="application/json"
+        url, data=json.dumps({"auto_sync": True}), content_type="application/json"
     )
     assert response.status_code == 404 and response.json()["code"] == "provider_not_connected"

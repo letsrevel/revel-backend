@@ -6,9 +6,9 @@ pin the FREE carve-outs, plus the PATCH ``price: null`` path that used to reach
 ``None <= Decimal`` and 500.
 """
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -77,7 +77,7 @@ class TestNullPricePatch:
     ) -> None:
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": online_plan.id})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"price": None}), content_type="application/json"
+            url, data=json.dumps({"price": None}), content_type="application/json"
         )
         assert response.status_code == 400, response.content
         online_plan.refresh_from_db()
@@ -91,7 +91,7 @@ class TestNullPricePatch:
     ) -> None:
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": free_plan.id})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"price": None}), content_type="application/json"
+            url, data=json.dumps({"price": None}), content_type="application/json"
         )
         assert response.status_code == 400, response.content
         free_plan.refresh_from_db()
@@ -111,7 +111,7 @@ class TestNullPricePatch:
         """
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": online_plan.id})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"period_unit": None}), content_type="application/json"
+            url, data=json.dumps({"period_unit": None}), content_type="application/json"
         )
         assert response.status_code == 400, response.content
         online_plan.refresh_from_db()
@@ -131,7 +131,7 @@ class TestStaffFreeSubscriptionGuards:
         url = reverse("api:create_subscription", kwargs={"slug": organization.slug})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps({"plan_id": str(free_plan.id), "user_id": str(subscriber.id)}),
+            data=json.dumps({"plan_id": str(free_plan.id), "user_id": str(subscriber.id)}),
             content_type="application/json",
         )
         assert response.status_code == 201, response.content
@@ -155,7 +155,7 @@ class TestStaffFreeSubscriptionGuards:
         url = reverse("api:create_subscription", kwargs={"slug": organization.slug})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "plan_id": str(free_plan.id),
                     "user_id": str(subscriber.id),
@@ -184,7 +184,7 @@ class TestStaffFreeSubscriptionGuards:
         url = reverse("api:record_subscription_payment", kwargs={"slug": organization.slug, "sub_id": subscription.id})
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps({"amount": "10.00", "currency": "EUR"}),
+            data=json.dumps({"amount": "10.00", "currency": "EUR"}),
             content_type="application/json",
         )
         assert response.status_code == 400, response.content

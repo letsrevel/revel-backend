@@ -1,8 +1,8 @@
 """Revel-side pause: a paused tier is not purchasable and is reported as paused, not ended."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -63,7 +63,7 @@ def test_sales_gate_reports_paused_when_all_tiers_paused(ticket_tier: TicketTier
 def test_admin_can_toggle_sales_paused(organization_owner_client: Client, ticket_tier: TicketTier) -> None:
     url = reverse("api:update_ticket_tier", kwargs={"event_id": ticket_tier.event_id, "tier_id": ticket_tier.id})
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"sales_paused": True}), content_type="application/json"
+        url, data=json.dumps({"sales_paused": True}), content_type="application/json"
     )
     assert response.status_code == 200, response.content
     assert response.json()["sales_paused"] is True
@@ -122,7 +122,7 @@ def _paused_tier(event: Event, payment_method: TicketTier.PaymentMethod) -> Tick
 
 def _resume(client: Client, tier: TicketTier) -> t.Any:
     url = reverse("api:update_ticket_tier", kwargs={"event_id": tier.event_id, "tier_id": tier.id})
-    return client.put(url, data=orjson.dumps({"sales_paused": False}), content_type="application/json")
+    return client.put(url, data=json.dumps({"sales_paused": False}), content_type="application/json")
 
 
 def test_resume_online_tier_without_stripe_is_rejected(organization_owner_client: Client, event: Event) -> None:
@@ -169,7 +169,7 @@ def test_pausing_online_tier_never_checks_stripe(organization_owner_client: Clie
     url = reverse("api:update_ticket_tier", kwargs={"event_id": tier.event_id, "tier_id": tier.id})
 
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"sales_paused": True}), content_type="application/json"
+        url, data=json.dumps({"sales_paused": True}), content_type="application/json"
     )
 
     assert response.status_code == 200, response.content

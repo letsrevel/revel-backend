@@ -1,10 +1,10 @@
 """RSVP-only events (``requires_ticket=False``) sell nothing and the flag is create-only (#1295)."""
 
+import json
 import typing as t
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -42,7 +42,7 @@ def _tier(event: Event, name: str = "Legacy", **kwargs: t.Any) -> TicketTier:
 
 
 def _post(client: Client, url: str, data: dict[str, t.Any]) -> t.Any:
-    return client.post(url, data=orjson.dumps(data), content_type="application/json")
+    return client.post(url, data=json.dumps(data), content_type="application/json")
 
 
 def _assert_rsvp_only(response: t.Any) -> None:

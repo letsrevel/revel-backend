@@ -19,10 +19,10 @@ a preview that disagrees with the charge is the bug this task exists to close.
 """
 
 import dataclasses
+import json
 import typing as t
 from decimal import Decimal
 
-import orjson
 import pytest
 from ninja.errors import HttpError
 
@@ -453,7 +453,7 @@ class TestWireShape:
 
         response = client.post(
             reverse("api:vat_preview", kwargs={"event_id": str(seated_event.pk)}),
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {"billing_name": "ACME SRL", "vat_country_code": "AT"},
                     "items": [
@@ -724,7 +724,7 @@ class TestModeAgnosticResponseShape:
 
         response = client.post(
             reverse("api:vat_preview", kwargs={"event_id": str(seated_event.pk)}),
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {"billing_name": "ACME SRL", "vat_country_code": "AT"},
                     "items": [{"tier_id": str(ba_tier.pk), "count": 2, "price_category_id": str(premium.pk)}],

@@ -1,10 +1,10 @@
 """Tests for the staff subscription-plan admin endpoints."""
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest import mock
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -177,7 +177,7 @@ class TestCreatePlan:
             "period_unit": "year",
             "period_count": 1,
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
         data = response.json()
         assert data["name"] == "Annual"
@@ -195,7 +195,7 @@ class TestCreatePlan:
             "calendar_start_month": 9,
             "first_period_pricing": "full",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
         data = response.json()
         assert data["period_alignment"] == "calendar"
@@ -213,7 +213,7 @@ class TestCreatePlan:
     ) -> None:
         url = reverse("api:create_subscription_plan", kwargs={"slug": organization.slug, "tier_id": tier.id})
         payload = {"name": "Monthly", "price": "10.00", "currency": "EUR", "period_unit": "month"}
-        data = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json").json()
+        data = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json").json()
         assert data["period_alignment"] == "rolling"
         assert data["first_period_end"] is None
         assert data["first_period_price"] is None
@@ -231,7 +231,7 @@ class TestCreatePlan:
             "period_alignment": "calendar",
         }
         with mock.patch("events.service.subscription.plans._maybe_sync_plan_to_stripe", side_effect=lambda plan: plan):
-            response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+            response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201, response.content
         assert response.json()["period_alignment"] == "calendar"
 
@@ -248,7 +248,7 @@ class TestCreatePlan:
             "period_alignment": "calendar",
             "first_period_pricing": "full",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 422
 
     def test_patch_null_first_period_pricing_is_400(
@@ -259,7 +259,7 @@ class TestCreatePlan:
         )
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": plan.id})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"first_period_pricing": None}), content_type="application/json"
+            url, data=json.dumps({"first_period_pricing": None}), content_type="application/json"
         )
         assert response.status_code == 400
         assert "First period pricing cannot be null." in response.json()["detail"]
@@ -275,7 +275,7 @@ class TestCreatePlan:
             "period_unit": "lifetime",
             "period_alignment": "calendar",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 422
 
     def test_create_persists_payment_instructions(
@@ -289,7 +289,7 @@ class TestCreatePlan:
             "period_unit": "year",
             "payment_instructions": "Pay by bank transfer.",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
         assert response.json()["payment_instructions"] == "Pay by bank transfer."
         assert MembershipSubscriptionPlan.objects.get(pk=response.json()["id"]).payment_instructions == (
@@ -306,7 +306,7 @@ class TestCreatePlan:
         _set_staff_permission(staff_member, manage_subscriptions=True)
         url = reverse("api:create_subscription_plan", kwargs={"slug": organization.slug, "tier_id": tier.id})
         payload = {"name": "Monthly", "price": "5.00", "currency": "EUR", "period_unit": "month"}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 201
 
     def test_staff_without_permission_blocked(
@@ -319,7 +319,7 @@ class TestCreatePlan:
         _set_staff_permission(staff_member, manage_subscriptions=False)
         url = reverse("api:create_subscription_plan", kwargs={"slug": organization.slug, "tier_id": tier.id})
         payload = {"name": "Monthly", "price": "5.00", "currency": "EUR", "period_unit": "month"}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
     def test_unsupported_currency_rejected(
@@ -332,7 +332,7 @@ class TestCreatePlan:
             "currency": "ABC",  # not in supported list
             "period_unit": "month",
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 422
 
     def test_online_plan_without_stripe_connect_rejected(
@@ -347,7 +347,7 @@ class TestCreatePlan:
             "period_unit": "month",
             "payment_method": MembershipSubscriptionPlan.PaymentMethod.ONLINE.value,
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 400
 
     def test_online_plan_without_billing_info_rejected(
@@ -367,7 +367,7 @@ class TestCreatePlan:
             "period_unit": "month",
             "payment_method": MembershipSubscriptionPlan.PaymentMethod.ONLINE.value,
         }
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 422
 
 
@@ -377,7 +377,7 @@ class TestUpdateArchiveDeletePlan:
     ) -> None:
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": plan.id})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"price": "12.00"}), content_type="application/json"
+            url, data=json.dumps({"price": "12.00"}), content_type="application/json"
         )
         assert response.status_code == 200
         plan.refresh_from_db()
@@ -397,7 +397,7 @@ class TestUpdateArchiveDeletePlan:
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": plan.id})
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps({"period_alignment": "rolling", "calendar_start_month": 5, "name": "Cal2"}),
+            data=json.dumps({"period_alignment": "rolling", "calendar_start_month": 5, "name": "Cal2"}),
             content_type="application/json",
         )
         assert response.status_code == 200
@@ -407,7 +407,7 @@ class TestUpdateArchiveDeletePlan:
         assert plan.calendar_start_month == 1
 
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"period_unit": "year"}), content_type="application/json"
+            url, data=json.dumps({"period_unit": "year"}), content_type="application/json"
         )
         assert response.status_code == 400
 
@@ -416,7 +416,7 @@ class TestUpdateArchiveDeletePlan:
     ) -> None:
         url = reverse("api:update_subscription_plan", kwargs={"slug": organization.slug, "plan_id": plan.id})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"payment_instructions": "IBAN AT00"}), content_type="application/json"
+            url, data=json.dumps({"payment_instructions": "IBAN AT00"}), content_type="application/json"
         )
         assert response.status_code == 200
         assert response.json()["payment_instructions"] == "IBAN AT00"

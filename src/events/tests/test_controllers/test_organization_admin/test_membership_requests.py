@@ -1,9 +1,9 @@
 """Tests for organization admin membership request endpoints."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -49,7 +49,7 @@ class TestManageMembershipRequests:
             },
         )
         payload = {"tier_id": str(tier.id)}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 204
         organization_membership_request.refresh_from_db()
         assert organization_membership_request.status == OrganizationMembershipRequest.Status.COMPLETED
@@ -104,7 +104,7 @@ class TestManageMembershipRequests:
             patch("notifications.tasks.dispatch_notification.delay"),
             django_capture_on_commit_callbacks(execute=True),
         ):
-            response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+            response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 204
 
         notifications = Notification.objects.filter(

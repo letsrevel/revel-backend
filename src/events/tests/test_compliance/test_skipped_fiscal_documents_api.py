@@ -2,11 +2,11 @@
 
 import datetime as dt
 import io
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -160,7 +160,7 @@ class TestList:
         assert ticket_staff_client.get(_list_url(organization)).status_code == 403
         response = ticket_staff_client.post(
             _resolve_url(organization, skipped),
-            data=orjson.dumps({"external_reference": "X"}),
+            data=json.dumps({"external_reference": "X"}),
             content_type="application/json",
         )
         assert response.status_code == 403
@@ -176,7 +176,7 @@ class TestResolve:
     ) -> None:
         response = owner_client.post(
             _resolve_url(organization, skipped),
-            data=orjson.dumps({"external_reference": "  PEPPOL-2026-0042 "}),
+            data=json.dumps({"external_reference": "  PEPPOL-2026-0042 "}),
             content_type="application/json",
         )
 
@@ -204,7 +204,7 @@ class TestResolve:
 
         response = owner_client.post(
             _resolve_url(organization, skipped),
-            data=orjson.dumps({"external_reference": "EXT-9"}),
+            data=json.dumps({"external_reference": "EXT-9"}),
             content_type="application/json",
         )
 
@@ -216,7 +216,7 @@ class TestResolve:
     ) -> None:
         response = owner_client.post(
             _resolve_url(organization, skipped),
-            data=orjson.dumps({"external_reference": "   "}),
+            data=json.dumps({"external_reference": "   "}),
             content_type="application/json",
         )
 
@@ -231,7 +231,7 @@ class TestResolve:
 
         response = owner_client.post(
             _resolve_url(organization, skipped),
-            data=orjson.dumps({"external_reference": "X"}),
+            data=json.dumps({"external_reference": "X"}),
             content_type="application/json",
         )
 

@@ -1,6 +1,6 @@
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.client import Client
@@ -18,7 +18,7 @@ def test_update_event_series_by_owner(organization_owner_client: Client, event_s
     url = reverse("api:edit_event_series", kwargs={"series_id": event_series.pk})
     payload = {"name": "New Name by Owner"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -40,7 +40,7 @@ def test_update_event_series_by_staff_with_permission(
     url = reverse("api:edit_event_series", kwargs={"series_id": event_series.pk})
     payload = {"name": "Updated by Staff", "description": "Staff was here."}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event_series.refresh_from_db()
@@ -59,7 +59,7 @@ def test_update_event_series_by_staff_without_permission(
 
     url = reverse("api:edit_event_series", kwargs={"series_id": event_series.pk})
     payload = {"name": "This update should fail"}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 

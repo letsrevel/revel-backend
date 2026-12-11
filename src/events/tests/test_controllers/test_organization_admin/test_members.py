@@ -1,9 +1,9 @@
 """Tests for organization admin member and membership tier endpoints."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.db.models import Max
 from django.test.client import Client
@@ -119,7 +119,7 @@ class TestManageMembersAndStaff:
         tier = MembershipTier.objects.create(organization=organization, name="Gold")
         url = f"/api/organization-admin/{organization.slug}/members/{nonmember_user.id}"
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"tier_id": str(tier.id)}), content_type="application/json"
+            url, data=json.dumps({"tier_id": str(tier.id)}), content_type="application/json"
         )
         assert response.status_code in (404, 405)
         assert not OrganizationMember.objects.filter(organization=organization, user=nonmember_user).exists()
@@ -213,7 +213,7 @@ class TestManageMembersAndStaff:
             "api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id}
         )
         payload = {"default": {"manage_members": True, "create_event": True}, "event_overrides": {}}
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         staff_member.refresh_from_db()
         assert staff_member.permissions["default"]["manage_members"] is True
@@ -231,7 +231,7 @@ class TestManageMembersAndStaff:
             "api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": other_staff_user.id}
         )
         payload = {"default": {"manage_members": True}}
-        response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
 
@@ -282,7 +282,7 @@ def test_create_membership_tier_by_owner(organization_owner_client: Client, orga
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
     payload = {"name": "VIP"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -301,7 +301,7 @@ def test_create_membership_tier_appends_at_bottom(
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.post(
-        url, data=orjson.dumps({"name": "Appended"}), content_type="application/json"
+        url, data=json.dumps({"name": "Appended"}), content_type="application/json"
     )
 
     assert response.status_code == 201
@@ -323,7 +323,7 @@ def test_create_membership_tier_by_staff_with_permission(
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
     payload = {"name": "Bronze"}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -342,7 +342,7 @@ def test_create_membership_tier_by_staff_without_permission(
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
     payload = {"name": "Platinum"}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -356,7 +356,7 @@ def test_create_duplicate_membership_tier_name_fails(
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
     payload = {"name": "Gold"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -368,7 +368,7 @@ def test_create_membership_tier_with_empty_name_fails(
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
     payload = {"name": "   "}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
 
@@ -380,7 +380,7 @@ def test_update_membership_tier_by_owner(organization_owner_client: Client, orga
     url = reverse("api:update_membership_tier", kwargs={"slug": organization.slug, "tier_id": tier.id})
     payload = {"name": "New Name"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -402,7 +402,7 @@ def test_create_membership_tier_with_eligibility_overrides(
         "requires_membership_approval": True,
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -422,7 +422,7 @@ def test_create_membership_tier_rejects_cross_org_questionnaire(
     url = reverse("api:create_membership_tier", kwargs={"slug": organization.slug})
     payload = {"name": "Bad", "membership_questionnaire_id": str(other_oq.id)}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert not MembershipTier.objects.filter(organization=organization, name="Bad").exists()
@@ -437,7 +437,7 @@ def test_update_membership_tier_approval_tristate_set_then_inherit(
 
     # Set the override explicitly.
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"requires_membership_approval": True}), content_type="application/json"
+        url, data=json.dumps({"requires_membership_approval": True}), content_type="application/json"
     )
     assert response.status_code == 200
     assert response.json()["requires_membership_approval"] is True
@@ -446,7 +446,7 @@ def test_update_membership_tier_approval_tristate_set_then_inherit(
 
     # Explicit null clears the override (inherit the org default).
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"requires_membership_approval": None}), content_type="application/json"
+        url, data=json.dumps({"requires_membership_approval": None}), content_type="application/json"
     )
     assert response.status_code == 200
     assert response.json()["requires_membership_approval"] is None
@@ -462,7 +462,7 @@ def test_update_membership_tier_omitting_approval_leaves_it_unchanged(
     url = reverse("api:update_membership_tier", kwargs={"slug": organization.slug, "tier_id": tier.id})
 
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"name": "Keep Renamed"}), content_type="application/json"
+        url, data=json.dumps({"name": "Keep Renamed"}), content_type="application/json"
     )
 
     assert response.status_code == 200
@@ -481,7 +481,7 @@ def test_update_membership_tier_rejects_cross_org_questionnaire(
     url = reverse("api:update_membership_tier", kwargs={"slug": organization.slug, "tier_id": tier.id})
 
     response = organization_owner_client.put(
-        url, data=orjson.dumps({"membership_questionnaire_id": str(other_oq.id)}), content_type="application/json"
+        url, data=json.dumps({"membership_questionnaire_id": str(other_oq.id)}), content_type="application/json"
     )
 
     assert response.status_code == 400
@@ -503,7 +503,7 @@ def test_update_membership_tier_by_staff_with_permission(
     url = reverse("api:update_membership_tier", kwargs={"slug": organization.slug, "tier_id": tier.id})
     payload = {"name": "Updated"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     tier.refresh_from_db()
@@ -520,7 +520,7 @@ def test_update_membership_tier_to_duplicate_name_fails(
     url = reverse("api:update_membership_tier", kwargs={"slug": organization.slug, "tier_id": tier2.id})
     payload = {"name": "Gold"}  # Duplicate name
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -535,7 +535,7 @@ def test_update_membership_tier_of_another_organization_fails(
     url = reverse("api:update_membership_tier", kwargs={"slug": organization.slug, "tier_id": other_tier.id})
     payload = {"name": "Hacked Name"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -647,7 +647,7 @@ def test_reorder_membership_tiers_by_owner(organization_owner_client: Client, or
     url = reverse("api:reorder_membership_tiers", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     assert response.status_code == 204
@@ -672,7 +672,7 @@ def test_reorder_membership_tiers_by_staff_with_permission(
     url = reverse("api:reorder_membership_tiers", kwargs={"slug": organization.slug})
 
     response = organization_staff_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     assert response.status_code == 204
@@ -695,7 +695,7 @@ def test_reorder_membership_tiers_by_staff_without_permission(
     url = reverse("api:reorder_membership_tiers", kwargs={"slug": organization.slug})
 
     response = organization_staff_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     assert response.status_code == 403
@@ -708,7 +708,7 @@ def test_reorder_membership_tiers_subset_fails(organization_owner_client: Client
     url = reverse("api:reorder_membership_tiers", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"tier_ids": [str(gold.pk)]}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": [str(gold.pk)]}), content_type="application/json"
     )
 
     assert response.status_code == 400
@@ -726,7 +726,7 @@ def test_reorder_membership_tiers_foreign_tier_fails(
     url = reverse("api:reorder_membership_tiers", kwargs={"slug": organization.slug})
 
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     assert response.status_code == 400
@@ -748,7 +748,7 @@ def test_reorder_membership_tiers_unauthorized(
     desired_order = [str(silver.pk), str(gold.pk)]
     url = reverse("api:reorder_membership_tiers", kwargs={"slug": organization.slug})
 
-    response = client.patch(url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json")
+    response = client.patch(url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json")
 
     assert response.status_code == expected_status_code
 
@@ -767,7 +767,7 @@ def test_update_member_status_by_owner(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"status": "paused"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -787,7 +787,7 @@ def test_update_member_tier_by_owner(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"tier_id": str(tier.id)}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -810,7 +810,7 @@ def test_update_member_both_status_and_tier(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"status": "cancelled", "tier_id": str(tier.id)}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -832,7 +832,7 @@ def test_update_member_remove_tier(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"tier_id": None}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -861,7 +861,7 @@ def test_update_member_by_staff_with_permission(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"status": "banned"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     member.refresh_from_db()
@@ -887,7 +887,7 @@ def test_update_member_by_staff_without_permission(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"status": "paused"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -907,7 +907,7 @@ def test_update_member_with_tier_from_another_org_fails(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"tier_id": str(other_tier.id)}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
     member.refresh_from_db()
@@ -921,7 +921,7 @@ def test_update_member_nonexistent_member_fails(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": nonmember_user.id})
     payload = {"status": "paused"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -935,6 +935,6 @@ def test_update_member_invalid_status_fails(
     url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
     payload = {"status": "invalid_status"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422

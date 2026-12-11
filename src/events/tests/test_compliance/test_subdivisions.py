@@ -2,11 +2,11 @@
 
 import datetime
 import itertools
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.contrib.gis.geos import Point
 from django.core.exceptions import ImproperlyConfigured
@@ -288,7 +288,7 @@ class TestEnablingInvoicing:
         _basque(organization)
         url = reverse("api:set_invoicing_mode", kwargs={"slug": organization.slug})
 
-        response = owner_client.patch(url, data=orjson.dumps({"mode": "hybrid"}), content_type="application/json")
+        response = owner_client.patch(url, data=json.dumps({"mode": "hybrid"}), content_type="application/json")
 
         assert response.status_code == 422
         assert set(response.json()) == {"detail"}

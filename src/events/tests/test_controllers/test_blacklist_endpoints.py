@@ -9,9 +9,9 @@ Tests cover:
 - Permission enforcement
 """
 
+import json
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -140,7 +140,7 @@ class TestCreateBlacklistEntry:
             "last_name": "Actor",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -161,7 +161,7 @@ class TestCreateBlacklistEntry:
             "reason": "Quick blacklist test",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -173,7 +173,7 @@ class TestCreateBlacklistEntry:
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
         payload = {"reason": "No identifiers"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -189,7 +189,7 @@ class TestCreateBlacklistEntry:
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
         payload = {"email": "duplicate@example.com"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -234,7 +234,7 @@ class TestBlacklistEntryCRUD:
         )
         payload = {"reason": "New reason", "first_name": "New"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         entry.refresh_from_db()
@@ -518,7 +518,7 @@ class TestCreateWhitelistRequestEndpoint:
         url = reverse("api:create_whitelist_request", kwargs={"slug": organization.slug})
         payload = {"message": "I am not the blacklisted person"}
 
-        response = public_user_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = public_user_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         assert WhitelistRequest.objects.filter(organization=organization, user=public_user).exists()
@@ -538,7 +538,7 @@ class TestCreateWhitelistRequestEndpoint:
         url = reverse("api:create_whitelist_request", kwargs={"slug": organization.slug})
         payload = {"message": "Test"}
 
-        response = public_user_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = public_user_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -572,7 +572,7 @@ class TestCreateWhitelistRequestEndpoint:
         url = reverse("api:create_whitelist_request", kwargs={"slug": organization.slug})
         payload = {"message": "Test"}
 
-        response = public_user_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = public_user_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -604,7 +604,7 @@ class TestCreateWhitelistRequestEndpoint:
         url = reverse("api:create_whitelist_request", kwargs={"slug": organization.slug})
         payload = {"message": "Test"}
 
-        response = public_user_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = public_user_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -620,7 +620,7 @@ class TestCreateBlacklistEntryDuplicateIdentifiers:
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
 
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"telegram_username": "@Foo"}), content_type="application/json"
+            url, data=json.dumps({"telegram_username": "@Foo"}), content_type="application/json"
         )
 
         assert response.status_code == 400
@@ -633,7 +633,7 @@ class TestCreateBlacklistEntryDuplicateIdentifiers:
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
 
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"phone_number": "+393331234567"}), content_type="application/json"
+            url, data=json.dumps({"phone_number": "+393331234567"}), content_type="application/json"
         )
 
         assert response.status_code == 400
@@ -661,7 +661,7 @@ class TestCreateBlacklistEntryProvenance:
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
 
         response = organization_owner_client.post(
-            url, data=orjson.dumps({"email": "holder@example.com"}), content_type="application/json"
+            url, data=json.dumps({"email": "holder@example.com"}), content_type="application/json"
         )
 
         assert response.status_code == 201

@@ -6,10 +6,10 @@ that the write-time validation rules from ``events.utils.tier_pricing`` surface 
 clean 400s rather than 500s or silent coercions.
 """
 
+import json
 import typing as t
 import uuid
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -77,13 +77,13 @@ def create_payload(sector: VenueSector, **overrides: t.Any) -> dict[str, t.Any]:
 def post_tier(client: Client, event: Event, payload: dict[str, t.Any]) -> t.Any:
     """POST the tier create endpoint."""
     url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
-    return client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.post(url, data=json.dumps(payload), content_type="application/json")
 
 
 def put_tier(client: Client, event: Event, tier: TicketTier, payload: dict[str, t.Any]) -> t.Any:
     """PUT the tier update endpoint."""
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": tier.pk})
-    return client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.put(url, data=json.dumps(payload), content_type="application/json")
 
 
 @pytest.fixture

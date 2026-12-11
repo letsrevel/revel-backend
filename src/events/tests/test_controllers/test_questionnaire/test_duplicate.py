@@ -1,6 +1,7 @@
 """Integration tests for POST /questionnaires/{id}/duplicate endpoint."""
 
-import orjson
+import json
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -56,7 +57,7 @@ def test_duplicate_questionnaire_by_owner(
     payload = {"name": "My Q Copy"}
 
     response = organization_owner_client.post(
-        _duplicate_url(oq), data=orjson.dumps(payload), content_type="application/json"
+        _duplicate_url(oq), data=json.dumps(payload), content_type="application/json"
     )
 
     assert response.status_code == 200, response.content
@@ -85,7 +86,7 @@ def test_duplicate_questionnaire_by_staff_with_permission(
     payload = {"name": "Staff Copy"}
 
     response = organization_staff_client.post(
-        _duplicate_url(oq), data=orjson.dumps(payload), content_type="application/json"
+        _duplicate_url(oq), data=json.dumps(payload), content_type="application/json"
     )
 
     assert response.status_code == 200, response.content
@@ -108,7 +109,7 @@ def test_duplicate_questionnaire_copy_associations_false(
     payload = {"name": "No Links", "copy_associations": False}
 
     response = organization_owner_client.post(
-        _duplicate_url(oq), data=orjson.dumps(payload), content_type="application/json"
+        _duplicate_url(oq), data=json.dumps(payload), content_type="application/json"
     )
 
     assert response.status_code == 200, response.content
@@ -132,7 +133,7 @@ def test_duplicate_questionnaire_copy_associations_true(
     payload = {"name": "With Links", "copy_associations": True}
 
     response = organization_owner_client.post(
-        _duplicate_url(oq), data=orjson.dumps(payload), content_type="application/json"
+        _duplicate_url(oq), data=json.dumps(payload), content_type="application/json"
     )
 
     assert response.status_code == 200, response.content
@@ -161,7 +162,7 @@ def test_duplicate_questionnaire_by_staff_without_permission(
     payload = {"name": "Should Fail"}
 
     response = organization_staff_client.post(
-        _duplicate_url(oq), data=orjson.dumps(payload), content_type="application/json"
+        _duplicate_url(oq), data=json.dumps(payload), content_type="application/json"
     )
 
     assert response.status_code == 403
@@ -190,7 +191,7 @@ def test_duplicate_questionnaire_unauthorized(
     client: Client = request.getfixturevalue(client_fixture)
     payload = {"name": "Unauthorized"}
 
-    response = client.post(_duplicate_url(oq), data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(_duplicate_url(oq), data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == expected_status
 
@@ -210,6 +211,6 @@ def test_duplicate_questionnaire_not_found(
     url = reverse("api:duplicate_org_questionnaire", kwargs={"org_questionnaire_id": fake_id})
     payload = {"name": "Ghost"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404

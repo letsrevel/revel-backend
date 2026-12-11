@@ -1,10 +1,10 @@
 """Tests for organization admin core endpoints (details, media, contact email, Stripe)."""
 
+import json
 from decimal import Decimal
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -47,7 +47,7 @@ def test_update_organization_by_owner(organization_owner_client: Client, organiz
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"description": "New description by owner", "visibility": "public"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -66,7 +66,7 @@ def test_update_membership_subscription_policy(organization_owner_client: Client
         "membership_refund_policy": "Full refund within 7 days.",
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     # The PUT echoes the full admin representation, so the written fields come back (issue #697).
@@ -82,7 +82,7 @@ def test_update_membership_payment_instructions(organization_owner_client: Clien
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "membership_payment_instructions": "  Bank transfer to IBAN AT00.  "}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["membership_payment_instructions"] == "Bank transfer to IBAN AT00."
@@ -97,7 +97,7 @@ def test_update_response_uses_admin_detail_schema(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -135,7 +135,7 @@ def test_update_membership_grace_period_rejects_negative(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "membership_grace_period_days": -1}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
     organization.refresh_from_db()
@@ -155,7 +155,7 @@ def test_update_revival_window_and_eligibility_policy(
         "default_requires_membership_approval": True,
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -173,7 +173,7 @@ def test_update_revival_window_rejects_negative(organization_owner_client: Clien
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "membership_subscription_revival_window_days": -1}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
 
@@ -187,7 +187,7 @@ def test_update_default_questionnaire_rejects_cross_org(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "default_membership_questionnaire_id": str(other_oq.id)}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     organization.refresh_from_db()
@@ -204,7 +204,7 @@ def test_update_default_questionnaire_rejects_wrong_type(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "default_membership_questionnaire_id": str(feedback_oq.id)}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     organization.refresh_from_db()
@@ -410,7 +410,7 @@ def test_update_organization_by_staff_with_permission(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"description": "Updated by staff", "visibility": "members-only"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     organization.refresh_from_db()
@@ -428,7 +428,7 @@ def test_update_organization_by_staff_without_permission(
 
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"description": "This update should fail", "visibility": "public"}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -446,7 +446,7 @@ def test_staff_with_edit_permission_cannot_change_revenue_cadence(
 
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "revenue_report_cadence": "monthly"}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
     organization.refresh_from_db()
@@ -460,7 +460,7 @@ def test_owner_can_change_revenue_cadence(organization_owner_client: Client, org
 
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "revenue_report_cadence": "monthly"}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     organization.refresh_from_db()
@@ -479,7 +479,7 @@ def test_staff_with_edit_permission_cannot_change_membership_policy(
 
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "membership_grace_period_days": 0}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
     organization.refresh_from_db()
@@ -498,7 +498,7 @@ def test_staff_with_manage_subscriptions_can_change_membership_policy(
 
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "membership_grace_period_days": 3, "membership_refund_policy": "Case by case."}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     organization.refresh_from_db()
@@ -519,7 +519,7 @@ def test_edit_staff_resubmitting_unchanged_membership_policy_is_allowed(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     # Send the fields at their current default values (grace=7, refund="") → no change → allowed.
     payload = {"visibility": "public", "membership_grace_period_days": 7, "membership_refund_policy": ""}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
 
@@ -538,7 +538,7 @@ def test_update_organization_by_unauthorized_users(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"description": "This should fail", "visibility": "public"}
 
-    response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == expected_status_code
 
 
@@ -692,7 +692,7 @@ class TestUpdateContactEmail:
         url = reverse("api:update_contact_email", kwargs={"slug": organization.slug})
         payload = {"email": "newemail@example.com"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         # Public schema hides contact_email when contact_method=NONE.
@@ -711,7 +711,7 @@ class TestUpdateContactEmail:
         url = reverse("api:update_contact_email", kwargs={"slug": organization.slug})
         payload = {"email": "owner@example.com"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         organization.refresh_from_db()
@@ -728,7 +728,7 @@ class TestUpdateContactEmail:
         url = reverse("api:update_contact_email", kwargs={"slug": organization.slug})
         payload = {"email": "existing@example.com"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "already the contact email" in response.json()["detail"]
@@ -738,7 +738,7 @@ class TestUpdateContactEmail:
         url = reverse("api:update_contact_email", kwargs={"slug": organization.slug})
         payload = {"email": "newemail@example.com"}
 
-        response = member_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = member_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 403
 
@@ -747,7 +747,7 @@ class TestUpdateContactEmail:
         url = reverse("api:update_contact_email", kwargs={"slug": organization.slug})
         payload = {"email": "newemail@example.com"}
 
-        response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 401
 
@@ -866,7 +866,7 @@ def test_update_organization_set_contact_method_form_with_verified_email(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "contact_method": "form"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     organization.refresh_from_db()
@@ -883,7 +883,7 @@ def test_update_organization_rejects_email_method_without_verified_email(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     payload = {"visibility": "public", "contact_method": "email"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 

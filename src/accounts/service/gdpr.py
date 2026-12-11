@@ -22,12 +22,14 @@ reach them — see :func:`purge_user_history`.
 """
 
 import dataclasses
+import datetime
+import enum
 import io
+import json
 import typing as t
 import zipfile
 from uuid import UUID, uuid4
 
-import orjson
 import structlog
 from django.contrib.gis.geos import Point
 from django.core.files.base import ContentFile
@@ -59,10 +61,11 @@ _EXPORT_FALLBACK = "[This field could not be exported]"
 
 
 def _sanitize_dict_keys(data: t.Any) -> t.Any:
-    """Recursively convert all dict keys to strings for orjson compatibility.
+    """Recursively convert all dict keys to strings before JSON serialization.
 
-    orjson requires all dict keys to be strings. Django's model_to_dict can return
-    non-string keys (e.g., FK ids), so we need to stringify them.
+    The stdlib ``json`` module coerces int, float, bool and None keys itself but
+    rejects other key types (e.g. UUID). Django's model_to_dict can return
+    non-string keys (e.g., FK ids), so we stringify them all up front.
 
     Args:
         data: Data structure to sanitize
@@ -93,13 +96,13 @@ def _file_url(field_file: FieldFile) -> str | None:
 
 
 def _default_serializer(obj: t.Any) -> t.Any:
-    """Handle Django-specific types for orjson serialization.
+    """Handle types the stdlib ``json`` module cannot serialize on its own.
 
-    orjson natively handles: str, int, float, bool, None, dict, list, tuple,
-    datetime, date, time, UUID, bytes, and more.
-
-    This function only needs to handle Django-specific types that orjson
-    doesn't know about.
+    The stdlib handles str, int, float, bool, None, dict, list and tuple. This
+    function covers the rest: datetime/date/time (ISO 8601 via ``isoformat()``,
+    which is what the export used when orjson did this natively), UUID, enums,
+    dataclasses and the Django-specific types (file fields, PostGIS points).
+    Anything else falls back to ``str()``.
 
     Args:
         obj: Object to serialize
@@ -108,8 +111,22 @@ def _default_serializer(obj: t.Any) -> t.Any:
         JSON-serializable representation
 
     Raises:
-        TypeError: If object type cannot be serialized (required by orjson)
+        TypeError: If object type cannot be serialized (never raised in practice)
     """
+    # datetime is a subclass of date; isoformat() gives RFC 3339 style output
+    # ("+00:00" offset for aware values, no offset for naive, no ".000000").
+    if isinstance(obj, (datetime.datetime, datetime.date, datetime.time)):
+        return obj.isoformat()
+
+    if isinstance(obj, UUID):
+        return str(obj)
+
+    if isinstance(obj, enum.Enum):
+        return obj.value
+
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return dataclasses.asdict(obj)
+
     # Handle FileField/ImageField - convert to (signed) URL
     if isinstance(obj, FieldFile):
         try:
@@ -133,8 +150,7 @@ def _default_serializer(obj: t.Any) -> t.Any:
         return str(obj)
     except Exception:
         # If even str() fails, use generic fallback
-        # We must raise TypeError to tell orjson we can't handle this,
-        # but we want to be permissive for GDPR exports
+        # We could raise TypeError here, but we want to be permissive for GDPR exports
         logger.warning(
             "gdpr_export_field_serialization_fallback",
             object_type=type(obj).__name__,
@@ -155,7 +171,7 @@ def _dump(obj: Model, exclude: tuple[str, ...] = ()) -> dict[str, t.Any]:
         exclude: Field names to drop from the ``model_to_dict`` output.
 
     Returns:
-        The row as a plain dict, ready for orjson.
+        The row as a plain dict, ready for JSON serialization.
     """
     data = {k: v for k, v in model_to_dict(obj).items() if k not in exclude}
     data["id"] = obj.pk
@@ -724,13 +740,14 @@ def generate_user_data_export(user: RevelUser) -> UserDataExport:
         # 2. Serialize related objects
         export_data.update(_serialize_related_objects(user))
 
-        # 3. Sanitize dict keys (orjson requires string keys) and serialize
+        # 3. Sanitize dict keys (stdlib json rejects some key types) and serialize
         sanitized_data = _sanitize_dict_keys(export_data)
-        json_bytes = orjson.dumps(
+        json_bytes = json.dumps(
             sanitized_data,
             default=_default_serializer,
-            option=orjson.OPT_INDENT_2,  # Pretty print with 2-space indent
-        )
+            indent=2,  # Pretty print with 2-space indent
+            ensure_ascii=False,  # Emit UTF-8 as-is, like orjson did
+        ).encode("utf-8")
 
         # 4. Create a ZIP archive in memory
         zip_buffer = io.BytesIO()

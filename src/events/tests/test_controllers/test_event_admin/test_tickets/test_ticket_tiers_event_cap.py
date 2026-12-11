@@ -1,8 +1,8 @@
 """Admin tier listing clamps ``total_available`` to the event's remaining capacity (#1209)."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -119,7 +119,7 @@ def test_create_response_returns_raw_figure(organization_owner_client: Client, c
     url = reverse("api:create_ticket_tier", kwargs={"event_id": capped_event.pk})
     payload = {"name": "Big", "price": "0", "total_quantity": 40, "payment_method": "offline"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     assert (response.json()["total_available"], response.json()["capped_by_event"]) == (40, False)

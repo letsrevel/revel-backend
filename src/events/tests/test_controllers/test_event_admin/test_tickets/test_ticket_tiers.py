@@ -1,6 +1,7 @@
 """Tests for TicketTier CRUD endpoints and membership restrictions."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -74,7 +75,7 @@ def test_create_ticket_tier_by_owner(organization_owner_client: Client, event: E
         "total_quantity": 50,
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -102,7 +103,7 @@ def test_create_ticket_tier_by_staff_with_permission(organization_staff_client: 
     url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
     payload = {"name": "Staff Created", "price": "15.00", "visibility": "members-only", "purchasable_by": "members"}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -123,7 +124,7 @@ def test_create_ticket_tier_by_staff_without_permission(
     url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
     payload = {"name": "Should Fail", "price": "10.00"}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 403
 
 
@@ -138,7 +139,7 @@ def test_create_ticket_tier_unauthorized(
     url = reverse("api:create_ticket_tier", kwargs={"event_id": public_event.pk})
     payload = {"name": "Unauthorized", "price": "10.00"}
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == expected_status_code
 
 
@@ -157,7 +158,7 @@ def test_update_ticket_tier_by_owner(
         "purchasable_by": "members",
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -181,7 +182,7 @@ def test_update_ticket_tier_by_staff_with_permission(
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
     payload = {"name": "Staff Updated General"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event_ticket_tier.refresh_from_db()
@@ -201,7 +202,7 @@ def test_update_ticket_tier_by_staff_without_permission(
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
     payload = {"name": "Should Fail"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 403
 
 
@@ -212,7 +213,7 @@ def test_update_nonexistent_ticket_tier(organization_owner_client: Client, event
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": uuid4()})
     payload = {"name": "Does not exist"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 404
 
 
@@ -224,7 +225,7 @@ def test_update_ticket_tier_wrong_event(
     url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": vip_tier.pk})
     payload = {"name": "Wrong Event"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 404
 
 
@@ -243,7 +244,7 @@ def test_update_ticket_tier_unauthorized(
     url = reverse("api:update_ticket_tier", kwargs={"event_id": public_event.pk, "tier_id": vip_tier.pk})
     payload = {"name": "Unauthorized"}
 
-    response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == expected_status_code, response.content
 
 
@@ -350,7 +351,7 @@ def test_create_ticket_tier_with_sales_dates(organization_owner_client: Client, 
         "sales_end_at": end_date.isoformat(),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -369,7 +370,7 @@ def test_ticket_tier_crud_maintains_event_relationship(
     create_url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
     payload = {"name": "Event Tier", "price": "20.00"}
 
-    response = organization_owner_client.post(create_url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(create_url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     tier_id = response.json()["id"]
 
@@ -413,7 +414,7 @@ def test_create_ticket_tier_with_membership_tier_restrictions(
         "restricted_to_membership_tiers_ids": [str(gold_tier.id), str(silver_tier.id)],
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -441,7 +442,7 @@ def test_create_ticket_tier_with_invalid_membership_tier_id(organization_owner_c
         "restricted_to_membership_tiers_ids": [str(uuid4())],  # Non-existent ID
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -464,7 +465,7 @@ def test_create_ticket_tier_with_wrong_organization_membership_tier(
         "restricted_to_membership_tiers_ids": [str(other_tier.id)],
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -487,7 +488,7 @@ def test_update_ticket_tier_add_membership_restrictions(
         "restricted_to_membership_tiers_ids": [str(platinum_tier.id)],
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -525,7 +526,7 @@ def test_update_ticket_tier_replace_membership_restrictions(
         "restricted_to_membership_tiers_ids": [str(bronze_tier.id)],
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -562,7 +563,7 @@ def test_update_ticket_tier_clear_membership_restrictions(
         "restricted_to_membership_tiers_ids": [],  # Empty list to clear
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -599,7 +600,7 @@ def test_update_ticket_tier_preserve_membership_restrictions_when_not_provided(
         # Not providing restricted_to_membership_tiers_ids
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -632,7 +633,7 @@ def test_reorder_ticket_tiers_by_owner(
 
     # Act
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     # Assert
@@ -655,7 +656,7 @@ def test_reorder_ticket_tiers_by_staff_with_permission(
 
     # Act
     response = organization_staff_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     # Assert
@@ -681,7 +682,7 @@ def test_reorder_ticket_tiers_by_staff_without_permission(
 
     # Act
     response = organization_staff_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     # Assert
@@ -701,7 +702,7 @@ def test_reorder_ticket_tiers_missing_tier_ids(
 
     # Act
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"tier_ids": [str(event_ticket_tier.pk)]}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": [str(event_ticket_tier.pk)]}), content_type="application/json"
     )
 
     # Assert
@@ -724,7 +725,7 @@ def test_reorder_ticket_tiers_extra_foreign_tier_ids(
 
     # Act
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json"
+        url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json"
     )
 
     # Assert
@@ -749,7 +750,7 @@ def test_reorder_ticket_tiers_unauthorized(
     url = reverse("api:reorder_ticket_tiers", kwargs={"event_id": public_event.pk})
 
     # Act
-    response = client.patch(url, data=orjson.dumps({"tier_ids": desired_order}), content_type="application/json")
+    response = client.patch(url, data=json.dumps({"tier_ids": desired_order}), content_type="application/json")
 
     # Assert
     assert response.status_code == expected_status_code
@@ -776,7 +777,7 @@ def test_create_ticket_tier_with_refund_policy(organization_owner_client: Client
         },
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -805,7 +806,7 @@ def test_update_ticket_tier_with_refund_policy(
         },
     }
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     event_ticket_tier.refresh_from_db()

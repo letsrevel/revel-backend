@@ -1,11 +1,11 @@
 """Tests for the impersonation API endpoint."""
 
+import json
 import time
 from datetime import timedelta
 from unittest.mock import patch
 
 import jwt
-import orjson
 import pytest
 from django.conf import settings
 from django.test.client import Client
@@ -29,7 +29,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
 
@@ -52,7 +52,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
 
@@ -72,7 +72,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": "invalid.token.here"}),
+            data=json.dumps({"token": "invalid.token.here"}),
             content_type="application/json",
         )
 
@@ -94,7 +94,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
 
@@ -109,7 +109,7 @@ class TestImpersonateEndpoint:
         # First request succeeds
         response1 = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
         assert response1.status_code == 200
@@ -117,7 +117,7 @@ class TestImpersonateEndpoint:
         # Second request fails (token is blacklisted after first use)
         response2 = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
         assert response2.status_code == 401
@@ -134,7 +134,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
 
@@ -145,7 +145,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({}),
+            data=json.dumps({}),
             content_type="application/json",
         )
 
@@ -159,7 +159,7 @@ class TestImpersonateEndpoint:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
 
@@ -184,7 +184,7 @@ class TestImpersonationAuditLog:
         url = reverse("api:impersonate")
         response = client.post(
             url,
-            data=orjson.dumps({"token": token}),
+            data=json.dumps({"token": token}),
             content_type="application/json",
         )
 

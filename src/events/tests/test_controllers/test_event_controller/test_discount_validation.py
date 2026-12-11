@@ -9,10 +9,10 @@ Tests cover:
 - Expired code returns valid=False
 """
 
+import json
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -131,7 +131,7 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "VALID20"}
 
-        response = authenticated_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -156,7 +156,7 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "VALID20"}
 
-        response = anonymous_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = anonymous_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -176,10 +176,10 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "DOESNOTEXIST"}
 
-        response = authenticated_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
-        data = orjson.loads(response.content)
+        data = json.loads(response.content)
         assert data["valid"] is False
 
     def test_expired_code_returns_invalid(
@@ -196,7 +196,7 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "OLDCODE"}
 
-        response = authenticated_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -218,7 +218,7 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "VALID20"}
 
-        response = authenticated_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -239,7 +239,7 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "valid20"}
 
-        response = authenticated_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -262,10 +262,10 @@ class TestValidateDiscountEndpoint:
         )
         payload = {"code": "VALID20"}
 
-        response = authenticated_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
-        data = orjson.loads(response.content)
+        data = json.loads(response.content)
         assert data["valid"] is False
 
 
@@ -305,7 +305,7 @@ class TestValidateDiscountOnlineMinimum:
         )
         url = reverse("api:validate_discount_code", kwargs={"event_id": dc_event.pk, "tier_id": tier.pk})
 
-        response = authenticated_client.post(url, data=orjson.dumps({"code": "PCT99"}), content_type="application/json")
+        response = authenticated_client.post(url, data=json.dumps({"code": "PCT99"}), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["discounted_price"] == expected

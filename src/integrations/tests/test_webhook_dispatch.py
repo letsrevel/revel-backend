@@ -1,11 +1,11 @@
 """Deliveries are dispatched on commit; kinds route to counts or the status matrix; unknown → ignored."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
-import orjson
 import pytest
 from django.core.cache import cache
 from django.test.client import Client
@@ -61,7 +61,7 @@ def test_webhook_endpoint_dispatches_on_commit(
     with django_capture_on_commit_callbacks(execute=True) as callbacks:
         response = Client().post(
             url,
-            data=orjson.dumps({"action": "order.placed", "path": f"/events/{pushed.remote_id}/"}),
+            data=json.dumps({"action": "order.placed", "path": f"/events/{pushed.remote_id}/"}),
             content_type="application/json",
         )
     assert response.status_code == 200 and len(callbacks) == 1

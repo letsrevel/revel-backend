@@ -1,8 +1,8 @@
 """Tests for venue seat management endpoints."""
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -40,7 +40,7 @@ class TestVenueSeatManagement:
         )
         payload = {"is_accessible": True, "is_obstructed_view": True}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -69,7 +69,7 @@ class TestVenueSeatManagement:
         )
         payload = {"position": {"x": 50, "y": 50}}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -93,7 +93,7 @@ class TestVenueSeatManagement:
         )
         payload = {"position": {"x": 150, "y": 50}}  # Outside
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "outside the sector shape" in response.json()["detail"]
@@ -109,7 +109,7 @@ class TestVenueSeatManagement:
         )
         payload = {"is_accessible": True}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 404
 
@@ -130,7 +130,7 @@ class TestVenueSeatManagement:
             ]
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -160,7 +160,7 @@ class TestVenueSeatManagement:
             ]
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "outside the sector shape" in response.json()["detail"]
@@ -180,7 +180,7 @@ class TestVenueSeatManagement:
         )
         payload: dict[str, list[dict[str, str]]] = {"seats": []}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422  # Pydantic validation error (min_length=1)
 
@@ -424,7 +424,7 @@ class TestVenueSeatManagement:
             kwargs={"slug": organization.slug, "venue_id": venue.id, "sector_id": sector.id, "label": "A1"},
         )
         response = organization_staff_client.put(
-            update_url, data=orjson.dumps({"is_accessible": True}), content_type="application/json"
+            update_url, data=json.dumps({"is_accessible": True}), content_type="application/json"
         )
         assert response.status_code == 403
 
@@ -450,7 +450,7 @@ class TestVenueSeatManagement:
         )
         payload = {"labels": ["A1", "A2"]}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["deleted"] == 2
@@ -469,7 +469,7 @@ class TestVenueSeatManagement:
         )
         payload = {"labels": ["A1", "NONEXISTENT"]}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 404
         assert "NONEXISTENT" in response.json()["detail"]
@@ -510,7 +510,7 @@ class TestVenueSeatManagement:
         )
         payload = {"labels": ["A1", "A2"]}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "A1" in response.json()["detail"]
@@ -531,7 +531,7 @@ class TestVenueSeatManagement:
         )
         payload: dict[str, list[str]] = {"labels": []}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422  # Pydantic validation error (min_length=1)
 
@@ -554,7 +554,7 @@ class TestVenueSeatManagement:
             ]
         }
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -590,7 +590,7 @@ class TestVenueSeatManagement:
             ]
         }
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 404
         assert "NONEXISTENT" in response.json()["detail"]
@@ -623,7 +623,7 @@ class TestVenueSeatManagement:
             ]
         }
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "A2" in response.json()["detail"]
@@ -642,7 +642,7 @@ class TestVenueSeatManagement:
         )
         payload: dict[str, list[dict[str, str]]] = {"seats": []}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422  # Pydantic validation error (min_length=1)
 
@@ -667,7 +667,7 @@ class TestVenueSeatManagement:
             kwargs={"slug": organization.slug, "venue_id": venue.id, "sector_id": sector.id, "label": "A1"},
         )
         response = organization_owner_client.put(
-            url, data=orjson.dumps({"price_category_id": str(standard.id)}), content_type="application/json"
+            url, data=json.dumps({"price_category_id": str(standard.id)}), content_type="application/json"
         )
 
         assert response.status_code == 200

@@ -1,8 +1,8 @@
+import json
 import typing as t
 from datetime import timedelta
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -40,7 +40,7 @@ class TestPotluckController:
         """Test that an event owner can create a potluck item."""
         url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
         payload = {"name": "Salad", "item_type": "food"}
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         assert PotluckItem.objects.filter(event=event, name="Salad").exists()
 
@@ -54,7 +54,7 @@ class TestPotluckController:
         )
         url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": potluck_item.id})
         payload = {"name": "Juice", "item_type": "drink"}
-        response = nonmember_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         potluck_item.refresh_from_db()
         assert potluck_item.name == "Juice"
@@ -101,7 +101,7 @@ class TestPotluckControllerPermissions:
         potluck_item = PotluckItem.objects.create(event=event, name="Plates", item_type="supplies")
         url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": potluck_item.id})
         payload = {"name": "Paper Plates", "item_type": "supplies"}
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         potluck_item.refresh_from_db()
         assert potluck_item.name == "Paper Plates"
@@ -124,7 +124,7 @@ class TestPotluckControllerPermissions:
         potluck_item = PotluckItem.objects.create(event=event, name="Ice", item_type="supplies")
         url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": potluck_item.id})
         payload = {"name": "Crushed Ice", "item_type": "supplies"}
-        response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         potluck_item.refresh_from_db()
         assert potluck_item.name == "Crushed Ice"
@@ -150,7 +150,7 @@ class TestPotluckControllerPermissions:
         potluck_item = PotluckItem.objects.create(event=event, name="Forks", item_type="supplies")
         url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": potluck_item.id})
         payload = {"name": "Plastic Forks", "item_type": "supplies"}
-        response = nonmember_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
     def test_delete_potluck_item_by_non_creator_non_staff(
@@ -173,7 +173,7 @@ class TestCreatePotluckItemPermissions:
         """Test that a staff member with permission can create a potluck item."""
         url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
         payload = {"name": "Salad", "item_type": "food"}
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
 
     def test_create_potluck_item_by_attendee_with_ticket(
@@ -187,7 +187,7 @@ class TestCreatePotluckItemPermissions:
         event.potluck_open = True
         event.save()
         payload = {"name": "Salad", "item_type": "food"}
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
 
     def test_claim_potluck_item_with_cancelled_ticket_forbidden(
@@ -241,7 +241,7 @@ class TestCreatePotluckItemPermissions:
         event.save()
         url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
         payload = {"name": "Salad", "item_type": "food"}
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
 
     def test_create_potluck_item_by_attendee_without_potluck_open(
@@ -253,7 +253,7 @@ class TestCreatePotluckItemPermissions:
         event.save()
         url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
         payload = {"name": "Salad", "item_type": "food"}
-        response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
 
@@ -272,7 +272,7 @@ class TestPotluckUpdateFlags:
             event=event, name="Salad", item_type="food", assignee=nonmember_user, created_by=nonmember_user
         )
         url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": item.id})
-        payload = orjson.dumps({"name": "Pasta", "item_type": "food"})
+        payload = json.dumps({"name": "Pasta", "item_type": "food"})
 
         organizer = organization_owner_client.put(url, data=payload, content_type="application/json").json()
         assert organizer["name"] == "Pasta"
@@ -298,7 +298,7 @@ class TestPotluckUpdateFlags:
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = organization_owner_client.put(
-                url, data=orjson.dumps({"name": "Pasta", "item_type": "food"}), content_type="application/json"
+                url, data=json.dumps({"name": "Pasta", "item_type": "food"}), content_type="application/json"
             )
         assert response.status_code == 200
         send_mock.assert_not_called()
@@ -311,7 +311,7 @@ class TestPotluckUpdateFlags:
         event.save()
         models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
         create_url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
-        body = orjson.dumps({"name": "Chips", "item_type": "food", "claim": True})
+        body = json.dumps({"name": "Chips", "item_type": "food", "claim": True})
         created = nonmember_client.post(create_url, data=body, content_type="application/json").json()
         assert created["is_assigned"] is True and created["is_owned"] is True
 

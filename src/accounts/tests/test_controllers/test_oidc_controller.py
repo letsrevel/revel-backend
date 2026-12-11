@@ -1,9 +1,9 @@
 """Tests for the OIDC start/callback/exchange endpoints."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -161,7 +161,7 @@ def test_callback_unknown_provider_redirects_to_login(client: Client) -> None:
 def test_exchange_returns_pair(client: Client, user: RevelUser) -> None:
     token = create_oidc_login_token(user_id=str(user.id), return_url="/events/1", jti="j1")
     response = client.post(
-        reverse("api:oidc_exchange"), data=orjson.dumps({"token": token}), content_type="application/json"
+        reverse("api:oidc_exchange"), data=json.dumps({"token": token}), content_type="application/json"
     )
     assert response.status_code == 200
     data = response.json()
@@ -176,7 +176,7 @@ def test_exchange_accepts_token_carrying_longest_allowed_return_url(client: Clie
     token = create_oidc_login_token(user_id=str(user.id), return_url=return_url, jti="j-long")
     assert len(token) > 2048  # the old 2048 token cap would have rejected this at the schema
     response = client.post(
-        reverse("api:oidc_exchange"), data=orjson.dumps({"token": token}), content_type="application/json"
+        reverse("api:oidc_exchange"), data=json.dumps({"token": token}), content_type="application/json"
     )
     assert response.status_code == 200
     assert response.json()["return_url"] == return_url
@@ -184,7 +184,7 @@ def test_exchange_accepts_token_carrying_longest_allowed_return_url(client: Clie
 
 def test_exchange_is_single_use(client: Client, user: RevelUser) -> None:
     token = create_oidc_login_token(user_id=str(user.id), return_url="/", jti="j2")
-    body = orjson.dumps({"token": token})
+    body = json.dumps({"token": token})
     assert client.post(reverse("api:oidc_exchange"), data=body, content_type="application/json").status_code == 200
     second = client.post(reverse("api:oidc_exchange"), data=body, content_type="application/json")
     assert second.status_code == 401
@@ -193,7 +193,7 @@ def test_exchange_is_single_use(client: Client, user: RevelUser) -> None:
 
 def test_exchange_invalid_token_401(client: Client) -> None:
     response = client.post(
-        reverse("api:oidc_exchange"), data=orjson.dumps({"token": "nope"}), content_type="application/json"
+        reverse("api:oidc_exchange"), data=json.dumps({"token": "nope"}), content_type="application/json"
     )
     assert response.status_code == 401
 

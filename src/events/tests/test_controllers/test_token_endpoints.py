@@ -1,8 +1,8 @@
 """Tests for token GET endpoints and validation."""
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -264,7 +264,7 @@ def test_create_event_token_succeeds_without_ticket_tier_for_ticketed_events(
     payload = {"name": "Test Token", "max_uses": 10, "duration": 60}
 
     # Act
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     # Assert
     assert response.status_code == 200
@@ -287,7 +287,7 @@ def test_create_event_token_succeeds_with_ticket_tier_for_ticketed_events(
     }
 
     # Act
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     # Assert
     assert response.status_code == 200
@@ -314,7 +314,7 @@ def test_create_event_token_allows_empty_ticket_tiers_for_non_ticketed_events(
     payload = {"name": "Test Token", "max_uses": 10, "duration": 60}
 
     # Act
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     # Assert
     assert response.status_code == 200
@@ -343,7 +343,7 @@ def test_create_event_token_validates_ticket_tier_belongs_to_event(
     payload = {"name": "Test Token", "ticket_tier_ids": [str(other_tier.id)]}
 
     # Act
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     # Assert
     assert response.status_code == 404  # tier not found for this event

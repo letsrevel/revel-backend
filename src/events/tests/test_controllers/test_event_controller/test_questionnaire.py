@@ -1,10 +1,10 @@
 """Tests for /events/{event_id}/questionnaire/{questionnaire_id} endpoints."""
 
+import json
 import uuid
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -90,7 +90,7 @@ def test_submit_questionnaire_success_no_auto_eval(
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
         "free_text_answers": [],
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -127,7 +127,7 @@ def test_submit_questionnaire_success_with_auto_eval(
         "status": "ready",
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -151,7 +151,7 @@ def test_submit_questionnaire_missing_mandatory_fails(
         "questionnaire_id": str(event_questionnaire.pk),
         "status": "ready",
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 400
     assert "You are missing mandatory answers" in response.json()["detail"]
 
@@ -170,7 +170,7 @@ def test_submit_missing_mandatory_does_not_burn_attempt(
         kwargs={"event_id": public_event.pk, "questionnaire_id": event_questionnaire.pk},
     )
     payload = {"questionnaire_id": str(event_questionnaire.pk), "status": "ready"}
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 400
     # Neither the submission nor the attempt-tracking row may be written.
     assert QuestionnaireSubmission.objects.count() == 0
@@ -189,7 +189,7 @@ def test_submit_questionnaire_anonymous_fails(
         "questionnaire_id": str(event_questionnaire.pk),
         "status": "ready",
     }
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
     # This should fail because the service layer expects a RevelUser, not AnonymousUser.
     # The generic exception handler catches this and returns a 400.
     assert response.status_code == 401
@@ -214,7 +214,7 @@ def test_submit_questionnaire_fails_after_deadline(
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
         "free_text_answers": [],
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "deadline has passed" in response.json()["detail"]
@@ -244,7 +244,7 @@ def test_submit_questionnaire_succeeds_before_deadline(
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
         "free_text_answers": [],
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert QuestionnaireSubmission.objects.count() == 1
@@ -272,7 +272,7 @@ def test_submit_questionnaire_succeeds_without_deadline_when_event_in_future(
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
         "free_text_answers": [],
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert QuestionnaireSubmission.objects.count() == 1
@@ -303,7 +303,7 @@ def test_submit_questionnaire_fails_when_event_start_passed(
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
         "free_text_answers": [],
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "deadline" in response.json()["detail"].lower()

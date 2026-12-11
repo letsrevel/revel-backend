@@ -1,8 +1,8 @@
 """Brand color edit/read/preview endpoints (#1149)."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -23,7 +23,7 @@ def _branding_url(organization: Organization) -> str:
 
 
 def _put_branding(client: Client, organization: Organization, body: JSON) -> tuple[int, JSON]:
-    response = client.put(_branding_url(organization), data=orjson.dumps(body), content_type="application/json")
+    response = client.put(_branding_url(organization), data=json.dumps(body), content_type="application/json")
     return response.status_code, response.json()
 
 
@@ -105,7 +105,7 @@ def test_invalid_hex_message_is_translated(organization_owner_client: Client, or
     RevelUser.objects.filter(pk=organization.owner_id).update(language="de")
 
     response = organization_owner_client.put(
-        _branding_url(organization), data=orjson.dumps({"primary_color": "nope"}), content_type="application/json"
+        _branding_url(organization), data=json.dumps({"primary_color": "nope"}), content_type="application/json"
     )
 
     assert response.status_code == 422
@@ -150,7 +150,7 @@ def test_org_edit_put_no_longer_accepts_brand_fields(
     url = reverse("api:edit_organization", kwargs={"slug": organization.slug})
     body = {"visibility": "public", "brand_primary_color": "#8C3CDD", "branding": {"primary_color": "#8C3CDD"}}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(body), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(body), content_type="application/json")
 
     assert response.status_code == 200
     organization.refresh_from_db()

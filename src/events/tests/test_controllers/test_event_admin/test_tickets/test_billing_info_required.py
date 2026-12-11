@@ -1,8 +1,8 @@
 """Tests for billing info requirement on online ticket tiers with platform fees."""
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -57,7 +57,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "stripe" in response.json()["detail"].lower()
@@ -75,7 +75,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
         assert "billing" in response.json()["detail"].lower()
@@ -94,7 +94,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -113,7 +113,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
         assert "billing" in response.json()["detail"].lower()
@@ -132,7 +132,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -149,7 +149,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["payment_method"] == "online"
@@ -169,7 +169,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Online Tier", "price": "25.00", "payment_method": "online"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
 
@@ -185,7 +185,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Offline Tier", "price": "25.00", "payment_method": "offline"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
 
@@ -198,7 +198,7 @@ class TestCreateOnlineTierBillingRequired:
         url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
         payload = {"name": "Free Tier", "price": "0.00", "payment_method": "free"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
 
@@ -226,7 +226,7 @@ class TestUpdateTierBillingRequired:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
         payload = {"payment_method": "online", "price": "25.00"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
         assert "billing" in response.json()["detail"].lower()
@@ -245,7 +245,7 @@ class TestUpdateTierBillingRequired:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
         payload = {"payment_method": "online", "price": "25.00"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["payment_method"] == "online"
@@ -268,7 +268,7 @@ class TestUpdateTierBillingRequired:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
         payload = {"payment_method": "online", "price": "25.00"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
         assert "billing" in response.json()["detail"].lower()
@@ -283,7 +283,7 @@ class TestUpdateTierBillingRequired:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
         payload = {"name": "Renamed Tier"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["name"] == "Renamed Tier"
@@ -299,7 +299,7 @@ class TestUpdateTierBillingRequired:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
         payload = {"payment_method": "offline"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
 
@@ -319,6 +319,6 @@ class TestUpdateTierBillingRequired:
         url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
         payload = {"payment_method": "online", "price": "25.00"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200

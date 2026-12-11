@@ -6,11 +6,11 @@ operations (cancel/generate/pause/resume) and template/recurrence updates.
 Shared helpers live in ``_recurring_events_helpers.py``.
 """
 
+import json
 import typing as t
 from unittest.mock import patch
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -59,7 +59,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -89,7 +89,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -120,7 +120,7 @@ class TestCreateRecurringEvent:
         # Act
         response = nonmember_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -140,7 +140,7 @@ class TestCreateRecurringEvent:
         # Act
         response = member_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -160,7 +160,7 @@ class TestCreateRecurringEvent:
         # Act
         response = client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -183,7 +183,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_staff_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -204,7 +204,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -225,7 +225,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -251,7 +251,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -279,7 +279,7 @@ class TestCreateRecurringEvent:
         # Act
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

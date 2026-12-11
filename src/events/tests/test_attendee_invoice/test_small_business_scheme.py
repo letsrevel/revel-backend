@@ -7,11 +7,11 @@ and establishment in Austria instead of a VIES-validated VAT ID; a DE organizer 
 VIES-validated USt-IdNr. (#1258: Revel's platform fee to it is reverse-charged).
 """
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.db import connection
 from django.template.loader import render_to_string
@@ -94,7 +94,7 @@ def owner_client(organization_owner_user: RevelUser) -> Client:
 def _patch(client: Client, org: Organization, data: dict[str, t.Any]) -> t.Any:
     return client.patch(
         reverse("api:update_billing_info", kwargs={"slug": org.slug}),
-        data=orjson.dumps(data),
+        data=json.dumps(data),
         content_type="application/json",
     )
 

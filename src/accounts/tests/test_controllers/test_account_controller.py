@@ -1,10 +1,10 @@
 # src/accounts/tests/test_controllers/test_account_controller.py
 """test_account_controller.py: Integration tests for the AccountController."""
 
+import json
 import typing as t
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -60,7 +60,7 @@ def test_verify_email_success(
     url = reverse("api:verify-email")
     payload = {"token": "valid.verification.token"}
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mock_verify.assert_called_once_with("valid.verification.token", return_host=None)
@@ -81,7 +81,7 @@ def test_resend_verification_email_success(
     """Test resending verification for an unverified user returns 200."""
     url = reverse("api:resend-verification-email")
     payload = {"email": unverified_user.email}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["message"] == "Verification email sent."
@@ -97,7 +97,7 @@ def test_resend_verification_email_for_verified_user(
     user.save()
     url = reverse("api:resend-verification-email")
     payload = {"email": user.email}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["message"] == "Verification email sent."
@@ -110,7 +110,7 @@ def test_resend_verification_email_nonexistent_user(mock_send_email: MagicMock, 
     """Test resending verification for a non-existent user returns 200 (security by obscurity)."""
     url = reverse("api:resend-verification-email")
     payload = {"email": "nonexistent@example.com"}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["message"] == "Verification email sent."
@@ -138,7 +138,7 @@ def test_delete_account_confirm(mock_confirm_delete: MagicMock, client: Client) 
     """Test that confirming deletion returns 200."""
     url = reverse("api:delete-account-confirm")
     payload = {"token": "valid.deletion.token"}
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["message"] == "Your account deletion has been initiated and will be processed shortly."
@@ -154,14 +154,14 @@ def test_password_reset_request(mock_send_email: MagicMock, client: Client, user
     """Test password reset request returns 200, preventing user enumeration."""
     url = reverse("api:reset-password-request")
     # Test for existing user
-    response_existing = client.post(url, data=orjson.dumps({"email": user.email}), content_type="application/json")
+    response_existing = client.post(url, data=json.dumps({"email": user.email}), content_type="application/json")
     assert response_existing.status_code == 200
     assert "will be sent" in response_existing.json()["message"]
     mock_send_email.assert_called_once()
 
     # Test for non-existing user
     response_nonexisting = client.post(
-        url, data=orjson.dumps({"email": "nosuchuser@example.com"}), content_type="application/json"
+        url, data=json.dumps({"email": "nosuchuser@example.com"}), content_type="application/json"
     )
     assert response_nonexisting.status_code == 200
     assert "will be sent" in response_nonexisting.json()["message"]
@@ -178,7 +178,7 @@ def test_password_reset_confirm(mock_reset: MagicMock, client: Client) -> None:
         "password1": "a-New-strong-password-123!",
         "password2": "a-New-strong-password-123!",
     }
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["message"] == "Password reset successfully."
@@ -196,7 +196,7 @@ def test_update_profile_success(auth_client: Client, user: RevelUser) -> None:
         "language": "en",
     }
 
-    response = auth_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -219,7 +219,7 @@ def test_update_language_success(auth_client: Client, user: RevelUser, language:
     url = reverse("api:update-language")
     payload = {"language": language}
 
-    response = auth_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
 
@@ -233,7 +233,7 @@ def test_update_language_invalid_language(auth_client: Client) -> None:
     url = reverse("api:update-language")
     payload = {"language": "ja"}  # Not in supported languages
 
-    response = auth_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
 
@@ -243,7 +243,7 @@ def test_update_language_unauthenticated(client: Client) -> None:
     url = reverse("api:update-language")
     payload = {"language": "en"}
 
-    response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 401
 
@@ -341,9 +341,9 @@ def test_register_rejects_oversized_token(
     client: Client, valid_register_payload: schema.RegisterUserSchema, turnstile_on: t.Any
 ) -> None:
     """Tokens longer than Cloudflare's 2048-char maximum fail schema validation (422)."""
-    body = orjson.loads(valid_register_payload.model_dump_json())
+    body = json.loads(valid_register_payload.model_dump_json())
     body["turnstile_token"] = "x" * 2049
     url = reverse("api:register-account")
-    response = client.post(url, data=orjson.dumps(body), content_type="application/json")
+    response = client.post(url, data=json.dumps(body), content_type="application/json")
 
     assert response.status_code == 422

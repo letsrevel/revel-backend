@@ -1,9 +1,9 @@
 """Invoice lines expose the opaque ``line_id`` only, never the Payment or TicketTier ids behind them (#1242)."""
 
+import json
 import typing as t
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -61,7 +61,7 @@ def test_patch_echoing_line_id_keeps_the_payment_and_ignores_a_stated_one(
     line["payment_id"] = str(uuid4())  # not part of the input schema: dropped
     url = reverse("api:update_attendee_invoice", kwargs={"slug": organization.slug, "invoice_id": str(invoice.id)})
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"line_items": [line]}), content_type="application/json"
+        url, data=json.dumps({"line_items": [line]}), content_type="application/json"
     )
     assert response.status_code == 200
     invoice.refresh_from_db()

@@ -3,9 +3,9 @@
 This module tests get, update, delete, send, and recipient count endpoints.
 """
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -160,7 +160,7 @@ class TestUpdateAnnouncement(TestAnnouncementCrudFixtures):
         # Act
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -197,7 +197,7 @@ class TestUpdateAnnouncement(TestAnnouncementCrudFixtures):
         # Act
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -233,7 +233,7 @@ class TestUpdateAnnouncement(TestAnnouncementCrudFixtures):
         # Act
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -273,7 +273,7 @@ class TestUpdateAnnouncement(TestAnnouncementCrudFixtures):
         # Act
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -308,7 +308,7 @@ class TestUpdateAnnouncement(TestAnnouncementCrudFixtures):
         # Act
         response = owner_client.put(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

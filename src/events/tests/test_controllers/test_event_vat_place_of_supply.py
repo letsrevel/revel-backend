@@ -8,10 +8,10 @@ Covers:
   the ``effective_vat_country`` / ``vat_country_mismatch`` detail fields.
 """
 
+import json
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.contrib.gis.geos import Point
 from django.test.client import Client
@@ -88,7 +88,7 @@ class TestVirtualEventVATPreview:
 
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Buyer GmbH",
@@ -124,7 +124,7 @@ class TestVirtualEventVATPreview:
 
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Max Mustermann",
@@ -165,7 +165,7 @@ class TestVirtualEventVATPreview:
 
         response = organization_owner_client.post(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "billing_info": {
                         "billing_name": "Buyer GmbH",
@@ -196,7 +196,7 @@ class TestEventCreatePlaceOfSupplyFields:
     """POST /organization-admin/{slug}/create-event with the new VAT fields."""
 
     @staticmethod
-    def _payload(**extra: object) -> bytes:
+    def _payload(**extra: object) -> str:
         base: dict[str, object] = {
             "name": "Virtual Summit",
             "event_type": "public",
@@ -205,7 +205,7 @@ class TestEventCreatePlaceOfSupplyFields:
             "start": timezone.now().isoformat(),
         }
         base.update(extra)
-        return orjson.dumps(base)
+        return json.dumps(base)
 
     def test_create_accepts_is_virtual_and_vat_country_code(
         self, organization_owner_client: Client, organization: Organization
@@ -283,7 +283,7 @@ class TestEventUpdatePlaceOfSupplyFields:
 
         response = organization_owner_client.put(
             url,
-            data=orjson.dumps({"is_virtual": True, "vat_country_code": "FR"}),
+            data=json.dumps({"is_virtual": True, "vat_country_code": "FR"}),
             content_type="application/json",
         )
 
@@ -302,7 +302,7 @@ class TestEventUpdatePlaceOfSupplyFields:
 
         response = organization_owner_client.put(
             url,
-            data=orjson.dumps({"vat_country_code": "XX"}),
+            data=json.dumps({"vat_country_code": "XX"}),
             content_type="application/json",
         )
 

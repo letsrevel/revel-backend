@@ -1,8 +1,8 @@
 """Tests for the event FAQ list endpoint (#1801) and If-Match on the schedule endpoint."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -20,7 +20,7 @@ def _url(event: Event) -> str:
 def _put(client: Client, event: Event, entries: list[dict[str, str]], if_match: str | None = None) -> t.Any:
     headers = None if if_match is None else {"If-Match": if_match}
     return client.put(
-        _url(event), data=orjson.dumps({"entries": entries}), content_type="application/json", headers=headers
+        _url(event), data=json.dumps({"entries": entries}), content_type="application/json", headers=headers
     )
 
 
@@ -122,12 +122,12 @@ def test_schedule_put_stale_if_match_is_412(organization_owner_client: Client, e
     etag = str(organization_owner_client.get(reverse("api:get_event_admin", kwargs={"event_id": event.pk}))["ETag"])
     first = {"sessions": [{"title": "First", "offset_minutes": 0}]}
     ok = organization_owner_client.put(
-        url, data=orjson.dumps(first), content_type="application/json", headers={"If-Match": etag}
+        url, data=json.dumps(first), content_type="application/json", headers={"If-Match": etag}
     )
     assert ok.status_code == 200, ok.content
     second = {"sessions": [{"title": "Second", "offset_minutes": 5}]}
     response = organization_owner_client.put(
-        url, data=orjson.dumps(second), content_type="application/json", headers={"If-Match": etag}
+        url, data=json.dumps(second), content_type="application/json", headers={"If-Match": etag}
     )
     assert response.status_code == 412
     event.refresh_from_db()
@@ -138,7 +138,7 @@ def test_body_without_entries_is_refused_and_keeps_the_faq(organization_owner_cl
     """A full-list replace must not read a forgotten field as "delete everything"."""
     assert _put(organization_owner_client, event, [_entry(1)]).status_code == 200
     url = reverse("api:update_event_faq", kwargs={"event_id": event.pk})
-    response = organization_owner_client.put(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 422, response.content
     event.refresh_from_db()
     assert [e["question"] for e in event.faq] == ["Question 1?"]

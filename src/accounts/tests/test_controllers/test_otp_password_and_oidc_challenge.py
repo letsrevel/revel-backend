@@ -1,11 +1,11 @@
 """2FA changes need the password; every token-issuing sign-in honours 2FA; identity recency (#1667)."""
 
+import json
 import time
 import typing as t
 from datetime import timedelta
 from unittest.mock import patch
 
-import orjson
 import pyotp
 import pytest
 from django.core.cache import cache
@@ -35,7 +35,7 @@ def _clean_cache(settings: t.Any) -> t.Generator[None]:
 
 
 def _post(client: Client, name: str, data: dict[str, str]) -> t.Any:
-    return client.post(reverse(f"api:{name}"), data=orjson.dumps(data), content_type="application/json")
+    return client.post(reverse(f"api:{name}"), data=json.dumps(data), content_type="application/json")
 
 
 def _good(user: RevelUser) -> str:

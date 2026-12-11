@@ -3,10 +3,10 @@
 An existing row that already breaks the minimum stays editable for other fields.
 """
 
+import json
 import typing as t
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -40,7 +40,7 @@ def _online_tier(event: Event, price: str = "10.00", **extra: t.Any) -> TicketTi
 
 def _put(client: Client, tier: TicketTier, payload: dict[str, t.Any]) -> t.Any:
     url = reverse("api:update_ticket_tier", kwargs={"event_id": tier.event_id, "tier_id": tier.pk})
-    return client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    return client.put(url, data=json.dumps(payload), content_type="application/json")
 
 
 def test_the_unchanged_online_method_is_no_stripe_check(organization_owner_client: Client, event: Event) -> None:
@@ -90,7 +90,7 @@ def test_a_price_below_the_minimum_on_an_online_tier_is_refused(
     response = _put(organization_owner_client, tier, {"price": "0.50"})
 
     assert response.status_code == 400
-    assert "price" in orjson.dumps(response.json()).decode()
+    assert "price" in json.dumps(response.json())
     tier.refresh_from_db()
     assert tier.price == Decimal("10.00")
 

@@ -1,12 +1,12 @@
 """Permission gates on event-admin actions that reach beyond the base permission."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
-import orjson
 import pytest
 from django.test import RequestFactory
 from django.test.client import Client
@@ -144,7 +144,7 @@ def test_edit_event_series_pass_links_requires_edit_event_series(
         "series_pass_links": [{"series_pass_id": str(pass_for_event.id), "tier_id": str(ticket_tier.id)}],
     }
 
-    response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403, response.content
     assert not SeriesPassTierLink.objects.filter(series_pass=pass_for_event).exists()
@@ -157,9 +157,7 @@ def test_edit_event_without_series_pass_links_needs_only_edit_event(
     client = _staff_client(organization, organization_staff_user, edit_event=True, edit_event_series=False)
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
 
-    response = client.put(
-        url, data=orjson.dumps({"name": f"Renamed {uuid4().hex[:6]}"}), content_type="application/json"
-    )
+    response = client.put(url, data=json.dumps({"name": f"Renamed {uuid4().hex[:6]}"}), content_type="application/json")
 
     assert response.status_code == 200, response.content
 
@@ -183,7 +181,7 @@ def test_create_event_series_pass_links_requires_edit_event_series(
     url = reverse("api:create_event", kwargs={"slug": organization.slug})
 
     response = client.post(
-        url, data=orjson.dumps(_create_event_payload(pass_for_event, ticket_tier)), content_type="application/json"
+        url, data=json.dumps(_create_event_payload(pass_for_event, ticket_tier)), content_type="application/json"
     )
 
     assert response.status_code == 403, response.content
@@ -201,7 +199,7 @@ def test_create_event_with_series_pass_links_allowed_with_edit_event_series(
     url = reverse("api:create_event", kwargs={"slug": organization.slug})
 
     response = client.post(
-        url, data=orjson.dumps(_create_event_payload(pass_for_event, ticket_tier)), content_type="application/json"
+        url, data=json.dumps(_create_event_payload(pass_for_event, ticket_tier)), content_type="application/json"
     )
 
     # The gate must not refuse; the payload's own validity is outside this test's concern.
@@ -223,7 +221,7 @@ def test_edit_event_series_pass_links_allowed_with_edit_event_series(
         "series_pass_links": [{"series_pass_id": str(pass_for_event.id), "tier_id": str(ticket_tier.id)}],
     }
 
-    response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
 

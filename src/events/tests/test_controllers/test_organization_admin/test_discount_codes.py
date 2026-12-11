@@ -9,10 +9,10 @@ Tests cover:
 - Permission checks (owner, staff with manage_tickets, staff without, non-staff)
 """
 
+import json
 import uuid
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -285,7 +285,7 @@ class TestCreateDiscountCode:
             "discount_value": "15.00",
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -306,7 +306,7 @@ class TestCreateDiscountCode:
             "max_uses_per_user": 3,
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -334,7 +334,7 @@ class TestCreateDiscountCode:
             "tier_ids": [str(event_ticket_tier.id)],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -355,7 +355,7 @@ class TestCreateDiscountCode:
             "discount_value": "5.00",
         }
 
-        response = manage_tickets_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = manage_tickets_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
 
@@ -368,7 +368,7 @@ class TestCreateDiscountCode:
             "discount_value": "5.00",
         }
 
-        response = member_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = member_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 403
 
@@ -475,7 +475,7 @@ class TestUpdateDiscountCode:
         )
         payload = {"discount_value": "35.00"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -496,7 +496,7 @@ class TestUpdateDiscountCode:
         )
         payload = {"is_active": False}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["is_active"] is False
@@ -521,7 +521,7 @@ class TestUpdateDiscountCode:
             "tier_ids": [str(event_ticket_tier.id)],
         }
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()
@@ -536,7 +536,7 @@ class TestUpdateDiscountCode:
         )
         payload = {"discount_value": "10.00"}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 404
 
@@ -553,7 +553,7 @@ class TestUpdateDiscountCode:
         )
         payload = {"max_uses": 50}
 
-        response = manage_tickets_staff_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = manage_tickets_staff_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["max_uses"] == 50
@@ -696,7 +696,7 @@ class TestTierScopedFixedCurrency:
             "tier_ids": [str(usd_tier.id)],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         assert response.json()["currency"] == "USD"
@@ -717,7 +717,7 @@ class TestTierScopedFixedCurrency:
             "tier_ids": [str(usd_tier.id), str(event_ticket_tier.id)],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert not DiscountCode.objects.filter(code="MIXED").exists()
@@ -735,7 +735,7 @@ class TestTierScopedFixedCurrency:
             "tier_ids": [str(usd_tier.id)],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -751,7 +751,7 @@ class TestTierScopedFixedCurrency:
             "tier_ids": [str(uuid.uuid4())],
         }
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         assert "do not belong to this organization" in response.json()["detail"]
@@ -767,7 +767,7 @@ class TestTierScopedFixedCurrency:
         url = reverse("api:update_discount_code", kwargs={"slug": organization.slug, "code_id": dc_fixed.id})
         payload = {"discount_type": "fixed_amount", "currency": None, "tier_ids": [str(usd_tier.id)]}
 
-        response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert response.json()["currency"] == "USD"
@@ -786,7 +786,7 @@ class TestTierScopedFixedCurrency:
         url = reverse("api:update_discount_code", kwargs={"slug": organization.slug, "code_id": dc_fixed.id})
 
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"is_active": False}), content_type="application/json"
+            url, data=json.dumps({"is_active": False}), content_type="application/json"
         )
 
         assert response.status_code == 200

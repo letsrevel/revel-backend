@@ -1,6 +1,7 @@
 """Tests for event direct invitation management endpoints."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -27,7 +28,7 @@ def test_create_direct_invitations_for_existing_users(
         "tier_id": str(tier.id),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -54,7 +55,7 @@ def test_create_direct_invitations_for_non_existing_users(organization_owner_cli
         "tier_id": str(tier.id),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -86,7 +87,7 @@ def test_create_direct_invitations_mixed_users(
         "tier_id": str(tier.id),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -113,7 +114,7 @@ def test_create_direct_invitations_requires_permission(
         "tier_id": str(tier.id),
     }
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 403
 
 

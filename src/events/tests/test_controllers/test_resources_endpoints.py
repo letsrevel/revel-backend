@@ -1,6 +1,6 @@
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.client import Client
@@ -416,7 +416,7 @@ class TestAdminResourceEndpoints:
             "api:update_organization_resource", kwargs={"slug": organization.slug, "resource_id": public_resource.id}
         )
         payload = {"name": "Updated by Admin", "event_ids": []}  # Update name and remove M2M links
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
         public_resource.refresh_from_db()
         assert public_resource.name == "Updated by Admin"
@@ -445,7 +445,7 @@ class TestAdminResourceEndpoints:
             kwargs={"slug": organization.slug, "resource_id": public_resource.id},
         )
         payload = {"link": "https://example.com"}  # invalid for a TEXT resource
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
         # Global Django ValidationError handler shape: {"errors": {field: [...]}}.

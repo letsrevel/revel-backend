@@ -1,6 +1,7 @@
 """Structured buyer address editing on attendee invoices (PATCH .../attendee-invoices/{id})."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -33,7 +34,7 @@ class TestUpdateAttendeeInvoiceAddressEndpoint:
         )
         response = organization_owner_client.patch(
             url,
-            data=orjson.dumps(
+            data=json.dumps(
                 {
                     "buyer_address_line1": "Hauptstr. 1",
                     "buyer_postal_code": "10115",
@@ -66,7 +67,7 @@ class TestUpdateAttendeeInvoiceAddressEndpoint:
             kwargs={"slug": organization.slug, "invoice_id": str(invoice.id)},
         )
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"buyer_country_code": "ZZ"}), content_type="application/json"
+            url, data=json.dumps({"buyer_country_code": "ZZ"}), content_type="application/json"
         )
         assert response.status_code == 422
 
@@ -84,7 +85,7 @@ class TestUpdateAttendeeInvoiceAddressEndpoint:
             kwargs={"slug": organization.slug, "invoice_id": str(invoice.id)},
         )
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"buyer_city": "Berlin"}), content_type="application/json"
+            url, data=json.dumps({"buyer_city": "Berlin"}), content_type="application/json"
         )
         assert response.status_code == 409
 
@@ -117,7 +118,7 @@ class TestUpdateAttendeeInvoiceAddressLimits:
             kwargs={"slug": organization.slug, "invoice_id": str(invoice.id)},
         )
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({field: "x" * (limit + 1)}), content_type="application/json"
+            url, data=json.dumps({field: "x" * (limit + 1)}), content_type="application/json"
         )
         assert response.status_code == 422
         assert field in response.content.decode()
@@ -135,7 +136,7 @@ class TestUpdateAttendeeInvoiceAddressLimits:
             kwargs={"slug": organization.slug, "invoice_id": str(invoice.id)},
         )
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"buyer_city": "  Berlin  "}), content_type="application/json"
+            url, data=json.dumps({"buyer_city": "  Berlin  "}), content_type="application/json"
         )
         assert response.status_code == 200
         assert response.json()["buyer_city"] == "Berlin"

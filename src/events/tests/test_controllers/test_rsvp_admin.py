@@ -1,6 +1,7 @@
 """Tests for RSVP admin endpoints."""
 
-import orjson
+import json
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -165,7 +166,7 @@ def test_create_rsvp_by_owner(organization_owner_client: Client, event: Event, m
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": "yes"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -186,7 +187,7 @@ def test_create_rsvp_by_staff_with_permission(
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": "maybe"}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -206,7 +207,7 @@ def test_create_rsvp_by_staff_without_permission(
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": "yes"}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -217,7 +218,7 @@ def test_create_rsvp_unauthorized(member_client: Client, event: Event) -> None:
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(user.id), "status": "yes"}
 
-    response = member_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = member_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403  # Event is visible but user lacks permission
 
@@ -230,7 +231,7 @@ def test_create_rsvp_updates_existing(organization_owner_client: Client, event: 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(member_user.id), "status": "yes"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -250,7 +251,7 @@ def test_create_rsvp_nonexistent_user(organization_owner_client: Client, event: 
     url = reverse("api:create_rsvp", kwargs={"event_id": event.pk})
     payload = {"user_id": str(fake_user_id), "status": "yes"}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -265,7 +266,7 @@ def test_update_rsvp_by_owner(organization_owner_client: Client, event: Event, m
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": "no"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -285,7 +286,7 @@ def test_update_rsvp_by_staff_with_permission(
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": "yes"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -307,7 +308,7 @@ def test_update_rsvp_by_staff_without_permission(
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": "no"}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -319,7 +320,7 @@ def test_update_rsvp_unauthorized(member_client: Client, event: Event, member_us
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
     payload = {"status": "no"}
 
-    response = member_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = member_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -332,7 +333,7 @@ def test_update_rsvp_not_found(organization_owner_client: Client, event: Event) 
     url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": fake_rsvp_id})
     payload = {"status": "no"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 

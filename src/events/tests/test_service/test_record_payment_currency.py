@@ -5,9 +5,9 @@ amounts, and the revenue report buckets by ``payment.currency`` — a mismatched
 row corrupts MRR silently and makes the two reports disagree.
 """
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -130,7 +130,7 @@ class TestRecordPaymentCurrency:
 
         response = owner_client.post(
             url,
-            data=orjson.dumps({"amount": "1200.00", "currency": "JPY"}),
+            data=json.dumps({"amount": "1200.00", "currency": "JPY"}),
             content_type="application/json",
         )
         assert response.status_code == 400, response.content

@@ -6,7 +6,8 @@ detection degenerated into single-seat runs and ``pick_best_available`` could
 never find an adjacent pair on a user-built venue (every 2+ hold 409'd).
 """
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -37,7 +38,7 @@ def test_editor_built_sector_gets_adjacent_pair_from_best_available(
             for num in (1, 2, 3, 4)
         ]
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 201, response.content
 
     event.venue = venue

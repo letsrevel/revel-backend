@@ -1,10 +1,10 @@
 """Personal membership invitations: staff invite an account, the account becomes a member by accepting."""
 
 import datetime as dt
+import json
 import typing as t
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -42,7 +42,7 @@ def _list_url(org: Organization) -> str:
 def _invite(client: Client, org: Organization, user: RevelUser, tier: MembershipTier) -> t.Any:
     return client.post(
         _list_url(org),
-        data=orjson.dumps({"user_id": str(user.pk), "tier_id": str(tier.pk)}),
+        data=json.dumps({"user_id": str(user.pk), "tier_id": str(tier.pk)}),
         content_type="application/json",
     )
 
@@ -339,7 +339,7 @@ class TestListAndRevoke:
         assert data["count"] == 1
         row = data["results"][0]
         assert row["invitee_display_name"] == (nonmember_user.preferred_name or nonmember_user.get_full_name())
-        assert nonmember_user.email not in orjson.dumps(data).decode()
+        assert nonmember_user.email not in json.dumps(data)
 
     def test_revoke_removes_invitation_and_blocks_accept(
         self,
@@ -545,7 +545,7 @@ class TestGenericTokenRoutesIgnoreInvitations:
 
         assert (
             organization_owner_client.put(
-                update, data=orjson.dumps({"max_uses": 50}), content_type="application/json"
+                update, data=json.dumps({"max_uses": 50}), content_type="application/json"
             ).status_code
             == 404
         )

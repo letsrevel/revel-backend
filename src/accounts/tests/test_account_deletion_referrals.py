@@ -10,12 +10,12 @@ These tests cover the repro, the force-confirmation contract, and the cleanup
 service's retention rules.
 """
 
+import json
 import typing as t
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.conf import settings
 from django.test import Client
@@ -262,7 +262,7 @@ def test_confirm_endpoint_returns_409_payload_and_keeps_the_token(
     token = _deletion_token(referrer)
     url = reverse("api:delete-account-confirm")
 
-    response = client.post(url, data=orjson.dumps({"token": token}), content_type="application/json")
+    response = client.post(url, data=json.dumps({"token": token}), content_type="application/json")
 
     assert response.status_code == 409
     body = response.json()
@@ -274,7 +274,7 @@ def test_confirm_endpoint_returns_409_payload_and_keeps_the_token(
     assert "22.00" in body["detail"]
 
     # Token not burned: the same token is still accepted on the forced re-submit.
-    forced = client.post(url, data=orjson.dumps({"token": token, "force": True}), content_type="application/json")
+    forced = client.post(url, data=json.dumps({"token": token, "force": True}), content_type="application/json")
     assert forced.status_code == 200
 
 

@@ -5,11 +5,11 @@ stop Stripe billing, so the admin confirmation dialogs need to know whether one
 exists. See issue #805.
 """
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -191,7 +191,7 @@ class TestSingleMemberSubscription:
 
         url = reverse("api:update_organization_member", kwargs={"slug": organization.slug, "user_id": member_user.id})
         response = organization_owner_client.put(
-            url, data=orjson.dumps({"status": "paused"}), content_type="application/json"
+            url, data=json.dumps({"status": "paused"}), content_type="application/json"
         )
 
         assert response.status_code == 200, response.content

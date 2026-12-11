@@ -1,9 +1,9 @@
 """Endpoint tests for EventAdminWaitlistOffersController."""
 
 import datetime as dt
+import json
 import uuid
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -52,7 +52,7 @@ def test_patch_waitlist_settings_updates_fields(organization_owner_client: Clien
         "waitlist_batch_size": 5,
         "waitlist_lottery_mode": True,
     }
-    response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200, response.content
     event.refresh_from_db()
     assert event.waitlist_open is True
@@ -63,7 +63,7 @@ def test_patch_waitlist_settings_updates_fields(organization_owner_client: Clien
 
 def test_patch_waitlist_settings_empty_payload_is_noop(organization_owner_client: Client, event: Event) -> None:
     url = reverse("api:update_waitlist_settings", kwargs={"event_id": event.pk})
-    response = organization_owner_client.patch(url, data=orjson.dumps({}), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps({}), content_type="application/json")
     assert response.status_code == 200, response.content
     event.refresh_from_db()
     assert event.waitlist_open is False
@@ -86,7 +86,7 @@ def test_patch_waitlist_settings_closing_revokes_pending_offers(
     url = reverse("api:update_waitlist_settings", kwargs={"event_id": event.pk})
     response = organization_owner_client.patch(
         url,
-        data=orjson.dumps({"waitlist_open": False}),
+        data=json.dumps({"waitlist_open": False}),
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
@@ -101,7 +101,7 @@ def test_patch_waitlist_settings_invalid_window_returns_validation_error(
     # 30 minutes < the 1-hour minimum enforced by Event.clean()
     response = organization_owner_client.patch(
         url,
-        data=orjson.dumps({"waitlist_time_window": "PT30M"}),
+        data=json.dumps({"waitlist_time_window": "PT30M"}),
         content_type="application/json",
     )
     assert response.status_code in (400, 422)

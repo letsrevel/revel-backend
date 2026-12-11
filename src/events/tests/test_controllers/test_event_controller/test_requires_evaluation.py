@@ -1,9 +1,9 @@
 """Tests for requires_evaluation flag on questionnaire submission and creation."""
 
+import json
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -63,7 +63,7 @@ def test_submit_no_eval_questionnaire_skips_evaluation_task(
         "status": "ready",
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
     }
-    response = nonmember_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert QuestionnaireSubmission.objects.count() == 1

@@ -1,11 +1,11 @@
 """Tests for /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}[/submit]."""
 
+import json
 import typing as t
 import uuid
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -81,7 +81,7 @@ def _submit_url(organization: Organization, questionnaire_id: uuid.UUID) -> str:
     )
 
 
-def _payload(questionnaire: Questionnaire, status: str = "ready", answer: bool = True) -> bytes:
+def _payload(questionnaire: Questionnaire, status: str = "ready", answer: bool = True) -> str:
     body: dict[str, t.Any] = {"questionnaire_id": str(questionnaire.pk), "status": status}
     if answer:
         mcq = questionnaire.multiplechoicequestion_questions.first()
@@ -89,7 +89,7 @@ def _payload(questionnaire: Questionnaire, status: str = "ready", answer: bool =
         option = mcq.options.first()
         assert option is not None
         body["multiple_choice_answers"] = [{"question_id": str(mcq.id), "options_id": [str(option.id)]}]
-    return orjson.dumps(body)
+    return json.dumps(body)
 
 
 def _ready_submission(
@@ -591,11 +591,11 @@ def test_submit_with_token_verifies_it(
     membership_questionnaire: Questionnaire,
     turnstile_on: t.Any,
 ) -> None:
-    body = orjson.loads(_payload(membership_questionnaire))
+    body = json.loads(_payload(membership_questionnaire))
     body["turnstile_token"] = "tok"
     response = nonmember_client.post(
         _submit_url(organization, membership_questionnaire.pk),
-        data=orjson.dumps(body),
+        data=json.dumps(body),
         content_type="application/json",
         REMOTE_ADDR="9.9.9.9",
     )
@@ -649,11 +649,11 @@ def test_submit_with_rejected_token_returns_400(
     membership_questionnaire: Questionnaire,
     turnstile_on: t.Any,
 ) -> None:
-    body = orjson.loads(_payload(membership_questionnaire))
+    body = json.loads(_payload(membership_questionnaire))
     body["turnstile_token"] = "bad"
     response = nonmember_client.post(
         _submit_url(organization, membership_questionnaire.pk),
-        data=orjson.dumps(body),
+        data=json.dumps(body),
         content_type="application/json",
     )
     assert response.status_code == 400

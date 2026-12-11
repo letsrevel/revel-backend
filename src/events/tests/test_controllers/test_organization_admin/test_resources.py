@@ -1,6 +1,7 @@
 """Tests for organization admin resource endpoints (event series, events)."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -19,7 +20,7 @@ def test_create_event_series_by_owner(organization_owner_client: Client, organiz
     url = reverse("api:create_event_series", kwargs={"slug": organization.slug})
     payload = {"name": "New Event Series", "description": "A series of events."}
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -39,7 +40,7 @@ def test_create_event_series_by_staff_with_permission(
     url = reverse("api:create_event_series", kwargs={"slug": organization.slug})
     payload = {"name": "Staff-Created Series", "description": "Created by staff."}
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -57,7 +58,7 @@ def test_create_event_series_by_staff_without_permission(
 
     url = reverse("api:create_event_series", kwargs={"slug": organization.slug})
     payload = {"name": "This should not be created", "description": "This should fail."}
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -74,7 +75,7 @@ def test_create_event_series_by_unauthorized_users(
     url = reverse("api:create_event_series", kwargs={"slug": organization.slug})
     payload = {"name": "Unauthorized Series", "description": "This should fail."}
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == expected_status_code
 
 
@@ -96,7 +97,7 @@ def test_create_event_by_owner(organization_owner_client: Client, organization: 
         "start": timezone.now().timestamp(),
     }
 
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -127,7 +128,7 @@ def test_create_event_by_staff_with_permission(
         "start": timezone.now().timestamp(),
     }
 
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -149,7 +150,7 @@ def test_create_event_by_staff_without_permission(
         "description": "This should fail.",
         "start": timezone.now().timestamp(),
     }
-    response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -166,5 +167,5 @@ def test_create_event_by_unauthorized_users(
     url = reverse("api:create_event", kwargs={"slug": organization.slug})
     payload = {"name": "Unauthorized Event", "description": "This should fail.", "start": timezone.now().timestamp()}
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == expected_status_code

@@ -1,8 +1,8 @@
 """Tests for questionnaire event and event series assignment operations."""
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -32,7 +32,7 @@ def test_replace_events_success(
     payload = {"event_ids": [str(event.id), str(public_event.id)]}
 
     url = reverse("api:replace_questionnaire_events", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
 
@@ -64,7 +64,7 @@ def test_replace_events_response_hides_kept_template(
 
     url = reverse("api:replace_questionnaire_events", kwargs={"org_questionnaire_id": org_questionnaire.id})
     payload = {"event_ids": [str(event.id)]}
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert {e["id"] for e in response.json()["events"]} == {str(event.id)}
@@ -109,7 +109,7 @@ def test_replace_events_invalid_event(organization: Organization, organization_o
     payload = {"event_ids": [str(uuid4())]}
 
     url = reverse("api:replace_questionnaire_events", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -136,7 +136,7 @@ def test_replace_events_wrong_organization(
     payload = {"event_ids": [str(other_event.id)]}
 
     url = reverse("api:replace_questionnaire_events", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -149,7 +149,7 @@ def test_replace_events_permission_denied(organization: Organization, nonmember_
     payload: dict[str, list[str]] = {"event_ids": []}
 
     url = reverse("api:replace_questionnaire_events", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = nonmember_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -264,7 +264,7 @@ def test_replace_event_series_success(
     payload = {"event_series_ids": [str(event_series.id), str(other_series.id)]}
 
     url = reverse("api:replace_questionnaire_event_series", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
 
@@ -286,7 +286,7 @@ def test_replace_event_series_invalid_series(organization: Organization, organiz
     payload = {"event_series_ids": [str(uuid4())]}
 
     url = reverse("api:replace_questionnaire_event_series", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -305,7 +305,7 @@ def test_replace_event_series_wrong_organization(
     payload = {"event_series_ids": [str(other_series.id)]}
 
     url = reverse("api:replace_questionnaire_event_series", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
 
@@ -318,7 +318,7 @@ def test_replace_event_series_permission_denied(organization: Organization, nonm
     payload: dict[str, list[str]] = {"event_series_ids": []}
 
     url = reverse("api:replace_questionnaire_event_series", kwargs={"org_questionnaire_id": org_questionnaire.id})
-    response = nonmember_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = nonmember_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 

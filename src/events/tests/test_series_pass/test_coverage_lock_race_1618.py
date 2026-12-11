@@ -9,11 +9,11 @@ refuses.
 lock waits, which the rollback-wrapped default ``django_db`` transaction (one connection) cannot provide.
 """
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
@@ -204,7 +204,7 @@ def test_an_event_edit_with_new_links_locks_the_pass_and_the_tier_before_the_eve
     with CaptureQueriesContext(connection) as ctx:
         response = client.put(
             reverse("api:edit_event", kwargs={"event_id": event.pk}),
-            data=orjson.dumps(body),
+            data=json.dumps(body),
             content_type="application/json",
         )
 

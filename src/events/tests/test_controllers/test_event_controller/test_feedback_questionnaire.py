@@ -6,10 +6,10 @@ Tests cover:
 - GET /events/{event_id}/my-status including feedback_questionnaires field
 """
 
+import json
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -337,7 +337,7 @@ class TestSubmitFeedbackQuestionnaire:
             "status": "ready",
             "multiple_choice_answers": [{"question_id": str(mcq.pk), "options_id": [str(option.pk)]}],
         }
-        response = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
 
     def test_fails_when_user_not_attended(
@@ -365,7 +365,7 @@ class TestSubmitFeedbackQuestionnaire:
                 {"question_id": str(mcq.pk), "options_id": [str(option.pk)]}  # type: ignore[union-attr]
             ],
         }
-        response = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 403
         assert "events you attended" in response.json()["detail"]
 
@@ -404,7 +404,7 @@ class TestSubmitFeedbackQuestionnaire:
                 {"question_id": str(mcq.pk), "options_id": [str(option.pk)]}  # type: ignore[union-attr]
             ],
         }
-        response = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert QuestionnaireSubmission.objects.count() == 1
@@ -450,7 +450,7 @@ class TestSubmitFeedbackQuestionnaire:
                 {"question_id": str(mcq.pk), "options_id": [str(option.pk)]}  # type: ignore[union-attr]
             ],
         }
-        response = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         # Should succeed because deadline check is skipped for feedback
         assert response.status_code == 200
@@ -491,7 +491,7 @@ class TestSubmitFeedbackQuestionnaire:
             ],
         }
 
-        response = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
 
         # Check EventQuestionnaireSubmission was created
@@ -538,11 +538,11 @@ class TestSubmitFeedbackQuestionnaire:
         }
 
         # First submission
-        response1 = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response1 = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response1.status_code == 200
 
         # Second submission should fail with 403
-        response2 = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response2 = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response2.status_code == 403
         assert "already submitted" in response2.json()["detail"]
 
@@ -582,7 +582,7 @@ class TestSubmitFeedbackQuestionnaire:
             ],
         }
 
-        response = feedback_test_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
         assert response.status_code == 200
 
         # Should NOT create EventQuestionnaireSubmission for draft

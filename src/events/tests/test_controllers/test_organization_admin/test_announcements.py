@@ -4,9 +4,9 @@ This module tests the announcement list and create endpoints, plus permission ch
 For CRUD operations (get, update, delete, send), see test_announcements_crud.py.
 """
 
+import json
 from datetime import timedelta
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -328,7 +328,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -356,7 +356,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -383,7 +383,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -409,7 +409,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -434,7 +434,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -460,7 +460,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -485,7 +485,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = staff_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -510,7 +510,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = staff_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -536,7 +536,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 
@@ -578,7 +578,7 @@ class TestCreateAnnouncement(TestAnnouncementControllerFixtures):
         # Act
         response = owner_client.post(
             url,
-            data=orjson.dumps(payload),
+            data=json.dumps(payload),
             content_type="application/json",
         )
 

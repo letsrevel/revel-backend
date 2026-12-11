@@ -7,10 +7,10 @@ pipeline has its own dedicated tests.
 """
 
 import datetime as dt
+import json
 import uuid
 from unittest import mock
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -125,7 +125,7 @@ def test_admin_create_rsvp_yes_to_no_enqueues(
     payload = {"user_id": str(member_user.pk), "status": "no"}
 
     with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_called_once_with(event.id)
@@ -143,7 +143,7 @@ def test_admin_create_rsvp_no_prior_does_not_enqueue(
     payload = {"user_id": str(member_user.pk), "status": "no"}
 
     with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_not_called()
@@ -162,7 +162,7 @@ def test_admin_update_rsvp_yes_to_no_enqueues(
     payload = {"status": "no"}
 
     with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_called_once_with(event.id)
@@ -217,7 +217,7 @@ def test_admin_update_rsvp_no_to_yes_does_not_enqueue(
     payload = {"status": "yes"}
 
     with mock.patch("events.service.rsvp_admin_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_not_called()
@@ -241,7 +241,7 @@ def test_update_event_capacity_increase_enqueues(
     payload = {"max_attendees": 10, "visibility": event.visibility}
 
     with mock.patch("events.service.event_update_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_called_once_with(event.id)
@@ -260,7 +260,7 @@ def test_update_event_capacity_unchanged_does_not_enqueue(
     payload = {"max_attendees": 5, "visibility": event.visibility}
 
     with mock.patch("events.service.event_update_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_not_called()
@@ -279,7 +279,7 @@ def test_update_event_capacity_decrease_does_not_enqueue(
     payload = {"max_attendees": 5, "visibility": event.visibility}
 
     with mock.patch("events.service.event_update_service.enqueue_waitlist_processing") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_not_called()
@@ -358,7 +358,7 @@ def test_update_event_waitlist_open_true_to_false_revokes(
     payload = {"waitlist_open": False, "visibility": event.visibility}
 
     with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_called_once_with(event.id)
@@ -376,7 +376,7 @@ def test_update_event_waitlist_open_false_to_true_does_not_revoke(
     payload = {"waitlist_open": True, "visibility": event.visibility}
 
     with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as mocked:
-        response = owner_jwt_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     mocked.assert_not_called()

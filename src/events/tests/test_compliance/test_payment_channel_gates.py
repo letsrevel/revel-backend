@@ -4,11 +4,11 @@ Only the online channel is blocked, and only for events held in Italy. Offline a
 at-the-door payments (confirmed by the organizer) keep working exactly as before.
 """
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -67,7 +67,7 @@ def _tier(event: Event, **kwargs: t.Any) -> TicketTier:
 
 def _create_tier(client: Client, event: Event, payload: dict[str, t.Any]) -> t.Any:
     url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
-    return client.post(url, data=orjson.dumps({"name": "New tier", **payload}), content_type="application/json")
+    return client.post(url, data=json.dumps({"name": "New tier", **payload}), content_type="application/json")
 
 
 def _buy(event: Event, tier: TicketTier, user: RevelUser) -> t.Any:

@@ -1,10 +1,10 @@
 """Exception handlers for the API."""
 
+import json
 import traceback
 import typing as t
 from copy import deepcopy
 
-import orjson
 import structlog
 from django.conf import settings
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
@@ -47,7 +47,7 @@ def handle_general_exception(request: HttpRequest, exc: Exception | t.Type[Excep
     json_payload = None
     if request.method in ("POST", "PUT", "PATCH") and request.headers.get("Content-Type") == "application/json":
         try:
-            json_payload = obfuscate(orjson.loads(request.body))
+            json_payload = obfuscate(json.loads(request.body))
         except Exception:  # pragma: no cover
             json_payload = None
 

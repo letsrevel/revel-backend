@@ -1,8 +1,8 @@
 """Tests for event admin core endpoints (update, status, media, delete, duplicate, slug)."""
 
+import json
 from io import BytesIO
 
-import orjson
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test.client import Client
@@ -25,7 +25,7 @@ def test_update_event_by_owner(organization_owner_client: Client, event: Event) 
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     payload = {"name": "New Name by Owner", "visibility": "private"}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -43,7 +43,7 @@ def test_update_event_open_ended_flag(organization_owner_client: Client, event: 
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     payload = {"is_open_ended": True}
 
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert response.json()["is_open_ended"] is True
@@ -58,7 +58,7 @@ def test_update_event_by_staff_with_permission(organization_staff_client: Client
     # The default permission map for staff gives edit_event=True
     payload = {"name": "Updated by Staff", "description": "Staff was here.", "visibility": event.visibility}
 
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event.refresh_from_db()
@@ -78,7 +78,7 @@ def test_update_event_by_staff_without_permission(
 
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     payload = {"name": "This update should fail", "visibility": "public"}
-    response = organization_staff_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -94,7 +94,7 @@ def test_update_event_by_unauthorized_users(
     url = reverse("api:edit_event", kwargs={"event_id": public_event.pk})
     payload = {"name": "This should fail", "visibility": "public"}
 
-    response = client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.put(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == expected_status_code
 
 
@@ -109,7 +109,7 @@ def test_update_occurrence_real_edit_marks_modified(organization_owner_client: C
     payload = {"name": "Genuinely Changed", "visibility": event.visibility}
 
     # Act
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     # Assert
     assert response.status_code == 200
@@ -135,7 +135,7 @@ def test_update_occurrence_noop_put_does_not_mark_modified(organization_owner_cl
     payload = {"name": event.name, "visibility": event.visibility}
 
     # Act
-    response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     # Assert
     assert response.status_code == 200
@@ -518,7 +518,7 @@ def test_edit_slug_by_owner(organization_owner_client: Client, event: Event) -> 
     url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
     payload = {"slug": "custom-event-slug"}
 
-    response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     data = response.json()
@@ -535,7 +535,7 @@ def test_edit_slug_by_staff_with_permission(
     url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
     payload = {"slug": "staff-edited-slug"}
 
-    response = organization_staff_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200, response.content
     event.refresh_from_db()
@@ -555,7 +555,7 @@ def test_edit_slug_by_staff_without_permission(
     url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
     payload = {"slug": "should-fail"}
 
-    response = organization_staff_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_staff_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 403
 
@@ -573,7 +573,7 @@ def test_edit_slug_conflict(organization_owner_client: Client, event: Event, org
     url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
     payload = {"slug": "taken-slug"}
 
-    response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "already exists" in response.json()["detail"]
@@ -585,7 +585,7 @@ def test_edit_slug_same_slug_allowed(organization_owner_client: Client, event: E
     url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
     payload = {"slug": original_slug}
 
-    response = organization_owner_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     event.refresh_from_db()
@@ -598,25 +598,25 @@ def test_edit_slug_invalid_format(organization_owner_client: Client, event: Even
 
     # Test uppercase
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "Invalid-Slug"}), content_type="application/json"
+        url, data=json.dumps({"slug": "Invalid-Slug"}), content_type="application/json"
     )
     assert response.status_code == 422
 
     # Test spaces
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "invalid slug"}), content_type="application/json"
+        url, data=json.dumps({"slug": "invalid slug"}), content_type="application/json"
     )
     assert response.status_code == 422
 
     # Test special characters
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "invalid_slug!"}), content_type="application/json"
+        url, data=json.dumps({"slug": "invalid_slug!"}), content_type="application/json"
     )
     assert response.status_code == 422
 
     # Test leading hyphen
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "-invalid-slug"}), content_type="application/json"
+        url, data=json.dumps({"slug": "-invalid-slug"}), content_type="application/json"
     )
     assert response.status_code == 422
 
@@ -627,19 +627,19 @@ def test_edit_slug_valid_formats(organization_owner_client: Client, event: Event
 
     # Simple slug
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "simple"}), content_type="application/json"
+        url, data=json.dumps({"slug": "simple"}), content_type="application/json"
     )
     assert response.status_code == 200
 
     # With numbers
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "event2024"}), content_type="application/json"
+        url, data=json.dumps({"slug": "event2024"}), content_type="application/json"
     )
     assert response.status_code == 200
 
     # With hyphens
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "my-cool-event"}), content_type="application/json"
+        url, data=json.dumps({"slug": "my-cool-event"}), content_type="application/json"
     )
     assert response.status_code == 200
 
@@ -655,7 +655,7 @@ def test_edit_slug_by_unauthorized_users(
     url = reverse("api:edit_event_slug", kwargs={"event_id": public_event.pk})
     payload = {"slug": "unauthorized-slug"}
 
-    response = client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == expected_status_code
 

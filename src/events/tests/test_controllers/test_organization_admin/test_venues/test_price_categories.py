@@ -1,8 +1,8 @@
 """Tests for venue price category CRUD endpoints."""
 
+import json
 import uuid
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -55,7 +55,7 @@ class TestPriceCategoryManagement:
         url = reverse("api:create_venue_price_category", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "Premium", "color": "#aa0000", "display_order": 2}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 201
         data = response.json()
@@ -72,7 +72,7 @@ class TestPriceCategoryManagement:
         url = reverse("api:create_venue_price_category", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "Premium", "color": "red"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 422
 
@@ -86,7 +86,7 @@ class TestPriceCategoryManagement:
         url = reverse("api:create_venue_price_category", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "Premium", "color": "#bb0000"}
 
-        response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 400
 
@@ -103,7 +103,7 @@ class TestPriceCategoryManagement:
         url = reverse("api:create_venue_price_category", kwargs={"slug": organization.slug, "venue_id": venue.id})
         payload = {"name": "Premium", "color": "#aa0000"}
 
-        response = organization_staff_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 403
 
@@ -120,7 +120,7 @@ class TestPriceCategoryManagement:
         )
         payload = {"name": "New", "color": "#00aa00"}
 
-        response = organization_owner_client.put(url, data=orjson.dumps(payload), content_type="application/json")
+        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         data = response.json()

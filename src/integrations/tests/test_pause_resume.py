@@ -1,8 +1,8 @@
 """Remote pause/resume: synchronous, per tier or all, partial failures reported, remote_paused is the record."""
 
+import json
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -164,7 +164,7 @@ def test_endpoints(organization_owner_client: Client, pushed: EventLink, fake_pr
     ga = pushed.event.ticket_tiers.get(name="GA")
     url = reverse("api:event_integration_resume", kwargs={"event_id": pushed.event_id, "provider": "fake"})
     response = organization_owner_client.post(
-        url, data=orjson.dumps({"tier_id": str(ga.id)}), content_type="application/json"
+        url, data=json.dumps({"tier_id": str(ga.id)}), content_type="application/json"
     )
     assert response.status_code == 200 and response.json()["updated"] == [str(ga.id)]
 

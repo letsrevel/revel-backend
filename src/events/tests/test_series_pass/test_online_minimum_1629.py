@@ -4,11 +4,11 @@ The rule runs on a new row and on a changed price or method. A stored row below 
 other fields. A pro-rata quote of an ONLINE pass that falls below the minimum is raised to it (0 stays free).
 """
 
+import json
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -55,7 +55,7 @@ def _pass(event_series: EventSeries, method: str, price: str = "50.00") -> Serie
 
 
 def _json(client: Client, method: str, url: str, payload: t.Any) -> t.Any:
-    return getattr(client, method)(url, data=orjson.dumps(payload), content_type="application/json")
+    return getattr(client, method)(url, data=json.dumps(payload), content_type="application/json")
 
 
 def _pass_url(series_pass: SeriesPass) -> str:
@@ -72,7 +72,7 @@ def test_create_refuses_an_online_pass_below_the_minimum(
     response = _json(organization_owner_client, "post", url, payload)
 
     assert response.status_code == 400
-    assert "price" in orjson.dumps(response.json()).decode()
+    assert "price" in json.dumps(response.json())
     assert not SeriesPass.objects.filter(event_series=event_series).exists()
 
 

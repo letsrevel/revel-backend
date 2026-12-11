@@ -1,11 +1,11 @@
 """Regression tests for the PR #1069 code-review follow-ups (EU layer 1)."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.contrib.gis.geos import Point
 from django.db import connection
@@ -102,7 +102,7 @@ class TestResumeSales:
         tier = _paused_online(open_event)
         url = reverse("api:update_ticket_tier", kwargs={"event_id": open_event.pk, "tier_id": tier.pk})
 
-        response = owner_client.put(url, data=orjson.dumps({"sales_paused": False}), content_type="application/json")
+        response = owner_client.put(url, data=json.dumps({"sales_paused": False}), content_type="application/json")
 
         assert_detail_body_with_status(response, 422)
 

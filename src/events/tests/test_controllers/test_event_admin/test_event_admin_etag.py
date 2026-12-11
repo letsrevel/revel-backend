@@ -1,8 +1,8 @@
 """ETag / If-Match on the event admin routes (#1777)."""
 
+import json
 import typing as t
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.django_db
 def _put(client: Client, event: Event, payload: dict[str, object], if_match: str | None = None) -> t.Any:
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     headers = None if if_match is None else {"If-Match": if_match}
-    return client.put(url, data=orjson.dumps(payload), content_type="application/json", headers=headers)
+    return client.put(url, data=json.dumps(payload), content_type="application/json", headers=headers)
 
 
 def _get_etag(client: Client, event: Event) -> str:
@@ -70,7 +70,7 @@ def test_slug_patch_returns_etag_and_old_tag_is_stale(organization_owner_client:
     old = _get_etag(organization_owner_client, event)
     url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"slug": "new-slug"}), content_type="application/json"
+        url, data=json.dumps({"slug": "new-slug"}), content_type="application/json"
     )
     assert response.status_code == 200
     new = response["ETag"]
@@ -147,7 +147,7 @@ def test_waitlist_settings_patch_sends_new_etag(organization_owner_client: Clien
     old = _get_etag(organization_owner_client, event)
     url = reverse("api:update_waitlist_settings", kwargs={"event_id": event.pk})
     response = organization_owner_client.patch(
-        url, data=orjson.dumps({"waitlist_open": True}), content_type="application/json"
+        url, data=json.dumps({"waitlist_open": True}), content_type="application/json"
     )
     assert response.status_code == 200
     new = response["ETag"]
@@ -162,7 +162,7 @@ def test_duplicate_sends_etag_of_the_copy(organization_owner_client: Client, eve
 
     url = reverse("api:duplicate_event", kwargs={"event_id": event.pk})
     payload = {"name": "Copy", "start": (event.start + timedelta(days=7)).isoformat()}
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200
     copy = Event.objects.get(pk=response.json()["id"])
     assert response["ETag"] == etag_for(copy)
@@ -178,7 +178,7 @@ def test_create_event_sends_etag(organization_owner_client: Client, event: Event
         "visibility": "public",
         "event_type": "public",
     }
-    response = organization_owner_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
     assert response.status_code == 200, response.content
     created = Event.objects.get(pk=response.json()["id"])
     assert response["ETag"] == etag_for(created)
@@ -226,7 +226,7 @@ def test_partial_write_returns_the_row_it_tags(
         monkeypatch.setattr(EventAdminBaseController, "get_one", get_one_then_concurrent_edit)
         url = reverse("api:update_waitlist_settings", kwargs={"event_id": event.pk})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"waitlist_open": True}), content_type="application/json"
+            url, data=json.dumps({"waitlist_open": True}), content_type="application/json"
         )
         assert response.status_code == 200, response.content
         event.refresh_from_db()
@@ -245,12 +245,12 @@ def test_partial_write_returns_the_row_it_tags(
     if route == "slug":
         url = reverse("api:edit_event_slug", kwargs={"event_id": event.pk})
         response = organization_owner_client.patch(
-            url, data=orjson.dumps({"slug": "fresh-slug"}), content_type="application/json"
+            url, data=json.dumps({"slug": "fresh-slug"}), content_type="application/json"
         )
     else:
         url = reverse("api:update_event_schedule", kwargs={"event_id": event.pk})
         response = organization_owner_client.put(
-            url, data=orjson.dumps({"sessions": []}), content_type="application/json"
+            url, data=json.dumps({"sessions": []}), content_type="application/json"
         )
     assert response.status_code == 200, response.content
     assert response.json()["name"] == "Changed by another editor"

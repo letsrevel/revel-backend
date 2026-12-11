@@ -1,10 +1,10 @@
 """``tiers_charging_vat`` on the organization billing info (#1287): which live tiers block a scheme declaration."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-import orjson
 import pytest
 from django.db import connection
 from django.test import Client
@@ -71,7 +71,7 @@ def test_tiers_of_rsvp_only_events_are_not_listed_and_do_not_block_a_scheme(
     )
     response = owner_client.patch(
         reverse("api:update_billing_info", kwargs={"slug": organization.slug}),
-        data=orjson.dumps({"small_business_scheme": "de_19"}),
+        data=json.dumps({"small_business_scheme": "de_19"}),
         content_type="application/json",
     )
     assert response.status_code == 200, response.content
@@ -140,7 +140,7 @@ def test_patch_returns_the_field_too(
     event_ticket_tier.save()
     response = owner_client.patch(
         reverse("api:update_billing_info", kwargs={"slug": organization.slug}),
-        data=orjson.dumps({"billing_name": "Renamed"}),
+        data=json.dumps({"billing_name": "Renamed"}),
         content_type="application/json",
     )
     assert response.status_code == 200, response.content

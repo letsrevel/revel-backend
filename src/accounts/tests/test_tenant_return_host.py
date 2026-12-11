@@ -6,11 +6,11 @@ account-security token must never be placed on a tenant-domain link, even when t
 """
 
 import inspect
+import json
 import re
 import typing as t
 from unittest.mock import ANY, MagicMock, patch
 
-import orjson
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -84,7 +84,7 @@ def test_register_link_is_platform_with_hint(client: Client, run_email_task_inli
     }
     response = client.post(
         reverse("api:register-account"),
-        data=orjson.dumps(payload),
+        data=json.dumps(payload),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -105,7 +105,7 @@ def test_register_with_return_url_keeps_it_before_the_hint(client: Client, run_e
     }
     client.post(
         reverse("api:register-account"),
-        data=orjson.dumps(payload),
+        data=json.dumps(payload),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -119,7 +119,7 @@ def test_resend_verification_link_is_platform_with_hint(
 ) -> None:
     response = client.post(
         reverse("api:resend-verification-email"),
-        data=orjson.dumps({"email": unverified_user.email}),
+        data=json.dumps({"email": unverified_user.email}),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -133,7 +133,7 @@ def test_password_reset_link_is_platform_with_hint(
 ) -> None:
     response = client.post(
         reverse("api:reset-password-request"),
-        data=orjson.dumps({"email": user.email}),
+        data=json.dumps({"email": user.email}),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -145,7 +145,7 @@ def test_password_reset_link_is_platform_with_hint(
 def test_email_change_link_is_platform_with_hint(auth_client: Client, run_email_task_inline: MagicMock) -> None:
     response = auth_client.post(
         reverse("api:email-change-request"),
-        data=orjson.dumps({"new_email": "new@example.com", "password": PASSWORD}),
+        data=json.dumps({"new_email": "new@example.com", "password": PASSWORD}),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -168,7 +168,7 @@ def test_delete_request_link_is_platform_with_hint(auth_client: Client, run_emai
 
 def test_no_origin_means_no_hint(client: Client, user: RevelUser, run_email_task_inline: MagicMock) -> None:
     client.post(
-        reverse("api:reset-password-request"), data=orjson.dumps({"email": user.email}), content_type="application/json"
+        reverse("api:reset-password-request"), data=json.dumps({"email": user.email}), content_type="application/json"
     )
 
     link = _action_link(run_email_task_inline)
@@ -188,7 +188,7 @@ def test_untrusted_origin_means_no_hint(
 ) -> None:
     client.post(
         reverse("api:reset-password-request"),
-        data=orjson.dumps({"email": user.email}),
+        data=json.dumps({"email": user.email}),
         content_type="application/json",
         HTTP_ORIGIN=origin,
     )
@@ -202,7 +202,7 @@ def test_kill_switch_off_means_no_hint(client: Client, user: RevelUser, run_emai
     tenant_service.invalidate_tenant_cache(HOST)
     client.post(
         reverse("api:reset-password-request"),
-        data=orjson.dumps({"email": user.email}),
+        data=json.dumps({"email": user.email}),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -297,7 +297,7 @@ def test_verify_contested_account_set_password_email_carries_the_hint(
 
     response = client.post(
         reverse("api:verify-email"),
-        data=orjson.dumps({"token": link}),
+        data=json.dumps({"token": link}),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -315,7 +315,7 @@ def test_verify_contested_account_hint_survives_a_platform_origin_verify(
 
     response = client.post(
         reverse("api:verify-email"),
-        data=orjson.dumps({"token": token}),
+        data=json.dumps({"token": token}),
         content_type="application/json",
         HTTP_ORIGIN="https://app.letsrevel.io",
     )
@@ -334,7 +334,7 @@ def test_verify_contested_account_drops_a_token_hint_that_is_no_longer_a_tenant(
     tenant_service.invalidate_tenant_cache(HOST)
 
     response = client.post(
-        reverse("api:verify-email"), data=orjson.dumps({"token": token}), content_type="application/json"
+        reverse("api:verify-email"), data=json.dumps({"token": token}), content_type="application/json"
     )
 
     assert response.status_code == 200
@@ -355,7 +355,7 @@ def test_contested_signup_from_tenant_then_platform_verify_sends_set_password_li
     }
     response = client.post(
         reverse("api:register-account"),
-        data=orjson.dumps(payload),
+        data=json.dumps(payload),
         content_type="application/json",
         HTTP_ORIGIN=TENANT_ORIGIN,
     )
@@ -367,7 +367,7 @@ def test_contested_signup_from_tenant_then_platform_verify_sends_set_password_li
     # The frontend calls verify server-side, from the platform origin.
     response = client.post(
         reverse("api:verify-email"),
-        data=orjson.dumps({"token": token.group(1)}),
+        data=json.dumps({"token": token.group(1)}),
         content_type="application/json",
         HTTP_ORIGIN="https://app.letsrevel.io",
     )

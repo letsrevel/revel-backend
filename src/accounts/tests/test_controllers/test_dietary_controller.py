@@ -1,6 +1,7 @@
 """Integration tests for the DietaryController."""
 
-import orjson
+import json
+
 import pytest
 from django.test.client import Client
 from django.urls import reverse
@@ -69,7 +70,7 @@ def test_create_food_item_success(auth_client: Client) -> None:
     url = reverse("api:create-food-item")
     payload = {"name": "Test Unique Food Item"}
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -89,7 +90,7 @@ def test_create_food_item_returns_existing(auth_client: Client) -> None:
     url = reverse("api:create-food-item")
     payload = {"name": "peanuts"}  # Different case
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     data = response.json()
@@ -103,7 +104,7 @@ def test_create_food_item_requires_auth(client: Client) -> None:
     url = reverse("api:create-food-item")
     payload = {"name": "Peanuts"}
 
-    response = client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 401
 
@@ -153,7 +154,7 @@ def test_create_dietary_restriction_success(auth_client: Client, user: RevelUser
         "is_public": False,
     }
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -183,7 +184,7 @@ def test_create_dietary_restriction_creates_food_item(auth_client: Client, user:
         "is_public": False,
     }
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     assert FoodItem.objects.filter(name=unique_food).exists()
@@ -205,7 +206,7 @@ def test_create_dietary_restriction_uses_existing_food_item(auth_client: Client,
         "is_public": False,
     }
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     # No duplicate created - count stays the same
@@ -229,7 +230,7 @@ def test_create_dietary_restriction_duplicate_returns_400(auth_client: Client, u
         "is_public": False,
     }
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "already have a restriction" in response.json()["detail"]
@@ -253,7 +254,7 @@ def test_update_dietary_restriction_success(auth_client: Client, user: RevelUser
         "is_public": True,
     }
 
-    response = auth_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     restriction.refresh_from_db()
@@ -276,7 +277,7 @@ def test_update_dietary_restriction_partial(auth_client: Client, user: RevelUser
     url = reverse("api:update-dietary-restriction", args=[restriction.id])
     payload = {"is_public": True}
 
-    response = auth_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     restriction.refresh_from_db()
@@ -290,7 +291,7 @@ def test_update_dietary_restriction_not_found(auth_client: Client) -> None:
     url = reverse("api:update-dietary-restriction", args=["00000000-0000-0000-0000-000000000000"])
     payload = {"is_public": True}
 
-    response = auth_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -306,7 +307,7 @@ def test_update_dietary_restriction_other_user(auth_client: Client, user: RevelU
     url = reverse("api:update-dietary-restriction", args=[restriction.id])
     payload = {"is_public": True}
 
-    response = auth_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404  # get_object_or_404 returns 404 for wrong user
 
@@ -395,7 +396,7 @@ def test_add_dietary_preference_success(auth_client: Client, user: RevelUser) ->
     url = reverse("api:add-dietary-preference")
     payload = {"preference_id": str(pref.id), "comment": "Strict vegan", "is_public": True}
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 201
     data = response.json()
@@ -414,7 +415,7 @@ def test_add_dietary_preference_not_found(auth_client: Client) -> None:
     url = reverse("api:add-dietary-preference")
     payload = {"preference_id": "invalid-uuid", "comment": "", "is_public": False}
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 422
 
@@ -429,7 +430,7 @@ def test_add_dietary_preference_valid_uuid_not_found(auth_client: Client) -> Non
     # Use a valid v4 UUID that doesn't exist in the database
     payload = {"preference_id": "12345678-1234-4234-a234-123456789012", "comment": "", "is_public": False}
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 404
 
@@ -446,7 +447,7 @@ def test_add_dietary_preference_duplicate_returns_400(auth_client: Client, user:
     url = reverse("api:add-dietary-preference")
     payload = {"preference_id": str(pref.id), "comment": "", "is_public": False}
 
-    response = auth_client.post(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 400
     assert "already added" in response.json()["detail"]
@@ -464,7 +465,7 @@ def test_update_dietary_preference_success(auth_client: Client, user: RevelUser)
     url = reverse("api:update-dietary-preference", args=[user_pref.id])
     payload = {"comment": "Strictly vegan", "is_public": True}
 
-    response = auth_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     user_pref.refresh_from_db()
@@ -484,7 +485,7 @@ def test_update_dietary_preference_partial(auth_client: Client, user: RevelUser)
     url = reverse("api:update-dietary-preference", args=[user_pref.id])
     payload = {"is_public": True}
 
-    response = auth_client.patch(url, data=orjson.dumps(payload), content_type="application/json")
+    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     user_pref.refresh_from_db()

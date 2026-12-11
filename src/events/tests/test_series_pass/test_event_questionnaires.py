@@ -1,12 +1,12 @@
 """Series pass purchase also requires the covered events' own admission questionnaires (#1321, owner ruling)."""
 
+import json
 import typing as t
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
-import orjson
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -298,7 +298,7 @@ def _submit_via_http(user: RevelUser, event_id: t.Any, oq_questionnaire_id: t.An
         "status": "ready",
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],
     }
-    return _client(user).post(url, data=orjson.dumps(payload), content_type="application/json").status_code
+    return _client(user).post(url, data=json.dumps(payload), content_type="application/json").status_code
 
 
 def test_quote_routes_each_missing_questionnaire_to_an_event_that_accepts_it(

@@ -4,7 +4,8 @@
 the tier afterwards would let the pass bypass it.
 """
 
-import orjson
+import json
+
 import pytest
 from django.core.exceptions import ValidationError
 from django.test.client import Client
@@ -132,7 +133,7 @@ def test_the_endpoint_answers_400_and_keeps_the_rule(
     client = Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(organization_owner_user).access_token}")  # type: ignore[attr-defined]
     url = reverse("api:update_ticket_tier", kwargs={"event_id": tier.event_id, "tier_id": tier.id})
 
-    response = client.put(url, data=orjson.dumps({"purchasable_by": P.MEMBERS}), content_type="application/json")
+    response = client.put(url, data=json.dumps({"purchasable_by": P.MEMBERS}), content_type="application/json")
 
     assert response.status_code == 400, response.content
     assert "purchasable_by" in response.json()["errors"]
