@@ -48,8 +48,8 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
 
     Runs after the APPROVED evaluation commits. Joins only when the tier is fixed, the tier has no active
     plan, and neither the tier nor the org requires staff approval. The gate stack must then allow a plain
-    free join (no next step, no reason code). Owners and staff skip the gates that refuse members, so for
-    them any member row except CANCELLED, or an open subscription, refuses the join first. A refused user
+    free join (no next step, no reason code). Before the gates, any member row except CANCELLED, or an open
+    subscription, refuses the join (owners and staff skip the gates that refuse members). A refused user
     (banned, blacklisted, paused, open subscription, already a member) gets no application row, no staff
     notice and no webhook. The join itself is :func:`apply_for_membership`, the same path as the Join button.
     """
@@ -64,15 +64,13 @@ def auto_join_after_approval(submission: QuestionnaireSubmission, org_questionna
 
     log = logger.bind(submission_id=str(submission.pk), organization_id=str(organization.pk), tier_id=str(tier.pk))
     service = MembershipEligibilityService(user=submission.user, organization=organization, tier=tier)
-    # Owners and staff pass PrivilegedAccessGate, so AlreadyMemberGate never refuses them. Do it here for them: any
-    # member row except CANCELLED (ACTIVE, PAUSED, BANNED, held for payment), or an open subscription, means no join.
-    # Everyone else is judged by the gates alone.
-    privileged = service.is_owner or submission.user_id in service.staff_ids
-    if privileged and (
-        service.has_non_terminal_subscription
-        or any(m.status != OrganizationMember.MembershipStatus.CANCELLED for m in service.user_memberships.values())
+    # An unprompted join never touches a membership the user already holds: any member row except CANCELLED
+    # (ACTIVE, PAUSED, BANNED, held for payment), or an open subscription, means no join. The Join button still
+    # works as before. This also covers owners and staff, who pass PrivilegedAccessGate before AlreadyMemberGate.
+    if service.has_non_terminal_subscription or any(
+        m.status != OrganizationMember.MembershipStatus.CANCELLED for m in service.user_memberships.values()
     ):
-        log.info("membership_auto_join_skipped", reason="privileged_holds_membership")
+        log.info("membership_auto_join_skipped", reason="holds_membership")
         return False
     eligibility = service.check_eligibility()
     if not eligibility.allowed or eligibility.next_step is not None or eligibility.reason_code is not None:

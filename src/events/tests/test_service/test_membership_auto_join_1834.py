@@ -533,7 +533,7 @@ def _privileged(role: str, org: Organization, owner: RevelUser, staff: RevelUser
     return staff
 
 
-def _assert_privileged_not_joined(sent: list[Sent], emit: mock.MagicMock, org: Organization, user: RevelUser) -> None:
+def _assert_held_not_joined(sent: list[Sent], emit: mock.MagicMock, org: Organization, user: RevelUser) -> None:
     emit.assert_not_called()
     assert not OrganizationMembershipRequest.objects.filter(organization=org, user=user).exists()
     assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, user)) == 1
@@ -570,7 +570,7 @@ def test_privileged_user_holding_a_membership_is_not_auto_joined(
     with mock.patch(EMIT) as emit:
         _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
 
-    _assert_privileged_not_joined(sent, emit, org, user)
+    _assert_held_not_joined(sent, emit, org, user)
     assert OrganizationMember.objects.get(organization=org, user=user).status == member_status
 
 
@@ -606,7 +606,7 @@ def test_privileged_user_with_open_subscription_is_not_auto_joined(
     with mock.patch(EMIT) as emit:
         _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
 
-    _assert_privileged_not_joined(sent, emit, org, user)
+    _assert_held_not_joined(sent, emit, org, user)
     assert not OrganizationMember.objects.filter(
         organization=org, user=user, status=OrganizationMember.MembershipStatus.ACTIVE
     ).exists()
@@ -680,3 +680,37 @@ def test_tier_override_equal_to_default_joins_when_no_tier_inherits_the_default(
     _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
 
     _assert_joined_once(sent, nonmember_user, organization_owner_user, org, vip)
+
+
+@pytest.mark.parametrize(
+    "member_status",
+    [
+        OrganizationMember.MembershipStatus.PAUSED,
+        OrganizationMember.MembershipStatus.BANNED,
+        OrganizationMember.MembershipStatus.AWAITING_PAYMENT,
+    ],
+)
+def test_regular_user_holding_a_member_row_is_not_auto_joined(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    member_status: OrganizationMember.MembershipStatus,
+) -> None:
+    """A held row (also one held for payment with no open subscription) is never changed by an unprompted join."""
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    OrganizationMember.objects.create(
+        organization=org, user=nonmember_user, tier=_tier(org, "Other"), status=member_status
+    )
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    with mock.patch(EMIT) as emit:
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    _assert_held_not_joined(sent, emit, org, nonmember_user)
+    member = OrganizationMember.objects.get(organization=org, user=nonmember_user)
+    assert member.status == member_status
+    assert member.tier != tier
