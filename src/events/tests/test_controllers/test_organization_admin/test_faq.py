@@ -129,3 +129,22 @@ def test_public_detail_contains_faq(organization_owner_client: Client, organizat
     )
     assert response.status_code == 200, response.content
     assert response.json()["faq"] == [_entry()]
+
+
+def test_dashboard_list_does_not_carry_faq(organization_owner_client: Client, organization: Organization) -> None:
+    """The FAQ is detail-only: list pages stay small (up to 50 entries per organization otherwise)."""
+    assert _put(organization_owner_client, organization, [_entry()]).status_code == 200
+    response = organization_owner_client.get(reverse("api:dashboard_organizations"))
+    assert response.status_code == 200, response.content
+    items = response.json()["results"]
+    assert any(item["id"] == str(organization.pk) for item in items)
+    assert all("faq" not in item for item in items)
+
+
+def test_faq_put_response_has_no_admin_only_fields(organization_owner_client: Client, organization: Organization) -> None:
+    """The route is app-token reachable, so it returns the public schema even to a session (R-101)."""
+    response = _put(organization_owner_client, organization, [_entry()])
+    assert response.status_code == 200, response.content
+    assert response.json()["faq"] == [_entry()]
+    assert "vat_id" not in response.json()
+    assert "stripe_account_id" not in response.json()

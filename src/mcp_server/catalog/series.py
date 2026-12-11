@@ -88,10 +88,10 @@ SERIES_TOOLS: tuple[Tool, ...] = (
     write(
         "update_series_faq",
         "Update the series FAQ",
-        f"Replace the whole FAQ list of a series, in order. Every occurrence page shows it. {SERIES} "
+        f"Replace the whole FAQ list of a series, in order: the series page shows it. {SERIES} "
         "Each entry is a public plain-text `question` (1-200 characters) and a markdown `answer` (up to 2000), "
         "at most 50 entries; an empty list clears it. "
-        "Pass the `version` from the last read to refuse the update if it changed meanwhile.",
+        "Pass the `version` from get_public_event_series to refuse the update if the series changed meanwhile.",
         "update_event_series_faq",
         "PUT",
     ),

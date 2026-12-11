@@ -549,10 +549,11 @@ class Organization(
         is admin-only and not enforced on direct ORM ``save()``, so this check matters.
 
         Also validates ``branding`` against :class:`~events.utils.branding.OrganizationBranding`
-        and stores its normalized form (uppercase hex colors, defaults filled in), and the ``faq`` list.
+        and stores its normalized form (uppercase hex colors, defaults filled in). The ``faq`` list is
+        validated and stored with sanitized answers.
         """
         super().clean()
-        clean_faq(self.faq)
+        self.faq = clean_faq(self.faq)
         try:
             self.branding = OrganizationBranding.model_validate(self.branding or {}).model_dump(mode="json")
         except PydanticValidationError:

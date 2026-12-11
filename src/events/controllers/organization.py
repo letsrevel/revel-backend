@@ -188,7 +188,7 @@ class OrganizationController(UserAwareController):
 
     # Declaration order is registration order: this must come before the /{slug}
     # route, which would otherwise also match UUID-shaped strings.
-    @route.get("/{uuid:organization_id}", url_name="get_organization_by_id", response=schema.OrganizationRetrieveSchema)
+    @route.get("/{uuid:organization_id}", url_name="get_organization_by_id", response=schema.OrganizationDetailSchema)
     def get_organization_by_id(self, organization_id: UUID) -> models.Organization:
         """Retrieve organization details by ID.
 
@@ -234,7 +234,7 @@ class OrganizationController(UserAwareController):
             raise HttpError(404, str(_("Organization not found.")))
         return organization
 
-    @route.get("/{slug}", url_name="get_organization", response=schema.OrganizationRetrieveSchema)
+    @route.get("/{slug}", url_name="get_organization", response=schema.OrganizationDetailSchema)
     def get_organization(self, slug: str) -> models.Organization:
         """Retrieve organization details using its unique slug.
 

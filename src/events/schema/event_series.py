@@ -66,7 +66,6 @@ class EventSeriesRetrieveSchema(TaggableSchemaMixin, LogoCoverArtThumbnailMixin)
     is_active: bool = True
     auto_publish: bool = False
     is_recurring: bool = False
-    faq: list[FaqEntry] = []
 
     @staticmethod
     def resolve_is_recurring(obj: t.Any) -> bool:  # noqa: ANN401
@@ -80,6 +79,12 @@ class EventSeriesRetrieveSchema(TaggableSchemaMixin, LogoCoverArtThumbnailMixin)
         if annotated is not None:
             return bool(annotated)
         return bool(getattr(obj, "recurrence_rule_id", None))
+
+
+class EventSeriesDetailSchema(EventSeriesRetrieveSchema):
+    """One series with its public FAQ (#1801). Lists use ``EventSeriesRetrieveSchema``, so pages stay small."""
+
+    faq: list[FaqEntry] = []
 
 
 class EventSeriesEditSchema(Schema):

@@ -94,6 +94,7 @@ from .event import (
 
 # Event series schemas
 from .event_series import (
+    EventSeriesDetailSchema,
     EventSeriesEditSchema,
     EventSeriesInListSchema,
     EventSeriesRetrieveSchema,
@@ -219,6 +220,7 @@ from .organization import (
     OrganizationContactMessageCreateSchema,
     OrganizationCreateSchema,
     OrganizationCustomDomainSchema,
+    OrganizationDetailSchema,
     OrganizationEditSchema,
     OrganizationProfileEditSchema,
     OrganizationInListSchema,
@@ -598,6 +600,7 @@ __all__ = [
     "EventScheduleSessionSchema",
     "EventScheduleUpdateSchema",
     "EventSeriesAssignmentSchema",
+    "EventSeriesDetailSchema",
     "EventSeriesDriftSchema",
     "EventSeriesEditSchema",
     "EventSeriesFollowCreateSchema",
@@ -615,9 +618,9 @@ __all__ = [
     "EventTokenUpdateSchema",
     "EventUserStatusResponse",
     "EventVisibilitySettingsSchema",
+    "ExternalSalesSchema",
     "FaqEntrySchema",
     "FaqUpdateSchema",
-    "ExternalSalesSchema",
     "FileExportSchema",
     "GeneralUserPreferencesSchema",
     "GeneralUserPreferencesUpdateSchema",
@@ -704,6 +707,7 @@ __all__ = [
     "OrganizationContactMessageCreateSchema",
     "OrganizationCreateSchema",
     "OrganizationCustomDomainSchema",
+    "OrganizationDetailSchema",
     "OrganizationEditSchema",
     "OrganizationProfileEditSchema",
     "OrganizationFinancialsSchema",

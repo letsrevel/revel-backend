@@ -1,7 +1,12 @@
 """Unit tests for the FAQ list validation (#1801) and the model clean() guard."""
 
+import datetime as dt
+import io
+
 import pytest
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.management import call_command
+from django.db import models
 from pydantic import ValidationError
 
 from events.models import Event, EventSeries, Organization
@@ -34,6 +39,20 @@ class TestFaqEntry:
         entry = FaqEntry(question="Q?", answer="<script>alert(1)</script>**ok**")
         assert "<script>" not in entry.answer
         assert "**ok**" in entry.answer
+
+    @pytest.mark.parametrize("field", ["question", "answer"])
+    def test_whitespace_only_is_rejected(self, field: str) -> None:
+        with pytest.raises(ValidationError):
+            FaqEntry(**{"question": "Q?", "answer": "ok", field: "   "})
+
+    def test_answer_that_sanitizes_to_nothing_is_rejected(self) -> None:
+        # The length check runs on the sanitized text, so this is a request error, not a failed save.
+        with pytest.raises(ValidationError):
+            FaqEntry(question="Q?", answer="<script>alert(1)</script>")
+
+    def test_answer_length_is_checked_after_sanitizing(self) -> None:
+        # 2000 characters of text plus a stripped tag: valid, because the stored answer fits.
+        assert len(FaqEntry(question="Q?", answer="<script>x</script>" + "a" * 2000).answer) == 2000
 
     def test_question_is_plain_text_and_not_mutated(self) -> None:
         # The frontend escapes the question; the backend keeps it verbatim.
@@ -86,3 +105,31 @@ class TestFaqModelField:
         event_series.faq = [{"question": "Q?", "answer": "a" * 2001}]
         with pytest.raises(DjangoValidationError):
             event_series.save(update_fields=["faq", "updated_at"])
+
+    def test_clean_stores_the_sanitized_answer(self, event_series: EventSeries) -> None:
+        # The Django admin JSON widget and plain ORM saves skip the API schema; clean() still sanitizes.
+        event_series.faq = [{"question": "Q?", "answer": "<img src=x onerror=alert(1)>**ok**"}]
+        event_series.save()
+        event_series.refresh_from_db()
+        assert "onerror" not in event_series.faq[0]["answer"]
+        assert "**ok**" in event_series.faq[0]["answer"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("model", [Event, EventSeries, Organization])
+def test_entity_decode_pass_covers_faq_answers(
+    model: type[models.Model], event: Event, event_series: EventSeries, organization: Organization
+) -> None:
+    """faq/answer is in the markdown JSON-list registry, so the #1772 ``--decode-entities`` pass reaches it."""
+    obj = {Event: event, EventSeries: event_series, Organization: organization}[model]
+    legacy = [{"question": "Q&amp;A?", "answer": "Tom &amp; Jerry"}]
+    old = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    model.objects.filter(pk=obj.pk).update(faq=legacy, updated_at=old)  # type: ignore[attr-defined]
+
+    call_command(
+        "resanitize_markdown", "--decode-entities", "--before", "2026-06-01T00:00:00+00:00", stdout=io.StringIO()
+    )
+
+    stored = model.objects.values_list("faq", flat=True).get(pk=obj.pk)  # type: ignore[attr-defined]
+    assert stored[0]["answer"] == "Tom & Jerry"
+    assert stored[0]["question"] == "Q&amp;A?"  # plain text: not a registered markdown key

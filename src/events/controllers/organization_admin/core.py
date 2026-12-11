@@ -133,7 +133,7 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         "/faq",
         url_name="update_organization_faq",
         response={
-            200: schema.OrganizationAdminDetailSchema,
+            200: schema.OrganizationDetailSchema,
             400: ValidationErrorResponse,
             412: PreconditionFailedSchema,
         },
@@ -153,6 +153,9 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         An optional ``If-Match`` header holds the ``ETag`` of the last read. If the organization changed
         since, the route returns 412 with code ``precondition_failed`` and writes nothing. Without the
         header, there is no check. The response carries the new ``ETag``.
+
+        App tokens reach this route, so the response is ``OrganizationDetailSchema``, never the session-only
+        ``OrganizationAdminDetailSchema`` with the financial identity (R-101).
         """
         organization = faq_service.replace_faq(self.get_one(slug), payload.entries, if_match=if_match)
         self.context.response["ETag"] = etag_for(organization)  # type: ignore[union-attr,index]

@@ -55,7 +55,7 @@ class EventSeriesAdminController(UserAwareController):
     @route.put(
         "/faq",
         url_name="update_event_series_faq",
-        response={200: schema.EventSeriesRetrieveSchema, 400: ValidationErrorResponse, 412: PreconditionFailedSchema},
+        response={200: schema.EventSeriesDetailSchema, 400: ValidationErrorResponse, 412: PreconditionFailedSchema},
     )
     def update_event_series_faq(
         self,

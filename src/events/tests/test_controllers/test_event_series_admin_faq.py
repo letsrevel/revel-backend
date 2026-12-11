@@ -124,3 +124,13 @@ def test_detail_get_contains_faq_and_etag(organization_owner_client: Client, eve
     )
     assert by_slugs.status_code == 200, by_slugs.content
     assert by_slugs["ETag"] == by_id["ETag"]
+
+
+def test_dashboard_list_does_not_carry_faq(organization_owner_client: Client, event_series: EventSeries) -> None:
+    """The FAQ is detail-only: list pages stay small (up to 50 entries per series otherwise)."""
+    assert _put(organization_owner_client, event_series, [_entry()]).status_code == 200
+    response = organization_owner_client.get(reverse("api:dashboard_event_series"))
+    assert response.status_code == 200, response.content
+    items = response.json()["results"]
+    assert any(item["id"] == str(event_series.pk) for item in items)
+    assert all("faq" not in item for item in items)

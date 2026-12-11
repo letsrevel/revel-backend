@@ -812,7 +812,7 @@ class Event(
             validate_schedule(self.schedule)
         except PydanticValidationError as exc:
             raise DjangoValidationError({"schedule": str(exc)}) from exc
-        clean_faq(self.faq)
+        self.faq = clean_faq(self.faq)
 
         # Validate the visibility toggles (also guards the admin raw-JSON widget).
         try:

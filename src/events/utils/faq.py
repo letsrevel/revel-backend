@@ -9,7 +9,7 @@ import typing as t
 
 from annotated_types import Len
 from django.core.exceptions import ValidationError as DjangoValidationError
-from pydantic import BaseModel, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from common.fields import sanitize_markdown
@@ -20,18 +20,23 @@ MAX_FAQ_ENTRIES = 50
 class FaqEntry(BaseModel):
     """One question and its answer. Public, like the description. The list order is the display order."""
 
+    # Strip first, so a question or answer of only spaces fails ``min_length``.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     question: str = Field(min_length=1, max_length=200)  # plain text, the frontend escapes it
     answer: str = Field(min_length=1, max_length=2000)  # rendered as markdown by the frontend
 
-    @field_validator("answer")
+    @field_validator("answer", mode="before")
     @classmethod
-    def _bleach_answer(cls, v: str) -> str:
-        """Sanitize the markdown answer (nh3).
+    def _bleach_answer(cls, v: t.Any) -> t.Any:  # noqa: ANN401
+        """Sanitize the markdown answer (nh3) before the length checks.
 
         JSONField storage bypasses ``MarkdownField``'s pre_save sanitization, so the only
         markdown-rendered key is bleached here. ``question`` is plain text and is left untouched.
+        The length limits then apply to the stored text: an answer that sanitizes to nothing, or grows
+        past the limit, is a 422 on the request, not a failed save.
         """
-        return sanitize_markdown(v)
+        return sanitize_markdown(v) if isinstance(v, str) else v
 
 
 FaqEntries = t.Annotated[list[FaqEntry], Len(max_length=MAX_FAQ_ENTRIES)]
@@ -53,13 +58,19 @@ def validate_faq(data: list[t.Any] | None) -> list[FaqEntry]:
     return _FAQ_ADAPTER.validate_python(data if data is not None else [])
 
 
-def clean_faq(data: list[t.Any] | None) -> None:
-    """Model ``clean()`` helper: validate the ``faq`` field (also guards the admin raw-JSON widget).
+def clean_faq(data: list[t.Any] | None) -> list[dict[str, t.Any]]:
+    """Model ``clean()`` helper: validate the ``faq`` field and return it normalized, with sanitized answers.
+
+    The model stores the result, so a write that skips the API schema (the admin raw-JSON widget, an ORM save)
+    also stores a sanitized answer. ``sanitize_markdown`` is idempotent, so a clean answer stays the same.
+
+    Returns:
+        The validated entries as plain dicts, in the given order.
 
     Raises:
         django.core.exceptions.ValidationError: keyed on ``faq`` when the list is invalid.
     """
     try:
-        validate_faq(data)
+        return [entry.model_dump(mode="json") for entry in validate_faq(data)]
     except PydanticValidationError as exc:
         raise DjangoValidationError({"faq": str(exc)}) from exc

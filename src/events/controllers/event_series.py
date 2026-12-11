@@ -66,7 +66,7 @@ class EventSeriesController(UserAwareController):
         qs = self.get_discovery_queryset()
         return params.filter(qs).distinct()
 
-    @route.get("/{series_id}", url_name="get_event_series", response=schema.EventSeriesRetrieveSchema)
+    @route.get("/{series_id}", url_name="get_event_series", response=schema.EventSeriesDetailSchema)
     def get_event_series(self, series_id: UUID) -> models.EventSeries:
         """Retrieve full event series details by ID.
 
@@ -218,7 +218,7 @@ class EventSeriesController(UserAwareController):
     @route.get(
         "/{org_slug}/{series_slug}",
         url_name="get_event_series_by_slugs",
-        response=schema.EventSeriesRetrieveSchema,
+        response=schema.EventSeriesDetailSchema,
     )
     def get_event_series_by_slugs(self, org_slug: str, series_slug: str) -> models.EventSeries:
         """Retrieve event series details using human-readable organization and series slugs.

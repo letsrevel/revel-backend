@@ -392,12 +392,17 @@ class OrganizationRetrieveSchema(
     membership_refund_policy: str = ""
     membership_grace_period_days: int = 7
     membership_subscription_revival_window_days: int = 30
-    faq: list[FaqEntry] = []
 
     @staticmethod
     def resolve_contact_email(obj: Organization, context: t.Any) -> str | None:
         """Expose contact_email only when the org opted into EMAIL mode."""
         return _resolve_public_contact_email(obj)
+
+
+class OrganizationDetailSchema(OrganizationRetrieveSchema):
+    """One organization with its public FAQ (#1801). Lists use ``OrganizationRetrieveSchema``, so pages stay small."""
+
+    faq: list[FaqEntry] = []
 
 
 class OrganizationAdminDetailSchema(

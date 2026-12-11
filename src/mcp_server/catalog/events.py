@@ -134,7 +134,7 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         f"Replace the whole FAQ list of an event, in order. {EVENT} "
         "Each entry is a public plain-text `question` (1-200 characters) and a markdown `answer` (up to 2000), "
         "at most 50 entries; an empty list clears it. "
-        "Pass the `version` from the last read to refuse the update if it changed meanwhile.",
+        "Pass the `version` from get_event to refuse the update if the event changed meanwhile.",
         "update_event_faq",
         "PUT",
     ),

@@ -199,9 +199,9 @@ class EventSeries(SlugFromNameMixin, TimeStampedModel, LogoCoverValidationMixin,
         return self.name
 
     def clean(self) -> None:
-        """Validate the FAQ list (also guards the admin raw-JSON widget)."""
+        """Validate the FAQ list and store it with sanitized answers (also guards the admin raw-JSON widget)."""
         super().clean()
-        clean_faq(self.faq)
+        self.faq = clean_faq(self.faq)
 
     def cascaded_image_paths(self) -> list[str]:
         """The image paths of the events that the series delete removes (template and occurrences)."""
