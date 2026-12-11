@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-12
+
 ### Added
 
 - FAQ lists on events, event series and organizations, public and returned in the detail responses (#1801).
