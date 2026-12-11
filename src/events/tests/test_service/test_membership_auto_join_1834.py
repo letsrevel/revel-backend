@@ -863,3 +863,76 @@ def test_join_that_does_not_complete_leaves_no_request_webhook_or_staff_notice(
     assert not _of(sent, NT.MEMBERSHIP_REQUEST_CREATED)
     assert _member(org, nonmember_user) is None
     assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
+
+
+def test_join_that_does_not_complete_leaves_an_earlier_pending_request_as_it_was(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    webhooks_on: None,
+) -> None:
+    """Join first (PENDING row), then requests close during the auto-join window: the user's row is kept unchanged."""
+    oq = _oq(org)
+    tier = _tier(org, membership_questionnaire=oq)
+    submission = _submission(nonmember_user, oq)
+    with django_capture_on_commit_callbacks(execute=True):
+        pending, _verdict = apply_for_membership(
+            user=nonmember_user, organization=org, tier=tier, notes=None, questionnaire_submission_id=submission.pk
+        )
+    sent.clear()
+
+    class _CloseRequestsWhileChecking(MembershipEligibilityService):
+        def check_eligibility(self) -> MembershipEligibility:
+            verdict = super().check_eligibility()
+            Organization.objects.filter(pk=org.pk).update(accept_membership_requests=False)
+            return verdict
+
+    with mock.patch(
+        "events.service.membership_manager.auto_join.MembershipEligibilityService", _CloseRequestsWhileChecking
+    ):
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    request = OrganizationMembershipRequest.objects.get(organization=org, user=nonmember_user)
+    assert request.pk == pending.pk
+    assert request.status == Omr.PENDING
+    assert request.questionnaire_submission_id == submission.pk
+    assert _request_events(org) == 1  # only the user's own Join
+    assert _member(org, nonmember_user) is None
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1
+
+
+def test_join_at_another_tier_meanwhile_keeps_the_result_notice(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[Sent],
+    django_capture_on_commit_callbacks: t.Any,
+    webhooks_on: None,
+) -> None:
+    """The user joins another tier after the pre-check: no auto-join row survives and the result notice still goes."""
+    oq = _oq(org)
+    _tier(org, membership_questionnaire=oq)
+    other = _tier(org, "Other")
+    submission = _submission(nonmember_user, oq)
+    sent.clear()
+
+    class _JoinOtherTierWhileChecking(MembershipEligibilityService):
+        def check_eligibility(self) -> MembershipEligibility:
+            verdict = super().check_eligibility()
+            OrganizationMember.objects.create(
+                organization=org, user=nonmember_user, tier=other, status=OrganizationMember.MembershipStatus.ACTIVE
+            )
+            return verdict
+
+    with mock.patch(
+        "events.service.membership_manager.auto_join.MembershipEligibilityService", _JoinOtherTierWhileChecking
+    ):
+        _approve(django_capture_on_commit_callbacks, submission, organization_owner_user)
+
+    assert not OrganizationMembershipRequest.objects.filter(organization=org, user=nonmember_user).exists()
+    assert _request_events(org) == 0
+    member = _member(org, nonmember_user)
+    assert member is not None and member.tier == other
+    assert len(_of(sent, NT.QUESTIONNAIRE_EVALUATION_RESULT, nonmember_user)) == 1

@@ -114,8 +114,15 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
                 # staff notice, so the user stays approved and not joined, as before #1834.
                 raise _NotJoined
     except _JoinedMeanwhile:
-        log.info("membership_auto_join_skipped", reason="joined_meanwhile")
-        return True
+        # A member at this tier already has their welcome; a member at another tier still needs the result notice.
+        member_here = OrganizationMember.objects.filter(
+            organization=organization,
+            user=submission.user,
+            tier=tier,
+            status=OrganizationMember.MembershipStatus.ACTIVE,
+        ).exists()
+        log.info("membership_auto_join_skipped", reason="joined_meanwhile", member_here=member_here)
+        return member_here
     except _NotJoined:
         log.info("membership_auto_join_skipped", reason="not_completed")
         return False
