@@ -16,6 +16,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q, QuerySet
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -188,7 +189,7 @@ def _start_locked(
 ) -> OrganizationOwnershipTransfer:
     owner = RevelUser.objects.select_for_update(no_key=True).get(pk=owner.pk)
     _check_account_settled(owner)
-    organization = Organization.objects.select_for_update().get(pk=organization.pk)
+    organization = get_object_or_404(Organization.objects.select_for_update(), pk=organization.pk)
     if organization.owner_id != owner.pk:
         raise OwnershipTransferError(Code.FORBIDDEN, str(_("Only the owner can transfer the organization.")))
     _expire_stale(organization)
@@ -287,10 +288,20 @@ def _accept_locked(user: RevelUser, raw_token: str, disconnect_integrations: boo
     )
     if transfer_id is None:
         raise _invalid_link()
-    org_id = OrganizationOwnershipTransfer.objects.values_list("organization_id", flat=True).get(pk=transfer_id)
-    user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
-    organization = Organization.objects.select_for_update().get(pk=org_id)
-    transfer = OrganizationOwnershipTransfer.objects.select_for_update().get(pk=transfer_id)
+    org_id = (
+        OrganizationOwnershipTransfer.objects.filter(pk=transfer_id).values_list("organization_id", flat=True).first()
+    )
+    if org_id is None:
+        raise _invalid_link()
+    locked_user = RevelUser.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+    if locked_user is None:  # the account was deleted after the request signed in (#1701)
+        raise HttpError(403, str(_("This account is being deleted.")))
+    user = locked_user
+    # The organization can be deleted meanwhile (the Django admin), and the transfer with it: the link is dead (#1701).
+    organization = Organization.objects.select_for_update().filter(pk=org_id).first()
+    transfer = OrganizationOwnershipTransfer.objects.select_for_update().filter(pk=transfer_id).first()
+    if organization is None or transfer is None:
+        raise _invalid_link()
     if transfer.status != Status.OFFERED or _past_deadline(transfer, timezone.now()):
         raise _invalid_link()
     if not user.email_verified or user.email.lower() != transfer.recipient_email:
