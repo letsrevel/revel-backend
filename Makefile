@@ -83,7 +83,13 @@ licensecheck:
 .PHONY: audit
 audit:
 	@uv export --quiet --locked --format requirements-txt --no-emit-project --no-hashes --group dev -o .audit-reqs.txt
-	@trap 'rm -f .audit-reqs.txt' EXIT; uv run pip-audit --strict --no-deps --disable-pip -r .audit-reqs.txt
+# TEMPORARY (#1848): orjson 3.13.0 has 4 advisories and no fixed release yet.
+# EXPIRES 2027-01-11: remove or re-justify.
+	@trap 'rm -f .audit-reqs.txt' EXIT; uv run pip-audit --strict --no-deps --disable-pip -r .audit-reqs.txt \
+		--ignore-vuln PYSEC-2026-4403 \
+		--ignore-vuln PYSEC-2026-4404 \
+		--ignore-vuln PYSEC-2026-4405 \
+		--ignore-vuln PYSEC-2026-4406
 
 .PHONY: deps-check
 deps-check: licensecheck audit
