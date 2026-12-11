@@ -118,9 +118,12 @@ FaqEntrySchema = FaqEntry
 
 
 class FaqUpdateSchema(Schema):
-    """Full-array replace payload for the FAQ list of an event, an event series or an organization."""
+    """Full-array replace payload for the FAQ list of an event, an event series or an organization.
 
-    entries: FaqEntries = []
+    ``entries`` is required, so a body that forgets it is a 422, not an empty list. Send ``[]`` to clear.
+    """
+
+    entries: FaqEntries
 
 
 class EventDuplicateSchema(Schema):

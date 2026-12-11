@@ -132,3 +132,13 @@ def test_schedule_put_stale_if_match_is_412(organization_owner_client: Client, e
     assert response.status_code == 412
     event.refresh_from_db()
     assert [s["title"] for s in event.schedule] == ["First"]
+
+
+def test_body_without_entries_is_refused_and_keeps_the_faq(organization_owner_client: Client, event: Event) -> None:
+    """A full-list replace must not read a forgotten field as "delete everything"."""
+    assert _put(organization_owner_client, event, [_entry(1)]).status_code == 200
+    url = reverse("api:update_event_faq", kwargs={"event_id": event.pk})
+    response = organization_owner_client.put(url, data=orjson.dumps({}), content_type="application/json")
+    assert response.status_code == 422, response.content
+    event.refresh_from_db()
+    assert [e["question"] for e in event.faq] == ["Question 1?"]

@@ -44,3 +44,11 @@ def test_faq_tools_refuse_a_stale_version(world: World) -> None:
         stale = world.mcp.call(name, {**ids, "entries": [], "version": version})
         assert stale["isError"] is True and stale["structuredContent"]["status"] == 412, name
         assert len(stored()) == 1, name
+
+
+def test_faq_tools_refuse_a_call_without_entries(world: World) -> None:
+    for name, ids, stored in _cases(world):
+        ok(world.mcp, name, {**ids, "entries": ENTRIES})
+        result = world.mcp.call(name, ids)
+        assert result["isError"] is True, name
+        assert len(stored()) == 2, name
