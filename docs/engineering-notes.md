@@ -725,7 +725,8 @@ A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 wi
   schedule, FAQ, status, image upload and delete, waitlist settings and duplicate routes, and the
   organization-admin create route. A new route that changes the event must send it too. The series
   template routes (`get_series_template_event`, `generate_series_events`) do not send it yet: series
-  objects follow in #1778. The event update (`PUT`), schedule and FAQ routes check `If-Match`.
+  objects follow in #1778. The event update (`PUT`), slug, schedule, FAQ, and logo and cover art upload and delete
+  routes check `If-Match`.
 - Series and organizations (#1801): only the series detail GET, the organization-admin detail GET and the
   two FAQ routes send the ETag, and only the FAQ routes check `If-Match`. The other series and
   organization edit routes follow in #1778.

@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- The event slug route (`PATCH /event-admin/{event_id}/slug`) and the four event logo and cover art routes accept an optional `If-Match` header (#1857, #1859).
+  - A stale version returns 412 `precondition_failed` and changes nothing.
+  - Without the header, there is no check.
+  - The routes send the new `ETag`.
+  - The two delete routes send it as a header on the 204 response.
+
 ## [3.14.0] - 2026-12-12
 
 ### Added

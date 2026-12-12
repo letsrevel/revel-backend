@@ -12,6 +12,7 @@ Owns the side-effecting workflows for creating and editing an event:
   re-process waitlist on un-cancel).
 - ``update_slug``: enforces per-organization slug uniqueness and persists
   the new slug.
+- ``upload_event_image`` / ``delete_event_image``: change the logo or cover art under the event lock.
 - ``update_event_schedule``: replaces the event's display-only schedule
   (full-array replace of the relative-offset session list).
 
@@ -22,6 +23,7 @@ module so all the side effects stay in one place.
 
 import typing as t
 
+from django.core.files import File
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -29,6 +31,8 @@ from django.utils.translation import gettext_lazy as _
 
 from accounts.models import RevelUser
 from common.concurrency import check_if_match
+from common.service.upload_service import safe_save_uploaded_file
+from common.thumbnails.service import delete_image_with_derivatives
 from common.utils import update_db_instance
 from events import models
 from events.exceptions import EventRefundsStartedError
@@ -403,26 +407,31 @@ def update_status(
 
 
 @transaction.atomic
-def update_slug(event: models.Event, slug: str) -> models.Event:
+def update_slug(event: models.Event, slug: str, *, if_match: str | None = None) -> models.Event:
     """Rename an event's slug, enforcing per-organization uniqueness.
 
     Args:
-        event: The event whose slug should change.
+        event: The event whose slug should change. The function locks and re-reads it.
         slug: The new slug (already validated by the schema for format).
+        if_match: The ``If-Match`` header value. It is compared with the locked row before the write.
+            ``None`` or an empty value skips the check.
 
     Returns:
-        The updated ``Event`` (same instance).
+        The updated ``Event``.
 
     Raises:
+        PreconditionFailedError: ``if_match`` is set and does not match the event.
         SlugAlreadyExistsError: If another event in the same organization
             already uses this slug.
     """
-    if models.Event.objects.filter(organization_id=event.organization_id, slug=slug).exclude(pk=event.pk).exists():
+    locked = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+    check_if_match(locked, if_match)
+    if models.Event.objects.filter(organization_id=locked.organization_id, slug=slug).exclude(pk=locked.pk).exists():
         raise SlugAlreadyExistsError(slug)
 
-    event.slug = slug
-    event.save(update_fields=["slug"])
-    return event
+    locked.slug = slug
+    locked.save(update_fields=["slug"])
+    return locked
 
 
 @transaction.atomic
@@ -447,6 +456,43 @@ def update_event_schedule(
     check_if_match(locked, if_match)
     locked.schedule = [s.model_dump(mode="json") for s in sessions]
     locked.save(update_fields=["schedule", "updated_at"])  # full_clean re-validates via clean()
+    return locked
+
+
+@transaction.atomic
+def upload_event_image(
+    event: models.Event,
+    field: t.Literal["logo", "cover_art"],
+    file: File,  # type: ignore[type-arg]
+    uploader: RevelUser,
+    *,
+    if_match: str | None = None,
+) -> models.Event:
+    """Replace the logo or cover art of an event, after the optional ``If-Match`` check.
+
+    The event row stays locked while the file is stored (the shared upload helper does the validation, the
+    write and the audit). Derived images are made after commit.
+
+    Raises:
+        PreconditionFailedError: ``if_match`` is set and does not match the event.
+    """
+    locked = get_object_or_404(models.Event.objects.select_for_update(no_key=True), pk=event.pk)
+    check_if_match(locked, if_match)
+    return safe_save_uploaded_file(instance=locked, field=field, file=file, uploader=uploader)
+
+
+@transaction.atomic
+def delete_event_image(
+    event: models.Event, field: t.Literal["logo", "cover_art"], *, if_match: str | None = None
+) -> models.Event:
+    """Remove the logo or cover art of an event and its derived images, after the optional ``If-Match`` check.
+
+    Raises:
+        PreconditionFailedError: ``if_match`` is set and does not match the event.
+    """
+    locked = get_object_or_404(models.Event.objects.select_for_update(no_key=True), pk=event.pk)
+    check_if_match(locked, if_match)
+    delete_image_with_derivatives(locked, field)
     return locked
 
 
