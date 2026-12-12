@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -42,6 +43,9 @@ class EligibilityService:
         """Initialize the service, pre-fetching all required data in a highly optimized way.
 
         This ensures all subsequent checks are performed in-memory without further database hits.
+
+        Raises:
+            Http404: The event was deleted after the caller loaded it (#1864).
         """
         # First, get the user with all their relevant submissions and evaluations.
         # This is a separate query but is necessary and efficient for the questionnaire check.
@@ -62,7 +66,8 @@ class EligibilityService:
         )
 
         # Now, fetch the event and all its related data in a single, optimized query.
-        self.event = (
+        # get_object_or_404: an event deleted after the caller loaded it answers 404, not 500 (#1864).
+        self.event = get_object_or_404(
             models.Event.objects.select_related("organization")
             .prefetch_related(
                 Prefetch("tickets", queryset=models.Ticket.objects.only("id", "event_id", "user_id", "status")),
@@ -109,8 +114,8 @@ class EligibilityService:
                     ),
                     distinct=True,
                 )
-            )
-            .get(pk=event.pk)
+            ),
+            pk=event.pk,
         )
 
         self.active_waitlist_offer = (
