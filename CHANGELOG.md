@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- The event slug route (`PATCH /event-admin/{event_id}/slug`) and the four event logo and cover art routes accept an optional `If-Match` header (#1857, #1859).
+  - A stale version returns 412 `precondition_failed` and changes nothing.
+  - Without the header, there is no check.
+  - The routes send the new `ETag`.
+  - The two delete routes send it as a header on the 204 response.
+
 ## [3.14.0] - 2026-12-12
 
 ### Added
@@ -50,11 +58,6 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- The event slug route (`PATCH /event-admin/{event_id}/slug`) and the four event logo and cover art routes accept an optional `If-Match` header (#1857, #1859).
-  - A stale version returns 412 `precondition_failed` and changes nothing.
-  - Without the header, there is no check.
-  - The routes send the new `ETag`.
-  - The two delete routes send it as a header on the 204 response.
 - Routine dependency update: celery 5.7.0, httpx 0.29.0, django-unfold 0.112.0, django-solo 2.8.0, euinvoice 0.2.2, instructor 1.18.0 and other patch and minor bumps (#1850).
 
 ### Security
