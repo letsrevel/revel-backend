@@ -1,6 +1,7 @@
 """Free self-service completion keeps parity with the staff path (#1845, #1856)."""
 
 import threading
+import time
 import typing as t
 from unittest import mock
 
@@ -108,10 +109,25 @@ def test_concurrent_staff_pause_is_not_overwritten_by_free_completion(
 
     thread = threading.Thread(target=pause)
 
+    def pause_is_blocked_on_a_lock() -> bool:
+        with connection.cursor() as cursor:
+            # The activity view is a per-transaction snapshot; clear it so each poll sees the other backend now.
+            cursor.execute("SELECT pg_stat_clear_snapshot()")
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'"
+            )
+            return bool(cursor.fetchone()[0])
+
     def wrapper(*args: t.Any, **kwargs: t.Any) -> t.Any:
         if not started.is_set():
             started.set()
-            done.wait(timeout=2)
+            # Release the write only once the pause has either committed (unlocked code: it is then overwritten)
+            # or is blocked on this transaction's member-row lock (locked code). Elapsed time is not evidence.
+            deadline = time.monotonic() + 10
+            while not (done.is_set() or pause_is_blocked_on_a_lock()):
+                assert time.monotonic() < deadline, "the pause neither committed nor waited on the row lock"
+                time.sleep(0.05)
         return real_update_or_create(*args, **kwargs)
 
     thread.start()

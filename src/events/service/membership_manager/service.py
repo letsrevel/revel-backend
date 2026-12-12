@@ -11,6 +11,7 @@ import uuid
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -451,9 +452,9 @@ def advance_pending_applications(user: RevelUser, organization: Organization) ->
     ).values_list("pk", flat=True):
         try:
             application, _ = advance_application(OrganizationMembershipRequest(pk=pk))
-        except MembershipApplicationIneligibleError:
-            # The free completion refused this row (its own transaction rolled back); the user's other rows still
-            # advance, and the row stays PENDING for the applicant's next read.
+        except MembershipApplicationIneligibleError, Http404:
+            # The free completion refused this row (its own transaction rolled back), or the row was deleted after
+            # the pks were read (the Django admin can delete a request). The user's other rows still advance.
             continue
         completed = completed or application.status == OrganizationMembershipRequest.Status.COMPLETED
     return completed and not was_active

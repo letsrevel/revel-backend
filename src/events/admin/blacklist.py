@@ -144,8 +144,13 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
         )
 
         lock_organization_for_staff_changes(obj.organization)
-        advance_matched_applications_on_commit(obj.organization, [obj])
-        models.Blacklist.objects.filter(pk=obj.pk).delete()
+        # Re-read under the lock: a rename that committed after the admin loaded ``obj`` must be matched, not the
+        # names from before it.
+        locked = models.Blacklist.objects.select_for_update().filter(pk=obj.pk).first()
+        if locked is None:
+            return
+        advance_matched_applications_on_commit(locked.organization, [locked])
+        locked.delete()
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.Blacklist]) -> None:
         """Lock the organizations of the entries in pk order, then delete.

@@ -8,11 +8,14 @@ import typing as t
 from unittest import mock
 
 import pytest
+from django.contrib.admin import site as admin_site
+from django.db import transaction
 from django.http import Http404
 from django.test.client import Client
 from django.urls import reverse
 
 from accounts.models import RevelUser
+from events.admin.blacklist import BlacklistAdmin
 from events.models import (
     Blacklist,
     MembershipTier,
@@ -370,6 +373,55 @@ def test_a_refused_row_does_not_stop_the_applicants_other_rows(
         return advance_application(row)
 
     with mock.patch("events.service.membership_manager.service.advance_application", side_effect=refuse_first):
+        blacklist_service.remove_from_blacklist(entry)
+
+    assert set(seen) == {first.pk, second.pk}
+    assert _request_notices(sent) == 1
+
+
+def test_admin_delete_matches_the_entry_as_it_is_under_the_lock(
+    org: Organization,
+    nonmember_user: RevelUser,
+    public_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """A rename that committed after the admin loaded the entry is matched, not the names from before it."""
+    _, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+    stale = Blacklist.objects.get(pk=entry.pk)  # what the admin delete page loaded
+    public_user.first_name, public_user.last_name = "Alice", "Smith"
+    public_user.save()
+    tier = MembershipTier.objects.get(organization=org, name="Gated")
+    renamed_holds = OrganizationMembershipRequest.objects.create(organization=org, user=public_user, tier=tier)
+    Blacklist.objects.filter(pk=entry.pk).update(first_name="Alice", last_name="Smith")  # the concurrent rename
+    sent.clear()
+
+    with transaction.atomic():
+        BlacklistAdmin(Blacklist, admin_site).delete_model(mock.Mock(), stale)
+
+    renamed_holds.refresh_from_db()
+    assert renamed_holds.staff_notified_at is not None
+
+
+def test_a_deleted_row_does_not_stop_the_applicants_other_rows(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """A row deleted after the pks were read (the Django admin can delete a request) is skipped."""
+    first, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+    other_tier = MembershipTier.objects.create(organization=org, name="Gated 2", requires_membership_approval=True)
+    second = OrganizationMembershipRequest.objects.create(organization=org, user=nonmember_user, tier=other_tier)
+    seen: list[t.Any] = []
+
+    def delete_first(row: OrganizationMembershipRequest) -> t.Any:
+        seen.append(row.pk)
+        if len(seen) == 1:
+            OrganizationMembershipRequest.objects.filter(pk=row.pk).delete()
+        return advance_application(row)
+
+    with mock.patch("events.service.membership_manager.service.advance_application", side_effect=delete_first):
         blacklist_service.remove_from_blacklist(entry)
 
     assert set(seen) == {first.pk, second.pk}
