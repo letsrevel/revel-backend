@@ -11,6 +11,7 @@ an organization or blacklist lock must never lock a ``RevelUser`` afterwards. Se
 ``docs/engineering-notes.md``.
 """
 
+import typing as t
 from uuid import UUID
 
 import structlog
@@ -30,6 +31,7 @@ from events.models import (
     OrganizationStaff,
 )
 from events.service import day_membership_service
+from events.service.blacklist_fuzzy import get_fuzzy_match_score
 from events.service.holder_visibility import is_known_holder
 from events.utils.blacklist import telegram_username_match, users_matching_entries
 
@@ -584,43 +586,65 @@ def add_user_to_blacklist(
     )
 
 
-def advance_waiting_applications_on_commit(organization: Organization) -> None:
-    """After the transaction commits, advance the PENDING applications of the organization that staff have not seen.
+def advance_matched_applications_on_commit(organization: Organization, entries: t.Sequence[Blacklist]) -> None:
+    """After the transaction commits, advance the waiting applications of the users that ``entries`` matched.
 
-    Call this inside the transaction that deletes a blacklist entry (#1855). A removed entry may have held an
-    application back, and staff would otherwise hear about it only when the applicant next reads it.
+    Call this inside the transaction that deletes or renames blacklist entries, BEFORE the change (#1855). A
+    removed or renamed entry may have held an application back, and staff would otherwise hear about it only
+    when the applicant next reads it.
 
-    The whole un-notified PENDING queue of the organization is advanced, not only the entry's matches: a fuzzy
-    name entry may have blocked people that cannot be found once it is gone. ``advance_application`` re-runs the
-    full gate chain per row, so a row that another entry, a whitelist step or a questionnaire still holds back
-    gets no notice. The marker under the row lock keeps the notice idempotent.
+    Only applicants with a PENDING, un-notified application in the organization that an entry matched (hard
+    identifier or fuzzy name) are advanced. The match is computed here, before the change, because a fuzzy match
+    cannot be found once the entry is gone or renamed; pass the entries with their old names. Other applicants
+    are not touched. ``advance_application`` re-runs the gate chain, so a user still held by another entry, a
+    whitelist step or a questionnaire gets no notice. The ``staff_notified_at`` marker keeps the notice idempotent.
 
     Args:
-        organization: The organization that lost a blacklist entry.
+        organization: The organization that owns the entries.
+        entries: The entries about to be removed or renamed, with their current (old) values.
     """
-    # ponytail: bounded by the organization's un-notified PENDING queue; if that queue grows large, advance only
-    # the users the removed entries matched.
-    organization_id = organization.pk
-
-    def advance_waiting_applications() -> None:
-        # lazy: membership_manager imports models that import this service layer.
-        from events.service.membership_manager import MembershipApplicationIneligibleError, advance_application
-
-        pks = list(
+    if not entries:
+        return
+    applicants = RevelUser.objects.filter(
+        Exists(
             OrganizationMembershipRequest.objects.filter(
-                organization_id=organization_id,
+                organization=organization,
+                user=OuterRef("pk"),
                 status=OrganizationMembershipRequest.Status.PENDING,
                 staff_notified_at__isnull=True,
-            ).values_list("pk", flat=True)
+            )
         )
-        for pk in pks:
-            try:
-                advance_application(OrganizationMembershipRequest(pk=pk))
-            except MembershipApplicationIneligibleError:
-                # The free completion refused this row (its own transaction rolled back); the others still advance.
-                continue
+    )
+    hard_matches = users_matching_entries(Blacklist.objects.filter(pk__in=[entry.pk for entry in entries]))
+    matched = set(hard_matches.filter(pk__in=applicants.values("pk")).values_list("pk", flat=True))
+    fuzzy_entries = [entry for entry in entries if entry.user_id is None]
+    if fuzzy_entries:
+        matched.update(
+            applicant.pk
+            for applicant in applicants.exclude(pk__in=matched)
+            if any(get_fuzzy_match_score(applicant, entry) is not None for entry in fuzzy_entries)
+        )
+    if not matched:
+        return
+    organization_id = organization.pk
 
-    transaction.on_commit(advance_waiting_applications, robust=True)
+    def advance_matched_applicants() -> None:
+        # lazy: membership_manager imports models that import this service layer.
+        from events.service.membership_manager import advance_pending_applications
+
+        for user in RevelUser.objects.filter(pk__in=matched):
+            try:
+                advance_pending_applications(user, organization)
+            except Exception:
+                # One applicant's failure must not cost the others their notice; each advance has its own
+                # transaction, so nothing else is left half done.
+                logger.exception(
+                    "advance_matched_application_failed",
+                    organization_id=str(organization_id),
+                    user_id=str(user.pk),
+                )
+
+    transaction.on_commit(advance_matched_applicants, robust=True)
 
 
 @transaction.atomic
@@ -633,8 +657,8 @@ def remove_from_blacklist(entry: Blacklist) -> None:
     user regains visibility of the organization. ``CANCELLED`` is used instead of restoring ``ACTIVE`` to avoid
     implicitly re-granting membership privileges that may have pre-existed the ban.
 
-    After the commit, pending membership applications of the organization that the entry may have held back are
-    advanced, so staff get their request notice at once (:func:`advance_waiting_applications_on_commit`).
+    After the commit, the pending membership applications of the users the entry matched are advanced, so staff
+    get their request notice at once (:func:`advance_matched_applications_on_commit`).
 
     Args:
         entry: The Blacklist entry to remove
@@ -667,11 +691,11 @@ def remove_from_blacklist(entry: Blacklist) -> None:
     }
     if entry.user is not None:
         holders.setdefault(entry.user.pk, entry.user)
+    advance_matched_applications_on_commit(organization, [entry])
     entry.delete()
 
     for holder in holders.values():
         _lift_ban_if_clear(holder, organization)
-    advance_waiting_applications_on_commit(organization)
 
 
 def _lift_ban_if_clear(user: RevelUser, organization: Organization) -> None:
@@ -738,13 +762,14 @@ def update_blacklist_entry(
 
         changes = {"reason": reason, "first_name": first_name, "last_name": last_name, "preferred_name": preferred_name}
         update_fields = [field for field, value in changes.items() if value is not None]
+        if {"first_name", "last_name", "preferred_name"} & set(update_fields):
+            # A name edit can end a fuzzy match and free a waiting application, as a removal can (#1855).
+            # Score the old names, so call this before they change.
+            advance_matched_applications_on_commit(locked.organization, [locked])
         for field in update_fields:
             setattr(locked, field, changes[field])
         if update_fields:
             locked.save(update_fields=update_fields)
-        if {"first_name", "last_name", "preferred_name"} & set(update_fields):
-            # A name edit can end a fuzzy match and free a waiting application, as a removal can (#1855).
-            advance_waiting_applications_on_commit(locked.organization)
 
     return locked
 

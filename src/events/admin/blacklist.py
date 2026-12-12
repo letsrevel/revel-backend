@@ -135,25 +135,25 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
     def delete_model(self, request: HttpRequest, obj: models.Blacklist) -> None:
         """Lock the organization, then delete. An entry that is already gone is not an error.
 
-        After the commit, waiting membership applications of the organization are advanced, like a removal
+        After the commit, the waiting applications of the users the entry matched are advanced, like a removal
         through the service, so staff get their request notice.
         """
         from events.service.blacklist_service import (
-            advance_waiting_applications_on_commit,
+            advance_matched_applications_on_commit,
             lock_organization_for_staff_changes,
         )
 
         lock_organization_for_staff_changes(obj.organization)
+        advance_matched_applications_on_commit(obj.organization, [obj])
         models.Blacklist.objects.filter(pk=obj.pk).delete()
-        advance_waiting_applications_on_commit(obj.organization)
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.Blacklist]) -> None:
         """Lock the organizations of the entries in pk order, then delete.
 
-        After the commit, waiting membership applications of each affected organization are advanced.
+        After the commit, the waiting membership applications of the users the entries matched are advanced.
         """
         from events.service.blacklist_service import (
-            advance_waiting_applications_on_commit,
+            advance_matched_applications_on_commit,
             lock_organization_for_staff_changes,
         )
 
@@ -166,9 +166,10 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
             )
             for organization in organizations:
                 lock_organization_for_staff_changes(organization)
-            queryset.delete()
             for organization in organizations:
-                advance_waiting_applications_on_commit(organization)
+                entries = list(queryset.filter(organization=organization))
+                advance_matched_applications_on_commit(organization, entries)
+            queryset.delete()
 
     @admin.display(description="User")
     def user_link(self, obj: models.Blacklist) -> str | None:

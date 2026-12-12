@@ -8,6 +8,7 @@ import typing as t
 from unittest import mock
 
 import pytest
+from django.http import Http404
 from django.test.client import Client
 from django.urls import reverse
 
@@ -21,8 +22,8 @@ from events.models import (
 )
 from events.service import blacklist_service
 from events.service.membership_manager import (
-    MembershipApplicationIneligibleError,
     advance_application,
+    advance_pending_applications,
     apply_for_membership,
 )
 from notifications.enums import NotificationType
@@ -236,14 +237,19 @@ def test_blacklist_name_edit_that_ends_the_match_notifies_staff_once(
     assert application.staff_notified_at is not None
 
 
+def _advanced_pairs(spy: mock.MagicMock) -> set[tuple[t.Any, t.Any]]:
+    return {(call.args[0].pk, call.args[1].pk) for call in spy.call_args_list}
+
+
 def test_blacklist_removal_leaves_other_organizations_untouched(
     org: Organization,
     nonmember_user: RevelUser,
     organization_owner_user: RevelUser,
     sent: list[NotificationType],
 ) -> None:
-    """The sweep is scoped to the entry's organization: a waiting row elsewhere is not advanced."""
-    application, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+    """Only the matched applicant is advanced, and only in the entry's organization."""
+    _blocked_application(org, nonmember_user, organization_owner_user)
+    entry = Blacklist.objects.get(organization=org)
     other_org = Organization.objects.create(
         name="Other", slug="other-1855", owner=organization_owner_user, accept_membership_requests=True
     )
@@ -252,35 +258,67 @@ def test_blacklist_removal_leaves_other_organizations_untouched(
         organization=other_org, user=nonmember_user, tier=other_tier
     )
 
-    with mock.patch("events.service.membership_manager.advance_application", wraps=advance_application) as spy:
+    with mock.patch(
+        "events.service.membership_manager.advance_pending_applications", wraps=advance_pending_applications
+    ) as spy:
         blacklist_service.remove_from_blacklist(entry)
 
-    assert {call.args[0].pk for call in spy.call_args_list} == {application.pk}
+    assert _advanced_pairs(spy) == {(nonmember_user.pk, org.pk)}
     elsewhere.refresh_from_db()
     assert elsewhere.staff_notified_at is None
 
 
-def test_blacklist_removal_keeps_advancing_after_a_refused_row(
+def test_blacklist_removal_does_not_advance_unrelated_applicants(
     org: Organization,
     nonmember_user: RevelUser,
+    public_user: RevelUser,
     organization_owner_user: RevelUser,
     sent: list[NotificationType],
 ) -> None:
-    """A row the free completion refuses does not stop the sweep: the next applicant is still advanced."""
+    """An applicant the removed entry never matched keeps waiting, with no notice."""
     application, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
-    other = OrganizationMembershipRequest.objects.create(
-        organization=org, user=organization_owner_user, tier=application.tier
-    )
-    refused_pk: list[t.Any] = []
+    public_user.first_name, public_user.last_name = "Alice", "Smith"
+    public_user.save()
+    unrelated = OrganizationMembershipRequest.objects.create(organization=org, user=public_user, tier=application.tier)
 
-    def refuse_first(row: OrganizationMembershipRequest) -> t.Any:
-        if not refused_pk:
-            refused_pk.append(row.pk)
-            raise MembershipApplicationIneligibleError("refused", mock.Mock())
-        return advance_application(row)
+    with mock.patch(
+        "events.service.membership_manager.advance_pending_applications", wraps=advance_pending_applications
+    ) as spy:
+        blacklist_service.remove_from_blacklist(entry)
 
-    with mock.patch("events.service.membership_manager.advance_application", side_effect=refuse_first) as spy:
+    assert _advanced_pairs(spy) == {(nonmember_user.pk, org.pk)}
+    unrelated.refresh_from_db()
+    assert unrelated.staff_notified_at is None
+    assert _request_notices(sent) == 1
+
+
+def test_blacklist_removal_keeps_advancing_after_a_failing_applicant(
+    org: Organization,
+    nonmember_user: RevelUser,
+    public_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """One applicant whose advance raises does not cost the other matched applicant the notice."""
+    application, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+    public_user.first_name, public_user.last_name = "John", "Doe"
+    public_user.save()
+    second = OrganizationMembershipRequest.objects.create(organization=org, user=public_user, tier=application.tier)
+    calls = 0
+
+    def fail_first(user: RevelUser, organization: Organization) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise Http404("gone")
+        return advance_pending_applications(user, organization)
+
+    with mock.patch("events.service.membership_manager.advance_pending_applications", side_effect=fail_first) as spy:
         blacklist_service.remove_from_blacklist(entry)
 
     assert spy.call_count == 2
-    assert {call.args[0].pk for call in spy.call_args_list} == {application.pk, other.pk}
+    assert _advanced_pairs(spy) == {(nonmember_user.pk, org.pk), (public_user.pk, org.pk)}
+    advanced = OrganizationMembershipRequest.objects.filter(
+        pk__in=[application.pk, second.pk], staff_notified_at__isnull=False
+    )
+    assert advanced.count() == 1
