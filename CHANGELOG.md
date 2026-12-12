@@ -12,7 +12,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - `PUT /event-admin/{event_id}/schedule` and the MCP tool `update_event_schedule` now require `sessions` (#1846).
-  - A request without `sessions` returns 422 and leaves the schedule unchanged. This is a request-contract change.
+  - A request without `sessions` returns 422 and leaves the schedule unchanged.
   - Send `"sessions": []` to clear the schedule.
 
 ## [3.15.0] - 2026-12-12
