@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-12
+
 ### Changed
 
 - The event slug route (`PATCH /event-admin/{event_id}/slug`) and the four event logo and cover art routes accept an optional `If-Match` header (#1857, #1859).
