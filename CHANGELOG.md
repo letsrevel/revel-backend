@@ -17,6 +17,16 @@ Release authors: a release that the previous release's code cannot run against n
   - The routes send the new `ETag`.
   - The two delete routes send it as a header on the 204 response.
 
+### Fixed
+
+- More requests no longer fail with a server error (500) when a row that they use is deleted at the same moment (#1864, #1858, #1701).
+  - An RSVP answers 404 when its event is deleted at the same moment, also for a guest RSVP and its email confirmation (#1864).
+  - Duplicating an event, or generating the events of a recurring series, answers 409 and asks to try again when a venue or sector that the copy uses is deleted at the same moment (#1858).
+  - Nothing is created when the copy answers 409.
+  - A seated ticket tier whose sector was deleted must be fixed before the copy works.
+  - Changing a webhook destination that waits for the owner's review answers 404 when its organization was deleted at the same moment (#1701).
+  - A checkout that saves the billing details to the profile no longer fails when the profile is deleted at the same moment; the profile is created again with the submitted details (#1701).
+
 ## [3.14.0] - 2026-12-12
 
 ### Added
@@ -50,13 +60,11 @@ Release authors: a release that the previous release's code cannot run against n
   - A ticket tier that is also restricted to another membership tier is not changed.
   - The Django admin names the paused ticket tiers.
   - The MCP `delete_membership_tier` confirm text says that they are paused.
-- Some requests no longer fail with a server error (500) when a row that they use is deleted at the same moment (#1810, #1814, #1824, #1701, #1858, #1864).
+- Some requests no longer fail with a server error (500) when a row that they use is deleted at the same moment (#1810, #1814, #1824, #1701).
   - A signed-in checkout, or a paid online guest checkout, answers 409 and asks the buyer to try again when a capacity-limited general-admission sector of the cart is deleted after the cart was read. Nothing is bought.
   - Creating or updating a ticket tier or an event with a venue or sector that does not exist (also one deleted at the same moment, or one of another organization) answers 404.
-  - An RSVP to an event that is being deleted answers 404. This includes the RSVP of a guest and its email confirmation (#1864).
-  - Duplicating an event, or generating the events of a recurring series, answers 409 and asks to try again when a venue or sector that the copy uses is deleted at the same moment. Nothing is created. A seated ticket tier whose sector was deleted must be fixed before the copy works (#1858).
+  - An RSVP to an event that is being deleted answers 404 in most cases. A small window still answers 500 (#1864).
   - Some other organizer and account actions answer 404 when their item was deleted at the same moment. Turning two-factor authentication on or off, or creating an organization, answers 403 when the account was deleted.
-  - A checkout that saves the billing details to the profile no longer fails when the profile is deleted at the same moment. The profile is created again with the submitted details (#1701).
 
 ### Changed
 
