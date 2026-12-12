@@ -11,6 +11,7 @@ an organization or blacklist lock must never lock a ``RevelUser`` afterwards. Se
 ``docs/engineering-notes.md``.
 """
 
+import typing as t
 from uuid import UUID
 
 import structlog
@@ -22,8 +23,15 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from accounts.utils.email_normalization import normalize_telegram_for_matching
 from accounts.validators import normalize_phone_number
-from events.models import Blacklist, Organization, OrganizationMember, OrganizationStaff
+from events.models import (
+    Blacklist,
+    Organization,
+    OrganizationMember,
+    OrganizationMembershipRequest,
+    OrganizationStaff,
+)
 from events.service import day_membership_service
+from events.service.blacklist_fuzzy import get_fuzzy_match_score
 from events.service.holder_visibility import is_known_holder
 from events.utils.blacklist import telegram_username_match, users_matching_entries
 
@@ -578,6 +586,67 @@ def add_user_to_blacklist(
     )
 
 
+def advance_matched_applications_on_commit(organization: Organization, entries: t.Sequence[Blacklist]) -> None:
+    """After the transaction commits, advance the waiting applications of the users that ``entries`` matched.
+
+    Call this inside the transaction that deletes or renames blacklist entries, BEFORE the change (#1855). A
+    removed or renamed entry may have held an application back, and staff would otherwise hear about it only
+    when the applicant next reads it.
+
+    Only applicants with a PENDING, un-notified application in the organization that an entry matched (hard
+    identifier or fuzzy name) are advanced. The match is computed here, before the change, because a fuzzy match
+    cannot be found once the entry is gone or renamed; pass the entries with their old names. Other applicants
+    are not touched. ``advance_application`` re-runs the gate chain, so a user still held by another entry, a
+    whitelist step or a questionnaire gets no notice. The ``staff_notified_at`` marker keeps the notice idempotent.
+
+    Args:
+        organization: The organization that owns the entries.
+        entries: The entries about to be removed or renamed, with their current (old) values.
+    """
+    if not entries:
+        return
+    applicants = RevelUser.objects.filter(
+        Exists(
+            OrganizationMembershipRequest.objects.filter(
+                organization=organization,
+                user=OuterRef("pk"),
+                status=OrganizationMembershipRequest.Status.PENDING,
+                staff_notified_at__isnull=True,
+            )
+        )
+    )
+    hard_matches = users_matching_entries(Blacklist.objects.filter(pk__in=[entry.pk for entry in entries]))
+    matched = set(hard_matches.filter(pk__in=applicants.values("pk")).values_list("pk", flat=True))
+    fuzzy_entries = [entry for entry in entries if entry.user_id is None]
+    if fuzzy_entries:
+        matched.update(
+            applicant.pk
+            for applicant in applicants.exclude(pk__in=matched)
+            if any(get_fuzzy_match_score(applicant, entry) is not None for entry in fuzzy_entries)
+        )
+    if not matched:
+        return
+    organization_id = organization.pk
+
+    def advance_matched_applicants() -> None:
+        # lazy: membership_manager imports models that import this service layer.
+        from events.service.membership_manager import advance_pending_applications
+
+        for user in RevelUser.objects.filter(pk__in=matched):
+            try:
+                advance_pending_applications(user, organization)
+            except Exception:
+                # One applicant's failure must not cost the others their notice; each advance has its own
+                # transaction, so nothing else is left half done.
+                logger.exception(
+                    "advance_matched_application_failed",
+                    organization_id=str(organization_id),
+                    user_id=str(user.pk),
+                )
+
+    transaction.on_commit(advance_matched_applicants, robust=True)
+
+
 @transaction.atomic
 def remove_from_blacklist(entry: Blacklist) -> None:
     """Remove an entry from the blacklist.
@@ -587,6 +656,9 @@ def remove_from_blacklist(entry: Blacklist) -> None:
     membership left over from :func:`apply_blacklist_consequences` is transitioned to ``CANCELLED`` so the
     user regains visibility of the organization. ``CANCELLED`` is used instead of restoring ``ACTIVE`` to avoid
     implicitly re-granting membership privileges that may have pre-existed the ban.
+
+    After the commit, the pending membership applications of the users the entry matched are advanced, so staff
+    get their request notice at once (:func:`advance_matched_applications_on_commit`).
 
     Args:
         entry: The Blacklist entry to remove
@@ -619,6 +691,7 @@ def remove_from_blacklist(entry: Blacklist) -> None:
     }
     if entry.user is not None:
         holders.setdefault(entry.user.pk, entry.user)
+    advance_matched_applications_on_commit(organization, [entry])
     entry.delete()
 
     for holder in holders.values():
@@ -689,6 +762,10 @@ def update_blacklist_entry(
 
         changes = {"reason": reason, "first_name": first_name, "last_name": last_name, "preferred_name": preferred_name}
         update_fields = [field for field, value in changes.items() if value is not None]
+        if {"first_name", "last_name", "preferred_name"} & set(update_fields):
+            # A name edit can end a fuzzy match and free a waiting application, as a removal can (#1855).
+            # Score the old names, so call this before they change.
+            advance_matched_applications_on_commit(locked.organization, [locked])
         for field in update_fields:
             setattr(locked, field, changes[field])
         if update_fields:
@@ -740,6 +817,10 @@ def _link_matching_entries(user: RevelUser, match: Q) -> int:
 
     - If the user already has a linked entry there, nothing is linked.
     - Otherwise the oldest matching unlinked entry (``created_at``, then ``pk``) is linked.
+
+    A linked entry no longer fuzzy-matches other people. Unlike a removal or a rename
+    (:func:`advance_matched_applications_on_commit`), a link does not advance the applications it frees: this runs
+    inside the account insert at registration, so their staff notice comes on the applicant's next read (#1855).
 
     The other matching entries stay unlinked. They still enforce the ban by identifier.
     The consequences apply in every matched organization, including the ones where nothing was linked, and

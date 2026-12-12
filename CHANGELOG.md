@@ -26,6 +26,11 @@ Release authors: a release that the previous release's code cannot run against n
   - A seated ticket tier whose sector was deleted must be fixed before the copy works.
   - Changing a webhook destination that waits for the owner's review answers 404 when its organization was deleted at the same moment (#1701).
   - A checkout that saves the billing details to the profile no longer fails when the profile is deleted at the same moment; the profile is created again with the submitted details (#1701).
+- Staff also get the "membership request" notice at once when a blacklist entry is removed (in the app or the Django admin) or renamed, or a whitelist request is saved in the Django admin, and an application then waits for their decision (#1855).
+  - Only the applicants that the entry matched are checked again. An application that another blacklist entry, a whitelist step or a questionnaire still holds back sends no notice.
+  - Linking an entry to an account does not do this: those applicants hear on their next read, as before.
+- Membership: a free join refuses a user who is banned or hard-blacklisted in the organization, also when the user is staff, as the staff approval already does (#1856).
+- Membership: a free join no longer undoes a staff pause that is saved at the same moment (#1845).
 
 ## [3.14.0] - 2026-12-12
 
