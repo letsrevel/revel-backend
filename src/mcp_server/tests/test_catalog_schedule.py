@@ -13,7 +13,7 @@ SESSIONS = [{"title": "Arrival", "offset_minutes": 0}]
 def test_schedule_tool_refuses_a_call_without_sessions(world: World) -> None:
     ok(world.mcp, "update_event_schedule", {"event_id": world.event, "sessions": SESSIONS})
     result = world.mcp.call("update_event_schedule", {"event_id": world.event})
-    assert result["isError"] is True
+    assert result["isError"] is True and result["structuredContent"]["status"] == 422
     assert len(Event.objects.get(pk=world.event).schedule) == 1
 
 
