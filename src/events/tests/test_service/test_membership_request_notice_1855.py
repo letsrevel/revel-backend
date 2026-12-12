@@ -22,6 +22,7 @@ from events.models import (
 )
 from events.service import blacklist_service
 from events.service.membership_manager import (
+    MembershipApplicationIneligibleError,
     advance_application,
     advance_pending_applications,
     apply_for_membership,
@@ -322,3 +323,54 @@ def test_blacklist_removal_keeps_advancing_after_a_failing_applicant(
         pk__in=[application.pk, second.pk], staff_notified_at__isnull=False
     )
     assert advanced.count() == 1
+
+
+def test_removing_a_hard_identifier_entry_notifies_staff_once(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """An email entry blocks by a hard identifier, not by name: its removal advances that applicant too."""
+    entry = Blacklist.objects.create(organization=org, email=nonmember_user.email, created_by=organization_owner_user)
+    tier = MembershipTier.objects.create(organization=org, name="Gated", requires_membership_approval=True)
+    application = OrganizationMembershipRequest.objects.create(organization=org, user=nonmember_user, tier=tier)
+    advance_application(application)  # still held: the gate answers BLACKLISTED, a non-terminal reason
+    application.refresh_from_db()
+    assert application.status == OrganizationMembershipRequest.Status.PENDING
+    assert _request_notices(sent) == 0
+
+    with mock.patch(
+        "events.service.membership_manager.advance_pending_applications", wraps=advance_pending_applications
+    ) as spy:
+        blacklist_service.remove_from_blacklist(entry)
+
+    assert _advanced_pairs(spy) == {(nonmember_user.pk, org.pk)}
+    assert _request_notices(sent) == 1
+    application.refresh_from_db()
+    assert application.staff_notified_at is not None
+
+
+def test_a_refused_row_does_not_stop_the_applicants_other_rows(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """A refusal on one of the user's rows is expected: the next row still advances and gets its notice."""
+    first, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+    other_tier = MembershipTier.objects.create(organization=org, name="Gated 2", requires_membership_approval=True)
+    second = OrganizationMembershipRequest.objects.create(organization=org, user=nonmember_user, tier=other_tier)
+    seen: list[t.Any] = []
+
+    def refuse_first(row: OrganizationMembershipRequest) -> t.Any:
+        seen.append(row.pk)
+        if len(seen) == 1:
+            raise MembershipApplicationIneligibleError("refused", mock.Mock())
+        return advance_application(row)
+
+    with mock.patch("events.service.membership_manager.service.advance_application", side_effect=refuse_first):
+        blacklist_service.remove_from_blacklist(entry)
+
+    assert set(seen) == {first.pk, second.pk}
+    assert _request_notices(sent) == 1

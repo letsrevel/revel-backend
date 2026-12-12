@@ -818,6 +818,10 @@ def _link_matching_entries(user: RevelUser, match: Q) -> int:
     - If the user already has a linked entry there, nothing is linked.
     - Otherwise the oldest matching unlinked entry (``created_at``, then ``pk``) is linked.
 
+    A linked entry no longer fuzzy-matches other people. Unlike a removal or a rename
+    (:func:`advance_matched_applications_on_commit`), a link does not advance the applications it frees: this runs
+    inside the account insert at registration, so their staff notice comes on the applicant's next read (#1855).
+
     The other matching entries stay unlinked. They still enforce the ban by identifier.
     The consequences apply in every matched organization, including the ones where nothing was linked, and
     including the ones where the only match is an entry linked to another account (for example an erased one).

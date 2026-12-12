@@ -449,7 +449,12 @@ def advance_pending_applications(user: RevelUser, organization: Organization) ->
     for pk in OrganizationMembershipRequest.objects.filter(
         user=user, organization=organization, status=OrganizationMembershipRequest.Status.PENDING
     ).values_list("pk", flat=True):
-        application, _ = advance_application(OrganizationMembershipRequest(pk=pk))
+        try:
+            application, _ = advance_application(OrganizationMembershipRequest(pk=pk))
+        except MembershipApplicationIneligibleError:
+            # The free completion refused this row (its own transaction rolled back); the user's other rows still
+            # advance, and the row stays PENDING for the applicant's next read.
+            continue
         completed = completed or application.status == OrganizationMembershipRequest.Status.COMPLETED
     return completed and not was_active
 
