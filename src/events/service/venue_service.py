@@ -35,55 +35,25 @@ def lock_venue_link(organization_id: UUID, *, venue_id: UUID | None = None, sect
     Raises:
         HttpError: 404 when a requested venue or sector does not exist (deleted at the same time, or never existed).
     """
-    found = lock_venue_links(
-        organization_id,
-        venue_ids=[venue_id] if venue_id is not None else (),
-        sector_ids=[sector_id] if sector_id is not None else (),
-    )
-    if not found:
+    if not lock_venue_links(organization_id, venue_ids=[venue_id], sector_ids=[sector_id]):
         raise HttpError(404, str(_("The selected venue or sector does not exist.")))
 
 
 def lock_venue_links(
-    organization_id: UUID,
-    *,
-    venue_ids: Collection[UUID | None] = (),
-    sector_ids: Collection[UUID | None] = (),
+    organization_id: UUID, *, venue_ids: Collection[UUID | None] = (), sector_ids: Collection[UUID | None] = ()
 ) -> bool:
-    """Lock many venues and sectors ``FOR NO KEY UPDATE`` and say whether all of them exist (#1858).
+    """Take the ``lock_venue_link`` lock on many sectors and venues at once; return True when all exist (#1858).
 
-    Same lock and same purpose as ``lock_venue_link``, for a write that links several rows at once (a duplicate
-    of an event copies the venue of the event and the venue and sector of each tier). The sectors are locked
-    first, in primary key order, then the venues, in primary key order. This keeps the global lock order
-    (Event -> VenueSector -> ... -> Venue).
-
-    Args:
-        organization_id: Only rows of this organization are locked; another organization's row counts as missing.
-        venue_ids: The venues that the write links. ``None`` entries and duplicates are ignored.
-        sector_ids: The sectors that the write links. ``None`` entries and duplicates are ignored.
-
-    Returns:
-        ``True`` when every requested venue and sector exists, ``False`` when one is missing.
+    For a write that links several rows (an event copy: the event's venue, each tier's venue and sector). All the
+    sectors first, then all the venues, each in pk order (lock order Event -> VenueSector -> ... -> Venue). ``None``
+    ids are ignored; another organization's row counts as missing. Stops at the first missing kind.
     """
-    wanted_sectors = {pk for pk in sector_ids if pk is not None}
-    wanted_venues = {pk for pk in venue_ids if pk is not None}
-    if wanted_sectors:
-        locked_sectors = set(
-            models.VenueSector.objects.select_for_update(no_key=True, of=("self",))
-            .filter(pk__in=wanted_sectors, venue__organization_id=organization_id)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
-        if locked_sectors != wanted_sectors:
-            return False
-    if wanted_venues:
-        locked_venues = set(
-            models.Venue.objects.select_for_update(no_key=True, of=("self",))
-            .filter(pk__in=wanted_venues, organization_id=organization_id)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
-        if locked_venues != wanted_venues:
+    for wanted, rows in (
+        ({pk for pk in sector_ids if pk}, models.VenueSector.objects.filter(venue__organization_id=organization_id)),
+        ({pk for pk in venue_ids if pk}, models.Venue.objects.filter(organization_id=organization_id)),
+    ):
+        locked = rows.select_for_update(no_key=True, of=("self",)).filter(pk__in=wanted).order_by("pk")
+        if wanted and set(locked.values_list("pk", flat=True)) != wanted:
             return False
     return True
 

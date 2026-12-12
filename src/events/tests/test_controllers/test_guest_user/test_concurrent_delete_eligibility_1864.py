@@ -7,6 +7,7 @@ import jwt
 import pytest
 from django.conf import settings
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.test.client import Client
 from django.urls import reverse
 from ninja_jwt.token_blacklist.models import BlacklistedToken
@@ -35,7 +36,7 @@ def test_guest_rsvp_confirmation_for_an_event_deleted_after_the_load_answers_404
 ) -> None:
     """The event is deleted after the confirm step loaded it. No RSVP, and the token stays valid."""
     token = guest_service.create_guest_rsvp_token(existing_guest_user, guest_event.id, "yes")
-    real_get_object_or_404 = guest_service.get_object_or_404
+    real_get_object_or_404 = get_object_or_404
 
     def load_then_delete(klass: t.Any, *args: t.Any, **kwargs: t.Any) -> t.Any:
         obj = real_get_object_or_404(klass, *args, **kwargs)
