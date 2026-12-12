@@ -52,7 +52,8 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 30
+    # The suite takes ~17+ min on 2 xdist workers and keeps growing; 30 min cancelled the 12-07 run.
+    timeout-minutes: 60
     env:
       DB_HOST: postgres
       REDIS_HOST: redis
@@ -119,6 +120,9 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
+          # Container job: checkout's git config sits under a different HOME, so git
+          # calls the workspace unsafe and `git diff` exits 128 (same as test.yaml).
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if git diff --quiet -- .test_durations; then
             echo "No changes to .test_durations; nothing to do."
             exit 0
