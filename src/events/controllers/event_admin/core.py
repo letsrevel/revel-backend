@@ -192,7 +192,7 @@ class EventAdminCoreController(EventAdminBaseController):
     @route.post(
         "/duplicate",
         url_name="duplicate_event",
-        response={200: schema.EventDetailSchema},
+        response={200: schema.EventDetailSchema, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), CanDuplicateEvent()],
     )
     def duplicate_event(self, event_id: UUID, payload: schema.EventDuplicateSchema) -> models.Event:

@@ -2,6 +2,7 @@
 
 import re
 import typing as t
+from collections.abc import Collection
 from uuid import UUID
 
 from django.db import IntegrityError, connection, transaction
@@ -34,21 +35,57 @@ def lock_venue_link(organization_id: UUID, *, venue_id: UUID | None = None, sect
     Raises:
         HttpError: 404 when a requested venue or sector does not exist (deleted at the same time, or never existed).
     """
-    missing = False
-    if sector_id is not None:
-        missing = not list(
-            models.VenueSector.objects.select_for_update(no_key=True, of=("self",))
-            .filter(pk=sector_id, venue__organization_id=organization_id)
-            .values_list("pk", flat=True)
-        )
-    if venue_id is not None and not missing:
-        missing = not list(
-            models.Venue.objects.select_for_update(no_key=True, of=("self",))
-            .filter(pk=venue_id, organization_id=organization_id)
-            .values_list("pk", flat=True)
-        )
-    if missing:
+    found = lock_venue_links(
+        organization_id,
+        venue_ids=[venue_id] if venue_id is not None else (),
+        sector_ids=[sector_id] if sector_id is not None else (),
+    )
+    if not found:
         raise HttpError(404, str(_("The selected venue or sector does not exist.")))
+
+
+def lock_venue_links(
+    organization_id: UUID,
+    *,
+    venue_ids: Collection[UUID | None] = (),
+    sector_ids: Collection[UUID | None] = (),
+) -> bool:
+    """Lock many venues and sectors ``FOR NO KEY UPDATE`` and say whether all of them exist (#1858).
+
+    Same lock and same purpose as ``lock_venue_link``, for a write that links several rows at once (a duplicate
+    of an event copies the venue of the event and the venue and sector of each tier). The sectors are locked
+    first, in primary key order, then the venues, in primary key order. This keeps the global lock order
+    (Event -> VenueSector -> ... -> Venue).
+
+    Args:
+        organization_id: Only rows of this organization are locked; another organization's row counts as missing.
+        venue_ids: The venues that the write links. ``None`` entries and duplicates are ignored.
+        sector_ids: The sectors that the write links. ``None`` entries and duplicates are ignored.
+
+    Returns:
+        ``True`` when every requested venue and sector exists, ``False`` when one is missing.
+    """
+    wanted_sectors = {pk for pk in sector_ids if pk is not None}
+    wanted_venues = {pk for pk in venue_ids if pk is not None}
+    if wanted_sectors:
+        locked_sectors = set(
+            models.VenueSector.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk__in=wanted_sectors, venue__organization_id=organization_id)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        if locked_sectors != wanted_sectors:
+            return False
+    if wanted_venues:
+        locked_venues = set(
+            models.Venue.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk__in=wanted_venues, organization_id=organization_id)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        if locked_venues != wanted_venues:
+            return False
+    return True
 
 
 def _seat_model_kwargs(data: dict[str, t.Any]) -> dict[str, t.Any]:

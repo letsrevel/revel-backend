@@ -6,9 +6,12 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.http import Http404
+from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 from events.models import Event, PotluckItem, TicketTier
 from events.models.mixins import IMAGE_PATH_FIELDS
+from events.service import venue_service
 from events.suppression import suppress_default_tier_creation
 from events.utils.tier_pricing import is_below_online_minimum
 
@@ -150,6 +153,10 @@ def duplicate_event(
 
     Returns:
         New Event. Status is DRAFT unless ``status_override`` is provided.
+
+    Raises:
+        Http404: The template event was deleted meanwhile.
+        HttpError: 409 when a venue or sector that the copy links was deleted meanwhile. Nothing is written.
     """
     delta = new_start - template_event.start
 
@@ -167,6 +174,17 @@ def duplicate_event(
     except Event.DoesNotExist:
         raise Http404 from None
     copy_kwargs.update(zip(IMAGE_PATH_FIELDS, stored, strict=True))
+
+    # The copy links the venue of the event and the venue and sector of each tier. A delete of one of them at the
+    # same moment would fail the copy at commit (500). Lock them now, after the Event lock and before the writes
+    # (lock order Event -> VenueSector -> Venue); a row that is gone answers 409 (#1858).
+    tiers = list(template_event.ticket_tiers.all()) if template_event.requires_ticket else []
+    if not venue_service.lock_venue_links(
+        template_event.organization_id,
+        venue_ids=[template_event.venue_id, *(tier.venue_id for tier in tiers)],
+        sector_ids=[tier.sector_id for tier in tiers],
+    ):
+        raise HttpError(409, str(_("Another change to the same item happened at the same time. Please try again.")))
 
     # Apply shifted date fields.
     for field_name in _SHIFTED_DATE_FIELDS:
@@ -187,7 +205,7 @@ def duplicate_event(
     with suppress_default_tier_creation():
         new_event = Event.objects.create(**copy_kwargs)
 
-    _duplicate_ticket_tiers(template_event, new_event, shift_date)
+    _duplicate_ticket_tiers(tiers, new_event, shift_date)
     _duplicate_potluck_items(template_event, new_event)
     _link_m2m_relations(template_event, new_event)
 
@@ -195,11 +213,11 @@ def duplicate_event(
 
 
 def _duplicate_ticket_tiers(
-    template_event: Event,
+    tiers: list[TicketTier],
     new_event: Event,
     shift_date: t.Callable[[datetime | None], datetime | None],
 ) -> None:
-    """Duplicate ticket tiers from template, resetting quantity_sold and shifting sales dates.
+    """Duplicate the template ticket tiers, resetting quantity_sold and shifting sales dates.
 
     An RSVP-only destination (``requires_ticket`` false) gets no tiers.
 
@@ -209,7 +227,7 @@ def _duplicate_ticket_tiers(
     """
     if not new_event.requires_ticket:
         return
-    for tier in template_event.ticket_tiers.all():
+    for tier in tiers:
         copy_kwargs: dict[str, t.Any] = {}
         for field in tier._meta.concrete_fields:
             if field.name in _TIER_EXCLUDED_FROM_COPY or field.attname in _TIER_EXCLUDED_FROM_COPY:
