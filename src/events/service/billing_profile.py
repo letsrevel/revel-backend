@@ -54,8 +54,9 @@ def _save_billing_to_profile(
     from accounts.models import UserBillingProfile
 
     with transaction.atomic():
-        UserBillingProfile.objects.get_or_create(user=user)
-        profile = UserBillingProfile.objects.select_for_update().get(user=user)  # serialize VAT-state compares
+        # One locked get_or_create: serialize VAT-state compares. A profile deleted meanwhile
+        # (DELETE /billing-profile) is created again, as when the buyer had none (#1701).
+        profile, _created = UserBillingProfile.objects.select_for_update().get_or_create(user=user)
         _apply_billing_to_profile(profile, billing_info, vat_id_validated=vat_id_validated)
 
 

@@ -423,6 +423,8 @@ class TestListMembershipTiers:
             )
 
         add_tier("First", 1)
+        # Warm the per-process ContentType cache (a one-off django_content_type lookup) (#1863).
+        assert client.get(url).status_code == 200
         with CaptureQueriesContext(connection) as captured:
             assert client.get(url).status_code == 200
         baseline = len(captured.captured_queries)

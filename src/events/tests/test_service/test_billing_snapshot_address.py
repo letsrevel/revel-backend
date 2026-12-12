@@ -1,8 +1,10 @@
 """Structured buyer billing address: checkout schema, snapshot and profile save."""
 
 import typing as t
+from unittest.mock import patch
 
 import pytest
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.models import RevelUser, UserBillingProfile
@@ -192,3 +194,23 @@ def test_save_to_profile_keeps_vies_state_when_only_inner_spaces_differ(django_u
     _save_billing_to_profile(user, _info(vat_id="DE 123456789", vat_country_code="DE"))
 
     assert UserBillingProfile.objects.get(user=user).vat_id_validated is True
+
+
+@pytest.mark.django_db
+def test_save_to_profile_survives_a_profile_deleted_between_two_statements(
+    django_user_model: type[RevelUser],
+) -> None:
+    """#1701: a profile deleted right after an unlocked get_or_create must not 500; one locked call recreates it."""
+    user = django_user_model.objects.create_user(username="race@example.com", email="race@example.com", password="p")
+    real_get_or_create = QuerySet.get_or_create
+
+    def get_or_create_then_delete(self: QuerySet[t.Any], *args: t.Any, **kwargs: t.Any) -> tuple[t.Any, bool]:
+        result = real_get_or_create(self, *args, **kwargs)
+        if self.model is UserBillingProfile and not self.query.select_for_update:
+            UserBillingProfile.objects.filter(user=user).delete()  # the buyer's DELETE /billing-profile
+        return result
+
+    with patch.object(QuerySet, "get_or_create", get_or_create_then_delete):
+        _save_billing_to_profile(user, _info(**ADDRESS))
+
+    assert UserBillingProfile.objects.get(user=user).billing_city == "Vienna"

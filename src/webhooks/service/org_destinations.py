@@ -417,10 +417,13 @@ def _require_owner_review(destination: Destination, actor: RevelUser | None) -> 
 
     Raises:
         OwnerReviewRequiredError: The review marker is set and ``actor`` is not the owner.
+        Http404: The organization was deleted meanwhile (#1701).
     """
     if not under_owner_review(destination):
         return
-    owner_id = Organization.objects.values_list("owner_id", flat=True).get(pk=t.cast(UUID, destination.organization_id))
+    owner_id = get_object_or_404(
+        Organization.objects.only("owner_id"), pk=t.cast(UUID, destination.organization_id)
+    ).owner_id
     if actor is None or actor.pk != owner_id:
         raise OwnerReviewRequiredError(
             str(_("The organization owner must review this destination and enable it after the transfer."))

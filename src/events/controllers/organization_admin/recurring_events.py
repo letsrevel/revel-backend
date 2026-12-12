@@ -53,7 +53,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
     @route.post(
         "/create-recurring-event",
         url_name="create_recurring_event",
-        response={201: schema.EventSeriesRecurrenceDetailSchema, 400: ValidationErrorResponse},
+        response={201: schema.EventSeriesRecurrenceDetailSchema, 400: ValidationErrorResponse, 409: ErrorDetail},
         permissions=[RequireScope("org:read"), OrganizationPermission("create_event")],
     )
     def create_recurring_event(
@@ -139,7 +139,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
     @route.post(
         "/event-series/{series_id}/generate",
         url_name="generate_series_events",
-        response=list[schema.EventDetailSchema],
+        response={200: list[schema.EventDetailSchema], 409: ErrorDetail},
     )
     def generate_events(
         self,

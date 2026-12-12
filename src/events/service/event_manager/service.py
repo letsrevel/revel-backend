@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q
+from django.http import Http404
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -42,6 +43,9 @@ class EligibilityService:
         """Initialize the service, pre-fetching all required data in a highly optimized way.
 
         This ensures all subsequent checks are performed in-memory without further database hits.
+
+        Raises:
+            Http404: The event was deleted after the caller loaded it (#1864).
         """
         # First, get the user with all their relevant submissions and evaluations.
         # This is a separate query but is necessary and efficient for the questionnaire check.
@@ -53,8 +57,8 @@ class EligibilityService:
         ).get(pk=user.pk)
 
         event_link_filter = Q(events=event)
-        if event.event_series:
-            event_link_filter |= Q(event_series=event.event_series)
+        if event.event_series_id:  # the id, not the row: a series deleted meanwhile must reach the 404 below (#1864)
+            event_link_filter |= Q(event_series=event.event_series_id)
 
         questionnaire_filter = event_link_filter & Q(
             questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
@@ -62,56 +66,62 @@ class EligibilityService:
         )
 
         # Now, fetch the event and all its related data in a single, optimized query.
-        self.event = (
-            models.Event.objects.select_related("organization")
-            .prefetch_related(
-                Prefetch("tickets", queryset=models.Ticket.objects.only("id", "event_id", "user_id", "status")),
-                Prefetch(
-                    "invitations",
-                    queryset=models.EventInvitation.objects.filter(user=user).prefetch_related("tiers"),
-                ),
-                Prefetch(
-                    "invitation_requests",
-                    queryset=EventInvitationRequest.objects.filter(user=user),
-                ),
-                # Use .only("id") to fetch lightweight model instances with only the ID populated.
-                Prefetch(
-                    "organization__staff_members",
-                    queryset=RevelUser.objects.only("id"),
-                    to_attr="staff_members_prefetched",
-                ),
-                Prefetch(
-                    "organization__memberships",
-                    queryset=OrganizationMember.objects.filter(user=user).only(
-                        "id", "user_id", "organization_id", "status"
+        # An event deleted after the caller loaded it answers 404, not 500 (#1864).
+        try:
+            self.event = (
+                models.Event.objects.select_related("organization")
+                .prefetch_related(
+                    Prefetch("tickets", queryset=models.Ticket.objects.only("id", "event_id", "user_id", "status")),
+                    Prefetch(
+                        "invitations",
+                        queryset=models.EventInvitation.objects.filter(user=user).prefetch_related("tiers"),
                     ),
-                    to_attr="all_memberships_prefetched",
-                ),
-                Prefetch(
-                    "organization__org_questionnaires",
-                    queryset=models.OrganizationQuestionnaire.objects.filter(questionnaire_filter).distinct(),
-                    to_attr="relevant_org_questionnaires",
-                ),
-                Prefetch(
-                    "rsvps",
-                    queryset=models.EventRSVP.objects.filter(status=EventRSVP.RsvpStatus.YES),
-                ),
-                "ticket_tiers",  # Prefetch ticket tiers for sales window checking
-            )
-            .annotate(user_is_waitlisted=Exists(models.EventWaitList.objects.filter(event=OuterRef("pk"), user=user)))
-            .annotate(
-                pending_waitlist_offer_count=Count(
-                    "waitlist_offers",
-                    filter=Q(
-                        waitlist_offers__status=models.WaitlistOffer.WaitlistOfferStatus.PENDING,
-                        waitlist_offers__expires_at__gt=timezone.now(),
-                        waitlist_offers__is_cutoff_batch=False,
+                    Prefetch(
+                        "invitation_requests",
+                        queryset=EventInvitationRequest.objects.filter(user=user),
                     ),
-                    distinct=True,
+                    # Use .only("id") to fetch lightweight model instances with only the ID populated.
+                    Prefetch(
+                        "organization__staff_members",
+                        queryset=RevelUser.objects.only("id"),
+                        to_attr="staff_members_prefetched",
+                    ),
+                    Prefetch(
+                        "organization__memberships",
+                        queryset=OrganizationMember.objects.filter(user=user).only(
+                            "id", "user_id", "organization_id", "status"
+                        ),
+                        to_attr="all_memberships_prefetched",
+                    ),
+                    Prefetch(
+                        "organization__org_questionnaires",
+                        queryset=models.OrganizationQuestionnaire.objects.filter(questionnaire_filter).distinct(),
+                        to_attr="relevant_org_questionnaires",
+                    ),
+                    Prefetch(
+                        "rsvps",
+                        queryset=models.EventRSVP.objects.filter(status=EventRSVP.RsvpStatus.YES),
+                    ),
+                    "ticket_tiers",  # Prefetch ticket tiers for sales window checking
                 )
+                .annotate(
+                    user_is_waitlisted=Exists(models.EventWaitList.objects.filter(event=OuterRef("pk"), user=user))
+                )
+                .annotate(
+                    pending_waitlist_offer_count=Count(
+                        "waitlist_offers",
+                        filter=Q(
+                            waitlist_offers__status=models.WaitlistOffer.WaitlistOfferStatus.PENDING,
+                            waitlist_offers__expires_at__gt=timezone.now(),
+                            waitlist_offers__is_cutoff_batch=False,
+                        ),
+                        distinct=True,
+                    )
+                )
+                .get(pk=event.pk)
             )
-            .get(pk=event.pk)
-        )
+        except models.Event.DoesNotExist:
+            raise Http404 from None
 
         self.active_waitlist_offer = (
             user.waitlist_offers.filter(

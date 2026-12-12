@@ -17,6 +17,16 @@ Release authors: a release that the previous release's code cannot run against n
   - The routes send the new `ETag`.
   - The two delete routes send it as a header on the 204 response.
 
+### Fixed
+
+- More requests no longer fail with a server error (500) when a row that they use is deleted at the same moment (#1864, #1858, #1701).
+  - An RSVP answers 404 when its event is deleted at the same moment, also for a guest RSVP and its email confirmation (#1864).
+  - Duplicating an event, or generating the events of a recurring series, answers 409 and asks to try again when a venue or sector that the copy uses is deleted at the same moment (#1858).
+  - Nothing is created when the copy answers 409.
+  - A seated ticket tier whose sector was deleted must be fixed before the copy works.
+  - Changing a webhook destination that waits for the owner's review answers 404 when its organization was deleted at the same moment (#1701).
+  - A checkout that saves the billing details to the profile no longer fails when the profile is deleted at the same moment; the profile is created again with the submitted details (#1701).
+
 ## [3.14.0] - 2026-12-12
 
 ### Added

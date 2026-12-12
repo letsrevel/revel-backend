@@ -898,3 +898,27 @@ def test_rotate_secret_of_another_organizations_generic_destination_is_404(
     result = organization_owner_client.post(f"{base}/destinations/{destination.pk}/rotate-secret")
     assert result.status_code == 404
     assert Destination.objects.get(pk=destination.pk).get_credentials()["secret"] == secret
+
+
+def test_patch_under_owner_review_answers_404_when_the_organization_is_deleted_meanwhile(
+    organization_owner_client: Client,
+    base: str,
+    organization: Organization,
+    destination: Destination,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1701: the organization (and its destinations) are deleted after the route loaded the destination."""
+    from webhooks.service import org_destinations
+
+    org_destinations.disable_for_ownership_transfer(organization)
+    real_update = org_destinations.update_destination
+
+    def delete_then_update(*args: t.Any, **kwargs: t.Any) -> None:
+        Organization.objects.filter(pk=organization.pk).delete()
+        real_update(*args, **kwargs)
+
+    monkeypatch.setattr(org_destinations, "update_destination", delete_then_update)
+
+    result = _call(organization_owner_client, "patch", f"{base}/destinations/{destination.pk}", {"name": "Late"})
+
+    assert result.status_code == 404, result.content
