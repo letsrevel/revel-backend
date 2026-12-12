@@ -191,12 +191,73 @@ def test_admin_whitelist_status_edit_notifies_staff_once(
     application.refresh_from_db()
     assert application.staff_notified_at is not None
 
-    # A second save without a status change schedules nothing.
-    with mock.patch("events.service.membership_manager.advance_pending_applications") as advance:
-        response = admin_client.post(url, _whitelist_form(whitelist_request, WhitelistRequest.Status.APPROVED, entries))
+    # A second save advances again, but the marker keeps it to one notice.
+    response = admin_client.post(url, _whitelist_form(whitelist_request, WhitelistRequest.Status.APPROVED, entries))
     assert response.status_code == 302
-    advance.assert_not_called()
     assert _request_notices(sent) == 1
+
+
+def test_admin_whitelist_add_already_approved_notifies_staff_once(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    admin_client: Client,
+    sent: list[NotificationType],
+) -> None:
+    """An admin add of an approved request frees an applicant who had no request yet."""
+    application, entries = _blocked_application(org, nonmember_user, organization_owner_user)
+    draft = WhitelistRequest(organization=org, user=nonmember_user, message="me")
+
+    response = admin_client.post(
+        reverse("admin:events_whitelistrequest_add"), _whitelist_form(draft, WhitelistRequest.Status.APPROVED, entries)
+    )
+
+    assert response.status_code == 302, response.content[:2000]
+    assert _request_notices(sent) == 1
+    application.refresh_from_db()
+    assert application.staff_notified_at is not None
+
+
+def test_blacklist_name_edit_that_ends_the_match_notifies_staff_once(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    application, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+
+    blacklist_service.update_blacklist_entry(entry, reason="typo fixed")
+    assert _request_notices(sent) == 0  # a reason edit frees nobody and advances nothing
+
+    blacklist_service.update_blacklist_entry(entry, first_name="Zygmunt", last_name="Quarterhouse")
+
+    assert _request_notices(sent) == 1
+    application.refresh_from_db()
+    assert application.staff_notified_at is not None
+
+
+def test_blacklist_removal_leaves_other_organizations_untouched(
+    org: Organization,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    sent: list[NotificationType],
+) -> None:
+    """The sweep is scoped to the entry's organization: a waiting row elsewhere is not advanced."""
+    application, (entry,) = _blocked_application(org, nonmember_user, organization_owner_user)
+    other_org = Organization.objects.create(
+        name="Other", slug="other-1855", owner=organization_owner_user, accept_membership_requests=True
+    )
+    other_tier = MembershipTier.objects.create(organization=other_org, name="Gated", requires_membership_approval=True)
+    elsewhere = OrganizationMembershipRequest.objects.create(
+        organization=other_org, user=nonmember_user, tier=other_tier
+    )
+
+    with mock.patch("events.service.membership_manager.advance_application", wraps=advance_application) as spy:
+        blacklist_service.remove_from_blacklist(entry)
+
+    assert {call.args[0].pk for call in spy.call_args_list} == {application.pk}
+    elsewhere.refresh_from_db()
+    assert elsewhere.staff_notified_at is None
 
 
 def test_blacklist_removal_keeps_advancing_after_a_refused_row(

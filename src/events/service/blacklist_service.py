@@ -742,6 +742,9 @@ def update_blacklist_entry(
             setattr(locked, field, changes[field])
         if update_fields:
             locked.save(update_fields=update_fields)
+        if {"first_name", "last_name", "preferred_name"} & set(update_fields):
+            # A name edit can end a fuzzy match and free a waiting application, as a removal can (#1855).
+            advance_waiting_applications_on_commit(locked.organization)
 
     return locked
 

@@ -222,15 +222,16 @@ class WhitelistRequestAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  
     ]
 
     def save_model(self, request: HttpRequest, obj: models.WhitelistRequest, form: t.Any, change: bool) -> None:
-        """Save, then advance the user's waiting applications when the status changed (#1855).
+        """Save, then advance the user's waiting applications (#1855).
 
-        Staff may free an application that waited on this request. They then get the request notice at once.
+        Any save may free an application that waited on this request: a status edit, an add that is already
+        approved, or a new user or organization. Staff then get the request notice at once. The advance is
+        idempotent (``staff_notified_at``), so it runs on every save.
         """
         from events.service.whitelist_service import advance_applications_on_commit
 
         super().save_model(request, obj, form, change)
-        if change and "status" in form.changed_data:
-            advance_applications_on_commit(obj.user, obj.organization)
+        advance_applications_on_commit(obj.user, obj.organization)
 
     @admin.display(description="Status")
     def status_display(self, obj: models.WhitelistRequest) -> str:
