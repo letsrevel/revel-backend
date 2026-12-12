@@ -51,8 +51,9 @@ Release authors: a release that the previous release's code cannot run against n
   - A questionnaire evaluation that is approved later, a whitelist approval, or a submitted questionnaire that needs no evaluation, also sends the notice. The applicant does not need to open the application again.
   - Applications that are pending at upgrade time count as already notified.
   - An application that the previous release creates during a rolling deploy can send one extra notice.
-- Staff also get the "membership request" notice at once when a blacklist entry is removed (in the app or the Django admin) or a whitelist request status is changed in the Django admin, and an application then waits for their decision (#1855).
-  - An application that another blacklist entry, a whitelist step or a questionnaire still holds back sends no notice.
+- Staff also get the "membership request" notice at once when a blacklist entry is removed (in the app or the Django admin) or renamed, or a whitelist request is saved in the Django admin, and an application then waits for their decision (#1855).
+  - Only the applicants that the entry matched are checked again. An application that another blacklist entry, a whitelist step or a questionnaire still holds back sends no notice.
+  - Linking an entry to an account does not do this: those applicants hear on their next read, as before.
 - Membership: a free join refuses a user who is banned or hard-blacklisted in the organization, also when the user is staff, as the staff approval already does (#1856).
 - Membership: a free join no longer undoes a staff pause that is saved at the same moment (#1845).
 - Organizations: the Django admin refuses to delete an organization while one of its events has an active, checked-in or cancelled ticket (#1797).
