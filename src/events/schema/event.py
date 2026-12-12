@@ -108,9 +108,12 @@ EventScheduleSessionSchema = EventScheduleSession
 
 
 class EventScheduleUpdateSchema(Schema):
-    """Full-array replace payload for an event's schedule."""
+    """Full-array replace payload for an event's schedule.
 
-    sessions: t.Annotated[list[EventScheduleSessionSchema], Len(max_length=200)] = []
+    ``sessions`` is required, so a body that forgets it is a 422, not an empty list. Send ``[]`` to clear.
+    """
+
+    sessions: t.Annotated[list[EventScheduleSessionSchema], Len(max_length=200)]
 
 
 # Re-export the pydantic FAQ entry as the API schema (single source of truth), like the schedule session above.

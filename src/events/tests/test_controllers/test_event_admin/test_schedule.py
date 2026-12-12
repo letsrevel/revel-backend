@@ -42,6 +42,18 @@ def test_empty_sessions_clears_schedule(organization_owner_client: Client, event
     assert event.schedule == []
 
 
+@pytest.mark.parametrize("body", [{}, {"sessions": None}])
+def test_missing_sessions_rejected_and_schedule_unchanged(
+    organization_owner_client: Client, event: Event, body: dict[str, None]
+) -> None:
+    event.schedule = [{"title": "Old", "offset_minutes": 0}]
+    event.save(update_fields=["schedule"])
+    response = organization_owner_client.put(_url(event), data=json.dumps(body), content_type="application/json")
+    assert response.status_code == 422, response.content
+    event.refresh_from_db()
+    assert [s["title"] for s in event.schedule] == ["Old"]
+
+
 def test_malformed_session_rejected(organization_owner_client: Client, event: Event) -> None:
     payload = {"sessions": [{"offset_minutes": 0}]}  # missing title
     response = organization_owner_client.put(_url(event), data=json.dumps(payload), content_type="application/json")
