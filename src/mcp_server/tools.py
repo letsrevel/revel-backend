@@ -121,8 +121,7 @@ _HEADER_ARGS = {"If-Match": "version"}
 _VERSION_SCHEMA: dict[str, t.Any] = {
     "type": "string",
     "description": (
-        "The `version` from the last read of this object. The update is refused (412) if it changed since "
-        "then. Leave it out to skip the check."
+        "The `version` from your last read. Refused (412) if it changed since. Omit to skip the check."
     ),
 }
 
