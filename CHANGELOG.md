@@ -54,7 +54,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A signed-in checkout, or a paid online guest checkout, answers 409 and asks the buyer to try again when a capacity-limited general-admission sector of the cart is deleted after the cart was read. Nothing is bought.
   - Creating or updating a ticket tier or an event with a venue or sector that does not exist (also one deleted at the same moment, or one of another organization) answers 404.
   - An RSVP to an event that is being deleted answers 404. This includes the RSVP of a guest and its email confirmation (#1864).
-  - Duplicating an event, or generating the events of a recurring series, answers 409 and asks to try again when a venue or sector that the copy uses is deleted at the same moment. Nothing is created (#1858).
+  - Duplicating an event, or generating the events of a recurring series, answers 409 and asks to try again when a venue or sector that the copy uses is deleted at the same moment. Nothing is created. A seated ticket tier whose sector was deleted must be fixed before the copy works (#1858).
   - Some other organizer and account actions answer 404 when their item was deleted at the same moment. Turning two-factor authentication on or off, or creating an organization, answers 403 when the account was deleted.
   - A checkout that saves the billing details to the profile no longer fails when the profile is deleted at the same moment. The profile is created again with the submitted details (#1701).
 

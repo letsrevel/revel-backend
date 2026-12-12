@@ -57,8 +57,8 @@ class EligibilityService:
         ).get(pk=user.pk)
 
         event_link_filter = Q(events=event)
-        if event.event_series:
-            event_link_filter |= Q(event_series=event.event_series)
+        if event.event_series_id:  # the id, not the row: a series deleted meanwhile must reach the 404 below (#1864)
+            event_link_filter |= Q(event_series=event.event_series_id)
 
         questionnaire_filter = event_link_filter & Q(
             questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,

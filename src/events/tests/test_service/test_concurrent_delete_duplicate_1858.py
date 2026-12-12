@@ -205,3 +205,9 @@ def test_duplicate_of_stale_template_whose_venue_was_deleted_answers_409(linked_
     assert exc.value.status_code == 409
     assert MESSAGE in str(exc.value)
     _assert_nothing_written(linked_event, events_before, tiers_before)
+
+
+def test_lock_venue_links_accepts_str_ids(organization: Organization, venue: Venue, sector: VenueSector) -> None:
+    """Tier create and update pass ids from ``model_dump(mode="json")`` (``str``): existing rows must count as found."""
+    assert venue_service.lock_venue_links(organization.pk, venue_ids=[str(venue.pk)], sector_ids=[str(sector.pk)])
+    venue_service.lock_venue_link(organization.pk, venue_id=str(venue.pk), sector_id=str(sector.pk))
