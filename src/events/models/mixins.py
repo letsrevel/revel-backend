@@ -267,7 +267,9 @@ class LogoCoverValidationMixin(ExifStripMixin):
         with transaction.atomic():
             stored = (
                 type(self)
-                ._default_manager.select_for_update(no_key=True)  # a deferred FK check (KEY SHARE) must not wait
+                # NO KEY: a deferred FK check (KEY SHARE) must not wait. of=self: a model ordering can join another
+                # table (EventSeries joins the organization), and only this row may be locked here (#1882).
+                ._default_manager.select_for_update(no_key=True, of=("self",))
                 .filter(pk=self.pk)
                 .values_list(*IMAGE_PATH_FIELDS)
                 .first()

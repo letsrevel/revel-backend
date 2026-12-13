@@ -392,7 +392,9 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
   The org edit (`update_organization`, the admin form) locks the organization `FOR UPDATE` and then counts the live
   events without a lock, so a publish and a lowering serialize on the org row. The attendee-count task
   (`build_attendee_visibility_flags`) locks only the event row (`of=("self",)`): it joins the organization, and
-  locking that row after the event would invert this order.
+  locking that row after the event would invert this order. `EventSeries.Meta.ordering` joins the organization, so a
+  series lock without `of=("self",)` also locks the organization row in the same scan; every series lock uses
+  `of=("self",)`.
 - A series delete (`EventSeries.delete`) locks the series, then its events, and only then updates the series' unique
   `template_event`/`recurrence_rule` columns (that `UPDATE` takes `FOR UPDATE`). An organization delete locks the
   organization, then its series, then its events.

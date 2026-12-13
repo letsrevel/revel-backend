@@ -47,7 +47,7 @@ def series_delete_in_flight(target_series: EventSeries) -> t.Iterator[None]:
     def hold() -> None:
         try:
             with transaction.atomic():
-                list(EventSeries.objects.select_for_update(no_key=True).filter(pk=target_series.pk))
+                list(EventSeries.objects.select_for_update(no_key=True, of=("self",)).filter(pk=target_series.pk))
                 locked.set()
                 done.wait(timeout=30)
         except BaseException as exc:  # noqa: BLE001 - reported to the main thread below
