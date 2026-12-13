@@ -140,7 +140,7 @@ def ensure_org_visibility(
         raise OrgVisibilityChangeNotPermittedError
     old = locked_org.visibility
     locked_org.visibility = requested
-    locked_org.save(update_fields=["visibility"])
+    locked_org.save(update_fields=["visibility", "updated_at"])
     logger.info(
         "org_visibility_raised_for_event",
         organization_id=str(locked_org.id),

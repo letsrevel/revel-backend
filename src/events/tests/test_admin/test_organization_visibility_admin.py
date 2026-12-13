@@ -173,3 +173,122 @@ def test_event_admin_uses_the_stored_row_as_before(rf: t.Any, organization: Orga
     form = _event_form(rf, superuser, event)  # values from the stale instance: visibility public
 
     assert "visibility" in form.errors
+
+
+def _add_post_data(admin_client: Client, url_name: str, **values: t.Any) -> dict[str, t.Any]:
+    """POST data for an admin add form: the GET form's initial values, no inline rows, plus ``values``."""
+    response = admin_client.get(reverse(url_name))
+    assert response.status_code == 200
+    data: dict[str, t.Any] = {}
+    form = response.context["adminform"].form
+    for name in form.fields:
+        value = form[name].value()
+        if value is not None:
+            data[name] = value
+    for formset in response.context["inline_admin_formsets"]:
+        management = formset.formset.management_form
+        for name in management.fields:
+            data[f"{management.prefix}-{name}"] = management[name].value()
+        data[f"{management.prefix}-TOTAL_FORMS"] = 0  # no inline rows
+    data.update(values)
+    return data
+
+
+def _event_add_values(org: Organization) -> dict[str, t.Any]:
+    start = timezone.now() + datetime.timedelta(days=3)
+    return {
+        "organization": str(org.pk),
+        "name": "Admin added",
+        "slug": "admin-added",
+        "start_0": start.strftime("%Y-%m-%d"),
+        "start_1": start.strftime("%H:%M:%S"),
+        "end_0": (start + datetime.timedelta(hours=2)).strftime("%Y-%m-%d"),
+        "end_1": (start + datetime.timedelta(hours=2)).strftime("%H:%M:%S"),
+        "status": Event.EventStatus.OPEN,
+        "visibility": Event.Visibility.PUBLIC,
+        "event_type": Event.EventType.PUBLIC,
+    }
+
+
+def test_event_admin_add_refuses_a_live_event_in_an_org_that_is_too_low(
+    admin_client: Client, organization: Organization
+) -> None:
+    """The add form must apply the rule: an unsaved event already has its UUID pk (#1882)."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.STAFF_ONLY)
+    data = _add_post_data(admin_client, "admin:events_event_add", **_event_add_values(organization))
+
+    response = admin_client.post(reverse("admin:events_event_add"), data)
+
+    assert response.status_code == 200
+    assert response.context["adminform"].form.errors
+    assert not Event.objects.filter(organization=organization, name="Admin added").exists()
+
+
+def test_event_admin_add_accepts_a_live_event_in_a_public_org(admin_client: Client, organization: Organization) -> None:
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
+    data = _add_post_data(admin_client, "admin:events_event_add", **_event_add_values(organization))
+
+    response = admin_client.post(reverse("admin:events_event_add"), data)
+
+    assert response.status_code == 302, response.context["adminform"].form.errors if response.context else None
+    assert Event.objects.filter(organization=organization, name="Admin added").exists()
+
+
+def test_org_admin_add_accepts_a_staff_only_visibility(admin_client: Client, superuser: RevelUser) -> None:
+    """The add form has no stored row to lower from: it must not run the lowering check (#1882)."""
+    data = _add_post_data(
+        admin_client,
+        "admin:events_organization_add",
+        name="Admin Org",
+        slug="admin-org",
+        owner=str(superuser.pk),
+        visibility=Organization.Visibility.STAFF_ONLY,
+    )
+
+    response = admin_client.post(reverse("admin:events_organization_add"), data)
+
+    assert response.status_code == 302, (
+        response.context["adminform"].form.errors,
+        [(fs.formset.prefix, fs.formset.errors) for fs in response.context["inline_admin_formsets"]],
+    )
+    assert Organization.objects.get(slug="admin-org").visibility == Organization.Visibility.STAFF_ONLY
+
+
+def test_org_admin_add_form_with_a_preassigned_pk_skips_the_lowering_check(
+    rf: t.Any, superuser: RevelUser, organization: Organization
+) -> None:
+    """An unsaved organization can hold a UUID pk: only ``_state.adding`` tells an add from an edit (#1882)."""
+    admin_instance = t.cast(OrganizationAdmin, site._registry[Organization])
+    request = rf.post("/")
+    request.user = superuser
+    form_class = admin_instance.get_form(request, obj=None, change=False)
+    unbound = form_class(instance=Organization())
+    assert unbound.instance.pk is not None
+    data = {name: unbound[name].value() for name in unbound.fields}
+    data = {name: value for name, value in data.items() if value is not None}
+    data.update(name="Pre-assigned", slug="pre-assigned", owner=str(superuser.pk), visibility="staff-only")
+
+    form = form_class(data=data, instance=Organization())
+    form.is_valid()  # raised Organization.DoesNotExist before the fix
+
+    assert "visibility" not in form.errors
+
+
+def test_event_admin_add_form_with_a_preassigned_pk_applies_the_rule(
+    rf: t.Any, superuser: RevelUser, organization: Organization
+) -> None:
+    """An unsaved event can already hold its UUID pk: only ``_state.adding`` tells an add from an edit (#1882)."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.STAFF_ONLY)
+    request = rf.post("/")
+    request.user = superuser
+    form_class = site._registry[Event].get_form(request, obj=None, change=False)
+    unbound = form_class(instance=Event())
+    assert unbound.instance.pk is not None
+    data = {name: unbound[name].value() for name in unbound.fields}
+    data = {name: value for name, value in data.items() if value is not None}
+    data.update(_event_add_values(organization))
+
+    form = form_class(data=data, instance=Event())
+
+    assert not form.is_valid()
+    assert "visibility" in form.errors

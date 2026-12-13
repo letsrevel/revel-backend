@@ -11,6 +11,7 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from common.concurrency import etag_for
 from events.exceptions import (
     OrgVisibilityBelowLiveEventsError,
     OrgVisibilityChangeNotPermittedError,
@@ -436,3 +437,23 @@ def test_lowering_ignores_events_of_another_org(
     _make_event(other_organization, status="open", visibility=Event.Visibility.PUBLIC)
 
     check_org_lowering(organization, Visibility.STAFF_ONLY)
+
+
+def test_ensure_raise_changes_the_org_etag(organization: Organization) -> None:
+    """Raising the org writes ``updated_at``, so an editor holding the old ETag gets a 412."""
+    _set_visibility(organization, Visibility.STAFF_ONLY)
+    Organization.objects.filter(pk=organization.pk).update(updated_at=timezone.now() - timedelta(hours=1))
+    organization.refresh_from_db()
+    before_etag = etag_for(organization)
+
+    ensure_org_visibility(
+        lock_organization(organization.pk),
+        before=None,
+        after=Visibility.UNLISTED,
+        requested=Visibility.PUBLIC,
+        can_change_org=True,
+    )
+
+    organization.refresh_from_db()
+    assert organization.visibility == Visibility.PUBLIC
+    assert etag_for(organization) != before_etag

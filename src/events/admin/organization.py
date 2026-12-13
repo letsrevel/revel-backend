@@ -151,7 +151,7 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
             if cleaned is not None and "contact_email_verified" in cleaned:
                 cleaned["contact_email_verified"] = False  # construct_instance would restore the old value
         visibility = (cleaned or {}).get("visibility")
-        if self.instance.pk and visibility and "visibility" in self.changed_data:
+        if not self.instance._state.adding and visibility and "visibility" in self.changed_data:
             # Same rule as the API (#1882). The admin view's transaction keeps the org lock until the save.
             try:
                 check_org_lowering(self.instance, visibility)

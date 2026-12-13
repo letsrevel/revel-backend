@@ -110,18 +110,20 @@ class EventAdminForm(forms.ModelForm):  # type: ignore[type-arg]
         cleaned = super().clean()
         data = cleaned or {}
         instance = self.instance
-        org_id = instance.organization_id if instance.pk else getattr(data.get("organization"), "pk", None)
+        # An unsaved event already has its UUID pk: only _state tells an add from an edit.
+        adding = instance._state.adding
+        org_id = getattr(data.get("organization"), "pk", None) if adding else instance.organization_id
         after = org_visibility.required_org_visibility(
             data.get("status", instance.status),
             data.get("visibility", instance.visibility),
             end=data.get("end", instance.end),
-            is_template=instance.is_template,
+            is_template=data.get("is_template", instance.is_template),
         )
         if org_id is None or after is None:
             return cleaned
         locked_org = org_visibility.lock_organization(org_id)
         before = None
-        if instance.pk:
+        if not adding:
             # The stored row, read after the org lock: the instance was loaded before it and can be stale.
             stored = models.Event.objects.only("status", "visibility", "end", "is_template").get(pk=instance.pk)
             before = org_visibility.required_for_event(stored)
@@ -248,7 +250,7 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
     def changeform_view(
         self, request: HttpRequest, object_id: str | None = None, form_url: str = "", extra_context: t.Any = None
     ) -> t.Any:
-        """Lock the event's passes, tiers, target series and the event, in the global order, before a change (#1618).
+        """Lock the passes, tiers, org, target series and the event, in the global order, before a change (#1618).
 
         The submit writes the event and then its tier inlines, and its checks lock the event and then a tier. A new
         series pass link (``add_tier_links``) locks the pass, then the tier, then the event, so without this lock the
@@ -266,6 +268,9 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
                     list(event.ticket_tiers.values_list("pk", flat=True)),
                     [],
                 )
+                # The org comes before the series and the event (#1882): the form's clean() checks the org-visibility
+                # rule under this lock. The change form always posts visibility and end, so every submit takes it.
+                org_visibility.lock_organization(event.organization_id)
                 # The series that the form puts the event in comes before the event: a move must wait for a delete
                 # of that series, or the delete cascades the moved event (#1784).
                 event_series_service.lock_series_for_event_move(
