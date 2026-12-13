@@ -17,7 +17,6 @@ serialize. Lock order: Organization -> EventSeries -> Event -> venue rows
 """
 
 import datetime
-import typing as t
 import uuid
 
 import structlog
@@ -94,11 +93,10 @@ def lock_organization(organization_id: uuid.UUID) -> Organization:
     and only when the request can make an event need more (a live status, a visibility, start or end
     in the payload, an auto-publishing series). Decide that from the request alone.
     """
-    return t.cast(
-        Organization,
+    return (
         Organization.objects.select_for_update(of=("self",), no_key=True)
         .only("id", "visibility")
-        .get(pk=organization_id),
+        .get(pk=organization_id)
     )
 
 
