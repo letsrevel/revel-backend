@@ -2,6 +2,7 @@
 
 import datetime
 import typing as t
+from unittest.mock import patch
 
 import pytest
 from django.contrib.admin.sites import site
@@ -137,3 +138,38 @@ def test_admin_bulk_open_reports_an_org_that_is_too_low(admin_client: Client, or
     event.refresh_from_db()
     assert event.status == Event.EventStatus.DRAFT
     assert any("at least unlisted" in str(m) for m in response.context["messages"])
+
+
+def test_org_admin_save_keeps_a_visibility_raised_meanwhile(
+    rf: t.Any, organization: Organization, superuser: RevelUser
+) -> None:
+    """A publish raises the org after the admin loaded it: a save that leaves visibility alone must not undo it."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.STAFF_ONLY)
+    organization.refresh_from_db()  # the instance holds staff-only
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.UNLISTED)
+    form = _bound_form(rf, superuser, organization, Organization.Visibility.STAFF_ONLY)
+    assert "visibility" not in form.changed_data
+    form.data = {**form.data, "description": "Changed"}
+    admin_instance = t.cast(OrganizationAdmin, site._registry[Organization])
+    request = rf.post("/")
+    request.user = superuser
+
+    form.instance.description = "Changed"
+    with patch("events.admin.organization.messages"):
+        admin_instance.save_model(request, form.instance, form, True)
+
+    row = Organization.objects.get(pk=organization.pk)
+    assert row.visibility == Organization.Visibility.UNLISTED
+    assert row.description == "Changed"
+
+
+def test_event_admin_uses_the_stored_row_as_before(rf: t.Any, organization: Organization, superuser: RevelUser) -> None:
+    """The instance is stale (public, live): the stored row needs nothing, so a save that keeps it live widens."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
+    event = _live_event(organization)  # the instance: live, public
+    Event.objects.filter(pk=event.pk).update(visibility=Event.Visibility.STAFF_ONLY)
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.STAFF_ONLY)
+
+    form = _event_form(rf, superuser, event)  # values from the stale instance: visibility public
+
+    assert "visibility" in form.errors

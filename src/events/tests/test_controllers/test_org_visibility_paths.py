@@ -87,6 +87,25 @@ def test_retry_with_org_visibility_opens_the_event_and_raises_the_org(
     assert _org_visibility(organization) == "unlisted"
 
 
+def test_live_to_live_status_change_in_a_rule_breaking_org_is_allowed(
+    organization_owner_client: Client, organization: Organization, event: Event
+) -> None:
+    """open -> closed -> open widens nothing, so it never fails, even in an org that breaks the rule today."""
+    _set_org(organization, "staff-only")
+    _prepare(event, status="open")
+
+    closed = _post_status(organization_owner_client, event, "closed")
+    assert closed.status_code == 200, closed.content
+    event.refresh_from_db()
+    assert event.status == Event.EventStatus.CLOSED
+
+    reopened = _post_status(organization_owner_client, event, "open")
+    assert reopened.status_code == 200, reopened.content
+    event.refresh_from_db()
+    assert event.status == Event.EventStatus.OPEN
+    assert _org_visibility(organization) == "staff-only"
+
+
 def test_members_only_event_allows_members_only_org(
     organization_owner_client: Client, organization: Organization, event: Event
 ) -> None:
