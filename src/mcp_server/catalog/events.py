@@ -124,7 +124,8 @@ EVENT_TOOLS: tuple[Tool, ...] = (
     write(
         "update_event_schedule",
         "Update the event schedule",
-        f"Replace the sessions (agenda) of an event. {EVENT}",
+        f"Replace the sessions (agenda) of an event. {EVENT} "
+        "`sessions` is required; an empty list clears the schedule.",
         "update_event_schedule",
         "PUT",
     ),

@@ -155,6 +155,7 @@ class EventAdminCoreController(EventAdminBaseController):
 
         Full-array replace: the supplied ``sessions`` list becomes the new schedule,
         in the given order. Times are relative offsets (minutes) from the event start.
+        ``sessions`` is required: a body without it returns 422. Send ``[]`` to clear the schedule.
 
         An optional ``If-Match`` header holds the ``ETag`` of the last read. If the event changed since, the
         route returns 412 with code ``precondition_failed`` and writes nothing. Without the header, there is
