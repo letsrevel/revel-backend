@@ -18,7 +18,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The `org_visibility` field is on the event status, create and edit bodies, the series template edit body and the series generate body. The MCP tools `publish_event`, `update_event` and `generate_series_events` accept it too.
   - Lowering an organization's visibility below what its live, not-yet-ended events need returns 409 `org_visibility_below_live_events` with `required_min` and `blocking_events`.
   - The daily series generation creates occurrences as drafts when the organization is too low for them.
-- Organizations no longer accept the `private` visibility; it returns 422 (#1882). For an organization it meant the same as `members-only`, and existing private organizations move to `members-only`. New organizations start as staff-only on every path.
+- Organizations no longer accept the `private` visibility; it returns 422 (#1882). For an organization it meant the same as `members-only`, and existing private organizations move to `members-only`.
 
 ### Fixed
 

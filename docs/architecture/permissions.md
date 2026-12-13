@@ -450,7 +450,7 @@ Organizations use a `Visibility` enum (from `VisibilityMixin`) that controls who
 | `PUBLIC` | Everyone (except banned/blacklisted users) |
 | `UNLISTED` | Everyone with the link; hidden from discovery lists for non-staff |
 | `MEMBERS_ONLY` | Active/paused members, staff, and owner |
-| `STAFF_ONLY` | Staff and owner only (the default for a new organization) |
+| `STAFF_ONLY` | Staff and owner only (an organization created through the API starts here) |
 
 `PRIVATE` is not an organization visibility (#1882). The model choices and the API reject it. For an organization it
 meant the same as `MEMBERS_ONLY`, and migration `0173` moved the existing private organizations there.
