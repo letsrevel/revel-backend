@@ -223,7 +223,7 @@ still has sends left.
 | Trigger | When | Cap |
 |---|---|---|
 | `draft_event` | A draft (not a series template) untouched for 14 days whose start is still ahead | 2 per org |
-| `private_profile` | Visibility is `private` (the default) or `staff-only` and nothing published yet. `members-only`, `unlisted`, and a private org that publishes events count as deliberate | 2 per org |
+| `private_profile` | Visibility is `staff-only` (the default for an organization created through the API) and nothing published yet. `members-only`, `unlisted` and `public` count as deliberate. Publishing raises a staff-only org to what the event needs (#1882) | 2 per org |
 | `no_events` | 14 days old and no event at all, not even a draft | 2 per org |
 | `check_in` | Never published an event, already had a nudge, and the triggers above are used up or no longer apply. Plain text from a person, signed `ORG_NUDGE_SIGNATURE`. Needs `ORG_NUDGE_REPLY_TO` | 1 per org |
 | `dormant` | Published before, the last event ended over 90 days ago, nothing upcoming | 1 per quiet spell (keyed on the last event) |

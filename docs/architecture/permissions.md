@@ -123,8 +123,8 @@ class OrganizationMember(TimeStampedModel):
 
 | Status | Visibility | Ticket Purchase | Notes |
 |---|---|---|---|
-| **ACTIVE** | Can see members-only/private orgs | Yes (if tier matches) | Full membership |
-| **PAUSED** | Can see members-only/private orgs | Depends on context | Temporarily inactive |
+| **ACTIVE** | Can see members-only orgs | Yes (if tier matches) | Full membership |
+| **PAUSED** | Can see members-only orgs | Depends on context | Temporarily inactive |
 | **CANCELLED** | Treated as no membership | No | As if the record doesn't exist |
 | **BANNED** | Cannot see **any** orgs (even public) | No | Total exclusion |
 | **AWAITING_PAYMENT** | Treated as no membership | No | Holds a slot until the first offline payment; grants nothing |
