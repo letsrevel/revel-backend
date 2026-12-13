@@ -58,7 +58,7 @@ def _by_domain(client: Client, hostname: str) -> t.Any:
 
 def test_by_domain_resolves_active_domain_for_any_visibility(client: Client, tenant_org: Organization) -> None:
     """The hostname is public DNS, so even a private organization resolves."""
-    assert tenant_org.visibility == Organization.Visibility.PRIVATE
+    assert tenant_org.visibility == Organization.Visibility.MEMBERS_ONLY
 
     response = _by_domain(client, HOST)
 
@@ -68,7 +68,7 @@ def test_by_domain_resolves_active_domain_for_any_visibility(client: Client, ten
     assert body["slug"] == tenant_org.slug
     assert body["name"] == tenant_org.name
     assert body["custom_domain"] == HOST
-    assert body["visibility"] == Organization.Visibility.PRIVATE
+    assert body["visibility"] == Organization.Visibility.MEMBERS_ONLY
     assert body["accept_membership_requests"] is True
     assert body["has_membership_plans"] is False
     assert body["has_resources"] is False
@@ -404,7 +404,7 @@ def _custom_domain_by_id(client: Client, organization_id: t.Any) -> t.Any:
 
 @pytest.mark.parametrize(
     "visibility",
-    [Organization.Visibility.PUBLIC, Organization.Visibility.PRIVATE, Organization.Visibility.MEMBERS_ONLY],
+    [Organization.Visibility.PUBLIC, Organization.Visibility.MEMBERS_ONLY],
 )
 def test_custom_domain_by_id_resolves_anonymously_for_any_visibility(
     client: Client, tenant_org: Organization, visibility: Organization.Visibility

@@ -183,7 +183,7 @@ def test_get_invisible_org_returns_404(
     nonmember_client: Client, organization: Organization, membership_questionnaire: Questionnaire
 ) -> None:
     """A private org is a 404, mirroring join-eligibility's anti-enumeration posture."""
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save(update_fields=["visibility"])
 
     response = nonmember_client.get(_get_url(organization, membership_questionnaire.pk))

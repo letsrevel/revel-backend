@@ -356,6 +356,9 @@ def test_lowering_blocked_by_live_public_event(
     organization: Organization,
     new_visibility: Organization.Visibility,
 ) -> None:
+    # Start above the target: only a real lowering is refused (#1882).
+    Organization.objects.filter(pk=organization.pk).update(visibility=Visibility.PUBLIC)
+    organization.refresh_from_db()
     _make_event(organization, status="open", visibility=Event.Visibility.PUBLIC)
 
     with pytest.raises(OrgVisibilityBelowLiveEventsError) as exc_info:

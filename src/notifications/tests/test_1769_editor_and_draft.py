@@ -68,6 +68,8 @@ def test_editor_gets_no_event_updated_but_other_staff_do(
 def test_publisher_gets_no_new_event_but_other_staff_do(
     public_event: Event, regular_user: RevelUser, staff_user: RevelUser, django_capture_on_commit_callbacks: t.Any
 ) -> None:
+    # Publishing a public event needs an org that is at least unlisted (#1882).
+    Organization.objects.filter(pk=public_event.organization_id).update(visibility=Organization.Visibility.PUBLIC)
     Event.objects.filter(pk=public_event.pk).update(status=Event.EventStatus.DRAFT)
     public_event.refresh_from_db()
     Notification.objects.all().delete()
@@ -86,6 +88,9 @@ def test_creator_of_an_open_event_gets_no_new_event(
     public_event: Event,
     django_capture_on_commit_callbacks: t.Any,
 ) -> None:
+    # Publishing a public event needs an org that is at least unlisted (#1882).
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
+    organization.refresh_from_db()
     Notification.objects.all().delete()
     payload = EventCreateSchema.model_validate(
         {

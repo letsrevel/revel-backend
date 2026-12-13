@@ -55,7 +55,7 @@ def test_org_confirm_notices_are_separate(world: World) -> None:
     from mcp_server.catalog.organization import CONTACT_NOTICE, VISIBLE_NOTICE
 
     slug = world.org.slug
-    Organization.objects.filter(pk=world.org.pk).update(visibility=Organization.Visibility.PRIVATE)
+    Organization.objects.filter(pk=world.org.pk).update(visibility=Organization.Visibility.MEMBERS_ONLY)
     contact = ok(world.mcp, "update_organization", {"slug": slug, "contact_method": "email"})
     assert contact["will_happen"] == CONTACT_NOTICE
     assert VISIBLE_NOTICE not in contact["will_happen"]

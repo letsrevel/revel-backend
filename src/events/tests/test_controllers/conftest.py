@@ -98,7 +98,7 @@ def dashboard_setup(dashboard_user: RevelUser) -> dict[str, t.Any]:
 
     # A private org the user has no access to
     org_private_unrelated = Organization.objects.create(
-        name="Unrelated Private Org", owner=RevelUser.objects.create_user("seventhowner"), visibility="private"
+        name="Unrelated Private Org", owner=RevelUser.objects.create_user("seventhowner"), visibility="members-only"
     )
 
     # Events

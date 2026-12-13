@@ -26,6 +26,13 @@ from events.models import Event, EventSeries, Organization, SeriesPass, SeriesPa
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _public_org(organization: Organization) -> None:
+    """Creating an open public event needs an org that is at least unlisted (#1882)."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
+    organization.refresh_from_db()
+
+
 @pytest.fixture
 def owner_client(organization_owner_user: RevelUser) -> Client:
     """A Client authenticated as the organization owner."""

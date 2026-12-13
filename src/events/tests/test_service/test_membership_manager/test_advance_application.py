@@ -233,7 +233,7 @@ def test_pending_with_org_made_private_stays_pending(
         tier=tier,
         status=OrganizationMembershipRequest.Status.PENDING,
     )
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save(update_fields=["visibility"])
 
     result, eligibility = advance_application(app)

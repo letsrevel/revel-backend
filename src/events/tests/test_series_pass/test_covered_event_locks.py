@@ -265,7 +265,10 @@ class TestStatusChangeBeforeTheEventLock:
         The other organization is private, so a visibility check before this one would answer 404, not 409.
         """
         other_org = Organization.objects.create(
-            name="Other", slug="other-1577", owner=organization_owner_user, visibility=Organization.Visibility.PRIVATE
+            name="Other",
+            slug="other-1577",
+            owner=organization_owner_user,
+            visibility=Organization.Visibility.MEMBERS_ONLY,
         )
         other_series = EventSeries.objects.create(organization=other_org, name="Other", slug="other-1577")
         same_org_series = EventSeries.objects.create(

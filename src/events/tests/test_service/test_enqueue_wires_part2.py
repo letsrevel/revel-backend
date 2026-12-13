@@ -19,7 +19,7 @@ from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
-from events.models import Event, EventRSVP, EventWaitList, WaitlistOffer
+from events.models import Event, EventRSVP, EventWaitList, Organization, WaitlistOffer
 from events.service.event_manager.manager import EventManager
 from events.service.waitlist_service import revoke_all_pending_offers
 
@@ -312,6 +312,8 @@ def test_update_event_status_uncancel_enqueues(
     event: Event,
 ) -> None:
     """Re-opening a previously-cancelled event re-creates real seats — enqueue."""
+    # Re-opening a public event needs an org that is at least unlisted (#1882).
+    Organization.objects.filter(pk=event.organization_id).update(visibility=Organization.Visibility.PUBLIC)
     event.status = Event.EventStatus.CANCELLED
     event.waitlist_open = True
     event.save(update_fields=["status", "waitlist_open"])

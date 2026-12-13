@@ -291,6 +291,12 @@ class TestSiblingFormatInvalidation:
 class TestUncancel:
     """Un-cancelling a covered event issues its ticket to the holders (owner decision on #1494)."""
 
+    @pytest.fixture(autouse=True)
+    def _public_org(self, organization: Organization) -> None:
+        """Re-opening an event needs an org that is at least unlisted (#1882)."""
+        Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
+        organization.refresh_from_db()
+
     def test_holder_who_bought_while_cancelled_gets_the_ticket(
         self,
         series_pass: SeriesPass,

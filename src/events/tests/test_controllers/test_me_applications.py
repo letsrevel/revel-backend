@@ -366,7 +366,7 @@ def test_apply_unknown_or_invisible_org_returns_404(
     nonmember_user: RevelUser, organization: Organization, tier: MembershipTier
 ) -> None:
     """A PRIVATE org the user can't see must look like 404 — no enumeration, no OMR row."""
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save(update_fields=["visibility"])
 
     client = _client(nonmember_user)
@@ -851,7 +851,7 @@ def test_join_eligibility_invisible_org_returns_404(
     nonmember_user: RevelUser, organization: Organization, tier: MembershipTier
 ) -> None:
     """A PRIVATE org the user can't see must look like 404 — same posture as /apply."""
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save(update_fields=["visibility"])
 
     client = _client(nonmember_user)

@@ -44,7 +44,7 @@ def no_manifest_storage(settings: t.Any) -> None:
 def private_series_with_public_event(
     organization: Organization, event: Event, event_series: EventSeries
 ) -> EventSeries:
-    assert organization.visibility == Organization.Visibility.PRIVATE
+    assert organization.visibility == Organization.Visibility.MEMBERS_ONLY
     assert event.visibility == Event.Visibility.PUBLIC and event.event_series_id == event_series.pk
     Event.objects.filter(pk=event.pk).update(start=timezone.now() + timedelta(days=2))  # upcoming, for the lists
     return event_series
@@ -249,7 +249,7 @@ class TestFollow:
 class TestBans:
     """A ban or a hard blacklist wins over a ticket to an event of the series (``Event.for_user`` keeps that event)."""
 
-    @pytest.mark.parametrize("org_visibility", [Organization.Visibility.PRIVATE, Organization.Visibility.PUBLIC])
+    @pytest.mark.parametrize("org_visibility", [Organization.Visibility.MEMBERS_ONLY, Organization.Visibility.PUBLIC])
     @pytest.mark.parametrize("how", ["ban", "blacklist"])
     def test_a_banned_ticket_holder_cannot_open_or_follow_the_series(
         self,
@@ -321,7 +321,7 @@ class TestDjangoAdmin:
         admin.force_login(superuser)
         url = reverse("admin:events_eventseries_changelist")
 
-        private_only = admin.get(url, {"organization__visibility__exact": Organization.Visibility.PRIVATE})
+        private_only = admin.get(url, {"organization__visibility__exact": Organization.Visibility.MEMBERS_ONLY})
 
         assert private_only.status_code == 200
         assert private_series_with_public_event.name in private_only.content.decode()

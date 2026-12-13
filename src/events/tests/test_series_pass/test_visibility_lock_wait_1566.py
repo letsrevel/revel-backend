@@ -52,7 +52,7 @@ def test_a_series_hidden_during_the_lock_wait_is_refused(
         assert pause.reached.wait(timeout=10), "the holder never locked the pass"
         purchase = runner.start("purchase", lambda: _purchase(series_pass.pk, revel_user.pk))
         _assert_waits_on_lock(purchase)
-        Organization.objects.filter(pk=organization_pk).update(visibility=Organization.Visibility.PRIVATE)
+        Organization.objects.filter(pk=organization_pk).update(visibility=Organization.Visibility.MEMBERS_ONLY)
     finally:
         pause.release.set()
         runner.join()

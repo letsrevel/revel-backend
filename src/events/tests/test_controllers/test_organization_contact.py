@@ -179,7 +179,7 @@ def test_contact_organization_404_when_org_not_visible(
     verified_nonmember_client: Client, organization: Organization
 ) -> None:
     """Endpoint 404s if the org is not visible to the requester."""
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.contact_email = "info@example.com"
     organization.contact_email_verified = True
     organization.contact_method = Organization.ContactMethod.FORM
