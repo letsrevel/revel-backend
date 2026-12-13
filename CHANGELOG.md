@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.16.0] - 2026-12-13
+
 ### Changed
 
 - An organization is now never less visible than its live events need, so the organizer link on a public event page no longer leads to a 404 (#1882).
