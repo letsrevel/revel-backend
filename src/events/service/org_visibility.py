@@ -24,7 +24,11 @@ import structlog
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from events.exceptions import OrgVisibilityBelowLiveEventsError, OrgVisibilityTooLowError
+from events.exceptions import (
+    OrgVisibilityBelowLiveEventsError,
+    OrgVisibilityChangeNotPermittedError,
+    OrgVisibilityTooLowError,
+)
 from events.models import Event, Organization
 
 logger = structlog.get_logger(__name__)
@@ -104,6 +108,7 @@ def ensure_org_visibility(
     before: Organization.Visibility | None,
     after: Organization.Visibility | None,
     requested: Organization.Visibility | None,
+    can_change_org: bool = False,
 ) -> None:
     """Raise the org to ``requested`` when a change makes an event need more than the org has.
 
@@ -116,9 +121,12 @@ def ensure_org_visibility(
         before: The requirement of the event before the change (None for a new event).
         after: The requirement of the event after the change.
         requested: The ``org_visibility`` the request carries, or None.
+        can_change_org: Whether the requester may edit the org settings (``edit_organization`` and,
+            for an app token, its scope). Only then is ``requested`` applied.
 
     Raises:
         OrgVisibilityTooLowError: The org is below ``after`` and ``requested`` is not one of the allowed values.
+        OrgVisibilityChangeNotPermittedError: ``requested`` is allowed, but ``can_change_org`` is False.
         RuntimeError: The requirement increases but the caller did not lock the org (a bug in the caller).
     """
     if after is None or _rank(after) <= _rank(before):
@@ -129,7 +137,9 @@ def ensure_org_visibility(
         return
     allowed = allowed_org_visibilities(after)
     if requested not in allowed:
-        raise OrgVisibilityTooLowError(after, Visibility(locked_org.visibility), allowed)
+        raise OrgVisibilityTooLowError(after, Visibility(locked_org.visibility), allowed, can_change_org)
+    if not can_change_org:
+        raise OrgVisibilityChangeNotPermittedError
     old = locked_org.visibility
     locked_org.visibility = requested
     locked_org.save(update_fields=["visibility"])

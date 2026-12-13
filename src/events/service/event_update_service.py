@@ -127,7 +127,11 @@ def _field_changed(field: str, before: t.Any, after: t.Any) -> bool:
 
 @transaction.atomic
 def create_event(
-    organization: models.Organization, payload: EventCreateSchema, *, created_by: RevelUser | None = None
+    organization: models.Organization,
+    payload: EventCreateSchema,
+    *,
+    created_by: RevelUser | None = None,
+    can_change_org: bool = False,
 ) -> models.Event:
     """Create an event and link any inline ``series_pass_links``.
 
@@ -135,6 +139,7 @@ def create_event(
         organization: The organization the event belongs to.
         payload: The validated create payload.
         created_by: The user creating the event. An event created OPEN sends them no "New Event" (#1769).
+        can_change_org: Whether the requester may edit the org settings, so ``payload.org_visibility`` applies (#1882).
 
     Returns:
         The newly created ``Event``.
@@ -163,7 +168,11 @@ def create_event(
     with suppress_event_notifications_to(created_by.id if created_by else None):
         event = models.Event.objects.create(organization=organization, **create_kwargs)
     org_visibility.ensure_org_visibility(
-        locked_org, before=None, after=org_visibility.required_for_event(event), requested=payload.org_visibility
+        locked_org,
+        before=None,
+        after=org_visibility.required_for_event(event),
+        requested=payload.org_visibility,
+        can_change_org=can_change_org,
     )
     _link_series_passes(event, payload.series_pass_links)
     return event
@@ -176,6 +185,7 @@ def update_event(
     *,
     requested_by: RevelUser | None = None,
     if_match: str | None = None,
+    can_change_org: bool = False,
 ) -> models.Event:
     """Apply ``payload`` to ``event`` and fire waitlist side effects.
 
@@ -204,6 +214,7 @@ def update_event(
         if_match: The ``If-Match`` header value, or ``None``. The compare runs under the event row lock,
             after the pass, tier and target-series locks (lock order #1618, #1784). A mismatch raises
             ``PreconditionFailedError``.
+        can_change_org: Whether the requester may edit the org settings, so ``payload.org_visibility`` applies (#1882).
 
     Returns:
         The refreshed ``Event`` instance after the update.
@@ -260,6 +271,7 @@ def update_event(
         before=required_before,
         after=org_visibility.required_for_event(updated_event),
         requested=payload.org_visibility,
+        can_change_org=can_change_org,
     )
     _link_series_passes(updated_event, payload.series_pass_links)
 
@@ -322,6 +334,7 @@ def update_status(
     refund_tickets: bool = False,
     initiated_by: RevelUser | None = None,
     org_visibility_target: models.Organization.Visibility | None = None,
+    can_change_org: bool = False,
 ) -> models.Event:
     """Transition an event's status and fire matching waitlist/refund side effects.
 
@@ -377,7 +390,9 @@ def update_status(
             them as the acting user.
         org_visibility_target: The ``org_visibility`` of the request. When the new
             status makes the event need a more visible org, the org is raised to it
-            in this transaction (#1882).
+            in this transaction (#1882), if ``can_change_org`` (the requester may edit the org settings).
+        can_change_org: Whether the requester may edit the org settings (``edit_organization``
+            and, for an app token, its scope). Only then does ``org_visibility_target`` apply.
 
     Returns:
         The updated ``Event`` — a distinct, freshly re-fetched instance
@@ -417,6 +432,7 @@ def update_status(
         before=required_before,
         after=org_visibility.required_for_event(event),
         requested=org_visibility_target,
+        can_change_org=can_change_org,
     )
     with suppress_event_notifications_to(initiated_by.id if initiated_by else None):
         event.save(update_fields=update_fields)

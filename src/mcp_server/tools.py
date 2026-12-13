@@ -378,7 +378,7 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
     except NoReverseMatch:
         return _error(422, "A path argument has an invalid value.")
     if not 200 <= result.status < 300:
-        return CallOutcome({"status": result.status, "detail": _detail(result)}, True, result.status, False)
+        return CallOutcome({"status": result.status, **_error_body(result)}, True, result.status, False)
     out = _with_version(_wrap(drop_keys(result.data, tool.drop, tool.keep)), result.etag)
     out = budget.fit(out)
     if notice is not None:
@@ -397,6 +397,14 @@ def _with_version(out: dict[str, t.Any], etag: str | None) -> dict[str, t.Any]:
     if not etag or "version" in out:
         return out
     return {**out, "version": etag.removeprefix("W/").strip('"')}
+
+
+def _error_body(result: DispatchResult) -> dict[str, t.Any]:
+    """``detail``, plus every other key of a structured refusal (a body with a ``code``), e.g. ``allowed``."""
+    data = result.data
+    if isinstance(data, dict) and "code" in data:
+        return {"detail": _detail(result), **{k: v for k, v in data.items() if k not in ("detail", "status")}}
+    return {"detail": _detail(result)}
 
 
 def _detail(result: DispatchResult) -> t.Any:

@@ -22,6 +22,7 @@ from events.controllers.permissions import (
     IsOrganizationOwner,
     IsOrganizationStaff,
     OrganizationPermission,
+    can_change_org,
     require_series_pass_link_access,
 )
 from events.service import event_service, faq_service, organization_service, stripe_service
@@ -395,7 +396,12 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         organization = self.get_one(slug)
         if payload.series_pass_links:
             require_series_pass_link_access(t.cast(HttpRequest, self.context.request), organization)  # type: ignore[union-attr]
-        event = event_service.create_event(organization, payload, created_by=self.user())
+        event = event_service.create_event(
+            organization,
+            payload,
+            created_by=self.user(),
+            can_change_org=can_change_org(t.cast(HttpRequest, self.context.request), organization),  # type: ignore[union-attr]
+        )
         created = models.Event.objects.full().get(pk=event.pk)
         self.context.response["ETag"] = etag_for(created)  # type: ignore[union-attr,index]  # #1777
         return created

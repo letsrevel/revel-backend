@@ -378,6 +378,7 @@ class OrgVisibilityErrorCode(enum.StrEnum):
 
     TOO_LOW = "org_visibility_too_low"
     BELOW_LIVE_EVENTS = "org_visibility_below_live_events"
+    CHANGE_NOT_PERMITTED = "org_visibility_change_not_permitted"
 
 
 class OrgVisibilityTooLowError(Exception):
@@ -392,12 +393,18 @@ class OrgVisibilityTooLowError(Exception):
         required_min: "Organization.Visibility",
         current: "Organization.Visibility",
         allowed: "list[Organization.Visibility]",
+        can_change_org: bool,
     ) -> None:
-        """Store the minimum, the org's current visibility and the values the client may send."""
+        """Store the minimum, the org's current visibility, the values a retry may send and who may send them."""
         super().__init__(required_min)
         self.required_min = required_min
         self.current = current
         self.allowed = allowed
+        self.can_change_org = can_change_org
+
+
+class OrgVisibilityChangeNotPermittedError(Exception):
+    """The request carries ``org_visibility``, but the requester may not edit the org settings (403)."""
 
 
 class OrgVisibilityBelowLiveEventsError(Exception):

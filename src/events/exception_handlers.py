@@ -48,6 +48,7 @@ from events.exceptions import (
     OrganizationTokenMembershipTierRequiredError,
     OrganizationTokenStaffGrantForbidden,
     OrgVisibilityBelowLiveEventsError,
+    OrgVisibilityChangeNotPermittedError,
     OrgVisibilityErrorCode,
     OrgVisibilityTooLowError,
     OwnershipTransferErrorCode,
@@ -301,8 +302,30 @@ def handle_org_visibility_too_low_error(request: HttpRequest, exc: Exception | t
         required_min=error.required_min,
         current=error.current,
         allowed=error.allowed,
+        can_change_org=error.can_change_org,
     )
     return Response(status=409, data=body.model_dump(mode="json"))
+
+
+def handle_org_visibility_change_not_permitted_error(
+    request: HttpRequest, exc: Exception | t.Type[Exception]
+) -> Response:
+    """Render a refused ``org_visibility``: only someone who may edit the org settings can change it (#1882).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``OrgVisibilityChangeNotPermittedError``.
+
+    Returns:
+        Response: A 403 response ``{detail, code}`` (declared as the global ``ErrorDetail``).
+    """
+    return Response(
+        status=403,
+        data={
+            "detail": str(_("Only someone who can edit the organization settings can change its visibility.")),
+            "code": OrgVisibilityErrorCode.CHANGE_NOT_PERMITTED.value,
+        },
+    )
 
 
 def handle_org_visibility_below_live_events_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
@@ -344,6 +367,7 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # The org-visibility rule (#1882): structured 409s the frontend branches on by ``code``.
     OrgVisibilityTooLowError: handle_org_visibility_too_low_error,
     OrgVisibilityBelowLiveEventsError: handle_org_visibility_below_live_events_error,
+    OrgVisibilityChangeNotPermittedError: handle_org_visibility_change_not_permitted_error,
     # Checkout already paid, activation webhooks in flight → 409 with a stable
     # ``code`` the frontend keys on (the translated ``detail`` is unmatchable).
     SubscriptionActivationPendingError: handle_subscription_activation_pending_error,

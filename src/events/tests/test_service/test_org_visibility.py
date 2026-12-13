@@ -11,7 +11,11 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import RevelUser
-from events.exceptions import OrgVisibilityBelowLiveEventsError, OrgVisibilityTooLowError
+from events.exceptions import (
+    OrgVisibilityBelowLiveEventsError,
+    OrgVisibilityChangeNotPermittedError,
+    OrgVisibilityTooLowError,
+)
 from events.models import Event, Organization
 from events.service.org_visibility import (
     allowed_org_visibilities,
@@ -217,10 +221,43 @@ def test_ensure_raises_org_to_requested_when_allowed(
 ) -> None:
     _set_visibility(organization, org_visibility)
 
-    ensure_org_visibility(lock_organization(organization.pk), before=None, after=required, requested=requested)
+    ensure_org_visibility(
+        lock_organization(organization.pk), before=None, after=required, requested=requested, can_change_org=True
+    )
 
     organization.refresh_from_db()
     assert organization.visibility == requested
+
+
+def test_ensure_refuses_an_allowed_value_without_the_org_edit_right(organization: Organization) -> None:
+    """``org_visibility`` changes the org: without ``can_change_org`` it is refused and the org stays."""
+    _set_visibility(organization, Visibility.STAFF_ONLY)
+
+    with pytest.raises(OrgVisibilityChangeNotPermittedError):
+        ensure_org_visibility(
+            lock_organization(organization.pk), before=None, after=Visibility.UNLISTED, requested=Visibility.PUBLIC
+        )
+
+    organization.refresh_from_db()
+    assert organization.visibility == Visibility.STAFF_ONLY
+
+
+@pytest.mark.parametrize("can_change_org", [True, False])
+def test_too_low_error_reports_whether_the_requester_can_change_the_org(
+    organization: Organization, can_change_org: bool
+) -> None:
+    _set_visibility(organization, Visibility.STAFF_ONLY)
+
+    with pytest.raises(OrgVisibilityTooLowError) as exc_info:
+        ensure_org_visibility(
+            lock_organization(organization.pk),
+            before=None,
+            after=Visibility.UNLISTED,
+            requested=None,
+            can_change_org=can_change_org,
+        )
+
+    assert exc_info.value.can_change_org is can_change_org
 
 
 @pytest.mark.parametrize(

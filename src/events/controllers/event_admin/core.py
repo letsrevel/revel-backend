@@ -17,6 +17,7 @@ from events import models, schema
 from events.controllers.permissions import (
     CanDuplicateEvent,
     EventPermission,
+    can_change_org,
     require_series_pass_link_access,
     scope_allows,
 )
@@ -90,7 +91,16 @@ class EventAdminCoreController(EventAdminBaseController):
         event = self.get_one(event_id)
         if payload.series_pass_links:
             require_series_pass_link_access(t.cast(HttpRequest, self.context.request), event.organization)  # type: ignore[union-attr]
-        return self._with_etag(event_service.update_event(event, payload, requested_by=self.user(), if_match=if_match))
+        request = t.cast(HttpRequest, self.context.request)  # type: ignore[union-attr]
+        return self._with_etag(
+            event_service.update_event(
+                event,
+                payload,
+                requested_by=self.user(),
+                if_match=if_match,
+                can_change_org=can_change_org(request, event.organization),
+            )
+        )
 
     @route.delete(
         "",
@@ -272,6 +282,10 @@ class EventAdminCoreController(EventAdminBaseController):
                 refund_tickets=refund_tickets,
                 initiated_by=self.user(),
                 org_visibility_target=payload.org_visibility if payload else None,
+                can_change_org=can_change_org(
+                    t.cast(HttpRequest, self.context.request),  # type: ignore[union-attr]
+                    event.organization,
+                ),
             )
         )
 

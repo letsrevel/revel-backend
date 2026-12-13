@@ -3,6 +3,7 @@
 import typing as t
 from uuid import UUID
 
+from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja import Body
@@ -14,7 +15,7 @@ from common.authentication import ScopedJWTAuth
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
-from events.controllers.permissions import OrganizationPermission
+from events.controllers.permissions import OrganizationPermission, can_change_org
 from events.service import recurrence_service
 from events.service.recurrence_service import PropagateScope
 from oauth.permissions import RequireScope
@@ -36,6 +37,9 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
     recurrence rule updates, occurrence cancellation, manual generation,
     pause/resume, admin detail retrieval, and cadence-drift detection.
     """
+
+    def _request(self) -> HttpRequest:
+        return t.cast(HttpRequest, self.context.request)  # type: ignore[union-attr]
 
     def _get_series(self, slug: str, series_id: UUID) -> models.EventSeries:
         """Fetch series and validate it belongs to the organization."""
@@ -76,6 +80,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
             # (validate_events_coverable) already rejects series passes on recurring series.
             event_data=payload.event.model_dump(exclude={"event_series_id", "series_pass_links", "org_visibility"}),
             org_visibility_target=payload.event.org_visibility,
+            can_change_org=can_change_org(self._request(), organization),
         )
         return 201, series
 
@@ -109,7 +114,9 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
         """
         series = self._get_series(slug, series_id)
         try:
-            return recurrence_service.update_template(series, payload, scope=propagate)
+            return recurrence_service.update_template(
+                series, payload, scope=propagate, can_change_org=can_change_org(self._request(), series.organization)
+            )
         except ValueError as exc:
             raise HttpError(400, str(exc)) from exc
 
@@ -164,6 +171,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
             until_override=until,
             org_visibility_target=payload.org_visibility if payload else None,
             on_low_org="raise",
+            can_change_org=can_change_org(self._request(), series.organization),
         )
         # Re-fetch with full() so EventDetailSchema (incl. compliance) doesn't query per event.
         fetched = models.Event.objects.full().in_bulk([event.pk for event in events])

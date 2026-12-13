@@ -51,6 +51,8 @@ WAITLIST_NOTICE = (
 WAITLIST_OFFER_FIELDS = ("waitlist_open", "waitlist_time_window", "waitlist_cutoff_date", "waitlist_batch_size")
 
 _STATUS_HIDDEN = frozenset({"cancellation_reason"})
+#: A status that never makes the event live never needs a more visible org (#1882).
+_NOT_LIVE_HIDDEN = frozenset({"cancellation_reason", "org_visibility"})
 
 EVENT_TOOLS: tuple[Tool, ...] = (
     read(
@@ -109,7 +111,7 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         f"{ORG} Then add ticket tiers, then call publish_event. Send `visibility` and `event_type` explicitly.",
         "create_event",
         "POST",
-        hidden=frozenset({"status"}),
+        hidden=frozenset({"status", "org_visibility"}),  # always a DRAFT: never needs a more visible org (#1882)
     ),
     write(
         "update_event",
@@ -175,7 +177,7 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         idempotent=True,
         fixed={"status": "draft", "refund_tickets": False},
-        hidden=_STATUS_HIDDEN,
+        hidden=_NOT_LIVE_HIDDEN,
         confirm=always(UNPUBLISH_NOTICE),
     ),
     write(
@@ -200,6 +202,7 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         destructive=True,
         idempotent=True,
         fixed={"status": "cancelled", "refund_tickets": False},
+        hidden=frozenset({"org_visibility"}),
         confirm=always(CANCEL_NOTICE),
     ),
     write(

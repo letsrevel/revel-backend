@@ -31,10 +31,7 @@ OrgOwnVisibility = t.Annotated[Organization.Visibility, AfterValidator(reject_pr
 # The optional retry field on requests that can make an event live (status change, create, edit, series).
 TargetOrgVisibility = t.Annotated[Organization.Visibility | None, AfterValidator(validate_target_org_visibility)]
 
-ORG_VISIBILITY_DESCRIPTION = (
-    "Only needed after a 409 org_visibility_too_low: raise the organization to this visibility (one of `allowed`) "
-    "in the same transaction. Ignored when the organization is already visible enough."
-)
+ORG_VISIBILITY_DESCRIPTION = "After a 409 org_visibility_too_low: one of `allowed`; raises the organization."
 
 
 class OrgVisibilityTooLowSchema(Schema):
@@ -45,6 +42,7 @@ class OrgVisibilityTooLowSchema(Schema):
     required_min: Organization.Visibility
     current: Organization.Visibility
     allowed: list[Organization.Visibility]
+    can_change_org: bool  # False: the requester may not edit the org settings; ask someone who can
 
 
 class OrgVisibilityBelowLiveEventsSchema(Schema):
