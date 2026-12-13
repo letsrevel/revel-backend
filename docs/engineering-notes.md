@@ -387,6 +387,8 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
   `visibility`, `start` or `end` in the body (tiers → Organization → EventSeries → Event → venue),
   `generate_series_events` for an auto-publishing series and `update_template` that propagates `visibility`
   (Organization → EventSeries → template → occurrences, locked `FOR NO KEY UPDATE` before the check → venues).
+  The admin's bulk open and close actions lock the organization before their event row; the event admin form
+  locks it in `clean()`, before the save writes the event, and refuses instead of raising the organization.
   The org edit (`update_organization`, the admin form) locks the organization `FOR UPDATE` and then counts the live
   events without a lock, so a publish and a lowering serialize on the org row. The attendee-count task
   (`build_attendee_visibility_flags`) locks only the event row (`of=("self",)`): it joins the organization, and

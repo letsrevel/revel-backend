@@ -693,6 +693,8 @@ class TestAdminStatus:
     def test_invalid_event_is_reported_and_others_still_change(
         self, admin_client: Client, event: Event, organization: Organization
     ) -> None:
+        # Visible enough for a public event to go live (#1882): this test is about the waitlist check.
+        Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
         other = Event.objects.create(
             organization=organization,
             name="Other",

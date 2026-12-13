@@ -31,9 +31,11 @@ def test_org_visibility_public_needs_confirm_but_a_description_does_not(world: W
     plain = ok(world.mcp, "update_organization", {"slug": slug, "description": "Just words"})
     assert "preview" not in plain
     assert Organization.objects.get(pk=world.org.pk).description == "Just words"
-    Organization.objects.filter(pk=world.org.pk).update(visibility=Organization.Visibility.PRIVATE)
+    Organization.objects.filter(pk=world.org.pk).update(visibility=Organization.Visibility.MEMBERS_ONLY)
     preview_then_confirm(world, "update_organization", {"slug": slug, "visibility": "public"})
     assert Organization.objects.get(pk=world.org.pk).visibility == Organization.Visibility.PUBLIC
+    # A live public event would block the lowering (#1882): unpublish them first.
+    Event.objects.filter(organization=world.org).update(status=Event.EventStatus.DRAFT)
     quiet = ok(world.mcp, "update_organization", {"slug": slug, "visibility": "members-only"})
     assert "preview" not in quiet
 

@@ -47,6 +47,7 @@ from events.exceptions import (
     EventHasRSVPsError,
     EventHasTicketsError,
     EventRefundsStartedError,
+    OrgVisibilityTooLowError,
     SeriesPassHasHoldersError,
 )
 from events.models.event import EventQuerySet
@@ -54,6 +55,7 @@ from events.service import (
     day_membership_service,
     event_series_service,
     event_update_service,
+    org_visibility,
     pending_checkout,
     series_pass_service,
 )
@@ -87,11 +89,52 @@ class EventOriginFilter(admin.SimpleListFilter):
         return queryset
 
 
+def _org_too_low_message(error: OrgVisibilityTooLowError) -> str:
+    return str(
+        _("The organization must be at least {required} for this. Raise its visibility in the organization admin.")
+    ).format(required=error.required_min)
+
+
+class EventAdminForm(forms.ModelForm):  # type: ignore[type-arg]
+    """Applies the org-visibility rule (#1882) to an event created or edited in the admin.
+
+    The admin never raises the org: a superuser changes it in the organization admin first.
+    """
+
+    def clean(self) -> dict[str, t.Any] | None:
+        """Refuse a create or edit that makes the event need more org visibility than the org has.
+
+        ``self.instance`` still holds the stored values here (``construct_instance`` runs after ``clean``).
+        The org lock (taken before the event row is written) holds until the admin view's transaction commits.
+        """
+        cleaned = super().clean()
+        data = cleaned or {}
+        instance = self.instance
+        org_id = instance.organization_id if instance.pk else getattr(data.get("organization"), "pk", None)
+        after = org_visibility.required_org_visibility(
+            data.get("status", instance.status),
+            data.get("visibility", instance.visibility),
+            end=data.get("end", instance.end),
+            is_template=instance.is_template,
+        )
+        if org_id is None or after is None:
+            return cleaned
+        before = org_visibility.required_for_event(instance) if instance.pk else None
+        try:
+            org_visibility.ensure_org_visibility(
+                org_visibility.lock_organization(org_id), before=before, after=after, requested=None
+            )
+        except OrgVisibilityTooLowError as error:
+            self.add_error("visibility", _org_too_low_message(error))
+        return cleaned
+
+
 @admin.register(models.Event)
 class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin model for Events."""
 
     create_only_fields = ("organization",)  # a checkout reads the organization in two steps (#1619)
+    form = EventAdminForm
 
     def get_readonly_fields(self, request: HttpRequest, obj: models.Event | None = None) -> t.Sequence[str]:
         """Make ``requires_ticket`` create-only (#1295) and ``status`` action-only (#1535).
@@ -151,9 +194,12 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
     ) -> None:
         changed = failed = 0
         user = t.cast(RevelUser, request.user)
-        for pk in queryset.values_list("pk", flat=True):
+        for pk, organization_id in queryset.values_list("pk", "organization_id"):
             try:
                 with transaction.atomic():
+                    # Organization -> Event (lock order): a live status may need a more visible org (#1882).
+                    if status in org_visibility.LIVE_STATUSES:
+                        org_visibility.lock_organization(organization_id)
                     # Decide on the locked row, not the changelist snapshot: the event can change meanwhile.
                     event = models.Event.objects.select_for_update().filter(pk=pk).first()
                     if event is None or event.status == status:  # a same-status cancel would wipe the reason
@@ -163,6 +209,9 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
             except EventRefundsStartedError as exc:
                 failed += 1
                 self.message_user(request, f"{event}: {exc}", messages.ERROR)
+            except OrgVisibilityTooLowError as exc:
+                failed += 1
+                self.message_user(request, f"{event}: {_org_too_low_message(exc)}", messages.ERROR)
             except ValidationError as exc:
                 failed += 1
                 self.message_user(request, f"{event}: {format_validation_error(exc)}", messages.ERROR)

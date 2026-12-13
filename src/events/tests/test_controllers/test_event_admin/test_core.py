@@ -332,6 +332,7 @@ def test_upload_event_logo_replaces_old_file(
 
 def test_update_event_status_to_open_by_owner(organization_owner_client: Client, event: Event) -> None:
     """Test that an organization owner can change event status to open."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     event.status = Event.EventStatus.DRAFT
     event.save()
 
@@ -418,6 +419,7 @@ def test_update_event_status_cancel_persists_reason(organization_owner_client: C
 
 def test_update_event_status_reason_ignored_for_non_cancel(organization_owner_client: Client, event: Event) -> None:
     """A reason sent with a non-cancel transition is ignored."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     event.status = Event.EventStatus.DRAFT
     event.save()
 
@@ -435,6 +437,7 @@ def test_update_event_status_reason_ignored_for_non_cancel(organization_owner_cl
 
 def test_update_event_status_uncancel_clears_reason(organization_owner_client: Client, event: Event) -> None:
     """Transitioning away from cancelled clears a previously set reason."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     event.status = Event.EventStatus.CANCELLED
     event.cancellation_reason = "Old reason"
     event.save()
@@ -453,6 +456,7 @@ def test_update_event_status_by_staff_with_permission(
     organization_staff_client: Client, event: Event, staff_member: OrganizationStaff
 ) -> None:
     """Test that a staff member with 'manage_event' permission can update status."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     # Grant permission
     perms = staff_member.permissions
     perms["default"]["manage_event"] = True

@@ -145,6 +145,7 @@ def test_update_status_cancelled_revokes_offers(event: Event) -> None:
 
 def test_update_status_uncancel_enqueues_waitlist(event: Event) -> None:
     """Un-cancelling enqueues waitlist processing."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     event.status = Event.EventStatus.CANCELLED
     event.save(update_fields=["status"])
 
@@ -201,6 +202,7 @@ def test_update_status_cancelled_without_reason_writes_empty(event: Event) -> No
 
 def test_update_status_reason_ignored_for_non_cancel(event: Event) -> None:
     """A reason supplied for a non-CANCELLED transition is ignored."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     event.status = Event.EventStatus.DRAFT
     event.save(update_fields=["status"])
 
@@ -212,6 +214,7 @@ def test_update_status_reason_ignored_for_non_cancel(event: Event) -> None:
 
 def test_update_status_uncancel_clears_reason(event: Event) -> None:
     """Transitioning away from CANCELLED clears a stale reason."""
+    Organization.objects.filter(pk=event.organization_id).update(visibility="public")  # live events need a visible org
     event.status = Event.EventStatus.CANCELLED
     event.cancellation_reason = "Old reason"
     event.save(update_fields=["status", "cancellation_reason"])
