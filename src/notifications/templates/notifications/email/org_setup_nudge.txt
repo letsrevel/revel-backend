@@ -12,9 +12,9 @@
 {%trans "Open the draft"%}: {{context.action_url}}
 {%if context.is_last%}
 {%trans "This is the last reminder we'll send about drafts."%}
-{%endif%}{%elif context.trigger == "private_profile"%}{%blocktranslate with org=context.organization_name %}{{ org }} is hidden from the public right now. New organizations on Revel start out private.{%endblocktranslate%}
+{%endif%}{%elif context.trigger == "private_profile"%}{%blocktranslate with org=context.organization_name %}{{ org }} is hidden from the public right now. New organizations on Revel start out visible to staff only. When you publish your first event, Revel asks you to choose a visibility.{%endblocktranslate%}
 
-{%trans "When you're ready for people to find you, change the visibility in your organization settings. If you're keeping it private on purpose, you can ignore this email."%}
+{%trans "When you're ready for people to find you, change the visibility in your organization settings. If you're keeping it hidden on purpose, you can ignore this email."%}
 
 {%trans "Open settings"%}: {{context.action_url}}
 {%if context.is_last%}

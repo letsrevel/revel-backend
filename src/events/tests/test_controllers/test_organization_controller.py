@@ -116,7 +116,7 @@ def test_get_organization_visibility(
     url = reverse("api:get_organization", kwargs={"slug": organization.slug})
 
     # Initially private, anonymous/non-member can't see it, but member can.
-    organization.visibility = "private"
+    organization.visibility = "members-only"
     organization.save()
     assert client.get(url).status_code == 404
     assert nonmember_client.get(url).status_code == 404
@@ -134,7 +134,7 @@ def test_get_organization_by_privileged_users(
     organization_owner_client: Client, organization_staff_client: Client, organization: Organization
 ) -> None:
     """Test that owner and staff can retrieve a private organization."""
-    organization.visibility = "private"
+    organization.visibility = "members-only"
     organization.save()
     url = reverse("api:get_organization", kwargs={"slug": organization.slug})
 
@@ -493,7 +493,7 @@ def test_get_organization_by_id_expired_token_returns_410(
     when the rejected token belongs to the requested organization.
     """
     # Arrange
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save()
     token = OrganizationToken.objects.create(
         organization=organization,
@@ -778,7 +778,7 @@ def test_expired_org_token_returns_410_for_private_org(
     The 410 lets the frontend show a meaningful message to the user.
     """
     # Arrange
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save()
     token = OrganizationToken.objects.create(
         organization=organization,
@@ -806,7 +806,7 @@ def test_used_up_org_token_returns_410_for_private_org(
     number of uses.
     """
     # Arrange
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save()
     token = OrganizationToken.objects.create(
         organization=organization,
@@ -840,7 +840,7 @@ def test_expired_org_token_for_different_org_returns_404(
         name="Other Private Org",
         slug="other-private-org",
         owner=organization_owner_user,
-        visibility=Organization.Visibility.PRIVATE,
+        visibility=Organization.Visibility.MEMBERS_ONLY,
     )
     token = OrganizationToken.objects.create(
         organization=other_org,
@@ -849,7 +849,7 @@ def test_expired_org_token_for_different_org_returns_404(
         grants_staff_status=True,
         expires_at=timezone.now() - timedelta(hours=1),
     )
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save()
     url = reverse("api:get_organization", kwargs={"slug": organization.slug})
 

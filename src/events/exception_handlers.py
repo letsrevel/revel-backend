@@ -47,6 +47,10 @@ from events.exceptions import (
     OrganizationTokenGrantInvariantError,
     OrganizationTokenMembershipTierRequiredError,
     OrganizationTokenStaffGrantForbidden,
+    OrgVisibilityBelowLiveEventsError,
+    OrgVisibilityChangeNotPermittedError,
+    OrgVisibilityErrorCode,
+    OrgVisibilityTooLowError,
     OwnershipTransferErrorCode,
     PendingMembershipRequestExistsError,
     RefundInsufficientBalanceError,
@@ -69,6 +73,8 @@ from events.schema import (
     InvitationRequiredErrorSchema,
     MembershipApprovalRefusedSchema,
     MembershipPaymentEditRefusedSchema,
+    OrgVisibilityBelowLiveEventsSchema,
+    OrgVisibilityTooLowSchema,
     SubscriptionActivationPendingSchema,
     SubscriptionPlanChangeRefusedSchema,
 )
@@ -277,6 +283,76 @@ def handle_ownership_transfer_error(request: HttpRequest, exc: Exception | t.Typ
     )
 
 
+def handle_org_visibility_too_low_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render "the event needs a more visible org" with the minimum and the values a retry may send (#1882).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``OrgVisibilityTooLowError``.
+
+    Returns:
+        Response: A 409 response shaped like ``OrgVisibilityTooLowSchema``.
+    """
+    error = t.cast(OrgVisibilityTooLowError, exc)
+    body = OrgVisibilityTooLowSchema(
+        detail=str(
+            _("This event needs the organization to be at least {required}. Choose a visibility for the organization.")
+        ).format(required=error.required_min),
+        code=OrgVisibilityErrorCode.TOO_LOW,
+        required_min=error.required_min,
+        current=error.current,
+        allowed=error.allowed,
+        can_change_org=error.can_change_org,
+    )
+    return Response(status=409, data=body.model_dump(mode="json"))
+
+
+def handle_org_visibility_change_not_permitted_error(
+    request: HttpRequest, exc: Exception | t.Type[Exception]
+) -> Response:
+    """Render a refused ``org_visibility``: only someone who may edit the org settings can change it (#1882).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``OrgVisibilityChangeNotPermittedError``.
+
+    Returns:
+        Response: A 403 response ``{detail, code}`` (declared as the global ``ErrorDetail``).
+    """
+    return Response(
+        status=403,
+        data={
+            "detail": str(_("Only someone who can edit the organization settings can change its visibility.")),
+            "code": OrgVisibilityErrorCode.CHANGE_NOT_PERMITTED.value,
+        },
+    )
+
+
+def handle_org_visibility_below_live_events_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a refused org-visibility lowering with the minimum and the number of blocking events (#1882).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``OrgVisibilityBelowLiveEventsError``.
+
+    Returns:
+        Response: A 409 response shaped like ``OrgVisibilityBelowLiveEventsSchema``.
+    """
+    error = t.cast(OrgVisibilityBelowLiveEventsError, exc)
+    body = OrgVisibilityBelowLiveEventsSchema(
+        detail=str(
+            _(
+                "Live events of this organization need it to be at least {required}. "
+                "Unpublish them or wait until they end before you lower the visibility."
+            )
+        ).format(required=error.required_min),
+        code=OrgVisibilityErrorCode.BELOW_LIVE_EVENTS,
+        required_min=error.required_min,
+        blocking_events=error.blocking_events,
+    )
+    return Response(status=409, data=body.model_dump(mode="json"))
+
+
 # Single source of truth for the exception → status mapping.
 HANDLERS: dict[type[Exception], ExceptionHandler] = {
     OwnershipTransferError: handle_ownership_transfer_error,
@@ -288,6 +364,10 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     MembershipApplicationIneligibleError: handle_membership_application_ineligible_error,
     MembershipPaymentEditRefusedError: handle_membership_payment_edit_refused_error,
     SubscriptionPlanChangeRefusedError: handle_subscription_plan_change_refused_error,
+    # The org-visibility rule (#1882): structured 409s the frontend branches on by ``code``.
+    OrgVisibilityTooLowError: handle_org_visibility_too_low_error,
+    OrgVisibilityBelowLiveEventsError: handle_org_visibility_below_live_events_error,
+    OrgVisibilityChangeNotPermittedError: handle_org_visibility_change_not_permitted_error,
     # Checkout already paid, activation webhooks in flight → 409 with a stable
     # ``code`` the frontend keys on (the translated ``detail`` is unmatchable).
     SubscriptionActivationPendingError: handle_subscription_activation_pending_error,

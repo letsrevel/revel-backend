@@ -123,8 +123,8 @@ class OrganizationMember(TimeStampedModel):
 
 | Status | Visibility | Ticket Purchase | Notes |
 |---|---|---|---|
-| **ACTIVE** | Can see members-only/private orgs | Yes (if tier matches) | Full membership |
-| **PAUSED** | Can see members-only/private orgs | Depends on context | Temporarily inactive |
+| **ACTIVE** | Can see members-only orgs | Yes (if tier matches) | Full membership |
+| **PAUSED** | Can see members-only orgs | Depends on context | Temporarily inactive |
 | **CANCELLED** | Treated as no membership | No | As if the record doesn't exist |
 | **BANNED** | Cannot see **any** orgs (even public) | No | Total exclusion |
 | **AWAITING_PAYMENT** | Treated as no membership | No | Holds a slot until the first offline payment; grants nothing |
@@ -448,9 +448,32 @@ Organizations use a `Visibility` enum (from `VisibilityMixin`) that controls who
 | Visibility | Who can see |
 |---|---|
 | `PUBLIC` | Everyone (except banned/blacklisted users) |
+| `UNLISTED` | Everyone with the link; hidden from discovery lists for non-staff |
 | `MEMBERS_ONLY` | Active/paused members, staff, and owner |
-| `PRIVATE` | Active/paused members, staff, and owner |
-| `STAFF_ONLY` | Staff and owner only |
+| `STAFF_ONLY` | Staff and owner only (an organization created through the API starts here) |
+
+`PRIVATE` is not an organization visibility (#1882). The model choices and the API reject it. For an organization it
+meant the same as `MEMBERS_ONLY`, and migration `0173` moved the existing private organizations there.
+
+### Live events set a minimum (#1882)
+
+An organization is never less visible than its live events need. "Live" means OPEN or CLOSED, not a template and not
+ended. The rule is in `events/service/org_visibility.py`.
+
+| Event visibility | Minimum organization visibility |
+|---|---|
+| `public`, `unlisted`, `private` (invite) | `unlisted` |
+| `members-only` | `members-only` |
+| `staff-only` | none |
+
+- A request that makes an event need more (publish, create live, widen or reschedule a live event, auto-publishing
+  series generation, template visibility propagation) returns 409 `org_visibility_too_low` when the organization is
+  below the minimum. The same request with `org_visibility` (one of `allowed`) raises the organization in the same
+  transaction. A change that does not raise the requirement is never checked.
+- Lowering the organization below what its live, not-yet-ended events need returns 409
+  `org_visibility_below_live_events` (API and admin form).
+- The daily series generation has nobody to ask: it creates the occurrences as drafts and logs
+  `series_auto_publish_blocked_by_org_visibility`.
 
 !!! info "See also"
     The [Eligibility Pipeline](eligibility-pipeline.md) documents how event-level access controls (questionnaires, max attendees, RSVP deadlines) are evaluated in sequence.

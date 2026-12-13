@@ -157,6 +157,7 @@ def test_publish_with_confirm_false_is_still_a_preview(mcp: McpClient, draft_eve
 
 
 def test_publish_with_confirm_opens_the_event(mcp: McpClient, draft_event: Event) -> None:
+    Organization.objects.filter(pk=draft_event.organization_id).update(visibility="public")  # live events need it
     result = mcp.call("publish_event", {"event_id": str(draft_event.id), "confirm": True})
     assert "isError" not in result, result
     out = result["structuredContent"]

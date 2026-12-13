@@ -494,6 +494,7 @@ def test_mcp_writes_add_no_default_tier(mcp: McpClient, organization: Organizati
 
 def test_setup_flow_to_a_published_event(mcp: McpClient, organization: Organization) -> None:
     Organization.objects.filter(pk=organization.pk).update(
+        visibility=Organization.Visibility.UNLISTED,  # a published public event needs a visible org (#1882)
         stripe_account_id="acct_test",
         stripe_charges_enabled=True,
         stripe_details_submitted=True,

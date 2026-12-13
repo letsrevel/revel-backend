@@ -26,7 +26,7 @@ def private_org(django_user_model: type[RevelUser]) -> Organization:
     """A private organization the test user is NOT a member of (e.g. they only hold a ticket)."""
     owner = django_user_model.objects.create_user(username="mute-owner", email="mute-owner@example.com")
     return Organization.objects.create(
-        name="Private Org", slug="private-mute-org", owner=owner, visibility=Organization.Visibility.PRIVATE
+        name="Private Org", slug="private-mute-org", owner=owner, visibility=Organization.Visibility.MEMBERS_ONLY
     )
 
 

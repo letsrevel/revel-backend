@@ -398,6 +398,7 @@ from .subscription_plan import (
     PlanUpdateSchema,
     PublicPlanSchema,
 )
+from .org_visibility import OrgVisibilityBelowLiveEventsSchema, OrgVisibilityTooLowSchema
 from .subscription_plan_change import SubscriptionPlanChangeRefusedSchema
 
 # Ticket and payment schemas
@@ -821,6 +822,8 @@ __all__ = [
     "SubscriptionCreateSchema",
     "SubscriptionMetricsSchema",
     "SubscriptionPlanChangeRefusedSchema",
+    "OrgVisibilityBelowLiveEventsSchema",
+    "OrgVisibilityTooLowSchema",
     "SubscriptionSchema",
     "SubscriptionStatusBreakdownSchema",
     "TagUpdateSchema",

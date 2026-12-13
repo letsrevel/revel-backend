@@ -401,7 +401,7 @@ def test_organization_token_grants_visibility_via_header(client: Client, organiz
     from events.models import MembershipTier
 
     private_org = Organization.objects.create(
-        name="Private Org", slug="private-org", owner=organization_owner_user, visibility="private"
+        name="Private Org", slug="private-org", owner=organization_owner_user, visibility="members-only"
     )
     # Get the default tier for the new organization
     default_tier = MembershipTier.objects.get(organization=private_org, name="General membership")
@@ -450,7 +450,7 @@ def test_organization_token_backwards_compatible_with_query_param(
     from events.models import MembershipTier
 
     private_org = Organization.objects.create(
-        name="Private Org Legacy", slug="private-org-legacy", owner=organization_owner_user, visibility="private"
+        name="Private Org Legacy", slug="private-org-legacy", owner=organization_owner_user, visibility="members-only"
     )
     # Get the default tier for the new organization
     default_tier = MembershipTier.objects.get(organization=private_org, name="General membership")

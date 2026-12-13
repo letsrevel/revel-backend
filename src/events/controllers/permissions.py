@@ -138,6 +138,19 @@ class OrganizationPermission(PermissionMapPermission):
         return obj.has_org_permission(t.cast(UUID, request.user.id), self.action)
 
 
+def can_change_org(request: HttpRequest, organization: models.Organization) -> bool:
+    """Whether the requester may edit the org settings: the check of the org edit routes, as a bool.
+
+    A request that carries ``org_visibility`` changes the org (#1882), so it needs the same right.
+    """
+    from oauth.exceptions import InsufficientScopeError
+
+    try:
+        return OrganizationPermission("edit_organization").has_object_permission(request, None, organization)  # type: ignore[arg-type]
+    except InsufficientScopeError:
+        return False
+
+
 class QuestionnairePermission(PermissionMapPermission):
     def has_object_permission(
         self,

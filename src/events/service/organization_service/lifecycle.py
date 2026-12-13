@@ -191,11 +191,18 @@ def update_organization(
     ``manage_subscriptions`` everywhere else. A staffer with only ``edit_organization`` is
     rejected here if they try to change them, so the org-edit endpoint can't be used to
     bypass that permission. The owner implicitly holds every permission.
+
+    A ``visibility`` below what the org's live, not-yet-ended events need raises
+    ``OrgVisibilityBelowLiveEventsError`` (409, #1882).
     """
     from events.service import update_db_instance
+    from events.service.org_visibility import check_org_lowering
     from events.service.organization_service.membership import validate_membership_questionnaire
 
     data = payload.model_dump(exclude_unset=True)
+    if "visibility" in data:
+        # Locks the org row first, so a concurrent publish is either counted or sees the new value (#1882).
+        check_org_lowering(organization, data["visibility"])
     if "contact_method" in data:
         validate_contact_method(organization, Organization.ContactMethod(data["contact_method"]))
 

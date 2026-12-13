@@ -56,6 +56,7 @@ from .mixins import (
     TaggableSchemaMixin,
     get_image_field_url,
 )
+from .org_visibility import OrgOwnVisibility
 
 # Upper bound (10 years) so timedelta arithmetic in the expiry sweep cannot overflow.
 MAX_MEMBERSHIP_POLICY_DAYS = 3650
@@ -84,7 +85,7 @@ class OrganizationEditSchema(CityEditMixin, SocialMediaSchemaEditMixin):
     """
 
     description: StrippedString = ""
-    visibility: Organization.Visibility
+    visibility: OrgOwnVisibility
     accept_membership_requests: bool = False
     contact_method: Organization.ContactMethod = Organization.ContactMethod.NONE
     revenue_report_cadence: Organization.RevenueReportCadence = Organization.RevenueReportCadence.NONE
@@ -110,7 +111,7 @@ class OrganizationProfileEditSchema(CityEditMixin, SocialMediaSchemaEditMixin):
     """
 
     description: StrippedString = ""
-    visibility: Organization.Visibility = Organization.Visibility.PRIVATE
+    visibility: OrgOwnVisibility = Organization.Visibility.STAFF_ONLY
     contact_method: Organization.ContactMethod = Organization.ContactMethod.NONE
 
 

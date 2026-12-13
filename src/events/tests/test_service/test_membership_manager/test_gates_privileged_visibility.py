@@ -35,7 +35,7 @@ def test_anonymous_visible_public_org_falls_through(user: RevelUser, organizatio
 
 
 def test_private_org_invisible_to_non_member_blocks(user: RevelUser, organization: Organization) -> None:
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save(update_fields=["visibility"])
     service = MembershipEligibilityService(user=user, organization=organization)
     result = service.check_eligibility()

@@ -39,8 +39,10 @@ def owner(user: RevelUser) -> RevelUser:
 
 @pytest.fixture
 def stalled_org(owner: RevelUser) -> Organization:
-    """Three weeks old, default (PRIVATE) visibility, no events."""
-    org = Organization.objects.create(name="Stalled", slug="stalled", owner=owner)
+    """Three weeks old, staff-only (the API default for a new org), no events."""
+    org = Organization.objects.create(
+        name="Stalled", slug="stalled", owner=owner, visibility=Organization.Visibility.STAFF_ONLY
+    )
     _backdate(org, 21)
     return org
 
@@ -116,16 +118,14 @@ def test_suppressed_owner_address_is_skipped(stalled_org: Organization, owner: R
 @pytest.mark.parametrize(
     "visibility,expected",
     [
-        (Organization.Visibility.PRIVATE, Trigger.PRIVATE_PROFILE),
+        (Organization.Visibility.PRIVATE, Trigger.NO_EVENTS),  # legacy value, same as members-only (#1882)
         (Organization.Visibility.STAFF_ONLY, Trigger.PRIVATE_PROFILE),
         (Organization.Visibility.MEMBERS_ONLY, Trigger.NO_EVENTS),
         (Organization.Visibility.UNLISTED, Trigger.NO_EVENTS),
         (Organization.Visibility.PUBLIC, Trigger.NO_EVENTS),
     ],
 )
-def test_private_profile_only_for_private_and_staff_only(
-    stalled_org: Organization, visibility: str, expected: str
-) -> None:
+def test_private_profile_only_for_staff_only(stalled_org: Organization, visibility: str, expected: str) -> None:
     """MEMBERS_ONLY / UNLISTED are deliberate choices: they fall through to the next rule."""
     Organization.objects.filter(pk=stalled_org.pk).update(visibility=visibility)
     plan = _plan(stalled_org)

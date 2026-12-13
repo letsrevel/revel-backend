@@ -210,7 +210,7 @@ class TestEventSeriesFollowEndpoints:
             """
             # Arrange
             client, _ = public_user_client
-            organization.visibility = Organization.Visibility.PRIVATE
+            organization.visibility = Organization.Visibility.MEMBERS_ONLY
             organization.save()
             payload = {"notify_new_events": True}
 

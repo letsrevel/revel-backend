@@ -69,7 +69,7 @@ def test_org_still_visible_to_owner_matched_by_blacklist(
     organization: Organization, organization_owner_user: RevelUser
 ) -> None:
     """``add_to_blacklist`` stores rows matching the owner; they must not lock the owner out."""
-    organization.visibility = Organization.Visibility.PRIVATE
+    organization.visibility = Organization.Visibility.MEMBERS_ONLY
     organization.save(update_fields=["visibility"])
     _blacklist(organization, organization_owner_user)
 

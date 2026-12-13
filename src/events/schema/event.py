@@ -28,6 +28,7 @@ from webhooks.service.attendee_names import organization_shares_attendee_names
 
 from .event_series import MinimalEventSeriesSchema
 from .mixins import CityEditMixin, LogoCoverArtThumbnailMixin, TaggableSchemaMixin
+from .org_visibility import ORG_VISIBILITY_DESCRIPTION, TargetOrgVisibility
 from .organization import ComplianceNoticeSchema, MinimalOrganizationSchema, compliance_notices
 from .venue import VenueSchema
 
@@ -48,6 +49,7 @@ class EventEditSchema(CityEditMixin):
     description: StrippedString | None = None
     event_type: Event.EventType | None = None
     visibility: Event.Visibility | None = None
+    org_visibility: TargetOrgVisibility = Field(default=None, description=ORG_VISIBILITY_DESCRIPTION)
     invitation_message: StrippedString | None = Field(None, description="Invitation message")
     max_attendees: int = 0
     max_tickets_per_user: int | None = Field(None, description="Max tickets per user (null = unlimited)")
@@ -161,6 +163,7 @@ class EventStatusUpdatePayload(Schema):
         description="Only valid when the target status is 'cancelled': cancel every ticket "
         "and refund online payments in the background. Irreversible.",
     )
+    org_visibility: TargetOrgVisibility = Field(default=None, description=ORG_VISIBILITY_DESCRIPTION)
 
 
 class EventBaseSchema(TaggableSchemaMixin, LogoCoverArtThumbnailMixin):

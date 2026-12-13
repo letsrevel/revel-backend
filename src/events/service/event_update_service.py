@@ -37,7 +37,13 @@ from common.utils import update_db_instance
 from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
-from events.service import day_membership_service, event_series_service, series_pass_service, venue_service
+from events.service import (
+    day_membership_service,
+    event_series_service,
+    org_visibility,
+    series_pass_service,
+    venue_service,
+)
 from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.sold_ticket_guard import (
@@ -121,7 +127,11 @@ def _field_changed(field: str, before: t.Any, after: t.Any) -> bool:
 
 @transaction.atomic
 def create_event(
-    organization: models.Organization, payload: EventCreateSchema, *, created_by: RevelUser | None = None
+    organization: models.Organization,
+    payload: EventCreateSchema,
+    *,
+    created_by: RevelUser | None = None,
+    can_change_org: bool = False,
 ) -> models.Event:
     """Create an event and link any inline ``series_pass_links``.
 
@@ -129,11 +139,12 @@ def create_event(
         organization: The organization the event belongs to.
         payload: The validated create payload.
         created_by: The user creating the event. An event created OPEN sends them no "New Event" (#1769).
+        can_change_org: Whether the requester may edit the org settings, so ``payload.org_visibility`` applies (#1882).
 
     Returns:
         The newly created ``Event``.
     """
-    create_kwargs = payload.model_dump(exclude={"series_pass_links"})
+    create_kwargs = payload.model_dump(exclude={"series_pass_links", "org_visibility"})
     # A plain dump keeps datetimes as ``datetime`` objects, which
     # ``Event.objects.create`` needs — but it also leaves any enum member
     # inside ``visibility_settings`` (e.g. ``address_visibility``) un-stringified.
@@ -148,10 +159,21 @@ def create_event(
             {link.tier_id for link in payload.series_pass_links},
             [],
         )
+    # A live event may need a more visible org (#1882). The org lock comes after the tier locks, before the venue.
+    locked_org = (
+        org_visibility.lock_organization(organization.pk) if payload.status in org_visibility.LIVE_STATUSES else None
+    )
     # Before the insert: clean() reads the venue, and a venue delete must not slip in under the new link (#1814).
     venue_service.lock_venue_link(organization.pk, venue_id=payload.venue_id)
     with suppress_event_notifications_to(created_by.id if created_by else None):
         event = models.Event.objects.create(organization=organization, **create_kwargs)
+    org_visibility.ensure_org_visibility(
+        locked_org,
+        before=None,
+        after=org_visibility.required_for_event(event),
+        requested=payload.org_visibility,
+        can_change_org=can_change_org,
+    )
     _link_series_passes(event, payload.series_pass_links)
     return event
 
@@ -163,6 +185,7 @@ def update_event(
     *,
     requested_by: RevelUser | None = None,
     if_match: str | None = None,
+    can_change_org: bool = False,
 ) -> models.Event:
     """Apply ``payload`` to ``event`` and fire waitlist side effects.
 
@@ -191,6 +214,7 @@ def update_event(
         if_match: The ``If-Match`` header value, or ``None``. The compare runs under the event row lock,
             after the pass, tier and target-series locks (lock order #1618, #1784). A mismatch raises
             ``PreconditionFailedError``.
+        can_change_org: Whether the requester may edit the org settings, so ``payload.org_visibility`` applies (#1882).
 
     Returns:
         The refreshed ``Event`` instance after the update.
@@ -203,6 +227,10 @@ def update_event(
             {link.tier_id for link in payload.series_pass_links},
             [],
         )
+    # A new visibility, start or end can make the event need a more visible org (#1882). The org lock comes
+    # before the series and event locks (Organization -> EventSeries -> Event).
+    widening_fields = {"visibility", "start", "end"} & payload.model_fields_set
+    locked_org = org_visibility.lock_organization(event.organization_id) if widening_fields else None
     # A move into a series must wait for a delete of that series, or the delete cascades the moved event (#1784).
     event_series_service.lock_series_for_event_move(payload.event_series_id, event.organization_id)
 
@@ -219,6 +247,7 @@ def update_event(
     old_effective_capacity = locked.effective_capacity
     was_waitlist_open = locked.waitlist_open
     old_start, old_end = locked.start, locked.end
+    required_before = org_visibility.required_for_event(locked)
 
     # Snapshot for occurrence diff, from the locked row too: a template propagation that committed since the
     # caller loaded the event must not read as a change of this edit. Comparing against ``model_dump`` gives
@@ -226,17 +255,24 @@ def update_event(
     track_is_modified = locked.occurrence_index is not None and not locked.is_modified
     pre_values: dict[str, t.Any] = {}
     if track_is_modified:
-        payload_fields = set(payload.model_dump(exclude_unset=True).keys())
+        payload_fields = set(payload.model_dump(exclude_unset=True, exclude={"org_visibility"}).keys())
         pre_values = {f: getattr(locked, f, None) for f in payload_fields if hasattr(locked, f)}
 
     with suppress_event_notifications_to(requested_by.id if requested_by else None):
         updated_event = update_db_instance(
             event,
             payload,
-            exclude={"series_pass_links"},
+            exclude={"series_pass_links", "org_visibility"},
             if_match=if_match,
             **build_visibility_settings_update(locked.visibility_settings, payload),
         )
+    org_visibility.ensure_org_visibility(
+        locked_org,
+        before=required_before,
+        after=org_visibility.required_for_event(updated_event),
+        requested=payload.org_visibility,
+        can_change_org=can_change_org,
+    )
     _link_series_passes(updated_event, payload.series_pass_links)
 
     # Mark occurrences as modified only when a persisted field actually
@@ -297,6 +333,8 @@ def update_status(
     cancellation_reason: str | None = None,
     refund_tickets: bool = False,
     initiated_by: RevelUser | None = None,
+    org_visibility_target: models.Organization.Visibility | None = None,
+    can_change_org: bool = False,
 ) -> models.Event:
     """Transition an event's status and fire matching waitlist/refund side effects.
 
@@ -350,6 +388,11 @@ def update_status(
         initiated_by: The user requesting the transition. They get no "New
             Event" when they publish (#1769), and the refund sweep runs with
             them as the acting user.
+        org_visibility_target: The ``org_visibility`` of the request. When the new
+            status makes the event need a more visible org, the org is raised to it
+            in this transaction (#1882), if ``can_change_org`` (the requester may edit the org settings).
+        can_change_org: Whether the requester may edit the org settings (``edit_organization``
+            and, for an app token, its scope). Only then does ``org_visibility_target`` apply.
 
     Returns:
         The updated ``Event`` — a distinct, freshly re-fetched instance
@@ -359,8 +402,15 @@ def update_status(
     Raises:
         EventRefundsStartedError: On an un-cancel attempt after the bulk
             refund sweep already started for this event.
+        OrgVisibilityTooLowError: The event goes live, the org is less visible than
+            it needs, and ``org_visibility_target`` is not an allowed value.
     """
+    # Organization -> Event (lock order). Only a live target status can need more org visibility (#1882).
+    locked_org = (
+        org_visibility.lock_organization(event.organization_id) if new_status in org_visibility.LIVE_STATUSES else None
+    )
     event = get_object_or_404(models.Event.objects.select_for_update(), pk=event.pk)
+    required_before = org_visibility.required_for_event(event)
     old_status = event.status
     if old_status == models.Event.EventStatus.CANCELLED and new_status != models.Event.EventStatus.CANCELLED:
         if event.tickets_refund_started_at is not None:
@@ -377,6 +427,13 @@ def update_status(
         event.cancellation_reason = ""
         update_fields.append("cancellation_reason")
 
+    org_visibility.ensure_org_visibility(
+        locked_org,
+        before=required_before,
+        after=org_visibility.required_for_event(event),
+        requested=org_visibility_target,
+        can_change_org=can_change_org,
+    )
     with suppress_event_notifications_to(initiated_by.id if initiated_by else None):
         event.save(update_fields=update_fields)
 

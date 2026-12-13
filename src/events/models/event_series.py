@@ -235,7 +235,8 @@ class EventSeries(SlugFromNameMixin, TimeStampedModel, LogoCoverValidationMixin,
             # so it takes FOR UPDATE: a duplicate that holds an event lock needs KEY SHARE on the series at commit,
             # which NO KEY allows, so the events are locked before the upgrade. Recurrence materialisation also
             # locks the series first. An organization delete locks series before events too.
-            list(type(self).objects.select_for_update(no_key=True).filter(pk=self.pk).values_list("pk"))
+            # of=self: the ordering joins the organization, whose row comes before the series (#1882).
+            list(type(self).objects.select_for_update(no_key=True, of=("self",)).filter(pk=self.pk).values_list("pk"))
             self.cascaded_image_paths()
             if self.pk is not None and (self.template_event_id or self.recurrence_rule_id):
                 type(self).objects.filter(pk=self.pk).update(

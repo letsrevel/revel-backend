@@ -67,6 +67,21 @@ def test_a_change_submit_locks_pass_then_tiers_then_event_first(
 
 
 @pytest.mark.usefixtures("no_manifest_storage")
+def test_a_change_submit_locks_the_org_after_tiers_and_before_the_event(
+    client: Client, superuser: RevelUser, series_pass: SeriesPass
+) -> None:
+    """The form's org-visibility check locks the org: the view takes it in the global order first (#1882)."""
+    event, _tier = cover(series_pass, "admin-org-lock", days=4)
+    client.force_login(superuser)
+
+    with CaptureQueriesContext(connection) as ctx:
+        client.post(reverse("admin:events_event_change", args=[event.pk]), data={})
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    assert _first(sqls, "events_tickettier") < _first(sqls, "events_organization") < _first(sqls, "events_event")
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
 def test_a_get_takes_no_lock(client: Client, superuser: RevelUser, series_pass: SeriesPass) -> None:
     event, _tier = cover(series_pass, "admin-get", days=4)
     client.force_login(superuser)

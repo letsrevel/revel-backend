@@ -22,6 +22,7 @@ from events.controllers.permissions import (
     IsOrganizationOwner,
     IsOrganizationStaff,
     OrganizationPermission,
+    can_change_org,
     require_series_pass_link_access,
 )
 from events.service import event_service, faq_service, organization_service, stripe_service
@@ -79,7 +80,7 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         # and report-cadence fields that the service gates on the user's role, not the token's scopes.
         # App tokens edit the profile through ``update_organization_profile`` below.
         auth=I18nJWTAuth(),
-        response=schema.OrganizationAdminDetailSchema,
+        response={200: schema.OrganizationAdminDetailSchema, 409: schema.OrgVisibilityBelowLiveEventsSchema},
         permissions=[OrganizationPermission("edit_organization")],
     )
     def update_organization(self, slug: str, payload: schema.OrganizationEditSchema) -> models.Organization:
@@ -98,7 +99,7 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
     @route.patch(
         "/profile",
         url_name="update_organization_profile",
-        response=schema.OrganizationRetrieveSchema,
+        response={200: schema.OrganizationRetrieveSchema, 409: schema.OrgVisibilityBelowLiveEventsSchema},
         permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
     )
     def update_organization_profile(
@@ -383,7 +384,11 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
     @route.post(
         "/create-event",
         url_name="create_event",
-        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail},
+        response={
+            200: schema.EventDetailSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            409: schema.OrgVisibilityTooLowSchema,
+        },
         permissions=[RequireScope("org:read"), OrganizationPermission("create_event")],
     )
     def create_event(self, slug: str, payload: schema.EventCreateSchema) -> models.Event:
@@ -391,7 +396,12 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         organization = self.get_one(slug)
         if payload.series_pass_links:
             require_series_pass_link_access(t.cast(HttpRequest, self.context.request), organization)  # type: ignore[union-attr]
-        event = event_service.create_event(organization, payload, created_by=self.user())
+        event = event_service.create_event(
+            organization,
+            payload,
+            created_by=self.user(),
+            can_change_org=can_change_org(t.cast(HttpRequest, self.context.request), organization),  # type: ignore[union-attr]
+        )
         created = models.Event.objects.full().get(pk=event.pk)
         self.context.response["ETag"] = etag_for(created)  # type: ignore[union-attr,index]  # #1777
         return created

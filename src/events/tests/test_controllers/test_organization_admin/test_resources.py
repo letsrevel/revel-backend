@@ -84,6 +84,7 @@ def test_create_event_series_by_unauthorized_users(
 
 def test_create_event_by_owner(organization_owner_client: Client, organization: Organization) -> None:
     """Test that an organization owner can create an event."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
     url = reverse("api:create_event", kwargs={"slug": organization.slug})
     payload = {
         "name": "New Event",
@@ -110,6 +111,7 @@ def test_create_event_by_staff_with_permission(
     organization_staff_client: Client, organization: Organization, staff_member: OrganizationStaff
 ) -> None:
     """Test that a staff member with 'create_event' permission can create an event."""
+    Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
     perms = staff_member.permissions
     perms["default"]["create_event"] = True
     staff_member.permissions = perms

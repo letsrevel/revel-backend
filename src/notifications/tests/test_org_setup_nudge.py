@@ -125,7 +125,9 @@ def test_envelope_carries_reply_to_when_configured(
 def stalled_org(regular_user: RevelUser) -> Organization:
     regular_user.email_verified = True
     regular_user.save(update_fields=["email_verified"])
-    org = Organization.objects.create(name="Stalled", slug="stalled", owner=regular_user)
+    org = Organization.objects.create(
+        name="Stalled", slug="stalled", owner=regular_user, visibility=Organization.Visibility.STAFF_ONLY
+    )
     Organization.objects.filter(pk=org.pk).update(created_at=timezone.now() - datetime.timedelta(days=21))
     return org
 

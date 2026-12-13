@@ -52,7 +52,7 @@ def dash_setup(dash_user: RevelUser, django_user_model: t.Type[RevelUser]) -> di
     org_private_unrelated = models.Organization.objects.create(
         name="Unrelated Private Org",
         owner=django_user_model.objects.create_user("svc-seventhowner"),
-        visibility="private",
+        visibility="members-only",
     )
 
     evt_owner = models.Event.objects.create(

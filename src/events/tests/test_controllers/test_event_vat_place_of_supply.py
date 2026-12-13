@@ -195,6 +195,12 @@ class TestVirtualEventVATPreview:
 class TestEventCreatePlaceOfSupplyFields:
     """POST /organization-admin/{slug}/create-event with the new VAT fields."""
 
+    @pytest.fixture(autouse=True)
+    def _public_org(self, organization: Organization) -> None:
+        """Creating an open public event needs an org that is at least unlisted (#1882)."""
+        Organization.objects.filter(pk=organization.pk).update(visibility=Organization.Visibility.PUBLIC)
+        organization.refresh_from_db()
+
     @staticmethod
     def _payload(**extra: object) -> str:
         base: dict[str, object] = {

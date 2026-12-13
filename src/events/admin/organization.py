@@ -17,6 +17,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
 from unfold.decorators import action
@@ -42,8 +43,9 @@ from events.admin.base import (
     view_on_revel_link,
 )
 from events.admin.ownership_transfer import transfer_ownership_view
-from events.exceptions import EventHasTicketsError, MembershipTierInUseError
+from events.exceptions import EventHasTicketsError, MembershipTierInUseError, OrgVisibilityBelowLiveEventsError
 from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service
+from events.service.org_visibility import check_org_lowering
 from events.service.organization_service import contact as contact_service
 from events.service.organization_service import membership as membership_service
 from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
@@ -148,6 +150,18 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
             self.instance.contact_method = models.Organization.ContactMethod.NONE
             if cleaned is not None and "contact_email_verified" in cleaned:
                 cleaned["contact_email_verified"] = False  # construct_instance would restore the old value
+        visibility = (cleaned or {}).get("visibility")
+        if not self.instance._state.adding and visibility and "visibility" in self.changed_data:
+            # Same rule as the API (#1882). The admin view's transaction keeps the org lock until the save.
+            try:
+                check_org_lowering(self.instance, visibility)
+            except OrgVisibilityBelowLiveEventsError as error:
+                message = ngettext(
+                    "{count} live event needs at least {required}. Unpublish it or wait until it ends.",
+                    "{count} live events need at least {required}. Unpublish them or wait until they end.",
+                    error.blocking_events,
+                )
+                self.add_error("visibility", message.format(count=error.blocking_events, required=error.required_min))
         return cleaned
 
 
@@ -247,9 +261,14 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
         if change:
             # save() writes every column. An ownership transfer can commit between this request's read and its
             # write: keep the stored owner and referral (read-only here), under the row lock (#1668).
-            obj.owner_id, obj.referral_id = (
-                models.Organization.objects.select_for_update().values_list("owner_id", "referral_id").get(pk=obj.pk)
+            obj.owner_id, obj.referral_id, stored_visibility = (
+                models.Organization.objects.select_for_update()
+                .values_list("owner_id", "referral_id", "visibility")
+                .get(pk=obj.pk)
             )
+            if "visibility" not in form.changed_data:
+                # A publish can raise the visibility meanwhile (#1882): keep it, do not write the stale value back.
+                obj.visibility = stored_visibility
         super().save_model(request, obj, form, change)
         if (
             obj.contact_email

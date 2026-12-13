@@ -267,6 +267,8 @@ def test_date_edit_after_event_end_leaves_records_frozen(
 ) -> None:
     ticket = make_ticket(day_tier)
     before = _only(ticket)
+    # Rescheduling an ended event into the future makes it live again, so the org must be visible enough (#1882).
+    Organization.objects.filter(pk=day_event.organization_id).update(visibility=Organization.Visibility.PUBLIC)
     past_end = timezone.now() - timedelta(hours=1)
     Event.objects.filter(pk=day_event.pk).update(start=past_end - timedelta(hours=6), end=past_end)
     day_event.refresh_from_db()

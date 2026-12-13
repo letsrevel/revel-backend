@@ -3,6 +3,7 @@
 import enum
 import typing as t
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
@@ -14,8 +15,10 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from pydantic import BaseModel
 
+from events.exceptions import OrgVisibilityTooLowError
 from events.models import Event, EventSeries, Organization, RecurrenceRule
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
+from events.service import org_visibility
 from events.service.duplication import duplicate_event
 from events.suppression import suppress_event_notifications
 from events.utils.recurrence_validators import MAX_DTSTART_LOOKBACK_DAYS
@@ -65,18 +68,21 @@ PROPAGATABLE_FIELDS = frozenset(
 _COUPLED_FIELD_GROUPS: tuple[frozenset[str], ...] = (frozenset({"address", "location"}),)
 
 
-def materialize_occurrence(series: EventSeries, dt: datetime, index: int) -> Event:
+def materialize_occurrence(series: EventSeries, dt: datetime, index: int, *, publish: bool | None = None) -> Event:
     """Generate a single Event from the series template.
 
     Calls duplicate_event() for deep cloning with series-specific overrides
     (occurrence_index and status) applied atomically in the initial create.
     The duplicate_event() call already uses suppress_default_tier_creation() internally.
+    ``publish`` (default: ``series.auto_publish``) makes the occurrence OPEN instead of DRAFT;
+    the caller has already checked the org visibility (#1882).
     """
     template = series.template_event
     if not template:
         raise ValueError("Series has no template event.")
 
-    status_override = Event.EventStatus.OPEN if series.auto_publish else None
+    publish = series.auto_publish if publish is None else publish
+    status_override = Event.EventStatus.OPEN if publish else None
 
     event = duplicate_event(
         template_event=template,
@@ -100,6 +106,10 @@ def materialize_occurrence(series: EventSeries, dt: datetime, index: int) -> Eve
 def generate_series_events(
     series: EventSeries,
     until_override: datetime | None = None,
+    *,
+    org_visibility_target: Organization.Visibility | None = None,
+    on_low_org: t.Literal["raise", "draft"] = "draft",
+    can_change_org: bool = False,
 ) -> list[Event]:
     """Generate events for a recurring series within the rolling window.
 
@@ -123,9 +133,19 @@ def generate_series_events(
     notification glitch must not be able to roll back successfully
     materialized events.
 
+    Org visibility (#1882): an auto-publishing series locks the org first
+    (Organization -> EventSeries -> Event). When the published occurrences need a
+    more visible org, the org is raised to ``org_visibility_target``. Without an
+    allowed target, ``on_low_org="raise"`` raises ``OrgVisibilityTooLowError``
+    (API callers) and ``"draft"`` creates the occurrences as DRAFT and logs a
+    warning (the beat task has nobody to ask).
+
     Args:
         series: The EventSeries with a recurrence_rule and template_event.
         until_override: Optional override for the generation horizon.
+        org_visibility_target: The ``org_visibility`` of the request, if any.
+        on_low_org: What to do when the org is too low and no allowed target was given.
+        can_change_org: Whether the requester may edit the org settings, so the target applies.
 
     Returns:
         List of newly created Event instances.
@@ -148,6 +168,8 @@ def generate_series_events(
     created: list[Event] = []
 
     with transaction.atomic(), suppress_event_notifications():
+        # Decided from the unlocked row: if auto_publish flips on meanwhile, this run creates DRAFTs (safe side).
+        locked_org = org_visibility.lock_organization(series.organization_id) if series.auto_publish else None
         # Lock the series row and re-fetch the state we care about. Two
         # concurrent callers serialize here: the second one blocks until the
         # first commits, then sees the updated ``last_generated_until`` and
@@ -180,7 +202,13 @@ def generate_series_events(
             )
             return []
 
-        created, horizon = _materialize_due_occurrences(locked_series, until_override)
+        publish = locked_series.auto_publish and locked_org is not None
+        created, horizon = _materialize_due_occurrences(
+            locked_series,
+            until_override,
+            publish=publish,
+            org_check=_OrgCheck(locked_org, org_visibility_target, on_low_org, can_change_org),
+        )
 
         locked_series.last_generated_until = horizon
         locked_series.save(update_fields=["last_generated_until"])
@@ -211,6 +239,9 @@ def generate_series_events(
 def _materialize_due_occurrences(
     locked_series: EventSeries,
     until_override: datetime | None,
+    *,
+    publish: bool = False,
+    org_check: "_OrgCheck | None" = None,
 ) -> tuple[list[Event], datetime]:
     """Compute the rolling window and materialize any missing occurrences.
 
@@ -221,6 +252,8 @@ def _materialize_due_occurrences(
     Args:
         locked_series: The row-locked series being generated.
         until_override: Optional override for the generation horizon.
+        publish: Create the occurrences OPEN (the series auto-publishes and the org is locked).
+        org_check: What the org-visibility check needs; required when ``publish`` is True.
 
     Returns:
         A ``(created_events, horizon)`` tuple. ``horizon`` is the value the caller
@@ -266,14 +299,59 @@ def _materialize_due_occurrences(
     ]
     next_index = (max_index if max_index is not None else -1) + 1
 
+    due = [
+        dt for dt in rule.between(start_from, horizon, inc=False) if dt not in exdates_set and dt not in existing_starts
+    ]
+    if publish and due:
+        assert org_check is not None  # generate_series_events always passes it
+        publish = _org_allows_publishing(locked_series, due, org_check)
+
     created: list[Event] = []
-    for dt in rule.between(start_from, horizon, inc=False):
-        if dt in exdates_set or dt in existing_starts:
-            continue
-        created.append(materialize_occurrence(locked_series, dt, index=next_index))
+    for dt in due:
+        created.append(materialize_occurrence(locked_series, dt, index=next_index, publish=publish))
         next_index += 1
 
     return created, horizon
+
+
+@dataclass(frozen=True)
+class _OrgCheck:
+    locked_org: Organization | None
+    requested: Organization.Visibility | None
+    on_low_org: str
+    can_change_org: bool
+
+
+def _org_allows_publishing(locked_series: EventSeries, due: list[datetime], check: _OrgCheck) -> bool:
+    """Check the org visibility once for every occurrence about to be published (#1882).
+
+    Returns False (create DRAFTs) when the org is too low, nobody chose a visibility and
+    ``on_low_org`` is ``"draft"``. Raises ``OrgVisibilityTooLowError`` for ``"raise"``.
+    """
+    template = locked_series.template_event
+    assert template is not None  # guaranteed by caller's guard
+    duration = template.end - template.start
+    # The latest occurrence ends last: if it has ended, they all have, and none needs anything.
+    after = org_visibility.required_org_visibility(Event.EventStatus.OPEN, template.visibility, end=due[-1] + duration)
+    try:
+        org_visibility.ensure_org_visibility(
+            check.locked_org,
+            before=None,
+            after=after,
+            requested=check.requested,
+            can_change_org=check.can_change_org,
+        )
+    except OrgVisibilityTooLowError:
+        if check.on_low_org == "raise":
+            raise
+        logger.warning(
+            "series_auto_publish_blocked_by_org_visibility",
+            series_id=str(locked_series.id),
+            organization_id=str(locked_series.organization_id),
+            count=len(due),
+        )
+        return False
+    return True
 
 
 @transaction.atomic
@@ -286,12 +364,19 @@ def create_recurring_event_series(
     auto_publish: bool,
     generation_window_weeks: int,
     event_data: dict[str, t.Any],
+    org_visibility_target: Organization.Visibility | None = None,
+    can_change_org: bool = False,
 ) -> EventSeries:
     """Create a recurring event series with template and initial generation.
 
     Creates: RecurrenceRule + EventSeries + template Event, then materializes
-    events within the configured rolling window.
+    events within the configured rolling window. With ``auto_publish``, the first
+    occurrences go live, so the org visibility is checked (#1882): 409 unless the
+    org is visible enough or ``org_visibility_target`` raises it.
     """
+    if auto_publish:
+        # Organization -> EventSeries -> Event: the org lock comes first.
+        org_visibility.lock_organization(organization.pk)
     rule = RecurrenceRule.objects.create(**recurrence_data)
 
     series = EventSeries.objects.create(
@@ -319,7 +404,9 @@ def create_recurring_event_series(
     series.template_event = template_event
     series.save(update_fields=["template_event"])
 
-    generate_series_events(series)
+    generate_series_events(
+        series, org_visibility_target=org_visibility_target, on_low_org="raise", can_change_org=can_change_org
+    )
     # refresh_from_db clears series.events cache so callers see the new occurrences.
     series.refresh_from_db()
     return series
@@ -365,7 +452,8 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
     # Re-fetch under a row lock so the append-and-save is atomic with any
     # concurrent cancellation against the same series.
     # NO KEY: ``exdates`` is not a key; a duplicate of an occurrence (KEY SHARE at commit) must not deadlock.
-    locked_series = get_object_or_404(EventSeries.objects.select_for_update(no_key=True), pk=series.pk)
+    # of=self: the series ordering joins the organization, and that row comes before the series (#1882).
+    locked_series = get_object_or_404(EventSeries.objects.select_for_update(no_key=True, of=("self",)), pk=series.pk)
     existing_normalized = _normalize_exdate_set(locked_series.exdates)
     if normalized not in existing_normalized:
         locked_series.exdates = [*locked_series.exdates, normalized]
@@ -480,6 +568,8 @@ def update_template(
     series: EventSeries,
     payload: BaseModel,
     scope: PropagateScope,
+    *,
+    can_change_org: bool = False,
 ) -> EventSeries:
     """Update a series' template event and optionally propagate changes to occurrences.
 
@@ -499,6 +589,8 @@ def update_template(
             the client explicitly sent are applied.
         scope: Propagation scope. ``PropagateScope.NONE`` updates the template
             only.
+        can_change_org: Whether the requester may edit the org settings, so the
+            payload's ``org_visibility`` applies (#1882).
 
     Returns:
         The refreshed ``EventSeries``.
@@ -514,7 +606,11 @@ def update_template(
     # module transitively via recurrence_service re-exports.
     from events.service import update_db_instance  # noqa: PLC0415
 
-    changed_data = payload.model_dump(exclude_unset=True)
+    # A propagated visibility can make live occurrences need a more visible org (#1882).
+    # Organization -> EventSeries -> Event: the org lock comes before the template lock.
+    widens = scope != PropagateScope.NONE and "visibility" in payload.model_fields_set
+    locked_org = org_visibility.lock_organization(series.organization_id) if widens else None
+    changed_data = payload.model_dump(exclude_unset=True, exclude={"org_visibility"})
     # Merge partial visibility toggles onto the template's stored blob instead of
     # replacing it, so an edit that names one toggle can't silently re-enable the
     # others — and so occurrences receive the merged value, not the partial one.
@@ -522,13 +618,45 @@ def update_template(
     locked = get_object_or_404(Event.objects.select_for_update(), pk=template.pk)
     visibility_update = build_visibility_settings_update(locked.visibility_settings, payload)
     changed_data.update(visibility_update)
-    update_db_instance(template, payload, **visibility_update)
+    update_db_instance(template, payload, exclude={"org_visibility"}, **visibility_update)
 
     if scope != PropagateScope.NONE and changed_data:
-        propagate_template_changes(series, changed_data, scope=scope)
+        propagate_template_changes(
+            series,
+            changed_data,
+            scope=scope,
+            locked_org=locked_org,
+            org_visibility_target=getattr(payload, "org_visibility", None),
+            can_change_org=can_change_org,
+        )
 
     series.refresh_from_db()
     return series
+
+
+def _lock_and_check_occurrences(
+    qs: "db_models.QuerySet[Event]",
+    new_visibility: str,
+    locked_org: Organization | None,
+    requested: Organization.Visibility | None,
+    can_change_org: bool,
+) -> "db_models.QuerySet[Event]":
+    """Lock the occurrences a visibility propagates to, then check the org for each (#1882).
+
+    The lock uses the mode their UPDATE takes anyway, after the org lock. The returned queryset
+    is evaluated, so the caller writes the locked instances.
+    """
+    qs = qs.select_for_update(no_key=True)
+    for event in qs:
+        # Raised at most once: after that, the org meets every requirement and the check is a no-op.
+        org_visibility.ensure_org_visibility(
+            locked_org,
+            before=org_visibility.required_for_event(event),
+            after=org_visibility.required_org_visibility(event.status, new_visibility, end=event.end),
+            requested=requested,
+            can_change_org=can_change_org,
+        )
+    return qs
 
 
 @transaction.atomic
@@ -536,6 +664,10 @@ def propagate_template_changes(
     series: EventSeries,
     changed_fields: dict[str, t.Any],
     scope: PropagateScope,
+    *,
+    locked_org: Organization | None = None,
+    org_visibility_target: Organization.Visibility | None = None,
+    can_change_org: bool = False,
 ) -> int:
     """Apply template field changes to future occurrences.
 
@@ -558,9 +690,17 @@ def propagate_template_changes(
         changed_fields: Dict of field_name -> new_value from the update payload.
         scope: ``PropagateScope.FUTURE_UNMODIFIED`` or ``PropagateScope.ALL_FUTURE``.
             ``PropagateScope.NONE`` is a no-op.
+        locked_org: The org from ``org_visibility.lock_organization``, taken before the template
+            lock. Needed when a propagated ``visibility`` makes a live occurrence need more (#1882).
+        org_visibility_target: The ``org_visibility`` of the request, if any.
+        can_change_org: Whether the requester may edit the org settings, so the target applies.
 
     Returns:
         Number of events updated.
+
+    Raises:
+        OrgVisibilityTooLowError: A live occurrence would need a more visible org and no allowed
+            ``org_visibility_target`` was given.
     """
     if scope == PropagateScope.NONE:
         return 0
@@ -584,6 +724,10 @@ def propagate_template_changes(
     )
     if scope == PropagateScope.FUTURE_UNMODIFIED:
         qs = qs.filter(is_modified=False)
+    if "visibility" in safe_changes:
+        qs = _lock_and_check_occurrences(
+            qs, safe_changes["visibility"], locked_org, org_visibility_target, can_change_org
+        )
 
     # updated_at too: an occurrence edit is a change, and the #1772 data fix uses updated_at as its cutoff.
     update_fields = [*sorted(safe_changes.keys()), "updated_at"]

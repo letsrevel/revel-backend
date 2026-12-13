@@ -199,7 +199,7 @@ class TestFollowOrganization:
         visibility access to (e.g., private orgs they're not members of).
         """
         # Arrange - Organization is private by default
-        organization.visibility = Organization.Visibility.PRIVATE
+        organization.visibility = Organization.Visibility.MEMBERS_ONLY
         organization.save()
 
         # Act & Assert
@@ -533,7 +533,7 @@ class TestFollowEventSeries:
         have visibility access to.
         """
         # Arrange - Keep series private
-        organization.visibility = Organization.Visibility.PRIVATE
+        organization.visibility = Organization.Visibility.MEMBERS_ONLY
         organization.save()
 
         # Act & Assert

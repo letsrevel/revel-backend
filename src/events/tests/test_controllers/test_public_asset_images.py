@@ -87,7 +87,7 @@ class TestOrganizationLogo:
         self, client: Client, organization: Organization, png_bytes: bytes
     ) -> None:
         """Visibility filtering is bypassed: Google's fetcher is anonymous."""
-        organization.visibility = Organization.Visibility.PRIVATE
+        organization.visibility = Organization.Visibility.MEMBERS_ONLY
         organization.save(update_fields=["visibility"])
         organization.logo.save("logo.png", ContentFile(png_bytes), save=True)
         url = reverse("api:organization_logo", kwargs={"organization_id": organization.id})

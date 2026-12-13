@@ -252,7 +252,7 @@ class TestVisibility:
     def test_private_org_series_hidden_from_stranger(
         self, organization: Organization, event_series: EventSeries, series_pass: SeriesPass
     ) -> None:
-        organization.visibility = Organization.Visibility.PRIVATE
+        organization.visibility = Organization.Visibility.MEMBERS_ONLY
         organization.save(update_fields=["visibility"])
         client = Client()
 
@@ -721,7 +721,7 @@ class TestVisibilityUnderThePassLock:
 
         stale = self._stale(purchasable_free_pass)
         Organization.objects.filter(pk=stale.event_series.organization_id).update(
-            visibility=Organization.Visibility.PRIVATE
+            visibility=Organization.Visibility.MEMBERS_ONLY
         )
 
         with pytest.raises(NotFound):

@@ -46,7 +46,7 @@ CAPS: dict[str, int] = {
     Trigger.DORMANT: 1,
 }
 
-_HIDDEN_VISIBILITIES = {Organization.Visibility.PRIVATE, Organization.Visibility.STAFF_ONLY}
+_HIDDEN_VISIBILITIES = {Organization.Visibility.STAFF_ONLY}
 _PUBLISHED_STATUSES = [Event.EventStatus.OPEN, Event.EventStatus.CLOSED]
 
 
@@ -84,10 +84,10 @@ def _draft_event(org: Organization, now: datetime.datetime) -> _Match | None:
 
 
 def _private_profile(org: Organization, now: datetime.datetime) -> _Match | None:
-    """Profile hidden from everyone but staff (PRIVATE is the default) and nothing published yet.
+    """Profile hidden from everyone but staff (STAFF_ONLY is the default) and nothing published yet.
 
-    MEMBERS_ONLY/UNLISTED are deliberate. So is PRIVATE on an org that already publishes
-    events: that is an invite-only community, not a forgotten setting.
+    MEMBERS_ONLY/UNLISTED are deliberate. Publishing an event raises a STAFF_ONLY org to the
+    visibility the event needs (#1882), so an org with live events is never hidden like this.
     """
     if org.visibility not in _HIDDEN_VISIBILITIES:
         return None
