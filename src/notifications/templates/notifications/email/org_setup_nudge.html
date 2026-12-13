@@ -8,8 +8,8 @@
 <center><a href="{{ context.action_url }}" class="button">{% trans "Open the draft" %}</a></center>
 {% if context.is_last %}<p>{% trans "This is the last reminder we'll send about drafts." %}</p>{% endif %}
 {% elif context.trigger == "private_profile" %}
-<p>{% blocktranslate with org=context.organization_name %}{{ org }} is hidden from the public right now. New organizations on Revel start out private.{% endblocktranslate %}</p>
-<p>{% trans "When you're ready for people to find you, change the visibility in your organization settings. If you're keeping it private on purpose, you can ignore this email." %}</p>
+<p>{% blocktranslate with org=context.organization_name %}{{ org }} is hidden from the public right now. New organizations on Revel start out visible to staff only. When you publish your first event, Revel asks you to choose a visibility.{% endblocktranslate %}</p>
+<p>{% trans "When you're ready for people to find you, change the visibility in your organization settings. If you're keeping it hidden on purpose, you can ignore this email." %}</p>
 <center><a href="{{ context.action_url }}" class="button">{% trans "Open settings" %}</a></center>
 {% if context.is_last %}<p>{% trans "This is the last reminder we'll send about this." %}</p>{% endif %}
 {% elif context.trigger == "no_events" %}

@@ -49,7 +49,7 @@ class OrganizationSeeder(BaseSeeder):
             # Map weight key to model value
             visibility_map = {
                 "public": Organization.Visibility.PUBLIC,
-                "private": Organization.Visibility.PRIVATE,
+                "private": Organization.Visibility.MEMBERS_ONLY,  # not an org visibility (#1882)
                 "members_only": Organization.Visibility.MEMBERS_ONLY,
                 "staff_only": Organization.Visibility.STAFF_ONLY,
             }

@@ -42,8 +42,9 @@ from events.admin.base import (
     view_on_revel_link,
 )
 from events.admin.ownership_transfer import transfer_ownership_view
-from events.exceptions import EventHasTicketsError, MembershipTierInUseError
+from events.exceptions import EventHasTicketsError, MembershipTierInUseError, OrgVisibilityBelowLiveEventsError
 from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service
+from events.service.org_visibility import check_org_lowering
 from events.service.organization_service import contact as contact_service
 from events.service.organization_service import membership as membership_service
 from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
@@ -148,6 +149,18 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
             self.instance.contact_method = models.Organization.ContactMethod.NONE
             if cleaned is not None and "contact_email_verified" in cleaned:
                 cleaned["contact_email_verified"] = False  # construct_instance would restore the old value
+        visibility = (cleaned or {}).get("visibility")
+        if self.instance.pk and visibility and "visibility" in self.changed_data:
+            # Same rule as the API (#1882). The admin view's transaction keeps the org lock until the save.
+            try:
+                check_org_lowering(self.instance, visibility)
+            except OrgVisibilityBelowLiveEventsError as error:
+                self.add_error(
+                    "visibility",
+                    _("{count} live events need at least {required}. Unpublish them or wait until they end.").format(
+                        count=error.blocking_events, required=error.required_min
+                    ),
+                )
         return cleaned
 
 

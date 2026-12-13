@@ -380,6 +380,17 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
 
 - Recurrence (`recurrence_service.generate_series_events`, `cancel_occurrence`) locks the series, then the template
   (`duplicate_event`) or an occurrence.
+- Org visibility (#1882, `events/service/org_visibility.py`). A path that can make an event need a more visible
+  organization takes `lock_organization` (`FOR NO KEY UPDATE`) first, then its series and event locks, then checks
+  under the event lock. The request alone decides whether the lock is needed: `update_status` to OPEN or CLOSED
+  (Organization → Event), `create_event` with a live status (tiers → Organization → venue), `update_event` with
+  `visibility`, `start` or `end` in the body (tiers → Organization → EventSeries → Event → venue),
+  `generate_series_events` for an auto-publishing series and `update_template` that propagates `visibility`
+  (Organization → EventSeries → template → occurrences, locked `FOR NO KEY UPDATE` before the check → venues).
+  The org edit (`update_organization`, the admin form) locks the organization `FOR UPDATE` and then counts the live
+  events without a lock, so a publish and a lowering serialize on the org row. The attendee-count task
+  (`build_attendee_visibility_flags`) locks only the event row (`of=("self",)`): it joins the organization, and
+  locking that row after the event would invert this order.
 - A series delete (`EventSeries.delete`) locks the series, then its events, and only then updates the series' unique
   `template_event`/`recurrence_rule` columns (that `UPDATE` takes `FOR UPDATE`). An organization delete locks the
   organization, then its series, then its events.
