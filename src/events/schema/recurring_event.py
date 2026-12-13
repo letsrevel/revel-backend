@@ -10,6 +10,7 @@ from events.models import Event
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 
 from .event import EventCreateSchema, EventVisibilitySettingsSchema, MinimalEventSchema
+from .org_visibility import ORG_VISIBILITY_DESCRIPTION, TargetOrgVisibility
 from .recurrence_rule import RecurrenceRuleCreateSchema, RecurrenceRuleSchema, RecurrenceRuleUpdateSchema
 
 
@@ -102,6 +103,7 @@ class TemplateEditSchema(Schema):
     description: StrippedString | None = None
     event_type: Event.EventType | None = None
     visibility: Event.Visibility | None = None
+    org_visibility: TargetOrgVisibility = Field(default=None, description=ORG_VISIBILITY_DESCRIPTION)
     invitation_message: StrippedString | None = Field(default=None, description="Invitation message")
     max_attendees: int | None = None
     max_tickets_per_user: int | None = Field(default=None, description="Max tickets per user (null = unlimited)")
@@ -127,6 +129,7 @@ class GenerateSeriesEventsSchema(Schema):
     """Schema for manual event generation."""
 
     until: AwareDatetime | None = None
+    org_visibility: TargetOrgVisibility = Field(default=None, description=ORG_VISIBILITY_DESCRIPTION)
 
 
 class EventSeriesRecurrenceUpdateSchema(Schema):

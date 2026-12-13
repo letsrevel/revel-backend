@@ -7,6 +7,8 @@ from django.utils.translation import gettext_lazy as _
 if t.TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
+    from events.models import Organization
+
 
 class InvalidResourceStateError(DjangoValidationError):
     """Raised when an EventResource has an invalid combination of fields for its type."""
@@ -366,3 +368,46 @@ class OwnershipTransferErrorCode(enum.StrEnum):
     OWNER_CHANGED = "owner_changed"
     RECIPIENT_GONE = "recipient_gone"
     EMAIL_CHANGED = "email_changed"
+
+
+class OrgVisibilityErrorCode(enum.StrEnum):
+    """Stable ``code`` of a refused change that conflicts with the org-visibility rule (#1882).
+
+    The frontend branches on it; the translated ``detail`` must never be matched on.
+    """
+
+    TOO_LOW = "org_visibility_too_low"
+    BELOW_LIVE_EVENTS = "org_visibility_below_live_events"
+
+
+class OrgVisibilityTooLowError(Exception):
+    """An event would go live in an org that is less visible than the event needs (409).
+
+    The request may carry ``org_visibility`` (one of ``allowed``) to raise the org in the same transaction.
+    Rendered as :class:`events.schema.OrgVisibilityTooLowSchema`.
+    """
+
+    def __init__(
+        self,
+        required_min: "Organization.Visibility",
+        current: "Organization.Visibility",
+        allowed: "list[Organization.Visibility]",
+    ) -> None:
+        """Store the minimum, the org's current visibility and the values the client may send."""
+        super().__init__(required_min)
+        self.required_min = required_min
+        self.current = current
+        self.allowed = allowed
+
+
+class OrgVisibilityBelowLiveEventsError(Exception):
+    """Lowering the org visibility would hide live events that have not ended (409).
+
+    Rendered as :class:`events.schema.OrgVisibilityBelowLiveEventsSchema`.
+    """
+
+    def __init__(self, required_min: "Organization.Visibility", blocking_events: int) -> None:
+        """Store the minimum the live events need and how many events block the change."""
+        super().__init__(required_min)
+        self.required_min = required_min
+        self.blocking_events = blocking_events

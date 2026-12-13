@@ -61,6 +61,7 @@ class EventAdminCoreController(EventAdminBaseController):
         response={
             200: schema.EventDetailSchema,
             400: ValidationErrorResponse | ErrorDetail,
+            409: schema.OrgVisibilityTooLowSchema,
             412: PreconditionFailedSchema,
         },
         permissions=[RequireScope("org:read"), EventPermission("edit_event")],
@@ -219,7 +220,11 @@ class EventAdminCoreController(EventAdminBaseController):
         "/actions/update-status/{status}",
         url_name="update_event_status",
         permissions=[RequireScope("org:read"), EventPermission("manage_event")],
-        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail, 409: ErrorDetail},
+        response={
+            200: schema.EventDetailSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            409: schema.OrgVisibilityTooLowSchema | ErrorDetail,
+        },
     )
     def update_event_status(
         self,
@@ -266,6 +271,7 @@ class EventAdminCoreController(EventAdminBaseController):
                 cancellation_reason=cancellation_reason,
                 refund_tickets=refund_tickets,
                 initiated_by=self.user(),
+                org_visibility_target=payload.org_visibility if payload else None,
             )
         )
 

@@ -254,6 +254,16 @@ class Organization(
     StripeConnectMixin,
     BillingPostalAddressMixin,
 ):
+    # ``private`` is not an org visibility (#1882): for an org it meant members-only. New orgs start staff-only.
+    visibility = models.CharField(
+        choices=[
+            choice for choice in VisibilityMixin.Visibility.choices if choice[0] != VisibilityMixin.Visibility.PRIVATE
+        ],
+        max_length=20,
+        db_index=True,
+        default=VisibilityMixin.Visibility.STAFF_ONLY,
+    )
+
     class InvoicingMode(models.TextChoices):
         """Attendee invoicing mode."""
 

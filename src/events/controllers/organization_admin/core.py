@@ -79,7 +79,7 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         # and report-cadence fields that the service gates on the user's role, not the token's scopes.
         # App tokens edit the profile through ``update_organization_profile`` below.
         auth=I18nJWTAuth(),
-        response=schema.OrganizationAdminDetailSchema,
+        response={200: schema.OrganizationAdminDetailSchema, 409: schema.OrgVisibilityBelowLiveEventsSchema},
         permissions=[OrganizationPermission("edit_organization")],
     )
     def update_organization(self, slug: str, payload: schema.OrganizationEditSchema) -> models.Organization:
@@ -98,7 +98,7 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
     @route.patch(
         "/profile",
         url_name="update_organization_profile",
-        response=schema.OrganizationRetrieveSchema,
+        response={200: schema.OrganizationRetrieveSchema, 409: schema.OrgVisibilityBelowLiveEventsSchema},
         permissions=[RequireScope("org:read"), OrganizationPermission("edit_organization")],
     )
     def update_organization_profile(
@@ -383,7 +383,11 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
     @route.post(
         "/create-event",
         url_name="create_event",
-        response={200: schema.EventDetailSchema, 400: ValidationErrorResponse | ErrorDetail},
+        response={
+            200: schema.EventDetailSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            409: schema.OrgVisibilityTooLowSchema,
+        },
         permissions=[RequireScope("org:read"), OrganizationPermission("create_event")],
     )
     def create_event(self, slug: str, payload: schema.EventCreateSchema) -> models.Event:

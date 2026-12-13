@@ -53,7 +53,11 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
     @route.post(
         "/create-recurring-event",
         url_name="create_recurring_event",
-        response={201: schema.EventSeriesRecurrenceDetailSchema, 400: ValidationErrorResponse, 409: ErrorDetail},
+        response={
+            201: schema.EventSeriesRecurrenceDetailSchema,
+            400: ValidationErrorResponse,
+            409: schema.OrgVisibilityTooLowSchema | ErrorDetail,
+        },
         permissions=[RequireScope("org:read"), OrganizationPermission("create_event")],
     )
     def create_recurring_event(
@@ -70,14 +74,19 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
             generation_window_weeks=payload.generation_window_weeks,
             # series_pass_links is meaningless on a recurring template: the coverage gate
             # (validate_events_coverable) already rejects series passes on recurring series.
-            event_data=payload.event.model_dump(exclude={"event_series_id", "series_pass_links"}),
+            event_data=payload.event.model_dump(exclude={"event_series_id", "series_pass_links", "org_visibility"}),
+            org_visibility_target=payload.event.org_visibility,
         )
         return 201, series
 
     @route.patch(
         "/event-series/{series_id}/template",
         url_name="update_series_template",
-        response={200: schema.EventSeriesRecurrenceDetailSchema, 400: ValidationErrorResponse | ErrorDetail},
+        response={
+            200: schema.EventSeriesRecurrenceDetailSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            409: schema.OrgVisibilityTooLowSchema,
+        },
     )
     def update_template(
         self,
@@ -139,7 +148,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
     @route.post(
         "/event-series/{series_id}/generate",
         url_name="generate_series_events",
-        response={200: list[schema.EventDetailSchema], 409: ErrorDetail},
+        response={200: list[schema.EventDetailSchema], 409: schema.OrgVisibilityTooLowSchema | ErrorDetail},
     )
     def generate_events(
         self,
@@ -150,7 +159,12 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
         """Manually generate events for the series within the rolling window."""
         series = self._get_series(slug, series_id)
         until = payload.until if payload else None
-        events = recurrence_service.generate_series_events(series, until_override=until)
+        events = recurrence_service.generate_series_events(
+            series,
+            until_override=until,
+            org_visibility_target=payload.org_visibility if payload else None,
+            on_low_org="raise",
+        )
         # Re-fetch with full() so EventDetailSchema (incl. compliance) doesn't query per event.
         fetched = models.Event.objects.full().in_bulk([event.pk for event in events])
         return [fetched[event.pk] for event in events]

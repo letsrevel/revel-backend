@@ -121,7 +121,8 @@ def build_attendee_visibility_flags(event_id: str) -> None:
     # Multiple tasks may run concurrently when tickets are confirmed rapidly;
     # this ensures the count is read and written while holding the lock.
     with transaction.atomic():
-        event = Event.objects.with_organization().select_for_update().filter(pk=event_id).first()
+        # The event row only: Organization comes before Event in the lock order, and a publish holds the org (#1882).
+        event = Event.objects.with_organization().select_for_update(of=("self",)).filter(pk=event_id).first()
         if event is None:
             # Dispatched by a Ticket/RSVP post_delete cascaded from event.delete() (#937)
             return
