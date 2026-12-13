@@ -4793,19 +4793,21 @@ msgstr "Questo è l'ultimo promemoria che ti mandiamo sulle bozze."
 #, python-format
 msgid ""
 "%(org)s is hidden from the public right now. New organizations on Revel "
-"start out private."
+"start out visible to staff only. When you publish your first event, Revel "
+"asks you to choose a visibility."
 msgstr ""
 "Al momento %(org)s non è visibile al pubblico. Su Revel le nuove "
-"organizzazioni partono come private."
+"organizzazioni partono visibili solo allo staff. Quando pubblichi il tuo "
+"primo evento, Revel ti chiede di scegliere una visibilità."
 
 msgid ""
 "When you're ready for people to find you, change the visibility in your "
-"organization settings. If you're keeping it private on purpose, you can "
+"organization settings. If you're keeping it hidden on purpose, you can "
 "ignore this email."
 msgstr ""
 "Quando vuoi farti trovare, cambia la visibilità nelle impostazioni "
-"dell'organizzazione. Se la tieni privata di proposito, puoi ignorare questa "
-"email."
+"dell'organizzazione. Se la stai tenendo nascosta di proposito, puoi ignorare"
+" questa email."
 
 msgid "Open settings"
 msgstr "Apri le impostazioni"
@@ -9662,3 +9664,43 @@ msgstr "La disposizione dei posti è cambiata durante il checkout. Riprova."
 
 msgid "The selected venue or sector does not exist."
 msgstr "La sede o il settore selezionato non esiste."
+
+#, python-brace-format
+msgid ""
+"This event needs the organization to be at least {required}. Choose a "
+"visibility for the organization."
+msgstr ""
+"Questo evento richiede che l'organizzazione sia almeno {required}. Scegli "
+"una visibilità per l'organizzazione."
+
+#, python-brace-format
+msgid ""
+"Live events of this organization need it to be at least {required}. "
+"Unpublish them or wait until they end before you lower the visibility."
+msgstr ""
+"Gli eventi attivi di questa organizzazione richiedono almeno {required}. "
+"Ritirali o aspetta che finiscano prima di ridurre la visibilità."
+
+#, python-brace-format
+msgid ""
+"Only someone who can edit the organization settings can change its "
+"visibility."
+msgstr ""
+"Solo chi può modificare le impostazioni dell'organizzazione può cambiarne la"
+" visibilità."
+
+#, python-brace-format
+msgid ""
+"{count} live events need at least {required}. Unpublish them or wait until "
+"they end."
+msgstr ""
+"{count} eventi attivi richiedono almeno {required}. Ritirali o aspetta che "
+"finiscano."
+
+#, python-brace-format
+msgid ""
+"The organization must be at least {required} for this. Raise its visibility "
+"in the organization admin."
+msgstr ""
+"Per questo l'organizzazione deve essere almeno {required}. Aumenta la sua "
+"visibilità nell'admin dell'organizzazione."
