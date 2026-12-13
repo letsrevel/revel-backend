@@ -260,9 +260,14 @@ class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
         if change:
             # save() writes every column. An ownership transfer can commit between this request's read and its
             # write: keep the stored owner and referral (read-only here), under the row lock (#1668).
-            obj.owner_id, obj.referral_id = (
-                models.Organization.objects.select_for_update().values_list("owner_id", "referral_id").get(pk=obj.pk)
+            obj.owner_id, obj.referral_id, stored_visibility = (
+                models.Organization.objects.select_for_update()
+                .values_list("owner_id", "referral_id", "visibility")
+                .get(pk=obj.pk)
             )
+            if "visibility" not in form.changed_data:
+                # A publish can raise the visibility meanwhile (#1882): keep it, do not write the stale value back.
+                obj.visibility = stored_visibility
         super().save_model(request, obj, form, change)
         if (
             obj.contact_email

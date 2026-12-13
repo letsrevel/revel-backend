@@ -140,3 +140,26 @@ def test_private_is_rejected_for_an_org(
 
     assert response.status_code == 422
     assert _org_visibility(organization) == "public"
+
+
+@ROUTES
+@pytest.mark.parametrize(
+    ("current", "sent"),
+    [("members-only", "members-only"), ("staff-only", "staff-only"), ("staff-only", "members-only")],
+    ids=["same-members-only", "same-staff-only", "raise-not-enough"],
+)
+def test_same_or_higher_visibility_saves_in_an_org_that_breaks_the_rule(
+    organization_owner_client: Client,
+    organization: Organization,
+    route: t.Callable[..., t.Any],
+    current: str,
+    sent: str,
+) -> None:
+    """Only a lowering is refused: the PUT always sends ``visibility``, so an unchanged value must save (#1882)."""
+    _set_org(organization, current)
+    _event(organization, status="open", visibility="public")  # needs unlisted: the org breaks the rule today
+
+    response = route(organization_owner_client, organization, sent)
+
+    assert response.status_code == 200, response.content
+    assert _org_visibility(organization) == sent

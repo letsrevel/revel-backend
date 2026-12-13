@@ -119,11 +119,14 @@ class EventAdminForm(forms.ModelForm):  # type: ignore[type-arg]
         )
         if org_id is None or after is None:
             return cleaned
-        before = org_visibility.required_for_event(instance) if instance.pk else None
+        locked_org = org_visibility.lock_organization(org_id)
+        before = None
+        if instance.pk:
+            # The stored row, read after the org lock: the instance was loaded before it and can be stale.
+            stored = models.Event.objects.only("status", "visibility", "end", "is_template").get(pk=instance.pk)
+            before = org_visibility.required_for_event(stored)
         try:
-            org_visibility.ensure_org_visibility(
-                org_visibility.lock_organization(org_id), before=before, after=after, requested=None
-            )
+            org_visibility.ensure_org_visibility(locked_org, before=before, after=after, requested=None)
         except OrgVisibilityTooLowError as error:
             self.add_error("visibility", _org_too_low_message(error))
         return cleaned

@@ -150,10 +150,13 @@ def ensure_org_visibility(
 
 
 def check_org_lowering(organization: Organization, new_visibility: str) -> None:
-    """Refuse an org visibility below what its live, not-yet-ended events need.
+    """Refuse lowering an org below what its live, not-yet-ended events need.
 
-    Locks the org row first (``FOR UPDATE``, the mode ``update_db_instance`` takes next), so a
-    concurrent publish either commits before the count or waits and sees the new visibility.
+    Only a real lowering is checked: the same or a higher visibility always passes, also in an
+    org that breaks the rule today (the org edit PUT always sends ``visibility``). Locks the org
+    row first (``FOR UPDATE``, the mode ``update_db_instance`` takes next) and compares with the
+    visibility read under the lock, so a concurrent publish either commits before the count or
+    waits and sees the new visibility.
 
     Raises:
         OrgVisibilityBelowLiveEventsError: With the minimum and the number of blocking events.
@@ -161,7 +164,13 @@ def check_org_lowering(organization: Organization, new_visibility: str) -> None:
     rank = _rank(new_visibility)
     if rank >= _RANK[Organization.Visibility.UNLISTED]:
         return
-    Organization.objects.select_for_update(of=("self",)).filter(pk=organization.pk).first()
+    current = (
+        Organization.objects.select_for_update(of=("self",))
+        .values_list("visibility", flat=True)
+        .get(pk=organization.pk)
+    )
+    if rank >= _rank(current):
+        return
     counts = Event.objects.filter(
         organization_id=organization.pk, is_template=False, status__in=LIVE_STATUSES, end__gt=timezone.now()
     ).aggregate(
