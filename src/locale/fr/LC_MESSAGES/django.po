@@ -9733,9 +9733,15 @@ msgstr ""
 
 #, python-brace-format
 msgid ""
+"{count} live event needs at least {required}. Unpublish it or wait until it "
+"ends."
+msgid_plural ""
 "{count} live events need at least {required}. Unpublish them or wait until "
 "they end."
-msgstr ""
+msgstr[0] ""
+"{count} événement en ligne exige au moins {required}. Dépublie-le ou attends"
+" qu'il soit terminé."
+msgstr[1] ""
 "{count} événements en ligne exigent au moins {required}. Dépublie-les ou "
 "attends qu'ils soient terminés."
 

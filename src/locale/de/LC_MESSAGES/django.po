@@ -9708,9 +9708,15 @@ msgstr ""
 
 #, python-brace-format
 msgid ""
+"{count} live event needs at least {required}. Unpublish it or wait until it "
+"ends."
+msgid_plural ""
 "{count} live events need at least {required}. Unpublish them or wait until "
 "they end."
-msgstr ""
+msgstr[0] ""
+"{count} Live-Veranstaltung braucht mindestens {required}. Nimm sie zurück "
+"oder warte, bis sie vorbei ist."
+msgstr[1] ""
 "{count} Live-Veranstaltungen brauchen mindestens {required}. Nimm sie zurück"
 " oder warte, bis sie vorbei sind."
 

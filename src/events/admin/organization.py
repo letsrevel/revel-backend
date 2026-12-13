@@ -17,6 +17,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 from unfold.admin import ModelAdmin
 from unfold.contrib.filters.admin import AutocompleteSelectFilter
 from unfold.decorators import action
@@ -155,12 +156,12 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
             try:
                 check_org_lowering(self.instance, visibility)
             except OrgVisibilityBelowLiveEventsError as error:
-                self.add_error(
-                    "visibility",
-                    _("{count} live events need at least {required}. Unpublish them or wait until they end.").format(
-                        count=error.blocking_events, required=error.required_min
-                    ),
+                message = ngettext(
+                    "{count} live event needs at least {required}. Unpublish it or wait until it ends.",
+                    "{count} live events need at least {required}. Unpublish them or wait until they end.",
+                    error.blocking_events,
                 )
+                self.add_error("visibility", message.format(count=error.blocking_events, required=error.required_min))
         return cleaned
 
 
