@@ -4,6 +4,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
@@ -139,3 +140,46 @@ def test_a_scan_that_read_a_pending_member_but_lost_the_confirm_race_still_check
     expected = {tk.pk: Ticket.TicketStatus.ACTIVE for tk in tickets}
     expected[companions[1].pk] = Ticket.TicketStatus.CHECKED_IN
     assert _status_by_id(tickets) == expected
+
+
+def test_the_first_door_price_of_a_group_wins(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """A typed door price is the group total (owner decision): later scans may repeat it, not change it."""
+    tier = make_tier(
+        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
+    )
+    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    lead, companions = lead_and_companions(tickets)
+    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+    check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
+
+    with pytest.raises(HttpError) as info:
+        check_in_ticket(event, companions[1].pk, organization_owner_user, price_paid=Decimal("3.00"))
+
+    assert info.value.status_code == 409
+    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("10.00")
+    assert Ticket.objects.get(pk=companions[1].pk).status == Ticket.TicketStatus.ACTIVE
+    check_in_ticket(event, companions[1].pk, organization_owner_user, price_paid=Decimal("10.00"))
+    assert Ticket.objects.get(pk=companions[1].pk).status == Ticket.TicketStatus.CHECKED_IN
+
+
+def test_a_member_whose_lead_is_gone_is_not_checked_in(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """Without its lead a companion has no money to check in against: 404, and nothing is written on it."""
+    from django.http import Http404
+
+    tier = make_tier(
+        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
+    )
+    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    lead, companions = lead_and_companions(tickets)
+    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+    Ticket.objects.filter(pk=lead.pk).delete()
+
+    with pytest.raises(Http404):
+        check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
+
+    companion = Ticket.objects.get(pk=companions[0].pk)
+    assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.ACTIVE)

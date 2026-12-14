@@ -9787,3 +9787,5 @@ msgstr "Questo tipo di biglietto richiede un nome per ogni persona del gruppo."
 msgid "Tickets of this tier are sold in groups of {n}."
 msgstr "I biglietti di questo tipo sono venduti in gruppi da {n}."
 
+msgid "The group's price was already recorded at check-in."
+msgstr "Il prezzo del gruppo è già stato registrato al check-in."

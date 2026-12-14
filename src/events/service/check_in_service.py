@@ -152,6 +152,19 @@ def annotate_private_note(ticket_qs: QuerySet[Ticket], organization_id: UUID) ->
     )
 
 
+def _assert_group_door_price(price_paid: Decimal | None, lead: Ticket, companions: list[Ticket]) -> None:
+    """A typed door price is the group total: the first check-in of the group records it (#1770, owner decision).
+
+    Once any member is checked in, the group's price is recorded; a later scan may repeat it but not change it
+    (409). The organizer can still correct the lead's price. Call it under the group lock.
+    """
+    if price_paid is None:
+        return
+    door_started = any(m.status == Ticket.TicketStatus.CHECKED_IN for m in [lead, *companions])
+    if door_started and price_paid != lead.price_paid:
+        raise HttpError(409, str(_("The group's price was already recorded at check-in.")))
+
+
 def check_in_ticket(
     event: Event,
     ticket_id: UUID,
@@ -240,7 +253,10 @@ def check_in_ticket(
             locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
         else:
             _payments, group_lead, companions = ticket_group.lock_group(ticket)
-            locked = [m for m in [group_lead, *companions] if m is not None and m.pk == ticket.pk]
+            if group_lead is None:  # the group's lead (and its money) is gone: nothing to check in against
+                raise Http404("Ticket not found.")
+            locked = [m for m in [group_lead, *companions] if m.pk == ticket.pk]
+            _assert_group_door_price(price_paid, group_lead, companions)
         if not locked:  # a reclaim deleted the ticket while we waited on the lock
             raise Http404("Ticket not found.")
         ticket.status = locked[0].status
@@ -254,8 +270,8 @@ def check_in_ticket(
             confirm_ticket_payment(ticket, price_paid=price_paid)
             was_pending = False  # the confirm announced the sale
         elif price_paid is not None and group_lead is not None and group_lead.pk != ticket.pk:
-            # A companion scanned with a typed price: the money is the lead's, so the price goes to the
-            # (locked) lead row and the companion keeps 0.00. The lead may never arrive.
+            # A companion scanned with a typed price: the typed price is the group total and the money is the
+            # lead's, so it goes to the (locked) lead row; the companion keeps 0.00. The lead may never arrive.
             group_lead.price_paid = price_paid
             group_lead.save(update_fields=["price_paid"])
         elif is_pwyc_offsite and price_paid is not None:

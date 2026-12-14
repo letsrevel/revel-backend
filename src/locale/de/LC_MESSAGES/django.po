@@ -9804,3 +9804,5 @@ msgstr "Dieser Tickettyp erfordert einen Namen für jede Person der Gruppe."
 msgid "Tickets of this tier are sold in groups of {n}."
 msgstr "Tickets dieses Typs werden in Gruppen zu {n} verkauft."
 
+msgid "The group's price was already recorded at check-in."
+msgstr "Der Preis der Gruppe wurde beim Check-in bereits erfasst."

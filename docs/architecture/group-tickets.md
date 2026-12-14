@@ -75,7 +75,8 @@ A route that gets any member id works on the lead, then copies the result to the
 - Each person is checked in on their own ticket.
 - Check-in of a group member locks the whole group, in the order above.
 - Checking in a PENDING member confirms the whole group first. Then only that person is checked in. The locked status decides this.
-- A price typed at check-in always goes to the lead. A companion keeps 0.00.
+- A price typed at check-in is the group total and always goes to the lead. A companion keeps 0.00.
+- The first check-in of the group records that price. A later scan can repeat it but not change it (409). The organizer can still correct the lead's price.
 - An at-the-door group counts as paid when any member is checked in.
 
 ## Invoices, emails, exports, webhooks
