@@ -236,6 +236,22 @@ def test_callback_refuses_staff_on_tenant_flow(client: Client, domain: Organizat
     assert not ExternalIdentity.objects.filter(user=staff).exists()  # refused before the identity is linked
 
 
+def test_callback_refuses_staff_with_an_existing_identity(client: Client, domain: OrganizationDomain) -> None:
+    """The identity branch of ``_resolve_user`` refuses too, and leaves the account and its identity as they were."""
+    staff = RevelUser.objects.create_user(username=EMAIL, email=EMAIL, email_verified=True)
+    RevelUser.objects.filter(pk=staff.pk).update(is_staff=True)
+    staff.refresh_from_db()
+    identity = ExternalIdentity.objects.create(user=staff, provider="google", subject=f"sub-{staff.pk}", email=EMAIL)
+    before = RevelUser.objects.values().get(pk=staff.pk)
+
+    response = _callback(client, _state_of(_start(client)), staff)
+
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_staff_tenant"
+    assert "oidc_confirm" not in response.cookies
+    assert RevelUser.objects.values().get(pk=staff.pk) == before
+    assert list(ExternalIdentity.objects.filter(user=staff)) == [identity]
+
+
 def test_callback_staff_refusal_leaves_unverified_account_unchanged(client: Client, domain: OrganizationDomain) -> None:
     """The refusal comes before adoption, so the password and the 2FA setting survive."""
     staff = RevelUser.objects.create_user(username=EMAIL, email=EMAIL, password="pw-123456!", email_verified=False)

@@ -429,7 +429,7 @@ that lasts longer than the session. The permission `NotTenantSession`
 The guarded routes:
 
 - OAuth authorize (describe and decide);
-- OAuth app create, update and rotate-secret;
+- OAuth app create, update, rotate-secret and activate;
 - organization token create, update and list;
 - event token create, update and list (the lists show token ids, which are shareable links);
 - staff add and staff permission update;

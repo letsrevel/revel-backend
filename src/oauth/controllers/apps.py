@@ -169,12 +169,12 @@ class OAuthAppController(UserAwareController):
         response={200: schema.OAuthAppSchema, 403: ErrorDetail},
         throttle=WriteThrottle(),
         # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
-        permissions=[ProviderEnabled(), NotImpersonated],
+        permissions=[ProviderEnabled(), NotImpersonated, NotTenantSession],
     )
     def activate(self, app_id: uuid.UUID) -> OAuthApplication:
         """Switch an app back on. Its users have to authorize it again.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         return app_service.set_active(self.get_one(app_id), True)
 

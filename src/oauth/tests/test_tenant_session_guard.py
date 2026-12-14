@@ -24,6 +24,7 @@ ROUTES: list[tuple[str, str, dict[str, t.Any]]] = [
     ("post", "/api/oauth/apps/", CREATE),
     ("patch", f"/api/oauth/apps/{APP_ID}", {"name": "x"}),
     ("post", f"/api/oauth/apps/{APP_ID}/rotate-secret", {}),
+    ("post", f"/api/oauth/apps/{APP_ID}/activate", {}),
 ]
 
 

@@ -265,7 +265,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## OIDC SSO on custom domains (#1891)
 - behaviour: a tenant OIDC sign-in reaches the custom domain with a hand-off token (`oidc-login-tenant`, about 60 s, single use). It arrives only after the user confirms the destination on the platform page `/auth/oidc/confirm`. The token can only give a session bound to that host, and it is re-checked at exchange. This is not an "account token on a tenant domain". A tenant host can receive the hand-off for a login that the user confirmed for that host.
-- boundary: a hand-off or session that is valid for a different host, a platform session from a tenant flow, a hand-off sent without the platform confirm, or a tenant login that skips the host re-check is a valid finding.
+- boundary: a hand-off or session that is valid for a different host, a platform session from a tenant flow, a hand-off sent without the platform confirm, or a tenant login that skips the host re-check is a valid finding. Exception: during a rolling deploy, an older release's callback ignores the tenant host in the state entry and completes a normal main-site sign-in in the same browser. No token reaches the custom domain, so that outcome is not a finding.
 - reference: #1891; docs/architecture/white-label.md.
 
 ## Staff and superusers cannot use SSO on custom domains (#1891)
