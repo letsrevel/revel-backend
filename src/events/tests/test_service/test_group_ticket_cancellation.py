@@ -427,3 +427,20 @@ class TestOtherPaths:
 
         assert not Ticket.objects.filter(pk__in=[tk.pk for tk in tickets]).exists()
         assert _tier_sold(tickets[0]) == 0
+
+
+def test_account_deletion_snapshot_names_the_lead_but_not_the_companions(event: Event, member_user: RevelUser) -> None:
+    """A blank companion name stays blank: the companion is not the buyer (#1770). The lead gets the buyer's name."""
+    from events.service.account_deletion_service import KeptHoldings, snapshot_holders
+
+    member_user.first_name, member_user.last_name = "Ada", "Lovelace"
+    member_user.save(update_fields=["first_name", "last_name"])
+    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+    lead, companions = lead_and_companions(tickets)
+    Ticket.objects.filter(pk__in=[tk.pk for tk in tickets]).update(guest_name="")
+
+    snapshot_holders(member_user, KeptHoldings(ticket_ids=frozenset(tk.pk for tk in tickets), pass_ids=frozenset()))
+
+    names = dict(Ticket.objects.filter(pk__in=[tk.pk for tk in tickets]).values_list("pk", "guest_name"))
+    assert names[lead.pk] == "Ada Lovelace"
+    assert {names[c.pk] for c in companions} == {""}

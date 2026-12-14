@@ -228,6 +228,7 @@ def check_in_ticket(
     # "Lock order"), read the status again and check it before the write. No network calls in here.
     # A member of a group (#1770) locks the whole group: the confirm below locks it again, and a lock on
     # this ticket alone would break the pk order of the group's rows.
+    group_lead: Ticket | None = None
     with transaction.atomic():
         if ticket.group_id is None:
             list(
@@ -238,8 +239,8 @@ def check_in_ticket(
             )
             locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
         else:
-            _payments, lead, companions = ticket_group.lock_group(ticket)
-            locked = [m for m in [lead, *companions] if m is not None and m.pk == ticket.pk]
+            _payments, group_lead, companions = ticket_group.lock_group(ticket)
+            locked = [m for m in [group_lead, *companions] if m is not None and m.pk == ticket.pk]
         if not locked:  # a reclaim deleted the ticket while we waited on the lock
             raise Http404("Ticket not found.")
         ticket.status = locked[0].status
@@ -252,8 +253,11 @@ def check_in_ticket(
             # just checks in. The lead holds the money, so a typed price goes to the lead there.
             confirm_ticket_payment(ticket, price_paid=price_paid)
             was_pending = False  # the confirm announced the sale
-        elif price_paid is not None and ticket.group_id is not None and ticket.group_id != ticket.pk:
-            raise HttpError(400, str(_("Price paid is set on the group's lead ticket.")))
+        elif price_paid is not None and group_lead is not None and group_lead.pk != ticket.pk:
+            # A companion scanned with a typed price: the money is the lead's, so the price goes to the
+            # (locked) lead row and the companion keeps 0.00. The lead may never arrive.
+            group_lead.price_paid = price_paid
+            group_lead.save(update_fields=["price_paid"])
         elif is_pwyc_offsite and price_paid is not None:
             ticket.price_paid = price_paid
             update_fields.append("price_paid")

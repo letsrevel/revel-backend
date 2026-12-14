@@ -9733,5 +9733,3 @@ msgstr "Este tipo de entrada requiere un nombre para cada persona del grupo."
 msgid "Tickets of this tier are sold in groups of {n}."
 msgstr "Las entradas de este tipo se venden en grupos de {n}."
 
-msgid "Price paid is set on the group's lead ticket."
-msgstr "El importe pagado se registra en el ticket principal del grupo."

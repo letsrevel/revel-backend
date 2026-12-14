@@ -4,7 +4,6 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
-from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
@@ -102,10 +101,10 @@ def test_at_the_door_group_counts_as_paid_when_only_a_companion_checks_in(
     assert Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()
 
 
-def test_a_typed_price_on_an_active_companion_is_refused(
+def test_a_typed_price_on_an_active_companion_goes_to_the_lead(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
-    """The money is the lead's: a price typed on a companion would count twice in the revenue."""
+    """The money is the lead's: a price typed on a companion is written on the lead, never twice."""
     tier = make_tier(
         event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
     )
@@ -113,14 +112,12 @@ def test_a_typed_price_on_an_active_companion_is_refused(
     lead, companions = lead_and_companions(tickets)
     confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
 
-    with pytest.raises(HttpError) as info:
-        check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
+    check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
 
-    assert info.value.status_code == 400
-    assert "lead ticket" in info.value.message
     companion = Ticket.objects.get(pk=companions[0].pk)
-    assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.ACTIVE)
-    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("5.00")
+    assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.CHECKED_IN)
+    lead_row = Ticket.objects.get(pk=lead.pk)
+    assert (lead_row.price_paid, lead_row.status) == (Decimal("10.00"), Ticket.TicketStatus.ACTIVE)
 
 
 def test_a_scan_that_read_a_pending_member_but_lost_the_confirm_race_still_checks_in(

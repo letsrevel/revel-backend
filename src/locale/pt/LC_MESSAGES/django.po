@@ -9503,5 +9503,3 @@ msgstr "Este tipo de bilhete exige um nome para cada pessoa do grupo."
 msgid "Tickets of this tier are sold in groups of {n}."
 msgstr "Os bilhetes deste tipo são vendidos em grupos de {n}."
 
-msgid "Price paid is set on the group's lead ticket."
-msgstr "O valor pago é registado no bilhete principal do grupo."
