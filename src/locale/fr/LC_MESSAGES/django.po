@@ -9838,3 +9838,15 @@ msgstr "Le total du groupe est requis : aucun prix n'est encore enregistré pour
 #: src/common/permissions.py
 msgid "This action requires signing in on the main site."
 msgstr "Cette action nécessite une connexion sur le site principal."
+
+msgid "Group ticket for %(size)s people. This is the main ticket."
+msgstr "Billet de groupe pour %(size)s personnes. Ceci est le billet principal."
+
+msgid "Group ticket for %(size)s people"
+msgstr "Billet de groupe pour %(size)s personnes"
+
+msgid "Other people:"
+msgstr "Autres personnes :"
+
+msgid "%(tier)s (group ticket for %(size)s people)"
+msgstr "%(tier)s (billet de groupe pour %(size)s personnes)"

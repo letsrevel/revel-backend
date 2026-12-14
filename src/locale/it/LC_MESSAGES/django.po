@@ -9796,3 +9796,15 @@ msgstr "Il totale del gruppo è obbligatorio: per questo gruppo non è ancora re
 #: src/common/permissions.py
 msgid "This action requires signing in on the main site."
 msgstr "Per questa azione devi accedere dal sito principale."
+
+msgid "Group ticket for %(size)s people. This is the main ticket."
+msgstr "Biglietto di gruppo per %(size)s persone. Questo è il biglietto principale."
+
+msgid "Group ticket for %(size)s people"
+msgstr "Biglietto di gruppo per %(size)s persone"
+
+msgid "Other people:"
+msgstr "Altre persone:"
+
+msgid "%(tier)s (group ticket for %(size)s people)"
+msgstr "%(tier)s (biglietto di gruppo per %(size)s persone)"

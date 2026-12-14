@@ -106,6 +106,31 @@ def _build_base_event_context(event: Event, user: RevelUser | None) -> dict[str,
     return context
 
 
+def _group_context(ticket: Ticket) -> dict[str, t.Any]:
+    """Group fields for the purchase notifications of a group ticket's lead (#1770).
+
+    Empty for a single ticket, so a one-person purchase renders as it always did.
+
+    Args:
+        ticket: The lead ticket of the purchase (``group_id`` equals its id).
+
+    Returns:
+        ``group_size`` (people the purchase admits) and ``group_member_names`` (the names given
+        for the other people, possibly empty), or ``{}``.
+    """
+    size = ticket.tier.people_per_ticket
+    if size <= 1 or ticket.group_id is None:
+        return {}
+    names = (
+        Ticket.objects.filter(group_id=ticket.group_id)
+        .exclude(pk=ticket.pk)
+        .exclude(guest_name="")
+        .order_by("created_at", "pk")
+        .values_list("guest_name", flat=True)
+    )
+    return {"group_size": size, "group_member_names": list(names)}
+
+
 def _build_ticket_created_context(ticket: Ticket, *, for_staff: bool = False) -> dict[str, t.Any]:
     """Build notification context for TICKET_CREATED (unrestricted location when ``for_staff``)."""
     event = ticket.event
@@ -129,6 +154,7 @@ def _build_ticket_created_context(ticket: Ticket, *, for_staff: bool = False) ->
         "frontend_url": base_context["event_url"],  # Alias for backwards compatibility
         "payment_method": ticket.tier.payment_method,
         "manual_payment_instructions": manual_payment_instructions,
+        **_group_context(ticket),
     }
 
 
@@ -296,6 +322,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
             "manual_payment_instructions": ticket.tier.manual_payment_instructions,
             "total_price": str(ticket_price),
             "frontend_url": frontend_url,
+            **_group_context(ticket),
         }
         # The holder's copy respects their address visibility; staff get the full location.
         event_location, address_url = get_event_location_for_user(event, ticket.user)

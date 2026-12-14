@@ -1,0 +1,130 @@
+"""Group tickets (#1770): the buyer's and staff's purchase notifications say it is a group."""
+
+import typing as t
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+import pytest
+from django.template.loader import render_to_string
+from django.utils import timezone
+
+from accounts.models import RevelUser
+from events.models import Event, Organization, TicketTier
+from events.schema import TicketPurchaseItem
+from events.service import guest as guest_service
+from events.service.batch_ticket_service import BatchTicketService, CartGroup
+from notifications.enums import NotificationType
+from notifications.signals.ticket import send_batch_ticket_created_notifications
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def event(organization: Organization) -> Event:
+    """Open public event."""
+    return Event.objects.create(
+        organization=organization,
+        name="Group Night",
+        slug="group-night",
+        event_type=Event.EventType.PUBLIC,
+        start=timezone.now() + timedelta(days=7),
+        status=Event.EventStatus.OPEN,
+        visibility=Event.Visibility.PUBLIC,
+        max_tickets_per_user=None,
+        require_ticket_names=False,
+    )
+
+
+def _tier(event: Event, size: int) -> TicketTier:
+    return TicketTier.objects.create(
+        event=event,
+        name=f"Tier{size}",
+        price=Decimal("0.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.FREE,
+        people_per_ticket=size,
+        total_quantity=100 - (100 % size),
+    )
+
+
+def _contexts(
+    event: Event, tier: TicketTier, user: RevelUser, names: list[str | None]
+) -> dict[NotificationType, t.Any]:
+    items = [TicketPurchaseItem(guest_name=n) for n in names]
+    tickets = BatchTicketService(event, tier, user).create_batch(items=items)
+    assert isinstance(tickets, list)
+    with patch("notifications.signals.ticket.notify_org_staff") as staff_mock:
+        with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
+            send_batch_ticket_created_notifications(tickets)
+    assert send_mock.call_count == 1, "one purchase email per group"
+    return {
+        NotificationType.TICKET_CREATED: send_mock.call_args.kwargs["context"],
+        NotificationType.STAFF_TICKET_CREATED: staff_mock.call_args.kwargs["context"],
+    }
+
+
+class TestGroupContext:
+    def test_group_of_two_carries_size_and_names(self, event: Event, member_user: RevelUser) -> None:
+        ctxs = _contexts(event, _tier(event, 2), member_user, ["Lead", "Friend"])
+        for ctx in ctxs.values():
+            assert ctx["group_size"] == 2
+            assert ctx["group_member_names"] == ["Friend"]
+
+    def test_unnamed_companions_are_left_out(self, event: Event, member_user: RevelUser) -> None:
+        ctx = _contexts(event, _tier(event, 3), member_user, ["Lead", None, "Third"])[NotificationType.TICKET_CREATED]
+        assert ctx["group_size"] == 3
+        assert ctx["group_member_names"] == ["Third"]
+
+    def test_single_ticket_has_no_group_keys(self, event: Event, member_user: RevelUser) -> None:
+        for ctx in _contexts(event, _tier(event, 1), member_user, ["Solo"]).values():
+            assert "group_size" not in ctx
+            assert "group_member_names" not in ctx
+
+
+class TestRendering:
+    BASE: t.ClassVar[dict[str, t.Any]] = {
+        "event_name": "Group Night",
+        "tier_name": "Duo",
+        "ticket_status": "active",
+        "ticket_id": "abc",
+        "event_url": "https://x.test/e",
+        "event_start_formatted": "soon",
+        "ticket_holder_name": "Lead",
+        "ticket_holder_email": "l@x.test",
+    }
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "notifications/email/ticket_created.txt",
+            "notifications/email/ticket_created.html",
+            "notifications/in_app/ticket_created.md",
+            "notifications/telegram/ticket_created.md",
+            "notifications/email/staff_ticket_created.txt",
+            "notifications/email/staff_ticket_created.html",
+            "notifications/in_app/staff_ticket_created.md",
+            "notifications/telegram/staff_ticket_created.md",
+        ],
+    )
+    def test_group_is_mentioned_and_single_is_unchanged(self, template: str, member_user: RevelUser) -> None:
+        def render(extra: dict[str, t.Any]) -> str:
+            return render_to_string(template, {"user": member_user, "context": {**self.BASE, **extra}})
+
+        group = render({"group_size": 2, "group_member_names": ["Friend"]})
+        assert "Group ticket for 2 people" in group
+        assert "Friend" in group
+        single = render({})
+        assert "Group ticket" not in single
+        assert "Friend" not in single
+        # an unnamed companion adds no "Other people" line
+        assert "Other people" not in render({"group_size": 2, "group_member_names": []})
+
+
+class TestGuestConfirmationLabel:
+    def test_group_tier_label_and_single_tier_unchanged(self, event: Event) -> None:
+        duo, solo = _tier(event, 2), _tier(event, 1)
+        assert guest_service._cart_tier_name_summary([CartGroup(tier=solo, items=[])]) == "Tier1"
+        label = guest_service._cart_tier_name_summary([CartGroup(tier=duo, items=[])])
+        assert "Tier2" in label
+        assert "group ticket for 2 people" in label

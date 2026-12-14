@@ -48,6 +48,8 @@ class TicketCreatedContext(BaseNotificationContext):
     qr_code_url: t.NotRequired[str]
     manual_payment_instructions: t.NotRequired[str]
     payment_method: str
+    group_size: t.NotRequired[int]  # people a group ticket admits (#1770); absent for a single ticket
+    group_member_names: t.NotRequired[list[str]]  # names given for the other people, may be empty
 
 
 class TicketUpdatedContext(BaseNotificationContext):
