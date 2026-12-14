@@ -9768,7 +9768,7 @@ msgid "A tier linked to a series pass cannot sell group tickets."
 msgstr "Ein Tickettyp, der mit einem Serienpass verknüpft ist, kann keine Gruppentickets verkaufen."
 
 msgid "Group tickets cannot back a series pass."
-msgstr "Gruppentickets können keinen Serienpass abdecken."
+msgstr "Gruppentickets können nicht als Grundlage für einen Serienpass dienen."
 
 msgid "Group tickets cannot be listed externally."
 msgstr "Gruppentickets können nicht extern gelistet werden."

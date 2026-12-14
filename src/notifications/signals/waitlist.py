@@ -31,14 +31,8 @@ def _calculate_attendee_count(event: Event) -> int:
         Current number of attendees (or reserved spots)
     """
     if event.requires_ticket:
-        # Count unique ticket holders (exclude CANCELLED tickets)
-        return (
-            Ticket.objects.filter(event=event)
-            .exclude(status=Ticket.TicketStatus.CANCELLED)
-            .values("user_id")
-            .distinct()
-            .count()
-        )
+        # Count places: every non-cancelled ticket, as capacity does (a group's companions take places, #1770)
+        return Ticket.objects.filter(event=event).exclude(status=Ticket.TicketStatus.CANCELLED).count()
     # Count YES RSVPs
     return EventRSVP.objects.filter(event=event, status=EventRSVP.RsvpStatus.YES).count()
 
@@ -162,7 +156,10 @@ def capture_ticket_count_before_save(sender: type[Ticket], instance: Ticket, **k
             old_instance = Ticket.objects.get(pk=instance.pk)
             # Only track if status is changing to/from ACTIVE
             if old_instance.status != instance.status:
-                instance._old_attendee_count = _calculate_attendee_count(instance.event)  # type: ignore[attr-defined]
+                # A group's companions are cancelled (queryset update) before the lead's save: add them back.
+                instance._old_attendee_count = _calculate_attendee_count(  # type: ignore[attr-defined]
+                    instance.event
+                ) + getattr(instance, "_companions_cancelled", 0)
         except Ticket.DoesNotExist:
             logger.debug("ticket_not_found_for_attendee_count", pk=instance.pk)
 

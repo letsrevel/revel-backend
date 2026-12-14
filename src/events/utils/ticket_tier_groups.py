@@ -26,7 +26,7 @@ def validate_group_tier(tier: "TicketTier") -> None:
     Raises:
         DjangoValidationError: keyed on ``people_per_ticket`` (or ``total_quantity``).
     """
-    from events.models import TicketTier
+    from events.models import Event, TicketTier
 
     size = tier.people_per_ticket
     stored_size = None if tier._state.adding else _stored(tier.pk, "people_per_ticket")
@@ -49,7 +49,10 @@ def validate_group_tier(tier: "TicketTier") -> None:
         raise DjangoValidationError({FIELD: _("A tier linked to a series pass cannot sell group tickets.")})
     if tier.total_quantity is not None and tier.total_quantity % size != 0:
         raise DjangoValidationError({"total_quantity": _("The total quantity must be a multiple of the group size.")})
-    cap = tier.event.max_tickets_per_user
+    # Read the cap under the event row lock, from the committed row: the cached ``tier.event`` may be stale (E12).
+    # Global lock order: TicketTier before Event; update paths already hold the tier lock here.
+    lock_row(Event, tier.event_id)
+    cap = Event.objects.filter(pk=tier.event_id).values_list("max_tickets_per_user", flat=True).first()
     if cap is not None and size > cap:
         raise DjangoValidationError({FIELD: _("The group size is above the event's limit of tickets per user.")})
 

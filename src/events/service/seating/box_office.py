@@ -155,13 +155,14 @@ def sell(
             conflicts (400/409), or a door sale of a seat whose category the tier does not price (400).
     """
     assert_event_sells_tickets(event)
-    if tier.people_per_ticket > 1:
-        raise HttpError(400, str(_("Group tickets cannot be sold at the box office.")))
     service = BatchTicketService(event, tier, recipient)
     # The recipient's account row first, as in create_batch (#1476).
     lock_account_for_checkout(recipient)
     # Coarse locks first (tier → event), matching create_batch's order.
     locked_tier = get_object_or_404(TicketTier.objects.select_for_update(), pk=tier.pk)
+    # Read under the lock: a size change commits only with no sale, and the passed instance may be stale.
+    if locked_tier.people_per_ticket > 1:
+        raise HttpError(400, str(_("Group tickets cannot be sold at the box office.")))
     service.assert_tier_capacity(locked_tier, 1)
     service.assert_event_capacity(1)
 

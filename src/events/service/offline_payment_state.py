@@ -24,12 +24,14 @@ def offline_paid_q() -> Q:
         q |= Q(tier__payment_method=method, status__in=statuses)
     # An at-the-door group is paid when any member is checked in (#1770): the lead may not be the one who came.
     checked_in_member = Ticket.objects.filter(group_id=OuterRef("group_id"), status=Ticket.TicketStatus.CHECKED_IN)
-    return q | Q(
-        Exists(checked_in_member),
+    at_the_door_member = Q(
         tier__payment_method=TicketTier.PaymentMethod.AT_THE_DOOR,
         status=Ticket.TicketStatus.ACTIVE,
         group_id__isnull=False,
     )
+    # A stamped member was paid too: the event-cancel sweep stamps the lead before it cancels the checked-in companion.
+    # Only cancel paths write the stamp, so a never-paid group stays excluded.
+    return q | (at_the_door_member & (Q(Exists(checked_in_member)) | Q(offline_refund_amount__isnull=False)))
 
 
 def is_offline_paid(ticket: Ticket) -> bool:
@@ -40,7 +42,10 @@ def is_offline_paid(ticket: Ticket) -> bool:
         ticket.tier.payment_method == TicketTier.PaymentMethod.AT_THE_DOOR
         and ticket.status == Ticket.TicketStatus.ACTIVE
         and ticket.group_id is not None
-        and Ticket.objects.filter(group_id=ticket.group_id, status=Ticket.TicketStatus.CHECKED_IN).exists()
+        and (
+            ticket.offline_refund_amount is not None
+            or Ticket.objects.filter(group_id=ticket.group_id, status=Ticket.TicketStatus.CHECKED_IN).exists()
+        )
     )
 
 

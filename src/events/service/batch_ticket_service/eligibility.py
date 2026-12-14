@@ -428,7 +428,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
                 raise HttpError(
                     400,
                     str(_("You can only purchase {remaining} more ticket(s) for this tier.")).format(
-                        remaining=remaining
+                        remaining=remaining * size
                     ),
                 )
 

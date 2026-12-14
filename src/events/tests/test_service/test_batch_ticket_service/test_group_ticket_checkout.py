@@ -240,6 +240,29 @@ class TestShapeAndLimits:
         assert "more ticket(s) for this tier" in exc.value.message
         assert not Ticket.objects.filter(tier=tier).exists()
 
+    def test_tier_cap_message_reports_places(self, event: Event, member_user: RevelUser) -> None:
+        tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 3, max_tickets_per_user=2)
+        _buy(event, tier, member_user, 3)  # one of two groups held
+
+        with pytest.raises(HttpError) as exc:
+            _buy(event, tier, member_user, 6)  # two groups asked, one left
+
+        assert exc.value.status_code == 400
+        assert "only purchase 3 more ticket(s)" in exc.value.message  # one group = three places
+
+    def test_groups_available_never_goes_negative(self, event: Event) -> None:
+        from types import SimpleNamespace
+
+        from events.schema import TicketTierDetailSchema, TicketTierSchema
+
+        tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 4, total_quantity=8)
+        TicketTier.objects.filter(pk=tier.pk).update(quantity_sold=8, total_quantity=4)  # lowered under the sales
+        tier.refresh_from_db()
+
+        assert TicketTierDetailSchema.resolve_groups_available(tier) == 0
+        stub = SimpleNamespace(event=None, total_available=-4, people_per_ticket=4)
+        assert TicketTierSchema.resolve_groups_available(stub, None) == 0
+
     def test_remaining_tickets_is_reported_in_places(self, event: Event, member_user: RevelUser) -> None:
         tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 2, max_tickets_per_user=2)
         _buy(event, tier, member_user, 2)
@@ -370,6 +393,25 @@ class TestNames:
 
 
 class TestBoxOffice:
+    def test_reads_the_group_size_under_the_tier_lock(self, event: Event, member_user: RevelUser) -> None:
+        tier = _tier(event, TicketTier.PaymentMethod.AT_THE_DOOR, 1)
+        stale = TicketTier.objects.get(pk=tier.pk)  # the controller's copy: size 1
+        TicketTier.objects.filter(pk=tier.pk).update(people_per_ticket=2)  # committed before sell locks the row
+
+        with pytest.raises(HttpError) as exc:
+            box_office.sell(
+                event,
+                stale,
+                seat_id=uuid4(),
+                payment_method=TicketTier.PaymentMethod.AT_THE_DOOR,
+                recipient=member_user,
+            )
+
+        assert exc.value.status_code == 400
+        assert "box office" in exc.value.message
+        assert not Ticket.objects.filter(tier=tier).exists()
+        assert TicketTier.objects.get(pk=tier.pk).quantity_sold == 0
+
     def test_refuses_a_group_tier(self, event: Event, member_user: RevelUser) -> None:
         tier = _tier(event, TicketTier.PaymentMethod.AT_THE_DOOR, 2)
 

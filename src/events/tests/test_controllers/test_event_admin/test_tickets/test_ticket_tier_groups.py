@@ -101,6 +101,17 @@ def test_group_size_cannot_exceed_the_event_cap(event: Event) -> None:
     validate_group_tier(TicketTier(event=event, name="G", people_per_ticket=3))
 
 
+def test_group_size_is_checked_against_the_committed_event_cap(event: Event) -> None:
+    stale_event = Event.objects.get(pk=event.pk)
+    Event.objects.filter(pk=event.pk).update(max_tickets_per_user=4)
+    stale_event.refresh_from_db()
+    Event.objects.filter(pk=event.pk).update(max_tickets_per_user=2)  # lowered after the tier loaded its event
+    tier = TicketTier(event=stale_event, name="G", people_per_ticket=4)
+    assert tier.event.max_tickets_per_user == 4
+
+    assert _error_keys(tier) == {"people_per_ticket"}
+
+
 def test_size_change_is_blocked_after_a_sale_in_both_directions(event: Event) -> None:
     group = _tier(event, name="Group", people_per_ticket=2, total_quantity=10)
     single = _tier(event, name="Single", total_quantity=10)

@@ -728,9 +728,11 @@ def _cancel_offline_ticket_core(
     # Before the companions: an at-the-door group is paid by its checked-in member, and a companion's
     # cancellation ends that (#1770). Stamp the lead while the group still reads as paid.
     record_offline_payment_kept(ticket)
-    released = 1 + ticket_group.cancel_companions(
+    cancelled_companions = ticket_group.cancel_companions(
         companions or [], cancelled_by=cancelled_by, source=CancellationSource.ORGANIZER, reason=reason, now=now
     )
+    released = 1 + cancelled_companions
+    ticket._companions_cancelled = cancelled_companions  # type: ignore[attr-defined]  # the waitlist signal reads it
     ticket_group.release_places(ticket.tier_id, released)
 
     was_pending = ticket.status == Ticket.TicketStatus.PENDING

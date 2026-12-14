@@ -524,9 +524,11 @@ def _finalize_cancellation(
     record_offline_payment_kept(locked_ticket)
     was_pending = locked_ticket.status == Ticket.TicketStatus.PENDING
     # Before the lead's save: it releases the buyer's potluck claims, judged from the buyer's other tickets.
-    released = 1 + ticket_group.cancel_companions(
+    cancelled_companions = ticket_group.cancel_companions(
         companions or [], cancelled_by=user, source=CancellationSource.USER, reason=reason or "", now=now
     )
+    released = 1 + cancelled_companions
+    locked_ticket._companions_cancelled = cancelled_companions  # type: ignore[attr-defined]  # the waitlist signal reads it
     locked_ticket.status = Ticket.TicketStatus.CANCELLED
     locked_ticket.cancelled_at = now
     locked_ticket.cancelled_by = user

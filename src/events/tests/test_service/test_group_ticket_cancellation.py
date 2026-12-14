@@ -19,6 +19,7 @@ from events.service.cancellation_service import (
     cancel_ticket_by_user,
     quote_cancellation,
 )
+from events.service.offline_payment_state import is_offline_paid
 from events.service.stripe_webhooks import StripeEventHandler
 from events.tasks.payments import cleanup_expired_payments
 from events.tasks.refunds import refund_one_cancelled_event_ticket
@@ -332,6 +333,29 @@ class TestAtTheDoorRevenueKept:
         assert statuses(door_group) == {CANCELLED}
         assert Ticket.objects.get(pk=lead.pk).offline_refund_amount == ZERO
         assert self._in_revenue(lead, organization)
+
+    def test_event_cancel_sweep_companion_only_keeps_the_active_lead_in_revenue(
+        self, door_group: list[Ticket], organization: Organization
+    ) -> None:
+        lead, companions = lead_and_companions(door_group)
+        assert self._in_revenue(lead, organization)  # paid by the checked-in companion
+
+        refund_one_cancelled_event_ticket(str(companions[0].pk))  # the checked-in companion goes first, alone
+
+        lead.refresh_from_db()
+        assert lead.status == Ticket.TicketStatus.ACTIVE
+        assert lead.offline_refund_amount == ZERO
+        assert self._in_revenue(lead, organization)
+        assert is_offline_paid(Ticket.objects.select_related("tier").get(pk=lead.pk))
+
+    def test_a_never_paid_door_group_stays_out_of_revenue(
+        self, event: Event, member_user: RevelUser, organization: Organization
+    ) -> None:
+        lead, _ = lead_and_companions(
+            buy_group(event, make_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user)
+        )
+
+        assert not self._in_revenue(lead, organization)
 
 
 class TestAdminDelete:

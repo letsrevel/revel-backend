@@ -274,7 +274,9 @@ def check_in_ticket(
             # A PENDING member of a group confirms the whole group first, as the organizer's confirm does,
             # decided from the LOCKED status: a scan that lost a race finds the group already confirmed and
             # just checks in. The lead holds the money, so a typed price goes to the lead there.
-            confirm_ticket_payment(ticket, price_paid=price_paid)
+            confirmed = confirm_ticket_payment(ticket, price_paid=price_paid)
+            if confirmed.pk == ticket.pk:  # keep our instance (it carries annotations); copy the stored price
+                ticket.price_paid = confirmed.price_paid
             was_pending = False  # the confirm announced the sale
         elif price_paid is not None and group_lead is not None and group_lead.pk != ticket.pk:
             # A companion scanned with a typed price: the typed price is the group total and the money is the

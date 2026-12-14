@@ -214,7 +214,7 @@ class TicketTierSchema(ModelSchema):
         if isinstance(obj, TicketTierSchema):
             return obj.groups_available
         available = TicketTierSchema.resolve_total_available(obj, context)
-        return None if available is None else available // obj.people_per_ticket
+        return None if available is None else max(available, 0) // obj.people_per_ticket
 
     @staticmethod
     def resolve_effective_check_in_opens_at(obj: t.Any) -> datetime | None:
@@ -580,7 +580,7 @@ class TicketTierDetailSchema(ModelSchema):
         if isinstance(obj, TicketTierDetailSchema):
             return obj.groups_available
         available = TicketTierDetailSchema.resolve_total_available(obj)
-        return None if available is None else available // obj.people_per_ticket
+        return None if available is None else max(available, 0) // obj.people_per_ticket
 
     @staticmethod
     def resolve_capped_by_event(obj: t.Any) -> bool:
