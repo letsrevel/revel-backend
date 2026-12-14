@@ -503,6 +503,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         response={
             200: schema.CheckInResponseSchema | schema.MemberScanResponseSchema,
             400: ValidationErrorResponse | ErrorDetail,
+            409: ErrorDetail,
         },
         permissions=[RequireScope("org:read"), EventPermission("check_in_attendees")],
     )
