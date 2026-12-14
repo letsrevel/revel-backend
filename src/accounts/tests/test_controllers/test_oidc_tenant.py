@@ -17,9 +17,11 @@ from ninja_jwt.token_blacklist.models import BlacklistedToken
 from ninja_jwt.tokens import AccessToken, RefreshToken
 
 from accounts.jwt import (
+    OIDCLoginTenantPayload,
     create_oidc_confirm_tenant_token,
     create_oidc_login_tenant_token,
     create_oidc_login_token,
+    validate_oidc_exchange_token,
     validate_oidc_login_token,
     validate_otp_jwt,
 )
@@ -108,7 +110,7 @@ def _callback(client: Client, state: str, user: RevelUser) -> t.Any:
 
 
 def _state_of(start_response: t.Any) -> str:
-    return parse_qs(urlparse(start_response["Location"]).query)["state"][0]
+    return str(parse_qs(urlparse(start_response["Location"]).query)["state"][0])
 
 
 def _pending(client: Client, user: RevelUser) -> str:
@@ -116,7 +118,7 @@ def _pending(client: Client, user: RevelUser) -> str:
     state = _state_of(_start(client))
     response = _callback(client, state, user)
     assert response.status_code == 302
-    return parse_qs(urlparse(response["Location"]).query)["token"][0]
+    return str(parse_qs(urlparse(response["Location"]).query)["token"][0])
 
 
 def _post(client: Client, name: str, token: str, origin: str | None = PLATFORM) -> t.Any:
@@ -130,7 +132,7 @@ def _confirm_token(client: Client, user: RevelUser) -> str:
     """Pending token -> confirm -> the hand-off token in the tenant redirect URL."""
     response = _post(client, "oidc_confirm", _pending(client, user))
     assert response.status_code == 200, response.content
-    return parse_qs(urlparse(response.json()["redirect_url"]).query)["token"][0]
+    return str(parse_qs(urlparse(response.json()["redirect_url"]).query)["token"][0])
 
 
 def _exchange(client: Client, token: str, origin: str | None = None) -> t.Any:
@@ -216,7 +218,7 @@ def test_callback_after_domain_died_does_nothing(client: Client, domain: Organiz
     response = _callback(client, state, user)
 
     assert response["Location"] == f"{PLATFORM}/login?error=oidc_state"
-    response.exchange_mock.assert_not_called()  # type: ignore[attr-defined]
+    response.exchange_mock.assert_not_called()
     assert not RevelUser.objects.filter(username=EMAIL).exists()
 
 
@@ -306,9 +308,9 @@ def test_confirm_returns_tenant_redirect_with_tenant_token_and_clears_cookie(
     url = urlparse(response.json()["redirect_url"])
     assert f"{url.scheme}://{url.netloc}{url.path}" == f"{TENANT_ORIGIN}/auth/callback"
     token = parse_qs(url.query)["token"][0]
-    payload = oidc_service.validate_oidc_exchange_token(token)
-    assert payload.type == "oidc-login-tenant"
-    assert payload.tenant_host == HOST  # type: ignore[attr-defined]
+    payload = validate_oidc_exchange_token(token)
+    assert isinstance(payload, OIDCLoginTenantPayload)
+    assert payload.tenant_host == HOST
     assert response.cookies["oidc_confirm"]["max-age"] == 0
 
 
