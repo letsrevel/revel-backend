@@ -162,6 +162,22 @@ class OIDCExchangeRequestSchema(Schema):
     token: str = Field(..., max_length=4096, description="One-time login token from the OIDC callback redirect.")
 
 
+class OIDCConfirmRequestSchema(Schema):
+    token: str = Field(..., max_length=4096, description="Pending token from the redirect to the confirm page.")
+
+
+class OIDCConfirmDescriptionSchema(Schema):
+    """What the platform confirm page shows before the user lets a custom domain sign them in."""
+
+    tenant_host: str = Field(..., description="The custom domain, in ASCII (punycode) form.")
+    organization_name: str
+    email: str = Field(..., description="The account that signed in.")
+
+
+class OIDCConfirmResponseSchema(Schema):
+    redirect_url: str = Field(..., description="Where to send the browser: the custom domain's `/auth/callback`.")
+
+
 class OIDCExchangeResponseSchema(Schema):
     username: str
     access: str

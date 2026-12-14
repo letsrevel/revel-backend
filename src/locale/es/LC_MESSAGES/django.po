@@ -9738,3 +9738,7 @@ msgstr "El precio del grupo ya se registró en el check-in."
 
 msgid "The group total is required: this group has no recorded price yet."
 msgstr "El total del grupo es obligatorio: este grupo aún no tiene un precio registrado."
+
+#: src/common/permissions.py
+msgid "This action requires signing in on the main site."
+msgstr "Para esta acción debes iniciar sesión en el sitio principal."

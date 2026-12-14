@@ -3,6 +3,7 @@
 import time
 import typing as t
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 import jwt as pyjwt
@@ -10,7 +11,13 @@ import pytest
 from django.conf import settings
 from ninja_extra.exceptions import AuthenticationFailed
 
-from accounts.jwt import create_oidc_login_token, validate_oidc_login_token
+from accounts.jwt import (
+    OIDC_CONFIRM_TOKEN_LIFETIME,
+    create_oidc_confirm_tenant_token,
+    create_oidc_login_token,
+    validate_oidc_confirm_tenant_token,
+    validate_oidc_login_token,
+)
 
 
 def test_round_trip() -> None:
@@ -54,3 +61,34 @@ def test_bad_signature_rejected() -> None:
     token = create_oidc_login_token(user_id=str(uuid4()), return_url="/", jti="x")
     with pytest.raises(AuthenticationFailed):
         validate_oidc_login_token(token[:-2] + "zz")
+
+
+USER_ID = str(uuid4())
+
+
+def test_confirm_tenant_round_trip() -> None:
+    token = create_oidc_confirm_tenant_token(
+        user_id=USER_ID, return_url="/x", tenant_host="events.example.com", binding="b", jti="j1"
+    )
+    payload = validate_oidc_confirm_tenant_token(token)
+    assert (str(payload.user_id), payload.tenant_host, payload.binding, payload.jti) == (
+        USER_ID,
+        "events.example.com",
+        "b",
+        "j1",
+    )
+    assert payload.exp - payload.iat == OIDC_CONFIRM_TOKEN_LIFETIME
+
+
+def test_confirm_tenant_rejects_login_token() -> None:
+    with pytest.raises(AuthenticationFailed):
+        validate_oidc_confirm_tenant_token(create_oidc_login_token(user_id=USER_ID, return_url="/", jti="j2"))
+
+
+def test_confirm_tenant_rejects_expired_token() -> None:
+    with patch("accounts.jwt.OIDC_CONFIRM_TOKEN_LIFETIME", timedelta(seconds=-1)):
+        token = create_oidc_confirm_tenant_token(
+            user_id=USER_ID, return_url="/", tenant_host="events.example.com", binding="b", jti="j3"
+        )
+    with pytest.raises(AuthenticationFailed):
+        validate_oidc_confirm_tenant_token(token)

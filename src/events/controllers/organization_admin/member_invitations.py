@@ -8,6 +8,7 @@ from ninja_extra.pagination import PageNumberPaginationExtra, PaginatedResponseS
 from accounts.models import RevelUser
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
+from common.permissions import NotTenantSession
 from common.schema import ErrorDetail
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
@@ -43,11 +44,16 @@ class OrganizationAdminMemberInvitationsController(OrganizationAdminBaseControll
         url_name="create_member_invitation",
         response={201: schema.MemberInvitationSchema, 400: schema.AlreadyMemberErrorSchema | ErrorDetail},
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat them.
+        permissions=[OrganizationPermission("manage_members"), NotTenantSession],
     )
     def create_member_invitation(
         self, slug: str, payload: schema.MemberInvitationCreateSchema
     ) -> tuple[int, models.OrganizationToken]:
-        """Invite an account to join at the given tier (re-inviting refreshes the same invitation)."""
+        """Invite an account to join at the given tier (re-inviting refreshes the same invitation).
+
+        Refused (403) in a session issued on a custom domain.
+        """
         organization = self.get_one(slug)
         invitee = get_object_or_404(RevelUser, pk=payload.user_id, is_active=True, guest=False, email_verified=True)
         tier = get_object_or_404(

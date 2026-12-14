@@ -14,7 +14,7 @@ from accounts.models import RevelUser
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth, ScopedJWTAuth
 from common.models import Tag
-from common.permissions import NotImpersonated
+from common.permissions import NotImpersonated, NotTenantSession
 from common.schema import ErrorDetail, TagSchema
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
@@ -382,14 +382,19 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         # session-only too rather than reachable on ``org:read org:members`` (R-100).
         auth=I18nJWTAuth(),
         # A route's ``permissions`` replace the controller's, so repeat them.
-        permissions=[RequireScope("org:read"), OrganizationPermission("manage_members"), NotImpersonated],
+        permissions=[
+            RequireScope("org:read"),
+            OrganizationPermission("manage_members"),
+            NotImpersonated,
+            NotTenantSession,
+        ],
     )
     def add_staff(
         self, slug: str, user_id: UUID, payload: models.PermissionsSchema | None = None
     ) -> tuple[int, models.OrganizationStaff]:
         """Add a staff member to an organization.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         organization = self.get_one(slug)
         # The stored owner under the row lock: a transfer may have committed since get_one (#1668).
@@ -408,14 +413,18 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         # ``auth=I18nJWTAuth()`` pin is the ONLY thing that keeps app tokens out of a route that
         # grants staff permissions. Do not remove it (R-100).
         auth=I18nJWTAuth(),
-        permissions=[OrganizationPermission("edit_organization"), NotImpersonated],  # Only owners can do this
+        permissions=[
+            OrganizationPermission("edit_organization"),
+            NotImpersonated,
+            NotTenantSession,
+        ],  # Only owners can do this
     )
     def update_staff_permissions(
         self, slug: str, user_id: UUID, payload: models.PermissionsSchema
     ) -> models.OrganizationStaff:
         """Update a staff member's permissions.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         organization = self.get_one(slug)
         # The stored owner under the row lock: a transfer may have committed since get_one (#1668).

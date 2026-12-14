@@ -128,6 +128,17 @@ def is_tenant_origin(origin_host: str) -> bool:
     return _tenant_organization_id(origin_host) is not None
 
 
+def active_tenant_host(hostname: str | None) -> str | None:
+    """Return the normalized ``hostname`` when it is the active custom domain of an organization, else ``None``.
+
+    Like :func:`tenant_host_from_origin` for a bare hostname: the kill switch must be on, and a
+    malformed, unknown, pending or failed host gives ``None``.
+    """
+    if not hostname or (host := _clean_host(hostname)) is None or not is_tenant_origin(host):
+        return None
+    return host
+
+
 def hostname_from_origin(origin: str) -> tuple[str, str] | None:
     """Split an ``Origin`` header value into ``(scheme, hostname)``; ``None`` when unparsable."""
     try:

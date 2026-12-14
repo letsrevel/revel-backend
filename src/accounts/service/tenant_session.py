@@ -38,9 +38,15 @@ TENANT_HOST_CLAIM = "tenant_host"
 TENANT_SESSION_IAT_CLAIM = "tenant_session_iat"
 
 
-def tenant_claims(tenant_host: str) -> dict[str, t.Any]:
-    """Return the claims that bind a freshly issued session to ``tenant_host``."""
-    return {TENANT_HOST_CLAIM: tenant_host, TENANT_SESSION_IAT_CLAIM: int(time.time())}
+def tenant_claims(tenant_host: str, issued_at: int | None = None) -> dict[str, t.Any]:
+    """Return the claims that bind a freshly issued session to ``tenant_host``.
+
+    ``issued_at`` dates the session from an earlier moment than now (the tenant OIDC hand-off token).
+    """
+    return {
+        TENANT_HOST_CLAIM: tenant_host,
+        TENANT_SESSION_IAT_CLAIM: int(time.time()) if issued_at is None else issued_at,
+    }
 
 
 def restamp_pair_for_tenant(pair: TokenObtainPairOutputSchema, tenant_host: str) -> None:

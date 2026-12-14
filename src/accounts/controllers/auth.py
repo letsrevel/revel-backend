@@ -4,7 +4,7 @@ import typing as t
 
 import structlog
 from django.conf import settings
-from django.http import HttpRequest, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.utils.translation import gettext_lazy as _
 from ninja import Path, Query
 from ninja.errors import HttpError
@@ -25,6 +25,7 @@ from accounts.service import oidc as oidc_service
 from accounts.service import tenant_session, token_refresh
 from common.api_controller import api_controller
 from common.throttling import AuthThrottle
+from events.service import tenant_service
 from events.service.tenant_service import tenant_host_from_origin
 from revel.oidc_config import KEY_PATTERN
 
@@ -82,10 +83,17 @@ class AuthController(TokenObtainPairController):
         `Retry-After` header, in seconds) once the account has had too many wrong codes in a row;
         while locked even a correct code is refused.
         """
+        # A temp token from a tenant OIDC sign-in binds to its own host whatever ``Origin`` says.
+        bound = auth_service.otp_tenant_binding(payload.token)
         user, verified = auth_service.verify_otp_jwt(payload.token, payload.otp)
         if not verified:
             raise HttpError(401, str(_("Invalid OTP.")))
         auth_service.require_verified_email(user)
+        if bound is not None:
+            auth_service.refuse_staff_on_tenant(user)
+            return auth_service.get_token_pair_for_user(
+                user, tenant_host=bound.host, tenant_session_iat=bound.session_iat
+            )
         return auth_service.get_token_pair_for_user(
             user, tenant_host=tenant_host_from_origin(request.headers.get("origin"))
         )
@@ -114,16 +122,29 @@ class AuthController(TokenObtainPairController):
 
     @route.get("/oidc/{provider}/start", include_in_schema=False, url_name="oidc_start", response=None)
     def oidc_start(
-        self, provider: ProviderKey, return_url: t.Annotated[str | None, Query(max_length=2048)] = None
+        self,
+        provider: ProviderKey,
+        return_url: t.Annotated[str | None, Query(max_length=2048)] = None,
+        return_host: t.Annotated[str | None, Query(max_length=254)] = None,
     ) -> HttpResponseRedirect:
         """Begin an OpenID Connect login: redirect the browser to the provider.
 
         Not part of the OpenAPI schema — the frontend links here, it does not call it. A
         provider failure raises ``OIDCLoginError``, which the accounts exception handler turns
         into a login-page redirect (the browser is mid-navigation, so JSON would be a dead end).
+
+        ``return_host`` is set when the sign-in starts on a custom domain. It must be an active tenant
+        host, else the browser lands on the platform login page (no fallback to a platform session).
         """
         config = oidc_service.get_provider(provider)
-        start = oidc_service.begin_login(config, return_url)
+        if return_host is None:
+            start = oidc_service.begin_login(config, return_url)
+        else:
+            tenant_host = tenant_service.active_tenant_host(return_host)
+            if tenant_host is None:
+                logger.warning("oidc_start_inactive_tenant_host")
+                raise OIDCLoginError("state")
+            start = oidc_service.begin_login(config, return_url, tenant_host=tenant_host)
         response = HttpResponseRedirect(start.url)
         response.set_cookie(
             oidc_service.OIDC_STATE_COOKIE,
@@ -159,10 +180,60 @@ class AuthController(TokenObtainPairController):
         if not oidc_service.state_matches_cookie(request.COOKIES.get(oidc_service.OIDC_STATE_COOKIE), state):
             logger.warning("oidc_state_cookie_mismatch", provider=provider)
             raise OIDCLoginError("state")
-        token = oidc_service.complete_login(config, code, state)
-        response = HttpResponseRedirect(f"{oidc_service.frontend_base_url()}/auth/callback?token={token}")
+        result = oidc_service.complete_login(config, code, state)
+        base = oidc_service.frontend_base_url()
+        if isinstance(result, oidc_service.TenantLoginPending):
+            # A custom-domain sign-in is confirmed on the platform first (the cookie binds it to this browser).
+            response = HttpResponseRedirect(f"{base}/auth/oidc/confirm?token={result.token}")
+            response.set_cookie(
+                oidc_service.OIDC_CONFIRM_COOKIE,
+                result.binding_secret,
+                max_age=oidc_service.OIDC_CONFIRM_COOKIE_MAX_AGE,
+                httponly=True,
+                secure=not settings.DEBUG,
+                samesite="Lax",
+                path=oidc_service.OIDC_STATE_COOKIE_PATH,
+            )
+        else:
+            response = HttpResponseRedirect(f"{base}/auth/callback?token={result}")
         response.delete_cookie(oidc_service.OIDC_STATE_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)
+        # The URL carries a one-time token: keep it out of Referer headers and caches.
+        response["Referrer-Policy"] = "no-referrer"
+        response["Cache-Control"] = "no-store"
         return response
+
+    @route.post(
+        "/oidc/confirm/describe",
+        response=schema.OIDCConfirmDescriptionSchema,
+        url_name="oidc_confirm_describe",
+    )
+    def oidc_confirm_describe(
+        self, request: HttpRequest, payload: schema.OIDCConfirmRequestSchema
+    ) -> schema.OIDCConfirmDescriptionSchema:
+        """Describe a pending sign-in on a custom domain, for the platform confirm page.
+
+        Does not consume the token. Only the platform frontend, in the browser that finished the
+        provider callback, may call it. Returns 401 on any failure.
+        """
+        return oidc_service.describe_pending_login(
+            payload.token, request.COOKIES.get(oidc_service.OIDC_CONFIRM_COOKIE), request.headers.get("origin")
+        )
+
+    @route.post("/oidc/confirm", response=schema.OIDCConfirmResponseSchema, url_name="oidc_confirm")
+    def oidc_confirm(
+        self, request: HttpRequest, response: HttpResponse, payload: schema.OIDCConfirmRequestSchema
+    ) -> schema.OIDCConfirmResponseSchema:
+        """Let the custom domain sign the user in: consume the pending token, return where to send the browser.
+
+        Single use. Same caller rules as `/auth/oidc/confirm/describe`. The returned URL carries a
+        one-time token valid for ~60 seconds; the custom domain redeems it at `/auth/oidc/exchange`.
+        Returns 401 on any failure.
+        """
+        redirect_url = oidc_service.confirm_pending_login(
+            payload.token, request.COOKIES.get(oidc_service.OIDC_CONFIRM_COOKIE), request.headers.get("origin")
+        )
+        response.delete_cookie(oidc_service.OIDC_CONFIRM_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)
+        return schema.OIDCConfirmResponseSchema(redirect_url=redirect_url)
 
     @route.post(
         "/oidc/exchange",
@@ -175,7 +246,9 @@ class AuthController(TokenObtainPairController):
         """Exchange the one-time login token from the OIDC callback for JWT tokens.
 
         Single use, valid for ~60 seconds. Returns 401 if the token is invalid, expired,
-        or already redeemed. If the account has 2FA enabled, the answer has `type == "otp"` and
+        or already redeemed. A token from a sign-in that started on a custom domain binds the session to
+        that domain (the `Origin` header is ignored) and is refused for staff accounts.
+        If the account has 2FA enabled, the answer has `type == "otp"` and
         carries a temporary `token` instead of access/refresh tokens: finish with
         POST /auth/token/pair/otp (`token` + TOTP code), then go to `return_url`. One wrong code
         burns the temporary token, so the client restarts the OIDC sign-in.

@@ -20,10 +20,15 @@ Release authors: a release that the previous release's code cannot run against n
   - Group tiers do not work with assigned seating, category prices, series pass links, day memberships or the box office, and the group size changes only before the first sale (#1770).
 - Deploy note: the migration only adds columns, and after an image rollback to the previous release the old code can cancel one ticket of a group on its own, which is accepted (#1770).
 - API note: the frontend must run `pnpm generate:api` for the new tier fields `people_per_ticket`, `require_guest_names` and `groups_available`, the ticket field `group_id`, and the admin ticket field `group_price_paid` (#1770).
+- Single sign-on with an OIDC provider now works on organization custom domains (#1891).
+  - The user confirms the destination on the main site, then returns to the custom domain signed in.
+  - The session is bound to that domain, like a password login there.
+  - Staff and superuser accounts must sign in on the main site.
 
 ### Changed
 
 - The passive waitlist "spot available" notice now counts places (people) instead of distinct buyers, so it also fires when a buyer with several tickets or a group cancels on a full event (#1770).
+- OAuth app consent and registration, invitation-link creation and viewing, staff grants and member invitations, payout-account (Stripe) onboarding, integration connections, webhook destination secrets and Telegram linking now require signing in on the main site (a session started on a custom domain gets 403 `tenant_session`) (#1891).
 
 ### Fixed
 

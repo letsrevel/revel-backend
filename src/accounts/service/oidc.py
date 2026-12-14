@@ -9,6 +9,7 @@ import base64
 import hashlib
 import re
 import secrets
+import time
 import typing as t
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlsplit
@@ -33,20 +34,29 @@ from ninja_extra.exceptions import AuthenticationFailed
 from ninja_jwt.schema import TokenObtainPairOutputSchema
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 
+from accounts import schema
 from accounts.exceptions import OIDCLoginError
-from accounts.jwt import blacklist as blacklist_token
 from accounts.jwt import (
+    OIDCConfirmTenantPayload,
+    OIDCLoginTenantPayload,
     check_blacklist,
     consume_one_shot_token,
+    create_oidc_confirm_tenant_token,
+    create_oidc_login_tenant_token,
     create_oidc_login_token,
-    validate_oidc_login_token,
+    validate_oidc_confirm_tenant_token,
+    validate_oidc_exchange_token,
 )
+from accounts.jwt import blacklist as blacklist_token
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import account as account_service
+from accounts.service import tenant_session
 from common.models import SiteSettings
 from common.safe_http import BlockedTargetError, SafeHTTPError, safe_request
 from common.service.upload_service import safe_save_uploaded_file
 from common.utils import get_or_create_with_race_protection
+from events.service import tenant_service
+from events.utils.frontend_urls import frontend_base_url_for_domain
 from revel.oidc_config import OIDCProviderConfig
 
 logger = structlog.get_logger(__name__)
@@ -58,6 +68,10 @@ ALLOWED_ID_TOKEN_ALGS = ["RS256", "ES256"]
 #: Binds the ``state`` to the browser between ``/start`` and ``/callback`` (login-CSRF guard).
 OIDC_STATE_COOKIE = "oidc_state"
 OIDC_STATE_COOKIE_PATH = "/api/auth/oidc"
+#: Binds the pending token of a tenant sign-in to the browser between the callback and the platform confirm step.
+OIDC_CONFIRM_COOKIE = "oidc_confirm"
+OIDC_CONFIRM_COOKIE_MAX_AGE = 300
+_INVALID_LOGIN_TOKEN = "Invalid login token."  # noqa: S105 - an error message, not a credential
 PICTURE_MAX_BYTES = 5 * 1024 * 1024
 _PICTURE_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 _GOOGLE_PICTURE_SIZE_RE = re.compile(r"=s\d+-c$")
@@ -176,10 +190,23 @@ class _StateEntry(t.TypedDict):
     nonce: str
     verifier: str
     return_url: str
+    # Absent in platform flows and in entries stored by an older release. An older release's callback ignores it and
+    # completes a plain platform login in the same browser: no token reaches the tenant host.
+    tenant_host: t.NotRequired[str]
 
 
-def begin_login(provider: OIDCProviderConfig, return_url: str | None) -> OIDCLoginStart:
-    """Start a login: store state/nonce/PKCE in the cache and return the IdP authorization URL."""
+def begin_login(
+    provider: OIDCProviderConfig, return_url: str | None, *, tenant_host: str | None = None
+) -> OIDCLoginStart:
+    """Start a login: store state/nonce/PKCE in the cache and return the IdP authorization URL.
+
+    Args:
+        provider: The configured provider.
+        return_url: Relative path to land on after the sign-in.
+        tenant_host: A validated active tenant host (see ``tenant_service.active_tenant_host``) when the
+            sign-in started on a custom domain. Kept server-side in the state entry. The IdP is asked to
+            show its account chooser, so a session at the IdP is never reused silently.
+    """
     # Resolve discovery before writing any state, so a provider failure leaves nothing behind.
     authorization_endpoint = discovery(provider).authorization_endpoint
     state = secrets.token_urlsafe(32)
@@ -192,6 +219,8 @@ def begin_login(provider: OIDCProviderConfig, return_url: str | None) -> OIDCLog
         "verifier": verifier,
         "return_url": safe_return_url(return_url),
     }
+    if tenant_host is not None:
+        entry["tenant_host"] = tenant_host
     cache.set(_state_key(state), entry, STATE_TTL_SECONDS)
     params = {
         "response_type": "code",
@@ -203,7 +232,9 @@ def begin_login(provider: OIDCProviderConfig, return_url: str | None) -> OIDCLog
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
-    logger.info("oidc_login_started", provider=provider.key)
+    if tenant_host is not None:
+        params["prompt"] = "select_account"
+    logger.info("oidc_login_started", provider=provider.key, tenant_host=tenant_host)
     return OIDCLoginStart(url=f"{authorization_endpoint}?{urlencode(params)}", state=state)
 
 
@@ -347,9 +378,21 @@ def _adopt_unverified_account(user: RevelUser) -> None:
     logger.info("oidc_unverified_account_adopted", user_id=str(user.id))
 
 
+def _refuse_staff_on_tenant(provider: OIDCProviderConfig, user: RevelUser) -> None:
+    """Staff and superusers sign in on the main site only; never through a custom domain."""
+    if user.is_staff or user.is_superuser:
+        logger.warning("oidc_tenant_login_staff_refused", provider=provider.key, user_id=str(user.id))
+        raise OIDCLoginError("staff_tenant")
+
+
 @transaction.atomic
-def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser:  # noqa: C901
+def _resolve_user(  # noqa: C901
+    provider: OIDCProviderConfig, claims: OIDCClaims, *, refuse_staff: bool = False
+) -> RevelUser:
     """Find the user for verified claims, linking or creating as needed.
+
+    ``refuse_staff`` (a sign-in started on a custom domain) refuses a staff or superuser account with
+    ``OIDCLoginError("staff_tenant")`` before anything is written, so the refusal leaves the account unchanged.
 
     Order: existing identity → existing account by email (link) → new account. The last two
     both require the IdP to assert ``email_verified``: an unverified address must neither
@@ -365,6 +408,8 @@ def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser
             raise OIDCLoginError("banned")
         if not identity_user.is_active:
             raise OIDCLoginError("inactive")
+        if refuse_staff:
+            _refuse_staff_on_tenant(provider, identity_user)
         logger.info(
             "oidc_login_completed", provider=provider.key, user_id=str(identity_user.id), created=False, linked=False
         )
@@ -409,6 +454,8 @@ def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser
         # so that user still goes through the same checks and upgrades.
         if not user.is_active and not user.guest:
             raise OIDCLoginError("inactive")
+        if refuse_staff:
+            _refuse_staff_on_tenant(provider, user)  # before any write below
         if user.guest:
             account_service.convert_guest(user, reactivate=True)
             if not user.is_active:  # lost a race with a deactivation: values were copied back
@@ -434,20 +481,152 @@ def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser
     return user
 
 
-def complete_login(provider: OIDCProviderConfig, code: str, state: str) -> str:
+@dataclass(frozen=True)
+class TenantLoginPending:
+    """Result of a tenant sign-in callback: the pending token and the secret that goes in the cookie."""
+
+    token: str
+    binding_secret: str
+
+
+def _binding(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def complete_login(provider: OIDCProviderConfig, code: str, state: str) -> str | TenantLoginPending:
     """Finish the callback: consume state, exchange the code, verify claims, resolve the user.
 
     Returns:
-        The one-time login token to hand to the frontend.
+        The one-time login token to hand to the frontend (platform flow), or a :class:`TenantLoginPending`
+        when the sign-in started on a custom domain: the browser must first confirm it on the platform.
 
     Raises:
         OIDCLoginError: For every expected failure (mapped to a login-page redirect).
     """
     entry = _pop_state(provider, state)
+    tenant_host = entry.get("tenant_host")
+    if tenant_host is not None and tenant_service.active_tenant_host(tenant_host) is None:
+        # The domain died between start and callback: no code exchange, no account created or linked.
+        logger.warning("oidc_tenant_host_dead_at_callback", provider=provider.key)
+        raise OIDCLoginError("state")
     id_token = _exchange_code(provider, code, entry["verifier"])
     claims = _verify_id_token(provider, id_token, entry["nonce"])
-    user = _resolve_user(provider, claims)
-    return create_oidc_login_token(user_id=str(user.id), return_url=entry["return_url"], jti=uuid4().hex)
+    user = _resolve_user(provider, claims, refuse_staff=tenant_host is not None)
+    if tenant_host is None:
+        return create_oidc_login_token(user_id=str(user.id), return_url=entry["return_url"], jti=uuid4().hex)
+    secret = secrets.token_urlsafe(32)
+    token = create_oidc_confirm_tenant_token(
+        user_id=str(user.id),
+        return_url=entry["return_url"],
+        tenant_host=tenant_host,
+        binding=_binding(secret),
+        jti=uuid4().hex,
+    )
+    return TenantLoginPending(token=token, binding_secret=secret)
+
+
+def _platform_origin() -> str:
+    parts = urlsplit(frontend_base_url())
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _credentials_stale(user: RevelUser, issued_at: t.Any) -> bool:
+    """Whether a credential change came after ``issued_at`` (whole seconds, as in ``common.auth_base``)."""
+    return bool(
+        user.credentials_changed_at and int(issued_at.timestamp()) < int(user.credentials_changed_at.timestamp())
+    )
+
+
+def _load_pending(
+    token: str, cookie_value: str | None, origin: str | None, *, burn: bool
+) -> tuple[OIDCConfirmTenantPayload, RevelUser]:
+    """Run every check the platform confirm page needs on a pending tenant sign-in token.
+
+    The request must come from the platform frontend (``Origin``, exact match) and from the browser that
+    did the callback (cookie matches the token's binding). The token must be valid, not used, and its host
+    must still be active. The user must still be allowed in and not staff.
+
+    Args:
+        token: The pending token.
+        cookie_value: The ``oidc_confirm`` cookie, if any.
+        origin: The request ``Origin`` header, if any.
+        burn: Blacklist the token when it parsed but a later check fails (not for ``Origin`` or cookie
+            mismatches: anyone holding the URL could otherwise kill the sign-in).
+
+    Raises:
+        AuthenticationFailed: 401 for any failure. One message for all, so a caller learns nothing.
+    """
+    from accounts.service.global_ban_service import is_email_globally_banned
+
+    if origin != _platform_origin():
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
+    try:
+        payload = validate_oidc_confirm_tenant_token(token)
+    except AuthenticationFailed:
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN) from None
+    if not (
+        cookie_value is not None
+        and cookie_value.isascii()
+        and secrets.compare_digest(_binding(cookie_value), payload.binding)
+    ):
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
+    try:
+        check_blacklist(payload.jti)
+    except HttpError:
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN) from None
+    user = RevelUser.objects.filter(id=payload.user_id, is_active=True).first()
+    if (
+        user is None
+        or tenant_service.active_tenant_host(payload.tenant_host) != payload.tenant_host
+        or _credentials_stale(user, payload.iat)
+        or is_email_globally_banned(user.email)
+        or user.is_staff
+        or user.is_superuser
+    ):
+        if burn:
+            blacklist_token(token)
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
+    return payload, user
+
+
+def describe_pending_login(
+    token: str, cookie_value: str | None, origin: str | None
+) -> schema.OIDCConfirmDescriptionSchema:
+    """What the platform confirm page shows: host, organization name and account email. Does not consume the token."""
+    payload, user = _load_pending(token, cookie_value, origin, burn=False)
+    organization = tenant_service.get_tenant_organization(payload.tenant_host)
+    if organization is None:
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
+    return schema.OIDCConfirmDescriptionSchema(
+        tenant_host=payload.tenant_host, organization_name=organization.name, email=user.email
+    )
+
+
+def confirm_pending_login(token: str, cookie_value: str | None, origin: str | None) -> str:
+    """Confirm a tenant sign-in: consume the pending token and return the URL on the tenant host.
+
+    The URL carries the 60 s ``oidc-login-tenant`` hand-off token, redeemed at ``/auth/oidc/exchange``.
+
+    Raises:
+        AuthenticationFailed: 401 when a check fails or the token was already used (see :func:`_load_pending`).
+    """
+    payload, user = _load_pending(token, cookie_value, origin, burn=True)
+    with transaction.atomic():
+        try:
+            consume_one_shot_token(token)  # refuses the loser of two concurrent confirmations
+        except HttpError:
+            raise AuthenticationFailed(_INVALID_LOGIN_TOKEN) from None
+        hand_off = create_oidc_login_tenant_token(
+            user_id=str(user.id),
+            return_url=payload.return_url,
+            jti=uuid4().hex,
+            tenant_host=payload.tenant_host,
+            tenant_session_iat=int(time.time()),
+        )
+    logger.info("oidc_tenant_login_confirmed", user_id=str(user.id), tenant_host=payload.tenant_host)
+    # Same origin rule as every other tenant link (``CUSTOM_DOMAIN_URL_TEMPLATE``, ``https://{hostname}`` in prod).
+    origin = frontend_base_url_for_domain(payload.tenant_host, True)
+    return f"{origin}/auth/callback?token={hand_off}"
 
 
 def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, str]:
@@ -464,26 +643,36 @@ def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, s
     from accounts.service.auth import get_temporary_otp_jwt, get_token_pair_for_user
     from accounts.service.global_ban_service import is_email_globally_banned
 
-    payload = validate_oidc_login_token(token)
+    payload = validate_oidc_exchange_token(token)
     check_blacklist(payload.jti)
     user = RevelUser.objects.filter(id=payload.user_id, is_active=True).first()
     # Re-check the global ban at redemption time — a ban added after the callback must block the login.
     # A credential change (password reset, email-change undo) after the callback voids the hand-off:
     # it has no OutstandingToken row for blacklist_user_tokens to reach. Whole seconds, as in auth_base.
-    stale = bool(
-        user
-        and user.credentials_changed_at
-        and int(payload.iat.timestamp()) < int(user.credentials_changed_at.timestamp())
-    )
-    if user is None or stale or is_email_globally_banned(user.email):
+    refused = user is None or _credentials_stale(user, payload.iat) or is_email_globally_banned(user.email)
+    binding: dict[str, t.Any] = {}
+    if isinstance(payload, OIDCLoginTenantPayload):
+        # The host comes from the signed token, never from ``Origin``. It must still be active and not
+        # re-verified since the confirm step; staff never hold a tenant session started by SSO.
+        binding = {"tenant_host": payload.tenant_host, "tenant_session_iat": payload.tenant_session_iat}
+        claims = {
+            tenant_session.TENANT_HOST_CLAIM: payload.tenant_host,
+            tenant_session.TENANT_SESSION_IAT_CLAIM: payload.tenant_session_iat,
+        }
+        refused = (
+            refused
+            or not tenant_session.is_tenant_session_valid(claims, check_reactivation=True)
+            or bool(user and (user.is_staff or user.is_superuser))
+        )
+    if user is None or refused:
         blacklist_token(token)
-        raise AuthenticationFailed("Invalid login token.")
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
     with transaction.atomic():
         consume_one_shot_token(token)  # refuses the loser of two concurrent redemptions
         if user.totp_active:
             logger.info("oidc_login_totp_challenge", user_id=str(user.id))
-            return get_temporary_otp_jwt(user), payload.return_url
-        return get_token_pair_for_user(user), payload.return_url
+            return get_temporary_otp_jwt(user, **binding), payload.return_url
+        return get_token_pair_for_user(user, **binding), payload.return_url
 
 
 def _picture_fetch_url(url: str) -> str:
