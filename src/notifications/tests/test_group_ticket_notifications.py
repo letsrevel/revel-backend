@@ -21,7 +21,7 @@ from notifications.signals.ticket import (
     _build_ticket_updated_context,
     send_batch_ticket_created_notifications,
 )
-from notifications.utils import TELEGRAM_CAPTION_LIMIT, truncate_telegram_html
+from notifications.utils import truncate_telegram_html
 
 pytestmark = pytest.mark.django_db
 
