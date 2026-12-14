@@ -13,7 +13,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 - A data migration repeats the move of `private` organizations to `members-only`, for any row written after the first run (#1886).
 - Announcement sends and sweeps lock only the announcement row, not the organization row, so they no longer wait on flows that lock the organization first (#1885).
-- The series digest now goes to members and followers only for open occurrences. Draft occurrences produce a separate notice for the owner and staff only (#1884).
+- The series digest now goes to members and followers only for open occurrences, and draft occurrences produce a separate notice for the owner and staff only (#1884).
 
 ## [3.16.0] - 2026-12-13
 
