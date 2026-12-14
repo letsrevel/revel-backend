@@ -251,6 +251,8 @@ One global order, everywhere a transaction locks more than one of these:
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
+A group ticket (#1770) takes the `Payment` rows of all its members, then the tier, then all its `Ticket` rows (`ticket_group.lock_group`).
+
 Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does. These locks are `FOR NO KEY UPDATE` and do not block a tier, event or ticket that is linked to the sector or venue during the delete. So the delete checks the deferred foreign keys right after the `DELETE` and answers 409 when one fails (`_delete_or_refuse_late_reference`). The API writers that link a tier or an event to a venue or sector (tier and event create and update) take `venue_service.lock_venue_link` before their write: the sector, then the venue, `FOR NO KEY UPDATE`, after their tier and event locks (#1814). The event copy (`duplicate_event`, also used by recurring series generation) takes `venue_service.lock_venue_links` after its template lock and before it writes: all the sectors, then all the venues of the copy, in pk order. It answers 409 when one is gone: the delete has set the template's link to NULL, so a retry copies the template without that link. A seated tier that lost its sector stays invalid, and its copy answers 400 until the organizer fixes the tier (#1858). So they wait for a delete and then answer 404 (409 for the copy), or the delete waits for them and sets the new link to NULL (the foreign keys are `SET_NULL`). Not covered: a tier or event linked after the delete read its pre-lock set can still deadlock with the delete; Postgres stops it. Seat creation locks its sector in the same mode as the deletes, so no seat can appear after `delete_sector` has checked the seats. The `Venue` row comes after `VenueSeat`: every seat write ends with the chart bump, an UPDATE of the venue row. `delete_venue` locks the venue after the seat check, then checks the seats again, so a sector created during the first check is seen.
 
 **Account row first (#1476).** The deletion task (`accounts.tasks.delete_user_account`) locks the account row
@@ -474,6 +476,17 @@ still PENDING, and only then releases. Call it once after the whole tier loop (a
 
 Don't do network I/O after numbering: the per-org sequence lock serializes ticket
 issuance for that organization until the transaction commits.
+
+## Group tickets: money is on the lead (#1770)
+
+A group ticket is N `Ticket` rows with one `group_id` (the lead's id). See
+[Group Tickets](architecture/group-tickets.md).
+
+- Every money reader uses the lead: refund, revenue, invoice, credit note, discount use.
+- A new money path must resolve `ticket_group.lead_of(ticket)` first. A companion has no money.
+- A companion is `0.00` and is stamped (`should_stamp_price_paid`), so a NULL never makes the tier price count once per person.
+- A new ticket-cancel path must cascade with `ticket_group.cancel_companions` under the group lock (`ticket_group.lock_group`), before the lead's save.
+- The group lock follows the global order: `Payment` rows of all members, then `TicketTier`, then `Ticket` rows of all members, each in pk order.
 
 ## Row locks across Stripe calls (refund paths)
 

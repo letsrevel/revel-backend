@@ -9,6 +9,18 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Group tickets (#1770): a ticket tier can set "people per ticket" (1 to 20). One ticket admits a group: one price, N places, and each person is checked in on their own.
+  - Tier capacity counts places. The tier's per-user limit counts groups. The event's per-user limit counts places and must be at least the group size.
+  - A group is bought, cancelled and refunded as one.
+  - A tier can set "require guest names", so every companion needs a name at checkout.
+  - A group gets one invoice line and one purchase email.
+  - The ticket schemas and the `ticket.cancelled` webhook carry `group_id`. The attendee export has a Group column.
+  - v1 limits: group tiers do not work with assigned seating, category prices, series pass links or day memberships, and not at the box office. The group size changes only before the first sale.
+- Deploy note: the migration only adds columns. After an image rollback to the previous release, the old code can cancel one ticket of a group on its own. This is accepted.
+- API note: the frontend must run `pnpm generate:api`. New tier fields are `people_per_ticket`, `require_guest_names` and `groups_available`. Tickets have a new `group_id` field.
+
 ## [3.17.0] - 2026-12-14
 
 ### Fixed
