@@ -16,7 +16,7 @@ from ninja_extra import route
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers import UserAwareController
-from common.permissions import NotImpersonated
+from common.permissions import NotImpersonated, NotTenantSession
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.service.upload_service import safe_save_uploaded_file
 from common.throttling import UserDefaultThrottle, WriteThrottle
@@ -86,12 +86,12 @@ class OAuthAppController(UserAwareController):
         response={201: schema.OAuthAppCreatedSchema, 400: ValidationErrorResponse, 403: ErrorDetail, 409: ErrorDetail},
         throttle=WriteThrottle(),
         # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
-        permissions=[ProviderEnabled(), NotImpersonated],
+        permissions=[ProviderEnabled(), NotImpersonated, NotTenantSession],
     )
     def create_app(self, payload: schema.OAuthAppCreatePayload) -> tuple[int, OAuthApplication]:
         """Register an app. A confidential client's secret is returned here and never again.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         app, secret = app_service.create_app(self.user(), payload)
         app.plaintext_client_secret = secret
@@ -108,12 +108,12 @@ class OAuthAppController(UserAwareController):
         response={200: schema.OAuthAppSchema, 400: ValidationErrorResponse, 403: ErrorDetail},
         throttle=WriteThrottle(),
         # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
-        permissions=[ProviderEnabled(), NotImpersonated],
+        permissions=[ProviderEnabled(), NotImpersonated, NotTenantSession],
     )
     def update_app(self, app_id: uuid.UUID, payload: schema.OAuthAppUpdatePayload) -> OAuthApplication:
         """Update one of your apps; removing a scope revokes the tokens that carry it.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         data = payload.model_dump(exclude_unset=True)
         app = self.get_one(app_id)
@@ -142,12 +142,12 @@ class OAuthAppController(UserAwareController):
         response={200: schema.OAuthAppCreatedSchema, 400: ValidationErrorResponse, 403: ErrorDetail},
         throttle=WriteThrottle(),
         # A route's ``permissions`` replace the controller's, so repeat ``ProviderEnabled``.
-        permissions=[ProviderEnabled(), NotImpersonated],
+        permissions=[ProviderEnabled(), NotImpersonated, NotTenantSession],
     )
     def rotate_secret(self, app_id: uuid.UUID) -> OAuthApplication:
         """Issue a new client secret. Existing tokens keep working; the old secret stops.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         app = self.get_one(app_id)
         app.plaintext_client_secret = app_service.rotate_secret(app)

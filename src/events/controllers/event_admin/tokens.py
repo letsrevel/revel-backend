@@ -10,6 +10,7 @@ from ninja_extra.searching import Searching, searching
 
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
+from common.permissions import NotTenantSession
 from common.schema import ErrorDetail
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
@@ -33,6 +34,8 @@ class EventAdminTokensController(EventAdminBaseController):
     @route.put(
         "/tokens/{token_id}",
         url_name="edit_event_token",
+        # A route's ``permissions`` replace the controller's, so repeat them.
+        permissions=[RequireScope("org:read"), EventPermission("invite_to_event"), NotTenantSession],
         # 404 covers both the token lookup and a ticket_tier_id that doesn't
         # belong to this event (see tokens._validate_tier_ownership).
         response={200: schema.EventTokenSchema, 404: ErrorDetail},
@@ -194,6 +197,8 @@ class EventAdminTokensController(EventAdminBaseController):
     @route.post(
         "/tokens",
         url_name="create_event_token",
+        # A route's ``permissions`` replace the controller's, so repeat them.
+        permissions=[RequireScope("org:read"), EventPermission("invite_to_event"), NotTenantSession],
         # 404 when a ticket_tier_id doesn't belong to this event
         # (see tokens._validate_tier_ownership).
         response={200: schema.EventTokenSchema, 404: ErrorDetail},

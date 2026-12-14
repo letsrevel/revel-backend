@@ -9,7 +9,7 @@ from ninja_extra import route
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.controllers import UserAwareController
-from common.permissions import NotImpersonated
+from common.permissions import NotImpersonated, NotTenantSession
 from common.schema import ErrorDetail, ResponseMessage
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from telegram import service
@@ -31,7 +31,7 @@ class TelegramController(UserAwareController):
         "/connect",
         response={200: ResponseMessage, 400: ErrorDetail, 403: ErrorDetail},
         throttle=WriteThrottle(),
-        permissions=[NotImpersonated],
+        permissions=[NotImpersonated, NotTenantSession],
     )
     def connect_account(self, payload: TelegramOTPSchema) -> tuple[int, ResponseMessage]:
         """Link Telegram account using OTP from /connect command.
@@ -45,7 +45,7 @@ class TelegramController(UserAwareController):
         Raises:
             HttpError: 400 if account already connected or OTP invalid/expired.
 
-        Refused (403) in an impersonated session.
+        Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         _ensure_telegram_enabled()
         service.connect_accounts(self.user(), payload.cleaned_otp())

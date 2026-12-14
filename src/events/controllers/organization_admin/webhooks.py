@@ -18,7 +18,7 @@ from ninja_extra.pagination import PageNumberPaginationExtra, PaginatedResponseS
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
-from common.permissions import NotImpersonated
+from common.permissions import NotImpersonated, NotTenantSession
 from common.throttling import UserDefaultThrottle, WebhookSecretRotateThrottle, WebhookTestSendThrottle, WriteThrottle
 from events.controllers.permissions import OrganizationPermission
 from webhooks import schema
@@ -32,6 +32,8 @@ from .base import OrganizationAdminBaseController
 ERRORS: dict[int, type[WebhookErrorSchema]] = {400: WebhookErrorSchema, 503: WebhookErrorSchema}
 READ_PERMISSIONS = [OrgWebhooksEnabled(), OrganizationPermission("manage_webhooks")]
 WRITE_PERMISSIONS = [OrgWebhooksEnabled(), OrganizationPermission("manage_webhooks"), NotImpersonated]
+# Routes that set a destination's target or credentials, or show a signing secret, outlive the session.
+CREDENTIAL_PERMISSIONS = [*WRITE_PERMISSIONS, NotTenantSession]
 
 
 @api_controller(
@@ -95,7 +97,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         "/destinations",
         url_name="create_webhook_destination",
         response={201: schema.DestinationCreatedSchema, **ERRORS},
-        permissions=WRITE_PERMISSIONS,
+        permissions=CREDENTIAL_PERMISSIONS,
     )
     def create_destination(
         self, slug: str, payload: schema.DestinationCreateSchema
@@ -103,6 +105,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         """Create a destination. The credentials are checked first and are never returned.
 
         A generic destination also returns its signing secret. This is the only time the secret is shown.
+
+        Refused (403) in a session issued on a custom domain.
         """
         organization = self.get_one(slug)
         destination = org_destinations.create_destination(
@@ -138,7 +142,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         "/destinations/{destination_id}",
         url_name="update_webhook_destination",
         response={200: schema.DestinationSchema, **ERRORS, 409: WebhookErrorSchema},
-        permissions=WRITE_PERMISSIONS,
+        permissions=CREDENTIAL_PERMISSIONS,
     )
     def update_destination(
         self, slug: str, destination_id: UUID, payload: schema.DestinationUpdateSchema
@@ -146,6 +150,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         """Update a destination. Submitted credential fields are merged over the stored ones.
 
         After an ownership transfer only the owner can change the destination (403 ``owner_review_required``).
+
+        Refused (403) in a session issued on a custom domain.
         """
         destination = self.get_destination(slug, destination_id)
         credentials = payload.credentials
@@ -223,7 +229,7 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         "/destinations/{destination_id}/rotate-secret",
         url_name="rotate_webhook_destination_secret",
         response={200: schema.RotatedSecretSchema, 400: WebhookErrorSchema},
-        permissions=WRITE_PERMISSIONS,
+        permissions=CREDENTIAL_PERMISSIONS,
         throttle=WebhookSecretRotateThrottle(),
     )
     def rotate_destination_secret(self, slug: str, destination_id: UUID) -> schema.RotatedSecretSchema:
@@ -232,6 +238,8 @@ class OrganizationAdminWebhooksController(OrganizationAdminBaseController):
         The old secret keeps signing next to the new one for 24 hours. Only one old secret is kept: a second rotation
         inside the 24 hours drops the oldest secret at once. After an ownership transfer only the owner can rotate
         (403 ``owner_review_required``).
+
+        Refused (403) in a session issued on a custom domain.
         """
         destination = self.get_destination(slug, destination_id)
         secret = org_destinations.rotate_secret(destination, self.user())
