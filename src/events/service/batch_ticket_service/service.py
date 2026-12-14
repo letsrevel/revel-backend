@@ -300,7 +300,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
 
         # Names are enforced here — not in the schema — because only the event knows
         # whether it requires them (#845).
-        self.assert_ticket_names([item for group in self.groups for item in group.items])
+        self.assert_ticket_names(self.groups)
 
         # The cart settles as one payment, so the method is a cart-level fact —
         # _validate_cart just proved every group agrees on it.

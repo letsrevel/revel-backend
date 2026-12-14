@@ -151,10 +151,12 @@ def sell(
         The created ACTIVE ticket.
 
     Raises:
-        HttpError: 400 if the event is RSVP-only; on capacity (429/400), seat conflicts (400/409), or a door sale
-            of a seat whose category the tier does not price (400).
+        HttpError: 400 if the event is RSVP-only or the tier sells group tickets; on capacity (429/400), seat
+            conflicts (400/409), or a door sale of a seat whose category the tier does not price (400).
     """
     assert_event_sells_tickets(event)
+    if tier.people_per_ticket > 1:
+        raise HttpError(400, str(_("Group tickets cannot be sold at the box office.")))
     service = BatchTicketService(event, tier, recipient)
     # The recipient's account row first, as in create_batch (#1476).
     lock_account_for_checkout(recipient)

@@ -474,7 +474,7 @@ def handle_guest_ticket_checkout(
     """
     from events.service import discount_code_service
     from events.service.batch_ticket_service import BatchTicketService
-    from events.service.batch_ticket_service.context import validate_cart_shape
+    from events.service.batch_ticket_service.context import assert_group_names, validate_cart_shape
     from events.service.batch_ticket_service.eligibility import (
         assert_cart_purchasable_by,
         assert_event_sells_tickets,
@@ -492,9 +492,7 @@ def handle_guest_ticket_checkout(
     # non-online branch defers create_batch to the confirmation click, so a nameless
     # cart would otherwise cost the buyer an email and a dead link instead of a 400.
     # create_batch stays the authoritative gate on every path that reaches it.
-    all_items = [item for group in groups for item in group.items]
-    if event.require_ticket_names and any(item.guest_name is None for item in all_items):
-        raise HttpError(400, str(_("This event requires a name on every ticket.")))
+    assert_group_names(event, groups)
 
     # Enforce the per-tier sale window HERE, before the payment-method branch: the
     # any-tier TicketSalesGate below passes as long as *some* tier is on sale, and the

@@ -15,8 +15,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from events.models import Event, EventInvitation, OrganizationMember, Ticket, TicketTier
-from events.schema import TicketPurchaseItem
-from events.service.batch_ticket_service.context import BatchTicketContext
+from events.service.batch_ticket_service.context import BatchTicketContext, assert_group_names
 from events.service.event_manager import (
     EventUserEligibility,
     NextStep,
@@ -201,6 +200,11 @@ def assert_cart_purchasable_by(event: Event, user: "RevelUser", tiers: t.Iterabl
         assert_membership_tier_allowed(tier, event, is_owner_or_staff=is_owner_or_staff, membership=membership)
 
 
+def _groups_held(ticket_count: int, size: int) -> int:
+    """How many groups of ``size`` a buyer's tickets on one tier fill (rounded up; the count itself when size is 1)."""
+    return -(-ticket_count // size)
+
+
 class PurchaseEligibilityMixin(BatchTicketContext):
     """Tier access rules, the sale window, and the per-user ticket limit."""
 
@@ -332,7 +336,9 @@ class PurchaseEligibilityMixin(BatchTicketContext):
 
         if tier.max_tickets_per_user is not None:
             existing = user_tier_count if user_tier_count is not None else self.get_user_ticket_count(tier)
-            limits.append(max(0, tier.max_tickets_per_user - existing))
+            # The tier cap counts groups on a group tier (#1770); the result stays in places. N = 1: unchanged.
+            size = tier.people_per_ticket
+            limits.append(max(0, tier.max_tickets_per_user - _groups_held(existing, size)) * size)
 
         if self.event.max_tickets_per_user is not None:
             existing = user_event_count if user_event_count is not None else self.get_user_ticket_count()
@@ -412,9 +418,11 @@ class PurchaseEligibilityMixin(BatchTicketContext):
             cap = group.tier.max_tickets_per_user
             if cap is None:
                 continue
-            existing = tier_counts.get(group.tier.pk, 0)
+            # The tier cap counts groups on a group tier (#1770); N = 1 gives the plain ticket counts.
+            size = group.tier.people_per_ticket
+            existing = _groups_held(tier_counts.get(group.tier.pk, 0), size)
             remaining = max(0, cap - existing)
-            if len(group.items) > remaining:
+            if len(group.items) // size > remaining:
                 if remaining == 0:
                     raise HttpError(400, str(_("You have reached the maximum number of tickets for this tier.")))
                 raise HttpError(
@@ -424,23 +432,21 @@ class PurchaseEligibilityMixin(BatchTicketContext):
                     ),
                 )
 
-    def assert_ticket_names(self, items: list[TicketPurchaseItem]) -> None:
-        """Enforce Event.require_ticket_names: every item must carry a holder name.
+    def assert_ticket_names(self, groups: "list[CartGroup]") -> None:
+        """Enforce the holder-name rules: ``Event.require_ticket_names`` and ``TicketTier.require_guest_names``.
 
         Runs for buyer-facing paths only; box office stays exempt — it defaults the
         name itself. This is the authoritative gate for every path that reaches
         create_batch. The guest non-online path does NOT reach it until the emailed
         confirmation link is clicked, so it enforces the same rule up front in
         ``handle_guest_ticket_checkout`` — otherwise a nameless guest would get an
-        email and a dead link instead of a 400.
+        email and a dead link instead of a 400. Both call
+        :func:`~events.service.batch_ticket_service.context.assert_group_names`.
 
         Args:
-            items: The batch's ticket purchase items.
+            groups: The cart's groups.
 
         Raises:
-            HttpError: 400 when the event requires names and any item lacks one.
+            HttpError: 400 when a required name is missing.
         """
-        if not self.event.require_ticket_names:
-            return
-        if any(item.guest_name is None for item in items):
-            raise HttpError(400, str(_("This event requires a name on every ticket.")))
+        assert_group_names(self.event, groups)
