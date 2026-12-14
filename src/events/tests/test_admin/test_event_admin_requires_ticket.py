@@ -74,6 +74,7 @@ def _tier_formset(superuser: RevelUser, requires_ticket: bool) -> t.Any:
         f"{prefix}-0-currency": "EUR",
         f"{prefix}-0-quantity_sold": "0",
         f"{prefix}-0-seat_assignment_mode": "none",
+        f"{prefix}-0-people_per_ticket": "1",
         f"{prefix}-0-display_order": "0",
     }
     event = models.Event(requires_ticket=requires_ticket)

@@ -104,6 +104,7 @@ class TicketCancelledPayload(_AttendeeFields):
     source: str
     refund_amount: decimal.Decimal | None = None
     currency: str | None = None
+    group_id: str | None = None  # Set when the ticket belongs to a group (#1770); the lead ticket's id.
 
 
 class TicketRefundedPayload(_AttendeeFields):

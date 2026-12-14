@@ -151,8 +151,8 @@ def sell(
         The created ACTIVE ticket.
 
     Raises:
-        HttpError: 400 if the event is RSVP-only; on capacity (429/400), seat conflicts (400/409), or a door sale
-            of a seat whose category the tier does not price (400).
+        HttpError: 400 if the event is RSVP-only or the tier sells group tickets; on capacity (429/400), seat
+            conflicts (400/409), or a door sale of a seat whose category the tier does not price (400).
     """
     assert_event_sells_tickets(event)
     service = BatchTicketService(event, tier, recipient)
@@ -160,6 +160,9 @@ def sell(
     lock_account_for_checkout(recipient)
     # Coarse locks first (tier → event), matching create_batch's order.
     locked_tier = get_object_or_404(TicketTier.objects.select_for_update(), pk=tier.pk)
+    # Read under the lock: a size change commits only with no sale, and the passed instance may be stale.
+    if locked_tier.people_per_ticket > 1:
+        raise HttpError(400, str(_("Group tickets cannot be sold at the box office.")))
     service.assert_tier_capacity(locked_tier, 1)
     service.assert_event_capacity(1)
 

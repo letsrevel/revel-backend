@@ -9,7 +9,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Count, F, Max, Q, QuerySet, Value
+from django.db.models import F, Max, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.http import Http404
 from django.utils import timezone
@@ -34,12 +34,20 @@ from events.models import (
     TicketTier,
 )
 from events.models.ticket import CancellationSource
-from events.service import discount_code_service, small_business_scheme_service, tier_eligibility, venue_service
+from events.service import (
+    discount_code_service,
+    small_business_scheme_service,
+    ticket_group,
+    tier_eligibility,
+    venue_service,
+)
 from events.service.attendee_vat_service import get_effective_vat_rate
+from events.service.offline_payment_state import is_offline_paid, record_offline_payment_kept
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
+from events.service.ticket_group import lock_tier_then_ticket as lock_tier_then_ticket  # re-exported
 from events.service.waitlist_service import enqueue_waitlist_processing
-from events.utils.coverage_lock import lock_rows
+from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.tier_pricing import ONLINE_MINIMUM
 from events.utils.vat_category import ZERO_RATE_RULE_FIELDS, effective_vat_exemption_reason, is_paid_online
 from webhooks.service import org_events
@@ -208,28 +216,25 @@ def _reject_series_pass_ticket(ticket: Ticket) -> None:
 
 def _lock_with_status(
     ticket: Ticket, expected: Ticket.TicketStatus, payment_methods: t.Collection[TicketTier.PaymentMethod]
-) -> Ticket:
+) -> tuple[Ticket, list[Ticket]]:
     """Lock ``ticket`` in the global lock order and check that it still has the ``expected`` status.
 
     The caller's instance was loaded without a lock, so its status (and its tier's payment method) may be
     stale. Any ``Payment`` of the ticket is locked first, then the tier and the ticket
-    (``lock_tier_then_ticket`` reads it again with these filters).
+    (``lock_tier_then_ticket`` reads it again with these filters). For a group (#1770), whatever member
+    ``ticket`` is, the payments, tier and tickets of the whole group are locked and the lead is checked.
+
+    Returns:
+        The locked ticket (the lead of its group) and the locked companions (none for a single ticket).
 
     Raises:
         HttpError 409: If the ticket changed since the caller loaded it.
     """
-    list(
-        Payment.objects.select_for_update(of=("self",))
-        .filter(ticket_id=ticket.pk)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
     # Lock by pk only, so the tier is always locked; then check the locked row (fresh, under both locks).
-    locked = lock_tier_then_ticket(Ticket.objects.select_related("tier").filter(pk=ticket.pk))
-    current = locked[0] if locked else None
+    _payments, current, companions = ticket_group.lock_group(ticket, "tier")
     if current is None or current.status != expected or current.tier.payment_method not in payment_methods:
         raise HttpError(409, str(_("This ticket has changed. Reload the page and try again.")))
-    return current
+    return current, companions
 
 
 @transaction.atomic
@@ -256,7 +261,8 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
         HttpError 409: If the ticket is no longer pending, or its tier is no longer offline or at the door.
     """
     _reject_series_pass_ticket(ticket)
-    ticket = _lock_with_status(
+    requested_id = ticket.pk
+    ticket, companions = _lock_with_status(
         ticket,
         Ticket.TicketStatus.PENDING,
         (TicketTier.PaymentMethod.OFFLINE, TicketTier.PaymentMethod.AT_THE_DOOR),
@@ -281,10 +287,12 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
         update_fields.append("price_paid")
 
     ticket.save(update_fields=update_fields)
-    org_events.emit_tickets_sold([ticket])  # source: the tier payment method
+    # A group is confirmed as one (#1770): the money is the lead's, the companions just become ACTIVE.
+    activated = ticket_group.move_companions(companions, Ticket.TicketStatus.PENDING, Ticket.TicketStatus.ACTIVE)
+    org_events.emit_tickets_sold([ticket, *activated])  # source: the tier payment method
 
     # Re-fetch with full() to include all related objects for serialization
-    return Ticket.objects.full().get(pk=ticket.pk)
+    return Ticket.objects.full().get(pk=requested_id)
 
 
 @transaction.atomic
@@ -311,7 +319,10 @@ def unconfirm_ticket_payment(ticket: Ticket) -> Ticket:
             tier is no longer offline.
     """
     _reject_series_pass_ticket(ticket)
-    ticket = _lock_with_status(ticket, Ticket.TicketStatus.ACTIVE, (TicketTier.PaymentMethod.OFFLINE,))
+    requested_id = ticket.pk
+    ticket, companions = _lock_with_status(ticket, Ticket.TicketStatus.ACTIVE, (TicketTier.PaymentMethod.OFFLINE,))
+    if any(c.status != Ticket.TicketStatus.ACTIVE for c in companions):  # a member is in already (or gone)
+        raise HttpError(409, str(_("This ticket has changed. Reload the page and try again.")))
 
     ticket.status = Ticket.TicketStatus.PENDING
     update_fields = ["status"]
@@ -319,9 +330,10 @@ def unconfirm_ticket_payment(ticket: Ticket) -> Ticket:
         ticket.price_paid = None
         update_fields.append("price_paid")
     ticket.save(update_fields=update_fields)
+    ticket_group.move_companions(companions, Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING)
 
     # Re-fetch with full() to include all related objects for serialization
-    return Ticket.objects.full().get(pk=ticket.pk)
+    return Ticket.objects.full().get(pk=requested_id)
 
 
 def _assert_zero_rate_has_exemption_reason(tier: TicketTier, org: Organization) -> None:
@@ -391,6 +403,8 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
         Event.objects.select_for_update().filter(pk=event.pk).first()
         current_max = TicketTier.objects.filter(event=event).aggregate(m=Max("display_order"))["m"]
         payload_dict["display_order"] = 0 if current_max is None else current_max + 1
+    if new_tier.people_per_ticket > 1:  # the group check in clean() locks the Event: take it before the venue (#1770)
+        lock_row(Event, event.pk)
     # After the event lock (checkout locks Event, then VenueSector), before the insert: see lock_venue_link (#1814).
     venue_service.lock_venue_link(
         event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")
@@ -407,6 +421,9 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
         tier.full_clean()
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
+
+
+GROUP_FIELDS = ("people_per_ticket", "require_guest_names")  # non-null columns
 
 
 def _drop_null_category_prices(payload_dict: dict[str, t.Any]) -> None:
@@ -514,6 +531,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
+    payload_dict = {k: v for k, v in payload_dict.items() if v is not None or k not in GROUP_FIELDS}  # null = keep
+    if payload_dict.get("people_per_ticket", tier.people_per_ticket) > 1:
+        # The group check in clean() locks the Event: take it before the venue, as update_event does (#1770).
+        lock_row(Event, tier.event_id)
     # After the tier lock, before the write: a venue or sector delete must not slip in under the new link (#1814).
     venue_service.lock_venue_link(
         tier.event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")
@@ -579,11 +600,18 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     A CANCELLED ticket already gave its slot back, so only the other tickets release one. The unfinished
     checkouts end as in ``ticket_tier_deletion_service.delete_ticket_tier``. Lock order: Payment, then every tier
     of the selection, then ticket, then DiscountCode (``lock_for_cascade_delete``, ``lock_tier_then_ticket``). The
-    tiers are all locked before the discount release, so a mixed selection keeps the global order. The selection is
-    fixed once, before the first lock, as a list of pks. A filter of the admin changelist is not run again, so a
-    ticket that changes status later cannot drop out of a lock or the delete. The decrement is floored at zero.
+    tiers are all locked before the discount release, so a mixed selection keeps the global order. The selection
+    grows to every member of each selected group (#1770), then it is fixed once, before the first lock, as a list
+    of pks. A filter of the admin changelist is not run again, so a ticket that changes status later cannot drop
+    out of a lock or the delete. The decrement is floored at zero.
     """
     pks = list(tickets.order_by().values_list("pk", flat=True))
+    # A group (#1770) goes as one: deleting its lead alone would leave companions that point at a missing lead.
+    group_ids = list(
+        Ticket.objects.filter(pk__in=pks, group_id__isnull=False).order_by().values_list("group_id", flat=True)
+    )
+    if group_ids:
+        pks = list(Ticket.objects.filter(Q(pk__in=pks) | Q(group_id__in=group_ids)).values_list("pk", flat=True))
     selection = Ticket.objects.filter(pk__in=pks)
     lock_for_cascade_delete(
         selection, tiers=TicketTier.objects.filter(pk__in=selection.values("tier_id")), lock_tickets=True
@@ -688,50 +716,33 @@ def check_online_tier_prerequisites(org: "Organization", payment_method: TicketT
     check_online_payment_prerequisites(org)
 
 
-def lock_tier_then_ticket(tickets: QuerySet[Ticket]) -> list[Ticket]:
-    """Lock the tiers of ``tickets`` (pk order), then the tickets themselves (pk order).
-
-    Follows the global lock order (``TicketTier`` before ``Ticket``, see
-    ``docs/engineering-notes.md``). Only the tier and ticket rows are locked
-    (``of=("self",)``): joined rows from ``select_related`` stay unlocked. The tickets
-    are read again under the lock, so the filters of ``tickets`` are checked against
-    the committed state; a row that changed in the meantime is missing from the result.
-
-    Call it inside ``transaction.atomic()``, after the ``Payment`` rows (and the
-    ``HeldSeriesPass``/``SeriesPass`` rows) are locked and after any Stripe call.
-
-    Args:
-        tickets: Queryset that selects the tickets to lock (may use ``select_related``).
-
-    Returns:
-        The locked tickets, in pk order.
-    """
-    tier_ids = sorted(set(tickets.order_by().values_list("tier_id", flat=True)))
-    list(
-        TicketTier.objects.select_for_update(of=("self",))
-        .filter(pk__in=tier_ids)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-    return list(tickets.select_for_update(of=("self",)).order_by("pk"))
-
-
-def _cancel_offline_ticket_core(ticket: Ticket, *, cancelled_by: RevelUser, reason: str) -> None:
+def _cancel_offline_ticket_core(
+    ticket: Ticket, *, cancelled_by: RevelUser, reason: str, companions: list[Ticket] | None = None
+) -> None:
     """Apply the shared cancellation primitive: tier decrement + ticket cancel fields + waitlist enqueue.
 
     This mutates ``ticket`` in place (status, cancelled_at, cancelled_by, cancellation_source, cancellation_reason).
     Call it inside a ``transaction.atomic()`` block (``cancel_offline_ticket`` / ``mark_offline_ticket_refunded`` /
     ``admin_cancel_ticket``) with the tier and ticket rows locked (``lock_tier_then_ticket``): no double-decrement.
 
-    The tier decrement uses ``F("quantity_sold") - 1`` guarded by ``quantity_sold__gt=0`` so the
-    counter can never drop below zero (race-safe and floor-safe).
+    The tier decrement is floored at zero (``ticket_group.release_places``), so the counter can never drop
+    below zero (race-safe and floor-safe). ``companions`` are the locked other members of a group (#1770):
+    they are cancelled with the lead and their places go back with it.
     """
-    TicketTier.objects.filter(pk=ticket.tier_id, quantity_sold__gt=0).update(quantity_sold=F("quantity_sold") - 1)
-
+    now = timezone.now()
+    # Before the companions: an at-the-door group is paid by its checked-in member, and a companion's
+    # cancellation ends that (#1770). Stamp the lead while the group still reads as paid.
     record_offline_payment_kept(ticket)
+    cancelled_companions = ticket_group.cancel_companions(
+        companions or [], cancelled_by=cancelled_by, source=CancellationSource.ORGANIZER, reason=reason, now=now
+    )
+    released = 1 + cancelled_companions
+    ticket._companions_cancelled = cancelled_companions  # type: ignore[attr-defined]  # the waitlist signal reads it
+    ticket_group.release_places(ticket.tier_id, released)
+
     was_pending = ticket.status == Ticket.TicketStatus.PENDING
     ticket.status = Ticket.TicketStatus.CANCELLED
-    ticket.cancelled_at = timezone.now()
+    ticket.cancelled_at = now
     ticket.cancelled_by = cancelled_by
     ticket.cancellation_source = CancellationSource.ORGANIZER
     ticket.cancellation_reason = reason
@@ -784,52 +795,16 @@ def cancel_offline_ticket(
     _reject_series_pass_ticket(ticket)
 
     # Lock order: Payment -> TicketTier -> Ticket (docs/engineering-notes.md), like mark_offline_ticket_refunded.
-    Payment.objects.select_for_update(of=("self",)).filter(ticket_id=ticket.pk).order_by("pk").first()
-    locked_tickets = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).select_related("tier"))
-    if not locked_tickets:  # a reclaim deleted the ticket while we waited on the Payment lock
+    # A group (#1770) is cancelled as one, whichever member is given: all its rows are locked.
+    _payments, locked_ticket, companions = ticket_group.lock_group(ticket, "tier")
+    if locked_ticket is None:  # a reclaim deleted the ticket while we waited on the Payment lock
         raise TicketAlreadyCancelledError
-    locked_ticket = locked_tickets[0]
     if locked_ticket.status == Ticket.TicketStatus.CANCELLED:
         raise TicketAlreadyCancelledError
 
-    _cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "")
+    _cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "", companions=companions)
 
-    return Ticket.objects.full().get(pk=locked_ticket.pk)
-
-
-# Single source of truth for when an offline/at-the-door ticket counts as paid. The per-row
-# predicate and the revenue Q both derive from this so they cannot drift.
-OFFLINE_PAID_STATUSES: dict[str, tuple[Ticket.TicketStatus, ...]] = {
-    TicketTier.PaymentMethod.OFFLINE: (Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.CHECKED_IN),
-    TicketTier.PaymentMethod.AT_THE_DOOR: (Ticket.TicketStatus.CHECKED_IN,),
-}
-
-
-def offline_paid_q() -> Q:
-    """Q matching offline/at-the-door tickets in a paid state (see ``OFFLINE_PAID_STATUSES``)."""
-    q = Q()
-    for method, statuses in OFFLINE_PAID_STATUSES.items():
-        q |= Q(tier__payment_method=method, status__in=statuses)
-    return q
-
-
-def _is_offline_paid(ticket: Ticket) -> bool:
-    """Whether an offline/at-the-door ticket is in a paid state (see ``OFFLINE_PAID_STATUSES``)."""
-    return ticket.status in OFFLINE_PAID_STATUSES.get(ticket.tier.payment_method, ())
-
-
-def record_offline_payment_kept(ticket: Ticket) -> None:
-    """Stamp a zero ``offline_refund_amount`` on a paid offline ticket about to be cancelled (#1010).
-
-    Once the ticket is CANCELLED its status no longer says it was paid, so the revenue
-    report would drop the sale. A non-null ``offline_refund_amount`` is that record: the
-    organizer kept the money, minus whatever refund is recorded. Call *before* flipping the
-    status (``_is_offline_paid`` reads the pre-cancel status) and persist
-    ``offline_refund_amount`` alongside the cancellation fields. Online and never-paid
-    tickets are left untouched.
-    """
-    if ticket.offline_refund_amount is None and _is_offline_paid(ticket):
-        ticket.offline_refund_amount = Decimal("0.00")
+    return Ticket.objects.full().get(pk=ticket.pk)
 
 
 def _resolve_offline_refund_amount(ticket: Ticket, refund_amount: Decimal | None) -> Decimal | None:
@@ -844,7 +819,7 @@ def _resolve_offline_refund_amount(ticket: Ticket, refund_amount: Decimal | None
     Raises:
         HttpError 400: Explicit ``refund_amount`` out of range, or non-zero for a never-paid ticket.
     """
-    if not _is_offline_paid(ticket):
+    if not is_offline_paid(ticket):
         # Nothing was ever collected — a refund of zero records nothing; a positive amount is invalid.
         if refund_amount:
             raise HttpError(400, str(_("Cannot refund a ticket that was never paid.")))
@@ -899,18 +874,18 @@ def mark_offline_ticket_refunded(
     # _resolve_offline_refund_amount lazy-loads it instead — at most one extra query, and
     # only for a seated ticket, on a single-row request path.
     # Lock order: Payment -> TicketTier -> Ticket (docs/engineering-notes.md).
-    locked_payment = Payment.objects.select_for_update(of=("self",)).filter(ticket_id=ticket.pk).first()
-    locked_tickets = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).select_related("tier"))
-    if not locked_tickets:  # a reclaim deleted the ticket while we waited on the Payment lock
+    # A group (#1770) is refunded as one, whichever member is given: the money is the lead's.
+    locked_payments, locked_ticket, companions = ticket_group.lock_group(ticket, "tier")
+    if locked_ticket is None:  # a reclaim deleted the ticket while we waited on the Payment lock
         raise TicketAlreadyCancelledError
-    locked_ticket = locked_tickets[0]
+    locked_payment = next((p for p in locked_payments if p.ticket_id == locked_ticket.pk), None)
     if locked_ticket.status == Ticket.TicketStatus.CANCELLED:
         raise TicketAlreadyCancelledError
 
     # Resolve before cancelling — it depends on the pre-cancellation (paid) status.
     resolved_refund = _resolve_offline_refund_amount(locked_ticket, refund_amount)
 
-    _cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "")
+    _cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "", companions=companions)
 
     if resolved_refund is not None:
         locked_ticket.offline_refund_amount = resolved_refund
@@ -924,7 +899,7 @@ def mark_offline_ticket_refunded(
         locked_payment.save(update_fields=["status", "refund_amount", "refund_status", "refunded_at"])
     org_events.emit_offline_ticket_refunded(locked_ticket, resolved_refund)
 
-    return Ticket.objects.full().get(pk=locked_ticket.pk)
+    return Ticket.objects.full().get(pk=ticket.pk)
 
 
 def start_attendee_export(event: Event, requested_by: RevelUser) -> "FileExport":
@@ -950,47 +925,3 @@ def start_attendee_export(event: Event, requested_by: RevelUser) -> "FileExport"
     # export pattern.
     transaction.on_commit(lambda: generate_attendee_export_task.delay(str(export.id)))
     return export
-
-
-class TicketAttributionBucket(t.TypedDict):
-    """One ``(source, medium, campaign, content)`` group and its ticket count (#922)."""
-
-    utm_source: str | None
-    utm_medium: str | None
-    utm_campaign: str | None
-    utm_content: str | None
-    count: int
-
-
-def attribution_breakdown(tickets: QuerySet[Ticket]) -> list[TicketAttributionBucket]:
-    """Count the given non-cancelled tickets per campaign-tag combination.
-
-    Untagged tickets (``attribution IS NULL``) group into one all-``None`` row — the
-    *direct* bucket. Busiest bucket first; ties break on the tag values so the
-    order is stable across requests. The caller scopes ``tickets`` (one event, or an
-    organization's events, optionally windowed); cancelled tickets are excluded here.
-
-    Measured at ~1 µs per ticket (single-table aggregate; the org-wide join hashes the
-    event ids and costs less than the aggregate itself).
-    # ponytail: if an organization ever reaches several hundred thousand live tickets
-    # the upgrade path is a cached per-org summary refreshed on ticket creation —
-    # not a denormalised event-id table, which the planner already builds for free.
-
-    Args:
-        tickets: The tickets to break down.
-
-    Returns:
-        One bucket per distinct tag combination, empty when there are no tickets.
-    """
-    rows = (
-        tickets.exclude(status=Ticket.TicketStatus.CANCELLED)
-        .values(
-            utm_source=F("attribution__utm_source"),
-            utm_medium=F("attribution__utm_medium"),
-            utm_campaign=F("attribution__utm_campaign"),
-            utm_content=F("attribution__utm_content"),
-        )
-        .annotate(count=Count("id"))
-        .order_by("-count", "utm_source", "utm_medium", "utm_campaign", "utm_content")
-    )
-    return [t.cast(TicketAttributionBucket, row) for row in rows]

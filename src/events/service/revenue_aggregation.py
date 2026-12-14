@@ -330,7 +330,7 @@ def _online_payments(scope: ReportScope) -> QuerySet[Payment]:
 
 
 def _offline_tickets(scope: ReportScope) -> QuerySet[Ticket]:
-    from events.service.ticket_service import offline_paid_q
+    from events.service.offline_payment_state import offline_paid_q
 
     offline_paid = offline_paid_q()
     # ``seat`` feeds the per-seat price resolution in _process_ticket when ``price_paid``

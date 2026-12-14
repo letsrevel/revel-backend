@@ -148,10 +148,13 @@ def emit_tickets_sold(tickets: Sequence["Ticket"], source: str | None = None) ->
 
 def was_sold(ticket: "Ticket") -> bool:
     """Return True when a ``ticket.sold`` was emitted for the ticket (a PENDING ticket can be un-confirmed)."""
-    return (
-        settings.WEBHOOKS_ORG_ENABLED
-        and OutboundEvent.objects.filter(dedup_key=f"{co.TICKET_SOLD}:{ticket.id}").exists()
-    )
+    if not settings.WEBHOOKS_ORG_ENABLED:
+        return False
+    # The sold key uses the lowest id of the sold batch, which may be any member of a group (#1770).
+    ids = [ticket.id]
+    if ticket.group_id is not None:
+        ids = list(type(ticket).objects.filter(group_id=ticket.group_id).values_list("id", flat=True)) or ids
+    return OutboundEvent.objects.filter(dedup_key__in=[f"{co.TICKET_SOLD}:{i}" for i in ids]).exists()
 
 
 def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event", source: str) -> co.TicketSoldPayload:
@@ -197,6 +200,7 @@ def emit_ticket_cancelled(
             source=source,
             refund_amount=refund_amount,
             currency=currency,
+            group_id=str(ticket.group_id) if ticket.group_id else None,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
             **_who(ticket.user, ticket.created_at, event.organization if _staff_sold(ticket) else None),
         ),

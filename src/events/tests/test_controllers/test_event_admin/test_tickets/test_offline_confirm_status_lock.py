@@ -10,7 +10,7 @@ from ninja.errors import HttpError
 
 from events.models import Event, Ticket, TicketTier
 from events.service import ticket_service
-from events.service.ticket_service import lock_tier_then_ticket
+from events.service.ticket_group import lock_tier_then_ticket
 
 pytestmark = pytest.mark.django_db
 
@@ -63,7 +63,7 @@ def test_the_endpoint_answers_409_when_the_ticket_changes_during_the_request(
         return lock_tier_then_ticket(tickets)
 
     url = reverse("api:confirm_ticket_payment", kwargs={"event_id": event.pk, "ticket_id": pending_offline_ticket.pk})
-    with patch("events.service.ticket_service.lock_tier_then_ticket", side_effect=cancel_then_lock):
+    with patch("events.service.ticket_group.lock_tier_then_ticket", side_effect=cancel_then_lock):
         response = organization_owner_client.post(url, content_type="application/json")
 
     assert response.status_code == 409

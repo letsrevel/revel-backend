@@ -3,8 +3,10 @@
 import pytest
 from ninja.errors import HttpError
 
-from events.models import Ticket
+from accounts.models import RevelUser
+from events.models import Event, Organization, Ticket, TicketTier
 from events.service import ticket_file_service, ticket_guest_name_service
+from events.tests.test_service.group_ticket_helpers import buy_group, lead_and_companions, make_event, make_tier
 
 
 @pytest.mark.django_db
@@ -79,3 +81,41 @@ class TestUpdateGuestName:
         with pytest.raises(HttpError) as exc:
             ticket_guest_name_service.update_guest_name(ticket, "   ")
         assert exc.value.status_code == 400
+
+
+@pytest.mark.django_db
+class TestGroupGuestNames:
+    """A companion of a group (#1770) follows the tier flag, a lead the event flag: the checkout rule."""
+
+    @pytest.mark.parametrize(
+        ("event_requires", "tier_requires", "companion_refused", "lead_refused"),
+        [
+            (True, False, False, True),
+            (False, True, True, False),
+            (True, True, True, True),
+            (False, False, False, False),
+        ],
+    )
+    def test_clearing_a_name(
+        self,
+        organization: Organization,
+        member_user: RevelUser,
+        event_requires: bool,
+        tier_requires: bool,
+        companion_refused: bool,
+        lead_refused: bool,
+    ) -> None:
+        event: Event = make_event(organization)
+        tier = make_tier(event, TicketTier.PaymentMethod.OFFLINE, 2, require_guest_names=tier_requires)
+        lead, companions = lead_and_companions(buy_group(event, tier, member_user))
+        Event.objects.filter(pk=event.pk).update(require_ticket_names=event_requires)
+
+        for member, refused in ((companions[0], companion_refused), (lead, lead_refused)):
+            loaded = Ticket.objects.select_related("event", "tier").get(pk=member.pk)
+            if refused:
+                with pytest.raises(HttpError) as exc:
+                    ticket_guest_name_service.update_guest_name(loaded, "  ")
+                assert exc.value.status_code == 400
+                assert Ticket.objects.get(pk=member.pk).guest_name != ""
+            else:
+                assert ticket_guest_name_service.update_guest_name(loaded, "  ").guest_name == ""

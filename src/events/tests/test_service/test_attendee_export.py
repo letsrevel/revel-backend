@@ -257,12 +257,48 @@ class TestAttendeeExportAttendees:
             "Guest Name",
             "Seat",
             "Payment",
+            "Group",
             "UTM Source",
             "UTM Medium",
             "UTM Campaign",
             "UTM Content",
         ]
         assert headers == expected_headers
+
+    def test_group_column_marks_group_members(
+        self,
+        export_user: RevelUser,
+        att_event: Event,
+        active_ticket: Ticket,
+        free_tier: TicketTier,
+    ) -> None:
+        """Group members share a short group id (#1770); a single ticket and an RSVP leave it blank."""
+        lead = Ticket.objects.create(
+            event=att_event,
+            user=active_ticket.user,
+            tier=free_tier,
+            status=Ticket.TicketStatus.ACTIVE,
+            guest_name="Lead",
+        )
+        Ticket.objects.filter(pk=lead.pk).update(group_id=lead.pk)
+        Ticket.objects.create(
+            event=att_event,
+            user=active_ticket.user,
+            tier=free_tier,
+            status=Ticket.TicketStatus.ACTIVE,
+            guest_name="Companion",
+            group_id=lead.pk,
+        )
+        export = _create_attendee_export(export_user, att_event)
+
+        generate_attendee_export(export.id)
+
+        ws = _load_workbook_from_export(export)["Attendees"]
+        rows = list(ws.iter_rows(min_row=2, values_only=True))
+        by_guest = {row[9]: row[12] for row in rows}
+        assert by_guest["Lead"] == str(lead.pk)[:8]
+        assert by_guest["Companion"] == str(lead.pk)[:8]
+        assert by_guest["Alice Ticker"] in (None, "")
 
     def test_ticket_row_attribution_columns(
         self,

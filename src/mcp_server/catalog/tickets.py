@@ -12,6 +12,11 @@ TIER_NOTICE = (
 PASS_NOTICE = "Creates or changes a series pass that people can buy at once at this price."
 RELEASE_NOTICE = "Releases blocked seats: on an event that is on sale, people can buy them at once."
 PRICE_RULE = "An ONLINE (Stripe) tier needs a price of 1.00 or more."
+# One sentence (the guard allows five): a tier tool adds the group rule to the price rule with a semicolon.
+TIER_RULE = (
+    PRICE_RULE[:-1]
+    + "; people_per_ticket sells one ticket for a group of N (price is per group, capacity counts people)."
+)
 TIER = "`tier_id` is the tier id from list_ticket_tiers."
 CODE = "`code_id` is the discount code id from list_discount_codes."
 
@@ -35,7 +40,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
     write(
         "create_ticket_tier",
         "Create a ticket tier",
-        f"Add a ticket tier to an event. {EVENT} {PRICE_RULE} Needs confirm=true unless sales_paused=true.",
+        f"Add a ticket tier to an event. {EVENT} {TIER_RULE} Needs confirm=true unless sales_paused=true.",
         "create_ticket_tier",
         "POST",
         confirm=unless_true(TIER_NOTICE, "sales_paused"),
@@ -44,7 +49,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
     write(
         "update_ticket_tier",
         "Update a ticket tier",
-        f"Change a ticket tier. Send only what changes. {EVENT} {TIER} {PRICE_RULE} Needs confirm=true unless "
+        f"Change a ticket tier. Send only what changes. {EVENT} {TIER} {TIER_RULE} Needs confirm=true unless "
         "sales_paused=true.",
         "update_ticket_tier",
         "PUT",

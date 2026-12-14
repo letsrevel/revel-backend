@@ -14,6 +14,7 @@ from common.models import TimeStampedModel
 from events.utils import apple_wallet_configured, get_event_timezone, google_wallet_configured
 from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
+from events.utils.ticket_tier_groups import validate_group_tier
 from events.utils.tier_pricing import validate_category_prices
 
 from .membership import MembershipTier, MembershipTierKind
@@ -241,6 +242,18 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         max_length=20,
         db_index=True,
         help_text="How seats are assigned for tickets in this tier.",
+    )
+    people_per_ticket = models.PositiveSmallIntegerField(
+        default=1,
+        db_default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(20)],
+        help_text="People admitted by one ticket of this tier (a group). 1 = one person.",
+    )
+    require_guest_names = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Require a name for every companion of a group ticket at checkout. "
+        "The lead ticket follows the event rule.",
     )
     max_tickets_per_user = models.PositiveIntegerField(
         null=True,
@@ -536,6 +549,7 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         self._validate_invitation_restrictions()
         self._validate_series_pass_rules()
         self._validate_free_price()
+        validate_group_tier(self)
 
     def _validate_free_price(self) -> None:
         """Refuse a FREE tier with a price; only for a new row or a changed price or payment method."""
@@ -713,6 +727,14 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         blank=True,
         related_name="tickets",
         help_text="Set when this ticket was materialized from a series pass purchase.",
+    )
+
+    group_id = models.UUIDField(
+        null=True,
+        blank=True,
+        db_index=True,
+        editable=False,
+        help_text="Shared by the tickets of one group purchase; equals the lead ticket's id. Null for single tickets.",
     )
 
     refund_policy_snapshot = models.JSONField(

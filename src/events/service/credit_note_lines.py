@@ -21,7 +21,7 @@ from uuid import UUID
 from events.models.attendee_invoice import InvoiceLineItemDict
 from events.models.refund import Refund
 from events.models.ticket import Payment
-from events.service.attendee_invoice_lines import ZERO, _build_line_items, _build_refund_line_items
+from events.service.attendee_invoice_lines import ZERO, _build_line_items, _build_refund_line_items, is_group_companion
 from events.utils.vat_category import VatCategory, derive_vat_category
 
 CENT = Decimal("0.01")
@@ -119,6 +119,8 @@ def credit_lines_for_payments(
     exempt_only = _exempt_only(invoice_lines, reverse_charge)
     items: list[InvoiceLineItemDict] = []
     for payment in payments:
+        if is_group_companion(payment.ticket):  # the invoice has one line per group (#1770)
+            continue
         if line := by_payment.get(str(payment.id)):
             items.append(_credit_line(line, line["description"], None, reverse_charge, out_of_scope))
             continue
@@ -145,6 +147,8 @@ def credit_lines_for_refunds(
     items: list[InvoiceLineItemDict] = []
     for row in refund_rows:
         payment = row.payment
+        if is_group_companion(payment.ticket):  # the invoice has one line per group (#1770)
+            continue
         before = refunded.get(payment.id, ZERO)
         refunded[payment.id] = after = before + row.amount
         line = by_payment.get(str(payment.id))

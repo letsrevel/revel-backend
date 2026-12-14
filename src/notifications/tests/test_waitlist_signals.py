@@ -413,3 +413,47 @@ class TestTicketCancellationNotifications:
         call_kwargs = mock_signal.call_args[1]
         assert call_kwargs["user"] == waitlist_user
         assert call_kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
+
+
+@patch("notifications.signals.waitlist.notification_requested.send")
+def test_offline_refund_notifies_the_waitlist_once(
+    mock_signal: MagicMock,
+    public_event: Event,
+    offline_tier: TicketTier,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    regular_user: RevelUser,
+) -> None:
+    """The refund saves the cancelled ticket a second time: that save must not notify again."""
+    from decimal import Decimal
+
+    from events.service.ticket_service import mark_offline_ticket_refunded
+
+    ticket = Ticket.objects.create(
+        guest_name="Paid Guest",
+        event=public_event,
+        user=member_user,
+        tier=offline_tier,
+        status=Ticket.TicketStatus.ACTIVE,
+        price_paid=Decimal("10.00"),
+    )
+    Ticket.objects.create(
+        guest_name="Other Guest",
+        event=public_event,
+        user=nonmember_user,
+        tier=offline_tier,
+        status=Ticket.TicketStatus.ACTIVE,
+    )
+    waitlist_user = RevelUser.objects.create_user(
+        username="refund-waitlist@example.com", email="refund-waitlist@example.com", password="pass"
+    )
+    EventWaitList.objects.create(event=public_event, user=waitlist_user)
+
+    mark_offline_ticket_refunded(ticket, cancelled_by=regular_user)  # the organization's owner
+
+    spot_notices = [
+        c
+        for c in mock_signal.call_args_list
+        if c.kwargs.get("notification_type") == NotificationType.WAITLIST_SPOT_AVAILABLE
+    ]
+    assert len(spot_notices) == 1

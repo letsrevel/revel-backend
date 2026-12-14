@@ -24,6 +24,7 @@ from events.exceptions import (
     TicketAlreadyCancelledError,
 )
 from events.models import Event, Payment, Refund, Ticket, TicketTier
+from events.service import ticket_group
 from events.service.seating.pricing import recorded_or_resolved_price
 from events.utils.currency import to_stripe_amount
 
@@ -218,7 +219,8 @@ def issue_refund_for_ticket(
     """
     from django.db import transaction
 
-    payment = Payment.objects.filter(ticket=ticket).first()
+    # A group (#1770) is refunded as one: its Payment is the lead's, whichever member is given.
+    payment = Payment.objects.filter(ticket_id=ticket_group.lead_id(ticket)).first()
     if payment is None:
         raise NothingToRefundError(str(_("This ticket has no payment to refund.")))
     try:
@@ -282,8 +284,9 @@ def build_refund_context(ticket: Ticket, now: datetime) -> RefundContext:
     ``offline_refund_amount`` and nothing left to refund.
     """
     from events.service.cancellation_service import quote_cancellation
-    from events.service.ticket_service import _is_offline_paid
+    from events.service.offline_payment_state import is_offline_paid
 
+    ticket = ticket_group.lead_of(ticket)  # a group (#1770) reports the lead's money, whichever member is given
     payment_method = TicketTier.PaymentMethod(ticket.tier.payment_method)
     payment = getattr(ticket, "payment", None)
     # Series-pass tickets are excluded: the pass, not the ticket, carries the money (an
@@ -293,7 +296,7 @@ def build_refund_context(ticket: Ticket, now: datetime) -> RefundContext:
         payment is None
         and ticket.held_pass_id is None
         and payment_method != TicketTier.PaymentMethod.ONLINE
-        and (_is_offline_paid(ticket) or ticket.offline_refund_amount is not None)
+        and (is_offline_paid(ticket) or ticket.offline_refund_amount is not None)
     ):
         paid = recorded_or_resolved_price(ticket.tier, ticket.seat, ticket.price_paid)
         refunded = ticket.offline_refund_amount or _ZERO
@@ -462,13 +465,14 @@ def admin_cancel_ticket(
         # row(s) come first, refund or not, so this cancel serializes with every other path that
         # changes the ticket (user cancel, webhooks, reclaim routes). Across the Stripe call only
         # the Payment and its new Refund row are locked; tier and ticket are locked after it.
-        payments = list(Payment.objects.select_for_update(of=("self",)).filter(ticket_id=ticket.pk).order_by("pk"))
+        # A group (#1770) locks the Payment rows of all its members and refunds the lead's.
+        payments = ticket_group.lock_payments(ticket)
         refund_row: Refund | None = None
         if refund_amount is not None and refund_amount > _ZERO:
             # Status is stable here: ticket changes need this Payment lock, except check-in.
-            if Ticket.objects.filter(pk=ticket.pk, status=Ticket.TicketStatus.CANCELLED).exists():
+            if Ticket.objects.filter(pk=ticket_group.lead_id(ticket), status=Ticket.TicketStatus.CANCELLED).exists():
                 raise TicketAlreadyCancelledError
-            payment = payments[0] if payments else None
+            payment = next((p for p in payments if p.ticket_id == ticket_group.lead_id(ticket)), None)
             if payment is None:
                 raise NothingToRefundError(str(_("This ticket has no payment to refund.")))
             refund_row = issue_refund(
@@ -478,12 +482,11 @@ def admin_cancel_ticket(
                 reason=reason or "",
                 source=Refund.Source.ORGANIZER_API,
             )
-        locked_tickets = ticket_service.lock_tier_then_ticket(
-            Ticket.objects.filter(pk=ticket.pk).select_related("tier", "event__organization")
+        locked_ticket, companions = ticket_group.split(
+            ticket_group.lock_members(ticket, "tier", "event__organization"), ticket
         )
-        if not locked_tickets:  # a reclaim deleted the ticket while we waited on the Payment lock
+        if locked_ticket is None:  # a reclaim deleted the ticket while we waited on the Payment lock
             raise TicketAlreadyCancelledError
-        locked_ticket = locked_tickets[0]
         if locked_ticket.status == Ticket.TicketStatus.CANCELLED:
             raise TicketAlreadyCancelledError
         if refund_row is not None:
@@ -493,8 +496,10 @@ def admin_cancel_ticket(
             # request payload, so the notification reports what was actually issued.
             locked_ticket._refund_amount = str(refund_row.amount)  # type: ignore[attr-defined]
             locked_ticket._refund_currency = refund_row.currency  # type: ignore[attr-defined]
-        ticket_service._cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "")
-    return Ticket.objects.full().get(pk=locked_ticket.pk)
+        ticket_service._cancel_offline_ticket_core(
+            locked_ticket, cancelled_by=cancelled_by, reason=reason or "", companions=companions
+        )
+    return Ticket.objects.full().get(pk=ticket.pk)
 
 
 def queue_late_payment_refund_if_captured(payment: Payment | None) -> bool:

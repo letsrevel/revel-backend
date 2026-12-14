@@ -197,6 +197,8 @@ class SeriesPassTierLink(TimeStampedModel):
                 raise DjangoValidationError({"tier": _("Tier currency must match the pass currency.")})
             if self.tier.seat_assignment_mode != TicketTier.SeatAssignmentMode.NONE:
                 raise DjangoValidationError({"tier": _("Assigned-seating tiers cannot back a series pass.")})
+            if self.tier.people_per_ticket > 1:
+                raise DjangoValidationError({"tier": _("Group tickets cannot back a series pass.")})
             if self.tier.price_type == TicketTier.PriceType.PWYC:
                 # A pass has one fixed price; PWYC per-ticket price semantics don't
                 # compose with materialized pass tickets (nothing is paid per ticket).

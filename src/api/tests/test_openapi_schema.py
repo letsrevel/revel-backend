@@ -266,6 +266,12 @@ def test_checkout_series_pass_declares_every_answerable_status() -> None:
         assert declared[(path, "post", status)] == {"ErrorDetail"}, status
 
 
+def test_check_in_declares_the_group_price_conflict() -> None:
+    """A different door price on a group that already has one is a 409 (#1770)."""
+    declared = _declared_error_schemas(lambda s: s == "409")
+    assert declared[("/api/event-admin/{event_id}/tickets/{code}/check-in", "post", "409")] == {"ErrorDetail"}
+
+
 def test_guest_endpoints_declare_the_coded_error_shape() -> None:
     """Guest RSVP/checkout can also refuse with a ``code``-bearing body (#905).
 

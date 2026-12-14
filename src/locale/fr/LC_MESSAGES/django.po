@@ -9788,3 +9788,49 @@ msgid "%(counter)s new draft event is waiting to be published for <b>%(series)s<
 msgid_plural "%(counter)s new draft events are waiting to be published for <b>%(series)s</b>"
 msgstr[0] "%(counter)s nouvel événement en brouillon attend d'être publié pour <b>%(series)s</b>"
 msgstr[1] "%(counter)s nouveaux événements en brouillon attendent d'être publiés pour <b>%(series)s</b>"
+
+msgid "A tier linked to a series pass cannot sell group tickets."
+msgstr "Un type de billet lié à un pass de série ne peut pas vendre de billets de groupe."
+
+msgid "Group tickets cannot back a series pass."
+msgstr "Les billets de groupe ne peuvent pas servir de base à un pass de série."
+
+msgid "Group tickets cannot be listed externally."
+msgstr "Les billets de groupe ne peuvent pas être listés sur une plateforme externe."
+
+msgid "Group tickets cannot be sold at the box office."
+msgstr "Les billets de groupe ne peuvent pas être vendus à la billetterie."
+
+msgid "Group tickets cannot grant a day membership."
+msgstr "Les billets de groupe ne peuvent pas donner une adhésion d'un jour."
+
+msgid "Group tickets cannot use assigned seating."
+msgstr "Les billets de groupe ne peuvent pas utiliser de places attribuées."
+
+msgid "Group tickets cannot use category prices."
+msgstr "Les billets de groupe ne peuvent pas utiliser de prix par catégorie."
+
+msgid "The group size cannot change after the first sale."
+msgstr "La taille du groupe ne peut plus changer après la première vente."
+
+msgid "The group size is above the event's limit of tickets per user."
+msgstr "La taille du groupe dépasse la limite de billets par utilisateur de l'événement."
+
+msgid "The limit is lower than the group size of a ticket tier of this event."
+msgstr "La limite est inférieure à la taille de groupe d'un type de billet de cet événement."
+
+msgid "The total quantity must be a multiple of the group size."
+msgstr "La quantité totale doit être un multiple de la taille du groupe."
+
+msgid "This ticket tier requires a name for every person in the group."
+msgstr "Ce type de billet exige un nom pour chaque personne du groupe."
+
+#, python-brace-format
+msgid "Tickets of this tier are sold in groups of {n}."
+msgstr "Les billets de ce type sont vendus par groupes de {n}."
+
+msgid "The group's price was already recorded at check-in."
+msgstr "Le prix du groupe a déjà été enregistré à l'enregistrement."
+
+msgid "The group total is required: this group has no recorded price yet."
+msgstr "Le total du groupe est requis : aucun prix n'est encore enregistré pour ce groupe."

@@ -79,7 +79,8 @@ def snapshot_holders(user: "RevelUser", kept: KeptHoldings) -> None:
     name = (user.preferred_name or user.get_full_name()).strip()[:255]
     tickets = Ticket.objects.filter(pk__in=kept.ticket_ids)
     tickets.update(holder_email=user.email)
-    unnamed = tickets.filter(guest_name="")
+    # A group companion (#1770) is not the buyer: its blank name stays blank.
+    unnamed = tickets.filter(guest_name="").filter(Q(group_id__isnull=True) | Q(group_id=F("pk")))
     organization_ids = set(unnamed.values_list("event__organization_id", flat=True))
     known_to = [organization_id for organization_id in organization_ids if is_known_holder_id(organization_id, user.pk)]
     unnamed.filter(event__organization_id__in=known_to).update(guest_name=name)
