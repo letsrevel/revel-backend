@@ -29,6 +29,7 @@ class IntegrationErrorCode(StrEnum):
     TIER_GRANTS_MEMBERSHIP = "tier_grants_membership"
     TIER_PURCHASE_RESTRICTED = "tier_purchase_restricted"
     TIER_SEATED = "tier_seated"
+    TIER_GROUP = "tier_group"
     TIER_OFFLINE_PAYMENT = "tier_offline_payment"
     TIER_NO_CAPACITY = "tier_no_capacity"
     TIER_CURRENCY_MISMATCH = "tier_currency_mismatch"

@@ -125,6 +125,7 @@ class TicketTierSchema(ModelSchema):
     price: Decimal
     currency: str
     total_available: int | None
+    groups_available: int | None
     restricted_to_membership_tiers: list[MembershipTierSchema] | None = None
     excluded_membership_tiers: list[MembershipTierSchema] | None = None
     seat_assignment_mode: TicketTier.SeatAssignmentMode
@@ -159,6 +160,8 @@ class TicketTierSchema(ModelSchema):
             "manual_payment_instructions",
             "seat_assignment_mode",
             "max_tickets_per_user",
+            "people_per_ticket",
+            "require_guest_names",
             "display_order",
             "allow_user_cancellation",
             "cancellation_deadline_hours",
@@ -204,6 +207,14 @@ class TicketTierSchema(ModelSchema):
         if obj.total_available is None:
             return t.cast(int, remaining)
         return min(t.cast(int, obj.total_available), t.cast(int, remaining))
+
+    @staticmethod
+    def resolve_groups_available(obj: t.Any, context: t.Any) -> int | None:
+        """Whole groups still on sale: ``total_available // people_per_ticket`` (None when unlimited or hidden)."""
+        if isinstance(obj, TicketTierSchema):
+            return obj.groups_available
+        available = TicketTierSchema.resolve_total_available(obj, context)
+        return None if available is None else available // obj.people_per_ticket
 
     @staticmethod
     def resolve_effective_check_in_opens_at(obj: t.Any) -> datetime | None:
@@ -347,6 +358,8 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
     # Venue/seating configuration
     seat_assignment_mode: TicketTier.SeatAssignmentMode = TicketTier.SeatAssignmentMode.NONE
     max_tickets_per_user: int | None = None
+    people_per_ticket: int = Field(default=1, ge=1, le=20)
+    require_guest_names: bool = False
     venue_id: UUID | None = None
     sector_id: UUID | None = None
     category_prices: CategoryPriceMap | None = Field(
@@ -429,6 +442,8 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
     # Venue/seating configuration
     seat_assignment_mode: TicketTier.SeatAssignmentMode | None = None
     max_tickets_per_user: int | None = None
+    people_per_ticket: int | None = Field(default=None, ge=1, le=20)  # omitted/null keeps
+    require_guest_names: bool | None = None  # omitted/null keeps
     venue_id: UUID | None = None
     sector_id: UUID | None = None
     category_prices: CategoryPriceMap | None = Field(
@@ -492,6 +507,7 @@ def _clamp_to_event(total_available: int | None, remaining: int | None) -> int |
 class TicketTierDetailSchema(ModelSchema):
     event_id: UUID
     total_available: int | None = None
+    groups_available: int | None = None
     capped_by_event: bool = False
     restricted_to_membership_tiers: list[MembershipTierSchema] | None = None
     excluded_membership_tiers: list[MembershipTierSchema] | None = None
@@ -539,6 +555,8 @@ class TicketTierDetailSchema(ModelSchema):
             "excluded_membership_tiers",
             "seat_assignment_mode",
             "max_tickets_per_user",
+            "people_per_ticket",
+            "require_guest_names",
             "display_order",
             "vat_rate",
             "allow_user_cancellation",
@@ -555,6 +573,14 @@ class TicketTierDetailSchema(ModelSchema):
         if isinstance(obj, TicketTierDetailSchema):
             return obj.total_available
         return _clamp_to_event(obj.total_available, getattr(obj, "event_remaining_capacity", None))
+
+    @staticmethod
+    def resolve_groups_available(obj: t.Any) -> int | None:
+        """Whole groups still on sale: ``total_available // people_per_ticket`` (None when unlimited)."""
+        if isinstance(obj, TicketTierDetailSchema):
+            return obj.groups_available
+        available = TicketTierDetailSchema.resolve_total_available(obj)
+        return None if available is None else available // obj.people_per_ticket
 
     @staticmethod
     def resolve_capped_by_event(obj: t.Any) -> bool:

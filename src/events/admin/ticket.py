@@ -159,6 +159,7 @@ class TicketAdmin(
     readonly_fields = [
         "id",
         "holder_email",  # written only by the account erasure (#1476)
+        "group_id",  # set by the group checkout (#1770)
         "checked_in_at",
         "checked_in_by",
         "price_paid",
@@ -181,7 +182,7 @@ class TicketAdmin(
     date_hierarchy = "created_at"
 
     fieldsets = [
-        (None, {"fields": ["id", "event", "user", "guest_name", "holder_email", "status", "tier"]}),
+        (None, {"fields": ["id", "event", "user", "guest_name", "holder_email", "status", "tier", "group_id"]}),
         ("Seating", {"fields": ["venue", "sector", "seat"]}),
         (
             "Payment & Discounts",

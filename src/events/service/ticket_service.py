@@ -409,6 +409,9 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 
 
+GROUP_FIELDS = ("people_per_ticket", "require_guest_names")  # non-null columns
+
+
 def _drop_null_category_prices(payload_dict: dict[str, t.Any]) -> None:
     """Remove an explicit-null ``category_prices`` from a dumped tier payload, in place.
 
@@ -514,6 +517,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
+    payload_dict = {k: v for k, v in payload_dict.items() if v is not None or k not in GROUP_FIELDS}  # null = keep
     # After the tier lock, before the write: a venue or sector delete must not slip in under the new link (#1814).
     venue_service.lock_venue_link(
         tier.event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")

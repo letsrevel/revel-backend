@@ -340,3 +340,15 @@ def test_nearest_city_picks_closest_within_radius_only() -> None:
     assert mapper.nearest_city(lat, lon) == near
     assert mapper.nearest_city(lat - 0.3, lon) == near  # 0.4° (~44 km) from Near
     assert mapper.nearest_city(lat - 0.4, lon) is None  # 0.5° (~56 km) from Near
+
+
+def test_group_tier_is_skipped_with_its_own_code(clean_event: Event) -> None:
+    Event.objects.filter(pk=clean_event.pk).update(max_tickets_per_user=None)  # the default cap of 1 refuses a group
+    clean_event.refresh_from_db()
+    _tier(clean_event, "Table of 4", people_per_ticket=4, total_quantity=20)
+    _tier(clean_event, "OK")
+    mapped = mapper.map_event(clean_event, remote_paused={}, remote_tier_ids={})
+    assert [m.remote.name for m in mapped.tiers] == ["OK"]
+    assert {e.tier_name: e.code for e in mapped.report if e.scope == "tier"} == {
+        "Table of 4": IntegrationErrorCode.TIER_GROUP
+    }
