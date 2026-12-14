@@ -1,0 +1,98 @@
+"""Group tickets (#1770): a check-in of a PENDING member confirms the group and checks in only that person."""
+
+from decimal import Decimal
+
+import pytest
+
+from accounts.models import RevelUser
+from events.models import Event, Organization, Ticket, TicketTier
+from events.service.check_in_service import check_in_ticket
+from events.tests.test_service.group_ticket_helpers import (
+    PRICE,
+    buy_group,
+    lead_and_companions,
+    make_event,
+    make_tier,
+)
+
+pytestmark = pytest.mark.django_db
+
+ZERO = Decimal("0.00")
+
+
+@pytest.fixture
+def event(organization: Organization) -> Event:
+    return make_event(organization)
+
+
+def _status_by_id(tickets: list[Ticket]) -> dict[object, str]:
+    return dict(Ticket.objects.filter(pk__in=[tk.pk for tk in tickets]).values_list("pk", "status"))
+
+
+@pytest.mark.parametrize("scan", ["lead", "companion"])
+def test_scanning_a_pending_member_confirms_the_group_and_checks_in_only_that_person(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser, scan: str
+) -> None:
+    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+    lead, companions = lead_and_companions(tickets)
+    scanned = lead if scan == "lead" else companions[1]
+    assert {tk.status for tk in tickets} == {Ticket.TicketStatus.PENDING}
+
+    result = check_in_ticket(event, scanned.pk, organization_owner_user)
+
+    assert result.pk == scanned.pk
+    expected = {tk.pk: Ticket.TicketStatus.ACTIVE for tk in tickets}
+    expected[scanned.pk] = Ticket.TicketStatus.CHECKED_IN
+    assert _status_by_id(tickets) == expected
+    assert Ticket.objects.get(pk=lead.pk).price_paid == PRICE
+    assert {Ticket.objects.get(pk=c.pk).price_paid for c in companions} == {ZERO}
+    assert Ticket.objects.filter(group_id=lead.pk, checked_in_at__isnull=False).count() == 1
+
+
+def test_a_pwyc_price_typed_at_the_door_lands_on_the_lead(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    tier = make_tier(
+        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
+    )
+    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    lead, companions = lead_and_companions(tickets)
+    Ticket.objects.filter(pk=lead.pk).update(price_paid=None)
+
+    check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("12.50"))
+
+    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("12.50")
+    assert Ticket.objects.get(pk=companions[0].pk).price_paid == ZERO
+    assert Ticket.objects.get(pk=lead.pk).status == Ticket.TicketStatus.ACTIVE
+
+
+def test_an_active_group_checks_in_one_person_at_a_time(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.FREE, price=Decimal("0.00")), member_user)
+    lead, companions = lead_and_companions(tickets)
+
+    check_in_ticket(event, companions[0].pk, organization_owner_user)
+
+    states = _status_by_id(tickets)
+    assert states[companions[0].pk] == Ticket.TicketStatus.CHECKED_IN
+    assert [s for pk, s in states.items() if pk != companions[0].pk] == [Ticket.TicketStatus.ACTIVE] * 2
+
+
+def test_at_the_door_group_counts_as_paid_when_only_a_companion_checks_in(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """At the door, payment is the check-in; the lead (who carries the price) may not be the one who came."""
+    from events.service.ticket_service import _is_offline_paid, offline_paid_q
+
+    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user)
+    lead, companions = lead_and_companions(tickets)
+    assert not _is_offline_paid(lead)
+    assert not Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()
+
+    check_in_ticket(event, companions[0].pk, organization_owner_user)
+    lead.refresh_from_db()
+
+    assert lead.status == Ticket.TicketStatus.ACTIVE
+    assert _is_offline_paid(lead)
+    assert Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()

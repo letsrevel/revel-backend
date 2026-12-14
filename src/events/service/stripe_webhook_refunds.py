@@ -751,6 +751,11 @@ class TicketRefundHandlersMixin:
                 if str(p.ticket_id) == metadata_ticket_id:
                     return [p]
 
+        # A group (#1770) has one Payment per person: the lead's holds the whole price and each companion's is
+        # 0.00. A 0.00 Payment can take no refund, so it is never a candidate (it would only make the match
+        # ambiguous). A single ticket never has a 0.00 Payment on an intent, so this changes nothing for it.
+        candidates = [p for p in candidates if p.amount > 0] or candidates
+
         # Branch 2.5: a single-Payment intent — any refund on it belongs to that payment,
         # whatever the amount (covers partial dashboard refunds). Guarded on status: a
         # fully-REFUNDED payment has no "remaining" amount to unambiguously absorb, so a

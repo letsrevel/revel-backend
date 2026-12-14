@@ -25,7 +25,7 @@ from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, 
 from events.service import day_membership_service
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
-from events.service.ticket_service import lock_tier_then_ticket
+from events.service.ticket_service import confirm_ticket_payment, lock_tier_then_ticket
 from webhooks.service import org_events
 
 
@@ -221,6 +221,11 @@ def check_in_ticket(
     if is_pwyc_offsite and price_paid is None and ticket.price_paid is None:
         raise HttpError(400, str(_("Price paid is required for Pay What You Can tickets without a recorded payment.")))
 
+    # A PENDING member of a group (#1770) confirms the whole group first, as the organizer's confirm does. The lead
+    # holds the money, so a typed price goes to the lead there. Then only this person is checked in.
+    group_pending = ticket.group_id is not None and ticket.status == Ticket.TicketStatus.PENDING
+    confirm_price, price_paid = (price_paid, None) if group_pending else (None, price_paid)
+
     update_fields = ["status", "checked_in_at", "checked_in_by"]
     if is_pwyc_offsite and price_paid is not None:
         ticket.price_paid = price_paid
@@ -229,6 +234,8 @@ def check_in_ticket(
     # The status above was read without a lock. Lock in the global order (docs/engineering-notes.md,
     # "Lock order"), read the status again and check it before the write. No network calls in here.
     with transaction.atomic():
+        if group_pending:
+            confirm_ticket_payment(ticket, price_paid=confirm_price)
         list(
             Payment.objects.select_for_update(of=("self",))
             .filter(ticket_id=ticket.pk)
