@@ -165,17 +165,23 @@ def _assert_group_door_price(price_paid: Decimal | None, lead: Ticket, companion
         raise HttpError(409, str(_("The group's price was already recorded at check-in.")))
 
 
-def _lock_for_check_in(ticket: Ticket, price_paid: Decimal | None) -> Ticket | None:
+def _lock_for_check_in(ticket: Ticket, price_paid: Decimal | None, *, price_required: bool) -> Ticket | None:
     """Lock the scanned ticket in the global order; a group member locks its whole group (#1770).
 
     Copies the locked status (and, for a group member, the locked price) onto ``ticket``: our instance carries
     the annotations, and another scan may have changed the row while we waited.
+
+    Args:
+        ticket: The scanned ticket, read without a lock.
+        price_paid: The price typed at the scan, if any.
+        price_required: The tier takes a door-typed price (PWYC offline or at the door).
 
     Returns:
         The group's locked lead, or None for a single ticket.
 
     Raises:
         Http404: The ticket (or its group's lead) is gone.
+        HttpError: 400 when a group needs its total and neither the scan nor the lead has one.
     """
     if ticket.group_id is None:
         list(
@@ -196,6 +202,9 @@ def _lock_for_check_in(ticket: Ticket, price_paid: Decimal | None) -> Ticket | N
     if member is None:
         raise Http404("Ticket not found.")
     _assert_group_door_price(price_paid, lead, companions)
+    if price_required and price_paid is None and lead.price_paid is None:
+        # A companion's own 0.00 is not the group's price: the group total lives on the lead (#1770).
+        raise HttpError(400, str(_("The group total is required: this group has no recorded price yet.")))
     ticket.status = member.status
     ticket.price_paid = member.price_paid  # another member's scan may have recorded the group's price meanwhile
     return lead
@@ -278,7 +287,7 @@ def check_in_ticket(
     # A member of a group (#1770) locks the whole group: the confirm below locks it again, and a lock on
     # this ticket alone would break the pk order of the group's rows.
     with transaction.atomic():
-        group_lead = _lock_for_check_in(ticket, price_paid)
+        group_lead = _lock_for_check_in(ticket, price_paid, price_required=is_pwyc_offsite)
         _ensure_status_allows_check_in(ticket)
         was_pending = ticket.status == Ticket.TicketStatus.PENDING
 

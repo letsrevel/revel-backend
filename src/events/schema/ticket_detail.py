@@ -128,6 +128,8 @@ class AdminTicketSchema(ModelSchema):
     seat: MinimalSeatSchema | None = None
     membership: MinimalOrganizationMemberSchema | None = None
     price_paid: Decimal | None = None
+    # The group's price (#1770): the lead's ``price_paid``, ``None`` for a single ticket. A companion's own is 0.00.
+    group_price_paid: Decimal | None = None
     discount_code: TicketDiscountCodeSchema | None = None
     discount_amount: Decimal | None = None
     offline_refund_amount: Decimal | None = None
@@ -180,6 +182,17 @@ class AdminTicketSchema(ModelSchema):
     def resolve_membership_record(obj: Ticket) -> dict[str, t.Any] | None:
         """From the ``with_membership_record()`` annotation."""
         return t.cast("dict[str, t.Any] | None", obj.membership_record_data)  # type: ignore[attr-defined]
+
+    @staticmethod
+    def resolve_group_price_paid(obj: Ticket) -> Decimal | None:
+        """From ``Ticket.objects.with_group_price()`` when annotated; else one query for a companion."""
+        if obj.group_id is None:
+            return None
+        if "group_price_paid" in obj.__dict__:
+            return t.cast("Decimal | None", obj.__dict__["group_price_paid"])
+        if obj.group_id == obj.pk:
+            return obj.price_paid
+        return Ticket.objects.filter(pk=obj.group_id).values_list("price_paid", flat=True).first()
 
     @staticmethod
     def resolve_invoice_skipped(obj: Ticket) -> bool:

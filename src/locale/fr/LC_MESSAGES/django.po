@@ -9831,3 +9831,6 @@ msgstr "Les billets de ce type sont vendus par groupes de {n}."
 
 msgid "The group's price was already recorded at check-in."
 msgstr "Le prix du groupe a déjà été enregistré à l'enregistrement."
+
+msgid "The group total is required: this group has no recorded price yet."
+msgstr "Le total du groupe est requis : aucun prix n'est encore enregistré pour ce groupe."

@@ -93,6 +93,14 @@ class TicketQuerySet(models.QuerySet["Ticket"]):
         )[:1]
         return self.annotate(membership_record_data=Subquery(record))
 
+    def with_group_price(self) -> t.Self:
+        """Annotate ``group_price_paid``: the ``price_paid`` of the ticket's group lead (#1770), ``None`` if single.
+
+        One correlated subquery, so a list costs the same number of queries with or without groups.
+        """
+        lead = self.model.objects.filter(pk=OuterRef("group_id")).values("price_paid")[:1]
+        return self.annotate(group_price_paid=Subquery(lead))
+
     def with_org_membership(self, organization_id: UUID) -> t.Self:
         """Prefetch user's membership for a specific organization."""
         return self.prefetch_related(

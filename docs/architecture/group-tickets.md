@@ -79,6 +79,7 @@ A route that gets any member id works on the lead, then copies the result to the
 - Checking in a PENDING member confirms the whole group first. Then only that person is checked in. The locked status decides this.
 - A price typed at check-in is the group total and always goes to the lead. A companion keeps 0.00.
 - The first check-in of the group records that price. A later scan can repeat it but not change it (409). The organizer can still correct the lead's price.
+- PWYC offline or at-the-door group: while the lead has no price, every check-in must send the group total, on any member (400). A companion's scan gets "The group total is required"; the lead's own scan gets the PWYC "price paid is required" message of a single ticket. A companion's own `0.00` does not count as the group's price. The member-card scan goes through the same check-in, and it checks in only a holder of exactly one ticket, so it never checks in a group member.
 - An at-the-door group counts as paid when any member is checked in.
 
 ## Invoices, emails, exports, webhooks
@@ -86,6 +87,7 @@ A route that gets any member id works on the lead, then copies the result to the
 - One invoice line and one credit note line per group.
 - One purchase email per group: the lead's email, with the PDF of every member.
 - The ticket schemas and the `ticket.cancelled` webhook payload carry `group_id`.
+- The admin ticket schemas (`AdminTicketSchema`, `AdminTicketDetailSchema`) carry `group_price_paid`: the lead's `price_paid` on every member, `null` for a single ticket. The list and detail routes annotate it (`Ticket.objects.with_group_price()`, one subquery); other routes read it with one query per companion.
 - The attendee export has a Group column: the first 8 characters of `group_id`.
 
 ## v1 limits
