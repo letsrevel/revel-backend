@@ -209,4 +209,3 @@ class TestSingleTicketCreatedContext:
         else:
             assert ctx["group_size"] == 2
             assert ctx["group_member_names"] == ["Friend"]
-
