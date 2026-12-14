@@ -197,6 +197,7 @@ def emit_ticket_cancelled(
             source=source,
             refund_amount=refund_amount,
             currency=currency,
+            group_id=str(ticket.group_id) if ticket.group_id else None,
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
             **_who(ticket.user, ticket.created_at, event.organization if _staff_sold(ticket) else None),
         ),

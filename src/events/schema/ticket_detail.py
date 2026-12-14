@@ -155,6 +155,7 @@ class AdminTicketSchema(ModelSchema):
             "discount_amount",
             "offline_refund_amount",
             "sale_source",
+            "group_id",
         ]
 
     @staticmethod
@@ -248,6 +249,7 @@ class UserTicketSchema(ModelSchema):
             "seat",
             "price_paid",
             "discount_amount",
+            "group_id",
         ]
 
     @staticmethod

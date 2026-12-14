@@ -154,6 +154,7 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
         "Guest Name",
         "Seat",
         "Payment",
+        "Group",
         "UTM Source",
         "UTM Medium",
         "UTM Campaign",
@@ -188,6 +189,8 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
                 sanitize_cell(ticket.guest_name or ""),
                 seat_label,
                 payment.status if payment else (ticket.tier.payment_method if ticket.tier else ""),
+                # Group tickets (#1770): members share the lead's id; the first 8 characters tell groups apart.
+                str(ticket.group_id)[:8] if ticket.group_id else "",
                 *(sanitize_cell(attribution.get(key, "")) for key in _ATTRIBUTION_KEYS),
             ]
         )
@@ -201,6 +204,7 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
                 sanitize_cell(rsvp.user.pronouns) if rsvp_known else "",
                 "RSVP",
                 _RSVP_STATUS_DISPLAY.get(rsvp.status, rsvp.status) if rsvp.status else "",
+                "",
                 "",
                 "",
                 "",

@@ -202,6 +202,17 @@ class TestTicketSold:
             assert "Typed By Buyer" not in str(event.payload)
             assert event.payload["attendee_name"] == ticket.user.get_display_name()
 
+    def test_a_group_ticket_cancellation_carries_the_group_id(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        lead = ticket_factory(tier=tier_factory())
+        Ticket.objects.filter(pk=lead.pk).update(group_id=lead.pk)
+        companion = ticket_factory(tier=lead.tier, group_id=lead.pk)
+        single = ticket_factory(tier=lead.tier)
+        for ticket in (companion, single):
+            org_events.emit_ticket_cancelled(ticket, "user")
+        assert [e.payload["group_id"] for e in _events("ticket.cancelled")] == [str(lead.pk), None]
+
     def test_an_email_shaped_name_is_dropped(
         self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
     ) -> None:

@@ -231,6 +231,28 @@ def _build_ics_attachment(ticket: Ticket | None, event_id: str) -> dict[str, t.A
     return _generate_ics_attachment(event, False) if event else None
 
 
+def _companion_pdf_attachments(lead: Ticket) -> dict[str, t.Any]:
+    """The PDFs of the other people of a group, for the one purchase email sent for the lead (#1770).
+
+    A group sends one email per purchase, not one per person; each person still gets a ticket PDF
+    of their own (``ticket-2.pdf``, ...). Empty for a single ticket or a companion.
+    """
+    if lead.group_id != lead.pk:
+        return {}
+    companions = (
+        Ticket.objects.full()
+        .filter(group_id=lead.pk)
+        .exclude(pk=lead.pk)
+        .exclude(status=Ticket.TicketStatus.CANCELLED)
+        .order_by("created_at", "pk")
+    )
+    attachments: dict[str, t.Any] = {}
+    for number, companion in enumerate(companions, start=2):
+        if (result := _generate_pdf_attachment(companion)) is not None:
+            attachments[f"ticket-{number}.pdf"] = result[0]
+    return attachments
+
+
 def _build_ticket_attachments(
     ticket_id: str | None,
     event_id: str | None,
@@ -267,6 +289,7 @@ def _build_ticket_attachments(
         pdf_result = _generate_pdf_attachment(ticket)
         if pdf_result is not None:
             attachments["ticket.pdf"], pdf_bytes = pdf_result
+        attachments.update(_companion_pdf_attachments(ticket))
 
     if include_ics and (ics := _build_ics_attachment(ticket, event_id)):
         attachments["event.ics"] = ics

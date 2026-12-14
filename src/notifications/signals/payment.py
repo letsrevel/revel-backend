@@ -84,6 +84,8 @@ def _send_payment_confirmation(payment: Payment) -> None:
         return  # Series pass tickets get one pass-level notification (see notifications/signals/series_pass.py)
     if ticket.status == Ticket.TicketStatus.CANCELLED:
         return  # a late payment on a cancelled ticket is refunded, not confirmed (#1459)
+    if ticket.group_id is not None and ticket.group_id != ticket.pk:
+        return  # One confirmation per group, sent for the lead's payment (#1770)
 
     event = ticket.event
 
