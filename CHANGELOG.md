@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Single sign-on on organization custom domains (#1891). A visitor can sign in with the OIDC provider on a custom domain. The user first confirms the destination on the main site, and the session is bound to that domain. Staff and superuser accounts must sign in on the main site. The frontend part is letsrevel/revel-frontend#1478.
+
+### Changed
+
+- OAuth app consent and registration, invitation-link creation, webhook destination secrets and Telegram linking now require signing in on the main site (a session started on a custom domain gets 403 `tenant_session`) (#1891).
+
 ## [3.17.0] - 2026-12-14
 
 ### Fixed

@@ -9,7 +9,7 @@ Revel's API authenticates first-party clients with short-lived **JWT access toke
 | Access | 1 hour | `ACCESS_TOKEN_LIFETIME_HOURS` |
 | Refresh | 30 days | `REFRESH_TOKEN_LIFETIME_DAYS` |
 
-Tokens are HS256 JWTs signed with `SECRET_KEY` (see [Key rotation](#key-rotation)), with the audience from `JWT_AUDIENCE`. The API returns both tokens in the response body; the web frontend keeps the access token in memory only and stores the refresh token in an httpOnly cookie set by its own server. The backend never puts a JWT in a cookie (its only auth-flow cookie is the short-lived OIDC `state`).
+Tokens are HS256 JWTs signed with `SECRET_KEY` (see [Key rotation](#key-rotation)), with the audience from `JWT_AUDIENCE`. The API returns both tokens in the response body; the web frontend keeps the access token in memory only and stores the refresh token in an httpOnly cookie set by its own server. The backend never puts a JWT in a cookie (its only auth-flow cookies are the short-lived OIDC `state` and, for sign-in on a custom domain, `oidc_confirm`).
 
 `POST /api/auth/refresh` **rotates** the refresh token on every use: the presented token is blacklisted and a new pair is issued. Rotation is implemented in `accounts/service/token_refresh.py`, not by ninja-jwt's stock view.
 
@@ -107,6 +107,8 @@ Revel is an OIDC relying party ([ADR-0016](../adr/0016-oidc-relying-party.md)). 
 
 A verified existing account is linked without any of this.
 
+**On a custom domain.** OIDC sign-in can also start on an organization's custom domain (`return_host`). The callback then goes to a platform confirm page, not to the tenant. The user confirms the destination there. The tenant gets a single-use hand-off token (about 60 seconds), and the session is bound to that host. The `oidc_confirm` HttpOnly cookie (path `/api/auth/oidc`) binds the confirm step to the browser. Staff and superuser accounts cannot use this flow. See [SSO on custom domains](white-label.md#sso-on-custom-domains).
+
 ## Unverified accounts
 
 Until its email is verified, nothing proves an account belongs to the person who set its password, 2FA or profile, and an unauthenticated request must never change what such an account stores.
@@ -136,6 +138,7 @@ Every sign-in that issues tokens asks for the TOTP code when 2FA is on:
 
 - `POST /auth/token/pair` answers `{"type": "otp", "token": ...}`. The client finishes at `POST /auth/token/pair/otp`.
 - `POST /auth/oidc/exchange` answers `{"type": "otp", "token": ..., "return_url": ...}`. The client finishes at `POST /auth/token/pair/otp`. A wrong code burns the temporary token, so the user starts the OIDC sign-in again.
+  On a custom domain the temporary token has type `totp-access-tenant`, and `POST /auth/token/pair/otp` binds the session to its host. See [SSO on custom domains](white-label.md#sso-on-custom-domains).
 - `POST /account/verify` and `POST /account/email-change-confirm` answer `token: {"type": "otp", "token": ...}` instead of a token pair.
 
 Enabling or disabling 2FA (`POST /otp/verify`, `POST /otp/disable`) needs the account `password` in the payload. An account with no usable password gets `400` and must set a password first. A wrong password gets `400`. After 5 wrong passwords the account is locked for 15 minutes: the answer is `429` with `{"detail", "code": "password_locked"}` and a `Retry-After` header (`accounts/service/totp_settings.py`). The state is two cache keys, like the TOTP lock, and `DISABLE_THROTTLING` does not turn it off. Disable checks the TOTP code first, then the password.
