@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-14
+
 ### Fixed
 
 - A data migration repeats the move of `private` organizations to `members-only`, for any row written after the first run (#1886).
