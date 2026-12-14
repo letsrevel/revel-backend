@@ -18,6 +18,7 @@ from events.exceptions import StripeRefundFailed as StripeRefundFailed
 from events.models import Payment, Refund, Ticket, TicketTier
 from events.models.ticket import CancellationBlockReason, CancellationSource
 from events.service import discount_code_service, ticket_group
+from events.service.offline_payment_state import record_offline_payment_kept
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.refund_policy import RefundPolicy, validate_refund_policy
 from webhooks.service import org_events
@@ -282,6 +283,7 @@ def build_cancellation_preview(ticket: Ticket, now: datetime) -> CancellationPre
     Returns:
         A ``CancellationPreview`` with per-window breakdown and current quote.
     """
+    ticket = ticket_group.lead_of(ticket)  # a group (#1770) shows the lead's money, whichever member is given
     quote = quote_cancellation(ticket, now)
     policy = _load_snapshot(ticket)
     gross = _ticket_amount(ticket)
@@ -518,8 +520,6 @@ def _finalize_cancellation(
     if refund_amount > _ZERO:
         locked_ticket._refund_amount = str(refund_amount)  # type: ignore[attr-defined]
         locked_ticket._refund_currency = currency  # type: ignore[attr-defined]
-
-    from events.service.ticket_service import record_offline_payment_kept
 
     record_offline_payment_kept(locked_ticket)
     was_pending = locked_ticket.status == Ticket.TicketStatus.PENDING

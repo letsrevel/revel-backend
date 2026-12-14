@@ -15,6 +15,7 @@ from events.schema import TicketPurchaseItem
 from events.service import guest as guest_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from events.service.batch_ticket_service.context import assert_group_names
+from events.service.discount_code_service import validate_cart_discount
 from events.service.seating import box_office
 from events.service.stripe_webhooks import StripeEventHandler
 from events.tests.test_series_pass.test_backfill import _completed_checkout_event
@@ -173,6 +174,38 @@ class TestDiscount:
 
         code.refresh_from_db()
         assert code.times_used == 1
+        with pytest.raises(HttpError) as exc:  # the second group finds the single use gone
+            _buy(event, tier, member_user, 3, discount_code=code)
+        assert exc.value.status_code == 400
+        code.refresh_from_db()
+        assert code.times_used == 1
+        assert Ticket.objects.filter(tier=tier).count() == 3
+
+    def test_cart_pre_check_counts_groups_not_people(
+        self, event: Event, member_user: RevelUser, organization: Organization
+    ) -> None:
+        """A group of 3 under the default one use per buyer passes the pre-check, as checkout counts one use."""
+        tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 3)
+        code = DiscountCode.objects.create(
+            code="ONE",
+            organization=organization,
+            discount_type=DiscountCode.DiscountType.PERCENTAGE,
+            discount_value=Decimal("25.00"),
+            currency="EUR",
+            is_active=True,
+        )
+        assert code.max_uses_per_user == 1
+        groups = [CartGroup(tier=tier, items=_items(3))]
+
+        validated, tier_ids = validate_cart_discount("ONE", event, groups, member_user)
+
+        assert tier_ids == {tier.pk}
+        _buy(event, tier, member_user, 3, discount_code=validated)
+        code.refresh_from_db()
+        assert code.times_used == 1
+        with pytest.raises(HttpError) as exc:
+            validate_cart_discount("ONE", event, groups, member_user)
+        assert exc.value.status_code == 400
 
 
 class TestShapeAndLimits:
@@ -200,8 +233,12 @@ class TestShapeAndLimits:
     def test_tier_cap_refuses_two_groups_at_once(self, event: Event, member_user: RevelUser) -> None:
         tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 2, max_tickets_per_user=1)
 
-        with pytest.raises(HttpError):
+        with pytest.raises(HttpError) as exc:
             _buy(event, tier, member_user, 4)
+
+        assert exc.value.status_code == 400
+        assert "more ticket(s) for this tier" in exc.value.message
+        assert not Ticket.objects.filter(tier=tier).exists()
 
     def test_remaining_tickets_is_reported_in_places(self, event: Event, member_user: RevelUser) -> None:
         tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 2, max_tickets_per_user=2)
@@ -221,6 +258,33 @@ class TestShapeAndLimits:
             _buy(event, tier, member_user, 2)
         assert exc.value.status_code == 400
         assert "1 more ticket" in exc.value.message
+
+    def test_a_group_size_changed_before_the_lock_is_refused(self, event: Event, member_user: RevelUser) -> None:
+        """The size is re-checked on the LOCKED tier: the pre-lock instance still says 2, the row now says 3."""
+        tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 2)
+        service = BatchTicketService(event, tier, member_user)
+        TicketTier.objects.filter(pk=tier.pk).update(people_per_ticket=3)
+
+        with pytest.raises(HttpError) as exc:
+            service.create_batch(items=_items(2))
+
+        assert exc.value.status_code == 400
+        assert "groups of 3" in exc.value.message
+        assert not Ticket.objects.filter(tier=tier).exists()
+        assert TicketTier.objects.get(pk=tier.pk).quantity_sold == 0
+
+    def test_event_cap_zero_does_not_block_saving_an_event_with_single_tiers(
+        self, event: Event, member_user: RevelUser
+    ) -> None:
+        """A cap of 0 is below every size; a size-1 tier must not count as a conflict (a counter write saves)."""
+        _tier(event, TicketTier.PaymentMethod.OFFLINE, 1)
+        Event.objects.filter(pk=event.pk).update(max_tickets_per_user=0)
+        event.refresh_from_db()
+
+        event.attendee_count = 5
+        event.save(update_fields=["attendee_count"])  # raised ValidationError before the fix
+
+        assert Event.objects.get(pk=event.pk).attendee_count == 5
 
     def test_tier_capacity_counts_places(self, event: Event, member_user: RevelUser) -> None:
         tier = _tier(event, TicketTier.PaymentMethod.OFFLINE, 2, total_quantity=4)

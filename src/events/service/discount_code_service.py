@@ -597,7 +597,8 @@ def validate_cart_discount(
             errors.append(exc)
             continue
         valid_tier_ids.add(tier.id)
-        applicable_count += len(group.items)
+        # A group tier (#1770) uses the code once per group: apply_discount counts the tickets that carry it.
+        applicable_count += max(1, len(group.items) // tier.people_per_ticket)
         representative_tier = representative_tier or tier
 
     if representative_tier is None:

@@ -103,6 +103,21 @@ def assert_group_names(event: Event, groups: list[CartGroup]) -> None:
                 raise HttpError(400, str(_("This ticket tier requires a name for every person in the group.")))
 
 
+def assert_whole_groups(groups: list[CartGroup]) -> None:
+    """Assert every group's item count is a multiple of its tier's group size (#1770).
+
+    The one authority for the size rule: ``validate_cart_shape`` runs it on the pre-lock tiers and
+    ``create_batch`` runs it again on the LOCKED tiers, because an organizer write can change the size between.
+
+    Raises:
+        HttpError: 400 when a group's item count is not a multiple of ``people_per_ticket``.
+    """
+    for group in groups:
+        size = group.tier.people_per_ticket
+        if len(group.items) % size != 0:
+            raise HttpError(400, str(_("Tickets of this tier are sold in groups of {n}.")).format(n=size))
+
+
 def validate_cart_shape(groups: list[CartGroup]) -> None:
     """Reject a malformed cart before anything is locked, priced or written.
 
@@ -151,9 +166,7 @@ def validate_cart_shape(groups: list[CartGroup]) -> None:
 
     for group in groups:
         assert_pwyc_amount(group)
-        size = group.tier.people_per_ticket
-        if len(group.items) % size != 0:
-            raise HttpError(400, str(_("Tickets of this tier are sold in groups of {n}.")).format(n=size))
+    assert_whole_groups(groups)
 
     seat_ids = [item.seat_id for group in groups for item in group.items if item.seat_id is not None]
     if len(set(seat_ids)) != len(seat_ids):

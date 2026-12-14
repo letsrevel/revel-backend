@@ -17,7 +17,12 @@ from events.models import Ticket, TicketTier, VenueSeat
 from events.schema import TicketPurchaseItem
 from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
-from events.service.batch_ticket_service.context import CartGroup, assert_uniform_cart, validate_cart_shape
+from events.service.batch_ticket_service.context import (
+    CartGroup,
+    assert_uniform_cart,
+    assert_whole_groups,
+    validate_cart_shape,
+)
 from events.service.batch_ticket_service.eligibility import PurchaseEligibilityMixin, assert_event_sells_tickets
 from events.service.batch_ticket_service.seats import SeatResolutionMixin
 from events.service.discount_code_service import assert_min_purchase_amount
@@ -353,6 +358,10 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             dataclasses.replace(group, tier=locked_tier)
             for group, locked_tier in zip(self.groups, locked_tiers, strict=True)
         ]
+        # The group size and the names are re-proven on the locked tier too: a size change can commit between the
+        # pre-lock read and the lock (#1770), and the rows below are written in chunks of the locked size.
+        assert_whole_groups(locked_groups)
+        self.assert_ticket_names(locked_groups)
         self.assert_per_user_limits(locked_groups)
 
         # Dispatch off the LOCKED rows, as the single-tier engine always did — the

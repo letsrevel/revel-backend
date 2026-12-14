@@ -9,7 +9,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Value
+from django.db.models import F, Max, Q, QuerySet, Value
 from django.db.models.functions import Greatest
 from django.http import Http404
 from django.utils import timezone
@@ -42,8 +42,10 @@ from events.service import (
     venue_service,
 )
 from events.service.attendee_vat_service import get_effective_vat_rate
+from events.service.offline_payment_state import is_offline_paid, record_offline_payment_kept
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
+from events.service.ticket_group import lock_tier_then_ticket as lock_tier_then_ticket  # re-exported
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.coverage_lock import lock_rows
 from events.utils.tier_pricing import ONLINE_MINIMUM
@@ -593,11 +595,18 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     A CANCELLED ticket already gave its slot back, so only the other tickets release one. The unfinished
     checkouts end as in ``ticket_tier_deletion_service.delete_ticket_tier``. Lock order: Payment, then every tier
     of the selection, then ticket, then DiscountCode (``lock_for_cascade_delete``, ``lock_tier_then_ticket``). The
-    tiers are all locked before the discount release, so a mixed selection keeps the global order. The selection is
-    fixed once, before the first lock, as a list of pks. A filter of the admin changelist is not run again, so a
-    ticket that changes status later cannot drop out of a lock or the delete. The decrement is floored at zero.
+    tiers are all locked before the discount release, so a mixed selection keeps the global order. The selection
+    grows to every member of each selected group (#1770), then it is fixed once, before the first lock, as a list
+    of pks. A filter of the admin changelist is not run again, so a ticket that changes status later cannot drop
+    out of a lock or the delete. The decrement is floored at zero.
     """
     pks = list(tickets.order_by().values_list("pk", flat=True))
+    # A group (#1770) goes as one: deleting its lead alone would leave companions that point at a missing lead.
+    group_ids = list(
+        Ticket.objects.filter(pk__in=pks, group_id__isnull=False).order_by().values_list("group_id", flat=True)
+    )
+    if group_ids:
+        pks = list(Ticket.objects.filter(Q(pk__in=pks) | Q(group_id__in=group_ids)).values_list("pk", flat=True))
     selection = Ticket.objects.filter(pk__in=pks)
     lock_for_cascade_delete(
         selection, tiers=TicketTier.objects.filter(pk__in=selection.values("tier_id")), lock_tickets=True
@@ -702,34 +711,6 @@ def check_online_tier_prerequisites(org: "Organization", payment_method: TicketT
     check_online_payment_prerequisites(org)
 
 
-def lock_tier_then_ticket(tickets: QuerySet[Ticket]) -> list[Ticket]:
-    """Lock the tiers of ``tickets`` (pk order), then the tickets themselves (pk order).
-
-    Follows the global lock order (``TicketTier`` before ``Ticket``, see
-    ``docs/engineering-notes.md``). Only the tier and ticket rows are locked
-    (``of=("self",)``): joined rows from ``select_related`` stay unlocked. The tickets
-    are read again under the lock, so the filters of ``tickets`` are checked against
-    the committed state; a row that changed in the meantime is missing from the result.
-
-    Call it inside ``transaction.atomic()``, after the ``Payment`` rows (and the
-    ``HeldSeriesPass``/``SeriesPass`` rows) are locked and after any Stripe call.
-
-    Args:
-        tickets: Queryset that selects the tickets to lock (may use ``select_related``).
-
-    Returns:
-        The locked tickets, in pk order.
-    """
-    tier_ids = sorted(set(tickets.order_by().values_list("tier_id", flat=True)))
-    list(
-        TicketTier.objects.select_for_update(of=("self",))
-        .filter(pk__in=tier_ids)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-    return list(tickets.select_for_update(of=("self",)).order_by("pk"))
-
-
 def _cancel_offline_ticket_core(
     ticket: Ticket, *, cancelled_by: RevelUser, reason: str, companions: list[Ticket] | None = None
 ) -> None:
@@ -744,12 +725,14 @@ def _cancel_offline_ticket_core(
     they are cancelled with the lead and their places go back with it.
     """
     now = timezone.now()
+    # Before the companions: an at-the-door group is paid by its checked-in member, and a companion's
+    # cancellation ends that (#1770). Stamp the lead while the group still reads as paid.
+    record_offline_payment_kept(ticket)
     released = 1 + ticket_group.cancel_companions(
         companions or [], cancelled_by=cancelled_by, source=CancellationSource.ORGANIZER, reason=reason, now=now
     )
     ticket_group.release_places(ticket.tier_id, released)
 
-    record_offline_payment_kept(ticket)
     was_pending = ticket.status == Ticket.TicketStatus.PENDING
     ticket.status = Ticket.TicketStatus.CANCELLED
     ticket.cancelled_at = now
@@ -817,55 +800,6 @@ def cancel_offline_ticket(
     return Ticket.objects.full().get(pk=ticket.pk)
 
 
-# Single source of truth for when an offline/at-the-door ticket counts as paid. The per-row
-# predicate and the revenue Q both derive from this so they cannot drift.
-OFFLINE_PAID_STATUSES: dict[str, tuple[Ticket.TicketStatus, ...]] = {
-    TicketTier.PaymentMethod.OFFLINE: (Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.CHECKED_IN),
-    TicketTier.PaymentMethod.AT_THE_DOOR: (Ticket.TicketStatus.CHECKED_IN,),
-}
-
-
-def offline_paid_q() -> Q:
-    """Q matching offline/at-the-door tickets in a paid state (see ``OFFLINE_PAID_STATUSES``)."""
-    q = Q()
-    for method, statuses in OFFLINE_PAID_STATUSES.items():
-        q |= Q(tier__payment_method=method, status__in=statuses)
-    # An at-the-door group is paid when any member is checked in (#1770): the lead may not be the one who came.
-    checked_in_member = Ticket.objects.filter(group_id=OuterRef("group_id"), status=Ticket.TicketStatus.CHECKED_IN)
-    return q | Q(
-        Exists(checked_in_member),
-        tier__payment_method=TicketTier.PaymentMethod.AT_THE_DOOR,
-        status=Ticket.TicketStatus.ACTIVE,
-        group_id__isnull=False,
-    )
-
-
-def _is_offline_paid(ticket: Ticket) -> bool:
-    """Whether an offline/at-the-door ticket is in a paid state (see ``OFFLINE_PAID_STATUSES`` and the group rule)."""
-    if ticket.status in OFFLINE_PAID_STATUSES.get(ticket.tier.payment_method, ()):
-        return True
-    return (
-        ticket.tier.payment_method == TicketTier.PaymentMethod.AT_THE_DOOR
-        and ticket.status == Ticket.TicketStatus.ACTIVE
-        and ticket.group_id is not None
-        and Ticket.objects.filter(group_id=ticket.group_id, status=Ticket.TicketStatus.CHECKED_IN).exists()
-    )
-
-
-def record_offline_payment_kept(ticket: Ticket) -> None:
-    """Stamp a zero ``offline_refund_amount`` on a paid offline ticket about to be cancelled (#1010).
-
-    Once the ticket is CANCELLED its status no longer says it was paid, so the revenue
-    report would drop the sale. A non-null ``offline_refund_amount`` is that record: the
-    organizer kept the money, minus whatever refund is recorded. Call *before* flipping the
-    status (``_is_offline_paid`` reads the pre-cancel status) and persist
-    ``offline_refund_amount`` alongside the cancellation fields. Online and never-paid
-    tickets are left untouched.
-    """
-    if ticket.offline_refund_amount is None and _is_offline_paid(ticket):
-        ticket.offline_refund_amount = Decimal("0.00")
-
-
 def _resolve_offline_refund_amount(ticket: Ticket, refund_amount: Decimal | None) -> Decimal | None:
     """Resolve the amount to record as refunded for a manual offline/at-the-door refund.
 
@@ -878,7 +812,7 @@ def _resolve_offline_refund_amount(ticket: Ticket, refund_amount: Decimal | None
     Raises:
         HttpError 400: Explicit ``refund_amount`` out of range, or non-zero for a never-paid ticket.
     """
-    if not _is_offline_paid(ticket):
+    if not is_offline_paid(ticket):
         # Nothing was ever collected — a refund of zero records nothing; a positive amount is invalid.
         if refund_amount:
             raise HttpError(400, str(_("Cannot refund a ticket that was never paid.")))

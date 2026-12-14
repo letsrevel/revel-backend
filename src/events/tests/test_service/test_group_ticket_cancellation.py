@@ -6,12 +6,13 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.http import Http404
 from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Payment, Refund, Ticket, TicketTier
 from events.models.ticket import CancellationBlockReason, CancellationSource
-from events.service import refund_service, ticket_service
+from events.service import refund_service, ticket_group, ticket_service
 from events.service.cancellation_service import (
     CancellationBlocked,
     build_cancellation_preview,
@@ -95,6 +96,17 @@ class TestUserCancelOnline:
         create.assert_not_called()
         assert statuses(online_group) == {Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.CHECKED_IN}
         assert _tier_sold(lead) == 3
+
+    def test_preview_via_a_companion_shows_the_leads_money(self, online_group: list[Ticket]) -> None:
+        lead, companions = lead_and_companions(online_group)
+        now = timezone.now()
+
+        from_lead = build_cancellation_preview(_full(lead), now)
+        from_companion = build_cancellation_preview(_full(companions[0]), now)
+
+        assert from_lead.refund_amount == Decimal("20.00")
+        assert from_companion.refund_amount == from_lead.refund_amount
+        assert from_companion.windows == from_lead.windows != []
 
     def test_a_check_in_after_the_quote_blocks_the_cancel_before_any_refund(
         self, online_group: list[Ticket], member_user: RevelUser
@@ -221,6 +233,8 @@ class TestOffline:
 
         assert getattr(info.value, "status_code", None) == 409
         assert Ticket.objects.get(pk=lead.pk).status == Ticket.TicketStatus.ACTIVE
+        assert Ticket.objects.get(pk=companions[0].pk).status == Ticket.TicketStatus.CHECKED_IN
+        assert Ticket.objects.get(pk=companions[1].pk).status == Ticket.TicketStatus.ACTIVE
 
     def test_cancel_via_a_companion_cancels_the_group(
         self, offline_group: list[Ticket], organization_owner_user: RevelUser
@@ -273,6 +287,73 @@ class TestOffline:
 
         assert statuses([ticket]) == {CANCELLED}
         assert _tier_sold(ticket) == 0
+
+
+class TestAtTheDoorRevenueKept:
+    """An at-the-door group is paid by its checked-in member; cancelling it must keep the lead's sale (#1770)."""
+
+    @pytest.fixture
+    def door_group(self, event: Event, member_user: RevelUser) -> list[Ticket]:
+        group = buy_group(event, make_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user)
+        _lead, companions = lead_and_companions(group)
+        Ticket.objects.filter(pk=companions[0].pk).update(status=Ticket.TicketStatus.CHECKED_IN)
+        return group
+
+    @staticmethod
+    def _in_revenue(lead: Ticket, organization: Organization) -> bool:
+        from datetime import date
+
+        from events.service.revenue_aggregation import ReportScope, _offline_tickets
+
+        scope = ReportScope(org=organization, event_id=None, date_from=date(2000, 1, 1), date_to=date(2100, 1, 1))
+        return _offline_tickets(scope).filter(pk=lead.pk).exists()
+
+    def test_organizer_cancel_keeps_the_lead_in_revenue(
+        self, door_group: list[Ticket], organization: Organization, organization_owner_user: RevelUser
+    ) -> None:
+        lead, _companions = lead_and_companions(door_group)
+
+        ticket_service.cancel_offline_ticket(
+            Ticket.objects.select_related("tier").get(pk=lead.pk), cancelled_by=organization_owner_user
+        )
+
+        assert statuses(door_group) == {CANCELLED}
+        assert Ticket.objects.get(pk=lead.pk).offline_refund_amount == ZERO
+        assert self._in_revenue(lead, organization)
+
+    def test_event_cancel_sweep_keeps_the_lead_in_revenue_companion_first(
+        self, door_group: list[Ticket], organization: Organization
+    ) -> None:
+        lead, companions = lead_and_companions(door_group)
+
+        for ticket in [companions[0], lead, companions[1]]:  # the checked-in companion goes first
+            refund_one_cancelled_event_ticket(str(ticket.pk))
+
+        assert statuses(door_group) == {CANCELLED}
+        assert Ticket.objects.get(pk=lead.pk).offline_refund_amount == ZERO
+        assert self._in_revenue(lead, organization)
+
+
+class TestAdminDelete:
+    def test_deleting_a_lead_deletes_the_whole_group_and_releases_every_place(
+        self, event: Event, member_user: RevelUser
+    ) -> None:
+        group = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+        lead, _companions = lead_and_companions(group)
+        assert _tier_sold(lead) == 3
+
+        ticket_service.delete_tickets(Ticket.objects.filter(pk=lead.pk))
+
+        assert not Ticket.objects.filter(pk__in=[tk.pk for tk in group]).exists()
+        assert _tier_sold(lead) == 0
+
+    def test_a_missing_lead_is_a_404_not_a_500(self, event: Event, member_user: RevelUser) -> None:
+        group = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+        lead, companions = lead_and_companions(group)
+        Ticket.objects.filter(pk=lead.pk).delete()  # an orphan: the companions still point at the lead
+
+        with pytest.raises(Http404):
+            ticket_group.lead_of(Ticket.objects.get(pk=companions[0].pk))
 
 
 class TestWebhookMatcher:

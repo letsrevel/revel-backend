@@ -32,8 +32,8 @@ def validate_group_tier(tier: "TicketTier") -> None:
     stored_size = None if tier._state.adding else _stored(tier.pk, "people_per_ticket")
     if stored_size is not None and stored_size != size:
         # Lock only on a real size change: every tier save runs clean(), and an unconditional lock here would take
-        # the tier row out of the global lock order on paths that hold later locks. Checkout locks the tier too,
-        # so a sale and a size change cannot both pass.
+        # the tier row out of the global lock order on paths that hold later locks. Checkout re-checks the size
+        # under the tier lock, so a sale and a size change cannot both pass.
         lock_row(TicketTier, tier.pk)
         if _stored(tier.pk, "quantity_sold"):
             raise DjangoValidationError({FIELD: _("The group size cannot change after the first sale.")})
@@ -72,7 +72,7 @@ def validate_event_cap_vs_group_tiers(event: "Event") -> None:
     """
     if event._state.adding or event.max_tickets_per_user is None:
         return
-    if event.ticket_tiers.filter(people_per_ticket__gt=event.max_tickets_per_user).exists():
+    if event.ticket_tiers.filter(people_per_ticket__gt=max(1, event.max_tickets_per_user)).exists():
         raise DjangoValidationError(
             {"max_tickets_per_user": _("The limit is lower than the group size of a ticket tier of this event.")}
         )

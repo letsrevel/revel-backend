@@ -9803,3 +9803,6 @@ msgstr "Dieser Tickettyp erfordert einen Namen für jede Person der Gruppe."
 #, python-brace-format
 msgid "Tickets of this tier are sold in groups of {n}."
 msgstr "Tickets dieses Typs werden in Gruppen zu {n} verkauft."
+
+msgid "Price paid is set on the group's lead ticket."
+msgstr "Der bezahlte Betrag wird auf dem Haupt-Ticket der Gruppe erfasst."

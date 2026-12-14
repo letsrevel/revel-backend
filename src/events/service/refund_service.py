@@ -284,7 +284,7 @@ def build_refund_context(ticket: Ticket, now: datetime) -> RefundContext:
     ``offline_refund_amount`` and nothing left to refund.
     """
     from events.service.cancellation_service import quote_cancellation
-    from events.service.ticket_service import _is_offline_paid
+    from events.service.offline_payment_state import is_offline_paid
 
     ticket = ticket_group.lead_of(ticket)  # a group (#1770) reports the lead's money, whichever member is given
     payment_method = TicketTier.PaymentMethod(ticket.tier.payment_method)
@@ -296,7 +296,7 @@ def build_refund_context(ticket: Ticket, now: datetime) -> RefundContext:
         payment is None
         and ticket.held_pass_id is None
         and payment_method != TicketTier.PaymentMethod.ONLINE
-        and (_is_offline_paid(ticket) or ticket.offline_refund_amount is not None)
+        and (is_offline_paid(ticket) or ticket.offline_refund_amount is not None)
     ):
         paid = recorded_or_resolved_price(ticket.tier, ticket.seat, ticket.price_paid)
         refunded = ticket.offline_refund_amount or _ZERO

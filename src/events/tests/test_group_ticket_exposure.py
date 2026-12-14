@@ -62,6 +62,34 @@ def test_ticket_schemas_expose_group_id() -> None:
     assert "group_id" in AdminTicketSchema.model_fields
 
 
+@pytest.mark.parametrize("schema", [UserTicketSchema, AdminTicketSchema])
+def test_serialized_group_id_is_the_leads_id_for_every_member(
+    group: tuple[Ticket, list[Ticket]], schema: t.Any
+) -> None:
+    lead, companions = group
+
+    for member in (lead, *companions):
+        loaded = Ticket.objects.full().get(pk=member.pk)
+        assert schema.from_orm(loaded).group_id == lead.pk
+
+
+@pytest.mark.parametrize("schema", [UserTicketSchema, AdminTicketSchema])
+def test_serialized_group_id_of_a_single_ticket_is_none(
+    event: Event,
+    member_user: RevelUser,
+    tier_factory: t.Any,
+    schema: t.Any,
+) -> None:
+    solo = Ticket.objects.create(
+        event=event,
+        user=member_user,
+        tier=tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE),
+        guest_name="S",
+    )
+
+    assert schema.from_orm(Ticket.objects.full().get(pk=solo.pk)).group_id is None
+
+
 def test_companion_price_is_the_group_price(group: tuple[Ticket, list[Ticket]]) -> None:
     lead, companions = group
 

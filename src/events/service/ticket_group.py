@@ -14,11 +14,13 @@ import typing as t
 from datetime import datetime
 from uuid import UUID
 
-from django.db.models import F, Q, Value
+from django.db.models import F, Q, QuerySet, Value
 from django.db.models.functions import Greatest
+from django.shortcuts import get_object_or_404
 
 from events.models import Payment, Ticket, TicketTier
 from events.service import day_membership_service
+from events.service.offline_payment_state import record_offline_payment_kept
 from webhooks.service import org_events
 
 
@@ -38,10 +40,13 @@ def lead_of(ticket: Ticket) -> Ticket:
 
     Returns:
         The lead ticket.
+
+    Raises:
+        Http404: The lead is gone (a group left half deleted).
     """
     if ticket.group_id is None or ticket.group_id == ticket.pk:
         return ticket
-    return Ticket.objects.full().prefetch_related("payment__refunds").get(pk=ticket.group_id)
+    return get_object_or_404(Ticket.objects.full().prefetch_related("payment__refunds"), pk=ticket.group_id)
 
 
 def members_q(ticket: Ticket) -> Q:
@@ -54,6 +59,34 @@ def has_checked_in_member(ticket: Ticket) -> bool:
     if ticket.group_id is None:
         return False
     return Ticket.objects.filter(group_id=ticket.group_id, status=Ticket.TicketStatus.CHECKED_IN).exists()
+
+
+def lock_tier_then_ticket(tickets: QuerySet[Ticket]) -> list[Ticket]:
+    """Lock the tiers of ``tickets`` (pk order), then the tickets themselves (pk order).
+
+    Follows the global lock order (``TicketTier`` before ``Ticket``, see
+    ``docs/engineering-notes.md``). Only the tier and ticket rows are locked
+    (``of=("self",)``): joined rows from ``select_related`` stay unlocked. The tickets
+    are read again under the lock, so the filters of ``tickets`` are checked against
+    the committed state; a row that changed in the meantime is missing from the result.
+
+    Call it inside ``transaction.atomic()``, after the ``Payment`` rows (and the
+    ``HeldSeriesPass``/``SeriesPass`` rows) are locked and after any Stripe call.
+
+    Args:
+        tickets: Queryset that selects the tickets to lock (may use ``select_related``).
+
+    Returns:
+        The locked tickets, in pk order.
+    """
+    tier_ids = sorted(set(tickets.order_by().values_list("tier_id", flat=True)))
+    list(
+        TicketTier.objects.select_for_update(of=("self",))
+        .filter(pk__in=tier_ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    return list(tickets.select_for_update(of=("self",)).order_by("pk"))
 
 
 def lock_payments(ticket: Ticket) -> list[Payment]:
@@ -72,9 +105,7 @@ def lock_members(ticket: Ticket, *related: str) -> list[Ticket]:
     Returns:
         The members that still exist, in pk order.
     """
-    from events.service import ticket_service
-
-    return ticket_service.lock_tier_then_ticket(Ticket.objects.filter(members_q(ticket)).select_related(*related))
+    return lock_tier_then_ticket(Ticket.objects.filter(members_q(ticket)).select_related(*related))
 
 
 def split(members: list[Ticket], ticket: Ticket) -> tuple[Ticket | None, list[Ticket]]:
@@ -123,13 +154,11 @@ def cancel_companions(
     Returns:
         The number of companions that were not CANCELLED before.
     """
-    from events.service import ticket_service
-
     changed = 0
     for companion in companions:
         if companion.status == Ticket.TicketStatus.CANCELLED:
             continue
-        ticket_service.record_offline_payment_kept(companion)
+        record_offline_payment_kept(companion)
         previous_status = companion.status
         was_pending = previous_status == Ticket.TicketStatus.PENDING
         Ticket.objects.filter(pk=companion.pk).update(

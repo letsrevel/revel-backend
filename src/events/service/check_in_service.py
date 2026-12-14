@@ -22,10 +22,11 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
-from events.service import day_membership_service
+from events.service import day_membership_service, ticket_group
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
-from events.service.ticket_service import confirm_ticket_payment, lock_tier_then_ticket
+from events.service.ticket_group import lock_tier_then_ticket
+from events.service.ticket_service import confirm_ticket_payment
 from webhooks.service import org_events
 
 
@@ -221,33 +222,41 @@ def check_in_ticket(
     if is_pwyc_offsite and price_paid is None and ticket.price_paid is None:
         raise HttpError(400, str(_("Price paid is required for Pay What You Can tickets without a recorded payment.")))
 
-    # A PENDING member of a group (#1770) confirms the whole group first, as the organizer's confirm does. The lead
-    # holds the money, so a typed price goes to the lead there. Then only this person is checked in.
-    group_pending = ticket.group_id is not None and ticket.status == Ticket.TicketStatus.PENDING
-    confirm_price, price_paid = (price_paid, None) if group_pending else (None, price_paid)
-
     update_fields = ["status", "checked_in_at", "checked_in_by"]
-    if is_pwyc_offsite and price_paid is not None:
-        ticket.price_paid = price_paid
-        update_fields.append("price_paid")
 
     # The status above was read without a lock. Lock in the global order (docs/engineering-notes.md,
     # "Lock order"), read the status again and check it before the write. No network calls in here.
+    # A member of a group (#1770) locks the whole group: the confirm below locks it again, and a lock on
+    # this ticket alone would break the pk order of the group's rows.
     with transaction.atomic():
-        if group_pending:
-            confirm_ticket_payment(ticket, price_paid=confirm_price)
-        list(
-            Payment.objects.select_for_update(of=("self",))
-            .filter(ticket_id=ticket.pk)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
-        locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
+        if ticket.group_id is None:
+            list(
+                Payment.objects.select_for_update(of=("self",))
+                .filter(ticket_id=ticket.pk)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
+        else:
+            _payments, lead, companions = ticket_group.lock_group(ticket)
+            locked = [m for m in [lead, *companions] if m is not None and m.pk == ticket.pk]
         if not locked:  # a reclaim deleted the ticket while we waited on the lock
             raise Http404("Ticket not found.")
         ticket.status = locked[0].status
         _ensure_status_allows_check_in(ticket)
         was_pending = ticket.status == Ticket.TicketStatus.PENDING
+
+        if was_pending and ticket.group_id is not None:
+            # A PENDING member of a group confirms the whole group first, as the organizer's confirm does,
+            # decided from the LOCKED status: a scan that lost a race finds the group already confirmed and
+            # just checks in. The lead holds the money, so a typed price goes to the lead there.
+            confirm_ticket_payment(ticket, price_paid=price_paid)
+            was_pending = False  # the confirm announced the sale
+        elif price_paid is not None and ticket.group_id is not None and ticket.group_id != ticket.pk:
+            raise HttpError(400, str(_("Price paid is set on the group's lead ticket.")))
+        elif is_pwyc_offsite and price_paid is not None:
+            ticket.price_paid = price_paid
+            update_fields.append("price_paid")
 
         ticket.status = Ticket.TicketStatus.CHECKED_IN
         ticket.checked_in_at = timezone.now()

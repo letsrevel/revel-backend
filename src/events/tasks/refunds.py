@@ -14,6 +14,7 @@ from events.exceptions import NothingToRefundError, RefundInsufficientBalanceErr
 from events.models import Event, Payment, Refund, Ticket, TicketTier
 from events.models.ticket import CancellationSource
 from events.service import day_membership_service, discount_code_service, refund_service, ticket_service
+from events.service.offline_payment_state import record_offline_payment_kept
 from events.tasks.attendees import dispatch_attendee_rebuild
 from notifications.signals.payment import send_event_refund_summary
 
@@ -290,7 +291,7 @@ def refund_one_cancelled_event_ticket(ticket_id: str, initiated_by_id: str | Non
         TicketTier.objects.filter(pk=locked_ticket.tier_id, quantity_sold__gt=0).update(
             quantity_sold=F("quantity_sold") - 1
         )
-        ticket_service.record_offline_payment_kept(locked_ticket)
+        record_offline_payment_kept(locked_ticket)
         previous_status = locked_ticket.status
         if previous_status == Ticket.TicketStatus.PENDING:
             # Unfinished checkout: give the code's use back (after the tier lock). A confirmed ticket keeps it.

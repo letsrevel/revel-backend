@@ -1,12 +1,16 @@
 """Group tickets (#1770): a check-in of a PENDING member confirms the group and checks in only that person."""
 
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
+from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
+from events.service import check_in_service
 from events.service.check_in_service import check_in_ticket
+from events.service.ticket_service import confirm_ticket_payment
 from events.tests.test_service.group_ticket_helpers import (
     PRICE,
     buy_group,
@@ -83,16 +87,58 @@ def test_at_the_door_group_counts_as_paid_when_only_a_companion_checks_in(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
     """At the door, payment is the check-in; the lead (who carries the price) may not be the one who came."""
-    from events.service.ticket_service import _is_offline_paid, offline_paid_q
+    from events.service.offline_payment_state import is_offline_paid, offline_paid_q
 
     tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user)
     lead, companions = lead_and_companions(tickets)
-    assert not _is_offline_paid(lead)
+    assert not is_offline_paid(lead)
     assert not Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()
 
     check_in_ticket(event, companions[0].pk, organization_owner_user)
     lead.refresh_from_db()
 
     assert lead.status == Ticket.TicketStatus.ACTIVE
-    assert _is_offline_paid(lead)
+    assert is_offline_paid(lead)
     assert Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()
+
+
+def test_a_typed_price_on_an_active_companion_is_refused(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """The money is the lead's: a price typed on a companion would count twice in the revenue."""
+    tier = make_tier(
+        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
+    )
+    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    lead, companions = lead_and_companions(tickets)
+    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+
+    with pytest.raises(HttpError) as info:
+        check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
+
+    assert info.value.status_code == 400
+    assert "lead ticket" in info.value.message
+    companion = Ticket.objects.get(pk=companions[0].pk)
+    assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.ACTIVE)
+    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("5.00")
+
+
+def test_a_scan_that_read_a_pending_member_but_lost_the_confirm_race_still_checks_in(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """Another scanner confirms the group between this scan's read and its locks: no 409, just a check-in."""
+    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+    lead, companions = lead_and_companions(tickets)
+    real_open = check_in_service._ensure_check_in_open
+
+    def other_scanner_confirms_first(*args: object, **kwargs: object) -> None:
+        real_open(*args, **kwargs)  # type: ignore[arg-type]
+        confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+
+    with patch.object(check_in_service, "_ensure_check_in_open", side_effect=other_scanner_confirms_first):
+        result = check_in_ticket(event, companions[1].pk, organization_owner_user)
+
+    assert result.pk == companions[1].pk
+    expected = {tk.pk: Ticket.TicketStatus.ACTIVE for tk in tickets}
+    expected[companions[1].pk] = Ticket.TicketStatus.CHECKED_IN
+    assert _status_by_id(tickets) == expected
