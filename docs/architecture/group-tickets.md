@@ -47,11 +47,14 @@ The cart has one item per person. The tier item count must be a multiple of N.
 - The first item of a chunk is the lead. The `index % N` rule decides this.
 - All rows of a chunk get `group_id` equal to the lead's id.
 - Only the lead keeps the discount code and the buyer-name default.
+- A discount code counts one use per group, in the cart pre-check (`validate_cart_discount`) and in `apply_discount`.
+- The group size and the names are checked again on the locked tier, so a size change during checkout gives a 400.
 
 ## Names
 
 - The lead follows the event rule `require_ticket_names`.
 - A companion follows the tier flag `require_guest_names`. A companion without a name has a blank name. A companion never takes the buyer's name.
+- A rename (`update_guest_name`) and the holder snapshot on account deletion follow the same rule.
 - `assert_group_names` in `batch_ticket_service/context.py` enforces this. The guest checkout calls it too.
 
 ## Cancel and refund
@@ -65,11 +68,14 @@ A route that gets any member id works on the lead, then copies the result to the
 - Each companion gives its place back. The tier counter is floored at zero (`release_places`).
 - The refund, the discount use and the cancellation events of the money are the lead's.
 - Offline confirm, unconfirm and mark-refunded move the whole group (`move_companions`).
+- A Django admin delete of any member deletes the whole group (`delete_tickets`).
 
 ## Check-in
 
 - Each person is checked in on their own ticket.
-- Checking in a PENDING member confirms the whole group first. Then only that person is checked in.
+- Check-in of a group member locks the whole group, in the order above.
+- Checking in a PENDING member confirms the whole group first. Then only that person is checked in. The locked status decides this.
+- A price typed at check-in always goes to the lead. A companion keeps 0.00.
 - An at-the-door group counts as paid when any member is checked in.
 
 ## Invoices, emails, exports, webhooks
