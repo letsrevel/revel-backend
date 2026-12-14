@@ -23,6 +23,7 @@ from events.service import (
     refund_service,
     revenue_aggregation,
     skipped_fiscal_document_service,
+    ticket_attribution_service,
     ticket_guest_name_service,
     ticket_service,
     ticket_tier_deletion_service,
@@ -265,7 +266,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         response=list[schema.TicketAttributionBucketSchema],
         throttle=UserDefaultThrottle(),
     )
-    def ticket_attribution_breakdown(self, event_id: UUID) -> list[ticket_service.TicketAttributionBucket]:
+    def ticket_attribution_breakdown(self, event_id: UUID) -> list[ticket_attribution_service.TicketAttributionBucket]:
         """Which campaign tags the event's tickets were bought through (#922).
 
         One row per distinct `(utm_source, utm_medium, utm_campaign, utm_content)`
@@ -274,7 +275,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         (the *direct* bucket).
         """
         event = self.get_one(event_id)
-        return ticket_service.attribution_breakdown(models.Ticket.objects.filter(event=event))
+        return ticket_attribution_service.attribution_breakdown(models.Ticket.objects.filter(event=event))
 
     @route.get(
         "/tickets/{ticket_id}",
