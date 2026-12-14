@@ -106,7 +106,7 @@ def _build_base_event_context(event: Event, user: RevelUser | None) -> dict[str,
     return context
 
 
-def _group_context(ticket: Ticket) -> dict[str, t.Any]:
+def group_context(ticket: Ticket) -> dict[str, t.Any]:
     """Group fields for the purchase notifications of a group ticket's lead (#1770).
 
     Empty for a single ticket, so a one-person purchase renders as it always did.
@@ -154,7 +154,7 @@ def _build_ticket_created_context(ticket: Ticket, *, for_staff: bool = False) ->
         "frontend_url": base_context["event_url"],  # Alias for backwards compatibility
         "payment_method": ticket.tier.payment_method,
         "manual_payment_instructions": manual_payment_instructions,
-        **_group_context(ticket),
+        **group_context(ticket),
     }
 
 
@@ -193,6 +193,8 @@ def _build_ticket_updated_context(ticket: Ticket, old_status: str) -> dict[str, 
         "cancellation_reason": ticket.cancellation_reason or "",
         "refund_amount": refund_amount_hint,
         "payment_currency": refund_currency_hint,
+        # The "activated" email is the lead's confirmation for the whole group (#1770).
+        **(group_context(ticket) if action == "activated" else {}),
     }
 
 
@@ -322,7 +324,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
             "manual_payment_instructions": ticket.tier.manual_payment_instructions,
             "total_price": str(ticket_price),
             "frontend_url": frontend_url,
-            **_group_context(ticket),
+            **group_context(ticket),
         }
         # The holder's copy respects their address visibility; staff get the full location.
         event_location, address_url = get_event_location_for_user(event, ticket.user)

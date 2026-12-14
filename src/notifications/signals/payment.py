@@ -29,7 +29,7 @@ from notifications.service.notification_helpers import (
     notify_org_staff,
 )
 from notifications.signals import notification_requested
-from notifications.signals.ticket import staff_holder_name
+from notifications.signals.ticket import group_context, staff_holder_name
 
 logger = structlog.get_logger(__name__)
 
@@ -119,6 +119,7 @@ def _send_payment_confirmation(payment: Payment) -> None:
             "payment_id": str(payment.id),
             "payment_date": payment_date,
             "payment_method": "card",  # Stripe payments are card-based
+            **group_context(ticket),
         },
     )
 

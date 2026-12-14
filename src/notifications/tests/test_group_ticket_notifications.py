@@ -10,12 +10,13 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 
 from accounts.models import RevelUser
-from events.models import Event, Organization, TicketTier
+from events.models import Event, Organization, Payment, Ticket, TicketTier
 from events.schema import TicketPurchaseItem
 from events.service import guest as guest_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from notifications.enums import NotificationType
-from notifications.signals.ticket import send_batch_ticket_created_notifications
+from notifications.signals.payment import _send_payment_confirmation
+from notifications.signals.ticket import _build_ticket_updated_context, send_batch_ticket_created_notifications
 
 pytestmark = pytest.mark.django_db
 
@@ -105,6 +106,14 @@ class TestRendering:
             "notifications/email/staff_ticket_created.html",
             "notifications/in_app/staff_ticket_created.md",
             "notifications/telegram/staff_ticket_created.md",
+            "notifications/email/payment_confirmation.txt",
+            "notifications/email/payment_confirmation.html",
+            "notifications/in_app/payment_confirmation.md",
+            "notifications/telegram/payment_confirmation.md",
+            "notifications/email/ticket_updated.txt",
+            "notifications/email/ticket_updated.html",
+            "notifications/in_app/ticket_updated.md",
+            "notifications/telegram/ticket_updated.md",
         ],
     )
     def test_group_is_mentioned_and_single_is_unchanged(self, template: str, member_user: RevelUser) -> None:
@@ -128,3 +137,51 @@ class TestGuestConfirmationLabel:
         label = guest_service._cart_tier_name_summary([CartGroup(tier=duo, items=[])])
         assert "Tier2" in label
         assert "group ticket for 2 people" in label
+
+
+class TestPaymentAndActivationContext:
+    """The online payment confirmation and the offline "activated" email say it is a group too."""
+
+    def _lead(self, event: Event, user: RevelUser, size: int) -> Ticket:
+        tier = _tier(event, size)
+        tickets = BatchTicketService(event, tier, user).create_batch(
+            items=[TicketPurchaseItem(guest_name=n) for n in ["Lead", "Friend", "Third"][:size]]
+        )
+        assert isinstance(tickets, list)
+        return next(tk for tk in tickets if tk.group_id == tk.pk) if size > 1 else tickets[0]
+
+    @pytest.mark.parametrize("size", [1, 2])
+    def test_payment_confirmation(self, event: Event, member_user: RevelUser, size: int) -> None:
+        lead = self._lead(event, member_user, size)
+        payment = Payment.objects.create(
+            ticket=lead,
+            user=member_user,
+            stripe_session_id="cs_group",
+            status=Payment.PaymentStatus.SUCCEEDED,
+            amount=Decimal("10.00"),
+            platform_fee=Decimal("0.00"),
+            currency="EUR",
+        )
+        with patch("notifications.signals.payment.notification_requested.send") as send_mock:
+            _send_payment_confirmation(payment)
+        ctx = send_mock.call_args.kwargs["context"]
+        if size == 1:
+            assert "group_size" not in ctx
+        else:
+            assert ctx["group_size"] == 2
+            assert ctx["group_member_names"] == ["Friend"]
+
+    @pytest.mark.parametrize("size", [1, 2])
+    def test_activated_context_only(self, event: Event, member_user: RevelUser, size: int) -> None:
+        lead = self._lead(event, member_user, size)
+        lead.status = Ticket.TicketStatus.ACTIVE
+        activated = _build_ticket_updated_context(lead, Ticket.TicketStatus.PENDING)
+        assert activated["action"] == "activated"
+        lead.status = Ticket.TicketStatus.CANCELLED
+        cancelled = _build_ticket_updated_context(lead, Ticket.TicketStatus.ACTIVE)
+        assert "group_size" not in cancelled
+        if size == 1:
+            assert "group_size" not in activated
+        else:
+            assert activated["group_size"] == 2
+            assert activated["group_member_names"] == ["Friend"]

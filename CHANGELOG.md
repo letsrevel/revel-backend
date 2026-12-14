@@ -16,6 +16,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A group is bought, cancelled and refunded as one (#1770).
   - A tier can set "require guest names", so every companion needs a name at checkout (#1770).
   - A group gets one invoice line and one purchase email (#1770).
+  - The purchase emails, the payment confirmation and the "ticket confirmed" email say it is a group ticket for N people. They name the other people when names were given (#1770).
   - The ticket schemas and the `ticket.cancelled` webhook carry `group_id`, and the attendee export has a Group column (#1770).
   - Group tiers do not work with assigned seating, category prices, series pass links, day memberships or the box office, and the group size changes only before the first sale (#1770).
 - Deploy note: the migration only adds columns, and after an image rollback to the previous release the old code can cancel one ticket of a group on its own, which is accepted (#1770).

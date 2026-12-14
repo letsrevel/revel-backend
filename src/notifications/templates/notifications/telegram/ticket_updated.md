@@ -5,7 +5,9 @@
 {% if context.event_location %}📍 {{ context.event_location }}{% endif %}
 
 <b>{% trans "Ticket Information:" %}</b>
-• {% trans "Tier:" %} {{ context.tier_name }}
+• {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
+• {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people. This is the main ticket.{% endblocktranslate %}{% if context.group_member_names %}
+• {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 • {% trans "Status:" %} {% trans "Active" %}
 
 {% trans "Your payment has been confirmed!" %}
@@ -16,7 +18,9 @@
 {% if context.event_location %}📍 {{ context.event_location }}{% endif %}
 
 <b>{% trans "Updated Information:" %}</b>
-• {% trans "Tier:" %} {{ context.tier_name }}
+• {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
+• {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people. This is the main ticket.{% endblocktranslate %}{% if context.group_member_names %}
+• {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 • {% trans "Status:" %} {{ context.ticket_status }}
 
 {% if context.reason %}
