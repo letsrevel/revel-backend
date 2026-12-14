@@ -448,6 +448,7 @@ def token_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_complete_login_returns_hand_off_token(providers: None, token_endpoint: None, signing_key: None) -> None:
     _seed_state()
     token = oidc.complete_login(GOOGLE, "code", "st")
+    assert isinstance(token, str)
     payload = validate_oidc_login_token(token)
     user = RevelUser.objects.get(id=payload.user_id)
     assert user.email == "alice@example.com"

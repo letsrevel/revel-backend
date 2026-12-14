@@ -1,7 +1,7 @@
 """The JWT module."""
 
 import typing as t
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import jwt
 import structlog
@@ -18,6 +18,10 @@ from pydantic import UUID4, BaseModel, ConfigDict, TypeAdapter, field_serializer
 from common.keys import decode_jwt, signing_key, verification_keys
 
 logger = structlog.get_logger(__file__)
+
+#: How long the pending token of a tenant OIDC sign-in lives (the platform confirm step).
+OIDC_CONFIRM_TOKEN_LIFETIME = timedelta(minutes=5)
+_OIDCPayloadT = t.TypeVar("_OIDCPayloadT", bound=BaseModel)
 
 # Module constant: the raise site in ``consume_one_shot_token`` shadows ``_``
 # with a throwaway unpack target, so the message cannot be marked inline.
@@ -49,7 +53,11 @@ class TOTPJWTPayload(_BaseJWTPayload):
     iss: t.Literal["https://api.letsrevel.io/"] = "https://api.letsrevel.io/"
     jti: str
     user_id: UUID4
-    type: t.Literal["totp-access"] = "totp-access"
+    # ``totp-access-tenant`` carries the tenant binding of an OIDC sign-in started on a custom domain.
+    # An older release rejects it (it compares ``type``), so it never mints an unbound pair from it.
+    type: t.Literal["totp-access", "totp-access-tenant"] = "totp-access"
+    tenant_host: str | None = None
+    tenant_session_iat: int | None = None
 
 
 class ImpersonationRequestPayload(BaseModel):
@@ -89,6 +97,39 @@ class OIDCLoginPayload(BaseModel):
     return_url: str
 
 
+class OIDCLoginTenantPayload(OIDCLoginPayload):
+    """One-time hand-off token for an OIDC sign-in started on a custom domain (after the platform confirm step).
+
+    Same as :class:`OIDCLoginPayload` plus the host the session binds to and the time it starts.
+    An older release rejects the new ``type``, so it never mints an unbound pair from it.
+    """
+
+    type: t.Literal["oidc-login-tenant"] = "oidc-login-tenant"  # type: ignore[assignment]  # narrows the parent literal
+    tenant_host: str
+    tenant_session_iat: int
+
+
+class OIDCConfirmTenantPayload(BaseModel):
+    """Pending token of a tenant OIDC sign-in: valid only for the platform confirm step.
+
+    ``binding`` is the SHA-256 hex digest of a secret that only the browser holds, in the
+    ``oidc_confirm`` cookie. ``/auth/oidc/exchange`` rejects this type.
+    """
+
+    model_config = ConfigDict(use_enum_values=True, populate_by_name=True)
+
+    iss: t.Literal["https://api.letsrevel.io/"] = "https://api.letsrevel.io/"
+    aud: str
+    jti: str
+    exp: datetime
+    iat: datetime
+    type: t.Literal["oidc-confirm-tenant"] = "oidc-confirm-tenant"
+    user_id: UUID4
+    return_url: str
+    tenant_host: str
+    binding: str
+
+
 def validate_otp_jwt(
     token: str,
     key: str | None = None,
@@ -120,9 +161,17 @@ def validate_otp_jwt(
             algorithms=algorithms,
         )
         # ``TOTPJWTPayload`` defaults ``type``; a token without the claim (e.g. a session token) must not pass.
-        if decoded_jwt.get("type") != "totp-access":
+        token_type = decoded_jwt.get("type")
+        if token_type not in ("totp-access", "totp-access-tenant"):
             raise AuthenticationFailed("Invalid token type.")
-        return TypeAdapter(TOTPJWTPayload).validate_python(decoded_jwt)
+        # The tenant claims belong to the tenant type and to nothing else.
+        has_tenant_claims = "tenant_host" in decoded_jwt or "tenant_session_iat" in decoded_jwt
+        if has_tenant_claims != (token_type == "totp-access-tenant"):
+            raise AuthenticationFailed("Invalid token type.")
+        payload = TypeAdapter(TOTPJWTPayload).validate_python(decoded_jwt)
+        if token_type == "totp-access-tenant" and (payload.tenant_host is None or payload.tenant_session_iat is None):
+            raise AuthenticationFailed("Invalid token type.")
+        return payload
     except AuthenticationFailed:
         raise
     except ExpiredSignatureError as e:
@@ -386,6 +435,99 @@ def validate_oidc_login_token(token: str) -> OIDCLoginPayload:
     except Exception as e:
         logger.debug("oidc_login_token_failed", exc_info=str(e))
         raise AuthenticationFailed("Login token validation failed.") from e
+
+
+def _decode_oidc_token(token: str, allowed_types: tuple[str, ...]) -> dict[str, t.Any]:
+    """Decode an OIDC hand-off style token and check its ``type`` is one of ``allowed_types``."""
+    try:
+        decoded: dict[str, t.Any] = decode_jwt(
+            token, verification_keys(), audience=settings.JWT_AUDIENCE, algorithms=[settings.JWT_ALGORITHM]
+        )
+        if decoded.get("type") not in allowed_types:
+            raise AuthenticationFailed("Invalid token type.")
+        return decoded
+    except AuthenticationFailed:
+        raise
+    except ExpiredSignatureError as e:
+        logger.debug("oidc_login_token_expired")
+        raise AuthenticationFailed("Login token has expired.") from e
+    except InvalidTokenError as e:
+        logger.debug("invalid_oidc_login_token")
+        raise AuthenticationFailed("Invalid login token.") from e
+    except Exception as e:
+        logger.debug("oidc_login_token_failed", exc_info=str(e))
+        raise AuthenticationFailed("Login token validation failed.") from e
+
+
+def _parse_oidc_payload(model: type[_OIDCPayloadT], decoded: dict[str, t.Any]) -> _OIDCPayloadT:
+    try:
+        return TypeAdapter(model).validate_python(decoded)
+    except ValueError as e:  # pydantic's ValidationError is a ValueError
+        raise AuthenticationFailed("Login token validation failed.") from e
+
+
+def create_oidc_login_tenant_token(
+    *, user_id: str, return_url: str, jti: str, tenant_host: str, tenant_session_iat: int
+) -> str:
+    """Create the 60 s hand-off token for a confirmed tenant OIDC sign-in (type ``oidc-login-tenant``)."""
+    from django.utils import timezone
+
+    now = timezone.now()
+    payload = {
+        "iss": "https://api.letsrevel.io/",
+        "aud": settings.JWT_AUDIENCE,
+        "jti": jti,
+        "exp": int((now + settings.OIDC_LOGIN_TOKEN_LIFETIME).timestamp()),
+        "iat": int(now.timestamp()),
+        "type": "oidc-login-tenant",
+        "user_id": user_id,
+        "return_url": return_url,
+        "tenant_host": tenant_host,
+        "tenant_session_iat": tenant_session_iat,
+    }
+    return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
+
+
+def validate_oidc_exchange_token(token: str) -> OIDCLoginPayload | OIDCLoginTenantPayload:
+    """Validate a token for ``/auth/oidc/exchange``: ``oidc-login`` or ``oidc-login-tenant``, nothing else.
+
+    Raises:
+        AuthenticationFailed: If the token is expired, malformed, or of another type (the pending
+            ``oidc-confirm-tenant`` token included).
+    """
+    decoded = _decode_oidc_token(token, ("oidc-login", "oidc-login-tenant"))
+    if decoded["type"] == "oidc-login-tenant":
+        return _parse_oidc_payload(OIDCLoginTenantPayload, decoded)
+    return _parse_oidc_payload(OIDCLoginPayload, decoded)
+
+
+def create_oidc_confirm_tenant_token(*, user_id: str, return_url: str, tenant_host: str, binding: str, jti: str) -> str:
+    """Create the pending token (valid ``OIDC_CONFIRM_TOKEN_LIFETIME``) that the platform confirm page redeems."""
+    from django.utils import timezone
+
+    now = timezone.now()
+    payload = {
+        "iss": "https://api.letsrevel.io/",
+        "aud": settings.JWT_AUDIENCE,
+        "jti": jti,
+        "exp": int((now + OIDC_CONFIRM_TOKEN_LIFETIME).timestamp()),
+        "iat": int(now.timestamp()),
+        "type": "oidc-confirm-tenant",
+        "user_id": user_id,
+        "return_url": return_url,
+        "tenant_host": tenant_host,
+        "binding": binding,
+    }
+    return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
+
+
+def validate_oidc_confirm_tenant_token(token: str) -> OIDCConfirmTenantPayload:
+    """Validate a pending tenant sign-in token (type ``oidc-confirm-tenant`` only).
+
+    Raises:
+        AuthenticationFailed: If the token is expired, malformed, or of another type.
+    """
+    return _parse_oidc_payload(OIDCConfirmTenantPayload, _decode_oidc_token(token, ("oidc-confirm-tenant",)))
 
 
 def create_impersonation_access_token(
