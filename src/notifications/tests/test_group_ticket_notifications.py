@@ -16,7 +16,11 @@ from events.service import guest as guest_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from notifications.enums import NotificationType
 from notifications.signals.payment import _send_payment_confirmation
-from notifications.signals.ticket import _build_ticket_updated_context, send_batch_ticket_created_notifications
+from notifications.signals.ticket import (
+    _build_ticket_created_context,
+    _build_ticket_updated_context,
+    send_batch_ticket_created_notifications,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -185,3 +189,24 @@ class TestPaymentAndActivationContext:
         else:
             assert activated["group_size"] == 2
             assert activated["group_member_names"] == ["Friend"]
+
+
+class TestSingleTicketCreatedContext:
+    """The single-ticket path (buyer and staff copy) carries the group fields too."""
+
+    @pytest.mark.parametrize("for_staff", [False, True])
+    @pytest.mark.parametrize("size", [1, 2])
+    def test_created_context(self, event: Event, member_user: RevelUser, size: int, for_staff: bool) -> None:
+        tier = _tier(event, size)
+        tickets = BatchTicketService(event, tier, member_user).create_batch(
+            items=[TicketPurchaseItem(guest_name=n) for n in ["Lead", "Friend"][:size]]
+        )
+        assert isinstance(tickets, list)
+        lead = next(tk for tk in tickets if tk.group_id in (None, tk.pk))
+        ctx = _build_ticket_created_context(lead, for_staff=for_staff)
+        if size == 1:
+            assert "group_size" not in ctx
+        else:
+            assert ctx["group_size"] == 2
+            assert ctx["group_member_names"] == ["Friend"]
+

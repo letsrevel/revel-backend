@@ -671,7 +671,9 @@ def _email_confirmation_response(
     if len(token) > _GUEST_TOKEN_MAX_CHARS:
         raise GuestCartTooLargeError()
 
-    tier_name = _cart_tier_name_summary(groups)
+    # The email renders in the guest's stored language, so the group label must use it too (#1770).
+    with translation.override(user.language or None):
+        tier_name = _cart_tier_name_summary(groups)
     transaction.on_commit(lambda: send_guest_ticket_confirmation.delay(user.email, token, event.name, tier_name))
     return schema.GuestCheckoutResponseSchema(
         message=str(_("Please check your email to confirm your ticket purchase")),
