@@ -10,6 +10,7 @@ from ninja_extra import route
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
+from common.permissions import NotTenantSession
 from common.schema import ResponseOk
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events.controllers.organization_admin.base import OrganizationAdminBaseController
@@ -45,9 +46,14 @@ class OrganizationIntegrationsController(OrganizationAdminBaseController):
         url_name="integration_connect",
         response=schema.ConnectStartSchema,
         throttle=WriteThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat them.
+        permissions=[IsOrganizationOwner(), NotTenantSession],
     )
     def connect(self, slug: str, provider: str) -> HttpResponse:
-        """Start the OAuth flow: returns the provider's authorize URL and binds the state to the browser."""
+        """Start the OAuth flow: returns the provider's authorize URL and binds the state to the browser.
+
+        Refused (403) in a session issued on a custom domain.
+        """
         organization = self.get_one(slug)
         start = connection_service.begin_connect(organization, self.user(), provider)
         response = self.create_response(schema.ConnectStartSchema(authorize_url=start.authorize_url), status_code=200)
@@ -73,9 +79,13 @@ class OrganizationIntegrationsController(OrganizationAdminBaseController):
         url_name="integration_select_account",
         response=schema.ConnectionSchema,
         throttle=WriteThrottle(),
+        permissions=[IsOrganizationOwner(), NotTenantSession],
     )
     def select_account(self, slug: str, provider: str, payload: schema.SelectAccountSchema) -> schema.ConnectionSchema:
-        """Bind one of the pending accounts and activate the connection."""
+        """Bind one of the pending accounts and activate the connection.
+
+        Refused (403) in a session issued on a custom domain.
+        """
         return _to_schema(connection_service.select_account(self.get_one(slug), provider, payload.remote_id))
 
     @route.patch(

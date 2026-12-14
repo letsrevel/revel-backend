@@ -231,6 +231,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 ## Impersonated sessions: which writes are refused
 - behaviour: `NotImpersonated` refuses actions that issue a credential, grant staff, change a factor or identity, start a payout account, or delete irreversibly (list in `docs/architecture/auth-sessions.md`). Routine organization work and protective actions stay open in an impersonated session: event invitation tokens, personal member invitations, member register linking, staff removal, OAuth app deactivate, OAuth connection revoke, organization Stripe account verify, and all read routes (including `GET /tokens`).
 - boundary: an unguarded route that issues a credential, grants staff, changes a factor or identity, or moves money to a new destination is still a finding, as is a guarded route that loses a permission it had before (route `permissions` replace the controller's). `NotImpersonated` must not be added to a route that app tokens reach (`ScopedJWTAuth`) without a principal check.
+- tenant sessions: the token lists (`GET /tokens`, organization and event) are refused under a tenant session, because they return shareable token ids (#1891).
 - reference: #1667, #1671, #1674; owner decision 2026-12-06.
 
 ## MCP endpoint: dispatch, seam and tool rules (#1750)
@@ -261,3 +262,28 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: the two answer routes (`submit_questionnaire`, `submit_membership_questionnaire`) take session JWTs only and need a `turnstile_token` for a `ready` submission when Turnstile is configured. Cloudflare rejections fail the request. During a Cloudflare outage, a 5xx, or an `internal-error`, the shared verifier accepts any nonempty token without checking it (deliberate fail-open). Draft saves skip the token (autosave cannot use a single-use token). No MCP tool, OAuth/MCP access token or API/app token may answer or submit a questionnaire. A client with a session JWT can call the routes. `test_no_tool_answers_a_questionnaire` guards the catalog.
 - boundary: a tool or app-token route that answers a questionnaire, an LLM evaluation started before the token check, or a `ready` submission accepted without a token while Turnstile is on is a valid finding. Turnstile on draft saves, poll votes or organizer editing is out of scope.
 - reference: maintainer decision 2026-12-10.
+
+## OIDC SSO on custom domains (#1891)
+- behaviour: a tenant OIDC sign-in reaches the custom domain with a hand-off token (`oidc-login-tenant`, about 60 s, single use). It arrives only after the user confirms the destination on the platform page `/auth/oidc/confirm`. The token can only give a session bound to that host, and it is re-checked at exchange. This is not an "account token on a tenant domain". A tenant host can receive the hand-off for a login that the user confirmed for that host.
+- boundary: a hand-off or session that is valid for a different host, a platform session from a tenant flow, a hand-off sent without the platform confirm, or a tenant login that skips the host re-check is a valid finding. Exception: during a rolling deploy, an older release's callback ignores the tenant host in the state entry and completes a normal main-site sign-in in the same browser. No token reaches the custom domain, so that outcome is not a finding.
+- reference: #1891; docs/architecture/white-label.md.
+
+## Staff and superusers cannot use SSO on custom domains (#1891)
+- behaviour: the callback refuses staff and superuser accounts for a tenant flow (`oidc_staff_tenant`), and the exchange refuses them again. They sign in on the main site.
+- boundary: a staff or superuser tenant session created through OIDC is a valid finding. The refusal itself is not.
+- reference: #1891.
+
+## OIDC confirm routes: one 401, token kept on a mismatch (#1891)
+- behaviour: `POST /auth/oidc/confirm/describe` and `POST /auth/oidc/confirm` return the same 401 for every failure. A wrong `Origin` or a missing or wrong `oidc_confirm` cookie does not burn the pending token. The token is single use only when the confirm succeeds, and it lives 5 minutes.
+- boundary: a route that gives different answers that tell a caller which check failed, or a token that works twice, is a valid finding. A token that stays valid after a mismatch is not: the cookie and the `Origin` check already bind it to the browser.
+- reference: #1891.
+
+## NotTenantSession passes requests without JWT claims (#1891)
+- behaviour: `NotTenantSession` reads the claims of the session JWT. A request with no claims, such as an OAuth app token, passes. The guard exists to keep a tenant session from creating a credential that outlives it. App tokens are not tenant sessions.
+- boundary: a credential-minting route that a tenant session can reach, because it lacks the guard, is a valid finding. A claim-less request that passes the guard is not.
+- reference: #1891; docs/architecture/white-label.md.
+
+## A tenant session can edit the profile; account takeover needs a secret (#1891)
+- behaviour: a tenant session can still edit the profile. Email change needs the current password plus a link sent to the new address. Account deletion and password reset need a link mailed to the account address. 2FA changes need the password. Starting an ownership transfer needs a usable password that checks out (and the OTP when 2FA is on), so it stays open to tenant sessions without NotTenantSession. So a tenant session cannot take over the account. The owner of the domain does not read the account mailbox.
+- boundary: a route that changes email, password, 2FA, transfers ownership or deletes the account from a tenant session with no password and no mailbox link is a valid finding. Profile edits are not.
+- reference: #1891; open check result.

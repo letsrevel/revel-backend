@@ -271,7 +271,12 @@ take over the account on every organization. So:
    SvelteKit form actions (register, password-reset request, email-change request, deletion
    request), since browser-originated calls already carry it.
 
-Audit result of the URL change: the only token on a tenant-domain link is the **guest
+There is one exception: the OIDC hand-off token (see [SSO on custom domains](#sso-on-custom-domains)).
+It reaches the tenant only after the user confirms the destination on the platform. It lasts about
+60 seconds, it is single use, and it can only give a session bound to that one host. It is not an
+account-level token.
+
+Audit result of the URL change: the only other token on a tenant-domain link is the **guest
 confirm-action token**, single-use, scoped to one RSVP or ticket on that organization's own event,
 returning no auth session. That is acceptable because the owner already has authority over that
 event. Unsubscribe tokens and account links stay on the platform.
@@ -325,8 +330,8 @@ there and how long a problem lives:
   refreshing skips TOTP). The refresh token (and so every access token derived from it) therefore
   carries two claims when the login happened on an active tenant host (the frontend sets `Origin`
   to it): `tenant_host` and `tenant_session_iat`, the unix time the session was issued. Rotation
-  carries both forward unchanged; only the password and the 2FA logins mint them, and OIDC, SSO and
-  impersonation stay platform-only. A token without `tenant_host` is a platform session and is
+  carries both forward unchanged; the password, the 2FA and the OIDC logins mint them (OIDC only through the
+  [confirmed hand-off](#sso-on-custom-domains)), and impersonation stays platform-only. A token without `tenant_host` is a platform session and is
   untouched.
 - **Revocation follows the live domain state.** A tenant session is valid only while its host still
   resolves to an ACTIVE domain of an organization with the kill switch on. Removing the domain,
@@ -370,6 +375,79 @@ What remains exposed:
 
 Operators should treat enabling a custom domain as granting the organization the ability to present
 a login page under its own name, and decide accordingly.
+
+## SSO on custom domains
+
+A visitor can sign in with the OIDC provider on a custom domain. The session is bound to that host,
+like a password session. The flow has a confirm step on the platform. The reason: the organization
+owner controls the DNS of the domain. Without the step, a sign-in that the IdP completes silently
+could give a session to a host that the user never chose.
+
+**Deployment requirement:** the platform frontend and the API must be on the same registrable domain
+(for example `app.example.com` and `api.example.com`). The confirm step reads the `oidc_confirm`
+cookie (`SameSite=Lax`, API host) on a credentialed fetch from the platform frontend. Browsers send
+it only on a same-site request. On a cross-site deployment the confirm step answers 401.
+
+1. **Start.** The tenant frontend opens `GET /api/auth/oidc/{provider}/start?return_host=<host>`.
+   The host must be an ACTIVE custom domain of an organization with `custom_domain_enabled`. If not,
+   the browser goes to the platform `/login` with `error=oidc_state`. There is no fallback to a
+   platform session. A tenant flow sends `prompt=select_account` to the IdP.
+2. **Callback.** The API checks the host again before the code exchange. Staff and superuser accounts
+   are refused (`oidc_staff_tenant`). The callback does **not** go to the tenant. It redirects to the
+   platform page `/auth/oidc/confirm?token=<pending>`.
+   - The pending token has type `oidc-confirm-tenant`. It lives 5 minutes and is single use.
+   - The callback also sets the HttpOnly cookie `oidc_confirm` (path `/api/auth/oidc`). The cookie
+     binds the pending token to the browser.
+   - The redirect sends `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+3. **Confirm.** The platform page calls `POST /auth/oidc/confirm/describe`. It returns the host, the
+   organization name and the email, and it does not consume the token. The user then confirms. The
+   confirm action calls `POST /auth/oidc/confirm`, which consumes the token and returns
+   `redirect_url` = `https://<host>/auth/callback?token=<hand-off>`. Both routes need `Origin` equal to
+   the platform frontend origin and the matching cookie. Both check the host and the user again. Every
+   failure gives the same 401, and a wrong `Origin` or cookie does not burn the token.
+4. **Exchange.** The tenant frontend redeems the hand-off at `POST /auth/oidc/exchange`. The hand-off
+   has type `oidc-login-tenant` and lives about 60 seconds. The session is **always** bound to the
+   token's host, whatever the `Origin` is. The API checks the host again with the same check as the
+   session re-verification, and it refuses staff.
+5. **2FA.** When the account has 2FA, the temporary token has type `totp-access-tenant`.
+   `POST /auth/token/pair/otp` binds the session to the host of that token, whatever the `Origin` is.
+
+The new token `type` values mean that a release before this change refuses these tokens during a
+rolling deploy. The tokens never become platform sessions. See also
+[Authentication & Sessions](auth-sessions.md#oidc-sign-in-and-account-adoption).
+
+## Credential-minting actions need a platform session
+
+A tenant session lives on a host that the organization controls. Some actions create a credential
+that lasts longer than the session. The permission `NotTenantSession`
+(`common/permissions.py`) refuses these actions for a tenant-bound session with 403:
+
+```json
+{"detail": "This action requires signing in on the main site.", "code": "tenant_session"}
+```
+
+The guarded routes:
+
+- OAuth authorize (describe and decide);
+- OAuth app create, update, rotate-secret and activate;
+- organization token create, update and list;
+- event token create, update and list (the lists show token ids, which are shareable links);
+- staff add and staff permission update;
+- member invitation create;
+- webhook destination create, update and rotate-secret;
+- Stripe Connect onboarding (organization and referral);
+- integration connect and select-account;
+- Telegram connect.
+
+A request with no JWT claims, for example an OAuth app token, passes the guard.
+
+Other account changes are safe under a tenant session without this guard:
+
+- an email change needs the current password and a link sent to the new address;
+- account deletion and a password reset need a link mailed to the account address;
+- 2FA changes need the password.
+
+So a tenant session cannot take over the account.
 
 ## The Stripe return policy
 
@@ -675,8 +753,9 @@ cross-site:
 - The cookie is still set when a session is minted, so the platform flow does not change.
 
 A cookie audit of `src/` found no other cookie used from a tenant host: `oidc_state` and the
-integrations connect-state cookie belong to top-level navigations on the platform host, and the API
-sets no Django session or CSRF cookie (JWT bearer auth).
+integrations connect-state cookie belong to top-level navigations on the platform host. `oidc_confirm`
+(API host, path `/api/auth/oidc`) is set on a top-level navigation and read on a credentialed
+same-site fetch from the platform frontend. The API sets no Django session or CSRF cookie (JWT bearer auth).
 
 ## Rolling deploys
 

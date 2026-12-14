@@ -9,7 +9,7 @@ from ninja_extra.searching import Searching, searching
 
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
-from common.permissions import NotImpersonated
+from common.permissions import NotImpersonated, NotTenantSession
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import OrganizationPermission
@@ -38,6 +38,9 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         url_name="list_organization_tokens",
         response=PaginatedResponseSchema[schema.OrganizationTokenSchema],
         throttle=UserDefaultThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat them. The list returns token ids,
+        # which are shareable bearer credentials.
+        permissions=[OrganizationPermission("manage_members"), NotTenantSession],
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
     @searching(Searching, search_fields=["name"])
@@ -70,6 +73,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         - Search by token name
         - Filter by expiration status, grant type (member/staff), or usage count
         - Results are paginated (20 per page by default)
+
+        Refused (403) in a session issued on a custom domain.
 
         **Frontend Implementation:**
         Build an organization token management dashboard:
@@ -116,7 +121,7 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         url_name="create_organization_token",
         response=schema.OrganizationTokenSchema,
         # A route's ``permissions`` replace the controller's, so repeat ``manage_members``.
-        permissions=[OrganizationPermission("manage_members"), NotImpersonated],
+        permissions=[OrganizationPermission("manage_members"), NotImpersonated, NotTenantSession],
     )
     def create_organization_token(
         self, slug: str, payload: schema.OrganizationTokenCreateSchema
@@ -220,6 +225,7 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         - 404: Organization slug not found or user lacks access
 
         Refused (403) in an impersonated session.
+        Refused (403) in a session issued on a custom domain.
         """
         organization = self.get_one(slug)
         return organization_service.create_organization_token_from_payload(
@@ -231,7 +237,7 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         url_name="edit_organization_token",
         response=schema.OrganizationTokenSchema,
         # A route's ``permissions`` replace the controller's, so repeat ``manage_members``.
-        permissions=[OrganizationPermission("manage_members"), NotImpersonated],
+        permissions=[OrganizationPermission("manage_members"), NotImpersonated, NotTenantSession],
     )
     def update_organization_token(
         self, slug: str, token_id: str, payload: schema.OrganizationTokenUpdateSchema
@@ -322,6 +328,7 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         - 404: Token ID not found or doesn't belong to this organization
 
         Refused (403) in an impersonated session.
+        Refused (403) in a session issued on a custom domain.
         """
         organization = self.get_one(slug)
         token = get_object_or_404(

@@ -35,7 +35,9 @@ class ReferralForfeitureConfirmationRequiredError(Exception):
         super().__init__("Referral forfeiture confirmation required")
 
 
-OIDCErrorCode = t.Literal["state", "provider", "denied", "unverified_email", "no_email", "banned", "inactive"]
+OIDCErrorCode = t.Literal[
+    "state", "provider", "denied", "unverified_email", "no_email", "banned", "inactive", "staff_tenant"
+]
 
 
 class OIDCLoginError(Exception):

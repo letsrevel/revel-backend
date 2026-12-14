@@ -9788,3 +9788,7 @@ msgid "%(counter)s new draft event is waiting to be published for <b>%(series)s<
 msgid_plural "%(counter)s new draft events are waiting to be published for <b>%(series)s</b>"
 msgstr[0] "%(counter)s nouvel événement en brouillon attend d'être publié pour <b>%(series)s</b>"
 msgstr[1] "%(counter)s nouveaux événements en brouillon attendent d'être publiés pour <b>%(series)s</b>"
+
+#: src/common/permissions.py
+msgid "This action requires signing in on the main site."
+msgstr "Cette action nécessite une connexion sur le site principal."

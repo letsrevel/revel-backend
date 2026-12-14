@@ -57,3 +57,6 @@ Policies:
 !!! note "Amended 2026-11 (v2.36.2)"
     - **Linking an unverified existing account now adopts it.** When the IdP asserts `email_verified: true` for an address whose existing non-guest Revel account was never verified, nobody had proved ownership of the credentials set on it. The account is therefore reset as if OIDC-created (`_adopt_unverified_account` in `accounts/service/oidc.py`): marked verified, password made unusable, 2FA turned off, every session and app token revoked, linked Telegram accounts detached, and `credentials_changed_at` stamped so earlier access tokens and pending email-change links stop working. A guest account is instead converted (`convert_guest`): marked verified, with no credential reset, since a guest never had a password or 2FA. See [Authentication & Sessions](../architecture/auth-sessions.md).
     - **"Revel as an OIDC Provider" is no longer out of scope**: see [ADR-0018](0018-oauth-oidc-provider.md).
+
+!!! note "Update 2026-12-14 (#1891)"
+    OIDC sign-in now also works on an organization's custom domain, through a confirm step on the platform and a hand-off token bound to that host. The decisions above stay the same. See [White-Label Architecture](../architecture/white-label.md#sso-on-custom-domains).
