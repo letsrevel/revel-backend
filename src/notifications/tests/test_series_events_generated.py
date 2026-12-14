@@ -522,3 +522,24 @@ class TestSeriesDigestDraftOccurrences:
         assert set(counts) == {owner.id, staff.id, member.id, follower.id}
         assert all(v == [1] for v in counts.values())
         assert sent == 4
+
+    @patch("notifications.tasks.dispatch_notifications_batch", autospec=True)
+    def test_draft_notice_respects_staff_preferences(
+        self,
+        mock_dispatch: t.Any,
+        organization_with_owner: tuple[Organization, RevelUser],
+        revel_user_factory_local: t.Callable[..., RevelUser],
+    ) -> None:
+        """A staff member who disabled the type gets no draft notice either."""
+        org, owner = organization_with_owner
+        staff, _member, _follower = self._setup(org, revel_user_factory_local)
+        prefs = NotificationPreference.objects.get(user=staff)
+        prefs.notification_type_settings = {NotificationType.SERIES_EVENTS_GENERATED: {"enabled": False}}
+        prefs.save()
+        series, _, occurrence = _build_series(org, visibility=Event.Visibility.STAFF_ONLY)
+        occurrence.status = Event.EventStatus.DRAFT
+        occurrence.save(update_fields=["status"])
+
+        notify_series_events_generated(series, [occurrence])
+
+        assert set(self._counts_by_user()) == {owner.id}

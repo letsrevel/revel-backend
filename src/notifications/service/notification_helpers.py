@@ -300,6 +300,11 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
     is a broadcast about upcoming occurrences and deliberately limits the
     audience to avoid leaking non-public events to followers or members.
 
+    Only OPEN occurrences go to that audience. DRAFT occurrences produce a
+    separate notice of the same type for staff and owners only, because
+    members and followers cannot see drafts. Any status other than OPEN counts
+    as unpublished. A mixed batch runs the candidate and preference queries twice.
+
     Each candidate recipient is then filtered through their
     ``NotificationPreference``: users who silenced all notifications or
     disabled ``SERIES_EVENTS_GENERATED`` are dropped.
@@ -335,13 +340,13 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
         return 0
 
     open_events = [e for e in events if e.status == Event.EventStatus.OPEN]
-    draft_events = [e for e in events if e.status == Event.EventStatus.DRAFT]
+    unpublished_events = [e for e in events if e.status != Event.EventStatus.OPEN]
     sent = 0
     if open_events:
         sent += _send_series_digest(series, open_events, template.visibility, staff_only=False)
-    if draft_events:
+    if unpublished_events:
         # Drafts are invisible to members and followers: only staff and owners hear about them.
-        sent += _send_series_digest(series, draft_events, template.visibility, staff_only=True)
+        sent += _send_series_digest(series, unpublished_events, template.visibility, staff_only=True)
     return sent
 
 
@@ -386,7 +391,8 @@ def _send_series_digest(series: EventSeries, events: list[Event], visibility: st
         "series_events_generated_notifications_sent",
         series_id=str(series.id),
         events_count=len(events),
-        visibility=visibility,
+        visibility=audience_visibility,
+        staff_only=staff_only,
         recipient_count=len(created_notifications),
     )
 
