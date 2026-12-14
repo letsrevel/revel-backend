@@ -47,7 +47,7 @@ from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
 from events.service.ticket_group import lock_tier_then_ticket as lock_tier_then_ticket  # re-exported
 from events.service.waitlist_service import enqueue_waitlist_processing
-from events.utils.coverage_lock import lock_rows
+from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.tier_pricing import ONLINE_MINIMUM
 from events.utils.vat_category import ZERO_RATE_RULE_FIELDS, effective_vat_exemption_reason, is_paid_online
 from webhooks.service import org_events
@@ -403,6 +403,8 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
         Event.objects.select_for_update().filter(pk=event.pk).first()
         current_max = TicketTier.objects.filter(event=event).aggregate(m=Max("display_order"))["m"]
         payload_dict["display_order"] = 0 if current_max is None else current_max + 1
+    if new_tier.people_per_ticket > 1:  # the group check in clean() locks the Event: take it before the venue (#1770)
+        lock_row(Event, event.pk)
     # After the event lock (checkout locks Event, then VenueSector), before the insert: see lock_venue_link (#1814).
     venue_service.lock_venue_link(
         event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")
@@ -530,6 +532,9 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
     payload_dict = {k: v for k, v in payload_dict.items() if v is not None or k not in GROUP_FIELDS}  # null = keep
+    if payload_dict.get("people_per_ticket", tier.people_per_ticket) > 1:
+        # The group check in clean() locks the Event: take it before the venue, as update_event does (#1770).
+        lock_row(Event, tier.event_id)
     # After the tier lock, before the write: a venue or sector delete must not slip in under the new link (#1814).
     venue_service.lock_venue_link(
         tier.event.organization_id, venue_id=payload_dict.get("venue_id"), sector_id=payload_dict.get("sector_id")

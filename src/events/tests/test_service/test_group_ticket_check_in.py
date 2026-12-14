@@ -1,5 +1,6 @@
 """Group tickets (#1770): a check-in of a PENDING member confirms the group and checks in only that person."""
 
+import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -8,7 +9,7 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
-from events.service import check_in_service
+from events.service import check_in_service, ticket_group
 from events.service.check_in_service import check_in_ticket
 from events.service.ticket_service import confirm_ticket_payment
 from events.tests.test_service.group_ticket_helpers import (
@@ -183,3 +184,25 @@ def test_a_member_whose_lead_is_gone_is_not_checked_in(
 
     companion = Ticket.objects.get(pk=companions[0].pk)
     assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.ACTIVE)
+
+
+def test_a_scan_reports_the_group_price_another_scan_recorded_while_it_waited(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """The scan read the lead before the lock; a companion's scan recorded a new door price meanwhile (#1770)."""
+    tier = make_tier(
+        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
+    )
+    lead, _companions = lead_and_companions(buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00")))
+    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+    lock_group = ticket_group.lock_group
+
+    def companion_scan_commits_first(ticket: Ticket) -> t.Any:
+        Ticket.objects.filter(pk=lead.pk).update(price_paid=Decimal("12.50"))
+        return lock_group(ticket)
+
+    with patch.object(ticket_group, "lock_group", side_effect=companion_scan_commits_first):
+        checked_in = check_in_ticket(event, lead.pk, organization_owner_user)
+
+    assert checked_in.price_paid == Decimal("12.50")
+    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("12.50")

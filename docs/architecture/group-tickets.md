@@ -22,7 +22,8 @@ The helpers are in `events/service/ticket_group.py`: `lead_id`, `lead_of`, `memb
 
 - The lead has the price, the `Payment`, the discount code and the refund.
 - A non-online companion has `price_paid` `0.00`.
-- An online companion keeps `price_paid` NULL, like every online ticket, and has its own `0.00` `Payment`. The `Payment` is the money record online.
+- On a paid online checkout, an online companion keeps `price_paid` NULL, like every online ticket, and has its own `0.00` `Payment`. The `Payment` is the money record online.
+- An online cart that a discount code or a PWYC amount brings to zero goes to free checkout. Then the lead and every companion get `price_paid` `0.00`, and no `Payment` row is written.
 - Pricing (`seating/pricing.py`) zeroes every line that is not the first of its chunk.
 - The invoice and the credit note have one line per group. The lead's line adds the group size, for example `(×4)`.
 - A companion pass and PDF show the group price (`resolve_ticket_price` reads the lead).

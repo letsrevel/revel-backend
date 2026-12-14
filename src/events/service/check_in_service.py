@@ -165,11 +165,17 @@ def _assert_group_door_price(price_paid: Decimal | None, lead: Ticket, companion
         raise HttpError(409, str(_("The group's price was already recorded at check-in.")))
 
 
-def _lock_for_check_in(ticket: Ticket, price_paid: Decimal | None) -> tuple[list[Ticket], Ticket | None]:
+def _lock_for_check_in(ticket: Ticket, price_paid: Decimal | None) -> Ticket | None:
     """Lock the scanned ticket in the global order; a group member locks its whole group (#1770).
 
+    Copies the locked status (and, for a group member, the locked price) onto ``ticket``: our instance carries
+    the annotations, and another scan may have changed the row while we waited.
+
     Returns:
-        The locked scanned ticket (empty when it is gone) and the group's locked lead (None for a single ticket).
+        The group's locked lead, or None for a single ticket.
+
+    Raises:
+        Http404: The ticket (or its group's lead) is gone.
     """
     if ticket.group_id is None:
         list(
@@ -178,12 +184,21 @@ def _lock_for_check_in(ticket: Ticket, price_paid: Decimal | None) -> tuple[list
             .order_by("pk")
             .values_list("pk", flat=True)
         )
-        return lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status")), None
+        locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
+        if not locked:  # a reclaim deleted the ticket while we waited on the lock
+            raise Http404("Ticket not found.")
+        ticket.status = locked[0].status
+        return None
     _payments, lead, companions = ticket_group.lock_group(ticket)
     if lead is None:  # the group's lead (and its money) is gone: nothing to check in against
         raise Http404("Ticket not found.")
+    member = next((m for m in [lead, *companions] if m.pk == ticket.pk), None)
+    if member is None:
+        raise Http404("Ticket not found.")
     _assert_group_door_price(price_paid, lead, companions)
-    return [m for m in [lead, *companions] if m.pk == ticket.pk], lead
+    ticket.status = member.status
+    ticket.price_paid = member.price_paid  # another member's scan may have recorded the group's price meanwhile
+    return lead
 
 
 def check_in_ticket(
@@ -263,10 +278,7 @@ def check_in_ticket(
     # A member of a group (#1770) locks the whole group: the confirm below locks it again, and a lock on
     # this ticket alone would break the pk order of the group's rows.
     with transaction.atomic():
-        locked, group_lead = _lock_for_check_in(ticket, price_paid)
-        if not locked:  # a reclaim deleted the ticket while we waited on the lock
-            raise Http404("Ticket not found.")
-        ticket.status = locked[0].status
+        group_lead = _lock_for_check_in(ticket, price_paid)
         _ensure_status_allows_check_in(ticket)
         was_pending = ticket.status == Ticket.TicketStatus.PENDING
 

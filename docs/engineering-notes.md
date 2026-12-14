@@ -485,7 +485,8 @@ A group ticket is N `Ticket` rows with one `group_id` (the lead's id). See
 - Every money reader uses the lead: refund, revenue, invoice, credit note, discount use.
 - A new money path must resolve `ticket_group.lead_of(ticket)` first. A companion has no money.
 - A non-online companion is `0.00` and is stamped (`should_stamp_price_paid`), so a NULL never makes the tier price count once per person.
-- Online checkout never stamps `price_paid` (the permanent online carve-out): every online member keeps NULL, and its `Payment.amount` (`0.00` for a companion) is the money record.
+- Online checkout (`_online_checkout`) never stamps `price_paid` (the permanent online carve-out): every member keeps NULL, and its `Payment.amount` (`0.00` for a companion) is the money record.
+  An online cart that the buyer's discount code or PWYC amount brings to zero goes to `_free_checkout` instead: every member is stamped `0.00` and no `Payment` is written.
 - A new ticket-cancel path must cascade with `ticket_group.cancel_companions` under the group lock (`ticket_group.lock_group`), before the lead's save.
 - The group lock follows the global order: `Payment` rows of all members, then `TicketTier`, then `Ticket` rows of all members, each in pk order.
 

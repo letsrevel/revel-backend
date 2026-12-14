@@ -50,7 +50,8 @@ def validate_group_tier(tier: "TicketTier") -> None:
     if tier.total_quantity is not None and tier.total_quantity % size != 0:
         raise DjangoValidationError({"total_quantity": _("The total quantity must be a multiple of the group size.")})
     # Read the cap under the event row lock, from the committed row: the cached ``tier.event`` may be stale (E12).
-    # Global lock order: TicketTier before Event; update paths already hold the tier lock here.
+    # Global lock order: TicketTier before Event before Venue. The tier services take this lock before any venue
+    # lock (#1770), so here it is a no-op on a row the transaction already holds.
     lock_row(Event, tier.event_id)
     cap = Event.objects.filter(pk=tier.event_id).values_list("max_tickets_per_user", flat=True).first()
     if cap is not None and size > cap:

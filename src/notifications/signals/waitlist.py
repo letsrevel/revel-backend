@@ -175,6 +175,9 @@ def handle_ticket_waitlist_logic(sender: type[Ticket], instance: Ticket, created
 
     Also notify waitlist if ticket cancellation freed up a spot.
     """
+    # Consume the transition once: a later save of the same instance (a refund amount) must not notify again.
+    old_count = instance.__dict__.pop("_old_attendee_count", None)
+    instance.__dict__.pop("_companions_cancelled", None)
 
     def process_waitlist() -> None:
         # Remove user from waitlist based on ticket status and payment method
@@ -196,8 +199,8 @@ def handle_ticket_waitlist_logic(sender: type[Ticket], instance: Ticket, created
             remove_user_from_waitlist(instance.event_id, instance.user_id)
 
         # Check if we should notify waitlist (when count decreases and event was full)
-        if hasattr(instance, "_old_attendee_count") and instance.status == Ticket.TicketStatus.CANCELLED:
-            _check_and_notify_waitlist(instance.event_id, instance._old_attendee_count)
+        if old_count is not None and instance.status == Ticket.TicketStatus.CANCELLED:
+            _check_and_notify_waitlist(instance.event_id, old_count)
 
     # Independent of the other commit callbacks (#1488): a failure is logged and the later ones still run.
     on_commit_independent(
