@@ -41,7 +41,7 @@ def send_scheduled_announcements() -> ScheduledAnnouncementResult:
     for ann_id in ids:
         with transaction.atomic():
             try:
-                ann = Announcement.objects.select_for_update().select_related("organization").get(pk=ann_id)
+                ann = Announcement.objects.select_for_update(of=("self",)).select_related("organization").get(pk=ann_id)
             except Announcement.DoesNotExist:
                 continue
             if ann.status != Announcement.AnnouncementStatus.SCHEDULED:
@@ -86,7 +86,7 @@ def resend_announcements_to_new_signups() -> ResendAnnouncementResult:
     for ann_id in ids:
         with transaction.atomic():
             try:
-                ann = Announcement.objects.select_for_update().select_related("organization").get(pk=ann_id)
+                ann = Announcement.objects.select_for_update(of=("self",)).select_related("organization").get(pk=ann_id)
             except Announcement.DoesNotExist:
                 continue
             if ann.status != Announcement.AnnouncementStatus.SENT or not ann.resend_to_new_signups:
