@@ -384,6 +384,27 @@ def validate_impersonation_request_token(
         raise AuthenticationFailed("Impersonation authentication failed.") from e
 
 
+def _mint_oidc_token(
+    *, token_type: str, lifetime: timedelta, user_id: str, return_url: str, jti: str, **extra: t.Any
+) -> str:
+    """Sign an OIDC token: the common claims plus the type-specific ``extra`` claims."""
+    from django.utils import timezone
+
+    now = timezone.now()
+    payload = {
+        "iss": "https://api.letsrevel.io/",
+        "aud": settings.JWT_AUDIENCE,
+        "jti": jti,
+        "exp": int((now + lifetime).timestamp()),
+        "iat": int(now.timestamp()),
+        "type": token_type,
+        "user_id": user_id,
+        "return_url": return_url,
+        **extra,
+    }
+    return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
+
+
 def create_oidc_login_token(*, user_id: str, return_url: str, jti: str) -> str:
     """Create the short-lived, single-use token handed to the frontend after an OIDC login.
 
@@ -395,20 +416,13 @@ def create_oidc_login_token(*, user_id: str, return_url: str, jti: str) -> str:
     Returns:
         Signed JWT string.
     """
-    from django.utils import timezone
-
-    now = timezone.now()
-    payload = {
-        "iss": "https://api.letsrevel.io/",
-        "aud": settings.JWT_AUDIENCE,
-        "jti": jti,
-        "exp": int((now + settings.OIDC_LOGIN_TOKEN_LIFETIME).timestamp()),
-        "iat": int(now.timestamp()),
-        "type": "oidc-login",
-        "user_id": user_id,
-        "return_url": return_url,
-    }
-    return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
+    return _mint_oidc_token(
+        token_type="oidc-login",
+        lifetime=settings.OIDC_LOGIN_TOKEN_LIFETIME,
+        user_id=user_id,
+        return_url=return_url,
+        jti=jti,
+    )
 
 
 def validate_oidc_login_token(token: str) -> OIDCLoginPayload:
@@ -470,22 +484,15 @@ def create_oidc_login_tenant_token(
     *, user_id: str, return_url: str, jti: str, tenant_host: str, tenant_session_iat: int
 ) -> str:
     """Create the 60 s hand-off token for a confirmed tenant OIDC sign-in (type ``oidc-login-tenant``)."""
-    from django.utils import timezone
-
-    now = timezone.now()
-    payload = {
-        "iss": "https://api.letsrevel.io/",
-        "aud": settings.JWT_AUDIENCE,
-        "jti": jti,
-        "exp": int((now + settings.OIDC_LOGIN_TOKEN_LIFETIME).timestamp()),
-        "iat": int(now.timestamp()),
-        "type": "oidc-login-tenant",
-        "user_id": user_id,
-        "return_url": return_url,
-        "tenant_host": tenant_host,
-        "tenant_session_iat": tenant_session_iat,
-    }
-    return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
+    return _mint_oidc_token(
+        token_type="oidc-login-tenant",
+        lifetime=settings.OIDC_LOGIN_TOKEN_LIFETIME,
+        user_id=user_id,
+        return_url=return_url,
+        jti=jti,
+        tenant_host=tenant_host,
+        tenant_session_iat=tenant_session_iat,
+    )
 
 
 def validate_oidc_exchange_token(token: str) -> OIDCLoginPayload | OIDCLoginTenantPayload:
@@ -503,22 +510,15 @@ def validate_oidc_exchange_token(token: str) -> OIDCLoginPayload | OIDCLoginTena
 
 def create_oidc_confirm_tenant_token(*, user_id: str, return_url: str, tenant_host: str, binding: str, jti: str) -> str:
     """Create the pending token (valid ``OIDC_CONFIRM_TOKEN_LIFETIME``) that the platform confirm page redeems."""
-    from django.utils import timezone
-
-    now = timezone.now()
-    payload = {
-        "iss": "https://api.letsrevel.io/",
-        "aud": settings.JWT_AUDIENCE,
-        "jti": jti,
-        "exp": int((now + OIDC_CONFIRM_TOKEN_LIFETIME).timestamp()),
-        "iat": int(now.timestamp()),
-        "type": "oidc-confirm-tenant",
-        "user_id": user_id,
-        "return_url": return_url,
-        "tenant_host": tenant_host,
-        "binding": binding,
-    }
-    return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
+    return _mint_oidc_token(
+        token_type="oidc-confirm-tenant",
+        lifetime=OIDC_CONFIRM_TOKEN_LIFETIME,
+        user_id=user_id,
+        return_url=return_url,
+        jti=jti,
+        tenant_host=tenant_host,
+        binding=binding,
+    )
 
 
 def validate_oidc_confirm_tenant_token(token: str) -> OIDCConfirmTenantPayload:

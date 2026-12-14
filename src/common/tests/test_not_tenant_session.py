@@ -133,6 +133,66 @@ def _update_event_token(client: Client, organization: Organization) -> t.Any:
     )
 
 
+def _json(client: Client, method: str, url: str, body: dict[str, t.Any] | None = None) -> t.Any:
+    return getattr(client, method)(url, data=json.dumps(body or {}), content_type="application/json")
+
+
+UNKNOWN_ID = "00000000-0000-4000-8000-000000000000"
+
+
+def _add_staff(client: Client, organization: Organization) -> t.Any:
+    return _json(client, "post", f"/api/organization-admin/{organization.slug}/staff/{UNKNOWN_ID}")
+
+
+def _update_staff_permissions(client: Client, organization: Organization) -> t.Any:
+    return _json(client, "put", f"/api/organization-admin/{organization.slug}/staff/{UNKNOWN_ID}/permissions", {})
+
+
+def _create_member_invitation(client: Client, organization: Organization) -> t.Any:
+    return _json(
+        client,
+        "post",
+        f"/api/organization-admin/{organization.slug}/member-invitations",
+        {"user_id": UNKNOWN_ID, "tier_id": UNKNOWN_ID},
+    )
+
+
+def _org_stripe_connect(client: Client, organization: Organization) -> t.Any:
+    # An unknown event id makes the platform-side route answer 404 before any Stripe call.
+    return _json(
+        client,
+        "post",
+        f"/api/organization-admin/{organization.slug}/stripe/connect",
+        {"email": "owner@example.com", "return_to": "event", "event_id": UNKNOWN_ID},
+    )
+
+
+def _referral_stripe_connect(client: Client, organization: Organization) -> t.Any:
+    # The owner has no referral code, so the platform-side route answers 403 before any Stripe call.
+    return client.post("/api/referral/stripe/connect")
+
+
+def _integration_connect(client: Client, organization: Organization) -> t.Any:
+    return client.post(f"/api/organization-admin/{organization.slug}/integrations/nope/connect")
+
+
+def _integration_select_account(client: Client, organization: Organization) -> t.Any:
+    return _json(
+        client,
+        "post",
+        f"/api/organization-admin/{organization.slug}/integrations/nope/select-account",
+        {"remote_id": "x"},
+    )
+
+
+def _list_org_tokens(client: Client, organization: Organization) -> t.Any:
+    return client.get(f"/api/organization-admin/{organization.slug}/tokens")
+
+
+def _list_event_tokens(client: Client, organization: Organization) -> t.Any:
+    return client.get(f"/api/event-admin/{_event(organization).id}/tokens")
+
+
 CALLS = [
     pytest.param(_create_org_token, id="create_org_token"),
     pytest.param(_update_org_token, id="update_org_token"),
@@ -142,6 +202,15 @@ CALLS = [
     pytest.param(_telegram_connect, id="telegram_connect"),
     pytest.param(_create_event_token, id="create_event_token"),
     pytest.param(_update_event_token, id="update_event_token"),
+    pytest.param(_add_staff, id="add_staff"),
+    pytest.param(_update_staff_permissions, id="update_staff_permissions"),
+    pytest.param(_create_member_invitation, id="create_member_invitation"),
+    pytest.param(_org_stripe_connect, id="org_stripe_connect"),
+    pytest.param(_referral_stripe_connect, id="referral_stripe_connect"),
+    pytest.param(_integration_connect, id="integration_connect"),
+    pytest.param(_integration_select_account, id="integration_select_account"),
+    pytest.param(_list_org_tokens, id="list_org_tokens"),
+    pytest.param(_list_event_tokens, id="list_event_tokens"),
 ]
 
 

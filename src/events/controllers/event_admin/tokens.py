@@ -115,6 +115,9 @@ class EventAdminTokensController(EventAdminBaseController):
         url_name="list_event_tokens",
         response=PaginatedResponseSchema[schema.EventTokenSchema],
         throttle=UserDefaultThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat them. The list returns token ids,
+        # which are shareable bearer credentials.
+        permissions=[RequireScope("org:read"), EventPermission("invite_to_event"), NotTenantSession],
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
     @searching(Searching, search_fields=["event__name", "event__description", "message"])
@@ -147,6 +150,8 @@ class EventAdminTokensController(EventAdminBaseController):
         - Search by token name, event name/description, or custom message
         - Filter by expiration status, tier, or usage count (via params)
         - Results are paginated (20 per page by default)
+
+        Refused (403) in a session issued on a custom domain.
 
         **Frontend Implementation:**
         Build a token management dashboard showing:

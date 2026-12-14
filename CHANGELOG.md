@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- OAuth app consent and registration, invitation-link creation, webhook destination secrets and Telegram linking now require signing in on the main site (a session started on a custom domain gets 403 `tenant_session`) (#1891).
+- OAuth app consent and registration, invitation-link creation and viewing, staff grants and member invitations, payout-account (Stripe) onboarding, integration connections, webhook destination secrets and Telegram linking now require signing in on the main site (a session started on a custom domain gets 403 `tenant_session`) (#1891).
 
 ## [3.17.0] - 2026-12-14
 

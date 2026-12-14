@@ -271,9 +271,14 @@ def test_confirm_checks(
     elif case == "platform_type":
         token = create_oidc_login_token(user_id=str(sso_user.pk), return_url="/", jti="p1")
     elif case == "expired":
+        # The real binding of the browser cookie, so expiry is the only failing condition.
         with patch("accounts.jwt.OIDC_CONFIRM_TOKEN_LIFETIME", timedelta(seconds=-1)):
             token = create_oidc_confirm_tenant_token(
-                user_id=str(sso_user.pk), return_url="/", tenant_host=HOST, binding="x", jti="e1"
+                user_id=str(sso_user.pk),
+                return_url="/",
+                tenant_host=HOST,
+                binding=oidc_service._binding(client.cookies["oidc_confirm"].value),
+                jti="e1",
             )
     elif case == "dead_host":
         _kill(domain)
@@ -281,6 +286,35 @@ def test_confirm_checks(
     response = _post(client, route, token, origin)
 
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("route", ["oidc_confirm_describe", "oidc_confirm"])
+@pytest.mark.parametrize("case", ["expired", "wrong_type", "replayed"])
+def test_confirm_failures_share_one_body(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser, route: str, case: str
+) -> None:
+    """Every token failure answers the same 401 body, so a caller cannot tell the causes apart."""
+    token = _pending(client, sso_user)
+    if case == "expired":
+        with patch("accounts.jwt.OIDC_CONFIRM_TOKEN_LIFETIME", timedelta(seconds=-1)):
+            token = create_oidc_confirm_tenant_token(
+                user_id=str(sso_user.pk),
+                return_url="/",
+                tenant_host=HOST,
+                binding=oidc_service._binding(client.cookies["oidc_confirm"].value),
+                jti="e2",
+            )
+    elif case == "wrong_type":
+        token = create_oidc_login_token(user_id=str(sso_user.pk), return_url="/", jti="p2")
+    else:
+        cookie = client.cookies["oidc_confirm"].value
+        assert _post(client, "oidc_confirm", token).status_code == 200  # burns the token
+        client.cookies["oidc_confirm"] = cookie  # keep the cookie check passing: only the blacklist refuses
+
+    response = _post(client, route, token)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid login token."}
 
 
 @pytest.mark.parametrize("route", ["oidc_confirm_describe", "oidc_confirm"])

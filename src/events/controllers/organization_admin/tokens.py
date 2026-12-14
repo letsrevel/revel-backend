@@ -38,6 +38,9 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         url_name="list_organization_tokens",
         response=PaginatedResponseSchema[schema.OrganizationTokenSchema],
         throttle=UserDefaultThrottle(),
+        # A route's ``permissions`` replace the controller's, so repeat them. The list returns token ids,
+        # which are shareable bearer credentials.
+        permissions=[OrganizationPermission("manage_members"), NotTenantSession],
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
     @searching(Searching, search_fields=["name"])
@@ -70,6 +73,8 @@ class OrganizationAdminTokensController(OrganizationAdminBaseController):
         - Search by token name
         - Filter by expiration status, grant type (member/staff), or usage count
         - Results are paginated (20 per page by default)
+
+        Refused (403) in a session issued on a custom domain.
 
         **Frontend Implementation:**
         Build an organization token management dashboard:

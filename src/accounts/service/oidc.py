@@ -542,16 +542,22 @@ def _load_pending(
     """
     from accounts.service.global_ban_service import is_email_globally_banned
 
-    payload = validate_oidc_confirm_tenant_token(token)
     if origin != _platform_origin():
         raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
+    try:
+        payload = validate_oidc_confirm_tenant_token(token)
+    except AuthenticationFailed:
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN) from None
     if not (
         cookie_value is not None
         and cookie_value.isascii()
         and secrets.compare_digest(_binding(cookie_value), payload.binding)
     ):
         raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
-    check_blacklist(payload.jti)
+    try:
+        check_blacklist(payload.jti)
+    except HttpError:
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN) from None
     user = RevelUser.objects.filter(id=payload.user_id, is_active=True).first()
     if (
         user is None
@@ -586,12 +592,14 @@ def confirm_pending_login(token: str, cookie_value: str | None, origin: str | No
     The URL carries the 60 s ``oidc-login-tenant`` hand-off token, redeemed at ``/auth/oidc/exchange``.
 
     Raises:
-        AuthenticationFailed: 401 when a check fails (see :func:`_load_pending`).
-        HttpError: 401 when the token was already used.
+        AuthenticationFailed: 401 when a check fails or the token was already used (see :func:`_load_pending`).
     """
     payload, user = _load_pending(token, cookie_value, origin, burn=True)
     with transaction.atomic():
-        consume_one_shot_token(token)  # refuses the loser of two concurrent confirmations
+        try:
+            consume_one_shot_token(token)  # refuses the loser of two concurrent confirmations
+        except HttpError:
+            raise AuthenticationFailed(_INVALID_LOGIN_TOKEN) from None
         hand_off = create_oidc_login_tenant_token(
             user_id=str(user.id),
             return_url=payload.return_url,

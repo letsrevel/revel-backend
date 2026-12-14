@@ -425,9 +425,13 @@ The guarded routes:
 
 - OAuth authorize (describe and decide);
 - OAuth app create, update and rotate-secret;
-- organization token create and update;
-- event token create and update;
+- organization token create, update and list;
+- event token create, update and list (the lists show token ids, which are shareable links);
+- staff add and staff permission update;
+- member invitation create;
 - webhook destination create, update and rotate-secret;
+- Stripe Connect onboarding (organization and referral);
+- integration connect and select-account;
 - Telegram connect.
 
 A request with no JWT claims, for example an OAuth app token, passes the guard.
