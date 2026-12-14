@@ -247,7 +247,7 @@ path if a capped plan ever sees rush-level traffic.
 One global order, everywhere a transaction locks more than one of these:
 
 **`RevelUser` (the account row of the buyer or of the deleted account, `FOR NO KEY UPDATE`) → `Payment` (pk order)
-→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `EventSeries` → `Event` → `VenueSector` (pk order)
+→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `Organization` → `EventSeries` → `Event` → `VenueSector` (pk order)
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
@@ -308,8 +308,8 @@ enforces it, not the database: `organization_service.lock_user_and_check_can_own
 `FOR NO KEY UPDATE` and then checks `owned_organizations`, so two concurrent creates cannot both pass.
 `create_organization` calls it. The ownership transfer (#1668) locks the user rows first (two users in pk
 order, `FOR NO KEY UPDATE`), then the `Organization` row, then the transfer row, and runs the same checks with
-`ownership_transfer.check_recipient` under these locks. The chain above does not list `Organization`; the user row
-always comes first. `confirm_account_deletion` takes the same user-row lock before its owner check, and then cancels
+`ownership_transfer.check_recipient` under these locks. The user row comes before `Organization`, as in the chain
+above. `confirm_account_deletion` takes the same user-row lock before its owner check, and then cancels
 the open transfers of the account (`ownership_transfer_flow.cancel_for_deleted_account`). The helper also refuses
 an account that is erased or waits for its deletion (403), so a create that waited for the lock cannot commit an
 owner that the deletion task then cannot delete. The Django admin cannot edit `owner` of an existing organization;

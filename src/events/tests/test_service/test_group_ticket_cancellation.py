@@ -435,6 +435,51 @@ class TestOtherPaths:
             Refund.objects.filter(payment__ticket__group_id=lead.pk).values_list("payment__ticket_id", "amount")
         ) == [(lead.pk, PRICE)]
 
+    def test_event_cancel_sweep_gives_back_one_discount_use_for_a_pending_group(
+        self, event: Event, member_user: RevelUser, organization: Organization
+    ) -> None:
+        """Only the lead carries the code, so a PENDING group gives back one use, not one per person."""
+        from events.models import DiscountCode
+
+        code = DiscountCode.objects.create(
+            code="SWEEP",
+            organization=organization,
+            discount_type=DiscountCode.DiscountType.PERCENTAGE,
+            discount_value=Decimal("25.00"),
+            currency="EUR",
+            is_active=True,
+            times_used=2,
+        )
+        group = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+        lead, _ = lead_and_companions(group)
+        Ticket.objects.filter(pk=lead.pk).update(discount_code=code)
+        assert statuses(group) == {Ticket.TicketStatus.PENDING}
+
+        for ticket in group:
+            refund_one_cancelled_event_ticket(str(ticket.pk))
+
+        code.refresh_from_db()
+        assert code.times_used == 1
+        assert statuses(group) == {CANCELLED}
+        assert _tier_sold(lead) == 0
+
+    def test_event_cancel_sweep_keeps_a_paid_offline_group_sale_like_an_organizer_cancel(
+        self, event: Event, member_user: RevelUser
+    ) -> None:
+        group = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
+        lead, companions = lead_and_companions(group)
+        ticket_service.confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+
+        for ticket in [*companions, lead]:  # companions first: the lead is stamped once, by whoever comes first
+            refund_one_cancelled_event_ticket(str(ticket.pk))
+
+        assert statuses(group) == {CANCELLED}
+        assert _tier_sold(lead) == 0
+        # The lead keeps the sale; companions get the same 0.00 stamp as on an organizer cancel (cancel_companions).
+        assert set(Ticket.objects.filter(group_id=lead.pk).values_list("offline_refund_amount", flat=True)) == {ZERO}
+        assert Ticket.objects.get(pk=lead.pk).price_paid == PRICE
+        assert not Refund.objects.filter(payment__ticket__group_id=lead.pk).exists()
+
     def test_expiry_reclaims_the_whole_unpaid_checkout(self, event: Event, member_user: RevelUser) -> None:
         from events.schema import TicketPurchaseItem
         from events.service.batch_ticket_service import BatchTicketService
