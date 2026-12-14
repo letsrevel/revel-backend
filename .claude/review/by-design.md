@@ -284,6 +284,6 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: #1891; docs/architecture/white-label.md.
 
 ## A tenant session can edit the profile; account takeover needs a secret (#1891)
-- behaviour: a tenant session can still edit the profile. Email change needs the current password plus a link sent to the new address. Account deletion and password reset need a link mailed to the account address. 2FA changes need the password. So a tenant session cannot take over the account. The owner of the domain does not read the account mailbox.
-- boundary: a route that changes email, password, 2FA or deletes the account from a tenant session with no password and no mailbox link is a valid finding. Profile edits are not.
+- behaviour: a tenant session can still edit the profile. Email change needs the current password plus a link sent to the new address. Account deletion and password reset need a link mailed to the account address. 2FA changes need the password. Starting an ownership transfer needs a usable password that checks out (and the OTP when 2FA is on), so it stays open to tenant sessions without NotTenantSession. So a tenant session cannot take over the account. The owner of the domain does not read the account mailbox.
+- boundary: a route that changes email, password, 2FA, transfers ownership or deletes the account from a tenant session with no password and no mailbox link is a valid finding. Profile edits are not.
 - reference: #1891; open check result.

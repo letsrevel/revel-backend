@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
+from ninja.errors import HttpError
 from ninja_extra.exceptions import AuthenticationFailed
 from ninja_jwt.token_blacklist.models import BlacklistedToken
 from ninja_jwt.tokens import AccessToken, RefreshToken
@@ -312,6 +313,16 @@ def test_confirm_failures_share_one_body(
         client.cookies["oidc_confirm"] = cookie  # keep the cookie check passing: only the blacklist refuses
 
     response = _post(client, route, token)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid login token."}
+
+
+def test_confirm_race_loser_gets_the_same_body(client: Client, domain: OrganizationDomain, sso_user: RevelUser) -> None:
+    """The loser of two concurrent confirms passes every check, then loses the single-use claim."""
+    token = _pending(client, sso_user)
+    with patch.object(oidc_service, "consume_one_shot_token", side_effect=HttpError(401, "Token is blacklisted.")):
+        response = _post(client, "oidc_confirm", token)
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Invalid login token."}
