@@ -551,7 +551,7 @@ def send_announcement(announcement: Announcement) -> int:
     """
     # A 404, not a 500, when a concurrent delete removed the row (#1644). The sweep task holds this lock already.
     announcement = get_object_or_404(
-        Announcement.objects.select_related("organization").select_for_update(), pk=announcement.pk
+        Announcement.objects.select_related("organization").select_for_update(of=("self",)), pk=announcement.pk
     )
 
     sendable = (Announcement.AnnouncementStatus.DRAFT, Announcement.AnnouncementStatus.SCHEDULED)
@@ -595,7 +595,9 @@ def resend_to_new_recipients(announcement: Announcement) -> int:
     """
     from notifications.models import Notification
 
-    announcement = Announcement.objects.select_related("organization").select_for_update().get(pk=announcement.pk)
+    announcement = (
+        Announcement.objects.select_related("organization").select_for_update(of=("self",)).get(pk=announcement.pk)
+    )
     if announcement.status != Announcement.AnnouncementStatus.SENT:
         raise ValueError(str(_("Only sent announcements can be resent")))
     if not announcement.resend_to_new_signups:
