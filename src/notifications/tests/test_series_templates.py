@@ -115,7 +115,7 @@ class TestSeriesEventsGeneratedTemplate:
         for body in (
             template.get_in_app_body(notification),
             template.get_email_text_body(notification),
-            template.get_email_html_body(notification),
+            template.get_email_html_body(notification) or "",
             template.get_telegram_body(notification),
         ):
             assert "draft events are waiting to be published" in body

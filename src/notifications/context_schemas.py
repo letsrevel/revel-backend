@@ -697,7 +697,7 @@ class SeriesEventsGeneratedContext(BaseNotificationContext):
     event_series_name: str
     events_count: int
     series_url: str
-    is_draft: bool = False  # True: staff-only notice for drafts that wait to be published
+    is_draft: t.NotRequired[bool]  # True: staff-only notice for drafts that wait to be published
 
 
 # ===== Series Pass Contexts =====
