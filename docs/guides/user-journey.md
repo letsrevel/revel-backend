@@ -525,7 +525,7 @@ Opt-in per ticket tier via `allow_user_cancellation`, `cancellation_deadline_hou
 
 ### Recurring Events & Series
 
-Organizers can run first-class recurring series: a `RecurrenceRule` + a template event drive rolling-window materialization, where each occurrence is a real, independent `Event`. A daily Celery beat task keeps the window populated; template edits propagate to future occurrences via a field whitelist, and a drift endpoint surfaces occurrences that no longer match the rule after a cadence change. A single `SERIES_EVENTS_GENERATED` digest is sent per generated batch.
+Organizers can run first-class recurring series: a `RecurrenceRule` + a template event drive rolling-window materialization, where each occurrence is a real, independent `Event`. A daily Celery beat task keeps the window populated; template edits propagate to future occurrences via a field whitelist, and a drift endpoint surfaces occurrences that no longer match the rule after a cadence change. One `SERIES_EVENTS_GENERATED` digest is sent per generated batch for the open occurrences, plus a staff-only notice for draft occurrences.
 
 - Admin: `POST /organization-admin/{slug}/create-recurring-event`, plus `PATCH .../event-series/{id}/template` (with `?propagate=`), `.../recurrence`, `POST .../generate` / `.../pause` / `.../resume` / `.../cancel-occurrence`, and `GET .../event-series/{id}/drift`
 

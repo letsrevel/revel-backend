@@ -9727,3 +9727,39 @@ msgid ""
 msgstr ""
 "Die Organisation muss dafür mindestens {required} sein. Erhöhe ihre "
 "Sichtbarkeit im Organisations-Admin."
+
+#, python-format
+msgid "%(count)d new draft event is waiting to be published for %(series)s"
+msgid_plural "%(count)d new draft events are waiting to be published for %(series)s"
+msgstr[0] "%(count)d neuer Veranstaltungsentwurf wartet auf die Veröffentlichung für %(series)s"
+msgstr[1] "%(count)d neue Veranstaltungsentwürfe warten auf die Veröffentlichung für %(series)s"
+
+#, python-format
+msgid "New draft event waiting to be published for %(series)s"
+msgid_plural "%(count)d new draft events waiting to be published for %(series)s"
+msgstr[0] "Neuer Veranstaltungsentwurf wartet auf die Veröffentlichung für %(series)s"
+msgstr[1] "%(count)d neue Veranstaltungsentwürfe warten auf die Veröffentlichung für %(series)s"
+
+#, python-format
+msgid "<strong>%(counter)s</strong> new draft event is waiting to be published for <strong>%(series)s</strong>."
+msgid_plural "<strong>%(counter)s</strong> new draft events are waiting to be published for <strong>%(series)s</strong>."
+msgstr[0] "<strong>%(counter)s</strong> neuer Veranstaltungsentwurf wartet auf die Veröffentlichung für <strong>%(series)s</strong>."
+msgstr[1] "<strong>%(counter)s</strong> neue Veranstaltungsentwürfe warten auf die Veröffentlichung für <strong>%(series)s</strong>."
+
+#, python-format
+msgid "%(counter)s new draft event is waiting to be published for %(series)s."
+msgid_plural "%(counter)s new draft events are waiting to be published for %(series)s."
+msgstr[0] "%(counter)s neuer Veranstaltungsentwurf wartet auf die Veröffentlichung für %(series)s."
+msgstr[1] "%(counter)s neue Veranstaltungsentwürfe warten auf die Veröffentlichung für %(series)s."
+
+#, python-format
+msgid "%(counter)s new draft event is waiting to be published for **%(series)s**"
+msgid_plural "%(counter)s new draft events are waiting to be published for **%(series)s**"
+msgstr[0] "%(counter)s neuer Veranstaltungsentwurf wartet auf die Veröffentlichung für **%(series)s**"
+msgstr[1] "%(counter)s neue Veranstaltungsentwürfe warten auf die Veröffentlichung für **%(series)s**"
+
+#, python-format
+msgid "%(counter)s new draft event is waiting to be published for <b>%(series)s</b>"
+msgid_plural "%(counter)s new draft events are waiting to be published for <b>%(series)s</b>"
+msgstr[0] "%(counter)s neuer Veranstaltungsentwurf wartet auf die Veröffentlichung für <b>%(series)s</b>"
+msgstr[1] "%(counter)s neue Veranstaltungsentwürfe warten auf die Veröffentlichung für <b>%(series)s</b>"

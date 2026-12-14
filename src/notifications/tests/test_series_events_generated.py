@@ -415,3 +415,135 @@ class TestSeriesDigestPreferences:
         recipient_ids = _recipient_user_ids(mock_bulk_create)
         assert owner.id in recipient_ids
         assert opted_out.id not in recipient_ids
+
+
+class TestSeriesDigestDraftOccurrences:
+    """Members and followers hear only about OPEN occurrences; staff also hear about drafts (#1884)."""
+
+    @staticmethod
+    def _setup(
+        org: Organization,
+        make_user: t.Callable[..., RevelUser],
+    ) -> tuple[RevelUser, RevelUser, RevelUser]:
+        staff = make_user("staff-draft")
+        OrganizationStaff.objects.create(user=staff, organization=org)
+        member = make_user("member-draft")
+        OrganizationMember.objects.create(
+            user=member, organization=org, status=OrganizationMember.MembershipStatus.ACTIVE
+        )
+        follower = make_user("follower-draft")
+        OrganizationFollow.objects.create(user=follower, organization=org, notify_new_events=True)
+        return staff, member, follower
+
+    @staticmethod
+    def _counts_by_user() -> dict[t.Any, list[int]]:
+        from notifications.models import Notification
+
+        result: dict[t.Any, list[int]] = {}
+        for n in Notification.objects.filter(notification_type=NotificationType.SERIES_EVENTS_GENERATED):
+            result.setdefault(n.user_id, []).append(n.context["events_count"])
+        return result
+
+    @patch("notifications.tasks.dispatch_notifications_batch", autospec=True)
+    def test_only_drafts_notify_staff_only(
+        self,
+        mock_dispatch: t.Any,
+        organization_with_owner: tuple[Organization, RevelUser],
+        revel_user_factory_local: t.Callable[..., RevelUser],
+    ) -> None:
+        """Drafts (auto_publish off, or org too low): no member or follower digest, staff still told."""
+        org, owner = organization_with_owner
+        staff, member, follower = self._setup(org, revel_user_factory_local)
+        series, _, occurrence = _build_series(org, visibility=Event.Visibility.PUBLIC)
+        occurrence.status = Event.EventStatus.DRAFT
+        occurrence.save(update_fields=["status"])
+
+        sent = notify_series_events_generated(series, [occurrence])
+
+        counts = self._counts_by_user()
+        assert set(counts) == {owner.id, staff.id}
+        assert sent == 2
+
+    @patch("notifications.tasks.dispatch_notifications_batch", autospec=True)
+    def test_mixed_open_and_draft(
+        self,
+        mock_dispatch: t.Any,
+        organization_with_owner: tuple[Organization, RevelUser],
+        revel_user_factory_local: t.Callable[..., RevelUser],
+    ) -> None:
+        """Members see only the open count; staff get an open digest plus a draft notice."""
+        org, owner = organization_with_owner
+        staff, member, follower = self._setup(org, revel_user_factory_local)
+        series, _, open_occ = _build_series(org, visibility=Event.Visibility.PUBLIC)
+        draft_occ = Event.objects.create(
+            organization=org,
+            event_series=series,
+            name="Draft occurrence",
+            start=open_occ.start + timedelta(days=1),
+            end=open_occ.end + timedelta(days=1),
+            status=Event.EventStatus.DRAFT,
+            visibility=Event.Visibility.PUBLIC,
+            event_type=Event.EventType.PUBLIC,
+        )
+        draft_occ2 = Event.objects.create(
+            organization=org,
+            event_series=series,
+            name="Draft occurrence 2",
+            start=open_occ.start + timedelta(days=2),
+            end=open_occ.end + timedelta(days=2),
+            status=Event.EventStatus.DRAFT,
+            visibility=Event.Visibility.PUBLIC,
+            event_type=Event.EventType.PUBLIC,
+        )
+
+        notify_series_events_generated(series, [open_occ, draft_occ, draft_occ2])
+
+        counts = self._counts_by_user()
+        assert counts[member.id] == [1]
+        from notifications.models import Notification
+
+        drafts = Notification.objects.filter(user=staff, context__is_draft=True)
+        assert [n.context["events_count"] for n in drafts] == [2]
+        assert counts[follower.id] == [1]
+        assert sorted(counts[staff.id]) == [1, 2]
+        assert sorted(counts[owner.id]) == [1, 2]
+
+    @patch("notifications.tasks.dispatch_notifications_batch", autospec=True)
+    def test_all_open_unchanged(
+        self,
+        mock_dispatch: t.Any,
+        organization_with_owner: tuple[Organization, RevelUser],
+        revel_user_factory_local: t.Callable[..., RevelUser],
+    ) -> None:
+        """All occurrences open: one digest for the whole audience, as before."""
+        org, owner = organization_with_owner
+        staff, member, follower = self._setup(org, revel_user_factory_local)
+        series, _, occurrence = _build_series(org, visibility=Event.Visibility.PUBLIC)
+
+        sent = notify_series_events_generated(series, [occurrence])
+
+        counts = self._counts_by_user()
+        assert set(counts) == {owner.id, staff.id, member.id, follower.id}
+        assert all(v == [1] for v in counts.values())
+        assert sent == 4
+
+    @patch("notifications.tasks.dispatch_notifications_batch", autospec=True)
+    def test_draft_notice_respects_staff_preferences(
+        self,
+        mock_dispatch: t.Any,
+        organization_with_owner: tuple[Organization, RevelUser],
+        revel_user_factory_local: t.Callable[..., RevelUser],
+    ) -> None:
+        """A staff member who disabled the type gets no draft notice either."""
+        org, owner = organization_with_owner
+        staff, _member, _follower = self._setup(org, revel_user_factory_local)
+        prefs = NotificationPreference.objects.get(user=staff)
+        prefs.notification_type_settings = {NotificationType.SERIES_EVENTS_GENERATED: {"enabled": False}}
+        prefs.save()
+        series, _, occurrence = _build_series(org, visibility=Event.Visibility.STAFF_ONLY)
+        occurrence.status = Event.EventStatus.DRAFT
+        occurrence.save(update_fields=["status"])
+
+        notify_series_events_generated(series, [occurrence])
+
+        assert set(self._counts_by_user()) == {owner.id}

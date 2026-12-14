@@ -153,9 +153,9 @@ Propagation writes via per-instance `save()` (so `full_clean()` and coupled-fiel
 
 ## The `SERIES_EVENTS_GENERATED` digest
 
-Per-occurrence `EVENT_OPEN` notifications are **suppressed** during materialization (`suppress_event_notifications()`). Instead, after a successful generation batch with at least one new occurrence, `notify_series_events_generated` sends a **single digest** (`NotificationType.SERIES_EVENTS_GENERATED`) — one per batch, not one per occurrence.
+Per-occurrence `EVENT_OPEN` notifications are **suppressed** during materialization (`suppress_event_notifications()`). Instead, after a successful generation batch with at least one new occurrence, `notify_series_events_generated` sends **one digest for the open occurrences** (`NotificationType.SERIES_EVENTS_GENERATED`) — one per batch, not one per occurrence. The digest lists OPEN occurrences only and is skipped when none are open. DRAFT occurrences (`auto_publish` off, or the organization is too low in visibility) produce a separate notice of the same type for **staff and owners only**; members and followers never hear about drafts.
 
-The audience mirrors who would have received `EVENT_OPEN`, **gated by the template's visibility**:
+The open-occurrence digest mirrors who would have received `EVENT_OPEN`, **gated by the template's visibility**:
 
 - `STAFF_ONLY` / `PRIVATE` / `UNLISTED` → staff + owners only (the digest deliberately doesn't broadcast non-public occurrences to members/followers).
 - `MEMBERS_ONLY` → staff, owners, and active/paused members (the *visible* predicate, `visible_member_user_ids` in `events/utils/membership_access.py`; see [Eligibility Pipeline](eligibility-pipeline.md#membership-access-predicates)).

@@ -300,6 +300,11 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
     is a broadcast about upcoming occurrences and deliberately limits the
     audience to avoid leaking non-public events to followers or members.
 
+    Only OPEN occurrences go to that audience. DRAFT occurrences produce a
+    separate notice of the same type for staff and owners only, because
+    members and followers cannot see drafts. Any status other than OPEN counts
+    as unpublished. A mixed batch runs the candidate and preference queries twice.
+
     Each candidate recipient is then filtered through their
     ``NotificationPreference``: users who silenced all notifications or
     disabled ``SERIES_EVENTS_GENERATED`` are dropped.
@@ -319,8 +324,6 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
     Returns:
         Number of notifications sent.
     """
-    from notifications.tasks import dispatch_notifications_batch
-
     if not events:
         return 0
 
@@ -336,7 +339,21 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
         )
         return 0
 
-    visibility = template.visibility
+    open_events = [e for e in events if e.status == Event.EventStatus.OPEN]
+    unpublished_events = [e for e in events if e.status != Event.EventStatus.OPEN]
+    sent = 0
+    if open_events:
+        sent += _send_series_digest(series, open_events, template.visibility, staff_only=False)
+    if unpublished_events:
+        # Drafts are invisible to members and followers: only staff and owners hear about them.
+        sent += _send_series_digest(series, unpublished_events, template.visibility, staff_only=True)
+    return sent
+
+
+def _send_series_digest(series: EventSeries, events: list[Event], visibility: str, *, staff_only: bool) -> int:
+    """Create and dispatch one digest for ``events``; ``staff_only`` limits it to owner and staff."""
+    from notifications.tasks import dispatch_notifications_batch
+
     organization = series.organization
     frontend_base_url = frontend_base_url_for(organization)
     series_url = f"{frontend_base_url}/events/{organization.slug}/series/{series.slug}"
@@ -348,9 +365,11 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
         "event_series_name": series.name,
         "events_count": len(events),
         "series_url": series_url,
+        "is_draft": staff_only,
     }
 
-    recipients_by_id = _collect_series_digest_candidates(series, visibility)
+    audience_visibility = Event.Visibility.STAFF_ONLY if staff_only else visibility
+    recipients_by_id = _collect_series_digest_candidates(series, audience_visibility)
     eligible_recipients = _filter_by_series_digest_preferences(recipients_by_id)
 
     notifications_data: list[NotificationData] = [
@@ -373,7 +392,8 @@ def notify_series_events_generated(series: EventSeries, events: list[Event]) -> 
         "series_events_generated_notifications_sent",
         series_id=str(series.id),
         events_count=len(events),
-        visibility=visibility,
+        visibility=audience_visibility,
+        staff_only=staff_only,
         recipient_count=len(created_notifications),
     )
 
