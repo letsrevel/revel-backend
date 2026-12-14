@@ -11,9 +11,9 @@
 
 <b>{% trans "Ticket Information:" %}</b>
 • {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
-• {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people. This is the main ticket.{% endblocktranslate %}{% if context.group_member_names %}
-• {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
-• {% trans "Status:" %} <b>{% trans "Active" %}</b> ✅
+• {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people. This is the main ticket.{% endblocktranslate %}{% endif %}
+• {% trans "Status:" %} <b>{% trans "Active" %}</b> ✅{% if context.group_size and context.group_member_names %}
+• {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}
 
 {% trans "Your ticket is now active!" %}
 

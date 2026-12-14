@@ -219,16 +219,29 @@ class TestSingleTicketCreatedContext:
 
 
 class TestTelegramTruncation:
-    @pytest.mark.parametrize("template", ["ticket_created", "ticket_updated"])
-    def test_status_survives_truncation_with_a_long_names_list(self, template: str, member_user: RevelUser) -> None:
-        """The names come last, so a 1024-character cut removes names and never the status line."""
+    @pytest.mark.parametrize(
+        ("template", "status", "must_survive"),
+        [
+            ("ticket_created", "active", "Status:"),
+            ("ticket_created", "pending", "Payment Instructions:"),
+            ("ticket_updated", "active", "Status:"),
+            ("staff_ticket_created", "active", "Ticket ID:"),
+            ("payment_confirmation", "active", "Status:"),
+        ],
+    )
+    def test_key_lines_survive_truncation_with_long_names(
+        self, template: str, status: str, must_survive: str, member_user: RevelUser
+    ) -> None:
+        """The names come last, so a cut at the Telegram limit removes names and never the key lines."""
         ctx = {
             **TestRendering.BASE,
-            "ticket_status": "active",
+            "ticket_status": status,
+            "manual_payment_instructions": "Pay by transfer",
             "group_size": 20,
             "group_member_names": ["N" * 50 + str(i) for i in range(19)],
         }
         message = render_to_string(f"notifications/telegram/{template}.md", {"user": member_user, "context": ctx})
-        cut = truncate_telegram_html(message, TELEGRAM_CAPTION_LIMIT, "…")
-        assert len(message) > TELEGRAM_CAPTION_LIMIT
-        assert "Status:" in cut
+        assert message.index("Other people") > message.index(must_survive)
+        cut = truncate_telegram_html(message, 400, "…")
+        assert len(message) > 400
+        assert must_survive in cut
