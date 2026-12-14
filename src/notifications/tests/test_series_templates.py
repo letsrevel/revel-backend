@@ -32,7 +32,7 @@ def digest_user(django_user_model: type[RevelUser]) -> RevelUser:
     )
 
 
-def _make_notification(user: RevelUser, *, events_count: int) -> Notification:
+def _make_notification(user: RevelUser, *, events_count: int, is_draft: bool = False) -> Notification:
     """Build a SERIES_EVENTS_GENERATED notification with a valid context."""
     context: SeriesEventsGeneratedContext = {
         "organization_id": "org-id",
@@ -41,6 +41,7 @@ def _make_notification(user: RevelUser, *, events_count: int) -> Notification:
         "event_series_name": "Weekly Standup",
         "events_count": events_count,
         "series_url": "https://example.com/events/acme/series/weekly-standup",
+        "is_draft": is_draft,
     }
     return Notification.objects.create(
         user=user,
@@ -103,6 +104,30 @@ class TestSeriesEventsGeneratedTemplate:
         # The series URL must survive into the user-facing bodies.
         assert notification.context["series_url"] in in_app_body
         assert notification.context["series_url"] in email_text
+
+    def test_draft_notice_uses_draft_copy_in_every_channel(self, digest_user: RevelUser) -> None:
+        """The staff-only draft notice says the events are drafts waiting to be published (#1884)."""
+        notification = _make_notification(digest_user, events_count=2, is_draft=True)
+        template = SeriesEventsGeneratedTemplate()
+
+        assert "2 new draft events are waiting to be published" in template.get_in_app_title(notification)
+        assert "draft events waiting to be published" in template.get_email_subject(notification)
+        for body in (
+            template.get_in_app_body(notification),
+            template.get_email_text_body(notification),
+            template.get_email_html_body(notification),
+            template.get_telegram_body(notification),
+        ):
+            assert "draft events are waiting to be published" in body
+            assert "new events scheduled" not in body
+            assert "new events have been scheduled" not in body
+
+    def test_regular_digest_keeps_default_copy(self, digest_user: RevelUser) -> None:
+        """Without ``is_draft`` the copy is unchanged."""
+        notification = _make_notification(digest_user, events_count=2)
+        template = SeriesEventsGeneratedTemplate()
+        assert "draft" not in template.get_in_app_title(notification)
+        assert "draft" not in template.get_in_app_body(notification)
 
 
 def test_every_context_schema_has_a_registered_template() -> None:

@@ -500,6 +500,10 @@ class TestSeriesDigestDraftOccurrences:
 
         counts = self._counts_by_user()
         assert counts[member.id] == [1]
+        from notifications.models import Notification
+
+        drafts = Notification.objects.filter(user=staff, context__is_draft=True)
+        assert [n.context["events_count"] for n in drafts] == [2]
         assert counts[follower.id] == [1]
         assert sorted(counts[staff.id]) == [1, 2]
         assert sorted(counts[owner.id]) == [1, 2]

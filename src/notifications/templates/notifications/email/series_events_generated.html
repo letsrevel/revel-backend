@@ -2,7 +2,7 @@
 {% load i18n %}
 {% block content %}
 <p>{% trans "Hello" %} {{ user.display_name }},</p>
-<p>{% blocktranslate with series=context.event_series_name count counter=context.events_count %}<strong>{{ counter }}</strong> new event has been scheduled for <strong>{{ series }}</strong>.{% plural %}<strong>{{ counter }}</strong> new events have been scheduled for <strong>{{ series }}</strong>.{% endblocktranslate %}</p>
+<p>{% if context.is_draft %}{% blocktranslate with series=context.event_series_name count counter=context.events_count %}<strong>{{ counter }}</strong> new draft event is waiting to be published for <strong>{{ series }}</strong>.{% plural %}<strong>{{ counter }}</strong> new draft events are waiting to be published for <strong>{{ series }}</strong>.{% endblocktranslate %}{% else %}{% blocktranslate with series=context.event_series_name count counter=context.events_count %}<strong>{{ counter }}</strong> new event has been scheduled for <strong>{{ series }}</strong>.{% plural %}<strong>{{ counter }}</strong> new events have been scheduled for <strong>{{ series }}</strong>.{% endblocktranslate %}{% endif %}</p>
 
 <div class="card">
     <div class="info-row"><span class="label">{% trans "Series:" %}</span> {{ context.event_series_name }}</div>

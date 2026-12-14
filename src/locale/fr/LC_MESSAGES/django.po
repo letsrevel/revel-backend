@@ -9752,3 +9752,39 @@ msgid ""
 msgstr ""
 "Pour cela, l'organisation doit être au moins {required}. Augmente sa "
 "visibilité dans l'admin de l'organisation."
+
+#, python-format
+msgid "%(count)d new draft event is waiting to be published for %(series)s"
+msgid_plural "%(count)d new draft events are waiting to be published for %(series)s"
+msgstr[0] "%(count)d nouvel événement en brouillon attend d'être publié pour %(series)s"
+msgstr[1] "%(count)d nouveaux événements en brouillon attendent d'être publiés pour %(series)s"
+
+#, python-format
+msgid "New draft event waiting to be published for %(series)s"
+msgid_plural "%(count)d new draft events waiting to be published for %(series)s"
+msgstr[0] "Nouvel événement en brouillon à publier pour %(series)s"
+msgstr[1] "%(count)d nouveaux événements en brouillon attendent d'être publiés pour %(series)s"
+
+#, python-format
+msgid "<strong>%(counter)s</strong> new draft event is waiting to be published for <strong>%(series)s</strong>."
+msgid_plural "<strong>%(counter)s</strong> new draft events are waiting to be published for <strong>%(series)s</strong>."
+msgstr[0] "<strong>%(counter)s</strong> nouvel événement en brouillon attend d'être publié pour <strong>%(series)s</strong>."
+msgstr[1] "<strong>%(counter)s</strong> nouveaux événements en brouillon attendent d'être publiés pour <strong>%(series)s</strong>."
+
+#, python-format
+msgid "%(counter)s new draft event is waiting to be published for %(series)s."
+msgid_plural "%(counter)s new draft events are waiting to be published for %(series)s."
+msgstr[0] "%(counter)s nouvel événement en brouillon attend d'être publié pour %(series)s."
+msgstr[1] "%(counter)s nouveaux événements en brouillon attendent d'être publiés pour %(series)s."
+
+#, python-format
+msgid "%(counter)s new draft event is waiting to be published for **%(series)s**"
+msgid_plural "%(counter)s new draft events are waiting to be published for **%(series)s**"
+msgstr[0] "%(counter)s nouvel événement en brouillon attend d'être publié pour **%(series)s**"
+msgstr[1] "%(counter)s nouveaux événements en brouillon attendent d'être publiés pour **%(series)s**"
+
+#, python-format
+msgid "%(counter)s new draft event is waiting to be published for <b>%(series)s</b>"
+msgid_plural "%(counter)s new draft events are waiting to be published for <b>%(series)s</b>"
+msgstr[0] "%(counter)s nouvel événement en brouillon attend d'être publié pour <b>%(series)s</b>"
+msgstr[1] "%(counter)s nouveaux événements en brouillon attendent d'être publiés pour <b>%(series)s</b>"

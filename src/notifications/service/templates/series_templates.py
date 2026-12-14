@@ -21,6 +21,12 @@ class SeriesEventsGeneratedTemplate(NotificationTemplate):
         """Get title for in-app display."""
         series_name = notification.context.get("event_series_name", "a series")
         count = notification.context.get("events_count", 0)
+        if notification.context.get("is_draft"):
+            return ngettext(
+                "%(count)d new draft event is waiting to be published for %(series)s",
+                "%(count)d new draft events are waiting to be published for %(series)s",
+                count,
+            ) % {"count": count, "series": series_name}
         return ngettext(
             "%(count)d new event scheduled for %(series)s",
             "%(count)d new events scheduled for %(series)s",
@@ -31,6 +37,12 @@ class SeriesEventsGeneratedTemplate(NotificationTemplate):
         """Get email subject."""
         series_name = notification.context.get("event_series_name", "a series")
         count = notification.context.get("events_count", 0)
+        if notification.context.get("is_draft"):
+            return ngettext(
+                "New draft event waiting to be published for %(series)s",
+                "%(count)d new draft events waiting to be published for %(series)s",
+                count,
+            ) % {"count": count, "series": series_name}
         return ngettext(
             "New event scheduled for %(series)s",
             "%(count)d new events scheduled for %(series)s",

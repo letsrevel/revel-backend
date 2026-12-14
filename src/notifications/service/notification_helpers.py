@@ -365,6 +365,7 @@ def _send_series_digest(series: EventSeries, events: list[Event], visibility: st
         "event_series_name": series.name,
         "events_count": len(events),
         "series_url": series_url,
+        "is_draft": staff_only,
     }
 
     audience_visibility = Event.Visibility.STAFF_ONLY if staff_only else visibility
