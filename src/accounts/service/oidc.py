@@ -56,6 +56,7 @@ from common.safe_http import BlockedTargetError, SafeHTTPError, safe_request
 from common.service.upload_service import safe_save_uploaded_file
 from common.utils import get_or_create_with_race_protection
 from events.service import tenant_service
+from events.utils.frontend_urls import frontend_base_url_for_domain
 from revel.oidc_config import OIDCProviderConfig
 
 logger = structlog.get_logger(__name__)
@@ -189,7 +190,9 @@ class _StateEntry(t.TypedDict):
     nonce: str
     verifier: str
     return_url: str
-    tenant_host: t.NotRequired[str]  # absent in platform flows and in entries stored by an older release
+    # Absent in platform flows and in entries stored by an older release. An older release's callback ignores it and
+    # completes a plain platform login in the same browser: no token reaches the tenant host.
+    tenant_host: t.NotRequired[str]
 
 
 def begin_login(
@@ -375,9 +378,21 @@ def _adopt_unverified_account(user: RevelUser) -> None:
     logger.info("oidc_unverified_account_adopted", user_id=str(user.id))
 
 
+def _refuse_staff_on_tenant(provider: OIDCProviderConfig, user: RevelUser) -> None:
+    """Staff and superusers sign in on the main site only; never through a custom domain."""
+    if user.is_staff or user.is_superuser:
+        logger.warning("oidc_tenant_login_staff_refused", provider=provider.key, user_id=str(user.id))
+        raise OIDCLoginError("staff_tenant")
+
+
 @transaction.atomic
-def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser:  # noqa: C901
+def _resolve_user(  # noqa: C901
+    provider: OIDCProviderConfig, claims: OIDCClaims, *, refuse_staff: bool = False
+) -> RevelUser:
     """Find the user for verified claims, linking or creating as needed.
+
+    ``refuse_staff`` (a sign-in started on a custom domain) refuses a staff or superuser account with
+    ``OIDCLoginError("staff_tenant")`` before anything is written, so the refusal leaves the account unchanged.
 
     Order: existing identity → existing account by email (link) → new account. The last two
     both require the IdP to assert ``email_verified``: an unverified address must neither
@@ -393,6 +408,8 @@ def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser
             raise OIDCLoginError("banned")
         if not identity_user.is_active:
             raise OIDCLoginError("inactive")
+        if refuse_staff:
+            _refuse_staff_on_tenant(provider, identity_user)
         logger.info(
             "oidc_login_completed", provider=provider.key, user_id=str(identity_user.id), created=False, linked=False
         )
@@ -437,6 +454,8 @@ def _resolve_user(provider: OIDCProviderConfig, claims: OIDCClaims) -> RevelUser
         # so that user still goes through the same checks and upgrades.
         if not user.is_active and not user.guest:
             raise OIDCLoginError("inactive")
+        if refuse_staff:
+            _refuse_staff_on_tenant(provider, user)  # before any write below
         if user.guest:
             account_service.convert_guest(user, reactivate=True)
             if not user.is_active:  # lost a race with a deactivation: values were copied back
@@ -492,12 +511,9 @@ def complete_login(provider: OIDCProviderConfig, code: str, state: str) -> str |
         raise OIDCLoginError("state")
     id_token = _exchange_code(provider, code, entry["verifier"])
     claims = _verify_id_token(provider, id_token, entry["nonce"])
-    user = _resolve_user(provider, claims)
+    user = _resolve_user(provider, claims, refuse_staff=tenant_host is not None)
     if tenant_host is None:
         return create_oidc_login_token(user_id=str(user.id), return_url=entry["return_url"], jti=uuid4().hex)
-    if user.is_staff or user.is_superuser:
-        logger.warning("oidc_tenant_login_staff_refused", provider=provider.key, user_id=str(user.id))
-        raise OIDCLoginError("staff_tenant")
     secret = secrets.token_urlsafe(32)
     token = create_oidc_confirm_tenant_token(
         user_id=str(user.id),
@@ -608,8 +624,9 @@ def confirm_pending_login(token: str, cookie_value: str | None, origin: str | No
             tenant_session_iat=int(time.time()),
         )
     logger.info("oidc_tenant_login_confirmed", user_id=str(user.id), tenant_host=payload.tenant_host)
-    scheme = "http" if settings.DEBUG and frontend_base_url().startswith("http://") else "https"
-    return f"{scheme}://{payload.tenant_host}/auth/callback?token={hand_off}"
+    # Same origin rule as every other tenant link (``CUSTOM_DOMAIN_URL_TEMPLATE``, ``https://{hostname}`` in prod).
+    origin = frontend_base_url_for_domain(payload.tenant_host, True)
+    return f"{origin}/auth/callback?token={hand_off}"
 
 
 def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, str]:

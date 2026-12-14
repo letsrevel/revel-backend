@@ -11,7 +11,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- Single sign-on on organization custom domains (#1891). A visitor can sign in with the OIDC provider on a custom domain. The user first confirms the destination on the main site, and the session is bound to that domain. Staff and superuser accounts must sign in on the main site. The frontend part is letsrevel/revel-frontend#1478.
+- Single sign-on with an OIDC provider now works on organization custom domains (#1891).
+  - The user confirms the destination on the main site, then returns to the custom domain signed in.
+  - The session is bound to that domain, like a password login there.
+  - Staff and superuser accounts must sign in on the main site.
 
 ### Changed
 

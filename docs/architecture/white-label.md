@@ -383,6 +383,11 @@ like a password session. The flow has a confirm step on the platform. The reason
 owner controls the DNS of the domain. Without the step, a sign-in that the IdP completes silently
 could give a session to a host that the user never chose.
 
+**Deployment requirement:** the platform frontend and the API must be on the same registrable domain
+(for example `app.example.com` and `api.example.com`). The confirm step reads the `oidc_confirm`
+cookie (`SameSite=Lax`, API host) on a credentialed fetch from the platform frontend. Browsers send
+it only on a same-site request. On a cross-site deployment the confirm step answers 401.
+
 1. **Start.** The tenant frontend opens `GET /api/auth/oidc/{provider}/start?return_host=<host>`.
    The host must be an ACTIVE custom domain of an organization with `custom_domain_enabled`. If not,
    the browser goes to the platform `/login` with `error=oidc_state`. There is no fallback to a
@@ -747,9 +752,10 @@ cross-site:
 - **CORS.** `x-guest-hold` is in `CORS_ALLOW_HEADERS`, for platform and tenant origins alike.
 - The cookie is still set when a session is minted, so the platform flow does not change.
 
-A cookie audit of `src/` found no other cookie used from a tenant host: `oidc_state`, `oidc_confirm`
-(API host, path `/api/auth/oidc`) and the integrations connect-state cookie belong to top-level
-navigations on the platform host, and the API sets no Django session or CSRF cookie (JWT bearer auth).
+A cookie audit of `src/` found no other cookie used from a tenant host: `oidc_state` and the
+integrations connect-state cookie belong to top-level navigations on the platform host. `oidc_confirm`
+(API host, path `/api/auth/oidc`) is set on a top-level navigation and read on a credentialed
+same-site fetch from the platform frontend. The API sets no Django session or CSRF cookie (JWT bearer auth).
 
 ## Rolling deploys
 

@@ -26,7 +26,7 @@ from accounts.jwt import (
     validate_oidc_login_token,
     validate_otp_jwt,
 )
-from accounts.models import RevelUser
+from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import auth as auth_service
 from accounts.service import oidc as oidc_service
 from common.models import SiteSettings
@@ -233,6 +233,23 @@ def test_callback_refuses_staff_on_tenant_flow(client: Client, domain: Organizat
 
     assert response["Location"] == f"{PLATFORM}/login?error=oidc_staff_tenant"
     assert "oidc_confirm" not in response.cookies
+    assert not ExternalIdentity.objects.filter(user=staff).exists()  # refused before the identity is linked
+
+
+def test_callback_staff_refusal_leaves_unverified_account_unchanged(client: Client, domain: OrganizationDomain) -> None:
+    """The refusal comes before adoption, so the password and the 2FA setting survive."""
+    staff = RevelUser.objects.create_user(username=EMAIL, email=EMAIL, password="pw-123456!", email_verified=False)
+    RevelUser.objects.filter(pk=staff.pk).update(is_staff=True, totp_active=True)
+    staff.refresh_from_db()
+
+    response = _callback(client, _state_of(_start(client)), staff)
+
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_staff_tenant"
+    staff.refresh_from_db()
+    assert staff.has_usable_password()
+    assert staff.totp_active
+    assert not staff.email_verified
+    assert not ExternalIdentity.objects.filter(user=staff).exists()
 
 
 # --- describe / confirm ----------------------------------------------------------------------------------------
@@ -357,6 +374,17 @@ def test_confirm_returns_tenant_redirect_with_tenant_token_and_clears_cookie(
     assert isinstance(payload, OIDCLoginTenantPayload)
     assert payload.tenant_host == HOST
     assert response.cookies["oidc_confirm"]["max-age"] == 0
+
+
+def test_confirm_redirect_uses_the_custom_domain_url_template(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser, settings: t.Any
+) -> None:
+    settings.CUSTOM_DOMAIN_URL_TEMPLATE = "http://{hostname}:5173"
+
+    response = _post(client, "oidc_confirm", _pending(client, sso_user))
+
+    assert response.status_code == 200
+    assert response.json()["redirect_url"].startswith(f"http://{HOST}:5173/auth/callback?token=")
 
 
 def test_confirm_replay_is_refused(client: Client, domain: OrganizationDomain, sso_user: RevelUser) -> None:

@@ -49,7 +49,9 @@ just wastes RAM.
 ### Domains
 
 - `FRONTEND_DOMAIN` — public hostname of the web app.
-- `API_DOMAIN` — public hostname of the API.
+- `API_DOMAIN` — public hostname of the API. Put it on the same registrable domain as
+  `FRONTEND_DOMAIN` (for example `app.example.org` and `api.example.org`) if you use single sign-on
+  on organization custom domains: its confirm step needs a same-site cookie.
 - `GRAFANA_DOMAIN` — public hostname of Grafana, needed whenever the `observability` profile is
   enabled, on either tier.
 - `BASE_URL` — **required in production.** The API's public HTTPS origin (e.g.
