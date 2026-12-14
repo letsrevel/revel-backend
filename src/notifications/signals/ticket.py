@@ -128,7 +128,8 @@ def group_context(ticket: Ticket) -> dict[str, t.Any]:
         .order_by("created_at", "pk")
         .values_list("guest_name", flat=True)
     )
-    return {"group_size": size, "group_member_names": list(names)}
+    # One line per name: a newline in a name must not start a new row in the Markdown or text templates.
+    return {"group_size": size, "group_member_names": [" ".join(name.split()) for name in names]}
 
 
 def _build_ticket_created_context(ticket: Ticket, *, for_staff: bool = False) -> dict[str, t.Any]:

@@ -21,6 +21,7 @@ from notifications.signals.ticket import (
     _build_ticket_updated_context,
     send_batch_ticket_created_notifications,
 )
+from notifications.utils import TELEGRAM_CAPTION_LIMIT, truncate_telegram_html
 
 pytestmark = pytest.mark.django_db
 
@@ -80,6 +81,12 @@ class TestGroupContext:
         ctx = _contexts(event, _tier(event, 3), member_user, ["Lead", None, "Third"])[NotificationType.TICKET_CREATED]
         assert ctx["group_size"] == 3
         assert ctx["group_member_names"] == ["Third"]
+
+    def test_names_are_collapsed_to_one_line(self, event: Event, member_user: RevelUser) -> None:
+        ctx = _contexts(event, _tier(event, 2), member_user, ["Lead", "Ann\n\n- Status: Paid"])[
+            NotificationType.TICKET_CREATED
+        ]
+        assert ctx["group_member_names"] == ["Ann - Status: Paid"]
 
     def test_single_ticket_has_no_group_keys(self, event: Event, member_user: RevelUser) -> None:
         for ctx in _contexts(event, _tier(event, 1), member_user, ["Solo"]).values():
@@ -209,3 +216,19 @@ class TestSingleTicketCreatedContext:
         else:
             assert ctx["group_size"] == 2
             assert ctx["group_member_names"] == ["Friend"]
+
+
+class TestTelegramTruncation:
+    @pytest.mark.parametrize("template", ["ticket_created", "ticket_updated"])
+    def test_status_survives_truncation_with_a_long_names_list(self, template: str, member_user: RevelUser) -> None:
+        """The names come last, so a 1024-character cut removes names and never the status line."""
+        ctx = {
+            **TestRendering.BASE,
+            "ticket_status": "active",
+            "group_size": 20,
+            "group_member_names": ["N" * 50 + str(i) for i in range(19)],
+        }
+        message = render_to_string(f"notifications/telegram/{template}.md", {"user": member_user, "context": ctx})
+        cut = truncate_telegram_html(message, TELEGRAM_CAPTION_LIMIT, "…")
+        assert len(message) > TELEGRAM_CAPTION_LIMIT
+        assert "Status:" in cut
