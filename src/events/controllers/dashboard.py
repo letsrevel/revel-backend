@@ -246,11 +246,10 @@ class DashboardController(UserAwareController):
         Clearing the name is only allowed when the event does not require names.
         """
         ticket = get_object_or_404(models.Ticket.objects.full(), id=ticket_id, user=self.user())
+        # A member id renames that person; the lead answers, and only to its own owner (#1770): check before the write.
+        get_object_or_404(models.Ticket.objects.all(), pk=ticket_group.lead_id(ticket), user=self.user())
         ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
-        # A member id renames that person; the lead answers, and only to its own owner (#1770).
-        return get_object_or_404(
-            models.Ticket.objects.full().with_group_members(), pk=ticket_group.lead_id(ticket), user=self.user()
-        )
+        return ticket_group.lead_with_members(ticket)
 
     @route.get(
         "/invitation-requests",

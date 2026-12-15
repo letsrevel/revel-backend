@@ -67,6 +67,8 @@ class TestMyTickets:
 
         assert response.status_code == 404
         assert str(lead.pk) not in response.content.decode()
+        companions[0].refresh_from_db()
+        assert companions[0].guest_name != "Renamed"  # refused before the write
 
     def test_a_group_is_one_row(self, member_client: Client, group: tuple[Ticket, list[Ticket]]) -> None:
         lead, companions = group

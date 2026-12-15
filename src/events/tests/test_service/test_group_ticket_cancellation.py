@@ -15,6 +15,7 @@ from events.models.ticket import CancellationBlockReason, CancellationSource
 from events.service import refund_service, ticket_group, ticket_service
 from events.service.cancellation_service import (
     CancellationBlocked,
+    CancellationNotOwner,
     build_cancellation_preview,
     cancel_ticket_by_user,
     quote_cancellation,
@@ -55,6 +56,17 @@ def _full(ticket: Ticket) -> Ticket:
 
 def _tier_sold(ticket: Ticket) -> int:
     return TicketTier.objects.get(pk=ticket.tier_id).quantity_sold
+
+
+def test_a_split_group_never_cancels_another_users_lead(online_group: list[Ticket], nonmember_user: RevelUser) -> None:
+    """One owner per group: a companion moved to another user must not cancel (and refund) the buyer's group."""
+    lead, companions = lead_and_companions(online_group)
+    Ticket.objects.filter(pk=companions[0].pk).update(user=nonmember_user)
+
+    with pytest.raises(CancellationNotOwner):
+        cancel_ticket_by_user(_full(companions[0]), nonmember_user, reason="x", now=timezone.now())
+
+    assert CANCELLED not in statuses(online_group)
 
 
 class TestUserCancelOnline:

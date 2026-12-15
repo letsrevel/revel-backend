@@ -375,6 +375,8 @@ def cancel_ticket_by_user(
         raise CancellationNotOwner()
     # A group (#1770) is cancelled as one, and the lead carries its money: a companion id acts on the lead.
     ticket = ticket_group.lead_of(ticket)
+    if ticket.user_id != user.id:  # one owner per group; a split group must never cancel another user's lead
+        raise CancellationNotOwner()
 
     quote = quote_cancellation(ticket, now)
     if not quote.can_cancel:
