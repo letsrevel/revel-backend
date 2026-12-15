@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-12-15
+
 ### Added
 
 - Single sign-on with an OIDC provider now works on organization custom domains (#1891).
@@ -19,6 +21,10 @@ Release authors: a release that the previous release's code cannot run against n
 ### Changed
 
 - OAuth app consent and registration, invitation-link creation and viewing, staff grants and member invitations, payout-account (Stripe) onboarding, integration connections, webhook destination secrets and Telegram linking now require signing in on the main site (a session started on a custom domain gets 403 `tenant_session`) (#1891).
+
+### Deployment
+
+- This release adds no migration. Deploy order is free: old frontends never send `return_host`. Ship it together with frontend v2.54.0.
 
 ## [3.17.0] - 2026-12-14
 
