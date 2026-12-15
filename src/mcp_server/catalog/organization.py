@@ -8,6 +8,22 @@ import typing as t
 from mcp_server.catalog.base import ORG, Confirm, read, when_any, write
 from mcp_server.tool import Tool
 
+#: Visibilities that keep a new resource inside the organization's own people. Any other value (public, unlisted,
+#: private, attendees-only) can reach non-members: private shows to invitees of a linked event. A value the route
+#: would reject also needs the confirmation (fails closed).
+_INSIDE_VISIBILITIES = frozenset({"members-only", "staff-only"})
+RESOURCE_CREATE_NOTICE = (
+    "Creates a resource that people outside the organization's members can see "
+    "(public, unlisted, private or attendees-only)."
+)
+
+
+def _create_resource_confirm(args: dict[str, t.Any]) -> str | None:
+    """Confirm unless the visibility is omitted (members-only by default) or stays inside the organization."""
+    visibility = args.get("visibility")
+    return None if visibility is None or visibility in _INSIDE_VISIBILITIES else RESOURCE_CREATE_NOTICE
+
+
 VENUE = "`venue_id` is the venue id from list_venues."
 SECTOR = "`sector_id` is the sector id from list_venue_sectors."
 
@@ -200,6 +216,18 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
         "Get an organization resource",
         f"Detail of one resource. {ORG} `resource_id` is the id from list_organization_resources.",
         "get_organization_resource",
+    ),
+    write(
+        "create_organization_resource",
+        "Create an organization resource",
+        "Create a link or text resource (no file uploads). Set `resource_type` to `link` and send `link`, or to "
+        "`text` and send `text`. To show it on events or series, send their ids in `event_ids` and "
+        f"`event_series_ids` (from list_my_events and list_my_event_series). {ORG}",
+        "create_organization_resource",
+        "POST",
+        confirm=_create_resource_confirm,
+        form=True,
+        restrict={"resource_type": ("link", "text")},
     ),
     write(
         "update_organization_resource",

@@ -269,6 +269,13 @@ CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "update_series_recurrence": lambda w: {"slug": w.org.slug, "series_id": w.rec_series, "auto_publish": True},
     "update_waitlist_settings": lambda w: {"event_id": w.event, "waitlist_open": True},
     "update_organization": lambda w: {"slug": w.org.slug, "visibility": "public"},
+    "create_organization_resource": lambda w: {
+        "slug": w.org.slug,
+        "name": "Public guide",
+        "resource_type": "link",
+        "link": "https://example.com/guide",
+        "visibility": "public",
+    },
     "update_organization_resource": lambda w: {
         "slug": w.org.slug,
         "resource_id": w.resource,
