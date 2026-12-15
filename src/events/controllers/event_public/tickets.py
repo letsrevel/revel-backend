@@ -348,7 +348,12 @@ class EventPublicTicketsController(EventPublicBaseController):
 
         ticket = get_object_or_404(models.Ticket.objects.full(), pk=ticket_id)
         user = self.user()
-        if ticket.user_id != user.id:
+        # A group's preview shows the lead's money (#1770): the caller must own the lead too.
+        lead_owned = (
+            not ticket.is_group_companion
+            or models.Ticket.objects.filter(pk=ticket_group.lead_id(ticket), user=user).exists()
+        )
+        if ticket.user_id != user.id or not lead_owned:
             raise HttpError(403, str(_("Only the ticket holder can view this preview.")))
 
         preview = build_cancellation_preview(ticket, timezone.now())

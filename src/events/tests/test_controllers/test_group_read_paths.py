@@ -70,6 +70,19 @@ class TestMyTickets:
         companions[0].refresh_from_db()
         assert companions[0].guest_name != "Renamed"  # refused before the write
 
+    def test_cancellation_preview_never_shows_another_users_lead(
+        self, nonmember_client: Client, nonmember_user: RevelUser, group: tuple[Ticket, list[Ticket]]
+    ) -> None:
+        """The preview shows the lead's money: a split group's companion owner gets 403 (#1770)."""
+        _lead, companions = group
+        Ticket.objects.filter(pk=companions[0].pk).update(user=nonmember_user)
+
+        response = nonmember_client.get(
+            reverse("api:ticket_cancellation_preview", kwargs={"ticket_id": str(companions[0].pk)})
+        )
+
+        assert response.status_code == 403
+
     def test_a_group_is_one_row(self, member_client: Client, group: tuple[Ticket, list[Ticket]]) -> None:
         lead, companions = group
 
