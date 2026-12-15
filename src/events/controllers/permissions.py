@@ -241,6 +241,25 @@ class ManagePotluckPermission(RootPermission):
         return obj.event.organization.has_org_permission(t.cast(UUID, request.user.id), self.action)
 
 
+class ManagePotluckEventPermission(RootPermission):
+    """Organizer-only create of a potluck item: an Event object check with no creator shortcut.
+
+    ``ManagePotluckPermission`` lets the item's creator through, which is meaningless here (no item
+    exists yet) and would let an attendee in. This class needs the ``manage_potluck`` org permission.
+    """
+
+    action: models.PermissionKey
+
+    def __init__(self) -> None:
+        """Init with the ``manage_potluck`` key."""
+        super().__init__(action="manage_potluck")
+
+    def has_object_permission(self, request: HttpRequest, controller: ControllerBase, obj: models.Event) -> bool:
+        """Can manage potluck items of this event's organization."""
+        scope_allows(request, self.action)
+        return obj.organization.has_org_permission(t.cast(UUID, request.user.id), self.action)
+
+
 class PotluckItemPermission(RootPermission):
     def has_object_permission(self, request: HttpRequest, controller: ControllerBase, obj: models.Event) -> bool:
         """Can create a potluck item."""

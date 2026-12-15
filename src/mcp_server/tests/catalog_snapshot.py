@@ -181,6 +181,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "text",
         "visibility",
     ),
+    "create_potluck_item": ("confirm", "event_id", "item_type", "name", "note", "quantity"),
     "create_questionnaire": (
         "can_retake_after",
         "description",
