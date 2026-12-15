@@ -12,9 +12,7 @@ from mcp_server.tool import Tool
 #: private, attendees-only) can reach non-members: private shows to invitees of a linked event. A value the route
 #: would reject also needs the confirmation (fails closed).
 _INSIDE_VISIBILITIES = frozenset({"members-only", "staff-only"})
-RESOURCE_CREATE_NOTICE = (
-    "Creates a resource that people outside the organization's members can see (public, unlisted, private or attendees-only)."
-)
+RESOURCE_CREATE_NOTICE = "Creates a resource that people outside the organization's members can see (public, unlisted, private or attendees-only)."
 
 
 def _create_resource_confirm(args: dict[str, t.Any]) -> str | None:
