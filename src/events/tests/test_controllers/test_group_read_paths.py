@@ -4,6 +4,8 @@ The lead is the ticket; the companions are internal rows. The API shows ``group_
 names, never ``group_id``, and never a companion row. Capacity and attendee counts keep counting people.
 """
 
+import typing as t
+
 import pytest
 from django.db import connection
 from django.test.client import Client
@@ -125,7 +127,7 @@ class TestAdminReadPaths:
     def _list(self, client: Client, event: Event, **params: str | int) -> list[dict[str, object]]:
         response = client.get(reverse("api:list_tickets", kwargs={"event_id": event.pk}), {"page_size": 100, **params})
         assert response.status_code == 200
-        return response.json()["results"]
+        return t.cast(list[dict[str, object]], response.json()["results"])
 
     def test_the_list_shows_the_lead_only(
         self, organization_owner_client: Client, event: Event, group: tuple[Ticket, list[Ticket]]
