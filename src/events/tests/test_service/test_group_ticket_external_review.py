@@ -13,6 +13,7 @@ from events.service.check_in_service import check_in_ticket
 from events.tests.test_service.group_ticket_helpers import buy_group, lead_and_companions, make_event, make_tier
 from notifications.enums import NotificationType
 from webhooks.models import OutboundEvent
+from webhooks.service import org_events
 
 pytestmark = pytest.mark.django_db
 
@@ -108,7 +109,10 @@ class TestWasSoldForGroups:
         ticket_service.confirm_ticket_payment(loaded())
         ticket_service.unconfirm_ticket_payment(loaded())
         assert Ticket.objects.get(pk=lead.pk).status == Ticket.TicketStatus.PENDING
-        assert OutboundEvent.objects.get(type="ticket.sold").dedup_key == f"ticket.sold:{lead.pk}"
+        # The sale is keyed by the lowest id of the group's rows, which may be a companion; was_sold reads the group.
+        expected_key = f"ticket.sold:{min(str(tk.pk) for tk in tickets)}"
+        assert OutboundEvent.objects.get(type="ticket.sold").dedup_key == expected_key
+        assert org_events.was_sold(Ticket.objects.get(pk=lead.pk))
 
         ticket_service.cancel_offline_ticket(loaded(), cancelled_by=organization_owner_user)
 
