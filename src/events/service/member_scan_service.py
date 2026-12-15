@@ -64,7 +64,8 @@ def scan_member_code(
         # Not a member yet: the card is not valid until the first payment.
         raise Http404("Invalid member code.")
     tickets = list(
-        Ticket.objects.select_related("tier", "held_pass__series_pass")
+        Ticket.objects.user_facing()
+        .select_related("tier", "held_pass__series_pass")
         .filter(event=event, user_id=member.user_id)
         .exclude(status=Ticket.TicketStatus.CANCELLED)
     )

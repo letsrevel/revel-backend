@@ -1,15 +1,17 @@
-"""Group tickets (#1770): a check-in of a PENDING member confirms the group and checks in only that person."""
+"""Group tickets (#1770): a group is one ticket at the door. A scan of any member checks in the whole group."""
 
 import typing as t
+from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.db.models.signals import post_save
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
-from events.service import check_in_service, ticket_group
+from events.service import check_in_service
 from events.service.check_in_service import check_in_ticket
 from events.service.ticket_service import confirm_ticket_payment
 from events.tests.test_service.group_ticket_helpers import (
@@ -23,6 +25,8 @@ from events.tests.test_service.group_ticket_helpers import (
 pytestmark = pytest.mark.django_db
 
 ZERO = Decimal("0.00")
+CHECKED_IN = Ticket.TicketStatus.CHECKED_IN
+ACTIVE = Ticket.TicketStatus.ACTIVE
 
 
 @pytest.fixture
@@ -34,76 +38,177 @@ def _status_by_id(tickets: list[Ticket]) -> dict[object, str]:
     return dict(Ticket.objects.filter(pk__in=[tk.pk for tk in tickets]).values_list("pk", "status"))
 
 
+def _pwyc_tier(event: Event, method: TicketTier.PaymentMethod = TicketTier.PaymentMethod.OFFLINE) -> TicketTier:
+    return make_tier(event, method, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00"))
+
+
+def _active_free_group(event: Event, user: RevelUser) -> list[Ticket]:
+    return buy_group(event, make_tier(event, TicketTier.PaymentMethod.FREE, price=Decimal("0.00")), user)
+
+
 @pytest.mark.parametrize("scan", ["lead", "companion"])
-def test_scanning_a_pending_member_confirms_the_group_and_checks_in_only_that_person(
+def test_a_scan_of_any_member_checks_in_the_whole_group(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser, scan: str
+) -> None:
+    tickets = _active_free_group(event, member_user)
+    lead, companions = lead_and_companions(tickets)
+    scanned = lead if scan == "lead" else companions[1]
+    saves: list[Ticket] = []
+
+    def record(sender: object, instance: Ticket, **kwargs: object) -> None:
+        saves.append(instance)
+
+    post_save.connect(record, sender=Ticket, dispatch_uid="t2-record")
+    try:
+        result = check_in_ticket(event, scanned.pk, organization_owner_user)
+    finally:
+        post_save.disconnect(sender=Ticket, dispatch_uid="t2-record")
+
+    assert result.pk == lead.pk  # the response is the lead, whatever member was scanned
+    assert _status_by_id(tickets) == {tk.pk: CHECKED_IN for tk in tickets}
+    rows = Ticket.objects.filter(group_id=lead.pk)
+    assert {r.checked_in_by_id for r in rows} == {organization_owner_user.pk}
+    assert all(r.checked_in_at is not None for r in rows)
+    assert len({r.checked_in_at for r in rows}) == 1
+    assert [s.pk for s in saves] == [lead.pk]  # one post_save for the group, not N
+
+
+@pytest.mark.parametrize("first", ["lead", "companion"])
+@pytest.mark.parametrize("second", ["lead", "companion"])
+def test_a_second_scan_says_the_group_was_checked_in_with_its_size(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser, first: str, second: str
+) -> None:
+    lead, companions = lead_and_companions(_active_free_group(event, member_user))
+    pick = {"lead": lead, "companion": companions[0]}
+    check_in_ticket(event, pick[first].pk, organization_owner_user)
+
+    with pytest.raises(HttpError) as info:
+        check_in_ticket(event, pick[second].pk, organization_owner_user)
+
+    assert info.value.status_code == 400
+    message = str(info.value)
+    assert message.startswith("This group ticket was already checked in at ")
+    assert message.endswith("(3 people).")
+
+
+def test_a_single_ticket_keeps_its_own_already_checked_in_message(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    tier = make_tier(event, TicketTier.PaymentMethod.FREE, size=1, price=Decimal("0.00"))
+    (ticket,) = buy_group(event, tier, member_user)
+    check_in_ticket(event, ticket.pk, organization_owner_user)
+
+    with pytest.raises(HttpError) as info:
+        check_in_ticket(event, ticket.pk, organization_owner_user)
+
+    assert str(info.value) == "This ticket has already been checked in."
+
+
+@pytest.mark.parametrize("scan", ["lead", "companion"])
+def test_a_pending_offline_group_is_confirmed_and_checked_in_in_one_go(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser, scan: str
 ) -> None:
     tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.OFFLINE), member_user)
     lead, companions = lead_and_companions(tickets)
-    scanned = lead if scan == "lead" else companions[1]
     assert {tk.status for tk in tickets} == {Ticket.TicketStatus.PENDING}
 
-    result = check_in_ticket(event, scanned.pk, organization_owner_user)
+    with patch("webhooks.service.org_events.emit_tickets_sold") as emit:
+        result = check_in_ticket(event, (lead if scan == "lead" else companions[0]).pk, organization_owner_user)
 
-    assert result.pk == scanned.pk
-    expected = {tk.pk: Ticket.TicketStatus.ACTIVE for tk in tickets}
-    expected[scanned.pk] = Ticket.TicketStatus.CHECKED_IN
-    assert _status_by_id(tickets) == expected
+    assert result.pk == lead.pk
+    assert _status_by_id(tickets) == {tk.pk: CHECKED_IN for tk in tickets}
     assert Ticket.objects.get(pk=lead.pk).price_paid == PRICE
     assert {Ticket.objects.get(pk=c.pk).price_paid for c in companions} == {ZERO}
-    assert Ticket.objects.filter(group_id=lead.pk, checked_in_at__isnull=False).count() == 1
+    emit.assert_called_once()  # the confirm announced the sale; the check-in did not announce it again
+    announced = emit.call_args.args[0]
+    assert announced[0].pk == lead.pk
 
 
-def test_a_pwyc_price_typed_at_the_door_lands_on_the_lead(
-    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+@pytest.mark.parametrize("method", [TicketTier.PaymentMethod.AT_THE_DOOR, TicketTier.PaymentMethod.OFFLINE])
+def test_a_pwyc_door_price_is_the_group_total_and_lands_on_the_lead_once(
+    event: Event,
+    member_user: RevelUser,
+    organization_owner_user: RevelUser,
+    organization: Organization,
+    method: TicketTier.PaymentMethod,
 ) -> None:
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
-    )
-    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    from events.service.revenue_aggregation import ReportScope, event_financials
+
+    tickets = buy_group(event, _pwyc_tier(event, method), member_user, pwyc_amount=Decimal("5.00"))
     lead, companions = lead_and_companions(tickets)
     Ticket.objects.filter(pk=lead.pk).update(price_paid=None)
 
     check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("12.50"))
 
     assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("12.50")
-    assert Ticket.objects.get(pk=companions[0].pk).price_paid == ZERO
-    assert Ticket.objects.get(pk=lead.pk).status == Ticket.TicketStatus.ACTIVE
+    assert {Ticket.objects.get(pk=c.pk).price_paid for c in companions} == {ZERO}
+    assert _status_by_id(tickets) == {tk.pk: CHECKED_IN for tk in tickets}
+    scope = ReportScope(org=organization, event_id=None, date_from=date(2000, 1, 1), date_to=date(2100, 1, 1))
+    financials = event_financials(event, scope)
+    assert [(cf.currency, cf.gross) for cf in financials.by_currency] == [("EUR", Decimal("12.50"))]
 
 
-def test_an_active_group_checks_in_one_person_at_a_time(
+@pytest.mark.parametrize("method", [TicketTier.PaymentMethod.AT_THE_DOOR, TicketTier.PaymentMethod.OFFLINE])
+def test_a_pwyc_group_without_a_recorded_or_typed_price_gets_the_single_ticket_400(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser, method: TicketTier.PaymentMethod
+) -> None:
+    tickets = buy_group(event, _pwyc_tier(event, method), member_user, pwyc_amount=Decimal("5.00"))
+    lead, companions = lead_and_companions(tickets)
+    Ticket.objects.filter(pk=lead.pk).update(price_paid=None)
+
+    with pytest.raises(HttpError) as info:
+        check_in_ticket(event, companions[0].pk, organization_owner_user)
+
+    assert info.value.status_code == 400
+    assert str(info.value) == "Price paid is required for Pay What You Can tickets without a recorded payment."
+    assert CHECKED_IN not in set(_status_by_id(tickets).values())
+
+
+def test_a_pwyc_group_with_a_recorded_price_checks_in_without_a_typed_one(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
-    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.FREE, price=Decimal("0.00")), member_user)
+    tickets = buy_group(
+        event, _pwyc_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user, pwyc_amount=Decimal("9.00")
+    )
     lead, companions = lead_and_companions(tickets)
 
     check_in_ticket(event, companions[0].pk, organization_owner_user)
 
-    states = _status_by_id(tickets)
-    assert states[companions[0].pk] == Ticket.TicketStatus.CHECKED_IN
-    assert [s for pk, s in states.items() if pk != companions[0].pk] == [Ticket.TicketStatus.ACTIVE] * 2
+    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("9.00")
+    assert _status_by_id(tickets) == {tk.pk: CHECKED_IN for tk in tickets}
 
 
-def test_a_typed_price_on_an_active_companion_goes_to_the_lead(
+def test_a_cancelled_companion_stays_cancelled(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
-    """The money is the lead's: a price typed on a companion is written on the lead, never twice."""
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
-    )
-    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    tickets = _active_free_group(event, member_user)
     lead, companions = lead_and_companions(tickets)
-    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
+    Ticket.objects.filter(pk=companions[0].pk).update(status=Ticket.TicketStatus.CANCELLED)
 
-    check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
+    check_in_ticket(event, lead.pk, organization_owner_user)
 
-    companion = Ticket.objects.get(pk=companions[0].pk)
-    assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.CHECKED_IN)
-    lead_row = Ticket.objects.get(pk=lead.pk)
-    assert (lead_row.price_paid, lead_row.status) == (Decimal("10.00"), Ticket.TicketStatus.ACTIVE)
+    states = _status_by_id(tickets)
+    assert states[companions[0].pk] == Ticket.TicketStatus.CANCELLED
+    assert states[lead.pk] == CHECKED_IN
+    assert states[companions[1].pk] == CHECKED_IN
+    assert Ticket.objects.get(pk=companions[0].pk).checked_in_at is None
 
 
-def test_a_scan_that_read_a_pending_member_but_lost_the_confirm_race_still_checks_in(
+def test_a_cancelled_companion_scanned_alone_is_refused(
+    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    tickets = _active_free_group(event, member_user)
+    lead, companions = lead_and_companions(tickets)
+    Ticket.objects.filter(pk=companions[0].pk).update(status=Ticket.TicketStatus.CANCELLED)
+
+    with pytest.raises(HttpError) as info:
+        check_in_ticket(event, companions[0].pk, organization_owner_user)
+
+    assert str(info.value) == "This ticket has been cancelled."
+    assert Ticket.objects.get(pk=lead.pk).status == ACTIVE
+
+
+def test_a_scan_that_lost_the_confirm_race_still_checks_in_the_group(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
     """Another scanner confirms the group between this scan's read and its locks: no 409, just a check-in."""
@@ -118,32 +223,8 @@ def test_a_scan_that_read_a_pending_member_but_lost_the_confirm_race_still_check
     with patch.object(check_in_service, "_ensure_check_in_open", side_effect=other_scanner_confirms_first):
         result = check_in_ticket(event, companions[1].pk, organization_owner_user)
 
-    assert result.pk == companions[1].pk
-    expected = {tk.pk: Ticket.TicketStatus.ACTIVE for tk in tickets}
-    expected[companions[1].pk] = Ticket.TicketStatus.CHECKED_IN
-    assert _status_by_id(tickets) == expected
-
-
-def test_the_first_door_price_of_a_group_wins(
-    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
-) -> None:
-    """A typed door price is the group total (owner decision): later scans may repeat it, not change it."""
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
-    )
-    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
-    lead, companions = lead_and_companions(tickets)
-    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
-    check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
-
-    with pytest.raises(HttpError) as info:
-        check_in_ticket(event, companions[1].pk, organization_owner_user, price_paid=Decimal("3.00"))
-
-    assert info.value.status_code == 409
-    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("10.00")
-    assert Ticket.objects.get(pk=companions[1].pk).status == Ticket.TicketStatus.ACTIVE
-    check_in_ticket(event, companions[1].pk, organization_owner_user, price_paid=Decimal("10.00"))
-    assert Ticket.objects.get(pk=companions[1].pk).status == Ticket.TicketStatus.CHECKED_IN
+    assert result.pk == lead.pk
+    assert _status_by_id(tickets) == {tk.pk: CHECKED_IN for tk in tickets}
 
 
 def test_a_member_whose_lead_is_gone_is_not_checked_in(
@@ -152,105 +233,51 @@ def test_a_member_whose_lead_is_gone_is_not_checked_in(
     """Without its lead a companion has no money to check in against: 404, and nothing is written on it."""
     from django.http import Http404
 
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
-    )
-    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    tickets = _active_free_group(event, member_user)
     lead, companions = lead_and_companions(tickets)
-    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
     Ticket.objects.filter(pk=lead.pk).delete()
 
     with pytest.raises(Http404):
-        check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("10.00"))
+        check_in_ticket(event, companions[0].pk, organization_owner_user)
 
-    companion = Ticket.objects.get(pk=companions[0].pk)
-    assert (companion.price_paid, companion.status) == (ZERO, Ticket.TicketStatus.ACTIVE)
+    assert Ticket.objects.get(pk=companions[0].pk).status == ACTIVE
 
 
-def test_a_scan_reports_the_group_price_another_scan_recorded_while_it_waited(
+def test_a_scan_reports_the_price_another_scan_recorded_while_it_waited(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
-    """The scan read the lead before the lock; a companion's scan recorded a new door price meanwhile (#1770)."""
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
+    """The scan read the lead before the lock; another scan recorded a new door price meanwhile (#1770)."""
+    from events.service import ticket_group
+
+    lead, _companions = lead_and_companions(
+        buy_group(event, _pwyc_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user, Decimal("5.00"))
     )
-    lead, _companions = lead_and_companions(buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00")))
-    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
     lock_group = ticket_group.lock_group
 
-    def companion_scan_commits_first(ticket: Ticket) -> t.Any:
+    def other_scan_commits_first(ticket: Ticket) -> t.Any:
         Ticket.objects.filter(pk=lead.pk).update(price_paid=Decimal("12.50"))
         return lock_group(ticket)
 
-    with patch.object(ticket_group, "lock_group", side_effect=companion_scan_commits_first):
+    with patch.object(ticket_group, "lock_group", side_effect=other_scan_commits_first):
         checked_in = check_in_ticket(event, lead.pk, organization_owner_user)
 
     assert checked_in.price_paid == Decimal("12.50")
     assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("12.50")
 
 
-@pytest.mark.parametrize("method", [TicketTier.PaymentMethod.AT_THE_DOOR, TicketTier.PaymentMethod.OFFLINE])
-def test_a_companion_check_in_needs_the_group_total_while_the_lead_has_no_price(
-    event: Event, member_user: RevelUser, organization_owner_user: RevelUser, method: TicketTier.PaymentMethod
-) -> None:
-    """A companion's own 0.00 is not the group's price: without one on the lead, the scan must send it."""
-    tier = make_tier(event, method, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00"))
-    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
-    lead, companions = lead_and_companions(tickets)
-    Ticket.objects.filter(group_id=lead.pk).update(status=Ticket.TicketStatus.ACTIVE)
-    Ticket.objects.filter(pk=lead.pk).update(price_paid=None)
-
-    with pytest.raises(HttpError) as info:
-        check_in_ticket(event, companions[0].pk, organization_owner_user)
-
-    assert info.value.status_code == 400
-    assert str(info.value) == "The group total is required: this group has no recorded price yet."
-    assert Ticket.objects.get(pk=companions[0].pk).status == Ticket.TicketStatus.ACTIVE
-    check_in_ticket(event, companions[0].pk, organization_owner_user, price_paid=Decimal("12.00"))
-    assert Ticket.objects.get(pk=lead.pk).price_paid == Decimal("12.00")
-    check_in_ticket(event, companions[1].pk, organization_owner_user)  # the group has a price now
-    assert Ticket.objects.get(pk=companions[1].pk).status == Ticket.TicketStatus.CHECKED_IN
-
-
-def test_a_companion_of_an_unconfirmed_group_needs_the_group_total(
-    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
-) -> None:
-    """Unconfirming clears the lead's typed price; a companion's scan must not confirm the group without one."""
-    from events.service.ticket_service import unconfirm_ticket_payment
-
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
-    )
-    lead, companions = lead_and_companions(buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00")))
-    confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
-    unconfirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=lead.pk))
-    assert Ticket.objects.get(pk=lead.pk).price_paid is None
-
-    with pytest.raises(HttpError) as info:
-        check_in_ticket(event, companions[0].pk, organization_owner_user)
-
-    assert info.value.status_code == 400
-    assert str(info.value) == "The group total is required: this group has no recorded price yet."  # before the confirm
-    assert set(Ticket.objects.filter(group_id=lead.pk).values_list("status", flat=True)) == {
-        Ticket.TicketStatus.PENDING
-    }
-
-
-def test_a_member_card_of_a_group_buyer_only_reports(
+def test_a_member_card_of_a_group_buyer_checks_in_the_group(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser, organization: Organization
 ) -> None:
-    """The card checks in only a holder of exactly one ticket; a group buyer holds several (#1770)."""
+    """A group buyer holds one user-facing ticket, so the card scan checks in the whole group (#1770)."""
     from events.models import OrganizationMember
     from events.service.member_scan_service import scan_member_code
 
-    tier = make_tier(
-        event, TicketTier.PaymentMethod.AT_THE_DOOR, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5.00")
-    )
-    tickets = buy_group(event, tier, member_user, pwyc_amount=Decimal("5.00"))
+    tickets = _active_free_group(event, member_user)
     member = OrganizationMember.objects.create(organization=organization, user=member_user)
 
     result = scan_member_code(event, f"{OrganizationMember.QR_PREFIX}{member.pk}", organization_owner_user)
 
-    assert result.checked_in is None
-    assert len(result.tickets) == len(tickets)
-    assert {tk.status for tk in Ticket.objects.filter(group_id=tickets[0].group_id)} == {Ticket.TicketStatus.ACTIVE}
+    assert result.checked_in is not None
+    assert result.checked_in.pk == lead_and_companions(tickets)[0].pk
+    assert len(result.tickets) == 1
+    assert _status_by_id(tickets) == {tk.pk: CHECKED_IN for tk in tickets}
