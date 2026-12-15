@@ -57,28 +57,29 @@ def group(
     return lead, companions
 
 
-def test_ticket_schemas_expose_group_id() -> None:
-    assert "group_id" in UserTicketSchema.model_fields
-    assert "group_id" in AdminTicketSchema.model_fields
-
-
 @pytest.mark.parametrize("schema", [UserTicketSchema, AdminTicketSchema])
-def test_serialized_group_id_is_the_leads_id_for_every_member(
+def test_schemas_show_the_group_size_and_the_other_people_not_the_group_id(
     group: tuple[Ticket, list[Ticket]], schema: t.Any
 ) -> None:
     lead, companions = group
+    assert "group_id" not in schema.model_fields
 
-    for member in (lead, *companions):
-        loaded = Ticket.objects.full().get(pk=member.pk)
-        assert schema.from_orm(loaded).group_id == lead.pk
+    # The same without the list annotation: one query for the unannotated group.
+    for loaded in (Ticket.objects.full().get(pk=lead.pk), Ticket.objects.full().with_group_members().get(pk=lead.pk)):
+        data = schema.from_orm(loaded)
+
+        assert data.group_size == 3
+        assert {m.id for m in data.group_members} == {c.pk for c in companions}
+        assert {m.guest_name for m in data.group_members} == {c.guest_name for c in companions}
 
 
 @pytest.mark.parametrize("schema", [UserTicketSchema, AdminTicketSchema])
-def test_serialized_group_id_of_a_single_ticket_is_none(
+def test_a_single_ticket_has_no_group_and_costs_no_query(
     event: Event,
     member_user: RevelUser,
     tier_factory: t.Any,
     schema: t.Any,
+    django_assert_num_queries: t.Any,
 ) -> None:
     solo = Ticket.objects.create(
         event=event,
@@ -86,8 +87,13 @@ def test_serialized_group_id_of_a_single_ticket_is_none(
         tier=tier_factory(payment_method=TicketTier.PaymentMethod.OFFLINE),
         guest_name="S",
     )
+    loaded = Ticket.objects.full().get(pk=solo.pk)
 
-    assert schema.from_orm(Ticket.objects.full().get(pk=solo.pk)).group_id is None
+    with django_assert_num_queries(0):
+        assert loaded.group_summary() == (None, [])
+    data = schema.from_orm(loaded)
+    assert data.group_size is None
+    assert data.group_members == []
 
 
 def test_single_ticket_price_is_unchanged(event: Event, member_user: RevelUser, tier_factory: t.Any) -> None:

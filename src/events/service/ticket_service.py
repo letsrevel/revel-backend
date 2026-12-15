@@ -127,10 +127,14 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     from events.service.batch_ticket_service import BatchTicketService
     from events.service.event_manager import EventManager
 
-    # Get all user's tickets for this event using the optimized full() queryset
-    tickets = list(Ticket.objects.full().filter(event=event, user_id=user.id).order_by("-created_at"))
+    # Get all user's tickets for this event using the optimized full() queryset. Every row counts toward the
+    # limits (a group holds N places); only ``tickets``, without the companions, is returned (#1770).
+    all_tickets = list(
+        Ticket.objects.full().with_group_members().filter(event=event, user_id=user.id).order_by("-created_at")
+    )
+    tickets = [tk for tk in all_tickets if not tk.is_group_companion]  # the user sees a group as one ticket
 
-    has_active_tickets = any(t.status != Ticket.TicketStatus.CANCELLED for t in tickets)
+    has_active_tickets = any(t.status != Ticket.TicketStatus.CANCELLED for t in all_tickets)
 
     # What the user already holds, per tier and cart-wide, both counted off the ticket list
     # above: one snapshot rather than two independently-read counts, one query fewer, and
@@ -138,7 +142,7 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     # budget too — the shape a first-time buyer gets otherwise carries no limits at all (#901).
     # Held = every non-cancelled status (future statuses count by default); see the BatchTicketService layered caps.
     user_ticket_counts: dict[UUID, int] = Counter(
-        tk.tier_id for tk in tickets if tk.status != Ticket.TicketStatus.CANCELLED
+        tk.tier_id for tk in all_tickets if tk.status != Ticket.TicketStatus.CANCELLED
     )
     user_event_count = sum(user_ticket_counts.values())  # cart-wide, invariant across tiers
     event_cap = event.max_tickets_per_user
@@ -261,7 +265,6 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
         HttpError 409: If the ticket is no longer pending, or its tier is no longer offline or at the door.
     """
     _reject_series_pass_ticket(ticket)
-    requested_id = ticket.pk
     ticket, companions = _lock_with_status(
         ticket,
         Ticket.TicketStatus.PENDING,
@@ -292,7 +295,7 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
     org_events.emit_tickets_sold([ticket, *activated])  # source: the tier payment method
 
     # Re-fetch with full() to include all related objects for serialization
-    return Ticket.objects.full().get(pk=requested_id)
+    return Ticket.objects.full().with_group_members().get(pk=ticket.pk)  # the lead, whichever member was given
 
 
 @transaction.atomic
@@ -319,7 +322,6 @@ def unconfirm_ticket_payment(ticket: Ticket) -> Ticket:
             tier is no longer offline.
     """
     _reject_series_pass_ticket(ticket)
-    requested_id = ticket.pk
     ticket, companions = _lock_with_status(ticket, Ticket.TicketStatus.ACTIVE, (TicketTier.PaymentMethod.OFFLINE,))
     if any(c.status != Ticket.TicketStatus.ACTIVE for c in companions):  # a member is in already (or gone)
         raise HttpError(409, str(_("This ticket has changed. Reload the page and try again.")))
@@ -333,7 +335,7 @@ def unconfirm_ticket_payment(ticket: Ticket) -> Ticket:
     ticket_group.move_companions(companions, Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING)
 
     # Re-fetch with full() to include all related objects for serialization
-    return Ticket.objects.full().get(pk=requested_id)
+    return Ticket.objects.full().with_group_members().get(pk=ticket.pk)  # the lead, whichever member was given
 
 
 def _assert_zero_rate_has_exemption_reason(tier: TicketTier, org: Organization) -> None:
@@ -803,7 +805,7 @@ def cancel_offline_ticket(
 
     _cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "", companions=companions)
 
-    return Ticket.objects.full().get(pk=ticket.pk)
+    return Ticket.objects.full().with_group_members().get(pk=locked_ticket.pk)  # the lead (#1770)
 
 
 def _resolve_offline_refund_amount(ticket: Ticket, refund_amount: Decimal | None) -> Decimal | None:
@@ -898,7 +900,7 @@ def mark_offline_ticket_refunded(
         locked_payment.save(update_fields=["status", "refund_amount", "refund_status", "refunded_at"])
     org_events.emit_offline_ticket_refunded(locked_ticket, resolved_refund)
 
-    return Ticket.objects.full().get(pk=ticket.pk)
+    return Ticket.objects.full().with_group_members().get(pk=locked_ticket.pk)  # the lead (#1770)
 
 
 def start_attendee_export(event: Event, requested_by: RevelUser) -> "FileExport":

@@ -64,9 +64,9 @@ class EventReminderService:
             .prefetch_related(
                 Prefetch(
                     "tickets",
-                    queryset=Ticket.objects.filter(
-                        status__in=[Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING]
-                    ).select_related("user", "user__notification_preferences", "tier"),
+                    queryset=Ticket.objects.user_facing()
+                    .filter(status__in=[Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING])
+                    .select_related("user", "user__notification_preferences", "tier"),
                 ),
                 Prefetch(
                     "rsvps",

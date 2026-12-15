@@ -14,8 +14,8 @@ RELEASE_NOTICE = "Releases blocked seats: on an event that is on sale, people ca
 PRICE_RULE = "An ONLINE (Stripe) tier needs a price of 1.00 or more."
 # One sentence (the guard allows five): a tier tool adds the group rule to the price rule with a semicolon.
 TIER_RULE = (
-    PRICE_RULE[:-1]
-    + "; people_per_ticket sells one ticket for a group of N (price is per group, capacity counts people)."
+    PRICE_RULE[:-1] + "; people_per_ticket makes each ticket one group ticket that admits N people "
+    "(price is per ticket, capacity counts people)."
 )
 TIER = "`tier_id` is the tier id from list_ticket_tiers."
 CODE = "`code_id` is the discount code id from list_discount_codes."

@@ -48,6 +48,11 @@ def lead_of(ticket: Ticket) -> Ticket:
     return get_object_or_404(Ticket.objects.full().prefetch_related("payment__refunds"), pk=ticket.group_id)
 
 
+def lead_with_members(ticket: Ticket) -> Ticket:
+    """Reload the lead of ``ticket``'s group for a response: ``full()`` plus ``group_size`` and ``group_members``."""
+    return Ticket.objects.full().with_group_members().get(pk=lead_id(ticket))
+
+
 def members_q(ticket: Ticket) -> Q:
     """A ``Q`` that selects every ticket of ``ticket``'s group (just ``ticket`` when it is single)."""
     return Q(group_id=ticket.group_id) if ticket.group_id else Q(pk=ticket.pk)

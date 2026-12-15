@@ -863,6 +863,20 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         """Whether this is a non-lead member of a group ticket (#1770): the lead carries the group's price."""
         return self.group_id is not None and self.group_id != self.pk
 
+    def group_summary(self) -> tuple[int | None, list[dict[str, t.Any]]]:
+        """Return ``(group_size, group_members)`` of this ticket's group (#1770).
+
+        ``group_size`` counts the lead; ``group_members`` are the companions as ``{"id", "guest_name"}``.
+        A single ticket gives ``(None, [])`` with no query. It reads the ``with_group_members()`` annotation
+        when the list carries it; otherwise a group costs one query.
+        """
+        if self.group_id is None:
+            return None, []
+        if "group_size" in self.__dict__:
+            return self.__dict__["group_size"], self.__dict__["group_members"]
+        rows = list(Ticket.objects.filter(group_id=self.group_id).order_by("pk").values_list("id", "guest_name"))
+        return len(rows), [{"id": pk, "guest_name": name} for pk, name in rows if pk != self.group_id]
+
     @cached_property
     def apple_pass_available(self) -> bool:
         """Check if apple pass is available."""

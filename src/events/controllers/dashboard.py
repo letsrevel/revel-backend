@@ -18,7 +18,7 @@ from common.controllers import DistinctSearching, UserAwareController
 from common.signing import get_file_url
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
-from events.service import dashboard_service, event_service, ticket_guest_name_service
+from events.service import dashboard_service, event_service, ticket_group, ticket_guest_name_service
 from events.service.attendee_invoice_service import ensure_credit_note_pdf_exists, ensure_pdf_exists
 from oauth.permissions import RequireScope
 
@@ -220,7 +220,13 @@ class DashboardController(UserAwareController):
         # Use full() manager which includes: event, organization, tier (with venue/sector/city), seat, payment
         # No .distinct(): every filter/search field is a to-one join, and DISTINCT over the wide
         # full() select costs ~600ms of Postgres *planning* time per request (#880).
-        qs = models.Ticket.objects.full().filter(user=self.user()).order_by("-created_at")
+        qs = (
+            models.Ticket.objects.full()
+            .user_facing()
+            .with_group_members()
+            .filter(user=self.user())
+            .order_by("-created_at")
+        )
         return params.filter(qs)
 
     @route.patch(
@@ -240,7 +246,8 @@ class DashboardController(UserAwareController):
         Clearing the name is only allowed when the event does not require names.
         """
         ticket = get_object_or_404(models.Ticket.objects.full(), id=ticket_id, user=self.user())
-        return ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
+        ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
+        return ticket_group.lead_with_members(ticket)  # a member id renames that person; the lead answers
 
     @route.get(
         "/invitation-requests",

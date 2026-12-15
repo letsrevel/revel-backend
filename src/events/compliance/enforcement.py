@@ -12,6 +12,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 
+from django.utils.translation import gettext_lazy as _
+
 from common.country import normalize_country_code
 from events.compliance.base import (
     ESTABLISHMENT_ONLY,
@@ -288,4 +290,17 @@ def ticket_fields(ticket: "Ticket") -> list[TicketComplianceField]:
     extras = [
         field for c, nexus in reach.items() for field in get_policy_for_country(c).extra_ticket_fields(ticket, nexus)
     ]
-    return [*common_ticket_fields(ticket), *extras]
+    return [*common_ticket_fields(ticket), *_group_fields(ticket), *extras]
+
+
+def _group_fields(ticket: "Ticket") -> list[TicketComplianceField]:
+    """The "Group ticket, admits N" line with the people's names (#1770); none for a single ticket.
+
+    Only the lead is ever presented, so a companion gets no line.
+    """
+    if ticket.group_id is None or ticket.is_group_companion:
+        return []
+    size, companions = ticket.group_summary()
+    names = ", ".join(n for n in (ticket.guest_name, *(c["guest_name"] for c in companions)) if n)
+    value = str(_("Admits {count}")).format(count=size)
+    return [TicketComplianceField("group", str(_("Group ticket")), f"{value} ({names})" if names else value)]

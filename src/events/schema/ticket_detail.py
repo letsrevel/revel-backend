@@ -85,6 +85,24 @@ class TicketComplianceLineSchema(Schema):
     value: str
 
 
+class GroupMemberSchema(Schema):
+    """One person of a group ticket other than the ticket's holder (#1770)."""
+
+    id: UUID
+    guest_name: str
+
+
+def _group_members(obj: t.Any) -> tuple[int | None, list[dict[str, t.Any]]]:
+    """Return ``(group_size, group_members)`` for a ticket (see ``Ticket.group_summary``).
+
+    A response that wraps an already-built schema (``BatchCheckoutResponse``, ...) keeps the values that
+    schema resolved.
+    """
+    if isinstance(obj, Schema):
+        return obj.group_size, obj.group_members  # type: ignore[attr-defined]
+    return t.cast(Ticket, obj).group_summary()
+
+
 def _resolve_ticket_series_pass(obj: Ticket) -> TicketSeriesPassSchema | None:
     """Resolve the series pass a ticket was materialized from, if any.
 
@@ -141,6 +159,10 @@ class AdminTicketSchema(ModelSchema):
     # The membership record THIS ticket produced; ``None`` when it produced none. Tier config is not
     # a proxy for this: grants are not retroactive. Needs ``Ticket.objects.with_membership_record()``.
     membership_record: TicketMembershipRecordSchema | None = None
+    # A group ticket is one ticket admitting ``group_size`` people (#1770); ``None`` for a single ticket.
+    # ``group_members`` are the other people of the group. Needs ``Ticket.objects.with_group_members()``.
+    group_size: int | None = None
+    group_members: list[GroupMemberSchema] = Field(default_factory=list)
 
     class Meta:
         model = Ticket
@@ -155,7 +177,6 @@ class AdminTicketSchema(ModelSchema):
             "discount_amount",
             "offline_refund_amount",
             "sale_source",
-            "group_id",
         ]
 
     @staticmethod
@@ -180,6 +201,16 @@ class AdminTicketSchema(ModelSchema):
     def resolve_membership_record(obj: Ticket) -> dict[str, t.Any] | None:
         """From the ``with_membership_record()`` annotation."""
         return t.cast("dict[str, t.Any] | None", obj.membership_record_data)  # type: ignore[attr-defined]
+
+    @staticmethod
+    def resolve_group_size(obj: Ticket) -> int | None:
+        """From the list's annotation; one query for an unannotated group."""
+        return _group_members(obj)[0]
+
+    @staticmethod
+    def resolve_group_members(obj: Ticket) -> list[dict[str, t.Any]]:
+        """From the list's annotation; one query for an unannotated group."""
+        return _group_members(obj)[1]
 
     @staticmethod
     def resolve_invoice_skipped(obj: Ticket) -> bool:
@@ -236,6 +267,9 @@ class UserTicketSchema(ModelSchema):
     series_pass: TicketSeriesPassSchema | None = None
     # Same lines as the PDF and wallet passes; select what ``Ticket.objects.full()`` does.
     compliance_lines: list[TicketComplianceLineSchema]
+    # A group ticket is one ticket admitting ``group_size`` people (#1770); ``None`` for a single ticket.
+    group_size: int | None = None
+    group_members: list[GroupMemberSchema] = Field(default_factory=list)
 
     class Meta:
         model = Ticket
@@ -249,7 +283,6 @@ class UserTicketSchema(ModelSchema):
             "seat",
             "price_paid",
             "discount_amount",
-            "group_id",
         ]
 
     @staticmethod
@@ -286,6 +319,16 @@ class UserTicketSchema(ModelSchema):
         """Resolve the series pass this ticket was issued under."""
         return _resolve_ticket_series_pass(obj)
 
+    @staticmethod
+    def resolve_group_size(obj: "Ticket | UserTicketSchema") -> int | None:
+        """From the list's annotation; one query for an unannotated group."""
+        return _group_members(obj)[0]
+
+    @staticmethod
+    def resolve_group_members(obj: "Ticket | UserTicketSchema") -> list[dict[str, t.Any]]:
+        """From the list's annotation; one query for an unannotated group."""
+        return _group_members(obj)[1]
+
 
 class CheckInMembershipSchema(Schema):
     """Membership standing shown to door staff: a standard member, or a day member for this event."""
@@ -308,10 +351,23 @@ class CheckInResponseSchema(ModelSchema):
     private_note: str | None = None
     # Set by ``check_in_service.check_in_ticket`` after the check-in transition.
     membership: CheckInMembershipSchema | None = None
+    # The whole group is checked in at once (#1770): ``group_size`` people, ``None`` for a single ticket.
+    group_size: int | None = None
+    group_members: list[GroupMemberSchema] = Field(default_factory=list)
 
     class Meta:
         model = Ticket
         fields = ["id", "status", "checked_in_at", "tier", "price_paid", "seat"]
+
+    @staticmethod
+    def resolve_group_size(obj: Ticket) -> int | None:
+        """From the annotation when present; one query for a group."""
+        return _group_members(obj)[0]
+
+    @staticmethod
+    def resolve_group_members(obj: Ticket) -> list[dict[str, t.Any]]:
+        """From the annotation when present; one query for a group."""
+        return _group_members(obj)[1]
 
     @staticmethod
     def resolve_user(obj: Ticket) -> StaffViewUserSchema:

@@ -181,6 +181,13 @@ class TicketAdmin(
     ]
     date_hierarchy = "created_at"
 
+    def get_readonly_fields(self, request: HttpRequest, obj: t.Any = None) -> t.Any:
+        """A companion's status follows its group's lead (#1770): change the lead, never a companion alone."""
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.is_group_companion:
+            fields.append("status")
+        return fields
+
     fieldsets = [
         (None, {"fields": ["id", "event", "user", "guest_name", "holder_email", "status", "tier", "group_id"]}),
         ("Seating", {"fields": ["venue", "sector", "seat"]}),

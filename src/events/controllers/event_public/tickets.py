@@ -212,7 +212,7 @@ class EventPublicTicketsController(EventPublicBaseController):
             )
         return schema.BatchCheckoutResponse(
             checkout_url=None,
-            tickets=[schema.UserTicketSchema.from_orm(t) for t in result],
+            tickets=[schema.UserTicketSchema.from_orm(t) for t in result if not t.is_group_companion],
             requires_payment=False,
         )
 
@@ -427,7 +427,7 @@ class EventPublicTicketsController(EventPublicBaseController):
         except StripeRefundFailed as exc:
             raise HttpError(502, str(_("Refund failed. Please try again later."))) from exc
 
-        fresh = models.Ticket.objects.full().get(pk=result.ticket.pk)
+        fresh = models.Ticket.objects.full().with_group_members().get(pk=result.ticket.pk)
         cancellation_result: _CancellationResult = {
             "ticket": fresh,
             "refund_amount": result.refund_amount,

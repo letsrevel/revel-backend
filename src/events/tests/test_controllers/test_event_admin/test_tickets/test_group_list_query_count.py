@@ -47,5 +47,5 @@ def test_the_list_query_count_does_not_grow_with_groups(
     with CaptureQueriesContext(connection) as four_groups:
         rows = _list(organization_owner_client, event)
 
-    assert len(rows) == 12
+    assert len(rows) == 4  # a group is one row, its lead
     assert len(four_groups.captured_queries) == len(one_group.captured_queries)

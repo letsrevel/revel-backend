@@ -148,7 +148,7 @@ class TestOrganizer:
                 refund_amount=Decimal("15.00"),
             )
 
-        assert result.pk == companions[0].pk
+        assert result.pk == lead.pk  # a group is one ticket: the lead answers (#1770)
         assert statuses(online_group) == {CANCELLED}
         assert _tier_sold(lead) == 0
         assert create.call_count == 1
@@ -216,7 +216,7 @@ class TestOffline:
 
         result = ticket_service.confirm_ticket_payment(self._load(companions[0]))
 
-        assert result.pk == companions[0].pk
+        assert result.pk == lead.pk  # a group is one ticket: the lead answers (#1770)
         assert statuses(offline_group) == {Ticket.TicketStatus.ACTIVE}
         assert Ticket.objects.get(pk=lead.pk).price_paid == PRICE
         assert {Ticket.objects.get(pk=c.pk).price_paid for c in companions} == {ZERO}
