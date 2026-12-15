@@ -50,6 +50,34 @@ def _verify(raw: str) -> _RefreshIgnoringBlacklist:
         raise InvalidToken(str(exc)) from exc
 
 
+def _verify_for_rotation(raw: str) -> _RefreshIgnoringBlacklist:
+    """Like ``_verify``, but log why a refused token was refused (``expired`` or ``invalid``).
+
+    The reason comes from the exception chain (the signature was checked), never from unverified claims.
+    """
+    try:
+        return _verify(raw)
+    except InvalidToken as exc:
+        # The chain is InvalidToken -> TokenError -> TokenBackendError -> jwt error.
+        cause: BaseException | None = exc
+        expired = False
+        while cause is not None and not expired:
+            expired = isinstance(cause, jwt.ExpiredSignatureError)
+            cause = cause.__cause__
+        _log_rejected("expired" if expired else "invalid")
+        raise
+
+
+def _log_rejected(reason: str, **fields: t.Any) -> None:
+    """Emit the one ``token_refresh_rejected`` line. Fields never include token values or the jti."""
+    logger.warning("token_refresh_rejected", reason=reason, **fields)
+
+
+def _age_s(token: RefreshToken) -> int | None:
+    iat = token.payload.get("iat")
+    return int(timezone.now().timestamp() - iat) if isinstance(iat, int | float) else None
+
+
 def _lock_user(user_id: t.Any) -> RevelUser | None:
     # NO KEY UPDATE still excludes other lockers of the same mode (each other), but unlike FOR UPDATE it does
     # not block inserts of rows holding a foreign key to the user.
@@ -104,8 +132,8 @@ def _issue(source: RefreshToken, user: RevelUser | None, sid: str) -> TokenRefre
     return TokenRefreshOutputSchema.model_construct(refresh=str(source), access=str(source.access_token))
 
 
-def _grace_allows(user: RevelUser, jti: str, sid: str) -> bool:
-    """Whether a reused (already rotated) token may be exchanged once more. Has no side effects on denial.
+def _grace_allows(user: RevelUser, jti: str, sid: str) -> tuple[bool, str | None]:
+    """Whether a reused (already rotated) token may be exchanged once more, and why not. No side effects on denial.
 
     Only rotation writes the ``refresh_rotated`` marker, so a token blacklisted any other way never
     qualifies; a lineage with no live token left (logout, password reset, ban) never qualifies either.
@@ -113,19 +141,23 @@ def _grace_allows(user: RevelUser, jti: str, sid: str) -> bool:
     """
     grace: int = settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS
     if grace <= 0 or not user.is_active:
-        return False
+        return False, "no_rotation_marker"
     try:
         rotated = cache.get(f"refresh_rotated:{jti}")
     except Exception:
         logger.warning("refresh_grace_cache_unavailable", user_id=str(user.id), jti=jti, exc_info=True)
-        return False
-    if not rotated or not _lineage_live_jtis(user, sid):
-        return False
+        return False, "no_rotation_marker"
+    if not rotated:
+        return False, "no_rotation_marker"
+    if not _lineage_live_jtis(user, sid):
+        return False, "lineage_dead"
     try:
-        return bool(cache.add(f"refresh_grace_used:{jti}", 1, timeout=grace))
+        if cache.add(f"refresh_grace_used:{jti}", 1, timeout=grace):
+            return True, None
+        return False, "grace_used"
     except Exception:
         logger.warning("refresh_grace_cache_unavailable", user_id=str(user.id), jti=jti, exc_info=True)
-        return False
+        return False, "no_rotation_marker"
 
 
 def _rotate_locked(token: _RefreshIgnoringBlacklist, user: RevelUser | None) -> TokenRefreshOutputSchema:
@@ -133,13 +165,32 @@ def _rotate_locked(token: _RefreshIgnoringBlacklist, user: RevelUser | None) -> 
     sid = _lineage_id(token.payload)
     rejection = InvalidToken(str(_("Token is blacklisted")))
 
-    if BlacklistedToken.objects.filter(token__jti=jti).exists():
-        if user is None or not _grace_allows(user, jti, sid):
+    blacklisted = BlacklistedToken.objects.filter(token__jti=jti).first()
+    if blacklisted is not None:
+        allowed, grace_reason = (False, "no_rotation_marker") if user is None else _grace_allows(user, jti, sid)
+        if not allowed or user is None:
+            _log_rejected(
+                "reused",
+                grace_reason=grace_reason,
+                blacklisted_age_s=int((timezone.now() - blacklisted.blacklisted_at).total_seconds()),
+                lineage_live_tokens=len(_lineage_live_jtis(user, sid)) if user is not None else 0,
+                user_id=str(token[_USER_ID]),
+                sid=sid,
+                token_age_s=_age_s(token),
+            )
             raise rejection
         logger.info("refresh_token_reuse_grace_used", user_id=str(user.id), jti=jti)
         return _issue(token, user, sid)
 
     if not _blacklist(token):
+        # Lost a race with a concurrent rotation of the same token: the other request won.
+        _log_rejected(
+            "reused",
+            grace_reason="grace_used",
+            user_id=str(token[_USER_ID]),
+            sid=sid,
+            token_age_s=_age_s(token),
+        )
         raise rejection
     grace: int = settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS
     if grace > 0:
@@ -157,7 +208,7 @@ def rotate(raw_refresh: str) -> TokenRefreshOutputSchema:
         InvalidToken: The token is invalid, expired, revoked, reused outside the grace, bound to a dead
             tenant host, or owned by a non-guest account whose email is not verified (401).
     """
-    token = _verify(raw_refresh)
+    token = _verify_for_rotation(raw_refresh)
     with transaction.atomic():
         user = _lock_user(token[_USER_ID])
         # Checked after the lock wait, right before issuing, so a domain removed while this request queued
@@ -165,8 +216,17 @@ def rotate(raw_refresh: str) -> TokenRefreshOutputSchema:
         # A missing user, a dead tenant host and an unverified account (which holds no session; login refuses
         # it too) are all refused and the token is burned.
         session_allowed = user is not None and auth_service.is_session_allowed(user)
-        if session_allowed and tenant_session.is_tenant_session_valid(token.payload, check_reactivation=True):
+        tenant_valid = session_allowed and tenant_session.is_tenant_session_valid(
+            token.payload, check_reactivation=True
+        )
+        if tenant_valid:
             return _rotate_locked(token, user)
+        _log_rejected(
+            "user_missing" if user is None else "session_not_allowed" if not session_allowed else "tenant_invalid",
+            user_id=str(token[_USER_ID]),
+            sid=_lineage_id(token.payload),
+            token_age_s=_age_s(token),
+        )
         # Refused session (dead tenant host or unverified account): blacklist without raising inside the block,
         # so the write is kept. Under ATOMIC_REQUESTS this is a savepoint; ninja turns InvalidToken into a 401
         # response and the request transaction still commits.
