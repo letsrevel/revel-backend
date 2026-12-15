@@ -9810,6 +9810,9 @@ msgstr "Les billets de groupe ne peuvent pas utiliser de places attribuées."
 msgid "Group tickets cannot use category prices."
 msgstr "Les billets de groupe ne peuvent pas utiliser de prix par catégorie."
 
+msgid "Waitlists are not supported yet for events with group tickets."
+msgstr "Les listes d'attente ne sont pas encore prises en charge pour les événements avec des billets de groupe."
+
 msgid "The group size cannot change after the first sale."
 msgstr "La taille du groupe ne peut plus changer après la première vente."
 

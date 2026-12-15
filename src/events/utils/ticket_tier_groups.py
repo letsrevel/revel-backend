@@ -17,6 +17,11 @@ if t.TYPE_CHECKING:
 FIELD = "people_per_ticket"
 
 
+def _waitlist_group_message() -> str:
+    """The one error text for the waitlist and group tier conflict (a group tier and a waitlist exclude each other)."""
+    return str(_("Waitlists are not supported yet for events with group tickets."))
+
+
 def validate_group_tier(tier: "TicketTier") -> None:
     """Refuse a group tier that conflicts with another rule, and a size change after the first sale.
 
@@ -56,6 +61,10 @@ def validate_group_tier(tier: "TicketTier") -> None:
     cap = Event.objects.filter(pk=tier.event_id).values_list("max_tickets_per_user", flat=True).first()
     if cap is not None and size > cap:
         raise DjangoValidationError({FIELD: _("The group size is above the event's limit of tickets per user.")})
+    # The waitlist offers one place per freed place and cannot reserve a whole group (#1770). The event row is
+    # already locked above, so this read is of the committed value.
+    if Event.objects.filter(pk=tier.event_id, waitlist_open=True).exists():
+        raise DjangoValidationError({FIELD: _waitlist_group_message()})
 
 
 def _stored(pk: t.Any, field: str) -> t.Any:
@@ -80,3 +89,18 @@ def validate_event_cap_vs_group_tiers(event: "Event") -> None:
         raise DjangoValidationError(
             {"max_tickets_per_user": _("The limit is lower than the group size of a ticket tier of this event.")}
         )
+
+
+def validate_waitlist_vs_group_tiers(event: "Event") -> None:
+    """Refuse an open waitlist on an event that has a group tier (#1770).
+
+    Args:
+        event: the event being validated. A new event has no tiers, so it is skipped.
+
+    Raises:
+        DjangoValidationError: keyed on ``waitlist_open``.
+    """
+    if event._state.adding or not event.waitlist_open:
+        return
+    if event.ticket_tiers.filter(people_per_ticket__gt=1).exists():
+        raise DjangoValidationError({"waitlist_open": _waitlist_group_message()})

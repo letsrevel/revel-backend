@@ -17,7 +17,7 @@ from common.models import TagAssignment, TaggableMixin, TimeStampedModel
 from events.utils.faq import clean_faq
 from events.utils.membership_access import visible_memberships
 from events.utils.schedule import validate_schedule
-from events.utils.ticket_tier_groups import validate_event_cap_vs_group_tiers
+from events.utils.ticket_tier_groups import validate_event_cap_vs_group_tiers, validate_waitlist_vs_group_tiers
 from events.utils.visibility import (
     get_excluded_org_ids,
     get_invited_event_ids,
@@ -823,6 +823,7 @@ class Event(
 
         self._clean_waitlist_config()
         validate_event_cap_vs_group_tiers(self)
+        validate_waitlist_vs_group_tiers(self)
 
     def _clean_waitlist_config(self) -> None:
         if self.waitlist_time_window is not None:

@@ -98,7 +98,8 @@ A group tier refuses:
 - category prices,
 - a link to a series pass,
 - a day membership grant,
-- sale at the box office.
+- sale at the box office,
+- an event with an open waitlist (and the waitlist cannot open on an event that has a group tier).
 
 The group size changes only before the first sale. It is checked under the tier lock.
 
@@ -106,4 +107,4 @@ The group size changes only before the first sale. It is checked under the tier 
 
 - Per-person questionnaires (#1771).
 - A companion place claimed by another account.
-- Waitlist offers for a whole group: an offer reserves one place.
+- Waitlists for group tiers: an offer reserves one place, not a whole group, so the two are refused together.
