@@ -17,6 +17,11 @@ if t.TYPE_CHECKING:
 FIELD = "people_per_ticket"
 
 
+def waitlist_group_message() -> str:
+    """The one error text for the waitlist and group tier conflict (a group tier and a waitlist exclude each other)."""
+    return str(_("Waitlists are not supported yet for events with group tickets."))
+
+
 def validate_group_tier(tier: "TicketTier") -> None:
     """Refuse a group tier that conflicts with another rule, and a size change after the first sale.
 
@@ -26,7 +31,7 @@ def validate_group_tier(tier: "TicketTier") -> None:
     Raises:
         DjangoValidationError: keyed on ``people_per_ticket`` (or ``total_quantity``).
     """
-    from events.models import Event, TicketTier
+    from events.models import TicketTier
 
     size = tier.people_per_ticket
     stored_size = None if tier._state.adding else _stored(tier.pk, "people_per_ticket")
@@ -49,13 +54,7 @@ def validate_group_tier(tier: "TicketTier") -> None:
         raise DjangoValidationError({FIELD: _("A tier linked to a series pass cannot sell group tickets.")})
     if tier.total_quantity is not None and tier.total_quantity % size != 0:
         raise DjangoValidationError({"total_quantity": _("The total quantity must be a multiple of the group size.")})
-    # Read the cap under the event row lock, from the committed row: the cached ``tier.event`` may be stale (E12).
-    # Global lock order: TicketTier before Event before Venue. The tier services take this lock before any venue
-    # lock (#1770), so here it is a no-op on a row the transaction already holds.
-    lock_row(Event, tier.event_id)
-    cap = Event.objects.filter(pk=tier.event_id).values_list("max_tickets_per_user", flat=True).first()
-    if cap is not None and size > cap:
-        raise DjangoValidationError({FIELD: _("The group size is above the event's limit of tickets per user.")})
+    _validate_against_event(tier, size)
 
 
 def _stored(pk: t.Any, field: str) -> t.Any:
@@ -63,6 +62,23 @@ def _stored(pk: t.Any, field: str) -> t.Any:
     from events.models import TicketTier
 
     return TicketTier.objects.filter(pk=pk).values_list(field, flat=True).first()
+
+
+def _validate_against_event(tier: "TicketTier", size: int) -> None:
+    """Check a group tier against the event's cap per user and its waitlist, under the event row lock."""
+    from events.models import Event
+
+    # Read the cap under the event row lock, from the committed row: the cached ``tier.event`` may be stale (E12).
+    # Global lock order: TicketTier before Event before Venue. The tier services take this lock before any venue
+    # lock (#1770), so here it is a no-op on a row the transaction already holds.
+    lock_row(Event, tier.event_id)
+    cap = Event.objects.filter(pk=tier.event_id).values_list("max_tickets_per_user", flat=True).first()
+    if cap is not None and size > cap:
+        raise DjangoValidationError({FIELD: _("The group size is above the event's limit of tickets per user.")})
+    # The waitlist offers one place per freed place and cannot reserve a whole group (#1770). The event row is
+    # already locked above, so this read is of the committed value.
+    if Event.objects.filter(pk=tier.event_id, waitlist_open=True).exists():
+        raise DjangoValidationError({FIELD: waitlist_group_message()})
 
 
 def validate_event_cap_vs_group_tiers(event: "Event") -> None:
@@ -80,3 +96,22 @@ def validate_event_cap_vs_group_tiers(event: "Event") -> None:
         raise DjangoValidationError(
             {"max_tickets_per_user": _("The limit is lower than the group size of a ticket tier of this event.")}
         )
+
+
+def validate_waitlist_vs_group_tiers(event: "Event") -> None:
+    """Refuse an open waitlist on an event that has a group tier (#1770).
+
+    Args:
+        event: the event being validated. A new event has no tiers, so it is skipped.
+
+    Raises:
+        DjangoValidationError: keyed on ``waitlist_open``.
+    """
+    from events.models import Event
+
+    if event._state.adding or not event.waitlist_open:
+        return
+    # Same lock as the tier side (``_validate_against_event``): the two checks then serialise on the Event row.
+    lock_row(Event, event.pk)
+    if event.ticket_tiers.filter(people_per_ticket__gt=1).exists():
+        raise DjangoValidationError({"waitlist_open": waitlist_group_message()})

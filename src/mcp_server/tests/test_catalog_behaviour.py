@@ -462,6 +462,16 @@ def test_waitlist_lottery_mode_alone_needs_no_confirm(world: World) -> None:
     assert Event.objects.get(pk=world.event).waitlist_lottery_mode is True
 
 
+def test_waitlist_cannot_open_on_an_event_with_a_group_tier(world: World) -> None:
+    """The MCP tool reaches the same route, so the group tier and waitlist guard applies to it too (#1770)."""
+    TicketTier.objects.filter(pk=world.tier).update(people_per_ticket=2)
+    Event.objects.filter(pk=world.event).update(max_tickets_per_user=None)
+    out = world.mcp.call("update_waitlist_settings", {"event_id": world.event, "waitlist_open": True, "confirm": True})
+    assert out["isError"] is True, out
+    assert "Waitlists are not supported yet" in str(out["structuredContent"])
+    assert Event.objects.get(pk=world.event).waitlist_open is False
+
+
 def test_cancel_event_never_refunds(world: World) -> None:
     result = world.mcp.call("cancel_event", {"event_id": world.open_event, "refund_tickets": True, "confirm": True})
     assert result["isError"] is True and "not allowed" in str(result["structuredContent"]["detail"])

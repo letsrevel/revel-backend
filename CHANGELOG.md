@@ -19,6 +19,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The purchase emails, the payment confirmation and the "ticket confirmed" email say it is a group ticket for N people. They name the other people when names were given (#1770).
   - The ticket schemas and the `ticket.cancelled` webhook carry `group_id`, and the attendee export has a Group column (#1770).
   - Group tiers do not work with assigned seating, category prices, series pass links, day memberships or the box office, and the group size changes only before the first sale (#1770).
+  - Waitlists are not supported yet for group tickets: an event cannot have a group tier and an open waitlist at once (#1770).
 - Deploy note: the migration only adds columns, and after an image rollback to the previous release the old code can cancel one ticket of a group on its own, which is accepted (#1770).
 - API note: the frontend must run `pnpm generate:api` for the new tier fields `people_per_ticket`, `require_guest_names` and `groups_available`, the ticket field `group_id`, and the admin ticket field `group_price_paid` (#1770).
 - Single sign-on with an OIDC provider now works on organization custom domains (#1891).

@@ -20,6 +20,7 @@ from unfold.widgets import UnfoldBooleanWidget
 
 from common.models import SiteSettings
 from events import models
+from events.utils.ticket_tier_groups import waitlist_group_message
 
 
 def frontend_url(path: str) -> str:
@@ -420,6 +421,13 @@ class TicketTierFormSet(SaveEditedFieldsFormSetMixin, forms.BaseInlineFormSet): 
 
     def clean(self) -> None:
         super().clean()
+        if self.instance.waitlist_open and any(
+            (form.cleaned_data.get("people_per_ticket") or 1) > 1
+            for form in self.forms
+            if hasattr(form, "cleaned_data") and not form.cleaned_data.get("DELETE")
+        ):
+            # The model checks read the stored event, which a same-submit waitlist change has not reached yet.
+            raise ValidationError(waitlist_group_message())
         if self.instance.requires_ticket:
             return
         if any(form.has_changed() and not form.cleaned_data.get("DELETE") for form in self.extra_forms):

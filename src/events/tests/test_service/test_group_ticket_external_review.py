@@ -5,12 +5,10 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import Event, EventWaitList, Organization, Ticket, TicketTier
 from events.service import ticket_service
-from events.service.cancellation_service import cancel_ticket_by_user
 from events.service.check_in_service import check_in_ticket
 from events.tests.test_service.group_ticket_helpers import buy_group, lead_and_companions, make_event, make_tier
 from notifications.enums import NotificationType
@@ -42,45 +40,10 @@ def full_event(event: Event, nonmember_user: RevelUser) -> Event:
 
 
 class TestWaitlistNoticeCountsPlaces:
-    """E9: the passive "spot available" notice counts places and sees the cancelled companions (#1770)."""
+    """The passive "spot available" notice for single tickets (#1770).
 
-    def test_buyer_cancel_of_a_full_group_notifies(
-        self,
-        full_event: Event,
-        member_user: RevelUser,
-        django_capture_on_commit_callbacks: t.Any,
-    ) -> None:
-        group = buy_group(
-            full_event, make_tier(full_event, TicketTier.PaymentMethod.FREE, price=Decimal("0.00")), member_user
-        )
-        lead, _ = lead_and_companions(group)
-        full = Ticket.objects.full().prefetch_related("payment__refunds").get(pk=lead.pk)
-
-        with patch("notifications.signals.waitlist.notification_requested.send") as send:
-            with django_capture_on_commit_callbacks(execute=True):
-                cancel_ticket_by_user(full, member_user, reason="", now=timezone.now())
-
-        notices = _spot_notices(send)
-        assert len(notices) == 1
-        assert notices[0].kwargs["context"]["spots_available"] == 3
-
-    def test_organizer_cancel_of_a_full_group_notifies(
-        self,
-        full_event: Event,
-        member_user: RevelUser,
-        organization_owner_user: RevelUser,
-        django_capture_on_commit_callbacks: t.Any,
-    ) -> None:
-        group = buy_group(full_event, make_tier(full_event, TicketTier.PaymentMethod.OFFLINE), member_user)
-        lead, _ = lead_and_companions(group)
-
-        with patch("notifications.signals.waitlist.notification_requested.send") as send:
-            with django_capture_on_commit_callbacks(execute=True):
-                ticket_service.cancel_offline_ticket(
-                    Ticket.objects.select_related("tier").get(pk=lead.pk), cancelled_by=organization_owner_user
-                )
-
-        assert len(_spot_notices(send)) == 1
+    The group-ticket cases were removed: a group tier and an open waitlist cannot coexist any more.
+    """
 
     def test_single_tickets_of_one_buyer_still_notify_once(
         self,
