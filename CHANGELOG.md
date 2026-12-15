@@ -13,6 +13,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
+- The MCP server can create organization link and text resources, and attach them to events and series (#1762). It asks for confirmation when the resource is visible beyond members. File resources stay REST-only.
 - Single sign-on with an OIDC provider now works on organization custom domains (#1891).
   - The user confirms the destination on the main site, then returns to the custom domain signed in.
   - The session is bound to that domain, like a password login there.

@@ -118,6 +118,8 @@ def write(
     confirm: Confirm | None = None,
     preview: tuple[tuple[str, tuple[str, ...]], ...] = (),
     require_body: bool = False,
+    form: bool = False,
+    restrict: dict[str, tuple[str, ...]] | None = None,
 ) -> Tool:
     """A write tool. ``idempotent`` defaults to true for PUT, PATCH and DELETE.
 
@@ -139,4 +141,6 @@ def write(
         confirm=confirm,
         preview=preview,
         require_body=require_body,
+        form=form,
+        restrict=restrict or {},
     )

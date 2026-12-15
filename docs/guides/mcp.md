@@ -51,7 +51,7 @@ The server offers more than 120 tools. Most tools are in these areas:
 | Event series | Create series and recurring series. Edit the template and the recurrence. Pause, resume, generate or cancel occurrences. Check drift from the template. |
 | Tickets | Manage ticket tiers, series passes and discount codes. Block or release seats. |
 | Questionnaires | Build questionnaires: sections, questions and answer options. Duplicate them, set their status, assign them to events or series, or set the full list of events or series of a questionnaire. When you set the event list, links to recurring-series templates stay, so future occurrences keep the questionnaire. When you set the series list, every series that you leave out is removed. |
-| Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats and price categories. List and edit organization resources. |
+| Organization settings | Edit the profile, the branding and the tags. Preview a brand theme. Manage venues, sectors, seats and price categories. List, create and edit organization resources. Created resources are links or texts; files cannot be uploaded. |
 | Membership | Manage membership tiers and plans. |
 | Public information | Read what any visitor sees without signing in: an event by its slugs, the public calendar, ticket tiers, seating charts and free seats, public event series and passes, an organization's public profile, membership tiers, plans and resources, and the cities and countries list. |
 | Finance totals | Read event revenue, ticket sales by source (campaign tags) and membership subscription metrics. These are counts and sums only. |

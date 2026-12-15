@@ -88,6 +88,7 @@ def _build_environ(
     body: bytes,
     anonymous: bool,
     headers: t.Mapping[str, str] | None = None,
+    content_type: str = "application/json",
 ) -> dict[str, t.Any]:
     environ = {k: v for k, v in outer.META.items() if k not in _ALWAYS_DROP}
     if anonymous:
@@ -98,7 +99,7 @@ def _build_environ(
             "PATH_INFO": path,
             "SCRIPT_NAME": "",
             "QUERY_STRING": query,
-            "CONTENT_TYPE": "application/json",
+            "CONTENT_TYPE": content_type,
             "CONTENT_LENGTH": str(len(body)),
             "wsgi.input": io.BytesIO(body),
         }
@@ -121,6 +122,17 @@ def _parse(response: HttpResponseBase) -> t.Any:
         return {"detail": "The route returned a non-JSON response."}
 
 
+def _form_encode(body: t.Mapping[str, t.Any]) -> bytes:
+    """Form-encode ``body``: lists become repeated keys, booleans ``true``/``false``, ``None`` is left out."""
+    pairs: list[tuple[str, str]] = []
+    for key, value in body.items():
+        for item in value if isinstance(value, list) else [value]:
+            if item is None:
+                continue
+            pairs.append((key, str(item).lower() if isinstance(item, bool) else str(item)))
+    return urlencode(pairs).encode()
+
+
 def dispatch(
     outer: HttpRequest,
     *,
@@ -132,6 +144,7 @@ def dispatch(
     anonymous: bool,
     write: bool = False,
     headers: t.Mapping[str, str] | None = None,
+    form: bool = False,
 ) -> DispatchResult:
     """Run the REST route ``api:<url_name>`` in process and return its JSON result.
 
@@ -147,6 +160,7 @@ def dispatch(
         write: Run inside ``transaction.atomic()``. A 5xx answer rolls it back, like ``ATOMIC_REQUESTS`` does for
             REST.
         headers: Extra request headers for the sub-request (for example ``If-Match``).
+        form: Send ``body`` form-encoded (for a ``Form[...]`` route) instead of as JSON.
 
     Returns:
         The route's status and parsed JSON body.
@@ -157,7 +171,10 @@ def dispatch(
     path = unquote(raw)
     match = resolve(path)
     wsgi_path = unquote_to_bytes(raw).decode("iso-8859-1")
-    payload = json.dumps(body).encode() if body is not None else b""
+    if form:
+        payload = _form_encode(body or {})
+    else:
+        payload = json.dumps(body).encode() if body is not None else b""
     environ = _build_environ(
         outer,
         method=method,
@@ -166,6 +183,7 @@ def dispatch(
         body=payload,
         anonymous=anonymous,
         headers=headers,
+        content_type="application/x-www-form-urlencoded" if form else "application/json",
     )
     sub = WSGIRequest(environ)
     sub.user = AnonymousUser()

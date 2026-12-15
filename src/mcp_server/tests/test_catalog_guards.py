@@ -145,6 +145,7 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "update_series_template",
         "update_series_recurrence",
         "update_organization",
+        "create_organization_resource",
         "update_organization_resource",
         "set_questionnaire_events",
         "set_questionnaire_series",
