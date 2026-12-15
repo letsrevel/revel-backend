@@ -140,13 +140,15 @@ def _grace_allows(user: RevelUser, jti: str, sid: str) -> tuple[bool, str | None
     A cache failure fails strict: the reuse is rejected, never a 500.
     """
     grace: int = settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS
-    if grace <= 0 or not user.is_active:
-        return False, "no_rotation_marker"
+    if grace <= 0:
+        return False, "grace_disabled"
+    if not user.is_active:
+        return False, "user_inactive"
     try:
         rotated = cache.get(f"refresh_rotated:{jti}")
     except Exception:
         logger.warning("refresh_grace_cache_unavailable", user_id=str(user.id), jti=jti, exc_info=True)
-        return False, "no_rotation_marker"
+        return False, "cache_error"
     if not rotated:
         return False, "no_rotation_marker"
     if not _lineage_live_jtis(user, sid):
@@ -157,7 +159,7 @@ def _grace_allows(user: RevelUser, jti: str, sid: str) -> tuple[bool, str | None
         return False, "grace_used"
     except Exception:
         logger.warning("refresh_grace_cache_unavailable", user_id=str(user.id), jti=jti, exc_info=True)
-        return False, "no_rotation_marker"
+        return False, "cache_error"
 
 
 def _rotate_locked(token: _RefreshIgnoringBlacklist, user: RevelUser | None) -> TokenRefreshOutputSchema:
@@ -186,7 +188,7 @@ def _rotate_locked(token: _RefreshIgnoringBlacklist, user: RevelUser | None) -> 
         # Lost a race with a concurrent rotation of the same token: the other request won.
         _log_rejected(
             "reused",
-            grace_reason="grace_used",
+            grace_reason="lost_race",
             user_id=str(token[_USER_ID]),
             sid=sid,
             token_age_s=_age_s(token),

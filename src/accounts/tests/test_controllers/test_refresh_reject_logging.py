@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
+from ninja_jwt.token_blacklist.models import BlacklistedToken
 from ninja_jwt.tokens import RefreshToken
 from structlog.testing import capture_logs
 
@@ -79,6 +80,7 @@ def test_user_missing(client: Client, user: RevelUser) -> None:
     RevelUser.objects.filter(pk=user.pk).delete()
     event = _one(client, raw)
     assert event["reason"] == "user_missing"
+    assert BlacklistedToken.objects.filter(token__jti=_jti(raw)).exists()
     assert event["user_id"] == str(user.pk)
 
 
@@ -87,6 +89,7 @@ def test_session_not_allowed(client: Client, user: RevelUser) -> None:
     RevelUser.objects.filter(pk=user.pk).update(email_verified=False, guest=False)
     event = _one(client, raw)
     assert event["reason"] == "session_not_allowed"
+    assert BlacklistedToken.objects.filter(token__jti=_jti(raw)).exists()
     assert event["user_id"] == str(user.pk)
     assert isinstance(event["token_age_s"], int)
 
@@ -102,6 +105,7 @@ def test_tenant_invalid(client: Client, user: RevelUser) -> None:
     custom_domain_service.remove_domain(row)
     event = _one(client, str(token))
     assert event["reason"] == "tenant_invalid"
+    assert BlacklistedToken.objects.filter(token__jti=_jti(str(token))).exists()
 
 
 def test_reused_after_marker_expired(client: Client, user: RevelUser) -> None:
@@ -134,3 +138,19 @@ def test_reused_with_dead_lineage(client: Client, user: RevelUser) -> None:
     event = _one(client, r1)
     assert event["grace_reason"] == "lineage_dead"
     assert event["lineage_live_tokens"] == 0
+
+
+def test_reused_with_grace_disabled(client: Client, user: RevelUser, settings: t.Any) -> None:
+    settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS = 0
+    r1 = str(RefreshToken.for_user(user))
+    assert _refresh(client, r1).status_code == 200
+    assert _one(client, r1)["grace_reason"] == "grace_disabled"
+
+
+def test_reused_by_inactive_user(client: Client, user: RevelUser) -> None:
+    r1 = str(RefreshToken.for_user(user))
+    assert _refresh(client, r1).status_code == 200
+    RevelUser.objects.filter(pk=user.pk).update(is_active=False)
+    event = _one(client, r1)
+    assert event["reason"] == "reused"
+    assert event["grace_reason"] == "user_inactive"
