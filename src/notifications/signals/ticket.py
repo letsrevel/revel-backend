@@ -199,11 +199,6 @@ def _build_ticket_updated_context(ticket: Ticket, old_status: str) -> dict[str, 
     }
 
 
-def _is_group_companion(ticket: Ticket) -> bool:
-    """A non-lead member of a group ticket (#1770): the lead's email covers the whole purchase."""
-    return ticket.group_id is not None and ticket.group_id != ticket.pk
-
-
 def _send_ticket_created_notifications(ticket: Ticket) -> None:
     """Send notifications for newly created ticket.
 
@@ -216,7 +211,7 @@ def _send_ticket_created_notifications(ticket: Ticket) -> None:
     action = _get_ticket_action_for_payment_method(ticket.tier.payment_method)
     if not action:
         return  # Online payment - handled by payment service
-    if _is_group_companion(ticket):
+    if ticket.is_group_companion:
         return  # One purchase email per group, sent for the lead (#1770)
 
     base_context = _build_ticket_created_context(ticket)
@@ -303,7 +298,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
     # Send notifications for each ticket
     holder_known = is_known_holder(event.organization, first_ticket.user)  # one user per batch
     for ticket in tickets:
-        if _is_group_companion(ticket):
+        if ticket.is_group_companion:
             continue  # One purchase email per group, sent for the lead (#1770)
         # What this ticket ACTUALLY cost, not the tier's list price: a PWYC amount,
         # a discounted unit or a price-category seat all diverge from ``tier.price``,
@@ -374,7 +369,7 @@ def _send_ticket_activated_notification(ticket: Ticket, old_status: str) -> None
         ticket: The ticket being activated
         old_status: The previous ticket status
     """
-    if _is_group_companion(ticket):
+    if ticket.is_group_companion:
         return  # One email per group, sent for the lead (#1770)
     # Skip notification for online payment activations (user gets PAYMENT_CONFIRMATION instead)
     if old_status == Ticket.TicketStatus.PENDING and ticket.tier.payment_method == TicketTier.PaymentMethod.ONLINE:
@@ -441,7 +436,7 @@ def _handle_ticket_status_change(ticket: Ticket, old_status: str | None) -> None
         _send_ticket_activated_notification(ticket, old_status)
 
         # If payment was just completed (PENDING→ACTIVE), notify staff/owners
-        if old_status == Ticket.TicketStatus.PENDING and not _is_group_companion(ticket):
+        if old_status == Ticket.TicketStatus.PENDING and not ticket.is_group_companion:
             staff_context = {
                 **_build_ticket_created_context(ticket, for_staff=True),
                 "ticket_holder_name": staff_holder_name(ticket),

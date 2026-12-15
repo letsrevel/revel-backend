@@ -41,6 +41,7 @@ PAYLOADS: dict[str, dict[str, t.Any]] = {
         "event": EVENT,
         "lines": [{"tier": "A", "quantity": 2, "amount": "30.00"}, {"tier": "B", "quantity": 1, "amount": "15.00"}],
         "quantity": 3,
+        "places": 5,
         "total": "45.00",
         "currency": "EUR",
         "source": "online",

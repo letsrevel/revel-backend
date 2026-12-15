@@ -1,8 +1,8 @@
 # Group Tickets
 
-A **group ticket** admits N people with one purchase. The organizer sets `TicketTier.people_per_ticket` (1 to 20). The buyer pays one price and gets N tickets, one per person. Each person is checked in on their own.
+A **group ticket** admits N people with one purchase. The organizer sets `TicketTier.people_per_ticket` (1 to 20). The buyer pays one price and gets one ticket that admits N people. The whole group is checked in at once.
 
-This page covers the data model, the money rule, units, the checkout payload, names, cancel and refund, check-in, and the v1 limits.
+This page covers the data model, the user-facing view, the money rule, units, the checkout payload, names, cancel and refund, check-in, and the v1 limits.
 
 ---
 
@@ -12,11 +12,27 @@ There is no group table. A group is N `Ticket` rows of one buyer and one tier.
 
 - `Ticket.group_id` is NULL for a single ticket.
 - In a group, every member has `group_id` equal to the id of the **lead** ticket. The lead is the ticket whose `id == group_id`.
-- Every other member is a **companion**.
+- Every other member is a **companion**. A companion is a per-person row that stays internal (see [One ticket for the user](#one-ticket-for-the-user)).
 - `TicketTier.people_per_ticket` defaults to 1. A tier with 1 behaves as before.
 - `TicketTier.require_guest_names` makes a name mandatory for each companion.
 
-The helpers are in `events/service/ticket_group.py`: `lead_id`, `lead_of`, `members_q`, `lock_group`, `cancel_companions`, `move_companions`.
+The helpers are in `events/service/ticket_group.py`: `lead_id`, `lead_of`, `lead_with_members`, `members_q`, `lock_group`, `cancel_companions`, `move_companions`.
+The model has `Ticket.is_group_companion` and `Ticket.group_summary()`. The queryset has `user_facing()` and `with_group_members()`.
+
+## One ticket for the user
+
+A group ticket is ONE ticket for every user-facing purpose: My tickets, the event status, the checkout and guest checkout responses, the admin ticket list, attribution, the wallet pass and the PDF.
+
+- `Ticket.objects.user_facing()` keeps single tickets and group leads. It drops the companions. Use it in controllers, schemas and notifications. Never use it in a counting path.
+- The ticket schemas (`UserTicketSchema`, `AdminTicketSchema`, `CheckInResponseSchema`) carry `group_size` (the people admitted, `null` for a single ticket) and `group_members` (the companions, as `{id, guest_name}`).
+- `group_id` and `group_price_paid` are not in the API.
+- `with_group_members()` annotates a whole list with one query. An unannotated group costs one query.
+- The admin routes that get a companion id answer with the lead. The rename route changes the name of the person it got, and the lead answers.
+- The admin ticket search also matches the names of the companions, so a search for a companion finds the group (`GroupNameSearching`).
+- The wallet and PDF routes answer 404 for a companion id.
+- In Django admin, the user of every group member is disabled: a group has one owner. The status is create-only for every ticket.
+
+The per-person rows still count for capacity, `quantity_sold`, the waitlist, `attendee_count`, the attendee export, the invoices and credit notes, the event-cancel sweep and account deletion.
 
 ## Money is on the lead
 
@@ -26,7 +42,6 @@ The helpers are in `events/service/ticket_group.py`: `lead_id`, `lead_of`, `memb
 - An online cart that a discount code or a PWYC amount brings to zero goes to free checkout. Then the lead and every companion get `price_paid` `0.00`, and no `Payment` row is written.
 - Pricing (`seating/pricing.py`) zeroes every line that is not the first of its chunk.
 - The invoice and the credit note have one line per group. The lead's line adds the group size, for example `(×4)`.
-- A companion pass and PDF show the group price (`resolve_ticket_price` reads the lead).
 - The Stripe refund matcher ignores `0.00` payments.
 
 ## Units: places and groups
@@ -64,31 +79,39 @@ The cart has one item per person. The tier item count must be a multiple of N.
 A route that gets any member id works on the lead, then copies the result to the companions in the same transaction.
 
 - `lead_of(ticket)` redirects a companion to the lead.
-- The buyer cannot cancel when any member is checked in.
+- The buyer cannot cancel when the group is checked in. The check-in writes every member, so the lead shows it.
 - Lock order is the global one: `Payment` rows of all members (pk order), then `TicketTier`, then `Ticket` rows of all members (pk order). See `lock_group`.
 - `cancel_companions` runs before the lead's save. It writes the companions with a queryset `update()`, so the buyer gets one notification.
 - Each companion gives its place back. The tier counter is floored at zero (`release_places`).
 - The refund, the discount use and the cancellation events of the money are the lead's.
+- The `ticket.cancelled` webhook is sent once for the group, from the lead.
 - Offline confirm, unconfirm and mark-refunded move the whole group (`move_companions`).
 - A Django admin delete of any member deletes the whole group (`delete_tickets`).
 
 ## Check-in
 
-- Each person is checked in on their own ticket.
-- Check-in of a group member locks the whole group, in the order above.
-- Checking in a PENDING member confirms the whole group first. Then only that person is checked in. The locked status decides this.
-- A price typed at check-in is the group total and always goes to the lead. A companion keeps 0.00.
-- The first check-in of the group records that price. A later scan can repeat it but not change it (409). The organizer can still correct the lead's price.
-- PWYC offline or at-the-door group: while the lead has no price, every check-in must send the group total, on any member (400). A companion's scan gets "The group total is required"; the lead's own scan gets the PWYC "price paid is required" message of a single ticket. A companion's own `0.00` does not count as the group's price. The member-card scan goes through the same check-in, and it checks in only a holder of exactly one ticket, so it never checks in a group member.
-- An at-the-door group counts as paid when any member is checked in.
+A group is one ticket at the door. There are no partial arrivals.
+
+- A scan of the group ticket, or of any old companion QR code, checks in the whole group. A scan of a companion that is not cancelled goes to the lead.
+- The check-in locks the whole group in the order above (`lock_group` on the lead).
+- A PENDING offline group is confirmed in the same step, and then checked in. The locked status decides this.
+- The lead is written with `save()`, so the group has one event. The companions that are not cancelled are written with a queryset `update()`.
+- A price typed at the door (PWYC offline or at the door) is the group total. It goes to the lead. A companion keeps 0.00.
+- The old 409 "price already recorded" and the "group total required" 400 are gone. The PWYC "price paid is required" rule of a single ticket applies to the group.
+- A second scan answers 400: "This group ticket was already checked in at {time} ({count} people)."
+- The member-card scan goes through the same check-in. It counts only the tickets a person sees (single tickets and group leads). A member with exactly one such ticket is checked in; when that ticket is a group, the whole group is checked in. A member with more than one gets the list and must scan a ticket's own QR code.
+- An at-the-door group counts as paid when its lead is checked in, like a single ticket.
 
 ## Invoices, emails, exports, webhooks
 
 - One invoice line and one credit note line per group.
-- One purchase email per group: the lead's email, with the PDF of every member.
-- The ticket schemas and the `ticket.cancelled` webhook payload carry `group_id`.
-- The admin ticket schemas (`AdminTicketSchema`, `AdminTicketDetailSchema`) carry `group_price_paid`: the lead's `price_paid` on every member, `null` for a single ticket. The list and detail routes annotate it (`Ticket.objects.with_group_price()`, one subquery); other routes read it with one query per companion.
-- The attendee export has a Group column: the first 8 characters of `group_id`.
+- One purchase email per group: the lead's email, with the PDF of the group ticket.
+- The emails say "Group ticket for N people." and name the other people when names were given.
+- The ticket schemas carry `group_size` and `group_members`. They do not carry `group_id`.
+- `ticket.sold` counts tickets in `quantity` and `lines[].quantity`: a group is 1. It has a `places` field: the people admitted. The companion rows are dropped from the event.
+- `ticket.cancelled` is sent once per group, from the lead. It carries `group_size` (`null` for a single ticket), not `group_id`.
+- The organization summary counts a group once in `tickets_sold`. `attending` still counts every person.
+- The attendee export keeps a Group column: the first 8 characters of `group_id`. The export is per person.
 
 ## v1 limits
 

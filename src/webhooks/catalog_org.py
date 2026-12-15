@@ -90,7 +90,8 @@ class TicketSoldPayload(_AttendeeFields):
 
     event: EventRef
     lines: list[TicketLine]
-    quantity: int
+    quantity: int  # Tickets sold: a group ticket counts as 1.
+    places: int  # People admitted: a group ticket counts as its size, a single ticket as 1.
     total: decimal.Decimal
     currency: str
     source: str  # For example online, free, offline, box_office or comp.
@@ -104,7 +105,7 @@ class TicketCancelledPayload(_AttendeeFields):
     source: str
     refund_amount: decimal.Decimal | None = None
     currency: str | None = None
-    group_id: str | None = None  # Set when the ticket belongs to a group (#1770); the lead ticket's id.
+    group_size: int | None = None  # People the group ticket admitted (#1770); None for a single ticket.
 
 
 class TicketRefundedPayload(_AttendeeFields):

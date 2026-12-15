@@ -31,7 +31,7 @@ def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
     if not name:
         # A companion of a group (#1770) follows the tier's flag, as at checkout; a lead or a single ticket
         # follows the event's rule.
-        if ticket.group_id is not None and ticket.group_id != ticket.pk:
+        if ticket.is_group_companion:
             if ticket.tier.require_guest_names:
                 raise HttpError(400, str(_("This ticket tier requires a name for every person in the group.")))
         elif ticket.event.require_ticket_names:

@@ -14,7 +14,7 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import CanPurchaseTicket
-from events.service import discount_code_service, tier_eligibility, waitlist_service
+from events.service import discount_code_service, ticket_group, tier_eligibility, waitlist_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from events.service.event_manager import EventManager, EventUserEligibility
 
@@ -212,7 +212,7 @@ class EventPublicTicketsController(EventPublicBaseController):
             )
         return schema.BatchCheckoutResponse(
             checkout_url=None,
-            tickets=[schema.UserTicketSchema.from_orm(t) for t in result],
+            tickets=[schema.UserTicketSchema.from_orm(t) for t in result if not t.is_group_companion],
             requires_payment=False,
         )
 
@@ -348,7 +348,12 @@ class EventPublicTicketsController(EventPublicBaseController):
 
         ticket = get_object_or_404(models.Ticket.objects.full(), pk=ticket_id)
         user = self.user()
-        if ticket.user_id != user.id:
+        # A group's preview shows the lead's money (#1770): the caller must own the lead too.
+        lead_owned = (
+            not ticket.is_group_companion
+            or models.Ticket.objects.filter(pk=ticket_group.lead_id(ticket), user=user).exists()
+        )
+        if ticket.user_id != user.id or not lead_owned:
             raise HttpError(403, str(_("Only the ticket holder can view this preview.")))
 
         preview = build_cancellation_preview(ticket, timezone.now())
@@ -427,7 +432,7 @@ class EventPublicTicketsController(EventPublicBaseController):
         except StripeRefundFailed as exc:
             raise HttpError(502, str(_("Refund failed. Please try again later."))) from exc
 
-        fresh = models.Ticket.objects.full().get(pk=result.ticket.pk)
+        fresh = ticket_group.lead_with_members(result.ticket)
         cancellation_result: _CancellationResult = {
             "ticket": fresh,
             "refund_amount": result.refund_amount,

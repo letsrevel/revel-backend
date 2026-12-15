@@ -30,10 +30,14 @@ class TicketWalletController(UserAwareController):
     """Controller for downloading wallet passes and ticket files."""
 
     def get_queryset(self) -> QuerySet[Ticket]:
-        """Get tickets owned by the current user."""
-        return Ticket.objects.full().filter(
-            user=self.user(),
-            status__in=[Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING],
+        """Get tickets owned by the current user; a group is one ticket, its companions are not served (#1770)."""
+        return (
+            Ticket.objects.full()
+            .user_facing()
+            .filter(
+                user=self.user(),
+                status__in=[Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING],
+            )
         )
 
     @route.get(
@@ -126,7 +130,9 @@ class TicketWalletController(UserAwareController):
             raise HttpError(403, str(_("Invalid link")))
 
         ticket = self.get_object_or_exception(
-            Ticket.objects.full().filter(status__in=[Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING]),
+            Ticket.objects.full()
+            .user_facing()
+            .filter(status__in=[Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING]),
             id=ticket_id,
         )
 

@@ -834,7 +834,7 @@ def confirm_guest_action(
 
         return schema.BatchCheckoutResponse(
             checkout_url=None,
-            tickets=[schema.UserTicketSchema.from_orm(t) for t in result],
+            tickets=[schema.UserTicketSchema.from_orm(t) for t in result if not t.is_group_companion],
         )
 
     # This should never happen with proper discriminated union, but satisfy mypy

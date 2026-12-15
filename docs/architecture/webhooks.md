@@ -299,8 +299,8 @@ emit never rolls back the ticket, payment or RSVP write. Best-effort: a failed e
 
 | Type | Sent when | Dedup key |
 |---|---|---|
-| `ticket.sold` | Tickets become active: free checkout, paid online checkout (`checkout.session.completed`), offline confirmation (`source` `offline`, or `at_the_door` for an at-the-door tier), a check-in that confirms a pending offline ticket, at-the-door checkout, box office (`source` `comp` or `box_office`). One event per event in the cart, with one line per tier. A pending offline or at-the-door reservation sends nothing. | `ticket.sold:<lowest ticket id of the cart>` |
-| `ticket.cancelled` | A user cancels a ticket, or an organizer cancels one. `source` is `user` or `organizer`. `group_id` is the id of the group's lead ticket for a group ticket (#1770), otherwise null. Cancelling a pending reservation that was never paid sends nothing, because no `ticket.sold` was sent for it. The event-cancellation sweep sends nothing (the summary counts these tickets in `event_cancellations`). | `ticket.cancelled:<ticket id>` |
+| `ticket.sold` | Tickets become active: free checkout, paid online checkout (`checkout.session.completed`), offline confirmation (`source` `offline`, or `at_the_door` for an at-the-door tier), a check-in that confirms a pending offline ticket, at-the-door checkout, box office (`source` `comp` or `box_office`). One event per event in the cart, with one line per tier. A group ticket counts as 1 in `quantity` and `lines[].quantity`. `places` is the number of people admitted (a group counts as its size, a single ticket as 1) (#1770). A pending offline or at-the-door reservation sends nothing. | `ticket.sold:<lowest ticket id of the cart>` |
+| `ticket.cancelled` | A user cancels a ticket, or an organizer cancels one. `source` is `user` or `organizer`. A group ticket is cancelled once, from its lead. `group_size` is the number of people it admitted (#1770), and is null for a single ticket. Cancelling a pending reservation that was never paid sends nothing, because no `ticket.sold` was sent for it. The event-cancellation sweep sends nothing (the summary counts these tickets in `event_cancellations`). | `ticket.cancelled:<ticket id>` |
 | `ticket.refunded` | A Stripe `Refund` row becomes succeeded (partial refunds too), or an organizer marks an offline payment as refunded. The event-cancellation sweep (refund rows with `source` `event_cancellation`) sends nothing. The summary counts these refunds. | `ticket.refunded:<refund id>`, `ticket.refunded:offline:<ticket id>` |
 | `payment.disputed` | A Stripe dispute is opened, escalated from an inquiry to a full dispute (`phase` `escalated`), or closed. It never has a name, and `event` is `null`. | `payment.disputed:<Stripe dispute id>:<opened, escalated or closed>` |
 | `series_pass.sold` | A series pass becomes active (free, online or offline). It never has a name. | `series_pass.sold:<held pass id>` |
@@ -368,7 +368,7 @@ cannot object. Only the name of the account holder is sent.
 `organization.summary` is sent by cadence, like `operator.summary` (same schedule, same dedup key, same
 empty-period rule). An organization cannot subscribe to it. It is a standalone item on Pushover.
 `webhooks.service.org_summary.build_org_summary` counts, for the organization and the local period:
-tickets sold in the period that are still valid when the summary is sent (`tickets_sold`), the gross per
+tickets sold in the period that are still valid when the summary is sent (`tickets_sold`; a group ticket counts once), the gross per
 currency (succeeded ticket payments), tickets cancelled with the event (`event_cancellations`, counted
 separately), refunds and the refunded amount per currency, RSVPs by status, membership requests, questionnaire evaluations that wait for a review (at send
 time), and the events of the next 7 days with their attendance and capacity. It holds counts and amounts

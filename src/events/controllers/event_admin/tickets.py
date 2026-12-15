@@ -1,7 +1,7 @@
 import typing as t
 from uuid import UUID
 
-from django.db.models import IntegerField, QuerySet, Value
+from django.db.models import Exists, IntegerField, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -24,6 +24,7 @@ from events.service import (
     revenue_aggregation,
     skipped_fiscal_document_service,
     ticket_attribution_service,
+    ticket_group,
     ticket_guest_name_service,
     ticket_service,
     ticket_tier_deletion_service,
@@ -82,6 +83,23 @@ EFFECTIVE_PRICE_PAID = Coalesce("payment__amount", "price_paid", "tier__price")
 CHECK_IN_CODE_PATTERN = (
     r"^(series:|member:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+
+
+class GroupNameSearching(Searching):
+    """``Searching`` whose terms also match the names of a group ticket's companions (#1770).
+
+    The list shows a group as its lead only, so a search for a companion's name must find the lead's row.
+    """
+
+    def construct_conditions_for_queryset(self, search_terms: list[str]) -> list[Q]:
+        """Add, to each term's conditions, an ``Exists`` on the lead's companions whose name matches."""
+        conditions = super().construct_conditions_for_queryset(search_terms)
+        companions = models.Ticket.objects.filter(group_id=OuterRef("pk")).exclude(pk=OuterRef("pk"))
+        return [
+            cond | Q(Exists(companions.filter(guest_name__icontains=term)))
+            for cond, term in zip(conditions, search_terms, strict=True)
+        ]
+
 
 # Maps the public ``order_by`` value to the actual queryset ordering field.
 TICKET_ORDER_FIELDS: dict[TicketOrdering, str] = {
@@ -208,7 +226,7 @@ class EventAdminTicketsController(EventAdminBaseController):
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
     @searching(
-        Searching,
+        GroupNameSearching,
         search_fields=[
             "user__email",
             "tier__name",
@@ -246,7 +264,8 @@ class EventAdminTicketsController(EventAdminBaseController):
             models.Ticket.objects.full()
             .with_org_membership(event.organization_id)
             .with_membership_record()
-            .with_group_price()
+            .user_facing()
+            .with_group_members()
             .filter(event=event)
             .annotate(invoice_skipped=skipped_fiscal_document_service.invoice_skipped_annotation()),
             event.organization_id,
@@ -276,7 +295,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         (the *direct* bucket).
         """
         event = self.get_one(event_id)
-        return ticket_attribution_service.attribution_breakdown(models.Ticket.objects.filter(event=event))
+        return ticket_attribution_service.attribution_breakdown(models.Ticket.objects.user_facing().filter(event=event))
 
     @route.get(
         "/tickets/{ticket_id}",
@@ -292,13 +311,15 @@ class EventAdminTicketsController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         tickets: QuerySet[models.Ticket] = annotate_holder_known(
-            models.Ticket.objects.full().with_membership_record().with_group_price(), event.organization_id
+            models.Ticket.objects.full().with_membership_record().with_group_members(), event.organization_id
         )
         if not controller_uses_app_token(self) and event.organization.has_org_permission(
             self.user().id, "check_in_attendees"
         ):
             tickets = check_in_service.annotate_private_note(tickets, event.organization_id)
-        return get_object_or_404(tickets, pk=ticket_id, event=event)
+        ticket = get_object_or_404(tickets, pk=ticket_id, event=event)
+        # A group is one ticket (#1770): a companion id gets the lead, with the group's size and names.
+        return get_object_or_404(tickets, pk=ticket.group_id, event=event) if ticket.is_group_companion else ticket
 
     @route.patch(
         "/tickets/{ticket_id}/guest-name",
@@ -318,7 +339,8 @@ class EventAdminTicketsController(EventAdminBaseController):
             pk=ticket_id,
             event=event,
         )
-        return ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
+        ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
+        return ticket_group.lead_with_members(ticket)  # a member id renames that person; the lead answers
 
     @route.post(
         "/tickets/{ticket_id}/confirm-payment",
@@ -504,7 +526,6 @@ class EventAdminTicketsController(EventAdminBaseController):
         response={
             200: schema.CheckInResponseSchema | schema.MemberScanResponseSchema,
             400: ValidationErrorResponse | ErrorDetail,
-            409: ErrorDetail,
         },
         permissions=[RequireScope("org:read"), EventPermission("check_in_attendees")],
     )

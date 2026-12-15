@@ -482,6 +482,10 @@ issuance for that organization until the transaction commits.
 A group ticket is N `Ticket` rows with one `group_id` (the lead's id). See
 [Group Tickets](architecture/group-tickets.md).
 
+- The user sees the group as ONE ticket. A new controller, schema or notification that lists tickets for a person must use `Ticket.objects.user_facing()`. A counting path (capacity, `quantity_sold`, waitlist, `attendee_count`) must not.
+- A new response schema takes `group_size` and `group_members` from `with_group_members()`. Never expose `group_id`.
+- Check-in works on the lead: a companion id is redirected to the lead, and the lead's check-in writes every member under `lock_group`.
+
 - Every money reader uses the lead: refund, revenue, invoice, credit note, discount use.
 - A new money path must resolve `ticket_group.lead_of(ticket)` first. A companion has no money.
 - A non-online companion is `0.00` and is stamped (`should_stamp_price_paid`), so a NULL never makes the tier price count once per person.

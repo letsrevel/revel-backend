@@ -52,7 +52,7 @@ class OrganizationAdminTicketsController(OrganizationAdminBaseController):
           organizations are ignored.
         """
         org = self.get_one(slug)
-        tickets = models.Ticket.objects.filter(event__organization=org)
+        tickets = models.Ticket.objects.user_facing().filter(event__organization=org)  # a group is one ticket
         if since is not None:
             tickets = tickets.filter(created_at__gte=since)
         if event_ids:

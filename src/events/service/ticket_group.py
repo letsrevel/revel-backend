@@ -21,7 +21,6 @@ from django.shortcuts import get_object_or_404
 from events.models import Payment, Ticket, TicketTier
 from events.service import day_membership_service
 from events.service.offline_payment_state import record_offline_payment_kept
-from webhooks.service import org_events
 
 
 def lead_id(ticket: Ticket) -> UUID:
@@ -49,16 +48,14 @@ def lead_of(ticket: Ticket) -> Ticket:
     return get_object_or_404(Ticket.objects.full().prefetch_related("payment__refunds"), pk=ticket.group_id)
 
 
+def lead_with_members(ticket: Ticket) -> Ticket:
+    """Reload the lead of ``ticket``'s group for a response: ``full()`` plus ``group_size`` and ``group_members``."""
+    return Ticket.objects.full().with_group_members().get(pk=lead_id(ticket))
+
+
 def members_q(ticket: Ticket) -> Q:
     """A ``Q`` that selects every ticket of ``ticket``'s group (just ``ticket`` when it is single)."""
     return Q(group_id=ticket.group_id) if ticket.group_id else Q(pk=ticket.pk)
-
-
-def has_checked_in_member(ticket: Ticket) -> bool:
-    """Whether any member of the group is CHECKED_IN. A single ticket answers ``False``: it has no other members."""
-    if ticket.group_id is None:
-        return False
-    return Ticket.objects.filter(group_id=ticket.group_id, status=Ticket.TicketStatus.CHECKED_IN).exists()
 
 
 def lock_tier_then_ticket(tickets: QuerySet[Ticket]) -> list[Ticket]:
@@ -140,7 +137,7 @@ def cancel_companions(
 
     Call it BEFORE the lead's save: the lead's save releases the buyer's potluck claims, and it judges that
     from the buyer's other attending tickets. The companions are written with a queryset ``update()``, so the
-    buyer and the staff get one cancellation notification (the lead's), not one per person. The attendee
+    buyer, the staff and the webhook get one cancellation (the lead's), not one per person. The attendee
     rebuild queued by the lead's save covers their status change. A companion carries no money, so it gets
     no refund: only the ``0.00`` stamp of ``record_offline_payment_kept``.
 
@@ -160,7 +157,6 @@ def cancel_companions(
             continue
         record_offline_payment_kept(companion)
         previous_status = companion.status
-        was_pending = previous_status == Ticket.TicketStatus.PENDING
         Ticket.objects.filter(pk=companion.pk).update(
             status=Ticket.TicketStatus.CANCELLED,
             cancelled_at=now,
@@ -173,8 +169,6 @@ def cancel_companions(
         companion.status = Ticket.TicketStatus.CANCELLED
         # A group tier grants no day membership today; the hook keeps a bulk write honest (#1320).
         day_membership_service.on_ticket_status_change(companion, previous_status)
-        if not was_pending or org_events.was_sold(companion):  # Never sold: no ticket.cancelled.
-            org_events.emit_ticket_cancelled(companion, source)
         changed += 1
     return changed
 
