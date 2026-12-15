@@ -48,6 +48,7 @@ def test_organizer_creates_an_item_after_confirm(world: World, django_capture_on
     before = PotluckItem.objects.filter(event_id=world.open_event).count()
     preview = ok(world.mcp, "create_potluck_item", args)
     assert preview["preview"] is True and preview["will_happen"]
+    assert "note" not in preview["arguments"] and preview["arguments"]["name"] == "Cheese"
     assert PotluckItem.objects.filter(event_id=world.open_event).count() == before
     with django_capture_on_commit_callbacks(execute=True):
         out = ok(world.mcp, "create_potluck_item", {**args, "confirm": True})

@@ -455,7 +455,8 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
         "preview": True,
         "will_happen": notice,
         "tool": tool.name,
-        "arguments": budget.fit(args),
+        # Echo the caller's arguments minus the tool's dropped keys (a potluck ``note`` stays out of previews too).
+        "arguments": budget.fit(drop_keys(args, tool.drop, tool.keep)),
         "next": "Show this to the user. Call again with confirm=true only after the user agrees.",
     }
     status: int | None = None
