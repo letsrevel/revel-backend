@@ -30,7 +30,7 @@ A group ticket is ONE ticket for every user-facing purpose: My tickets, the even
 - The admin routes that get a companion id answer with the lead. The rename route changes the name of the person it got, and the lead answers.
 - The admin ticket search also matches the names of the companions, so a search for a companion finds the group (`GroupNameSearching`).
 - The wallet and PDF routes answer 404 for a companion id.
-- In Django admin, the status of a companion is read-only. Change the lead.
+- In Django admin, the user of every group member is disabled: a group has one owner. The status is create-only for every ticket.
 
 The per-person rows still count for capacity, `quantity_sold`, the waitlist, `attendee_count`, the attendee export, the invoices and credit notes, the event-cancel sweep and account deletion.
 
