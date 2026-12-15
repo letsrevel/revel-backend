@@ -265,6 +265,9 @@ class TestTicketSold:
         org_events.emit_tickets_sold([lead, companion, single], "free")
 
         assert org_events.was_sold(lead)
+        # The known limit, the same before the group-ticket redesign: the key is one row of the cart, so a ticket
+        # outside that row's group reads as not sold. #1904 tracks a per-ticket record.
+        assert not org_events.was_sold(single)
 
     def test_an_email_shaped_name_is_dropped(
         self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
