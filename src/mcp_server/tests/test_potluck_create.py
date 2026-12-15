@@ -70,7 +70,7 @@ def test_token_without_potluck_scope_is_refused(world: World, oauth_app: OAuthAp
     scopes = ALL_SCOPES.replace("org:potluck", "")
     mcp = _client_for(world.org.owner, oauth_app, scopes)
     result = mcp.call("create_potluck_item", _args(world, confirm=True))
-    assert result["isError"] is True
+    assert result["isError"] is True and result["structuredContent"]["status"] == 403
     assert not PotluckItem.objects.filter(event_id=world.open_event, name="Cheese").exists()
 
 
@@ -97,7 +97,7 @@ def test_staff_with_manage_potluck_can_create(
 def test_a_non_member_is_refused(world: World, nonmember_user: RevelUser, oauth_app: OAuthApplication) -> None:
     mcp = _client_for(nonmember_user, oauth_app)
     result = mcp.call("create_potluck_item", _args(world, confirm=True))
-    assert result["isError"] is True
+    assert result["isError"] is True and result["structuredContent"]["status"] == 403
     assert not PotluckItem.objects.filter(event_id=world.open_event, name="Cheese").exists()
 
 

@@ -13,7 +13,7 @@ from events.models import Event, PotluckItem
 from events.service import potluck_service, update_db_instance
 from oauth.permissions import RequireScope
 
-from .permissions import ManagePotluckEventPermission, ManagePotluckPermission, PotluckItemPermission
+from .permissions import EventPermission, ManagePotluckPermission, PotluckItemPermission
 
 
 @api_controller(
@@ -75,7 +75,7 @@ class PotluckController(UserAwareController):
         response=schema.PotluckItemRetrieveSchema,
         # Scoped twin of the session-only ``create`` above, for organizers only: it needs the
         # ``org:potluck`` scope AND the ``manage_potluck`` org permission, and it cannot claim (#1762).
-        permissions=[RequireScope("org:read"), RequireScope("org:potluck"), ManagePotluckEventPermission()],
+        permissions=[RequireScope("org:read"), RequireScope("org:potluck"), EventPermission("manage_potluck")],
     )
     def create_potluck_item_as_organizer(
         self, event_id: UUID, payload: schema.PotluckItemOrganizerCreateSchema
