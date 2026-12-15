@@ -4,6 +4,7 @@ import json
 import time
 import typing as t
 from datetime import timedelta
+from unittest.mock import patch
 
 import jwt
 import pytest
@@ -11,7 +12,7 @@ from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
-from ninja_jwt.token_blacklist.models import BlacklistedToken
+from ninja_jwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from ninja_jwt.tokens import RefreshToken
 from structlog.testing import capture_logs
 
@@ -154,3 +155,21 @@ def test_reused_by_inactive_user(client: Client, user: RevelUser) -> None:
     event = _one(client, r1)
     assert event["reason"] == "reused"
     assert event["grace_reason"] == "user_inactive"
+
+
+def test_reused_lost_race_has_the_diagnostic_fields(client: Client, user: RevelUser) -> None:
+    """A concurrent blacklist of the same token (for example by an admin) still logs the reuse fields."""
+    raw = str(RefreshToken.for_user(user))
+
+    def _blacklist_then_lose(token: t.Any) -> bool:
+        outstanding, _ = OutstandingToken.objects.get_or_create(
+            jti=token["jti"], defaults={"token": str(token), "expires_at": timezone.now() + timedelta(days=1)}
+        )
+        BlacklistedToken.objects.get_or_create(token=outstanding)
+        return False
+
+    with patch("accounts.service.token_refresh._blacklist", side_effect=_blacklist_then_lose):
+        event = _one(client, raw)
+    assert event["grace_reason"] == "lost_race"
+    assert event["blacklisted_age_s"] >= 0
+    assert event["lineage_live_tokens"] == 0

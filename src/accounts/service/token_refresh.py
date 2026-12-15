@@ -162,6 +162,20 @@ def _grace_allows(user: RevelUser, jti: str, sid: str) -> tuple[bool, str | None
         return False, "cache_error"
 
 
+def _log_reused(token: RefreshToken, user: RevelUser | None, sid: str, grace_reason: str | None) -> None:
+    """Log a refused reuse with the fields that tell a lost rotation (live tokens left) from a revocation (none)."""
+    blacklisted = BlacklistedToken.objects.filter(token__jti=token[_JTI]).first()
+    _log_rejected(
+        "reused",
+        grace_reason=grace_reason,
+        blacklisted_age_s=int((timezone.now() - blacklisted.blacklisted_at).total_seconds()) if blacklisted else None,
+        lineage_live_tokens=len(_lineage_live_jtis(user, sid)) if user is not None else 0,
+        user_id=str(token[_USER_ID]),
+        sid=sid,
+        token_age_s=_age_s(token),
+    )
+
+
 def _rotate_locked(token: _RefreshIgnoringBlacklist, user: RevelUser | None) -> TokenRefreshOutputSchema:
     jti = token[_JTI]
     sid = _lineage_id(token.payload)
@@ -171,28 +185,14 @@ def _rotate_locked(token: _RefreshIgnoringBlacklist, user: RevelUser | None) -> 
     if blacklisted is not None:
         allowed, grace_reason = (False, "no_rotation_marker") if user is None else _grace_allows(user, jti, sid)
         if not allowed or user is None:
-            _log_rejected(
-                "reused",
-                grace_reason=grace_reason,
-                blacklisted_age_s=int((timezone.now() - blacklisted.blacklisted_at).total_seconds()),
-                lineage_live_tokens=len(_lineage_live_jtis(user, sid)) if user is not None else 0,
-                user_id=str(token[_USER_ID]),
-                sid=sid,
-                token_age_s=_age_s(token),
-            )
+            _log_reused(token, user, sid, grace_reason)
             raise rejection
         logger.info("refresh_token_reuse_grace_used", user_id=str(user.id), jti=jti)
         return _issue(token, user, sid)
 
     if not _blacklist(token):
         # Lost a race with a concurrent rotation of the same token: the other request won.
-        _log_rejected(
-            "reused",
-            grace_reason="lost_race",
-            user_id=str(token[_USER_ID]),
-            sid=sid,
-            token_age_s=_age_s(token),
-        )
+        _log_reused(token, user, sid, "lost_race")
         raise rejection
     grace: int = settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS
     if grace > 0:
