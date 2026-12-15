@@ -247,7 +247,10 @@ class DashboardController(UserAwareController):
         """
         ticket = get_object_or_404(models.Ticket.objects.full(), id=ticket_id, user=self.user())
         ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
-        return ticket_group.lead_with_members(ticket)  # a member id renames that person; the lead answers
+        # A member id renames that person; the lead answers, and only to its own owner (#1770).
+        return get_object_or_404(
+            models.Ticket.objects.full().with_group_members(), pk=ticket_group.lead_id(ticket), user=self.user()
+        )
 
     @route.get(
         "/invitation-requests",

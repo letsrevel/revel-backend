@@ -99,7 +99,7 @@ A group is one ticket at the door. There are no partial arrivals.
 - A price typed at the door (PWYC offline or at the door) is the group total. It goes to the lead. A companion keeps 0.00.
 - The old 409 "price already recorded" and the "group total required" 400 are gone. The PWYC "price paid is required" rule of a single ticket applies to the group.
 - A second scan answers 400: "This group ticket was already checked in at {time} ({count} people)."
-- The member-card scan goes through the same check-in, and it checks in only a holder of exactly one ticket, so it never checks in a group member.
+- The member-card scan goes through the same check-in. It counts only the tickets a person sees (single tickets and group leads). A member with exactly one such ticket is checked in; when that ticket is a group, the whole group is checked in. A member with more than one gets the list and must scan a ticket's own QR code.
 - An at-the-door group counts as paid when its lead is checked in, like a single ticket.
 
 ## Invoices, emails, exports, webhooks

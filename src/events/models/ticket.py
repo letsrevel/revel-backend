@@ -868,14 +868,18 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
 
         ``group_size`` counts the lead; ``group_members`` are the companions as ``{"id", "guest_name"}``.
         A single ticket gives ``(None, [])`` with no query. It reads the ``with_group_members()`` annotation
-        when the list carries it; otherwise a group costs one query.
+        when the list carries it; otherwise a group costs one query, kept on the instance: a PDF or pass is
+        rendered and then hashed from the same instance, so both must read the same names.
         """
         if self.group_id is None:
             return None, []
-        if "group_size" in self.__dict__:
-            return self.__dict__["group_size"], self.__dict__["group_members"]
-        rows = list(Ticket.objects.filter(group_id=self.group_id).order_by("pk").values_list("id", "guest_name"))
-        return len(rows), [{"id": pk, "guest_name": name} for pk, name in rows if pk != self.group_id]
+        if "group_size" not in self.__dict__:
+            rows = list(Ticket.objects.filter(group_id=self.group_id).order_by("pk").values_list("id", "guest_name"))
+            self.__dict__["group_size"] = len(rows)
+            self.__dict__["group_members"] = [
+                {"id": pk, "guest_name": name} for pk, name in rows if pk != self.group_id
+            ]
+        return self.__dict__["group_size"], self.__dict__["group_members"]
 
     @cached_property
     def apple_pass_available(self) -> bool:

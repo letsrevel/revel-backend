@@ -96,6 +96,21 @@ def test_a_single_ticket_has_no_group_and_costs_no_query(
     assert data.group_members == []
 
 
+def test_group_summary_reads_the_group_once_per_instance(
+    group: tuple[Ticket, list[Ticket]], django_assert_num_queries: t.Any
+) -> None:
+    """A PDF or pass is rendered, then hashed, from one instance: both must see the same names (#1770)."""
+    lead, companions = group
+    loaded = Ticket.objects.get(pk=lead.pk)
+
+    with django_assert_num_queries(1):
+        first = loaded.group_summary()
+    Ticket.objects.filter(pk=companions[0].pk).update(guest_name="Renamed meanwhile")
+    with django_assert_num_queries(0):
+        assert loaded.group_summary() == first
+    assert "Renamed meanwhile" in {m["guest_name"] for m in Ticket.objects.get(pk=lead.pk).group_summary()[1]}
+
+
 def test_single_ticket_price_is_unchanged(event: Event, member_user: RevelUser, tier_factory: t.Any) -> None:
     free = Ticket.objects.create(
         event=event,

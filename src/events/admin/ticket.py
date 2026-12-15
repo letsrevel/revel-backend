@@ -182,10 +182,12 @@ class TicketAdmin(
     date_hierarchy = "created_at"
 
     def get_readonly_fields(self, request: HttpRequest, obj: t.Any = None) -> t.Any:
-        """A companion's status follows its group's lead (#1770): change the lead, never a companion alone."""
+        """A group (#1770) has one owner and one status: no member's user may change, nor a companion's status alone."""
         fields = list(super().get_readonly_fields(request, obj))
-        if obj is not None and obj.is_group_companion:
-            fields.append("status")
+        if obj is not None and obj.group_id is not None:
+            fields.append("user")
+            if obj.is_group_companion:
+                fields.append("status")
         return fields
 
     fieldsets = [

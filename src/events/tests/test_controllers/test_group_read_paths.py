@@ -52,6 +52,22 @@ def t_members(row: dict[str, object]) -> list[dict[str, str]]:
 
 
 class TestMyTickets:
+    def test_rename_never_answers_with_another_users_lead(
+        self, nonmember_client: Client, nonmember_user: RevelUser, group: tuple[Ticket, list[Ticket]]
+    ) -> None:
+        """A companion owned by someone else than its lead (a split group) gets a 404, not the lead's data."""
+        lead, companions = group
+        Ticket.objects.filter(pk=companions[0].pk).update(user=nonmember_user)
+
+        response = nonmember_client.patch(
+            reverse("api:dashboard_update_ticket_guest_name", kwargs={"ticket_id": companions[0].pk}),
+            data={"guest_name": "Renamed"},
+            content_type="application/json",
+        )
+
+        assert response.status_code == 404
+        assert str(lead.pk) not in response.content.decode()
+
     def test_a_group_is_one_row(self, member_client: Client, group: tuple[Ticket, list[Ticket]]) -> None:
         lead, companions = group
 
