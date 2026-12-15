@@ -9807,18 +9807,12 @@ msgstr "Dieser Tickettyp erfordert einen Namen für jede Person der Gruppe."
 msgid "Tickets of this tier are sold in groups of {n}."
 msgstr "Tickets dieses Typs werden in Gruppen zu {n} verkauft."
 
-msgid "The group's price was already recorded at check-in."
-msgstr "Der Preis der Gruppe wurde beim Check-in bereits erfasst."
-
-msgid "The group total is required: this group has no recorded price yet."
-msgstr "Der Gesamtpreis der Gruppe ist erforderlich: Für diese Gruppe ist noch kein Preis erfasst."
-
 #: src/common/permissions.py
 msgid "This action requires signing in on the main site."
 msgstr "Für diese Aktion musst du dich auf der Hauptseite anmelden."
 
-msgid "Group ticket for %(size)s people. This is the main ticket."
-msgstr "Gruppenticket für %(size)s Personen. Dies ist das Hauptticket."
+msgid "Group ticket for %(size)s people."
+msgstr "Gruppenticket für %(size)s Personen."
 
 msgid "Group ticket for %(size)s people"
 msgstr "Gruppenticket für %(size)s Personen"
@@ -9828,3 +9822,12 @@ msgstr "Weitere Personen:"
 
 msgid "%(tier)s (group ticket for %(size)s people)"
 msgstr "%(tier)s (Gruppenticket für %(size)s Personen)"
+
+msgid "Group ticket"
+msgstr "Gruppenticket"
+
+msgid "Admits {count}"
+msgstr "Gültig für {count}"
+
+msgid "This group ticket was already checked in at {time} ({count} people)."
+msgstr "Dieses Gruppenticket wurde bereits um {time} eingecheckt ({count} Personen)."

@@ -6,7 +6,7 @@
 
 **{% trans "Ticket Information:" %}**
 - {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
-- {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people. This is the main ticket.{% endblocktranslate %}{% if context.group_member_names %}
+- {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people.{% endblocktranslate %}{% if context.group_member_names %}
 - {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 - {% trans "Status:" %} {% trans "Active" %}
 - {% trans "Ticket ID:" %} `{{ context.ticket_id }}`
@@ -20,7 +20,7 @@
 
 **{% trans "Updated Ticket Information:" %}**
 - {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
-- {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people. This is the main ticket.{% endblocktranslate %}{% if context.group_member_names %}
+- {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people.{% endblocktranslate %}{% if context.group_member_names %}
 - {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 - {% trans "Status:" %} {{ context.ticket_status }}
 - {% trans "Ticket ID:" %} `{{ context.ticket_id }}`
