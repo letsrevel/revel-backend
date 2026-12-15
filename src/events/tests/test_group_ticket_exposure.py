@@ -1,7 +1,7 @@
 """Group tickets (#1770, owner rule D11): what the schemas, emails and passes show for a group.
 
 A group is N tickets of one buyer; the lead's id is every member's ``group_id``. The buyer gets one
-purchase email per group (with one PDF per person), and a companion's pass never shows 0.00 as if free.
+purchase email per group, with the lead's PDF.
 """
 
 import typing as t
@@ -90,15 +90,6 @@ def test_serialized_group_id_of_a_single_ticket_is_none(
     assert schema.from_orm(Ticket.objects.full().get(pk=solo.pk)).group_id is None
 
 
-def test_companion_price_is_the_group_price(group: tuple[Ticket, list[Ticket]]) -> None:
-    lead, companions = group
-
-    assert resolve_ticket_price(lead) == (Decimal("90.00"), "EUR")
-    for companion in companions:
-        assert companion.price_paid == Decimal("0.00")
-        assert resolve_ticket_price(companion) == (Decimal("90.00"), "EUR")
-
-
 def test_single_ticket_price_is_unchanged(event: Event, member_user: RevelUser, tier_factory: t.Any) -> None:
     free = Ticket.objects.create(
         event=event,
@@ -147,7 +138,8 @@ def test_companion_payment_sends_no_confirmation(group: tuple[Ticket, list[Ticke
     assert send_mock.call_args.kwargs["context"]["ticket_id"] == str(lead.id)
 
 
-def test_lead_email_carries_one_pdf_per_person(group: tuple[Ticket, list[Ticket]]) -> None:
+def test_lead_email_carries_one_pdf(group: tuple[Ticket, list[Ticket]]) -> None:
+    """A group is one ticket: the purchase email attaches the lead's PDF only, none per person."""
     lead, _ = group
     fake = MagicMock(side_effect=lambda ticket: ({"content_base64": "x", "mimetype": "application/pdf"}, b"x"))
 
@@ -156,20 +148,5 @@ def test_lead_email_carries_one_pdf_per_person(group: tuple[Ticket, list[Ticket]
             str(lead.id), str(lead.event_id), include_pdf=True, include_ics=False, include_pkpass=False
         )
 
-    assert sorted(attachments) == ["ticket-2.pdf", "ticket-3.pdf", "ticket.pdf"]
-
-
-def test_companion_email_carries_only_its_own_pdf(group: tuple[Ticket, list[Ticket]]) -> None:
-    _, companions = group
-    fake = MagicMock(side_effect=lambda ticket: ({"content_base64": "x", "mimetype": "application/pdf"}, b"x"))
-
-    with patch.object(ticket_templates, "_generate_pdf_attachment", fake):
-        attachments = ticket_templates._build_ticket_attachments(
-            str(companions[0].id),
-            str(companions[0].event_id),
-            include_pdf=True,
-            include_ics=False,
-            include_pkpass=False,
-        )
-
     assert sorted(attachments) == ["ticket.pdf"]
+    assert fake.call_count == 1

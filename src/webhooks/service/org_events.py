@@ -14,6 +14,7 @@ from decimal import Decimal
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import F
 
 from common.models import SiteSettings
 from webhooks import catalog_org as co
@@ -125,6 +126,8 @@ def _ticket_amounts(tickets: Sequence["Ticket"]) -> dict[t.Any, tuple[Decimal, s
 def emit_tickets_sold(tickets: Sequence["Ticket"], source: str | None = None) -> None:
     """Emit ``ticket.sold``: one event for each event in the cart. Series-pass tickets are skipped.
 
+    A group ticket counts once (its lead); its companion rows are dropped (#1770).
+
     Args:
         tickets: The tickets that became active in one checkout. The tier and the user should be loaded.
         source: For example ``online``, ``free``, ``offline``, ``at_the_door``, ``box_office`` or ``comp``.
@@ -133,7 +136,7 @@ def emit_tickets_sold(tickets: Sequence["Ticket"], source: str | None = None) ->
     source = source or tickets[0].tier.payment_method
     by_event: dict[t.Any, list[Ticket]] = defaultdict(list)
     for ticket in tickets:
-        if ticket.held_pass_id is None:
+        if ticket.held_pass_id is None and not ticket.is_group_companion:
             by_event[ticket.event_id].append(ticket)
     for group in by_event.values():
         first = min(group, key=lambda tk: str(tk.id))
@@ -150,11 +153,17 @@ def was_sold(ticket: "Ticket") -> bool:
     """Return True when a ``ticket.sold`` was emitted for the ticket (a PENDING ticket can be un-confirmed)."""
     if not settings.WEBHOOKS_ORG_ENABLED:
         return False
-    # The sold key uses the lowest id of the sold batch, which may be any member of a group (#1770).
-    ids = [ticket.id]
-    if ticket.group_id is not None:
-        ids = list(type(ticket).objects.filter(group_id=ticket.group_id).values_list("id", flat=True)) or ids
-    return OutboundEvent.objects.filter(dedup_key__in=[f"{co.TICKET_SOLD}:{i}" for i in ids]).exists()
+    return OutboundEvent.objects.filter(dedup_key=f"{co.TICKET_SOLD}:{ticket.id}").exists()
+
+
+def _companion_count(leads: "Sequence[Ticket]") -> int:
+    """The number of companion rows of the group leads in ``leads``: one query for the whole batch."""
+    from events.models import Ticket
+
+    lead_ids = [tk.id for tk in leads if tk.group_id is not None]
+    if not lead_ids:
+        return 0
+    return Ticket.objects.filter(group_id__in=lead_ids).exclude(pk=F("group_id")).count()
 
 
 def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event", source: str) -> co.TicketSoldPayload:
@@ -164,10 +173,12 @@ def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event"
         line = lines.setdefault(tk.tier.name, [0, Decimal(0)])
         line[0] += 1
         line[1] += amounts[tk.id][0]
+    places = len(group) + _companion_count(group)
     return co.TicketSoldPayload(
         event=_event_ref(event),
         lines=[co.TicketLine(tier=name, quantity=q, amount=a) for name, (q, a) in lines.items()],
         quantity=len(group),
+        places=places,
         total=sum((a for a, _c in amounts.values()), Decimal(0)),
         currency=amounts[first.id][1],
         source=source,
@@ -180,11 +191,21 @@ def _tickets_sold_payload(group: "list[Ticket]", first: "Ticket", event: "Event"
     )
 
 
+def _group_size(ticket: "Ticket") -> int | None:
+    """The member count of the group of ``ticket``; None for a single ticket."""
+    if ticket.group_id is None:
+        return None
+    return type(ticket).objects.filter(group_id=ticket.group_id).count()
+
+
 @_when_enabled
 def emit_ticket_cancelled(
     ticket: "Ticket", source: str, refund_amount: Decimal | None = None, currency: str | None = None
 ) -> None:
-    """Emit ``ticket.cancelled``. A series-pass ticket is skipped."""
+    """Emit ``ticket.cancelled``. A series-pass ticket is skipped.
+
+    A group ticket is cancelled once, from its lead; ``group_size`` says how many people it admitted (#1770).
+    """
     if ticket.held_pass_id is not None:
         return
     hint = getattr(ticket, "_refund_amount", None)  # The pre-save hint of the organizer's cancel with a refund.
@@ -200,7 +221,7 @@ def emit_ticket_cancelled(
             source=source,
             refund_amount=refund_amount,
             currency=currency,
-            group_id=str(ticket.group_id) if ticket.group_id else None,
+            group_size=_group_size(ticket),
             dashboard_url=_url(event.organization, f"/events/{event.id}/tickets"),
             **_who(ticket.user, ticket.created_at, event.organization if _staff_sold(ticket) else None),
         ),

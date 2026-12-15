@@ -730,8 +730,7 @@ def _cancel_offline_ticket_core(
     they are cancelled with the lead and their places go back with it.
     """
     now = timezone.now()
-    # Before the companions: an at-the-door group is paid by its checked-in member, and a companion's
-    # cancellation ends that (#1770). Stamp the lead while the group still reads as paid.
+    # Before the status flips: ``is_offline_paid`` reads the pre-cancel status.
     record_offline_payment_kept(ticket)
     cancelled_companions = ticket_group.cancel_companions(
         companions or [], cancelled_by=cancelled_by, source=CancellationSource.ORGANIZER, reason=reason, now=now

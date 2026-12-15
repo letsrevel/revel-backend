@@ -26,11 +26,6 @@ class ProvenanceDict(t.TypedDict, total=False):
     tier_id: str
 
 
-def is_group_companion(ticket: Ticket) -> bool:
-    """Whether ``ticket`` is a non-lead member of a group (#1770): the lead carries the group's price."""
-    return ticket.group_id is not None and ticket.group_id != ticket.pk
-
-
 def _description(ticket: Ticket) -> str:
     event_name = ticket.event.name if ticket.event else "Unknown Event"
     tier_name = ticket.tier.name if ticket.tier else "Unknown Tier"
@@ -66,7 +61,7 @@ def _build_line_items(
     items: list[InvoiceLineItemDict] = []
     for payment in payments:
         ticket = payment.ticket
-        if is_group_companion(ticket):  # one line per group (#1770): the lead's payment carries the price
+        if ticket.is_group_companion:  # one line per group (#1770): the lead's payment carries the price
             continue
         rate = ZERO if no_vat else (payment.vat_rate or ZERO)
         vat = ZERO if no_vat else (payment.vat_amount or ZERO)
@@ -93,7 +88,7 @@ def _exempt_reasons(payments: list[Payment], line_items: list[InvoiceLineItemDic
     and AT § 11 Abs. 1 Z 3 lit. e UStG require it on every invoice, whatever else the tiers say.
     ``payments`` is the full list: the companions that ``_build_line_items`` drops are dropped here too.
     """
-    payments = [p for p in payments if not is_group_companion(p.ticket)]
+    payments = [p for p in payments if not p.ticket.is_group_companion]
     reasons = [scheme_exemption_reason(org.small_business_scheme)] if is_small_business(org) else []
     reasons += [
         effective_vat_exemption_reason(payment.ticket.tier, org)

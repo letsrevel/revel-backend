@@ -858,6 +858,11 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         tier_str = f" | {self.tier.name!r}" if self.tier else ""
         return f"Ticket for {self.event.name} for {self.user.username}{tier_str}"
 
+    @property
+    def is_group_companion(self) -> bool:
+        """Whether this is a non-lead member of a group ticket (#1770): the lead carries the group's price."""
+        return self.group_id is not None and self.group_id != self.pk
+
     @cached_property
     def apple_pass_available(self) -> bool:
         """Check if apple pass is available."""

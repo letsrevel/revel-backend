@@ -5,7 +5,7 @@ Kept apart from ``ticket_service`` so ``ticket_group`` and the revenue code can 
 
 from decimal import Decimal
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 
 from events.models import Ticket, TicketTier
 
@@ -22,31 +22,12 @@ def offline_paid_q() -> Q:
     q = Q()
     for method, statuses in OFFLINE_PAID_STATUSES.items():
         q |= Q(tier__payment_method=method, status__in=statuses)
-    # An at-the-door group is paid when any member is checked in (#1770): the lead may not be the one who came.
-    checked_in_member = Ticket.objects.filter(group_id=OuterRef("group_id"), status=Ticket.TicketStatus.CHECKED_IN)
-    at_the_door_member = Q(
-        tier__payment_method=TicketTier.PaymentMethod.AT_THE_DOOR,
-        status=Ticket.TicketStatus.ACTIVE,
-        group_id__isnull=False,
-    )
-    # A stamped member was paid too: the event-cancel sweep stamps the lead before it cancels the checked-in companion.
-    # Only cancel paths write the stamp, so a never-paid group stays excluded.
-    return q | (at_the_door_member & (Q(Exists(checked_in_member)) | Q(offline_refund_amount__isnull=False)))
+    return q
 
 
 def is_offline_paid(ticket: Ticket) -> bool:
-    """Whether an offline/at-the-door ticket is in a paid state (see ``OFFLINE_PAID_STATUSES`` and the group rule)."""
-    if ticket.status in OFFLINE_PAID_STATUSES.get(ticket.tier.payment_method, ()):
-        return True
-    return (
-        ticket.tier.payment_method == TicketTier.PaymentMethod.AT_THE_DOOR
-        and ticket.status == Ticket.TicketStatus.ACTIVE
-        and ticket.group_id is not None
-        and (
-            ticket.offline_refund_amount is not None
-            or Ticket.objects.filter(group_id=ticket.group_id, status=Ticket.TicketStatus.CHECKED_IN).exists()
-        )
-    )
+    """Whether an offline/at-the-door ticket is in a paid state (see ``OFFLINE_PAID_STATUSES``)."""
+    return ticket.status in OFFLINE_PAID_STATUSES.get(ticket.tier.payment_method, ())
 
 
 def record_offline_payment_kept(ticket: Ticket) -> None:
@@ -58,16 +39,6 @@ def record_offline_payment_kept(ticket: Ticket) -> None:
     status (``is_offline_paid`` reads the pre-cancel status) and persist
     ``offline_refund_amount`` alongside the cancellation fields. Online and never-paid
     tickets are left untouched.
-
-    A checked-in companion of an at-the-door group is what makes the group paid (#1770), but the money is
-    the lead's. The event-cancel sweep runs one subtask per ticket, in any order, so the companion's subtask
-    may cancel it before the lead's subtask looks. The lead is then stamped here, with a conditional update
-    and no lock: the lead's own subtask locks only the lead, so this cannot deadlock. It runs before the
-    companion's status changes, while ``is_offline_paid`` is still true.
     """
     if ticket.offline_refund_amount is None and is_offline_paid(ticket):
         ticket.offline_refund_amount = Decimal("0.00")
-        if ticket.group_id is not None and ticket.group_id != ticket.pk:
-            Ticket.objects.filter(pk=ticket.group_id, offline_refund_amount__isnull=True).update(
-                offline_refund_amount=Decimal("0.00")
-            )

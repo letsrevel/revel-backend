@@ -86,7 +86,7 @@ class TestCheckInReturnsTheConfirmedPrice:
 
 
 class TestWasSoldForGroups:
-    """E10: a group's sold key may belong to any member (#1770)."""
+    """E10: a group is sold and cancelled once, from its lead (#1770)."""
 
     @pytest.fixture(autouse=True)
     def _org_events_on(self, settings: t.Any) -> None:
@@ -108,13 +108,12 @@ class TestWasSoldForGroups:
         ticket_service.confirm_ticket_payment(loaded())
         ticket_service.unconfirm_ticket_payment(loaded())
         assert Ticket.objects.get(pk=lead.pk).status == Ticket.TicketStatus.PENDING
-        # The sold key uses the lowest id of the batch, which may be a companion: put it under one.
-        _, companions = lead_and_companions(tickets)
-        assert OutboundEvent.objects.filter(type="ticket.sold").update(dedup_key=f"ticket.sold:{companions[0].pk}") == 1
+        assert OutboundEvent.objects.get(type="ticket.sold").dedup_key == f"ticket.sold:{lead.pk}"
 
         ticket_service.cancel_offline_ticket(loaded(), cancelled_by=organization_owner_user)
 
-        assert self._cancelled() == 3
+        assert self._cancelled() == 1
+        assert OutboundEvent.objects.get(type="ticket.cancelled").payload["group_size"] == 3
 
     def test_a_never_sold_pending_group_cancelled_emits_nothing(
         self, event: Event, member_user: RevelUser, organization_owner_user: RevelUser

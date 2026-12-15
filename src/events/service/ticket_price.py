@@ -30,18 +30,9 @@ def resolve_ticket_price(ticket: Ticket) -> tuple[Decimal, str]:
     reads ``ticket.seat.label`` regardless), and the helper is a pure function over
     them — no extra query per pass.
 
-    A group companion (``group_id`` set, not its own id) resolves to its lead's price: the display
-    paths must not show a 0.00 ticket as free. Money paths (refunds, revenue) do not call this.
-
     Returns:
         Tuple of (price, currency).
     """
-    if ticket.group_id is not None and ticket.group_id != ticket.pk:
-        # A group companion (#1770) records 0.00: its pass shows the group price, as the lead's does.
-        lead = Ticket.objects.select_related("tier", "seat").filter(pk=ticket.group_id).first()
-        if lead is not None:
-            return resolve_ticket_price(lead)
-
     tier = ticket.tier
     currency = tier.currency
 

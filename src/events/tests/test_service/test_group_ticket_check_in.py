@@ -84,25 +84,6 @@ def test_an_active_group_checks_in_one_person_at_a_time(
     assert [s for pk, s in states.items() if pk != companions[0].pk] == [Ticket.TicketStatus.ACTIVE] * 2
 
 
-def test_at_the_door_group_counts_as_paid_when_only_a_companion_checks_in(
-    event: Event, member_user: RevelUser, organization_owner_user: RevelUser
-) -> None:
-    """At the door, payment is the check-in; the lead (who carries the price) may not be the one who came."""
-    from events.service.offline_payment_state import is_offline_paid, offline_paid_q
-
-    tickets = buy_group(event, make_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user)
-    lead, companions = lead_and_companions(tickets)
-    assert not is_offline_paid(lead)
-    assert not Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()
-
-    check_in_ticket(event, companions[0].pk, organization_owner_user)
-    lead.refresh_from_db()
-
-    assert lead.status == Ticket.TicketStatus.ACTIVE
-    assert is_offline_paid(lead)
-    assert Ticket.objects.filter(offline_paid_q(), pk=lead.pk).exists()
-
-
 def test_a_typed_price_on_an_active_companion_goes_to_the_lead(
     event: Event, member_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:

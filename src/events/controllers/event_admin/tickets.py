@@ -246,7 +246,6 @@ class EventAdminTicketsController(EventAdminBaseController):
             models.Ticket.objects.full()
             .with_org_membership(event.organization_id)
             .with_membership_record()
-            .with_group_price()
             .filter(event=event)
             .annotate(invoice_skipped=skipped_fiscal_document_service.invoice_skipped_annotation()),
             event.organization_id,
@@ -292,7 +291,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         tickets: QuerySet[models.Ticket] = annotate_holder_known(
-            models.Ticket.objects.full().with_membership_record().with_group_price(), event.organization_id
+            models.Ticket.objects.full().with_membership_record(), event.organization_id
         )
         if not controller_uses_app_token(self) and event.organization.has_org_permission(
             self.user().id, "check_in_attendees"

@@ -2,7 +2,8 @@ import typing as t
 from uuid import UUID
 
 from django.contrib.gis.db import models
-from django.db.models import OuterRef, Prefetch, Subquery
+from django.contrib.postgres.expressions import ArraySubquery
+from django.db.models import Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import JSONObject
 
 from .membership import OrganizationMember
@@ -93,13 +94,33 @@ class TicketQuerySet(models.QuerySet["Ticket"]):
         )[:1]
         return self.annotate(membership_record_data=Subquery(record))
 
-    def with_group_price(self) -> t.Self:
-        """Annotate ``group_price_paid``: the ``price_paid`` of the ticket's group lead (#1770), ``None`` if single.
+    def user_facing(self) -> t.Self:
+        """Single tickets and group leads: the tickets a person sees (#1770).
 
-        One correlated subquery, so a list costs the same number of queries with or without groups.
+        A group is one ticket for every user-facing purpose; its companion rows stay internal. Use it in
+        controllers, schemas and notifications, never in a counting path (capacity, attendee counts).
         """
-        lead = self.model.objects.filter(pk=OuterRef("group_id")).values("price_paid")[:1]
-        return self.annotate(group_price_paid=Subquery(lead))
+        return self.filter(Q(group_id__isnull=True) | Q(group_id=F("pk")))
+
+    def with_group_members(self) -> t.Self:
+        """Annotate ``group_size`` and ``group_members`` (#1770); one query for a whole list.
+
+        ``group_size`` is the member count of the group, lead included; ``None`` for a single ticket.
+        ``group_members`` lists the companions as ``{"id", "guest_name"}`` in pk order; ``[]`` for a
+        single ticket. Both are read from the lead's row (``group_id`` = its pk); a companion row gets
+        the same values for its group.
+        """
+        from .ticket import Ticket
+
+        members = Ticket.objects.filter(group_id=OuterRef("group_id"))
+        companions = members.exclude(pk=OuterRef("group_id")).order_by("pk")
+        return self.annotate(
+            group_size=Subquery(
+                members.order_by().values("group_id").annotate(n=Count("pk")).values("n")[:1],
+                output_field=IntegerField(),
+            ),
+            group_members=ArraySubquery(companions.values(data=JSONObject(id="id", guest_name="guest_name"))),
+        )
 
     def with_org_membership(self, organization_id: UUID) -> t.Self:
         """Prefetch user's membership for a specific organization."""
@@ -146,6 +167,14 @@ class TicketManager(models.Manager["Ticket"]):
     def attending(self) -> TicketQuerySet:
         """Returns a queryset of attending tickets (ACTIVE or CHECKED_IN; see ``TicketQuerySet.attending``)."""
         return self.get_queryset().attending()
+
+    def user_facing(self) -> TicketQuerySet:
+        """Returns single tickets and group leads (see ``TicketQuerySet.user_facing``)."""
+        return self.get_queryset().user_facing()
+
+    def with_group_members(self) -> TicketQuerySet:
+        """Returns a queryset annotated with ``group_size`` and ``group_members``."""
+        return self.get_queryset().with_group_members()
 
     def with_membership_record(self) -> TicketQuerySet:
         """Returns a queryset annotated with the membership record each ticket produced."""

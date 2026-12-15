@@ -157,8 +157,8 @@ def _block_reason(ticket: Ticket, now: datetime) -> CancellationBlockReason | No
         return CancellationBlockReason.PART_OF_SERIES_PASS
     if ticket.status == Ticket.TicketStatus.CANCELLED:
         return CancellationBlockReason.ALREADY_CANCELLED
-    if ticket.status == Ticket.TicketStatus.CHECKED_IN or ticket_group.has_checked_in_member(ticket):
-        # A group (#1770) is cancelled as one: nobody may cancel it once one member is in.
+    if ticket.status == Ticket.TicketStatus.CHECKED_IN:
+        # A group (#1770) is cancelled as one and the lead speaks for it: a checked-in lead means the group is in.
         return CancellationBlockReason.CHECKED_IN
     if now >= ticket.event.start:
         return CancellationBlockReason.EVENT_STARTED
@@ -394,8 +394,6 @@ def cancel_ticket_by_user(
         if current is None:  # a reclaim deleted the ticket while we waited on the Payment lock
             raise CancellationBlocked(CancellationBlockReason.ALREADY_CANCELLED)
         _raise_if_not_cancellable(current)
-        if ticket_group.has_checked_in_member(current):  # a check-in needs a member's Payment lock: stable here
-            raise CancellationBlocked(CancellationBlockReason.CHECKED_IN)
 
         # Online tickets with refund > 0 -> hit Stripe before mutating local state. Only the
         # Payment (and its new Refund row) is locked across that call: never the tier or ticket.
@@ -441,8 +439,6 @@ def _lock_and_finalize(
     if locked_ticket is None:  # a ticket with no Payment can be deleted by a cascade meanwhile
         raise CancellationBlocked(CancellationBlockReason.ALREADY_CANCELLED)
     _raise_if_not_cancellable(locked_ticket)
-    if any(c.status == Ticket.TicketStatus.CHECKED_IN for c in companions):
-        raise CancellationBlocked(CancellationBlockReason.CHECKED_IN)
     _finalize_cancellation(locked_ticket, user, reason, now, refund_amount, currency, companions)
     return locked_ticket
 

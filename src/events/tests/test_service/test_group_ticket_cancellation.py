@@ -82,9 +82,10 @@ class TestUserCancelOnline:
             assert member.cancelled_by == member_user
             assert member.cancellation_reason == "plans"
 
-    def test_refused_once_a_member_is_checked_in(self, online_group: list[Ticket], member_user: RevelUser) -> None:
+    def test_refused_once_the_group_is_checked_in(self, online_group: list[Ticket], member_user: RevelUser) -> None:
+        """A check-in moves the whole group, so the lead's status speaks for it."""
         lead, companions = lead_and_companions(online_group)
-        Ticket.objects.filter(pk=companions[1].pk).update(status=Ticket.TicketStatus.CHECKED_IN)
+        Ticket.objects.filter(group_id=lead.pk).update(status=Ticket.TicketStatus.CHECKED_IN)
 
         quote = quote_cancellation(_full(lead), timezone.now())
         preview = build_cancellation_preview(_full(companions[0]), timezone.now())
@@ -95,7 +96,7 @@ class TestUserCancelOnline:
 
         assert info.value.reason == CancellationBlockReason.CHECKED_IN
         create.assert_not_called()
-        assert statuses(online_group) == {Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.CHECKED_IN}
+        assert statuses(online_group) == {Ticket.TicketStatus.CHECKED_IN}
         assert _tier_sold(lead) == 3
 
     def test_preview_via_a_companion_shows_the_leads_money(self, online_group: list[Ticket]) -> None:
@@ -117,7 +118,7 @@ class TestUserCancelOnline:
 
         def quote_then_check_in(ticket: Ticket, now: t.Any) -> t.Any:
             quote = quote_cancellation(ticket, now)
-            Ticket.objects.filter(pk=companions[0].pk).update(status=Ticket.TicketStatus.CHECKED_IN)
+            Ticket.objects.filter(group_id=lead.pk).update(status=Ticket.TicketStatus.CHECKED_IN)
             return quote
 
         with (
@@ -291,13 +292,14 @@ class TestOffline:
 
 
 class TestAtTheDoorRevenueKept:
-    """An at-the-door group is paid by its checked-in member; cancelling it must keep the lead's sale (#1770)."""
+    """An at-the-door group is paid once its lead is checked in; cancelling it keeps the lead's sale (#1770)."""
 
     @pytest.fixture
     def door_group(self, event: Event, member_user: RevelUser) -> list[Ticket]:
         group = buy_group(event, make_tier(event, TicketTier.PaymentMethod.AT_THE_DOOR), member_user)
-        _lead, companions = lead_and_companions(group)
-        Ticket.objects.filter(pk=companions[0].pk).update(status=Ticket.TicketStatus.CHECKED_IN)
+        lead, _companions = lead_and_companions(group)
+        # A check-in moves the whole group: every member carries the lead's status.
+        Ticket.objects.filter(group_id=lead.pk).update(status=Ticket.TicketStatus.CHECKED_IN)
         return group
 
     @staticmethod
@@ -322,31 +324,33 @@ class TestAtTheDoorRevenueKept:
         assert Ticket.objects.get(pk=lead.pk).offline_refund_amount == ZERO
         assert self._in_revenue(lead, organization)
 
-    def test_event_cancel_sweep_keeps_the_lead_in_revenue_companion_first(
+    def test_event_cancel_sweep_keeps_the_lead_in_revenue_in_any_order(
         self, door_group: list[Ticket], organization: Organization
     ) -> None:
         lead, companions = lead_and_companions(door_group)
 
-        for ticket in [companions[0], lead, companions[1]]:  # the checked-in companion goes first
+        for ticket in [companions[0], lead, companions[1]]:  # the sweep runs one task per ticket, in any order
             refund_one_cancelled_event_ticket(str(ticket.pk))
 
         assert statuses(door_group) == {CANCELLED}
         assert Ticket.objects.get(pk=lead.pk).offline_refund_amount == ZERO
         assert self._in_revenue(lead, organization)
 
-    def test_event_cancel_sweep_companion_only_keeps_the_active_lead_in_revenue(
-        self, door_group: list[Ticket], organization: Organization
-    ) -> None:
+    def test_a_checked_in_door_group_is_paid_once(self, door_group: list[Ticket], organization: Organization) -> None:
+        """The lead is CHECKED_IN and carries the price: the group's revenue is one price, not N."""
+        from datetime import date
+
+        from events.service.revenue_aggregation import ReportScope, event_financials
+
         lead, companions = lead_and_companions(door_group)
-        assert self._in_revenue(lead, organization)  # paid by the checked-in companion
-
-        refund_one_cancelled_event_ticket(str(companions[0].pk))  # the checked-in companion goes first, alone
-
-        lead.refresh_from_db()
-        assert lead.status == Ticket.TicketStatus.ACTIVE
-        assert lead.offline_refund_amount == ZERO
         assert self._in_revenue(lead, organization)
         assert is_offline_paid(Ticket.objects.select_related("tier").get(pk=lead.pk))
+        assert [c.price_paid for c in companions] == [ZERO, ZERO]
+
+        scope = ReportScope(org=organization, event_id=None, date_from=date(2000, 1, 1), date_to=date(2100, 1, 1))
+        financials = event_financials(lead.event, scope)
+
+        assert [(cf.currency, cf.gross) for cf in financials.by_currency] == [("EUR", PRICE)]
 
     def test_a_never_paid_door_group_stays_out_of_revenue(
         self, event: Event, member_user: RevelUser, organization: Organization
