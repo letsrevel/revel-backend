@@ -389,6 +389,15 @@ def handle_guest_rsvp(
     return schema.GuestActionResponseSchema(message=str(_("Please check your email to confirm your RSVP")))
 
 
+def _tier_label(tier: models.TicketTier) -> str:
+    """Tier name for the guest confirmation, marked as a group when it admits several people (#1770)."""
+    if tier.people_per_ticket > 1:
+        return str(
+            _("%(tier)s (group ticket for %(size)s people)") % {"tier": tier.name, "size": tier.people_per_ticket}
+        )
+    return tier.name
+
+
 def _cart_tier_name_summary(groups: "list[CartGroup]", max_length: int = 120) -> str:
     """Build the confirmation email's ``tier_name`` context var for a guest cart (#846).
 
@@ -404,9 +413,9 @@ def _cart_tier_name_summary(groups: "list[CartGroup]", max_length: int = 120) ->
     Returns:
         The tier-name label for the email.
     """
+    names = ", ".join(_tier_label(group.tier) for group in groups)
     if len(groups) == 1:
-        return groups[0].tier.name
-    names = ", ".join(group.tier.name for group in groups)
+        return names
     if len(names) > max_length:
         names = names[: max_length - 1].rstrip() + "…"
     return names
@@ -662,7 +671,9 @@ def _email_confirmation_response(
     if len(token) > _GUEST_TOKEN_MAX_CHARS:
         raise GuestCartTooLargeError()
 
-    tier_name = _cart_tier_name_summary(groups)
+    # The email renders in the guest's stored language, so the group label must use it too (#1770).
+    with translation.override(user.language or None):
+        tier_name = _cart_tier_name_summary(groups)
     transaction.on_commit(lambda: send_guest_ticket_confirmation.delay(user.email, token, event.name, tier_name))
     return schema.GuestCheckoutResponseSchema(
         message=str(_("Please check your email to confirm your ticket purchase")),
