@@ -17,7 +17,7 @@ if t.TYPE_CHECKING:
 FIELD = "people_per_ticket"
 
 
-def _waitlist_group_message() -> str:
+def waitlist_group_message() -> str:
     """The one error text for the waitlist and group tier conflict (a group tier and a waitlist exclude each other)."""
     return str(_("Waitlists are not supported yet for events with group tickets."))
 
@@ -78,7 +78,7 @@ def _validate_against_event(tier: "TicketTier", size: int) -> None:
     # The waitlist offers one place per freed place and cannot reserve a whole group (#1770). The event row is
     # already locked above, so this read is of the committed value.
     if Event.objects.filter(pk=tier.event_id, waitlist_open=True).exists():
-        raise DjangoValidationError({FIELD: _waitlist_group_message()})
+        raise DjangoValidationError({FIELD: waitlist_group_message()})
 
 
 def validate_event_cap_vs_group_tiers(event: "Event") -> None:
@@ -107,7 +107,11 @@ def validate_waitlist_vs_group_tiers(event: "Event") -> None:
     Raises:
         DjangoValidationError: keyed on ``waitlist_open``.
     """
+    from events.models import Event
+
     if event._state.adding or not event.waitlist_open:
         return
+    # Same lock as the tier side (``_validate_against_event``): the two checks then serialise on the Event row.
+    lock_row(Event, event.pk)
     if event.ticket_tiers.filter(people_per_ticket__gt=1).exists():
-        raise DjangoValidationError({"waitlist_open": _waitlist_group_message()})
+        raise DjangoValidationError({"waitlist_open": waitlist_group_message()})
