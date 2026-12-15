@@ -11,7 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- The MCP server can create organization link and text resources, and attach them to events and series (#1762). It asks for confirmation when the resource is visible beyond members. File resources stay REST-only.
+- The MCP server can create organization link and text resources, attach them to events and series, and ask for confirmation when visibility goes beyond members, while file resource creation stays REST-only (#1762).
 
 ## [3.18.0] - 2026-12-15
 
