@@ -31,7 +31,7 @@ def validate_group_tier(tier: "TicketTier") -> None:
     Raises:
         DjangoValidationError: keyed on ``people_per_ticket`` (or ``total_quantity``).
     """
-    from events.models import Event, TicketTier
+    from events.models import TicketTier
 
     size = tier.people_per_ticket
     stored_size = None if tier._state.adding else _stored(tier.pk, "people_per_ticket")
@@ -54,6 +54,20 @@ def validate_group_tier(tier: "TicketTier") -> None:
         raise DjangoValidationError({FIELD: _("A tier linked to a series pass cannot sell group tickets.")})
     if tier.total_quantity is not None and tier.total_quantity % size != 0:
         raise DjangoValidationError({"total_quantity": _("The total quantity must be a multiple of the group size.")})
+    _validate_against_event(tier, size)
+
+
+def _stored(pk: t.Any, field: str) -> t.Any:
+    """The committed value of one tier column (None when the row is gone)."""
+    from events.models import TicketTier
+
+    return TicketTier.objects.filter(pk=pk).values_list(field, flat=True).first()
+
+
+def _validate_against_event(tier: "TicketTier", size: int) -> None:
+    """Check a group tier against the event's cap per user and its waitlist, under the event row lock."""
+    from events.models import Event
+
     # Read the cap under the event row lock, from the committed row: the cached ``tier.event`` may be stale (E12).
     # Global lock order: TicketTier before Event before Venue. The tier services take this lock before any venue
     # lock (#1770), so here it is a no-op on a row the transaction already holds.
@@ -65,15 +79,6 @@ def validate_group_tier(tier: "TicketTier") -> None:
     # already locked above, so this read is of the committed value.
     if Event.objects.filter(pk=tier.event_id, waitlist_open=True).exists():
         raise DjangoValidationError({FIELD: _waitlist_group_message()})
-
-
-def _stored(pk: t.Any, field: str) -> t.Any:
-    """The committed value of one tier column (None when the row is gone)."""
-    from events.models import TicketTier
-
-    return TicketTier.objects.filter(pk=pk).values_list(field, flat=True).first()
-
-
 def validate_event_cap_vs_group_tiers(event: "Event") -> None:
     """Refuse an event cap per user that is lower than the group size of one of its tiers.
 
