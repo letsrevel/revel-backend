@@ -79,6 +79,8 @@ def _validate_against_event(tier: "TicketTier", size: int) -> None:
     # already locked above, so this read is of the committed value.
     if Event.objects.filter(pk=tier.event_id, waitlist_open=True).exists():
         raise DjangoValidationError({FIELD: _waitlist_group_message()})
+
+
 def validate_event_cap_vs_group_tiers(event: "Event") -> None:
     """Refuse an event cap per user that is lower than the group size of one of its tiers.
 
