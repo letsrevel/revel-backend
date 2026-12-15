@@ -32,3 +32,28 @@ def test_user_is_disabled_for_every_group_member(
     assert {"user", "status"} <= _disabled(companions[0], superuser)
     assert "user" not in _disabled(single, superuser)
     assert "status" in _disabled(single, superuser)  # create-only for every ticket
+
+
+def test_event_page_ticket_rows_of_a_group_disable_user_and_status(
+    organization: Organization, member_user: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    """The tickets inline of the event page: a group row keeps one owner; a single row's user stays editable."""
+    from events.admin.base import TicketInline
+    from events.models import Event
+
+    superuser = django_user_model.objects.create_superuser(username="root2", email="root2@example.com", password="x")
+    event = make_event(organization)
+    tier = make_tier(event, TicketTier.PaymentMethod.ONLINE)
+    lead, companions = lead_and_companions(buy_group(event, tier, member_user))
+    single = Ticket.objects.create(event=event, tier=tier, user=member_user, status=Ticket.TicketStatus.ACTIVE)
+    request = RequestFactory().get("/")
+    request.user = superuser
+
+    formset = TicketInline(Event, site).get_formset(request, event)(instance=event)
+    disabled = {
+        form.instance.pk: {name for name, field in form.fields.items() if field.disabled} for form in formset.forms
+    }
+
+    for member in (lead, *companions):
+        assert {"user", "status"} <= disabled[member.pk]
+    assert "user" not in disabled[single.pk]
