@@ -2,6 +2,7 @@
 """The organization-scope events are emitted from the real service entry points (#1683)."""
 
 import typing as t
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
@@ -236,9 +237,9 @@ class TestTicketSold:
         assert sold.payload["places"] == 4
         assert sold.payload["lines"] == [{"tier": tier.name, "quantity": 2, "amount": mock.ANY}]
         assert Decimal(str(sold.payload["total"])) == Decimal("60.00")
-        assert sold.dedup_key == f"ticket.sold:{min(str(lead.id), str(single.id))}"
+        assert sold.dedup_key == f"ticket.sold:{min(str(tk.id) for tk in (lead, *companions, single))}"
 
-    def test_was_sold_asks_for_the_lead_only(
+    def test_was_sold_finds_the_sale_from_any_group_member(
         self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
     ) -> None:
         lead = ticket_factory(tier=tier_factory())
@@ -249,7 +250,21 @@ class TestTicketSold:
         org_events.emit_tickets_sold([lead, companion], "free")
 
         assert org_events.was_sold(lead)
-        assert not org_events.was_sold(companion)
+        assert org_events.was_sold(companion)
+
+    def test_was_sold_finds_a_group_sale_keyed_by_a_companion_in_a_mixed_cart(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        """Ids ordered companion < single < lead: the sale key must still lead back to the group (#1770)."""
+        tier = tier_factory()
+        lead_id = uuid.UUID("00000000-0000-0000-0000-000000000003")
+        lead = ticket_factory(tier=tier, id=lead_id, group_id=lead_id)
+        companion = ticket_factory(tier=tier, id=uuid.UUID("00000000-0000-0000-0000-000000000001"), group_id=lead_id)
+        single = ticket_factory(tier=tier, id=uuid.UUID("00000000-0000-0000-0000-000000000002"))
+
+        org_events.emit_tickets_sold([lead, companion, single], "free")
+
+        assert org_events.was_sold(lead)
 
     def test_an_email_shaped_name_is_dropped(
         self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]

@@ -135,25 +135,35 @@ def emit_tickets_sold(tickets: Sequence["Ticket"], source: str | None = None) ->
     """
     source = source or tickets[0].tier.payment_method
     by_event: dict[t.Any, list[Ticket]] = defaultdict(list)
+    key_ids: dict[t.Any, list[str]] = defaultdict(list)
     for ticket in tickets:
-        if ticket.held_pass_id is None and not ticket.is_group_companion:
-            by_event[ticket.event_id].append(ticket)
-    for group in by_event.values():
+        if ticket.held_pass_id is None:
+            # The key is the lowest id of every row, companions included, so ``was_sold`` finds it from the group.
+            key_ids[ticket.event_id].append(str(ticket.id))
+            if not ticket.is_group_companion:
+                by_event[ticket.event_id].append(ticket)
+    for event_id, group in by_event.items():
         first = min(group, key=lambda tk: str(tk.id))
         event = first.event
         _safe_emit(
             co.TICKET_SOLD,
             event.organization,
             functools.partial(_tickets_sold_payload, group, first, event, source),
-            f"{co.TICKET_SOLD}:{first.id}",
+            f"{co.TICKET_SOLD}:{min(key_ids[event_id])}",
         )
 
 
 def was_sold(ticket: "Ticket") -> bool:
     """Return True when a ``ticket.sold`` was emitted for the ticket (a PENDING ticket can be un-confirmed)."""
+    # ponytail: the key is one row of the cart, so a ticket that is not that row (nor in its group) reads as
+    # not sold; #1904 tracks a per-ticket record.
     if not settings.WEBHOOKS_ORG_ENABLED:
         return False
-    return OutboundEvent.objects.filter(dedup_key=f"{co.TICKET_SOLD}:{ticket.id}").exists()
+    # The sold key uses the lowest id of the sold rows, which may be any member of a group (#1770).
+    ids = [ticket.id]
+    if ticket.group_id is not None:
+        ids = list(type(ticket).objects.filter(group_id=ticket.group_id).values_list("id", flat=True)) or ids
+    return OutboundEvent.objects.filter(dedup_key__in=[f"{co.TICKET_SOLD}:{i}" for i in ids]).exists()
 
 
 def _companion_count(leads: "Sequence[Ticket]") -> int:
