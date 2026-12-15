@@ -9,10 +9,11 @@ from mcp_server.catalog.base import ORG, Confirm, read, when_any, write
 from mcp_server.tool import Tool
 
 #: Visibilities that keep a new resource inside the organization's own people. Any other value (public, unlisted,
-#: attendees-only) can reach non-members, and so does a value the route would reject (fails closed).
-_INSIDE_VISIBILITIES = frozenset({"private", "members-only", "staff-only"})
+#: private, attendees-only) can reach non-members: private shows to invitees of a linked event. A value the route
+#: would reject also needs the confirmation (fails closed).
+_INSIDE_VISIBILITIES = frozenset({"members-only", "staff-only"})
 RESOURCE_CREATE_NOTICE = (
-    "Creates a resource that people outside the organization's members can see (public, unlisted or attendees-only)."
+    "Creates a resource that people outside the organization's members can see (public, unlisted, private or attendees-only)."
 )
 
 

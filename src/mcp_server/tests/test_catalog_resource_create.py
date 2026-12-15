@@ -107,7 +107,7 @@ def test_a_user_who_cannot_edit_the_organization_is_refused(
     assert AdditionalResource.objects.count() == before
 
 
-@pytest.mark.parametrize("visibility", ["public", "unlisted", "attendees-only"])
+@pytest.mark.parametrize("visibility", ["public", "unlisted", "private", "attendees-only"])
 def test_a_resource_visible_beyond_members_needs_confirm(world: World, visibility: str) -> None:
     args: dict[str, t.Any] = {
         "slug": world.org.slug,
@@ -125,7 +125,7 @@ def test_a_resource_visible_beyond_members_needs_confirm(world: World, visibilit
     assert AdditionalResource.objects.get(pk=done["id"]).visibility == visibility
 
 
-@pytest.mark.parametrize("visibility", [None, "members-only", "staff-only", "private"])
+@pytest.mark.parametrize("visibility", [None, "members-only", "staff-only"])
 def test_a_resource_inside_the_organization_needs_no_confirm(world: World, visibility: str | None) -> None:
     args: dict[str, t.Any] = {
         "slug": world.org.slug,
