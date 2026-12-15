@@ -133,6 +133,7 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "update_ticket_tier",
         "block_seats",
         "create_series_pass",
+        "create_potluck_item",
         "update_series_pass",
         "set_questionnaire_status",
         "update_questionnaire",
