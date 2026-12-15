@@ -14,7 +14,7 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import CanPurchaseTicket
-from events.service import discount_code_service, tier_eligibility, waitlist_service
+from events.service import discount_code_service, ticket_group, tier_eligibility, waitlist_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from events.service.event_manager import EventManager, EventUserEligibility
 
@@ -427,7 +427,7 @@ class EventPublicTicketsController(EventPublicBaseController):
         except StripeRefundFailed as exc:
             raise HttpError(502, str(_("Refund failed. Please try again later."))) from exc
 
-        fresh = models.Ticket.objects.full().with_group_members().get(pk=result.ticket.pk)
+        fresh = ticket_group.lead_with_members(result.ticket)
         cancellation_result: _CancellationResult = {
             "ticket": fresh,
             "refund_amount": result.refund_amount,

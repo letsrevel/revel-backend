@@ -176,6 +176,9 @@ class TestAdminReadPaths:
         assert response.status_code == 200, response.content
         _assert_group_row(response.json(), lead, companions)
         assert response.json()["status"] == Ticket.TicketStatus.ACTIVE
+        assert set(Ticket.objects.filter(group_id=lead.pk).values_list("status", flat=True)) == {
+            Ticket.TicketStatus.ACTIVE
+        }
 
     def test_cancel_with_a_companion_id_returns_the_lead(
         self, organization_owner_client: Client, event: Event, group: tuple[Ticket, list[Ticket]]
@@ -189,6 +192,9 @@ class TestAdminReadPaths:
 
         assert response.status_code == 200, response.content
         _assert_group_row(response.json(), lead, companions)
+        assert set(Ticket.objects.filter(group_id=lead.pk).values_list("status", flat=True)) == {
+            Ticket.TicketStatus.CANCELLED
+        }
 
     def test_renaming_a_member_returns_the_lead(
         self, organization_owner_client: Client, event: Event, group: tuple[Ticket, list[Ticket]]

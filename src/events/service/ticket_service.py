@@ -295,7 +295,7 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
     org_events.emit_tickets_sold([ticket, *activated])  # source: the tier payment method
 
     # Re-fetch with full() to include all related objects for serialization
-    return Ticket.objects.full().with_group_members().get(pk=ticket.pk)  # the lead, whichever member was given
+    return ticket_group.lead_with_members(ticket)  # the lead, whichever member was given
 
 
 @transaction.atomic
@@ -335,7 +335,7 @@ def unconfirm_ticket_payment(ticket: Ticket) -> Ticket:
     ticket_group.move_companions(companions, Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING)
 
     # Re-fetch with full() to include all related objects for serialization
-    return Ticket.objects.full().with_group_members().get(pk=ticket.pk)  # the lead, whichever member was given
+    return ticket_group.lead_with_members(ticket)  # the lead, whichever member was given
 
 
 def _assert_zero_rate_has_exemption_reason(tier: TicketTier, org: Organization) -> None:
@@ -805,7 +805,7 @@ def cancel_offline_ticket(
 
     _cancel_offline_ticket_core(locked_ticket, cancelled_by=cancelled_by, reason=reason or "", companions=companions)
 
-    return Ticket.objects.full().with_group_members().get(pk=locked_ticket.pk)  # the lead (#1770)
+    return ticket_group.lead_with_members(locked_ticket)  # the lead (#1770)
 
 
 def _resolve_offline_refund_amount(ticket: Ticket, refund_amount: Decimal | None) -> Decimal | None:
@@ -900,7 +900,7 @@ def mark_offline_ticket_refunded(
         locked_payment.save(update_fields=["status", "refund_amount", "refund_status", "refunded_at"])
     org_events.emit_offline_ticket_refunded(locked_ticket, resolved_refund)
 
-    return Ticket.objects.full().with_group_members().get(pk=locked_ticket.pk)  # the lead (#1770)
+    return ticket_group.lead_with_members(locked_ticket)  # the lead (#1770)
 
 
 def start_attendee_export(event: Event, requested_by: RevelUser) -> "FileExport":

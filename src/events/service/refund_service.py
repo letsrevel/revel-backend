@@ -499,7 +499,7 @@ def admin_cancel_ticket(
         ticket_service._cancel_offline_ticket_core(
             locked_ticket, cancelled_by=cancelled_by, reason=reason or "", companions=companions
         )
-    return Ticket.objects.full().with_group_members().get(pk=ticket_group.lead_id(ticket))  # the lead (#1770)
+    return ticket_group.lead_with_members(ticket)  # the lead (#1770)
 
 
 def queue_late_payment_refund_if_captured(payment: Payment | None) -> bool:
