@@ -1,6 +1,6 @@
 """Potluck tools. The list has no person fields; an edit is silent."""
 
-from mcp_server.catalog.base import EVENT, read, write
+from mcp_server.catalog.base import EVENT, always, read, write
 from mcp_server.tool import Tool
 
 #: ``note`` is free text that any attendee can write on an item, so it stays out of results (hard rule 1).
@@ -16,6 +16,17 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
         f"List the potluck items of an event. It says if an item is taken, never by whom. {EVENT}",
         "list_potluck_items",
         drop=DROP_NOTE,
+    ),
+    write(
+        "create_potluck_item",
+        "Add a potluck item",
+        f"Add an item to the potluck list of an event. The item starts unclaimed: you cannot claim it. {EVENT}",
+        "create_potluck_item_as_organizer",
+        "POST",
+        drop=DROP_NOTE,
+        confirm=always(
+            "Adds a potluck item. Eligible people at the event get a notification, unless they turned it off."
+        ),
     ),
     write(
         "update_potluck_item",

@@ -13,7 +13,7 @@ from events.models import Event, PotluckItem
 from events.service import potluck_service, update_db_instance
 from oauth.permissions import RequireScope
 
-from .permissions import ManagePotluckPermission, PotluckItemPermission
+from .permissions import EventPermission, ManagePotluckPermission, PotluckItemPermission
 
 
 @api_controller(
@@ -67,6 +67,27 @@ class PotluckController(UserAwareController):
         data = payload.model_dump(exclude={"claim"})
         assignee = self.user() if payload.claim else None
         item = potluck_service.create_potluck_item(event, created_by=self.user(), assignee=assignee, **data)
+        return self._with_flags(PotluckItem.objects.filter(pk=item.pk)).get()
+
+    @route.post(
+        "/organizer-items",
+        url_name="create_potluck_item_as_organizer",
+        response=schema.PotluckItemRetrieveSchema,
+        # Scoped twin of the session-only ``create`` above, for organizers only: it needs the
+        # ``org:potluck`` scope AND the ``manage_potluck`` org permission, and it cannot claim (#1762).
+        permissions=[RequireScope("org:read"), RequireScope("org:potluck"), EventPermission("manage_potluck")],
+    )
+    def create_potluck_item_as_organizer(
+        self, event_id: UUID, payload: schema.PotluckItemOrganizerCreateSchema
+    ) -> PotluckItem:
+        """Add a potluck item as an organizer.
+
+        Requires the permission to manage potluck items. The item starts unclaimed. Eligible
+        attendees get a notification.
+        """
+        # ``get_object_or_exception`` runs the object permission (``get_event`` would skip it).
+        event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
+        item = potluck_service.create_potluck_item(event, created_by=self.user(), **payload.model_dump())
         return self._with_flags(PotluckItem.objects.filter(pk=item.pk)).get()
 
     @route.put(

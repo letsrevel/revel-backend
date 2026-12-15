@@ -218,6 +218,7 @@ def _blocked_seat(w: World) -> dict[str, t.Any]:
 
 CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "block_seats": _blocked_seat,
+    "create_potluck_item": lambda w: {"event_id": w.open_event, "name": "Cheese", "item_type": "food"},
     "update_event": lambda w: {"event_id": w.event, "name": "Renamed"},
     "publish_event": lambda w: {"event_id": w.event},
     "unpublish_event": lambda w: {"event_id": w.open_event},

@@ -12,6 +12,11 @@ Release authors: a release that the previous release's code cannot run against n
 ### Added
 
 - The MCP server can create organization link and text resources, attach them to events and series, and ask for confirmation when visibility goes beyond members, while file resource creation stays REST-only (#1762).
+- MCP: the `create_potluck_item` tool lets an organizer add a potluck item (#1762).
+  - It needs the `org:potluck` scope and the `manage_potluck` organization permission.
+  - The item starts unclaimed, and the result has no note.
+  - The call needs `confirm=true`, because attendees get a notification.
+  - It uses the new REST route `POST /events/{event_id}/potluck/organizer-items`. The session-only attendee create route is unchanged.
 
 ## [3.18.0] - 2026-12-15
 
