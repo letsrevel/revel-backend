@@ -9,6 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- A refused token refresh now writes one `token_refresh_rejected` warning log line (operator-facing, no change to the API response) (#1496).
+  - The field `reason` is one of `invalid`, `expired`, `user_missing`, `session_not_allowed`, `tenant_invalid` or `reused`.
+  - For `reused`, the fields `grace_reason`, `blacklisted_age_s` and `lineage_live_tokens` tell a lost rotation from a revoked session.
+  - The line has `user_id`, `sid` and `token_age_s` when known. It never holds a token value.
+
 ## [3.19.0] - 2026-12-15
 
 ### Added
