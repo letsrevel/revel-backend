@@ -110,6 +110,7 @@ def handle_invitation_request_created(
         # Notify staff and owners with invite_to_event permission
         notified = notify_org_staff(
             organization_id=event.organization.id,
+            event_id=event.id,
             notification_type=NotificationType.INVITATION_REQUEST_CREATED,
             context={
                 "request_id": str(instance.id),

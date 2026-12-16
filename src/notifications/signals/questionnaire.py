@@ -1,6 +1,7 @@
 """Signal handlers for questionnaire notifications."""
 
 import typing as t
+from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -62,8 +63,13 @@ def handle_questionnaire_submission(
         f"{org_questionnaire_id}/submissions/{instance.id}"
     )
 
-    # Get staff and owners with evaluate_questionnaire permission
-    staff_and_owners = get_staff_for_notification(organization_id, NotificationType.QUESTIONNAIRE_SUBMITTED)
+    # Staff and owners with evaluate_questionnaire; for an event's submission, for that event (#1913)
+    source_event = instance.source_event
+    staff_and_owners = get_staff_for_notification(
+        organization_id,
+        NotificationType.QUESTIONNAIRE_SUBMITTED,
+        event_id=UUID(source_event["event_id"]) if source_event else None,
+    )
 
     # Build base context
     context: dict[str, t.Any] = {
@@ -77,7 +83,6 @@ def handle_questionnaire_submission(
     }
 
     # Add event info from submission metadata if available
-    source_event = instance.source_event
     if source_event:
         context["event_id"] = source_event["event_id"]
         context["event_name"] = source_event["event_name"]

@@ -3,6 +3,7 @@
 import typing as t
 from decimal import Decimal
 from urllib.parse import quote
+from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -172,6 +173,7 @@ def _send_refund_notifications(payment: Payment) -> None:
 
     notify_org_staff(
         organization_id=event.organization_id,
+        event_id=event.id,
         notification_type=NotificationType.STAFF_TICKET_REFUNDED,
         context=staff_context,
         sender=_send_refund_notifications,
@@ -183,6 +185,12 @@ def _send_refund_notifications(payment: Payment) -> None:
         ticket_id=str(ticket.id),
         user_id=str(payment.user_id),
     )
+
+
+def _single_event_id(event_ids: t.Iterable[UUID | None]) -> UUID | None:
+    """The one event these tickets belong to, or None when there are none or several (#1913)."""
+    distinct = set(event_ids)
+    return distinct.pop() if len(distinct) == 1 else None
 
 
 def send_refund_unmatched(
@@ -263,6 +271,8 @@ def send_refund_unmatched(
         notification_type=NotificationType.REFUND_UNMATCHED,
         context=context,
         sender=send_refund_unmatched,
+        # One event: its overrides decide (#1913). Several events: the default map decides.
+        event_id=_single_event_id(ticket.event_id for ticket in tickets),
     )
 
     logger.info(
@@ -345,6 +355,7 @@ def send_refund_failed(
         notification_type=NotificationType.REFUND_FAILED,
         context=context,
         sender=send_refund_failed,
+        event_id=ticket.event_id if ticket is not None else None,
     )
     logger.info(
         "refund_failed_notifications_sent",
@@ -423,6 +434,7 @@ def send_payment_disputed(*, dispute: Dispute, outcome: str) -> None:
         notification_type=NotificationType.STAFF_PAYMENT_DISPUTED,
         context=context,
         sender=send_payment_disputed,
+        event_id=_single_event_id(dispute.linked_payments().values_list("ticket__event_id", flat=True)),
     )
     logger.info(
         "payment_dispute_notifications_sent",
@@ -471,6 +483,7 @@ def send_event_refund_summary(
 
     notified = notify_org_staff(
         organization_id=event.organization_id,
+        event_id=event.id,
         notification_type=NotificationType.EVENT_REFUND_SUMMARY,
         context=context,
         sender=send_event_refund_summary,

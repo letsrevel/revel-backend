@@ -14,6 +14,7 @@ from events.models import (
     EventInvitation,
     EventRSVP,
     Organization,
+    OrganizationStaff,
     ResourceVisibility,
     Ticket,
     TicketTier,
@@ -290,6 +291,13 @@ NOTIFICATION_REQUIRED_PERMISSIONS: dict[NotificationType, str] = {
     NotificationType.STAFF_MEMBER_RECORD_AUTO_LINKED: "manage_members",
     NotificationType.WHITELIST_REQUEST_CREATED: "manage_members",
     NotificationType.ORG_CONTACT_MESSAGE_RECEIVED: "edit_organization",
+    # The RSVP admin list needs invite_to_event, so RSVP emails need it too (#1913).
+    NotificationType.RSVP_CONFIRMATION: "invite_to_event",
+    NotificationType.RSVP_UPDATED: "invite_to_event",
+    NotificationType.RSVP_CANCELLED: "invite_to_event",
+    # Follower emails carry the follower's name and email (#1913).
+    NotificationType.ORGANIZATION_FOLLOWED: "manage_members",
+    NotificationType.EVENT_SERIES_FOLLOWED: "manage_members",
 }
 
 
@@ -569,15 +577,19 @@ def get_organization_staff_and_owners(organization_id: UUID) -> QuerySet[RevelUs
 def get_organization_staff_with_permission(
     organization_id: UUID,
     permission: str,
+    event_id: UUID | None = None,
 ) -> QuerySet[RevelUser]:
     """Get staff members and owners with a specific permission for an organization.
 
-    Owners always have all permissions. Staff members are filtered by their
-    permission settings stored in the JSON permissions field.
+    Owners always have all permissions. Without ``event_id``, staff are filtered by the
+    ``default`` map of their stored permissions. With ``event_id``, each staff member's
+    effective permission for that event decides (an event override replaces ``default``),
+    by the same rule as ``OrganizationStaff.has_permission`` (#1913).
 
     Args:
         organization_id: The organization ID
         permission: The permission string to check (e.g., "evaluate_questionnaire")
+        event_id: The event the notification is about, or None for an org-wide notification
 
     Returns:
         QuerySet of users with the specified permission, with notification preferences prefetched
@@ -585,23 +597,26 @@ def get_organization_staff_with_permission(
     # Owners always have all permissions
     owners_q = Q(owned_organizations=organization_id)
 
-    # Staff with specific permission enabled in their default permissions
-    # Uses JSONField lookup to check permissions.default.{permission} = true
-    staff_with_permission_q = Q(
-        organization_staff_memberships__organization_id=organization_id,
-        **{f"organization_staff_memberships__permissions__default__{permission}": True},
-    )
+    if event_id is None:
+        # Uses JSONField lookup to check permissions.default.{permission} = true
+        staff_q = Q(
+            organization_staff_memberships__organization_id=organization_id,
+            **{f"organization_staff_memberships__permissions__default__{permission}": True},
+        )
+    else:
+        # One query over the org's staff rows; the override rule is resolved in Python.
+        staff_rows = OrganizationStaff.objects.filter(organization_id=organization_id).only("user_id", "permissions")
+        allowed_ids = [row.user_id for row in staff_rows if row.has_permission(permission, str(event_id))]
+        staff_q = Q(id__in=allowed_ids)
 
-    return (
-        RevelUser.objects.filter(owners_q | staff_with_permission_q)
-        .select_related("notification_preferences")
-        .distinct()
-    )
+    return RevelUser.objects.filter(owners_q | staff_q).select_related("notification_preferences").distinct()
 
 
 def get_staff_for_notification(
     organization_id: UUID,
     notification_type: NotificationType,
+    *,
+    event_id: UUID | None = None,
 ) -> QuerySet[RevelUser]:
     """Get staff members eligible to receive a specific notification type.
 
@@ -612,6 +627,8 @@ def get_staff_for_notification(
     Args:
         organization_id: The organization ID
         notification_type: The type of notification being sent
+        event_id: The event the notification is about. When given, event-level permission
+            overrides decide who receives it (#1913).
 
     Returns:
         QuerySet of eligible users with notification preferences prefetched
@@ -619,6 +636,6 @@ def get_staff_for_notification(
     required_permission = NOTIFICATION_REQUIRED_PERMISSIONS.get(notification_type)
 
     if required_permission:
-        return get_organization_staff_with_permission(organization_id, required_permission)
+        return get_organization_staff_with_permission(organization_id, required_permission, event_id)
 
     return get_organization_staff_and_owners(organization_id)
