@@ -54,6 +54,13 @@ def test_etag_ignores_the_timezone_of_updated_at(event: Event) -> None:
         ('"other"', False),
         ('"other", "another"', False),
         ('"{v}x"', False),
+        ('"{v}-gzip"', True),
+        ('W/"{v}-zstd"', True),
+        ('"{v}-br"', True),
+        ('"{v}-deflate"', True),
+        ('"{v}-gzip-gzip"', False),
+        ('"{v}-other"', False),
+        ('"1-gzip"', False),
         ("", False),
     ],
 )
