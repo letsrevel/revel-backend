@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-16
+
 ### Added
 
 - **Group tickets**: a ticket tier can set "people per ticket" (1 to 20), so one ticket admits a group with one price and N places, and the whole group is checked in with one scan (#1770).
