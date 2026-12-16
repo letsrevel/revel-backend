@@ -18,6 +18,7 @@ from .bootstrap_helpers import (
     attach_org_logos,
     configure_organization_billing,
     configure_platform_billing,
+    create_couples_event,
     create_dietary_data,
     create_event_series,
     create_events,
@@ -88,6 +89,9 @@ class Command(BaseCommand):
 
         # Create ticket tiers
         create_ticket_tiers(state)
+
+        # A couples' event with group ticket tiers and one group ticket (#1770)
+        create_couples_event(state)
 
         # Create potluck items
         create_potluck_items(state)

@@ -12,7 +12,7 @@ from common.authentication import ScopedJWTAuth
 from common.throttling import UserDefaultThrottle
 from events import models, schema
 from events.controllers.permissions import OrganizationPermission
-from events.service import ticket_service
+from events.service import ticket_attribution_service
 from oauth.permissions import RequireScope
 
 from .base import OrganizationAdminBaseController
@@ -38,7 +38,7 @@ class OrganizationAdminTicketsController(OrganizationAdminBaseController):
         slug: str,
         since: t.Annotated[AwareDatetime | None, Query()] = None,
         event_ids: t.Annotated[list[UUID] | None, Query()] = None,
-    ) -> list[ticket_service.TicketAttributionBucket]:
+    ) -> list[ticket_attribution_service.TicketAttributionBucket]:
         """Which campaign tags the organization's tickets were bought through (#922).
 
         Same shape as the per-event endpoint, summed across every event of the
@@ -52,9 +52,9 @@ class OrganizationAdminTicketsController(OrganizationAdminBaseController):
           organizations are ignored.
         """
         org = self.get_one(slug)
-        tickets = models.Ticket.objects.filter(event__organization=org)
+        tickets = models.Ticket.objects.user_facing().filter(event__organization=org)  # a group is one ticket
         if since is not None:
             tickets = tickets.filter(created_at__gte=since)
         if event_ids:
             tickets = tickets.filter(event_id__in=event_ids)
-        return ticket_service.attribution_breakdown(tickets)
+        return ticket_attribution_service.attribution_breakdown(tickets)

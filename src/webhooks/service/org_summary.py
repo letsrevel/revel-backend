@@ -85,9 +85,12 @@ def build_org_summary(
 ) -> OrgSummary:
     """Build the summary of ``organization`` for ``[start, end)``. The upcoming list is the next 7 days."""
     window = {"created_at__gte": start, "created_at__lt": end}
-    tickets_sold = Ticket.objects.filter(
-        event__organization=organization, status__in=Ticket.ATTENDING_STATUSES, **window
-    ).count()
+    # A group ticket counts once (#1770); ``attending`` above counts people.
+    tickets_sold = (
+        Ticket.objects.user_facing()
+        .filter(event__organization=organization, status__in=Ticket.ATTENDING_STATUSES, **window)
+        .count()
+    )
     event_cancellations = Ticket.objects.filter(
         event__organization=organization,
         cancellation_source=CancellationSource.EVENT_CANCELLATION,

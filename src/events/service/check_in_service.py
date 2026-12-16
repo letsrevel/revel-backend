@@ -22,10 +22,11 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
-from events.service import day_membership_service
+from events.service import day_membership_service, ticket_group
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
-from events.service.ticket_service import lock_tier_then_ticket
+from events.service.ticket_group import lock_tier_then_ticket
+from events.service.ticket_service import confirm_ticket_payment
 from webhooks.service import org_events
 
 
@@ -114,6 +115,13 @@ def _pending_check_in_allowed(ticket: Ticket) -> bool:
     return ticket.tier.payment_method == TicketTier.PaymentMethod.OFFLINE
 
 
+def _group_already_checked_in_message(lead: Ticket) -> str:
+    """The 400 text for a group whose lead is checked in: when, and how many people (#1770)."""
+    count = Ticket.objects.filter(group_id=lead.group_id, status=Ticket.TicketStatus.CHECKED_IN).count()
+    when = _format_in_event_tz(lead.checked_in_at or timezone.now(), lead.tier.event)
+    return str(_("This group ticket was already checked in at {time} ({count} people).")).format(time=when, count=count)
+
+
 def _ensure_status_allows_check_in(ticket: Ticket) -> None:
     """Refuse a ticket whose status does not allow check-in.
 
@@ -126,7 +134,10 @@ def _ensure_status_allows_check_in(ticket: Ticket) -> None:
     if ticket.status == Ticket.TicketStatus.PENDING and _pending_check_in_allowed(ticket):
         return
     if ticket.status == Ticket.TicketStatus.CHECKED_IN:
-        error_message = str(_("This ticket has already been checked in."))
+        if ticket.group_id is not None:
+            error_message = _group_already_checked_in_message(ticket)
+        else:
+            error_message = str(_("This ticket has already been checked in."))
     elif ticket.status == Ticket.TicketStatus.CANCELLED:
         error_message = str(_("This ticket has been cancelled."))
     elif ticket.status == Ticket.TicketStatus.PENDING:
@@ -149,6 +160,61 @@ def annotate_private_note(ticket_qs: QuerySet[Ticket], organization_id: UUID) ->
             )[:1]
         )
     )
+
+
+def _lock_for_check_in(ticket: Ticket) -> list[Ticket]:
+    """Lock the scanned ticket in the global order; a group (``ticket`` is its lead) locks the whole group (#1770).
+
+    Copies the locked status, price and check-in stamp onto ``ticket``: our instance carries the annotations,
+    and another scan may have changed the row while we waited.
+
+    Args:
+        ticket: The scanned ticket (the lead for a group), read without a lock.
+
+    Returns:
+        The group's locked companions (none for a single ticket).
+
+    Raises:
+        Http404: The ticket (or its group's lead) is gone.
+    """
+    if ticket.group_id is None:
+        list(
+            Payment.objects.select_for_update(of=("self",))
+            .filter(ticket_id=ticket.pk)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
+        if not locked:  # a reclaim deleted the ticket while we waited on the lock
+            raise Http404("Ticket not found.")
+        ticket.status = locked[0].status
+        return []
+    _payments, lead, companions = ticket_group.lock_group(ticket)
+    if lead is None:  # the group's lead (and its money) is gone: nothing to check in against
+        raise Http404("Ticket not found.")
+    ticket.status = lead.status
+    ticket.price_paid = lead.price_paid  # another scan may have recorded the price meanwhile
+    ticket.checked_in_at = lead.checked_in_at
+    return companions
+
+
+def _check_in_companions(companions: list[Ticket], checked_in_by: RevelUser, now: datetime) -> None:
+    """Move the group's companions that are not CANCELLED to CHECKED_IN (#1770).
+
+    A queryset ``update()``: the lead's ``save()`` is the one event of the group (one ``post_save``), like
+    ``ticket_group.cancel_companions``. The day-membership hook keeps the bulk write honest (#1320).
+    Call it under the group lock.
+    """
+    moving = [c for c in companions if c.status != Ticket.TicketStatus.CANCELLED]
+    if not moving:
+        return
+    Ticket.objects.filter(pk__in=[c.pk for c in moving]).update(
+        status=Ticket.TicketStatus.CHECKED_IN, checked_in_at=now, checked_in_by=checked_in_by, updated_at=now
+    )
+    for companion in moving:
+        previous_status = companion.status
+        companion.status = Ticket.TicketStatus.CHECKED_IN
+        day_membership_service.on_ticket_status_change(companion, previous_status)
 
 
 def check_in_ticket(
@@ -179,22 +245,30 @@ def check_in_ticket(
     """
     # tier__* + the M2M prefetch cover CheckInResponseSchema's nested TicketTierSchema;
     # seat/sector feed the seat display. Trims ~4 queries per scan.
-    ticket_qs = Ticket.objects.select_related(
-        "user",
-        "tier__grants_membership_tier",
-        "tier__event__organization__city",
-        "tier__event__city",
-        "tier__event__venue__city",
-        "tier__venue",
-        "tier__sector",
-        "held_pass__series_pass",
-        "seat",
-        "sector",
-    ).prefetch_related("tier__restricted_to_membership_tiers", "tier__excluded_membership_tiers")
+    ticket_qs: QuerySet[Ticket] = (
+        Ticket.objects.with_group_members()
+        .select_related(
+            "user",
+            "tier__grants_membership_tier",
+            "tier__event__organization__city",
+            "tier__event__city",
+            "tier__event__venue__city",
+            "tier__venue",
+            "tier__sector",
+            "held_pass__series_pass",
+            "seat",
+            "sector",
+        )
+        .prefetch_related("tier__restricted_to_membership_tiers", "tier__excluded_membership_tiers")
+    )
     if include_note:
         ticket_qs = annotate_private_note(ticket_qs, event.organization_id)
     # ``holder_known`` lets CheckInResponseSchema mask an account staff alone linked to the event.
-    ticket = get_object_or_404(annotate_holder_known(ticket_qs, event.organization_id), pk=ticket_id, event=event)
+    ticket_qs = annotate_holder_known(ticket_qs, event.organization_id)
+    ticket = get_object_or_404(ticket_qs, pk=ticket_id, event=event)
+    if ticket.is_group_companion and ticket.status != Ticket.TicketStatus.CANCELLED:
+        # A group is one ticket at the door (#1770): a scan of any member checks in the lead, the whole group.
+        ticket = get_object_or_404(ticket_qs, pk=ticket.group_id, event=event)
 
     _ensure_status_allows_check_in(ticket)
 
@@ -222,30 +296,36 @@ def check_in_ticket(
         raise HttpError(400, str(_("Price paid is required for Pay What You Can tickets without a recorded payment.")))
 
     update_fields = ["status", "checked_in_at", "checked_in_by"]
-    if is_pwyc_offsite and price_paid is not None:
-        ticket.price_paid = price_paid
-        update_fields.append("price_paid")
 
     # The status above was read without a lock. Lock in the global order (docs/engineering-notes.md,
     # "Lock order"), read the status again and check it before the write. No network calls in here.
+    # ``ticket`` is a single ticket or a group's lead (#1770): a group locks all its members, and the confirm
+    # below locks them again.
     with transaction.atomic():
-        list(
-            Payment.objects.select_for_update(of=("self",))
-            .filter(ticket_id=ticket.pk)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
-        locked = lock_tier_then_ticket(Ticket.objects.filter(pk=ticket.pk).only("pk", "tier_id", "status"))
-        if not locked:  # a reclaim deleted the ticket while we waited on the lock
-            raise Http404("Ticket not found.")
-        ticket.status = locked[0].status
+        companions = _lock_for_check_in(ticket)
         _ensure_status_allows_check_in(ticket)
         was_pending = ticket.status == Ticket.TicketStatus.PENDING
 
+        if was_pending and ticket.group_id is not None:
+            # A PENDING group confirms as one first, as the organizer's confirm does, decided from the LOCKED
+            # status: a scan that lost a race finds the group already confirmed and just checks in. The lead
+            # holds the money, so a typed price goes to the lead there.
+            confirmed = confirm_ticket_payment(ticket, price_paid=price_paid)
+            ticket.price_paid = confirmed.price_paid  # keep our instance (it carries annotations)
+            for companion in companions:
+                if companion.status == Ticket.TicketStatus.PENDING:
+                    companion.status = Ticket.TicketStatus.ACTIVE
+            was_pending = False  # the confirm announced the sale
+        elif is_pwyc_offsite and price_paid is not None:
+            ticket.price_paid = price_paid
+            update_fields.append("price_paid")
+
+        now = timezone.now()
         ticket.status = Ticket.TicketStatus.CHECKED_IN
-        ticket.checked_in_at = timezone.now()
+        ticket.checked_in_at = now
         ticket.checked_in_by = checked_in_by
         ticket.save(update_fields=update_fields)
+        _check_in_companions(companions, checked_in_by, now)
         if was_pending:  # Checking in an unconfirmed offline ticket confirms the sale (same key as the confirm).
             org_events.emit_tickets_sold([ticket])
 

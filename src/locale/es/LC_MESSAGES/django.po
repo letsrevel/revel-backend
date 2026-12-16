@@ -9693,6 +9693,70 @@ msgid_plural "%(counter)s new draft events are waiting to be published for <b>%(
 msgstr[0] "%(counter)s nuevo evento en borrador espera ser publicado para <b>%(series)s</b>"
 msgstr[1] "%(counter)s nuevos eventos en borrador esperan ser publicados para <b>%(series)s</b>"
 
+msgid "A tier linked to a series pass cannot sell group tickets."
+msgstr "Un tipo de entrada vinculado a un pase de serie no puede vender entradas de grupo."
+
+msgid "Group tickets cannot back a series pass."
+msgstr "Las entradas de grupo no pueden respaldar un pase de serie."
+
+msgid "Group tickets cannot be listed externally."
+msgstr "Las entradas de grupo no pueden publicarse en plataformas externas."
+
+msgid "Group tickets cannot be sold at the box office."
+msgstr "Las entradas de grupo no pueden venderse en taquilla."
+
+msgid "Group tickets cannot grant a day membership."
+msgstr "Las entradas de grupo no pueden conceder una membresía de un día."
+
+msgid "Group tickets cannot use assigned seating."
+msgstr "Las entradas de grupo no pueden usar asientos asignados."
+
+msgid "Group tickets cannot use category prices."
+msgstr "Las entradas de grupo no pueden usar precios por categoría."
+
+msgid "Waitlists are not supported yet for events with group tickets."
+msgstr "Las listas de espera aún no se admiten en eventos con entradas de grupo."
+
+msgid "The group size cannot change after the first sale."
+msgstr "El tamaño del grupo no puede cambiar después de la primera venta."
+
+msgid "The group size is above the event's limit of tickets per user."
+msgstr "El tamaño del grupo supera el límite de entradas por usuario del evento."
+
+msgid "The limit is lower than the group size of a ticket tier of this event."
+msgstr "El límite es inferior al tamaño de grupo de un tipo de entrada de este evento."
+
+msgid "The total quantity must be a multiple of the group size."
+msgstr "La cantidad total debe ser un múltiplo del tamaño del grupo."
+
+msgid "This ticket tier requires a name for every person in the group."
+msgstr "Este tipo de entrada requiere un nombre para cada persona del grupo."
+
+#, python-brace-format
+msgid "Tickets of this tier are sold in groups of {n}."
+msgstr "Las entradas de este tipo se venden en grupos de {n}."
+
 #: src/common/permissions.py
 msgid "This action requires signing in on the main site."
 msgstr "Para esta acción debes iniciar sesión en el sitio principal."
+
+msgid "Group ticket for %(size)s people."
+msgstr "Entrada de grupo para %(size)s personas."
+
+msgid "Group ticket for %(size)s people"
+msgstr "Entrada de grupo para %(size)s personas"
+
+msgid "Other people:"
+msgstr "Otras personas:"
+
+msgid "%(tier)s (group ticket for %(size)s people)"
+msgstr "%(tier)s (entrada de grupo para %(size)s personas)"
+
+msgid "Group ticket"
+msgstr "Entrada de grupo"
+
+msgid "Admits {count}"
+msgstr "Válida para {count}"
+
+msgid "This group ticket was already checked in at {time} ({count} people)."
+msgstr "Esta entrada de grupo ya ha pasado el check-in a las {time} ({count} personas)."

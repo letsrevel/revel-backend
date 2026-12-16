@@ -20,6 +20,7 @@ from unfold.widgets import UnfoldBooleanWidget
 
 from common.models import SiteSettings
 from events import models
+from events.utils.ticket_tier_groups import waitlist_group_message
 
 
 def frontend_url(path: str) -> str:
@@ -420,6 +421,13 @@ class TicketTierFormSet(SaveEditedFieldsFormSetMixin, forms.BaseInlineFormSet): 
 
     def clean(self) -> None:
         super().clean()
+        if self.instance.waitlist_open and any(
+            (form.cleaned_data.get("people_per_ticket") or 1) > 1
+            for form in self.forms
+            if hasattr(form, "cleaned_data") and not form.cleaned_data.get("DELETE")
+        ):
+            # The model checks read the stored event, which a same-submit waitlist change has not reached yet.
+            raise ValidationError(waitlist_group_message())
         if self.instance.requires_ticket:
             return
         if any(form.has_changed() and not form.cleaned_data.get("DELETE") for form in self.extra_forms):
@@ -489,10 +497,25 @@ class TicketInlineFormSet(SaveEditedFieldsFormSetMixin, forms.BaseInlineFormSet)
     """Saves an existing ticket with ``update_fields``, so a service write to the status or a check-in is kept."""
 
 
+class TicketInlineForm(EditGuardForm):
+    """A row of a group (#1770) keeps one owner: ``user`` is disabled there (``status`` is disabled on every row).
+
+    Per row, because the formset shares one form class. Disabled, not read-only, so the unique constraints that
+    read the field are still checked.
+    """
+
+    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Disable ``user`` when the row is a member of a group."""
+        super().__init__(*args, **kwargs)
+        if self.instance.pk is not None and self.instance.group_id is not None:
+            if "user" in self.fields:
+                self.fields["user"].disabled = True
+
+
 class TicketInline(TabularInline):  # type: ignore[misc]
     model = models.Ticket
     formset = TicketInlineFormSet
-    form = EditGuardForm
+    form = TicketInlineForm
     extra = 0
     autocomplete_fields = ["user"]
     # raw_id: these rendered as plain <select>s over EVERY seat/venue/sector/discount

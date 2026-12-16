@@ -9,6 +9,7 @@ from django.test import RequestFactory
 from accounts.models import RevelUser
 from events import models
 from events.admin.base import TicketTierInline
+from events.utils.ticket_tier_groups import waitlist_group_message
 
 pytestmark = pytest.mark.django_db
 
@@ -53,7 +54,7 @@ def test_ticket_tier_inline_can_add_tiers_to_ticketed_event(
 RSVP_ONLY_MESSAGE = "This event is RSVP-only and does not sell tickets."
 
 
-def _tier_formset(superuser: RevelUser, requires_ticket: bool) -> t.Any:
+def _tier_formset(superuser: RevelUser, requires_ticket: bool, size: int = 1, waitlist_open: bool = False) -> t.Any:
     """Build the tier formset for an unsaved add-page Event with one new, otherwise valid tier row."""
     request = RequestFactory().get("/")
     request.user = superuser
@@ -74,9 +75,10 @@ def _tier_formset(superuser: RevelUser, requires_ticket: bool) -> t.Any:
         f"{prefix}-0-currency": "EUR",
         f"{prefix}-0-quantity_sold": "0",
         f"{prefix}-0-seat_assignment_mode": "none",
+        f"{prefix}-0-people_per_ticket": str(size),
         f"{prefix}-0-display_order": "0",
     }
-    event = models.Event(requires_ticket=requires_ticket)
+    event = models.Event(requires_ticket=requires_ticket, waitlist_open=waitlist_open)
     return formset_class(data=data, instance=event, prefix=prefix)
 
 
@@ -89,5 +91,19 @@ def test_ticket_tier_formset_rejects_new_tier_on_rsvp_only_add(superuser: RevelU
 
 def test_ticket_tier_formset_allows_new_tier_on_ticketed_add(superuser: RevelUser) -> None:
     formset = _tier_formset(superuser, requires_ticket=True)
+
+    assert formset.is_valid(), formset.errors
+
+
+def test_ticket_tier_formset_rejects_group_tier_when_waitlist_open(superuser: RevelUser) -> None:
+    """A same-submit waitlist change and group tier must fail as a form error, not a 500 on save (#1770)."""
+    formset = _tier_formset(superuser, requires_ticket=True, size=2, waitlist_open=True)
+
+    assert formset.is_valid() is False
+    assert [str(e) for e in formset.non_form_errors()] == [waitlist_group_message()]
+
+
+def test_ticket_tier_formset_allows_group_tier_when_waitlist_closed(superuser: RevelUser) -> None:
+    formset = _tier_formset(superuser, requires_ticket=True, size=2, waitlist_open=False)
 
     assert formset.is_valid(), formset.errors

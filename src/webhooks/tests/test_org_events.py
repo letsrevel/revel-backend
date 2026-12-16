@@ -2,6 +2,7 @@
 """The organization-scope events are emitted from the real service entry points (#1683)."""
 
 import typing as t
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
@@ -125,6 +126,7 @@ class TestTicketSold:
         payload = sold.payload
         assert payload["source"] == "online"
         assert payload["quantity"] == 1
+        assert payload["places"] == 1
         assert Decimal(str(payload["total"])) == Decimal("40.00")
         assert payload["currency"] == "EUR"
         assert payload["lines"] == [{"tier": "Early", "quantity": 1, "amount": mock.ANY}]
@@ -201,6 +203,71 @@ class TestTicketSold:
             (event,) = _events(type_)
             assert "Typed By Buyer" not in str(event.payload)
             assert event.payload["attendee_name"] == ticket.user.get_display_name()
+
+    def test_a_group_ticket_cancellation_carries_the_group_size(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        lead = ticket_factory(tier=tier_factory())
+        Ticket.objects.filter(pk=lead.pk).update(group_id=lead.pk)
+        lead.refresh_from_db()
+        ticket_factory(tier=lead.tier, group_id=lead.pk)
+        ticket_factory(tier=lead.tier, group_id=lead.pk)
+        single = ticket_factory(tier=lead.tier)
+        for ticket in (lead, single):
+            org_events.emit_ticket_cancelled(ticket, "user")
+        events = _events("ticket.cancelled")
+        assert [e.payload["group_size"] for e in events] == [3, None]
+        assert all("group_id" not in e.payload for e in events)
+
+    def test_a_group_sale_counts_one_ticket_and_the_places_it_admits(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        """A group is one ticket (``quantity``, ``lines``) admitting N people (``places``); companions are dropped."""
+        tier = tier_factory(price=Decimal("30.00"))
+        lead = ticket_factory(tier=tier, price_paid=Decimal("30.00"))
+        Ticket.objects.filter(pk=lead.pk).update(group_id=lead.pk)
+        lead.refresh_from_db()
+        companions = [ticket_factory(tier=tier, group_id=lead.pk, price_paid=Decimal("0.00")) for _ in range(2)]
+        single = ticket_factory(tier=tier, price_paid=Decimal("30.00"))
+
+        org_events.emit_tickets_sold([lead, *companions, single], "box_office")
+
+        (sold,) = _events("ticket.sold")
+        assert sold.payload["quantity"] == 2
+        assert sold.payload["places"] == 4
+        assert sold.payload["lines"] == [{"tier": tier.name, "quantity": 2, "amount": mock.ANY}]
+        assert Decimal(str(sold.payload["total"])) == Decimal("60.00")
+        assert sold.dedup_key == f"ticket.sold:{min(str(tk.id) for tk in (lead, *companions, single))}"
+
+    def test_was_sold_finds_the_sale_from_any_group_member(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        lead = ticket_factory(tier=tier_factory())
+        Ticket.objects.filter(pk=lead.pk).update(group_id=lead.pk)
+        lead.refresh_from_db()
+        companion = ticket_factory(tier=lead.tier, group_id=lead.pk)
+
+        org_events.emit_tickets_sold([lead, companion], "free")
+
+        assert org_events.was_sold(lead)
+        assert org_events.was_sold(companion)
+
+    def test_was_sold_finds_a_group_sale_keyed_by_a_companion_in_a_mixed_cart(
+        self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]
+    ) -> None:
+        """Ids ordered companion < single < lead: the sale key must still lead back to the group (#1770)."""
+        tier = tier_factory()
+        lead_id = uuid.UUID("00000000-0000-0000-0000-000000000003")
+        lead = ticket_factory(tier=tier, id=lead_id, group_id=lead_id)
+        companion = ticket_factory(tier=tier, id=uuid.UUID("00000000-0000-0000-0000-000000000001"), group_id=lead_id)
+        single = ticket_factory(tier=tier, id=uuid.UUID("00000000-0000-0000-0000-000000000002"))
+
+        org_events.emit_tickets_sold([lead, companion, single], "free")
+
+        assert org_events.was_sold(lead)
+        # The known limit, the same before the group-ticket redesign: the key is one row of the cart, so a ticket
+        # outside that row's group reads as not sold. #1904 tracks a per-ticket record.
+        assert not org_events.was_sold(single)
 
     def test_an_email_shaped_name_is_dropped(
         self, ticket_factory: t.Callable[..., Ticket], tier_factory: t.Callable[..., TicketTier]

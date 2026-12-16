@@ -29,7 +29,7 @@ from notifications.service.notification_helpers import (
     notify_org_staff,
 )
 from notifications.signals import notification_requested
-from notifications.signals.ticket import staff_holder_name
+from notifications.signals.ticket import group_context, staff_holder_name
 
 logger = structlog.get_logger(__name__)
 
@@ -84,6 +84,8 @@ def _send_payment_confirmation(payment: Payment) -> None:
         return  # Series pass tickets get one pass-level notification (see notifications/signals/series_pass.py)
     if ticket.status == Ticket.TicketStatus.CANCELLED:
         return  # a late payment on a cancelled ticket is refunded, not confirmed (#1459)
+    if ticket.is_group_companion:
+        return  # One confirmation per group, sent for the lead's payment (#1770)
 
     event = ticket.event
 
@@ -117,6 +119,7 @@ def _send_payment_confirmation(payment: Payment) -> None:
             "payment_id": str(payment.id),
             "payment_date": payment_date,
             "payment_method": "card",  # Stripe payments are card-based
+            **group_context(ticket),
         },
     )
 

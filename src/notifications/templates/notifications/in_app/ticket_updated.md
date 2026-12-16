@@ -5,7 +5,9 @@
 {% if context.event_location %}- 📍 {{ context.event_location }}{% endif %}
 
 **{% trans "Ticket Information:" %}**
-- {% trans "Tier:" %} {{ context.tier_name }}
+- {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
+- {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people.{% endblocktranslate %}{% if context.group_member_names %}
+- {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 - {% trans "Status:" %} {% trans "Active" %}
 - {% trans "Ticket ID:" %} `{{ context.ticket_id }}`
 
@@ -17,7 +19,9 @@
 {% if context.event_location %}- 📍 {{ context.event_location }}{% endif %}
 
 **{% trans "Updated Ticket Information:" %}**
-- {% trans "Tier:" %} {{ context.tier_name }}
+- {% trans "Tier:" %} {{ context.tier_name }}{% if context.group_size %}
+- {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people.{% endblocktranslate %}{% if context.group_member_names %}
+- {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 - {% trans "Status:" %} {{ context.ticket_status }}
 - {% trans "Ticket ID:" %} `{{ context.ticket_id }}`
 

@@ -31,7 +31,11 @@ def _description(ticket: Ticket) -> str:
     tier_name = ticket.tier.name if ticket.tier else "Unknown Tier"
     # A blank holder name is legal since #845 — skip the segment rather than
     # leave a trailing separator on the invoice line.
-    return " — ".join(part for part in (event_name, tier_name, ticket.guest_name.strip()) if part)
+    description = " — ".join(part for part in (event_name, tier_name, ticket.guest_name.strip()) if part)
+    # One invoice line per group (#1770): the lead's line names the group size.
+    if ticket.group_id == ticket.pk and ticket.tier and ticket.tier.people_per_ticket > 1:
+        description += f" (×{ticket.tier.people_per_ticket})"
+    return description
 
 
 def _provenance(payment: Payment) -> ProvenanceDict:
@@ -57,6 +61,8 @@ def _build_line_items(
     items: list[InvoiceLineItemDict] = []
     for payment in payments:
         ticket = payment.ticket
+        if ticket.is_group_companion:  # one line per group (#1770): the lead's payment carries the price
+            continue
         rate = ZERO if no_vat else (payment.vat_rate or ZERO)
         vat = ZERO if no_vat else (payment.vat_amount or ZERO)
         net = payment.amount if no_vat else (payment.net_amount or payment.amount)
@@ -80,7 +86,9 @@ def _exempt_reasons(payments: list[Payment], line_items: list[InvoiceLineItemDic
 
     A small-business-scheme organizer's statutory note comes first (#1244): DE § 34a S. 1 Nr. 5 UStDV
     and AT § 11 Abs. 1 Z 3 lit. e UStG require it on every invoice, whatever else the tiers say.
+    ``payments`` is the full list: the companions that ``_build_line_items`` drops are dropped here too.
     """
+    payments = [p for p in payments if not p.ticket.is_group_companion]
     reasons = [scheme_exemption_reason(org.small_business_scheme)] if is_small_business(org) else []
     reasons += [
         effective_vat_exemption_reason(payment.ticket.tier, org)

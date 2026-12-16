@@ -76,6 +76,48 @@ def assert_uniform_cart(tiers: t.Sequence[TicketTier]) -> None:
         raise HttpError(400, str(_("All tickets in one checkout must use the same payment method.")))
 
 
+def assert_group_names(event: Event, groups: list[CartGroup]) -> None:
+    """Enforce the holder-name rules, splitting each group tier's items into lead and companions (#1770).
+
+    Items are chunked in order by ``tier.people_per_ticket``; the first item of a chunk is the lead.
+    A lead needs a name when ``event.require_ticket_names`` is set. A companion needs one only when
+    ``tier.require_guest_names`` is set. With N = 1 every item is a lead, so this is the old per-item rule.
+    Shared by ``create_batch`` and the guest checkout's up-front check, so the two cannot drift.
+
+    Args:
+        event: The event being purchased for.
+        groups: The cart's groups.
+
+    Raises:
+        HttpError: 400 when a required name is missing.
+    """
+    for group in groups:
+        size = group.tier.people_per_ticket
+        for index, item in enumerate(group.items):
+            if item.guest_name is not None:
+                continue
+            if index % size == 0:
+                if event.require_ticket_names:
+                    raise HttpError(400, str(_("This event requires a name on every ticket.")))
+            elif group.tier.require_guest_names:
+                raise HttpError(400, str(_("This ticket tier requires a name for every person in the group.")))
+
+
+def assert_whole_groups(groups: list[CartGroup]) -> None:
+    """Assert every group's item count is a multiple of its tier's group size (#1770).
+
+    The one authority for the size rule: ``validate_cart_shape`` runs it on the pre-lock tiers and
+    ``create_batch`` runs it again on the LOCKED tiers, because an organizer write can change the size between.
+
+    Raises:
+        HttpError: 400 when a group's item count is not a multiple of ``people_per_ticket``.
+    """
+    for group in groups:
+        size = group.tier.people_per_ticket
+        if len(group.items) % size != 0:
+            raise HttpError(400, str(_("Tickets of this tier are sold in groups of {n}.")).format(n=size))
+
+
 def validate_cart_shape(groups: list[CartGroup]) -> None:
     """Reject a malformed cart before anything is locked, priced or written.
 
@@ -98,6 +140,8 @@ def validate_cart_shape(groups: list[CartGroup]) -> None:
     - **Uniform payment method**, because the branch dispatch is per cart: an ONLINE
       + FREE mix would have to be two checkouts.
     - **PWYC per group** — see :func:`assert_pwyc_amount`.
+    - **Whole groups** — a group tier (``people_per_ticket`` N > 1, #1770) takes one item per
+      person, so the item count must be a multiple of N.
     - **No seat twice.** Two groups naming the same seat each pass their own
       USER_CHOICE validation (it matches distinct ids against the shared lock) and
       collide only at the ``unique_ticket_event_seat`` constraint — a 500 where the
@@ -108,8 +152,8 @@ def validate_cart_shape(groups: list[CartGroup]) -> None:
 
     Raises:
         HttpError: 400 for an empty cart, a duplicated tier, mixed currency, mixed
-            payment method, a missing/forbidden/out-of-bounds PWYC amount, or a seat
-            requested twice.
+            payment method, a missing/forbidden/out-of-bounds PWYC amount, an item count
+            that is not a multiple of the group size, or a seat requested twice.
     """
     if not groups:
         raise HttpError(400, str(_("Your cart is empty.")))
@@ -122,6 +166,7 @@ def validate_cart_shape(groups: list[CartGroup]) -> None:
 
     for group in groups:
         assert_pwyc_amount(group)
+    assert_whole_groups(groups)
 
     seat_ids = [item.seat_id for group in groups for item in group.items if item.seat_id is not None]
     if len(set(seat_ids)) != len(seat_ids):

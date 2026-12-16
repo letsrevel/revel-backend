@@ -47,6 +47,10 @@ class TicketWriterMixin(BatchTicketContext):
         carries ``0.00`` there, but the column's "no code was applied" meaning is
         what the revenue detail sheet reads.
 
+        On a group tier (``people_per_ticket`` > 1, #1770) the items are chunked in order;
+        every row of a chunk gets ``group_id`` = the lead's id, and only the lead carries the
+        discount code. N = 1 leaves ``group_id`` NULL.
+
         Args:
             items: List of ticket purchase items.
             seats: List of seats (or None) corresponding to items.
@@ -66,17 +70,22 @@ class TicketWriterMixin(BatchTicketContext):
         """
         default_name = self._default_guest_name()
 
-        tickets = []
-        for item, seat, line in zip(items, seats, lines, strict=True):
+        size = tier.people_per_ticket
+        tickets: list[Ticket] = []
+        lead: Ticket | None = None
+        for index, (item, seat, line) in enumerate(zip(items, seats, lines, strict=True)):
+            # Group tier (#1770): items come in chunks of ``size``; the first of a chunk is the lead. It keeps
+            # today's name default and carries the discount code. Companions never inherit the buyer's name.
+            is_lead = index % size == 0
             ticket = Ticket(
                 event=self.event,
                 tier=tier,
                 user=self.user,
                 status=status,
-                guest_name=item.guest_name or default_name,
+                guest_name=(item.guest_name or default_name) if is_lead else (item.guest_name or ""),
                 price_paid=line.unit_price if stamp_price_paid else None,
-                discount_code=discount_code,
-                discount_amount=line.discount_amount if discount_code is not None else None,
+                discount_code=discount_code if is_lead else None,
+                discount_amount=line.discount_amount if discount_code is not None and is_lead else None,
                 # Deep-copy the JSON snapshot so the ticket row doesn't share a dict
                 # reference with the live tier. Protects the "immutable snapshot"
                 # contract against future in-place mutation of tier.refund_policy.
@@ -85,6 +94,10 @@ class TicketWriterMixin(BatchTicketContext):
                 sale_source=sale_source,
                 unconfirmed_guest=self.unconfirmed_guest,
             )
+            if size > 1:
+                if is_lead:
+                    lead = ticket
+                ticket.group_id = lead.id if lead is not None else None
             if seat:
                 ticket.seat = seat
                 ticket.sector = seat.sector

@@ -12,13 +12,13 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import structlog
 from django.db import transaction
-from django.db.models import F
 from pydantic import ValidationError as PydanticValidationError
 
 from events.exceptions import StripeRefundFailed as StripeRefundFailed
 from events.models import Payment, Refund, Ticket, TicketTier
 from events.models.ticket import CancellationBlockReason, CancellationSource
-from events.service import discount_code_service, ticket_service
+from events.service import discount_code_service, ticket_group
+from events.service.offline_payment_state import record_offline_payment_kept
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.refund_policy import RefundPolicy, validate_refund_policy
 from webhooks.service import org_events
@@ -158,6 +158,7 @@ def _block_reason(ticket: Ticket, now: datetime) -> CancellationBlockReason | No
     if ticket.status == Ticket.TicketStatus.CANCELLED:
         return CancellationBlockReason.ALREADY_CANCELLED
     if ticket.status == Ticket.TicketStatus.CHECKED_IN:
+        # A group (#1770) is cancelled as one and the lead speaks for it: a checked-in lead means the group is in.
         return CancellationBlockReason.CHECKED_IN
     if now >= ticket.event.start:
         return CancellationBlockReason.EVENT_STARTED
@@ -282,6 +283,7 @@ def build_cancellation_preview(ticket: Ticket, now: datetime) -> CancellationPre
     Returns:
         A ``CancellationPreview`` with per-window breakdown and current quote.
     """
+    ticket = ticket_group.lead_of(ticket)  # a group (#1770) shows the lead's money, whichever member is given
     quote = quote_cancellation(ticket, now)
     policy = _load_snapshot(ticket)
     gross = _ticket_amount(ticket)
@@ -371,6 +373,10 @@ def cancel_ticket_by_user(
     """
     if ticket.user_id != user.id:
         raise CancellationNotOwner()
+    # A group (#1770) is cancelled as one, and the lead carries its money: a companion id acts on the lead.
+    ticket = ticket_group.lead_of(ticket)
+    if ticket.user_id != user.id:  # one owner per group; a split group must never cancel another user's lead
+        raise CancellationNotOwner()
 
     quote = quote_cancellation(ticket, now)
     if not quote.can_cancel:
@@ -382,8 +388,9 @@ def cancel_ticket_by_user(
         # Lock order: Payment -> TicketTier -> Ticket (docs/engineering-notes.md). Every path
         # that changes a ticket with a Payment locks the Payment first, so the ticket status
         # read below cannot change under us.
-        payment: Payment | None = (
-            Payment.objects.select_for_update(of=("self",)).filter(ticket_id=ticket.pk).order_by("pk").first()
+        # A group locks the Payment rows of all its members; ``payment`` is the lead's.
+        payment: Payment | None = next(
+            (p for p in ticket_group.lock_payments(ticket) if p.ticket_id == ticket.pk), None
         )
         current = Ticket.objects.filter(pk=ticket.pk).first()
         if current is None:  # a reclaim deleted the ticket while we waited on the Payment lock
@@ -402,14 +409,7 @@ def cancel_ticket_by_user(
         locked_ticket: Ticket | None = None
         try:
             with transaction.atomic():
-                locked_tickets = ticket_service.lock_tier_then_ticket(
-                    Ticket.objects.filter(pk=ticket.pk).select_related("tier", "event__organization")
-                )
-                if not locked_tickets:  # a ticket with no Payment can be deleted by a cascade meanwhile
-                    raise CancellationBlocked(CancellationBlockReason.ALREADY_CANCELLED)
-                locked_ticket = locked_tickets[0]
-                _raise_if_not_cancellable(locked_ticket)
-                _finalize_cancellation(locked_ticket, user, reason, now, actual_refund_amount, quote.currency)
+                locked_ticket = _lock_and_finalize(ticket, user, reason, now, actual_refund_amount, quote.currency)
         except CancellationBlocked as exc:
             if refund_status is None:
                 raise
@@ -429,6 +429,20 @@ def cancel_ticket_by_user(
         currency=quote.currency,
         refund_status=refund_status,
     )
+
+
+def _lock_and_finalize(
+    ticket: Ticket, user: t.Any, reason: str, now: datetime, refund_amount: Decimal, currency: str
+) -> Ticket:
+    """Lock the tier and the whole group, re-check it and cancel it; return the locked lead (#1770 for a group)."""
+    locked_ticket, companions = ticket_group.split(
+        ticket_group.lock_members(ticket, "tier", "event__organization"), ticket
+    )
+    if locked_ticket is None:  # a ticket with no Payment can be deleted by a cascade meanwhile
+        raise CancellationBlocked(CancellationBlockReason.ALREADY_CANCELLED)
+    _raise_if_not_cancellable(locked_ticket)
+    _finalize_cancellation(locked_ticket, user, reason, now, refund_amount, currency, companions)
+    return locked_ticket
 
 
 def _raise_if_not_cancellable(ticket: Ticket) -> None:
@@ -486,8 +500,13 @@ def _finalize_cancellation(
     now: datetime,
     refund_amount: Decimal,
     currency: str,
+    companions: list[Ticket] | None = None,
 ) -> None:
-    """Mutate ticket + tier rows for a confirmed cancellation (inside the caller's txn)."""
+    """Mutate ticket + tier rows for a confirmed cancellation (inside the caller's txn).
+
+    ``companions`` are the locked other members of a group (#1770): they are cancelled with the lead and give
+    their places back with it. The refund, the discount use and the cancellation events of the money are the lead's.
+    """
     # Set pre-save hints used by the TICKET_CANCELLED notification signal handler
     # so the user sees the refund amount in the same notification that announces
     # the cancellation (rather than only later via TICKET_REFUNDED on webhook).
@@ -500,10 +519,14 @@ def _finalize_cancellation(
         locked_ticket._refund_amount = str(refund_amount)  # type: ignore[attr-defined]
         locked_ticket._refund_currency = currency  # type: ignore[attr-defined]
 
-    from events.service.ticket_service import record_offline_payment_kept
-
     record_offline_payment_kept(locked_ticket)
     was_pending = locked_ticket.status == Ticket.TicketStatus.PENDING
+    # Before the lead's save: it releases the buyer's potluck claims, judged from the buyer's other tickets.
+    cancelled_companions = ticket_group.cancel_companions(
+        companions or [], cancelled_by=user, source=CancellationSource.USER, reason=reason or "", now=now
+    )
+    released = 1 + cancelled_companions
+    locked_ticket._companions_cancelled = cancelled_companions  # type: ignore[attr-defined]  # the waitlist signal reads it
     locked_ticket.status = Ticket.TicketStatus.CANCELLED
     locked_ticket.cancelled_at = now
     locked_ticket.cancelled_by = user
@@ -520,9 +543,7 @@ def _finalize_cancellation(
         ]
     )
 
-    TicketTier.objects.filter(pk=locked_ticket.tier_id, quantity_sold__gt=0).update(
-        quantity_sold=F("quantity_sold") - 1
-    )
+    ticket_group.release_places(locked_ticket.tier_id, released)
     if was_pending:
         # Unfinished checkout: give the code's use back (after the tier lock). A confirmed ticket keeps it.
         discount_code_service.release_discount_uses([locked_ticket.discount_code_id])

@@ -357,7 +357,7 @@ def test_refund_paths_raise_already_cancelled_when_the_ticket_vanished(
     paid_ticket: Ticket, organization_owner_user: RevelUser
 ) -> None:
     """A reclaim can delete the ticket while the caller waits on the Payment lock: refuse, do not IndexError."""
-    with patch("events.service.ticket_service.lock_tier_then_ticket", return_value=[]):
+    with patch("events.service.ticket_group.lock_tier_then_ticket", return_value=[]):
         with pytest.raises(TicketAlreadyCancelledError):
             refund_service.admin_cancel_ticket(
                 paid_ticket, cancelled_by=organization_owner_user, reason="x", refund_amount=Decimal("0.00")
@@ -404,7 +404,7 @@ def test_user_cancel_blocks_when_a_ticket_without_payment_vanishes_under_the_loc
     from events.service.cancellation_service import CancellationBlocked
 
     Payment.objects.filter(ticket=paid_ticket).delete()
-    with patch("events.service.ticket_service.lock_tier_then_ticket", return_value=[]):
+    with patch("events.service.ticket_group.lock_tier_then_ticket", return_value=[]):
         with pytest.raises(CancellationBlocked) as exc_info:
             cancel_ticket_by_user(paid_ticket, paid_ticket.user, reason="", now=timezone.now())
     assert exc_info.value.reason == CancellationBlockReason.ALREADY_CANCELLED

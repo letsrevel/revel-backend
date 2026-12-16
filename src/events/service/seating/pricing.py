@@ -219,6 +219,8 @@ def should_stamp_price_paid(
     - **Comp** — a giveaway is ``0.00``, whatever the seat is worth.
     - **Category-priced tier** — the seat's price, not the tier's flat one, and it must
       survive a later repricing.
+    - **Group tier** (``people_per_ticket`` > 1, #1770) — the lead ticket carries the group price
+      and every companion ticket ``0.00``, so a NULL would count ``tier.price`` once per person.
 
     Otherwise leave it NULL: a plain purchase on a flat tier (``tier.price`` stands) and
     every online row. The online carve-out is **permanent** (decision on #758, option a):
@@ -254,7 +256,9 @@ def should_stamp_price_paid(
     """
     # Truthiness, not parse_price_map: identical on every value the field can legally
     # hold, and this must not start raising on a legacy malformed map at checkout time.
-    return pwyc_amount is not None or has_discount or is_comp or bool(tier.category_prices)
+    return (
+        pwyc_amount is not None or has_discount or is_comp or bool(tier.category_prices) or tier.people_per_ticket > 1
+    )
 
 
 def price_paid_is_admin_entered(tier: "TicketTier") -> bool:
@@ -342,6 +346,11 @@ def build_batch_pricing(
         pwyc_amount: The buyer's chosen pay-what-you-can amount, if any.
         discount_code: An already-validated discount code, if any.
 
+    On a group tier (``people_per_ticket`` N > 1, #1770) the cart holds one line per
+    person, grouped in chunks of N. The first line of each chunk (the lead) carries the
+    group price (PWYC amount or discounted tier price) and the other N - 1 lines are
+    ``0.00``, so the totals are per group. Group tiers have no seats or category prices.
+
     Returns:
         The per-ticket vector and its total.
 
@@ -349,9 +358,10 @@ def build_batch_pricing(
         HttpError: 400, when any seat is painted into a category the tier does not
             price — see :func:`resolve_seat_price`.
     """
+    size = tier.people_per_ticket
     if pwyc_amount is not None:
-        lines = [TicketPrice(unit_price=pwyc_amount, discount_amount=ZERO) for _ in seats]
-        return BatchPricing(lines=lines, total=sum((line.unit_price for line in lines), ZERO))
+        lines = _zero_companions([TicketPrice(unit_price=pwyc_amount, discount_amount=ZERO) for _ in seats], size)
+        return BatchPricing(lines=lines, total=_total(lines))
 
     price_map = parse_price_map(tier.category_prices)
     lines = []
@@ -366,4 +376,18 @@ def build_batch_pricing(
         unit_price = min(online_quote_floor(discounted, tier.payment_method), base_price).quantize(Decimal("0.01"))
         lines.append(TicketPrice(unit_price=unit_price, discount_amount=base_price - unit_price))
 
-    return BatchPricing(lines=lines, total=sum((line.unit_price for line in lines), ZERO))
+    lines = _zero_companions(lines, size)
+    return BatchPricing(lines=lines, total=_total(lines))
+
+
+def _total(lines: list[TicketPrice]) -> Decimal:
+    return sum((line.unit_price for line in lines), ZERO)
+
+
+def _zero_companions(lines: list[TicketPrice], size: int) -> list[TicketPrice]:
+    """Zero every line that is not the first of its group of ``size`` (no-op for ``size`` 1)."""
+    if size <= 1:
+        return lines
+    return [
+        line if i % size == 0 else TicketPrice(unit_price=ZERO, discount_amount=ZERO) for i, line in enumerate(lines)
+    ]

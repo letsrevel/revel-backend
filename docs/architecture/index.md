@@ -34,6 +34,7 @@ graph LR
 | [Recurring Series](recurring-series.md) | Event series templates and generated occurrences |
 | [Advanced Waitlist](waitlist.md) | Batched, time-limited offers with reserved capacity for waitlist members |
 | [Series Passes](series-passes.md) | Season tickets covering every event in a series, with pro-rata pricing |
+| [Group Tickets](group-tickets.md) | One ticket for N people: one ticket for the user, money on the lead, places vs groups, cancel and whole-group check-in |
 | [Protected Files](protected-files.md) | HMAC-signed URLs with Caddy (and why not S3) |
 | [Scheduled Announcements](scheduled-announcements.md) | Organizer announcements queued for later delivery |
 | [Notifications](notifications.md) | Multi-channel delivery: in-app, email, Telegram |

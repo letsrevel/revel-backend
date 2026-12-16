@@ -9,8 +9,30 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- **Group tickets**: a ticket tier can set "people per ticket" (1 to 20), so one ticket admits a group with one price and N places, and the whole group is checked in with one scan (#1770).
+  - Tier capacity and the event's per-user limit count places, the tier's per-user limit counts groups, and the event's limit must be at least the group size (#1770).
+  - A group is bought, cancelled, refunded and checked in as one ticket. It is one ticket in My tickets, the event status, the checkout responses, the admin ticket list, the wallet pass and the PDF (#1770).
+  - The ticket responses carry `group_size` (the people admitted) and `group_members` (the other people, with their names) (#1770).
+  - A scan of the group ticket checks in the whole group, and a second scan says when the group came in. A price typed at the door is the group total (#1770).
+  - A tier can set "require guest names", so every companion needs a name at checkout (#1770).
+  - A group gets one invoice line and one purchase email (#1770).
+  - The purchase emails, the payment confirmation and the "ticket confirmed" email say it is a group ticket for N people. They name the other people when names were given (#1770).
+  - The `ticket.sold` webhook counts a group as one ticket and has a new `places` field with the people admitted. The `ticket.cancelled` webhook is sent once per group and carries `group_size` (#1770).
+  - The attendee export has a Group column, with one row for each person (#1770).
+  - Group tiers do not work with assigned seating, category prices, series pass links, day memberships or the box office, and the group size changes only before the first sale (#1770).
+  - Waitlists are not supported yet for group tickets: an event cannot have a group tier and an open waitlist at once (#1770).
+- Deploy note: the migration only adds columns, and after an image rollback to the previous release the old code can cancel one ticket of a group on its own, which is accepted (#1770).
+- API note: the frontend must run `pnpm generate:api` for the new tier fields `people_per_ticket`, `require_guest_names` and `groups_available`, and the ticket fields `group_size` and `group_members` (#1770).
+
+### Changed
+
+- The passive waitlist "spot available" notice now counts places (people) instead of distinct buyers, so it also fires when a buyer with several tickets or a group cancels on a full event (#1770).
+
 ### Fixed
 
+- An offline refund no longer sends the waitlist "spot available" notice a second time (#1770).
 - `GET /dashboard/events` with `include_past=true` now returns past events too. The MCP tool `list_my_events` inherits the fix (#1914).
 
 ## [3.19.1] - 2026-12-16

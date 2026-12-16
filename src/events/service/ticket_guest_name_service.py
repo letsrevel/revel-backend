@@ -28,8 +28,14 @@ def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
     name = guest_name.strip()
     if ticket.status in (Ticket.TicketStatus.CHECKED_IN, Ticket.TicketStatus.CANCELLED):
         raise HttpError(409, str(_("This ticket can no longer be renamed.")))
-    if not name and ticket.event.require_ticket_names:
-        raise HttpError(400, str(_("This event requires a name on every ticket.")))
+    if not name:
+        # A companion of a group (#1770) follows the tier's flag, as at checkout; a lead or a single ticket
+        # follows the event's rule.
+        if ticket.is_group_companion:
+            if ticket.tier.require_guest_names:
+                raise HttpError(400, str(_("This ticket tier requires a name for every person in the group.")))
+        elif ticket.event.require_ticket_names:
+            raise HttpError(400, str(_("This event requires a name on every ticket.")))
     if name == ticket.guest_name:
         # No-op rename: saving would bump updated_at and needlessly invalidate the
         # cached PDF/pkpass (see the update_fields note below).

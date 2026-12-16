@@ -29,7 +29,7 @@ The bootstrap command creates:
 - **2 Organizations** with different visibility settings
 - **13 Users** with varied roles and relationships
 - **15 Tags** for categorization
-- **12 Events** covering diverse scenarios
+- **14 Events** covering diverse scenarios (one with group tickets)
 - **2 Event Series** for recurring events
 - **Multiple Ticket Tiers** with different pricing strategies
 - **12 Potluck Items** for community events
@@ -334,6 +334,26 @@ All users have the password: `password123`
 - **User Relationships:**
   - 3 waitlist entries (attendee_3, attendee_4, invited_user)
 - **Purpose:** Testing sold-out event and waitlist functionality
+
+### 13. Candlelight Supper & Dance for Couples (Group Tickets)
+- **Organization:** Revel Events Collective
+- **Slug:** `candlelight-supper-dance-couples`
+- **Type:** Public
+- **Status:** Open
+- **Location:** Vienna, Austria
+- **Start:** +21 days from now, 19:00
+- **Duration:** 5 hours
+- **Requires Ticket:** Yes
+- **Max Attendees:** 80 · **Max per user:** 8 places
+- **Tags:** food, music, social
+- **Ticket Tiers** (one ticket admits the whole group; capacity counts people):
+  - Couple (2 people) (free) - 2 people per ticket, guest names required
+  - Table for Four (€120 per table, bank transfer) - 4 people per ticket
+  - Pay What You Can (Pair) (€20-€100 per pair, online) - 2 people per ticket
+  - Single Ticket (€35, online) - 1 person, for contrast
+- **User Relationships:**
+  - 1 active couple ticket (attendee_2, Hannah Attendee) with the companion "Sam Partner"
+- **Purpose:** Testing group tickets (#1770): checkout with companion names, one ticket in My tickets, whole-group check-in
 
 ---
 

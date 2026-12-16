@@ -165,6 +165,9 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
         return IntegrationErrorCode.TIER_PURCHASE_RESTRICTED, _(
             "Tiers limited to members, invitees or non-members cannot be listed externally."
         )
+    # A sale on the external platform is one person per ticket and creates no group.
+    if tier.people_per_ticket > 1:
+        return IntegrationErrorCode.TIER_GROUP, _("Group tickets cannot be listed externally.")
     if tier.seat_assignment_mode != TicketTier.SeatAssignmentMode.NONE:
         return IntegrationErrorCode.TIER_SEATED, _("Seated tiers cannot be listed externally.")
     if tier.payment_method not in (TicketTier.PaymentMethod.ONLINE, TicketTier.PaymentMethod.FREE):

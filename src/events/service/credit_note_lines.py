@@ -119,6 +119,8 @@ def credit_lines_for_payments(
     exempt_only = _exempt_only(invoice_lines, reverse_charge)
     items: list[InvoiceLineItemDict] = []
     for payment in payments:
+        if payment.ticket.is_group_companion:  # the invoice has one line per group (#1770)
+            continue
         if line := by_payment.get(str(payment.id)):
             items.append(_credit_line(line, line["description"], None, reverse_charge, out_of_scope))
             continue
@@ -145,6 +147,8 @@ def credit_lines_for_refunds(
     items: list[InvoiceLineItemDict] = []
     for row in refund_rows:
         payment = row.payment
+        if payment.ticket.is_group_companion:  # the invoice has one line per group (#1770)
+            continue
         before = refunded.get(payment.id, ZERO)
         refunded[payment.id] = after = before + row.amount
         line = by_payment.get(str(payment.id))

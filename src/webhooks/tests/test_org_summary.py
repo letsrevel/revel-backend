@@ -247,6 +247,27 @@ def test_figures_match_direct_queries_and_exclude_other_orgs(org: Organization, 
     assert not org_summary.is_empty(summary)
 
 
+def test_a_group_ticket_is_one_ticket_sold_but_all_its_people_attend(org: Organization) -> None:
+    """``tickets_sold`` counts a group once (its lead); ``attending`` still counts every person (#1770)."""
+    event = make_event(org, start=NOW + datetime.timedelta(days=2))
+    tier = make_tier(event)
+    buyer = make_user()
+    lead = Ticket.objects.create(event=event, user=buyer, tier=tier, guest_name="L")
+    Ticket.objects.filter(pk=lead.pk).update(group_id=lead.pk)
+    for name in ("B", "C"):
+        Ticket.objects.create(event=event, user=buyer, tier=tier, guest_name=name, group_id=lead.pk)
+    single = make_ticket(event, INSIDE)
+    for ticket in Ticket.objects.filter(event=event):
+        stamp(ticket, INSIDE)
+
+    summary = org_summary.build_org_summary(org, START, END, NOW)
+
+    assert Ticket.objects.filter(event=event).count() == 4
+    assert summary.tickets_sold == 2
+    assert [(e.name, e.attending) for e in summary.upcoming] == [(event.name, 4)]
+    assert single.group_id is None
+
+
 def test_event_cancellations_count_only_the_sweep_inside_the_window(org: Organization, other_org: Organization) -> None:
     event = make_event(org)
     cancelled = Ticket.TicketStatus.CANCELLED

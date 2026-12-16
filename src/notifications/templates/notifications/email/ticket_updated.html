@@ -13,7 +13,9 @@
 
     <div class="card card--warning">
         <h3 style="margin-top: 0;">{% trans "Updated Ticket Information" %}</h3>
-        <div class="info-row"><span class="label">{% trans "Tier:" %}</span> {{ context.tier_name }}</div>
+        <div class="info-row"><span class="label">{% trans "Tier:" %}</span> {{ context.tier_name }}</div>{% if context.group_size %}
+    <div class="info-row">{% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people.{% endblocktranslate %}</div>
+    {% if context.group_member_names %}<div class="info-row"><span class="label">{% trans "Other people:" %}</span> {{ context.group_member_names|join:", " }}</div>{% endif %}{% endif %}
         <div class="info-row"><span class="label">{% trans "Status:" %}</span> {{ context.ticket_status }}</div>
         <div class="info-row"><span class="label">{% trans "Ticket ID:" %}</span> <code>{{ context.ticket_id }}</code></div>
     </div>

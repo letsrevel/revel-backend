@@ -159,6 +159,7 @@ class TicketAdmin(
     readonly_fields = [
         "id",
         "holder_email",  # written only by the account erasure (#1476)
+        "group_id",  # set by the group checkout (#1770)
         "checked_in_at",
         "checked_in_by",
         "price_paid",
@@ -180,8 +181,19 @@ class TicketAdmin(
     ]
     date_hierarchy = "created_at"
 
+    def get_form(self, request: HttpRequest, obj: t.Any = None, change: bool = False, **kwargs: t.Any) -> t.Any:
+        """A group (#1770) has one owner: disable ``user`` on every member, like ``create_only_fields``.
+
+        Disabled, not read-only, so the field stays on the form and its unique constraints are still checked.
+        ``status`` is create-only for every ticket already.
+        """
+        form = super().get_form(request, obj, change=change, **kwargs)
+        if obj is not None and obj.group_id is not None and "user" in form.base_fields:
+            form.base_fields["user"].disabled = True
+        return form
+
     fieldsets = [
-        (None, {"fields": ["id", "event", "user", "guest_name", "holder_email", "status", "tier"]}),
+        (None, {"fields": ["id", "event", "user", "guest_name", "holder_email", "status", "tier", "group_id"]}),
         ("Seating", {"fields": ["venue", "sector", "seat"]}),
         (
             "Payment & Discounts",
