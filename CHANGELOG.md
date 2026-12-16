@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.20.2] - 2026-12-17
+
 ### Changed
 
 - Staff notifications about one event now go only to staff who hold the required permission for that event. An event-level permission override now decides, in both directions; before, only the default permissions counted (#1913).
