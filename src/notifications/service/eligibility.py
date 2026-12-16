@@ -4,6 +4,7 @@ This module contains functions for checking user participation in events/organiz
 and determining which users should receive specific notification types.
 """
 
+import typing as t
 from uuid import UUID
 
 from django.db.models import Q, QuerySet
@@ -578,18 +579,24 @@ def get_organization_staff_with_permission(
     organization_id: UUID,
     permission: str,
     event_id: UUID | None = None,
+    *,
+    event_ids: t.Collection[UUID] = (),
 ) -> QuerySet[RevelUser]:
     """Get staff members and owners with a specific permission for an organization.
 
     Owners always have all permissions. Without ``event_id``, staff are filtered by the
     ``default`` map of their stored permissions. With ``event_id``, each staff member's
     effective permission for that event decides (an event override replaces ``default``),
-    by the same rule as ``OrganizationStaff.has_permission`` (#1913).
+    by the same rule as ``OrganizationStaff.has_permission`` (#1913). With ``event_ids``
+    (one notification about several events), a staff member needs the permission on every
+    one of them.
 
     Args:
         organization_id: The organization ID
         permission: The permission string to check (e.g., "evaluate_questionnaire")
         event_id: The event the notification is about, or None for an org-wide notification
+        event_ids: The events a notification about several events covers. Ignored when
+            ``event_id`` is given.
 
     Returns:
         QuerySet of users with the specified permission, with notification preferences prefetched
@@ -597,7 +604,8 @@ def get_organization_staff_with_permission(
     # Owners always have all permissions
     owners_q = Q(owned_organizations=organization_id)
 
-    if event_id is None:
+    scoped_ids = {event_id} if event_id is not None else set(event_ids)
+    if not scoped_ids:
         # Uses JSONField lookup to check permissions.default.{permission} = true
         staff_q = Q(
             organization_staff_memberships__organization_id=organization_id,
@@ -606,7 +614,11 @@ def get_organization_staff_with_permission(
     else:
         # One query over the org's staff rows; the override rule is resolved in Python.
         staff_rows = OrganizationStaff.objects.filter(organization_id=organization_id).only("user_id", "permissions")
-        allowed_ids = [row.user_id for row in staff_rows if row.has_permission(permission, str(event_id))]
+        allowed_ids = [
+            row.user_id
+            for row in staff_rows
+            if all(row.has_permission(permission, str(scoped_id)) for scoped_id in scoped_ids)
+        ]
         staff_q = Q(id__in=allowed_ids)
 
     return RevelUser.objects.filter(owners_q | staff_q).select_related("notification_preferences").distinct()
@@ -617,6 +629,7 @@ def get_staff_for_notification(
     notification_type: NotificationType,
     *,
     event_id: UUID | None = None,
+    event_ids: t.Collection[UUID] = (),
 ) -> QuerySet[RevelUser]:
     """Get staff members eligible to receive a specific notification type.
 
@@ -629,6 +642,8 @@ def get_staff_for_notification(
         notification_type: The type of notification being sent
         event_id: The event the notification is about. When given, event-level permission
             overrides decide who receives it (#1913).
+        event_ids: The events a notification about several events covers. A staff member
+            needs the permission on every one of them. Ignored when ``event_id`` is given.
 
     Returns:
         QuerySet of eligible users with notification preferences prefetched
@@ -636,6 +651,8 @@ def get_staff_for_notification(
     required_permission = NOTIFICATION_REQUIRED_PERMISSIONS.get(notification_type)
 
     if required_permission:
-        return get_organization_staff_with_permission(organization_id, required_permission, event_id)
+        return get_organization_staff_with_permission(
+            organization_id, required_permission, event_id, event_ids=event_ids
+        )
 
     return get_organization_staff_and_owners(organization_id)
