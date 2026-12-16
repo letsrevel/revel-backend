@@ -373,7 +373,10 @@ class TestRecipients:
     def test_digest_locks_the_organization_row(
         self, organization: Organization, sale: t.Callable[..., Payment]
     ) -> None:
-        """The owner and staff reads happen under an org row lock, so a transfer cannot split them (#1913)."""
+        """The owner and staff reads happen under an org row lock, so a transfer cannot split them (#1913).
+
+        The organization is locked before the documents: the order an organization delete uses.
+        """
         _ready_in(organization, "BE")
         sale(_business("BE0123456789"))
         generate_attendee_invoice("cs_test_123")
@@ -381,10 +384,21 @@ class TestRecipients:
         with CaptureQueriesContext(connection) as queries:
             notify_skipped_documents()
 
-        assert any(
-            re.search(r'FROM "events_organization".*FOR NO KEY UPDATE', q["sql"], re.DOTALL)
-            for q in queries.captured_queries
-        )
+        sqls = [q["sql"] for q in queries.captured_queries]
+        org_locks = [
+            i
+            for i, sql in enumerate(sqls)
+            if re.search(r'FROM "events_organization".*FOR NO KEY UPDATE', sql, re.DOTALL)
+        ]
+        doc_locks = [
+            i
+            for i, sql in enumerate(sqls)
+            if re.search(
+                r'FROM "events_skippedfiscaldocument".*FOR UPDATE OF "events_skippedfiscaldocument"', sql, re.DOTALL
+            )
+        ]
+        assert org_locks and doc_locks
+        assert org_locks[0] < doc_locks[0]
 
     def test_a_muted_type_is_not_sent(
         self, organization: Organization, organization_owner_user: RevelUser, sale: t.Callable[..., Payment]

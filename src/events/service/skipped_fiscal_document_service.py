@@ -215,6 +215,12 @@ def notify_skipped_documents() -> int:
     notified = 0
     for org_id in org_ids:
         with transaction.atomic():
+            # Lock the organization row so an ownership transfer cannot commit between the owner
+            # and the staff reads of the digest (#1913). Organization before documents, the order
+            # an organization delete uses; NO KEY UPDATE does not block FK inserts.
+            organization = Organization.objects.select_for_update(no_key=True).filter(pk=org_id).first()
+            if organization is None:  # Deleted since the id list was read.
+                continue
             docs = list(
                 SkippedFiscalDocument.objects.select_for_update(skip_locked=True, of=("self",))
                 .select_related("event")
@@ -223,9 +229,6 @@ def notify_skipped_documents() -> int:
             )
             if not docs:
                 continue
-            # Lock the organization row so an ownership transfer cannot commit between the owner
-            # and the staff reads of the digest (#1913). NO KEY UPDATE does not block FK inserts.
-            organization = Organization.objects.select_for_update(no_key=True).get(pk=org_id)
             _send_digest(organization, docs)
             SkippedFiscalDocument.objects.filter(pk__in=[doc.pk for doc in docs]).update(notified_at=timezone.now())
         notified += 1
