@@ -433,6 +433,7 @@ def send_payment_disputed(*, dispute: Dispute, outcome: str) -> None:
         context=context,
         sender=send_payment_disputed,
         # A series-pass charge spans several events: staff need the permission on each (#1913).
+        # ponytail: the live payments only; a deleted paid ticket drops its event (#1924).
         event_ids=set(dispute.linked_payments().values_list("ticket__event_id", flat=True)),
     )
     logger.info(

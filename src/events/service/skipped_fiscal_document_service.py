@@ -250,9 +250,12 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
     base = SiteSettings.get_solo().frontend_base_url
     admin = f"{base}/org/{organization.slug}/admin"
     permission = NOTIFICATION_REQUIRED_PERMISSIONS[NotificationType.FISCAL_DOCUMENT_SKIPPED]
-    covered = _covered_events(docs)
-    # A document that covers one event other than its stored one is shown under that event.
-    single = {pk: next(iter(ids)) for pk, ids in covered.items() if len(ids) == 1}
+    payment_events = _payment_events(docs)
+    # Staff need the permission on the payments' events AND the stored event, so a label that falls
+    # back to the stored event always names an event the recipient holds.
+    covered = {doc.pk: payment_events[doc.pk] | ({doc.event_id} if doc.event_id else set()) for doc in docs}
+    # A document whose payments are all on one event other than its stored one is shown under that event.
+    single = {pk: next(iter(ids)) for pk, ids in payment_events.items() if len(ids) == 1}
     names = dict(Event.objects.filter(id__in=set(single.values())).values_list("id", "name"))
     labels = {pk: (event_id, names.get(event_id, "")) for pk, event_id in single.items()}
 
@@ -294,23 +297,21 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
         )
 
 
-def _covered_events(docs: list[SkippedFiscalDocument]) -> dict[t.Any, set[UUID]]:
-    """The events each document covers: those of all its payments (#1913).
+def _payment_events(docs: list[SkippedFiscalDocument]) -> dict[t.Any, set[UUID]]:
+    """The events of each document's payments (#1913).
 
     A series-pass document spans several events, and a credit note covers only its refunded
-    payments, while ``event`` holds one event copied from the first payment. With no payment
-    event left, the stored event counts; with none at all, the set is empty.
+    payments, while ``event`` holds one event copied from the source's first payment.
     """
-    covered: dict[t.Any, set[UUID]] = defaultdict(set)
+    # ponytail: read from the live payments; a deleted paid ticket takes its Payment (and its event) with
+    # it. Upgrade: snapshot the covered event ids when the document is recorded (#1924).
+    events: dict[t.Any, set[UUID]] = defaultdict(set)
     for doc_pk, event_id in SkippedFiscalDocument.objects.filter(pk__in=[doc.pk for doc in docs]).values_list(
         "pk", "payments__ticket__event_id"
     ):
         if event_id is not None:
-            covered[doc_pk].add(event_id)
-    for doc in docs:
-        if not covered[doc.pk] and doc.event_id is not None:
-            covered[doc.pk].add(doc.event_id)
-    return covered
+            events[doc_pk].add(event_id)
+    return events
 
 
 def _staff_document_groups(
@@ -321,8 +322,8 @@ def _staff_document_groups(
 ) -> dict[tuple[int, ...], list["RevelUser"]]:
     """Group the non-owner staff by the indexes of the documents they may see (#1913).
 
-    A staff member needs the permission on every event a document covers. A document whose
-    events are gone follows the default map.
+    A staff member needs the permission on every event a document covers (its payments' events
+    and its stored event). A document with no event left follows the default map.
     """
 
     def may_see(row: OrganizationStaff, doc: SkippedFiscalDocument) -> bool:

@@ -226,7 +226,7 @@ notification only when they hold its required permission:
   member needs the permission on every one of them.
 - The skipped-fiscal-document digest is filtered per staff member: it lists only the documents of
   events where their effective `manage_tickets` is on. A document covers the events of all its
-  payments, and the staff member needs the permission on each. The owner gets every document.
+  payments and its stored event, and the staff member needs the permission on each. The owner gets every document.
 - For an organization-wide notification, the `default` map decides.
 - RSVP notifications need `invite_to_event`. Follower notifications need `manage_members`.
 

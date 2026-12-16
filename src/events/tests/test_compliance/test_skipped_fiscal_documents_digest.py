@@ -375,21 +375,28 @@ class TestRecipients:
         organization: Organization,
         event: Event,
         organization_staff_user: RevelUser,
+        public_user: RevelUser,
         member_user: RevelUser,
     ) -> None:
-        """A credit note for event B of an invoice stored under event A names and links B (#1913)."""
+        """A credit note for event B of an invoice stored under event A names and links B (#1913).
+
+        Staff need the permission on B and on the stored A: the label then never names an event
+        the recipient lacks, and a lost payment link cannot drop the stored event.
+        """
         other = Event.objects.create(
             organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
         )
         other_tier = TicketTier.objects.create(event=other, name="Other Tier", price=Decimal("10.00"), currency="EUR")
-        OrganizationStaff.objects.create(
-            organization=organization,
-            user=organization_staff_user,
-            permissions=PermissionsSchema(
-                default=PermissionMap(manage_tickets=False),
-                event_overrides={other.id: PermissionMap(manage_tickets=True)},
-            ).model_dump(mode="json"),
-        )
+        on_b = {other.id: PermissionMap(manage_tickets=True)}
+        on_a_and_b = {event.id: PermissionMap(manage_tickets=True), other.id: PermissionMap(manage_tickets=True)}
+        for user, overrides in ((public_user, on_b), (organization_staff_user, on_a_and_b)):
+            OrganizationStaff.objects.create(
+                organization=organization,
+                user=user,
+                permissions=PermissionsSchema(
+                    default=PermissionMap(manage_tickets=False), event_overrides=overrides
+                ).model_dump(mode="json"),
+            )
         doc = SkippedFiscalDocument.objects.create(
             kind=SkippedFiscalDocument.Kind.CREDIT_NOTE,
             reason_code=SkippedFiscalDocument.ReasonCode.choices[0][0],
@@ -409,6 +416,7 @@ class TestRecipients:
         notify_skipped_documents()
 
         by_user = {d.user_id: d.context for d in _digests()}
+        assert public_user.id not in by_user  # B only: the stored event A is missing
         (item,) = by_user[organization_staff_user.id]["items"]
         assert item["event_name"] == "Other Event"
         assert item["tickets_url"].endswith(f"/admin/events/{other.id}/tickets")
