@@ -394,6 +394,8 @@ def _send_ticket_cancelled_notifications(ticket: Ticket, old_status: str) -> Non
         ticket: The ticket being cancelled
         old_status: The previous ticket status
     """
+    if ticket.is_group_companion:
+        return  # One cancellation per group, sent for the lead (#1770)
     base_context = _build_ticket_updated_context(ticket, old_status)
     context = {
         **base_context,

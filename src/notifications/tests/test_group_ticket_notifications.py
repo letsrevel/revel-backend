@@ -3,7 +3,7 @@
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.template.loader import render_to_string
@@ -14,6 +14,8 @@ from events.models import Event, Organization, Payment, Ticket, TicketTier
 from events.schema import TicketPurchaseItem
 from events.service import guest as guest_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
+from events.service.stripe_webhooks import StripeEventHandler
+from events.tests.test_service.group_ticket_helpers import make_event, make_tier
 from notifications.enums import NotificationType
 from notifications.signals.payment import _send_payment_confirmation
 from notifications.signals.ticket import (
@@ -245,3 +247,50 @@ class TestTelegramTruncation:
         cut = truncate_telegram_html(message, 400, "…")
         assert len(message) > 400
         assert must_survive in cut
+
+
+class TestGroupCancelledOnce:
+    """A cancelled group sends one TICKET_CANCELLED to the buyer and one STAFF_TICKET_CANCELLED to staff (#1770)."""
+
+    def test_canceled_payment_intent_notifies_once_per_group(
+        self,
+        organization: Organization,
+        member_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
+    ) -> None:
+        """The webhook saves every ticket of the intent; only the lead's save may notify."""
+        event = make_event(organization)
+        tier = make_tier(event, TicketTier.PaymentMethod.ONLINE, size=4, total_quantity=40)
+        result = BatchTicketService(event, tier, member_user).create_batch(
+            items=[TicketPurchaseItem(guest_name=f"P{i}") for i in range(4)]
+        )
+        assert isinstance(result, tuple)
+        tickets, reservation_id = result
+        Payment.objects.filter(reservation_id=reservation_id).update(stripe_payment_intent_id="pi_group_gone")
+        webhook = MagicMock()
+        webhook.data.object = {"id": "pi_group_gone"}
+        webhook.__iter__.return_value = iter({}.items())
+
+        with (
+            patch("notifications.signals.ticket.notify_org_staff") as staff_mock,
+            patch("notifications.signals.ticket.notification_requested.send") as send_mock,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            StripeEventHandler(webhook).handle_payment_intent_canceled(webhook)
+
+        assert set(Ticket.objects.filter(pk__in=[tk.pk for tk in tickets]).values_list("status", flat=True)) == {
+            Ticket.TicketStatus.CANCELLED
+        }
+        buyer_calls = [
+            c for c in send_mock.call_args_list if c.kwargs["notification_type"] == NotificationType.TICKET_CANCELLED
+        ]
+        staff_calls = [
+            c
+            for c in staff_mock.call_args_list
+            if c.kwargs["notification_type"] == NotificationType.STAFF_TICKET_CANCELLED
+        ]
+        assert len(buyer_calls) == 1
+        assert len(staff_calls) == 1
+        lead = next(tk for tk in tickets if tk.pk == tk.group_id)
+        assert buyer_calls[0].kwargs["user"] == member_user
+        assert buyer_calls[0].kwargs["context"]["ticket_id"] == str(lead.pk)
