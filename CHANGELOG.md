@@ -33,6 +33,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - An offline refund no longer sends the waitlist "spot available" notice a second time (#1770).
+- `GET /dashboard/events` with `include_past=true` now returns past events too. The MCP tool `list_my_events` inherits the fix (#1914).
 
 ## [3.19.1] - 2026-12-16
 
