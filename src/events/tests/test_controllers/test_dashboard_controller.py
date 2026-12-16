@@ -67,6 +67,27 @@ def test_dashboard_events_default_filters(dashboard_client: Client, dashboard_se
     assert names == expected_names
 
 
+def test_dashboard_events_include_past(dashboard_client: Client, dashboard_setup: dict[str, t.Any]) -> None:
+    """include_past=true also returns events that ended before today (#1914); the default hides them."""
+    now = timezone.now()
+    past = Event.objects.create(
+        organization=dashboard_setup["orgs"]["owner"],
+        name="Months Ago",
+        slug="months-ago",
+        status="open",
+        start=now - timedelta(days=90),
+        end=now - timedelta(days=90) + timedelta(hours=2),
+    )
+    url = reverse("api:dashboard_events")
+
+    default_ids = {e["id"] for e in dashboard_client.get(url).json()["results"]}
+    assert str(past.id) not in default_ids
+
+    response = dashboard_client.get(url, {"include_past": "true"})
+    assert response.status_code == 200
+    assert str(past.id) in {e["id"] for e in response.json()["results"]}
+
+
 def test_dashboard_events_filter_requires_ticket(dashboard_client: Client, dashboard_setup: dict[str, t.Any]) -> None:
     """Test filtering dashboard events by requires_ticket."""
     # All events in dashboard_setup have requires_ticket=True (model default).

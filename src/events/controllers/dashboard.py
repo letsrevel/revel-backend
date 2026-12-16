@@ -94,15 +94,16 @@ class DashboardController(UserAwareController):
         """View upcoming events for your dashboard filtered by your relationship to them.
 
         Filter by: events you're organizing, attending (RSVP'd or have tickets), invited to, or have
-        requested invitations to. Only shows future events you have permission to view. Use this to
-        display "My Events" sections in the UI.
+        requested invitations to. Shows only future events you have permission to view, unless
+        `include_past` is true. Use this to display "My Events" sections in the UI.
         """
         # Get base queryset of user-related events
         qs = self.get_user_related_events(params, include_past=include_past)
 
-        # Filter to upcoming events only
-        today = timezone.localdate()
-        qs = qs.filter(Q(start__date__gte=today) | Q(start__isnull=True))
+        # Filter to upcoming events only, unless the caller asks for past ones too
+        if not include_past:
+            today = timezone.localdate()
+            qs = qs.filter(Q(start__date__gte=today) | Q(start__isnull=True))
 
         # No .distinct() needed - get_user_related_events already filters by unique IDs
         return qs.order_by(order_by)

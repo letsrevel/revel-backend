@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /dashboard/events` with `include_past=true` now returns past events too. The MCP tool `list_my_events` inherits the fix (#1914).
+
 ## [3.19.1] - 2026-12-16
 
 ### Changed
