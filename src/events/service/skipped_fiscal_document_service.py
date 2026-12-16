@@ -9,6 +9,7 @@ snapshots and stores, so it must not import that module (it imports this one).
 import typing as t
 from collections import defaultdict
 from decimal import Decimal
+from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -19,6 +20,7 @@ from common.utils import get_or_create_with_race_protection
 from events.compliance import Decision
 from events.models import (
     AttendeeInvoice,
+    Event,
     Organization,
     OrganizationStaff,
     Payment,
@@ -248,9 +250,14 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
     base = SiteSettings.get_solo().frontend_base_url
     admin = f"{base}/org/{organization.slug}/admin"
     permission = NOTIFICATION_REQUIRED_PERMISSIONS[NotificationType.FISCAL_DOCUMENT_SKIPPED]
+    covered = _covered_events(docs)
+    # A document that covers one event other than its stored one is shown under that event.
+    single = {pk: next(iter(ids)) for pk, ids in covered.items() if len(ids) == 1}
+    names = dict(Event.objects.filter(id__in=set(single.values())).values_list("id", "name"))
+    labels = {pk: (event_id, names.get(event_id, "")) for pk, event_id in single.items()}
 
     def context(subset: list[SkippedFiscalDocument], is_owner: bool) -> FiscalDocumentSkippedContext:
-        items = [_digest_item(doc, admin) for doc in subset[:_DIGEST_ITEMS]]
+        items = [_digest_item(doc, admin, labels.get(doc.pk)) for doc in subset[:_DIGEST_ITEMS]]
         gross: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
         for doc in subset:
             gross[doc.kind][doc.currency] += doc.total_gross
@@ -274,7 +281,7 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
         )
 
     owner = organization.owner
-    groups = _staff_document_groups(organization, docs, permission)
+    groups = _staff_document_groups(organization, docs, permission, covered)
     audiences = [([owner], context(docs, True))]
     audiences += [(users, context([docs[index] for index in allowed], False)) for allowed, users in groups.items()]
     for group, ctx in audiences:
@@ -287,29 +294,41 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
         )
 
 
-def _staff_document_groups(
-    organization: Organization, docs: list[SkippedFiscalDocument], permission: str
-) -> dict[tuple[int, ...], list["RevelUser"]]:
-    """Group the non-owner staff by the indexes of the documents they may see (#1913).
+def _covered_events(docs: list[SkippedFiscalDocument]) -> dict[t.Any, set[UUID]]:
+    """The events each document covers: those of all its payments (#1913).
 
-    A document covers the events of all its payments (a series-pass document spans several),
-    and a staff member needs the permission on every one of them. A document whose events are
-    gone follows the default map.
+    A series-pass document spans several events, and a credit note covers only its refunded
+    payments, while ``event`` holds one event copied from the first payment. With no payment
+    event left, the stored event counts; with none at all, the set is empty.
     """
-    covered: dict[t.Any, set[str]] = defaultdict(set)
+    covered: dict[t.Any, set[UUID]] = defaultdict(set)
     for doc_pk, event_id in SkippedFiscalDocument.objects.filter(pk__in=[doc.pk for doc in docs]).values_list(
         "pk", "payments__ticket__event_id"
     ):
         if event_id is not None:
-            covered[doc_pk].add(str(event_id))
+            covered[doc_pk].add(event_id)
     for doc in docs:
         if not covered[doc.pk] and doc.event_id is not None:
-            covered[doc.pk].add(str(doc.event_id))
+            covered[doc.pk].add(doc.event_id)
+    return covered
+
+
+def _staff_document_groups(
+    organization: Organization,
+    docs: list[SkippedFiscalDocument],
+    permission: str,
+    covered: dict[t.Any, set[UUID]],
+) -> dict[tuple[int, ...], list["RevelUser"]]:
+    """Group the non-owner staff by the indexes of the documents they may see (#1913).
+
+    A staff member needs the permission on every event a document covers. A document whose
+    events are gone follows the default map.
+    """
 
     def may_see(row: OrganizationStaff, doc: SkippedFiscalDocument) -> bool:
         if not covered[doc.pk]:
             return row.has_permission(permission)
-        return all(row.has_permission(permission, event_id) for event_id in covered[doc.pk])
+        return all(row.has_permission(permission, str(event_id)) for event_id in covered[doc.pk])
 
     groups: dict[tuple[int, ...], list[RevelUser]] = defaultdict(list)
     staff_rows = OrganizationStaff.objects.filter(organization=organization).select_related(
@@ -324,17 +343,24 @@ def _staff_document_groups(
     return groups
 
 
-def _digest_item(doc: SkippedFiscalDocument, admin_url: str) -> SkippedFiscalDocumentItem:
-    """One digest line; invoices link to the event's tickets filtered on ``invoice_skipped``."""
-    if doc.event_id is None:
+def _digest_item(
+    doc: SkippedFiscalDocument, admin_url: str, event: tuple[UUID, str] | None = None
+) -> SkippedFiscalDocumentItem:
+    """One digest line; invoices link to the event's tickets filtered on ``invoice_skipped``.
+
+    ``event`` is the one event the document covers when it differs from the stored one (a credit
+    note for one event of a series-pass invoice, #1913); otherwise the stored event is shown.
+    """
+    event_id, event_name = event or (doc.event_id, doc.event.name if doc.event else "")
+    if event_id is None:
         tickets_url = f"{admin_url}/events"
     else:
-        tickets_url = f"{admin_url}/events/{doc.event_id}/tickets"
+        tickets_url = f"{admin_url}/events/{event_id}/tickets"
         if doc.kind == SkippedFiscalDocument.Kind.INVOICE:
             tickets_url += "?invoice_skipped=true"
     return SkippedFiscalDocumentItem(
         kind=doc.kind,
-        event_name=doc.event.name if doc.event else "",
+        event_name=event_name,
         buyer_name=doc.buyer_name,
         buyer_vat_id=doc.buyer_vat_id,
         amount=f"{doc.currency} {doc.total_gross:.2f}",

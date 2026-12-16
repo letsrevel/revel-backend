@@ -370,6 +370,50 @@ class TestRecipients:
         assert [item["buyer_name"] for item in by_user[public_user.id]["items"]] == ["Buyer Multi"]
         assert organization_staff_user.id not in by_user
 
+    def test_credit_note_for_one_event_is_shown_under_that_event(
+        self,
+        organization: Organization,
+        event: Event,
+        organization_staff_user: RevelUser,
+        member_user: RevelUser,
+    ) -> None:
+        """A credit note for event B of an invoice stored under event A names and links B (#1913)."""
+        other = Event.objects.create(
+            organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
+        )
+        other_tier = TicketTier.objects.create(event=other, name="Other Tier", price=Decimal("10.00"), currency="EUR")
+        OrganizationStaff.objects.create(
+            organization=organization,
+            user=organization_staff_user,
+            permissions=PermissionsSchema(
+                default=PermissionMap(manage_tickets=False),
+                event_overrides={other.id: PermissionMap(manage_tickets=True)},
+            ).model_dump(mode="json"),
+        )
+        doc = SkippedFiscalDocument.objects.create(
+            kind=SkippedFiscalDocument.Kind.CREDIT_NOTE,
+            reason_code=SkippedFiscalDocument.ReasonCode.choices[0][0],
+            policy_country="BE",
+            reason="test",
+            organization=organization,
+            event=event,  # copied from the series-pass invoice, whose first payment is on `event`
+            stripe_session_id="cs_credit",
+            buyer_name="Buyer Credit",
+            currency="EUR",
+            total_gross=Decimal("10.00"),
+            total_net=Decimal("10.00"),
+            total_vat=Decimal("0.00"),
+        )
+        doc.payments.add(_create_payment(user=member_user, event=other, tier=other_tier, session_id="cs_credit"))
+
+        notify_skipped_documents()
+
+        by_user = {d.user_id: d.context for d in _digests()}
+        (item,) = by_user[organization_staff_user.id]["items"]
+        assert item["event_name"] == "Other Event"
+        assert item["tickets_url"].endswith(f"/admin/events/{other.id}/tickets")
+        assert str(event.id) not in by_user[organization_staff_user.id]["action_url"]
+
     def test_digest_locks_the_organization_row(
         self, organization: Organization, sale: t.Callable[..., Payment]
     ) -> None:
