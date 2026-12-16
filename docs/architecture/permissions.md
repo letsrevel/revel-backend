@@ -230,7 +230,8 @@ notification only when they hold its required permission:
 - RSVP notifications need `invite_to_event`. Follower notifications need `manage_members`.
 
 !!! note
-    The event-admin routes do not yet apply event overrides (#1917).
+    The event-admin routes do not yet apply event overrides (#1917). Series pass purchase and
+    cancellation notices still use the `default` map; #1918 decides how overrides apply to them.
 
 ## Permission Classes
 
