@@ -54,6 +54,8 @@ def notify_org_staff(
     context: t.Mapping[str, t.Any],
     sender: t.Any,
     recipients: t.Sequence[RevelUser] | None = None,
+    event_id: UUID | None = None,
+    event_ids: t.Collection[UUID] = (),
 ) -> int:
     """Fan a notification out to the org staff/owners who have that type enabled.
 
@@ -73,6 +75,11 @@ def notify_org_staff(
         recipients: Pre-materialised staff list to reuse instead of querying.
             Pass it when notifying the same staff repeatedly in a loop (batch
             paths) so the query is not repeated per iteration.
+        event_id: The event the notification is about. When given, event-level
+            permission overrides decide who receives it (#1913). Ignored when
+            ``recipients`` is passed: build that list with the same ``event_id``.
+        event_ids: The events a notification about several events covers; a staff
+            member needs the permission on every one of them. Ignored like ``event_id``.
 
     Returns:
         Number of staff members notified.
@@ -80,7 +87,9 @@ def notify_org_staff(
     from notifications.signals import notification_requested
 
     staff_and_owners = (
-        recipients if recipients is not None else get_staff_for_notification(organization_id, notification_type)
+        recipients
+        if recipients is not None
+        else get_staff_for_notification(organization_id, notification_type, event_id=event_id, event_ids=event_ids)
     )
 
     notified = 0

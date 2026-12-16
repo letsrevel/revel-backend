@@ -239,6 +239,7 @@ def _send_ticket_created_notifications(ticket: Ticket) -> None:
     }
     notify_org_staff(
         organization_id=ticket.event.organization_id,
+        event_id=ticket.event_id,
         notification_type=NotificationType.STAFF_TICKET_CREATED,
         context=staff_context,
         sender=Ticket,
@@ -293,7 +294,9 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
     }
 
     # Fetch staff ONCE for all tickets
-    staff_and_owners = list(get_staff_for_notification(event.organization_id, NotificationType.STAFF_TICKET_CREATED))
+    staff_and_owners = list(
+        get_staff_for_notification(event.organization_id, NotificationType.STAFF_TICKET_CREATED, event_id=event.id)
+    )
 
     # Send notifications for each ticket
     holder_known = is_known_holder(event.organization, first_ticket.user)  # one user per batch
@@ -423,6 +426,7 @@ def _send_ticket_cancelled_notifications(ticket: Ticket, old_status: str) -> Non
     }
     notify_org_staff(
         organization_id=ticket.event.organization_id,
+        event_id=ticket.event_id,
         notification_type=NotificationType.STAFF_TICKET_CANCELLED,
         context=staff_context,
         sender=Ticket,
@@ -446,6 +450,7 @@ def _handle_ticket_status_change(ticket: Ticket, old_status: str | None) -> None
             }
             notify_org_staff(
                 organization_id=ticket.event.organization_id,
+                event_id=ticket.event_id,
                 notification_type=NotificationType.STAFF_TICKET_CREATED,
                 context=staff_context,
                 sender=Ticket,

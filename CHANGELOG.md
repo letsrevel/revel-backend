@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- Staff notifications about one event now go only to staff who hold the required permission for that event. An event-level permission override now decides, in both directions; before, only the default permissions counted (#1913).
+- A notice about a payment that covers several events (refund that could not be matched, failed refund, payment dispute) now goes only to staff who hold the permission on every one of those events (#1913).
+- The daily digest of skipped invoices and credit notes now shows each staff member only the documents of events where they hold the "manage tickets" permission. A document that covers several events needs the permission on all of them. The owner still gets every document (#1913).
+- RSVP notifications (new, changed, cancelled) now go only to the owner and to staff with the "invite to event" permission. Before, every staff member received them (#1913).
+- Notifications about new followers of an organization or an event series now go only to the owner and to staff with the "manage members" permission. Before, every staff member received them (#1913).
+
 ## [3.20.1] - 2026-12-16
 
 ### Fixed

@@ -213,6 +213,27 @@ The JSON stored on `OrganizationStaff.permissions` looks like:
         return bool(self.permissions.get("default", {}).get(permission, False))
     ```
 
+### Staff notification recipients
+
+Staff notifications use the same permission map (`NOTIFICATION_REQUIRED_PERMISSIONS` in
+`notifications/service/eligibility.py`). The owner always receives them. A staff member receives a
+notification only when they hold its required permission:
+
+- For a notification about one event (tickets, refunds, RSVPs, invitation requests, questionnaire
+  submissions for an event), the effective permission for that event decides, by the
+  `has_permission(permission, event_id)` rule above. An override can remove a staff member or add one.
+- For a notification about several events (an unmatched or failed refund, or a dispute, on a series-pass charge), the staff
+  member needs the permission on every one of them.
+- The skipped-fiscal-document digest is filtered per staff member: it lists only the documents of
+  events where their effective `manage_tickets` is on. A document covers the events of all its
+  payments and its stored event, and the staff member needs the permission on each. The owner gets every document.
+- For an organization-wide notification, the `default` map decides.
+- RSVP notifications need `invite_to_event`. Follower notifications need `manage_members`.
+
+!!! note
+    The event-admin routes do not yet apply event overrides (#1917). Series pass purchase and
+    cancellation notices still use the `default` map; #1918 decides how overrides apply to them.
+
 ## Permission Classes
 
 All permission classes live in `events/controllers/permissions.py` and inherit from `RootPermission`, which itself extends Django Ninja Extra's `BasePermission`. The classes that resolve a `PermissionMap` flag (`EventSeriesPermission`, `EventPermission`, `OrganizationPermission`, `QuestionnairePermission`) share an intermediate base, `PermissionMapPermission`, which types `action` as `PermissionKey` so mypy rejects an unknown flag name.

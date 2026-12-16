@@ -3,6 +3,7 @@
 import typing as t
 from decimal import Decimal
 from urllib.parse import quote
+from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -172,6 +173,7 @@ def _send_refund_notifications(payment: Payment) -> None:
 
     notify_org_staff(
         organization_id=event.organization_id,
+        event_id=event.id,
         notification_type=NotificationType.STAFF_TICKET_REFUNDED,
         context=staff_context,
         sender=_send_refund_notifications,
@@ -263,6 +265,8 @@ def send_refund_unmatched(
         notification_type=NotificationType.REFUND_UNMATCHED,
         context=context,
         sender=send_refund_unmatched,
+        # A series-pass charge spans several events: staff need the permission on each (#1913).
+        event_ids={ticket.event_id for ticket in tickets},
     )
 
     logger.info(
@@ -289,6 +293,7 @@ def send_refund_failed(
     plan_name: str = "",
     credit_note_numbers: t.Sequence[str] = (),
     subscription_cancelled_by_refund: bool = False,
+    event_ids: t.Collection[UUID] = (),
 ) -> int:
     """Notify org staff and owners that a refund failed at Stripe after Revel recorded it (#1507).
 
@@ -309,6 +314,8 @@ def send_refund_failed(
         plan_name: The plan name of a membership refund.
         credit_note_numbers: Credit notes Revel issued for the refund. Revel does not reverse them.
         subscription_cancelled_by_refund: Whether a refund had cancelled the membership subscription.
+        event_ids: Every event the refund covers, when it spans several (a series-pass charge).
+            Staff then need ``manage_tickets`` on each of them (#1913). Empty: ``ticket``'s event decides.
 
     Returns:
         The number of staff members notified.
@@ -345,6 +352,8 @@ def send_refund_failed(
         notification_type=NotificationType.REFUND_FAILED,
         context=context,
         sender=send_refund_failed,
+        event_id=ticket.event_id if ticket is not None and not event_ids else None,
+        event_ids=event_ids,
     )
     logger.info(
         "refund_failed_notifications_sent",
@@ -423,6 +432,9 @@ def send_payment_disputed(*, dispute: Dispute, outcome: str) -> None:
         notification_type=NotificationType.STAFF_PAYMENT_DISPUTED,
         context=context,
         sender=send_payment_disputed,
+        # A series-pass charge spans several events: staff need the permission on each (#1913).
+        # ponytail: the live payments only; a deleted paid ticket drops its event (#1924).
+        event_ids=set(dispute.linked_payments().values_list("ticket__event_id", flat=True)),
     )
     logger.info(
         "payment_dispute_notifications_sent",
@@ -471,6 +483,7 @@ def send_event_refund_summary(
 
     notified = notify_org_staff(
         organization_id=event.organization_id,
+        event_id=event.id,
         notification_type=NotificationType.EVENT_REFUND_SUMMARY,
         context=context,
         sender=send_event_refund_summary,

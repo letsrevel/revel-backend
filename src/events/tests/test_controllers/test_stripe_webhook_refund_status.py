@@ -408,6 +408,37 @@ class TestLateFailureOfASucceededRefund:
         assert _recipients(NotificationType.REFUND_FAILED, seen) == [organization_owner_user.pk]
         assert len(_recipients(NotificationType.TICKET_REFUND_FAILED, seen)) == 4
 
+    def test_a_refund_spanning_two_events_reports_both_event_ids(
+        self,
+        batch_of_4_online_payments: list[Payment],
+        django_capture_on_commit_callbacks: t.Any,
+    ) -> None:
+        """Staff are told with the events of every payment in the refund, not only the first (#1913)."""
+        payments = batch_of_4_online_payments
+        Payment.objects.filter(pk__in=[p.pk for p in payments]).update(stripe_payment_intent_id="pi_batch")
+        first_event = payments[0].ticket.event
+        second_event = Event.objects.create(
+            organization=first_event.organization,
+            name="Second Event",
+            slug="second-event",
+            start=first_event.start,
+            status="open",
+        )
+        Ticket.objects.filter(pk__in=[p.ticket_id for p in payments[2:]]).update(event=second_event)
+        refund = _refund("re_batch", 16000, "succeeded", intent="pi_batch")
+        _deliver(_charge_refunded([refund], "evt_s1", intent="pi_batch"), django_capture_on_commit_callbacks)
+
+        failed = _refund_event(
+            "refund.failed",
+            _refund("re_batch", 16000, "failed", intent="pi_batch", failure_reason="lost_or_stolen_card"),
+            "evt_s2",
+        )
+        with patch("events.service.stripe_webhook_refunds.send_refund_failed") as send_failed:
+            _deliver(failed, django_capture_on_commit_callbacks)
+
+        send_failed.assert_called_once()
+        assert send_failed.call_args.kwargs["event_ids"] == {first_event.id, second_event.id}
+
 
 class TestEventOrderAndRedelivery:
     def test_refund_updated_before_charge_refunded_applies_the_refund_once(

@@ -10,7 +10,7 @@ from django.dispatch import receiver
 from events.models import Event, EventRSVP
 from events.service.holder_visibility import is_known_holder
 from notifications.enums import NotificationType
-from notifications.service.eligibility import get_organization_staff_and_owners
+from notifications.service.eligibility import get_staff_for_notification
 from notifications.service.notification_helpers import format_event_datetime, notify_org_staff
 
 logger = structlog.get_logger(__name__)
@@ -67,19 +67,20 @@ def _build_rsvp_context(rsvp: EventRSVP) -> dict[str, t.Any]:
 
 
 def _notify_staff_about_rsvp(rsvp: EventRSVP, notification_type: NotificationType, context: dict[str, t.Any]) -> None:
-    """Notify staff/owners about RSVP event.
+    """Notify staff/owners who hold ``invite_to_event`` for this event about an RSVP (#1913).
 
     Excludes the RSVP user from notifications if they are staff/owner,
     since they already know about their own action.
     """
     organization_id = rsvp.event.organization_id
+    staff = get_staff_for_notification(organization_id, notification_type, event_id=rsvp.event_id)
     notify_org_staff(
         organization_id=organization_id,
         notification_type=notification_type,
         context=context,
         sender=EventRSVP,
         # Don't notify user about their own RSVP action
-        recipients=list(get_organization_staff_and_owners(organization_id).exclude(id=rsvp.user_id)),
+        recipients=list(staff.exclude(id=rsvp.user_id)),
     )
 
 
@@ -210,14 +211,15 @@ def handle_event_rsvp_delete(sender: type[EventRSVP], instance: EventRSVP, **kwa
         if hasattr(instance, "cancellation_reason") and instance.cancellation_reason:
             context["cancellation_reason"] = instance.cancellation_reason
 
-        # Notify organization staff and owners only (user already knows they cancelled)
+        # Notify staff with invite_to_event for this event, and the owner (user already knows they cancelled)
+        staff = get_staff_for_notification(event.organization_id, notification_type, event_id=event.id)
         notify_org_staff(
             organization_id=event.organization_id,
             notification_type=notification_type,
             context=context,
             sender=sender,
             # Don't notify user about their own RSVP cancellation
-            recipients=list(get_organization_staff_and_owners(event.organization_id).exclude(id=user.id)),
+            recipients=list(staff.exclude(id=user.id)),
         )
 
     transaction.on_commit(send_notifications)

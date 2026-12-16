@@ -287,3 +287,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a tenant session can still edit the profile. Email change needs the current password plus a link sent to the new address. Account deletion and password reset need a link mailed to the account address. 2FA changes need the password. Starting an ownership transfer needs a usable password that checks out (and the OTP when 2FA is on), so it stays open to tenant sessions without NotTenantSession. So a tenant session cannot take over the account. The owner of the domain does not read the account mailbox.
 - boundary: a route that changes email, password, 2FA, transfers ownership or deletes the account from a tenant session with no password and no mailbox link is a valid finding. Profile edits are not.
 - reference: #1891; open check result.
+
+## Staff digest of skipped documents fails closed on the stored event (#1913)
+- behaviour: a staff member gets a skipped invoice or credit note in the daily digest only when they hold `manage_tickets` on every event of its payments AND on its stored event (copied from the source invoice's first payment). A credit note for event B of an invoice stored under event A therefore needs A and B. Staff denied only on A do not get it. The owner gets every document.
+- boundary: a staff member who receives a document while lacking the permission on one of its payment events or on its stored event is a valid finding. A staff member who misses a document because of the stored event is not: this is deliberate until the covered events are recorded when the document is created (#1924).
+- reference: #1913, #1924; `src/events/service/skipped_fiscal_document_service.py` (`_send_digest`, `_staff_document_groups`).
