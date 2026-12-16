@@ -271,8 +271,8 @@ class TestRecipients:
         other = Event.objects.create(
             organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
         )
-        override_off = {str(event.id): PermissionMap(manage_tickets=False)}
-        override_on = {str(event.id): PermissionMap(manage_tickets=True)}
+        override_off = {event.id: PermissionMap(manage_tickets=False)}
+        override_on = {event.id: PermissionMap(manage_tickets=True)}
         for user, default_on, overrides in (
             (organization_staff_user, True, override_off),  # default ON, OFF for `event`: only `other`
             (public_user, False, override_on),  # default OFF, ON for `event`: only `event`
