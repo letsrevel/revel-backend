@@ -247,9 +247,11 @@ path if a capped plan ever sees rush-level traffic.
 One global order, everywhere a transaction locks more than one of these:
 
 **`RevelUser` (the account row of the buyer or of the deleted account, `FOR NO KEY UPDATE`) → `Payment` (pk order)
-→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `Organization` → `EventSeries` → `Event` → `VenueSector` (pk order)
+→ `HeldSeriesPass` → `SeriesPass` → `TicketTier` (pk order) → `Organization` → `SkippedFiscalDocument` → `EventSeries` → `Event` → `VenueSector` (pk order)
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
+
+The skipped-fiscal-document digest (`notify_skipped_documents`, #1913) locks the `Organization` row (`FOR NO KEY UPDATE`), then the organization's unnotified `SkippedFiscalDocument` rows (`FOR UPDATE SKIP LOCKED`). An organization delete takes the same order. The digest's `Notification` inserts take `FOR KEY SHARE` on the recipient `RevelUser` rows at commit; that mode does not conflict with the account lock (`FOR NO KEY UPDATE`).
 
 A group ticket (#1770) takes the `Payment` rows of all its members, then the tier, then all its `Ticket` rows (`ticket_group.lock_group`).
 
