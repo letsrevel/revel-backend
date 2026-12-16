@@ -17,7 +17,15 @@ from django.utils import timezone
 from common.models import SiteSettings
 from common.utils import get_or_create_with_race_protection
 from events.compliance import Decision
-from events.models import AttendeeInvoice, Organization, Payment, Refund, SkippedFiscalDocument, Ticket
+from events.models import (
+    AttendeeInvoice,
+    Organization,
+    OrganizationStaff,
+    Payment,
+    Refund,
+    SkippedFiscalDocument,
+    Ticket,
+)
 from events.models.attendee_invoice import InvoiceLineItemDict, vat_breakdown_of
 from notifications.context_schemas import FiscalDocumentSkippedContext, SkippedFiscalDocumentItem
 from notifications.enums import NotificationType
@@ -222,43 +230,63 @@ def notify_skipped_documents() -> int:
 
 
 def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) -> None:
-    """Notify the owner (linked to the skipped list) and ``manage_tickets`` staff (linked to the tickets)."""
-    from notifications.service.eligibility import get_staff_for_notification
+    """Notify the owner (all documents, linked to the skipped list) and ``manage_tickets`` staff.
+
+    Each staff member gets only the documents of the events where their effective permission
+    allows it (an event override over the default map, #1913), linked to the tickets. Staff who
+    may see the same documents share one context.
+    """
+    from notifications.service.eligibility import NOTIFICATION_REQUIRED_PERMISSIONS
     from notifications.service.notification_helpers import notify_org_staff
 
     base = SiteSettings.get_solo().frontend_base_url
     admin = f"{base}/org/{organization.slug}/admin"
-    items = [_digest_item(doc, admin) for doc in docs[:_DIGEST_ITEMS]]
-    gross: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
-    for doc in docs:
-        gross[doc.kind][doc.currency] += doc.total_gross
-    invoices = sum(doc.kind == SkippedFiscalDocument.Kind.INVOICE for doc in docs)
+    permission = NOTIFICATION_REQUIRED_PERMISSIONS[NotificationType.FISCAL_DOCUMENT_SKIPPED]
 
-    def totals(kind: str) -> list[str]:
-        return [f"{currency} {amount:.2f}" for currency, amount in sorted(gross[kind].items())]
+    def context(subset: list[SkippedFiscalDocument], is_owner: bool) -> FiscalDocumentSkippedContext:
+        items = [_digest_item(doc, admin) for doc in subset[:_DIGEST_ITEMS]]
+        gross: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+        for doc in subset:
+            gross[doc.kind][doc.currency] += doc.total_gross
+        invoices = sum(doc.kind == SkippedFiscalDocument.Kind.INVOICE for doc in subset)
 
-    def context(is_owner: bool, action_url: str) -> FiscalDocumentSkippedContext:
+        def totals(kind: str) -> list[str]:
+            return [f"{currency} {amount:.2f}" for currency, amount in sorted(gross[kind].items())]
+
         return FiscalDocumentSkippedContext(
             organization_id=str(organization.id),
             organization_name=organization.name,
-            document_count=len(docs),
+            document_count=len(subset),
             invoice_count=invoices,
-            credit_note_count=len(docs) - invoices,
+            credit_note_count=len(subset) - invoices,
             invoice_totals=totals(SkippedFiscalDocument.Kind.INVOICE),
             credit_note_totals=totals(SkippedFiscalDocument.Kind.CREDIT_NOTE),
             items=items,
-            more_count=len(docs) - len(items),
+            more_count=len(subset) - len(items),
             is_owner=is_owner,
-            action_url=action_url,
+            action_url=f"{admin}/billing/skipped-documents" if is_owner else items[0]["tickets_url"],
         )
 
-    recipients = list(get_staff_for_notification(organization.id, NotificationType.FISCAL_DOCUMENT_SKIPPED))
-    owners = [user for user in recipients if user.id == organization.owner_id]
-    staff = [user for user in recipients if user.id != organization.owner_id]
-    for group, ctx in (
-        (owners, context(True, f"{admin}/billing/skipped-documents")),
-        (staff, context(False, items[0]["tickets_url"])),
-    ):
+    owner = organization.owner
+    groups: dict[tuple[int, ...], list[RevelUser]] = defaultdict(list)
+    staff_rows = OrganizationStaff.objects.filter(organization=organization).select_related(
+        "user__notification_preferences"
+    )
+    for row in staff_rows:
+        if row.user_id == organization.owner_id:
+            continue
+        allowed = tuple(
+            index
+            for index, doc in enumerate(docs)
+            # A document whose event is gone has no event_id: the default map decides.
+            if row.has_permission(permission, str(doc.event_id) if doc.event_id else None)
+        )
+        if allowed:
+            groups[allowed].append(row.user)
+
+    audiences = [([owner], context(docs, True))]
+    audiences += [(users, context([docs[index] for index in allowed], False)) for allowed, users in groups.items()]
+    for group, ctx in audiences:
         notify_org_staff(
             organization_id=organization.id,
             notification_type=NotificationType.FISCAL_DOCUMENT_SKIPPED,

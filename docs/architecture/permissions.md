@@ -222,6 +222,10 @@ notification only when they hold its required permission:
 - For a notification about one event (tickets, refunds, RSVPs, invitation requests, questionnaire
   submissions for an event), the effective permission for that event decides, by the
   `has_permission(permission, event_id)` rule above. An override can remove a staff member or add one.
+- For a notification about several events (a refund or dispute on a series-pass charge), the staff
+  member needs the permission on every one of them.
+- The skipped-fiscal-document digest is filtered per staff member: it lists only the documents of
+  events where their effective `manage_tickets` is on. The owner gets every document.
 - For an organization-wide notification, the `default` map decides.
 - RSVP notifications need `invite_to_event`. Follower notifications need `manage_members`.
 

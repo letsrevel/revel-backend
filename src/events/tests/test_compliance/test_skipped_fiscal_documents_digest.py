@@ -258,6 +258,64 @@ class TestRecipients:
             f"/org/{organization.slug}/admin/events/{event.id}/tickets?invoice_skipped=true"
         )
 
+    def test_staff_digest_follows_the_effective_permission_per_event(
+        self,
+        organization: Organization,
+        event: Event,
+        organization_owner_user: RevelUser,
+        organization_staff_user: RevelUser,
+        public_user: RevelUser,
+        member_user: RevelUser,
+    ) -> None:
+        """Each staff member sees only the documents of events where they hold manage_tickets (#1913)."""
+        other = Event.objects.create(
+            organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
+        )
+        override_off = {str(event.id): PermissionMap(manage_tickets=False)}
+        override_on = {str(event.id): PermissionMap(manage_tickets=True)}
+        for user, default_on, overrides in (
+            (organization_staff_user, True, override_off),  # default ON, OFF for `event`: only `other`
+            (public_user, False, override_on),  # default OFF, ON for `event`: only `event`
+            (member_user, False, {}),  # nothing: no digest
+        ):
+            OrganizationStaff.objects.create(
+                organization=organization,
+                user=user,
+                permissions=PermissionsSchema(
+                    default=PermissionMap(manage_tickets=default_on), event_overrides=overrides
+                ).model_dump(mode="json"),
+            )
+        for doc_event, buyer in ((event, "Buyer A"), (other, "Buyer B")):
+            SkippedFiscalDocument.objects.create(
+                kind=SkippedFiscalDocument.Kind.INVOICE,
+                reason_code=SkippedFiscalDocument.ReasonCode.choices[0][0],
+                policy_country="BE",
+                reason="test",
+                organization=organization,
+                event=doc_event,
+                stripe_session_id=f"cs_{buyer}",
+                buyer_name=buyer,
+                currency="EUR",
+                total_gross=Decimal("10.00"),
+                total_net=Decimal("10.00"),
+                total_vat=Decimal("0.00"),
+            )
+
+        notify_skipped_documents()
+
+        by_user = {d.user_id: d.context for d in _digests()}
+        assert set(by_user) == {organization_owner_user.id, organization_staff_user.id, public_user.id}
+
+        def buyers(user: RevelUser) -> set[str]:
+            return {item["buyer_name"] for item in by_user[user.id]["items"]}
+
+        assert buyers(organization_owner_user) == {"Buyer A", "Buyer B"}
+        assert by_user[organization_owner_user.id]["document_count"] == 2
+        assert buyers(organization_staff_user) == {"Buyer B"}
+        assert by_user[organization_staff_user.id]["document_count"] == 1
+        assert buyers(public_user) == {"Buyer A"}
+        assert by_user[public_user.id]["action_url"].endswith(f"/admin/events/{event.id}/tickets?invoice_skipped=true")
+
     def test_a_muted_type_is_not_sent(
         self, organization: Organization, organization_owner_user: RevelUser, sale: t.Callable[..., Payment]
     ) -> None:

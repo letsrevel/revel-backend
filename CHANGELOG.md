@@ -38,6 +38,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 - The passive waitlist "spot available" notice now counts places (people) instead of distinct buyers, so it also fires when a buyer with several tickets or a group cancels on a full event (#1770).
 - Staff notifications about one event now go only to staff who hold the required permission for that event. An event-level permission override now decides, in both directions; before, only the default permissions counted (#1913).
+- A notice about a payment that covers several events (refund that could not be matched, payment dispute) now goes only to staff who hold the permission on every one of those events (#1913).
+- The daily digest of skipped invoices and credit notes now shows each staff member only the documents of events where they hold the "manage tickets" permission. The owner still gets every document (#1913).
 - RSVP notifications (new, changed, cancelled) now go only to the owner and to staff with the "invite to event" permission. Before, every staff member received them (#1913).
 - Notifications about new followers of an organization or an event series now go only to the owner and to staff with the "manage members" permission. Before, every staff member received them (#1913).
 
