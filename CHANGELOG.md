@@ -25,6 +25,47 @@ Release authors: a release that the previous release's code cannot run against n
   - Waitlists are not supported yet for group tickets: an event cannot have a group tier and an open waitlist at once (#1770).
 - Deploy note: the migration only adds columns, and after an image rollback to the previous release the old code can cancel one ticket of a group on its own, which is accepted (#1770).
 - API note: the frontend must run `pnpm generate:api` for the new tier fields `people_per_ticket`, `require_guest_names` and `groups_available`, and the ticket fields `group_size` and `group_members` (#1770).
+
+### Changed
+
+- The passive waitlist "spot available" notice now counts places (people) instead of distinct buyers, so it also fires when a buyer with several tickets or a group cancels on a full event (#1770).
+
+### Fixed
+
+- An offline refund no longer sends the waitlist "spot available" notice a second time (#1770).
+
+## [3.19.1] - 2026-12-16
+
+### Changed
+
+- A refused token refresh now writes one `token_refresh_rejected` warning log line (operator-facing, no change to the API response) (#1496).
+  - The field `reason` is one of `invalid`, `expired`, `user_missing`, `session_not_allowed`, `tenant_invalid` or `reused`.
+  - For `reused`, the fields `grace_reason`, `blacklisted_age_s` and `lineage_live_tokens` tell a lost rotation from a revoked session.
+  - The line has `user_id`, `sid` and `token_age_s` when known. It never holds a token value.
+
+### Deployment
+
+- This release adds no migration. Deploy order is free.
+
+## [3.19.0] - 2026-12-15
+
+### Added
+
+- The MCP server can create organization link and text resources, attach them to events and series, and ask for confirmation when visibility goes beyond members, while file resource creation stays REST-only (#1762).
+- MCP: the `create_potluck_item` tool lets an organizer add a potluck item (#1762).
+  - It needs the `org:potluck` scope and the `manage_potluck` organization permission.
+  - The item starts unclaimed, and the result has no note.
+  - The call needs `confirm=true`, because attendees get a notification.
+  - It uses the new REST route `POST /events/{event_id}/potluck/organizer-items`. The session-only attendee create route is unchanged.
+
+### Deployment
+
+- This release adds no migration. Deploy order is free.
+
+## [3.18.0] - 2026-12-15
+
+### Added
+
 - Single sign-on with an OIDC provider now works on organization custom domains (#1891).
   - The user confirms the destination on the main site, then returns to the custom domain signed in.
   - The session is bound to that domain, like a password login there.
@@ -32,12 +73,11 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- The passive waitlist "spot available" notice now counts places (people) instead of distinct buyers, so it also fires when a buyer with several tickets or a group cancels on a full event (#1770).
 - OAuth app consent and registration, invitation-link creation and viewing, staff grants and member invitations, payout-account (Stripe) onboarding, integration connections, webhook destination secrets and Telegram linking now require signing in on the main site (a session started on a custom domain gets 403 `tenant_session`) (#1891).
 
-### Fixed
+### Deployment
 
-- An offline refund no longer sends the waitlist "spot available" notice a second time (#1770).
+- This release adds no migration. Deploy order is free: old frontends never send `return_host`. Ship it together with frontend v2.54.0.
 
 ## [3.17.0] - 2026-12-14
 

@@ -30,6 +30,10 @@ class Tool:
         confirm: Returns the notice to show the user when confirmation is needed, else ``None``.
         require_body: The route is a PUT whose schema defaults the fields a caller leaves out, so a partial call
             would reset them. Every body field is required (in the schema and at call time).
+        form: The route takes ``Form[...]`` (multipart in OpenAPI): read its schema from the form content and send
+            the arguments form-encoded.
+        restrict: ``{argument: allowed values}``: the input schema offers only these values (the route still
+            validates; this is not a guard).
         preview: ``((url_name, path argument names), ...)``: READ routes dispatched with the same auth to enrich
             the confirmation preview.
     """
@@ -51,6 +55,8 @@ class Tool:
     confirm: Callable[[dict[str, t.Any]], str | None] | None = None
     preview: tuple[tuple[str, tuple[str, ...]], ...] = ()
     require_body: bool = False
+    form: bool = False
+    restrict: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def listing(self) -> dict[str, t.Any]:
         """The ``tools/list`` entry."""

@@ -150,6 +150,10 @@ def _param_argument(param: dict[str, t.Any]) -> tuple[str, dict[str, t.Any]] | N
     return param["name"], schema
 
 
+#: Request body content types a tool can read its arguments from, in order of preference.
+_BODY_CONTENT_TYPES = ("application/json", "multipart/form-data", "application/x-www-form-urlencoded")
+
+
 @functools.cache
 def _spec(url_name: str, method: str) -> _Spec:
     op = _operations()[operation_id(url_name, method.upper())]
@@ -173,7 +177,8 @@ def _spec(url_name: str, method: str) -> _Spec:
     body = op.get("requestBody")
     has_body = body is not None
     if body is not None:
-        raw = body.get("content", {}).get("application/json", {}).get("schema", {})
+        content = body.get("content", {})
+        raw: dict[str, t.Any] = next((content[ct]["schema"] for ct in _BODY_CONTENT_TYPES if ct in content), {})
         body_schema = _deref(raw)
         body_required = set(body_schema.get("required", []))
         for name, schema in body_schema.get("properties", {}).items():
@@ -236,6 +241,13 @@ def _build_input_schema(tool: Tool) -> dict[str, t.Any]:
             "default": False,
             "description": "Set true only after the user has agreed to what the preview says.",
         }
+    for arg, allowed in tool.restrict.items():
+        if arg in properties:
+            properties[arg] = {
+                "type": "string",
+                "enum": list(allowed),
+                **{k: v for k, v in properties[arg].items() if k == "description"},
+            }
     required = [r for r in spec.required if r not in removed]
     if tool.require_body:
         required += [k for k in properties if spec.location.get(k) == "body" and k not in required]
@@ -374,6 +386,7 @@ def execute(request: HttpRequest, tool: Tool, arguments: dict[str, t.Any]) -> Ca
                 anonymous=tool.anonymous,
                 write=tool.write,
                 headers=headers,
+                form=tool.form,
             )
     except NoReverseMatch:
         return _error(422, "A path argument has an invalid value.")
@@ -442,7 +455,8 @@ def _preview(request: HttpRequest, tool: Tool, args: dict[str, t.Any], notice: s
         "preview": True,
         "will_happen": notice,
         "tool": tool.name,
-        "arguments": budget.fit(args),
+        # Echo the caller's arguments minus the tool's dropped keys (a potluck ``note`` stays out of previews too).
+        "arguments": budget.fit(drop_keys(args, tool.drop, tool.keep)),
         "next": "Show this to the user. Call again with confirm=true only after the user agrees.",
     }
     status: int | None = None

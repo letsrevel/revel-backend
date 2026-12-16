@@ -255,6 +255,7 @@ from .ownership_transfer import (
 # Potluck schemas
 from .potluck import (
     PotluckItemCreateSchema,
+    PotluckItemOrganizerCreateSchema,
     PotluckItemRetrieveSchema,
 )
 
@@ -753,6 +754,7 @@ __all__ = [
     "PolygonShape",
     "PossibleDuplicateSchema",
     "PotluckItemCreateSchema",
+    "PotluckItemOrganizerCreateSchema",
     "PotluckItemRetrieveSchema",
     "PriceCategoryCreateSchema",
     "PriceCategorySchema",
