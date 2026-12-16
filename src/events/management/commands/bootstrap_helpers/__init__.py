@@ -8,6 +8,7 @@ from .billing import (
     create_payments_and_invoice,
     create_referral_payouts,
 )
+from .couples import create_couples_event
 from .cover_art import attach_cover_art
 from .dietary import create_dietary_data
 from .events import create_event_series, create_events
@@ -27,6 +28,7 @@ __all__ = [
     "attach_org_logos",
     "configure_organization_billing",
     "configure_platform_billing",
+    "create_couples_event",
     "create_dietary_data",
     "create_event_series",
     "create_events",
