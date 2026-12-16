@@ -752,6 +752,9 @@ A mismatch raises `PreconditionFailedError`. The `common` handler answers 412 wi
 
 - No `If-Match` header: no check. Old clients and API tokens keep working.
 - `W/` is ignored. Cloudflare changes a strong ETag to a weak one when it compresses a response.
+- One trailing `-gzip`, `-zstd`, `-br` or `-deflate` is ignored. Caddy `encode` and Cloudflare add it to the ETag
+  of a compressed response, so the tag a client reads from a proxied response differs from the tag the backend made.
+  Our tags are digits only, so the suffix is safe to drop.
 - Quoted and unquoted values, comma lists and `*` are accepted.
 - `ETag` is in `CORS_EXPOSE_HEADERS` and `if-match` is in `CORS_ALLOW_HEADERS`, so a cross-origin browser
   client can read the tag and send it back.

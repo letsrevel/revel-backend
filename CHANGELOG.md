@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving an event in the editor no longer fails with "changed elsewhere" (412). The proxy adds a `-gzip` suffix to the ETag of compressed responses, and `If-Match` now ignores it (#1921).
+
 ## [3.20.0] - 2026-12-16
 
 ### Added

@@ -1,5 +1,6 @@
 """ETag / If-Match on the event admin routes (#1777)."""
 
+import datetime
 import json
 import typing as t
 
@@ -386,3 +387,49 @@ def test_openapi_declares_if_match_and_412_on_slug_and_image_routes(url_name: st
     op = next(iter(ops.values()))
     assert any(p["name"] == "If-Match" and p["in"] == "header" for p in op["parameters"])
     assert 412 in op["responses"]
+
+
+def _editor_payload(client: Client, event: Event) -> dict[str, t.Any]:
+    """The editor sends back what the admin GET returned, narrowed to the edit schema."""
+    body = client.get(reverse("api:get_event_admin", kwargs={"event_id": event.pk})).json()
+    from events.schema import EventEditSchema
+
+    return {k: v for k, v in body.items() if k in EventEditSchema.model_fields and v is not None}
+
+
+@pytest.mark.parametrize("variant", ["rename", "noop", "occurrence", "capacity_and_dates"])
+def test_editor_save_chain_event_schedule_faq_has_no_false_412(
+    organization_owner_client: Client, event: Event, variant: str, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """#1921: the ETag the event PUT returns must be the tag of the row it wrote, so the next PUT is accepted."""
+    if variant == "occurrence":
+        event.occurrence_index = 1
+        event.save(update_fields=["occurrence_index"])
+    etag = _get_etag(organization_owner_client, event)
+    payload = _editor_payload(organization_owner_client, event)
+    if variant in ("rename", "occurrence"):
+        payload["name"] = "Renamed by editor"
+    if variant == "capacity_and_dates":
+        payload["max_attendees"] = 500
+        payload["start"] = (event.start + datetime.timedelta(hours=1)).isoformat()
+        payload["end"] = (event.end + datetime.timedelta(hours=1)).isoformat()
+    with django_capture_on_commit_callbacks(execute=True):
+        response = _put(organization_owner_client, event, payload, if_match=etag)
+    assert response.status_code == 200
+    event.refresh_from_db()
+    assert response["ETag"] == etag_for(event)
+
+    schedule = organization_owner_client.put(
+        reverse("api:update_event_schedule", kwargs={"event_id": event.pk}),
+        data=json.dumps({"sessions": []}),
+        content_type="application/json",
+        headers={"If-Match": response["ETag"]},
+    )
+    assert schedule.status_code == 200, schedule.content
+    faq = organization_owner_client.put(
+        reverse("api:update_event_faq", kwargs={"event_id": event.pk}),
+        data=json.dumps({"entries": []}),
+        content_type="application/json",
+        headers={"If-Match": schedule["ETag"]},
+    )
+    assert faq.status_code == 200, faq.content
