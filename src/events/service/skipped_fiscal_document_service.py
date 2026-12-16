@@ -223,7 +223,10 @@ def notify_skipped_documents() -> int:
             )
             if not docs:
                 continue
-            _send_digest(Organization.objects.get(pk=org_id), docs)
+            # Lock the organization row so an ownership transfer cannot commit between the owner
+            # and the staff reads of the digest (#1913). NO KEY UPDATE does not block FK inserts.
+            organization = Organization.objects.select_for_update(no_key=True).get(pk=org_id)
+            _send_digest(organization, docs)
             SkippedFiscalDocument.objects.filter(pk__in=[doc.pk for doc in docs]).update(notified_at=timezone.now())
         notified += 1
     return notified
@@ -268,22 +271,7 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
         )
 
     owner = organization.owner
-    groups: dict[tuple[int, ...], list[RevelUser]] = defaultdict(list)
-    staff_rows = OrganizationStaff.objects.filter(organization=organization).select_related(
-        "user__notification_preferences"
-    )
-    for row in staff_rows:
-        if row.user_id == organization.owner_id:
-            continue
-        allowed = tuple(
-            index
-            for index, doc in enumerate(docs)
-            # A document whose event is gone has no event_id: the default map decides.
-            if row.has_permission(permission, str(doc.event_id) if doc.event_id else None)
-        )
-        if allowed:
-            groups[allowed].append(row.user)
-
+    groups = _staff_document_groups(organization, docs, permission)
     audiences = [([owner], context(docs, True))]
     audiences += [(users, context([docs[index] for index in allowed], False)) for allowed, users in groups.items()]
     for group, ctx in audiences:
@@ -294,6 +282,43 @@ def _send_digest(organization: Organization, docs: list[SkippedFiscalDocument]) 
             sender=notify_skipped_documents,
             recipients=group,
         )
+
+
+def _staff_document_groups(
+    organization: Organization, docs: list[SkippedFiscalDocument], permission: str
+) -> dict[tuple[int, ...], list["RevelUser"]]:
+    """Group the non-owner staff by the indexes of the documents they may see (#1913).
+
+    A document covers the events of all its payments (a series-pass document spans several),
+    and a staff member needs the permission on every one of them. A document whose events are
+    gone follows the default map.
+    """
+    covered: dict[t.Any, set[str]] = defaultdict(set)
+    for doc_pk, event_id in SkippedFiscalDocument.objects.filter(pk__in=[doc.pk for doc in docs]).values_list(
+        "pk", "payments__ticket__event_id"
+    ):
+        if event_id is not None:
+            covered[doc_pk].add(str(event_id))
+    for doc in docs:
+        if not covered[doc.pk] and doc.event_id is not None:
+            covered[doc.pk].add(str(doc.event_id))
+
+    def may_see(row: OrganizationStaff, doc: SkippedFiscalDocument) -> bool:
+        if not covered[doc.pk]:
+            return row.has_permission(permission)
+        return all(row.has_permission(permission, event_id) for event_id in covered[doc.pk])
+
+    groups: dict[tuple[int, ...], list[RevelUser]] = defaultdict(list)
+    staff_rows = OrganizationStaff.objects.filter(organization=organization).select_related(
+        "user__notification_preferences"
+    )
+    for row in staff_rows:
+        if row.user_id == organization.owner_id:
+            continue
+        allowed = tuple(index for index, doc in enumerate(docs) if may_see(row, doc))
+        if allowed:
+            groups[allowed].append(row.user)
+    return groups
 
 
 def _digest_item(doc: SkippedFiscalDocument, admin_url: str) -> SkippedFiscalDocumentItem:

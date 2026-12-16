@@ -206,6 +206,43 @@ def test_refund_failed_with_ticket_respects_override(
     _assert_recipients(send_mock, NotificationType.REFUND_FAILED, organization, allowed_staff, blocked_staff)
 
 
+def test_refund_failed_grouped_refund_needs_permission_on_each_event(
+    organization: Organization,
+    public_event: Event,
+    other_event: Event,
+    member_user: RevelUser,
+) -> None:
+    """A refund that spans two events (series pass) goes only to staff with the permission on both."""
+    one_event_only = _make_staff(
+        organization, "one@example.com", {TICKET_PERM: False}, {public_event.id: {TICKET_PERM: True}}
+    )
+    both_events = _make_staff(
+        organization,
+        "both@example.com",
+        {TICKET_PERM: False},
+        {public_event.id: {TICKET_PERM: True}, other_event.id: {TICKET_PERM: True}},
+    )
+    ticket = _ticket(public_event, member_user)
+
+    with patch(SEND) as send_mock:
+        payment_signals.send_refund_failed(
+            organization=organization,
+            refund_id="re_grouped",
+            payment_intent_id="pi_grouped",
+            refund_amount=Decimal("20.00"),
+            currency="EUR",
+            failure_reason="expired_or_canceled_card",
+            holder_name="Holder",
+            holder_email=member_user.email,
+            ticket=ticket,
+            event_ids={public_event.id, other_event.id},
+        )
+
+    assert _was_notified(send_mock, NotificationType.REFUND_FAILED, organization.owner)
+    assert _was_notified(send_mock, NotificationType.REFUND_FAILED, both_events)
+    assert not _was_notified(send_mock, NotificationType.REFUND_FAILED, one_event_only)
+
+
 # --- 4. Payment dispute --------------------------------------------------------------------------------------
 
 

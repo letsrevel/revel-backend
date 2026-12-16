@@ -1,10 +1,13 @@
 """The daily FISCAL_DOCUMENT_SKIPPED digest to organizers (#1073)."""
 
+import re
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import translation
 from freezegun import freeze_time
 
@@ -315,6 +318,73 @@ class TestRecipients:
         assert by_user[organization_staff_user.id]["document_count"] == 1
         assert buyers(public_user) == {"Buyer A"}
         assert by_user[public_user.id]["action_url"].endswith(f"/admin/events/{event.id}/tickets?invoice_skipped=true")
+
+    def test_multi_event_document_needs_the_permission_on_every_event(
+        self,
+        organization: Organization,
+        event: Event,
+        event_ticket_tier: TicketTier,
+        organization_owner_user: RevelUser,
+        organization_staff_user: RevelUser,
+        public_user: RevelUser,
+        member_user: RevelUser,
+    ) -> None:
+        """A document whose payments span two events (series pass) needs manage_tickets on both (#1913)."""
+        other = Event.objects.create(
+            organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
+        )
+        other_tier = TicketTier.objects.create(event=other, name="Other Tier", price=Decimal("10.00"), currency="EUR")
+        on_a_only = {event.id: PermissionMap(manage_tickets=True)}
+        on_both = {event.id: PermissionMap(manage_tickets=True), other.id: PermissionMap(manage_tickets=True)}
+        for user, overrides in ((organization_staff_user, on_a_only), (public_user, on_both)):
+            OrganizationStaff.objects.create(
+                organization=organization,
+                user=user,
+                permissions=PermissionsSchema(
+                    default=PermissionMap(manage_tickets=False), event_overrides=overrides
+                ).model_dump(mode="json"),
+            )
+        doc = SkippedFiscalDocument.objects.create(
+            kind=SkippedFiscalDocument.Kind.INVOICE,
+            reason_code=SkippedFiscalDocument.ReasonCode.choices[0][0],
+            policy_country="BE",
+            reason="test",
+            organization=organization,
+            event=event,
+            stripe_session_id="cs_multi",
+            buyer_name="Buyer Multi",
+            currency="EUR",
+            total_gross=Decimal("20.00"),
+            total_net=Decimal("20.00"),
+            total_vat=Decimal("0.00"),
+        )
+        doc.payments.add(
+            _create_payment(user=member_user, event=event, tier=event_ticket_tier, session_id="cs_multi"),
+            _create_payment(user=member_user, event=other, tier=other_tier, session_id="cs_multi"),
+        )
+
+        notify_skipped_documents()
+
+        by_user = {d.user_id: d.context for d in _digests()}
+        assert set(by_user) == {organization_owner_user.id, public_user.id}
+        assert [item["buyer_name"] for item in by_user[public_user.id]["items"]] == ["Buyer Multi"]
+        assert organization_staff_user.id not in by_user
+
+    def test_digest_locks_the_organization_row(
+        self, organization: Organization, sale: t.Callable[..., Payment]
+    ) -> None:
+        """The owner and staff reads happen under an org row lock, so a transfer cannot split them (#1913)."""
+        _ready_in(organization, "BE")
+        sale(_business("BE0123456789"))
+        generate_attendee_invoice("cs_test_123")
+
+        with CaptureQueriesContext(connection) as queries:
+            notify_skipped_documents()
+
+        assert any(
+            re.search(r'FROM "events_organization".*FOR NO KEY UPDATE', q["sql"], re.DOTALL)
+            for q in queries.captured_queries
+        )
 
     def test_a_muted_type_is_not_sent(
         self, organization: Organization, organization_owner_user: RevelUser, sale: t.Callable[..., Payment]

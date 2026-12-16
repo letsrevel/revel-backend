@@ -3,6 +3,7 @@
 import typing as t
 from decimal import Decimal
 from urllib.parse import quote
+from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -292,6 +293,7 @@ def send_refund_failed(
     plan_name: str = "",
     credit_note_numbers: t.Sequence[str] = (),
     subscription_cancelled_by_refund: bool = False,
+    event_ids: t.Collection[UUID] = (),
 ) -> int:
     """Notify org staff and owners that a refund failed at Stripe after Revel recorded it (#1507).
 
@@ -312,6 +314,8 @@ def send_refund_failed(
         plan_name: The plan name of a membership refund.
         credit_note_numbers: Credit notes Revel issued for the refund. Revel does not reverse them.
         subscription_cancelled_by_refund: Whether a refund had cancelled the membership subscription.
+        event_ids: Every event the refund covers, when it spans several (a series-pass charge).
+            Staff then need ``manage_tickets`` on each of them (#1913). Empty: ``ticket``'s event decides.
 
     Returns:
         The number of staff members notified.
@@ -348,7 +352,8 @@ def send_refund_failed(
         notification_type=NotificationType.REFUND_FAILED,
         context=context,
         sender=send_refund_failed,
-        event_id=ticket.event_id if ticket is not None else None,
+        event_id=ticket.event_id if ticket is not None and not event_ids else None,
+        event_ids=event_ids,
     )
     logger.info(
         "refund_failed_notifications_sent",

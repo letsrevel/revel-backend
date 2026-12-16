@@ -584,6 +584,8 @@ class TicketRefundHandlersMixin:
                 holder_email=holder_email(ticket),
                 ticket=ticket,
                 credit_note_numbers=sorted({n for f in group for n in credit_notes.get(f.row.pk, [])}),
+                # One refund of a series-pass charge can span several events (#1913).
+                event_ids={tickets[f.payment.ticket_id].event_id for f in group},
             )
 
     def _notify_unmatched_refund(
