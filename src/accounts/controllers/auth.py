@@ -56,7 +56,6 @@ class AuthController(TokenObtainPairController):
         has not been verified yet; the client should offer to resend the verification link.
         """
         user: RevelUser = t.cast(RevelUser, user_token._user)
-        auth_service.refuse_banned_login(user)
         auth_service.require_verified_email(user)
         if user and user.totp_active:
             token = auth_service.get_temporary_otp_jwt(user)

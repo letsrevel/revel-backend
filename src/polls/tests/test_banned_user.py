@@ -183,3 +183,40 @@ def test_owner_matched_by_blacklist_is_not_excluded(
     assert eligibility.is_excluded(owner, poll) is False
     assert _client(owner).get(f"/api/polls/{poll.id}/").status_code == 200
     assert _client(owner).get(f"/api/polls/{poll.id}/results").status_code == 200
+
+
+def test_can_see_results_refuses_a_banned_user(
+    poll_parts: tuple[Poll, MultipleChoiceQuestion, list[MultipleChoiceOption]],
+    attendee: RevelUser,
+    organization: Organization,
+) -> None:
+    """The service check refuses a banned user itself, not only the queryset of the results route."""
+    poll, _, _ = poll_parts
+    poll.status = Poll.PollStatus.CLOSED
+    poll.save(update_fields=["status"])
+    assert eligibility.can_see_results(attendee, poll) is True
+
+    _ban(organization, attendee)
+
+    assert eligibility.can_see_results(attendee, poll) is False
+
+
+def test_banned_organization_staff_is_refused_but_platform_staff_is_not(
+    poll_parts: tuple[Poll, MultipleChoiceQuestion, list[MultipleChoiceOption]],
+    revel_user_factory: t.Any,
+    organization: Organization,
+) -> None:
+    """Organization staff are excluded like everyone else; platform staff are carved out, as in ``for_user``."""
+    from events.models import OrganizationStaff
+
+    poll, _, _ = poll_parts
+    org_staff: RevelUser = revel_user_factory()
+    OrganizationStaff.objects.create(organization=organization, user=org_staff)
+    platform_staff: RevelUser = revel_user_factory(is_staff=True)
+    for user in (org_staff, platform_staff):
+        _blacklist(organization, user)
+
+    assert eligibility.can_see_poll(org_staff, poll) is False
+    assert eligibility.can_see_results(org_staff, poll) is False
+    assert eligibility.is_excluded(platform_staff, poll) is False
+    assert eligibility.can_see_poll(platform_staff, poll) is True

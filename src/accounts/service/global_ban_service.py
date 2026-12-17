@@ -50,20 +50,6 @@ def is_email_globally_banned(email: str) -> bool:
     return GlobalBan.objects.filter(email_ban_filter(email)).exists()
 
 
-def is_user_banned(user: RevelUser) -> bool:
-    """Whether the account falls under a global email or domain ban. Staff and superusers never do.
-
-    Args:
-        user: The account to check.
-
-    Returns:
-        True if the email of the account, or its domain, is banned and the account is not privileged.
-    """
-    if user.is_staff or user.is_superuser:
-        return False
-    return is_email_globally_banned(user.email)
-
-
 def is_telegram_globally_banned(username: str) -> bool:
     """Check if a Telegram username is globally banned.
 
@@ -223,6 +209,19 @@ def _email_variants_regex(normalized: str) -> str:
     return rf"^{body}(\+.*)?@{re.escape(domain)}$"
 
 
+def _accounts_matching_email_ban(normalized: str) -> list[RevelUser]:
+    """Return the non-staff accounts whose email has the normalized form ``normalized``, oldest first."""
+    if "@" in normalized:
+        candidates = RevelUser.objects.filter(email__iregex=_email_variants_regex(normalized))
+    else:
+        candidates = RevelUser.objects.filter(email__iexact=normalized)
+    return [
+        user
+        for user in candidates.exclude(is_staff=True).exclude(is_superuser=True).order_by("date_joined", "pk")
+        if normalize_email_for_matching(user.email) == normalized
+    ]
+
+
 @transaction.atomic
 def process_email_ban(ban: GlobalBan) -> None:
     """Process an email ban: find and deactivate every account that the ban covers.
@@ -234,15 +233,7 @@ def process_email_ban(ban: GlobalBan) -> None:
         ban: The GlobalBan instance (EMAIL type).
     """
     normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
-    if "@" in normalized:
-        candidates = RevelUser.objects.filter(email__iregex=_email_variants_regex(normalized))
-    else:
-        candidates = RevelUser.objects.filter(email__iexact=normalized)
-    users = [
-        user
-        for user in candidates.exclude(is_staff=True).exclude(is_superuser=True).order_by("date_joined", "pk")
-        if normalize_email_for_matching(user.email) == normalized
-    ]
+    users = _accounts_matching_email_ban(normalized)
     if not users:
         logger.info("email_ban_no_user_found", ban_id=str(ban.id))
         return
@@ -253,6 +244,27 @@ def process_email_ban(ban: GlobalBan) -> None:
     for user in users:
         deactivate_user_for_ban(user, reason=ban.reason)
     logger.info("email_ban_processed", ban_id=str(ban.id), user_id=str(primary.id), matched_count=len(users))
+
+
+def sweep_email_bans() -> int:
+    """Deactivate every active account that an existing email ban covers.
+
+    Inactive accounts are left alone. Domain and Telegram bans are not touched. Running it again
+    deactivates nothing more.
+
+    Returns:
+        The number of accounts deactivated.
+    """
+    bans = list(GlobalBan.objects.filter(ban_type=GlobalBan.BanType.EMAIL))
+    deactivated = 0
+    for ban in bans:
+        normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
+        for user in _accounts_matching_email_ban(normalized):
+            if user.is_active:
+                deactivate_user_for_ban(user, reason=ban.reason)
+                deactivated += 1
+    logger.info("email_ban_sweep_done", bans_checked=len(bans), accounts_deactivated=deactivated)
+    return deactivated
 
 
 @transaction.atomic

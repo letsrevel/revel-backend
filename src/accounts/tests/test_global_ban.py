@@ -19,7 +19,6 @@ from accounts.service.global_ban_service import (
     deactivate_user_for_ban,
     is_email_globally_banned,
     is_telegram_globally_banned,
-    is_user_banned,
     process_domain_ban,
     process_email_ban,
     process_telegram_ban,
@@ -898,13 +897,24 @@ class TestBanSelectedUsersAction:
 
         ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value=target_user.email, reason="Old", created_by=admin_user)
         _save_ban_without_signal(ban)
+        local, domain = target_user.email.split("@")
+        variant = RevelUser.objects.create_user(
+            username=f"{local.upper()}+x@{domain}", email=f"{local.upper()}+x@{domain}", password="pw-123456!x"
+        )
+        staff_variant = RevelUser.objects.create_user(
+            username=f"{local}+s@{domain}", email=f"{local}+s@{domain}", password="pw-123456!x", is_staff=True
+        )
         response = admin_client.post(
             reverse("admin:accounts_reveluser_changelist"),
             {"action": "ban_selected_users", "_selected_action": [str(target_user.pk)]},
         )
         assert response.status_code == 302
         target_user.refresh_from_db()
+        variant.refresh_from_db()
+        staff_variant.refresh_from_db()
         assert target_user.is_active is False
+        assert variant.is_active is False
+        assert staff_variant.is_active is True
         assert GlobalBan.objects.filter(normalized_value=target_user.email).count() == 1
 
 
@@ -947,18 +957,3 @@ def test_a_deactivation_for_a_ban_does_not_log_the_free_text_reason(
     assert entry["user_id"] == str(target_user.id)
     assert "reason" not in entry
     assert all("spammer_handle" not in str(v) for v in entry.values())
-
-
-class TestIsUserBanned:
-    """Tests for is_user_banned."""
-
-    def test_banned_email_variant(self, target_user: RevelUser, email_ban: GlobalBan) -> None:
-        assert is_user_banned(target_user) is False
-        RevelUser.objects.filter(pk=target_user.pk).update(email="Banned+z@example.com")
-        target_user.refresh_from_db()
-        assert is_user_banned(target_user) is True
-
-    def test_staff_is_never_banned(self, admin_user: RevelUser, email_ban: GlobalBan) -> None:
-        RevelUser.objects.filter(pk=admin_user.pk).update(email="banned@example.com")
-        admin_user.refresh_from_db()
-        assert is_user_banned(admin_user) is False

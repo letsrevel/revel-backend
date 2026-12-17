@@ -17,10 +17,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
-- A global email ban now deactivates every non-staff account whose address matches the banned one after normalization (letter case, `+tag` suffix, dots in Gmail addresses). Before, only one account was deactivated. Banning a user from the admin also deactivates them when a matching ban already exists.
-- A banned account can no longer sign in with a password or refresh its session.
-- People banned from an organization can no longer see, vote on, or withdraw votes from its polls, or see poll results. Before, the poll list hid them, but a direct link still worked.
-- Two questionnaire submissions sent at the same moment by the same person can no longer both pass the attempt limit.
+- A global email ban deactivates every non-staff account whose address matches the banned one after normalization (letter case, `+tag` suffix, dots in Gmail addresses). The admin action "Ban selected users" does the same when a matching ban already exists.
+- After the deploy, a one-time task deactivates accounts that an existing email ban covers under another spelling of the address.
+- People banned from an organization cannot see its polls or their results, vote, or withdraw a vote.
+- Questionnaire submissions of one person for one questionnaire are handled one at a time, so the attempt limit always holds.
 
 ## [3.20.3] - 2026-12-17
 

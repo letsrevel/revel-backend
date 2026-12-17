@@ -123,29 +123,3 @@ def test_refresh_of_a_guests_token_still_rotates(client: Client, guest_user: Rev
 def test_guest_is_not_subject_to_the_requirement(guest_user: RevelUser) -> None:
     auth_service.require_verified_email(guest_user)
     assert auth_service.is_session_allowed(guest_user)
-
-
-def test_banned_account_login_matches_inactive_account_login(client: Client, unverified: RevelUser) -> None:
-    from accounts.models import GlobalBan
-
-    RevelUser.objects.filter(pk=unverified.pk).update(email_verified=True)
-    admin = RevelUser.objects.create_superuser(username="adm@example.com", email="adm@example.com", password=PASSWORD)
-    GlobalBan.objects.bulk_create(
-        [
-            GlobalBan(
-                ban_type=GlobalBan.BanType.EMAIL,
-                value=unverified.email,
-                normalized_value=unverified.email,
-                created_by=admin,
-            )
-        ]
-    )
-    banned = _post(client, "token_obtain_pair", {"username": unverified.username, "password": PASSWORD})
-
-    GlobalBan.objects.all().delete()
-    RevelUser.objects.filter(pk=unverified.pk).update(is_active=False)
-    inactive = _post(client, "token_obtain_pair", {"username": unverified.username, "password": PASSWORD})
-
-    assert banned.status_code == inactive.status_code == 401
-    assert banned.json() == inactive.json()
-    assert "access" not in banned.json()

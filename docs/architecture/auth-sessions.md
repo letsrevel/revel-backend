@@ -45,8 +45,6 @@ Some events end all of a user's sessions, not one lineage. They call `accounts.j
 | OIDC adoption of an unverified account | `accounts/service/oidc.py` |
 | Adoption of an unverified account (verifying a contested one, password reset on an unverified one) | `accounts/service/account.py` |
 
-A **globally banned** account (its email or domain matches a `GlobalBan`; staff and superusers are exempt, as from the ban itself) gets no new session: `POST /auth/token/pair` answers it like a deactivated account (ninja_jwt's "no active account" `401`, before the 2FA step), and refresh rotation refuses it like any other dead session (`401`, the presented token is blacklisted). The ban normally deactivates the account already. These checks cover an account that the ban did not reach.
-
 A **tenant-domain** session is handled differently: it carries `tenant_host` claims and is refused whenever its host stops serving, on every request and at refresh time. See [White-Label](white-label.md).
 
 ### `credentials_changed_at`

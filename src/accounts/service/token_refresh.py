@@ -27,7 +27,7 @@ from ninja_jwt.utils import datetime_from_epoch
 
 from accounts.models import RevelUser
 from accounts.service import auth as auth_service
-from accounts.service import global_ban_service, tenant_session
+from accounts.service import tenant_session
 
 logger = structlog.get_logger(__name__)
 
@@ -208,19 +208,16 @@ def rotate(raw_refresh: str) -> TokenRefreshOutputSchema:
 
     Raises:
         InvalidToken: The token is invalid, expired, revoked, reused outside the grace, bound to a dead
-            tenant host, or owned by a banned account or a non-guest account whose email is not
-            verified (401).
+            tenant host, or owned by a non-guest account whose email is not verified (401).
     """
     token = _verify_for_rotation(raw_refresh)
     with transaction.atomic():
         user = _lock_user(token[_USER_ID])
         # Checked after the lock wait, right before issuing, so a domain removed while this request queued
         # behind another refresh is seen (the lock wait is the only non-trivial gap).
-        # A missing user, a dead tenant host, an unverified account and a banned account (which hold no
-        # session; login refuses them too) are all refused and the token is burned.
-        session_allowed = (
-            user is not None and auth_service.is_session_allowed(user) and not global_ban_service.is_user_banned(user)
-        )
+        # A missing user, a dead tenant host and an unverified account (which holds no session; login refuses
+        # it too) are all refused and the token is burned.
+        session_allowed = user is not None and auth_service.is_session_allowed(user)
         tenant_valid = session_allowed and tenant_session.is_tenant_session_valid(
             token.payload, check_reactivation=True
         )

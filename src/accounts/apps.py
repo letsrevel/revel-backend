@@ -14,3 +14,6 @@ class AccountsConfig(AppConfig):
 
         register_exception_handlers()
         register_session_validator(is_tenant_session_valid)
+        from accounts.post_deploy import register_post_deploy_tasks
+
+        register_post_deploy_tasks()
