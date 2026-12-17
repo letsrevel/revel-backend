@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.20.4] - 2026-12-17
+
 ### Changed
 
 - Public API: the public previews of organization tokens (`GET /api/organizations/tokens/{token_id}`) and event tokens no longer include the `issuer` field. The organization-admin and event-admin token lists still include it. Clients that read `issuer` from a preview must stop doing so.
@@ -21,6 +23,11 @@ Release authors: a release that the previous release's code cannot run against n
 - After the deploy, run `python manage.py sweep_email_bans` (a dry run that prints counts), then `python manage.py sweep_email_bans --apply`. It deactivates active accounts that an existing email ban covers, at the banned spelling or at another spelling of the address. Each OAuth app that such an account owns is switched off, and that app's tokens are revoked for every user of the app. The dry run lists each affected account by id, with its verified flag and the action (`--show-emails` adds the address, for the operator only). Deactivated accounts get the ban notification. Inactive accounts lose only their sessions, OAuth credentials and OAuth apps; their deletion requests are kept.
 - People banned from an organization cannot see its polls or their results, vote, or withdraw a vote.
 - Questionnaire submissions of one person for one questionnaire are handled one at a time, so the attempt limit always holds.
+
+### Deployment
+
+- This release adds no migration. Deploy order is free.
+- **After the deploy, an operator runs `python manage.py sweep_email_bans` once.** First as a dry run (the default), which lists the affected accounts by id and flags. Then with `--apply`. `--show-emails` adds the addresses to the listing and is for the operator only.
 
 ## [3.20.3] - 2026-12-17
 
