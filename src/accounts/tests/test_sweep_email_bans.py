@@ -140,11 +140,14 @@ def test_inactive_account_keeps_its_deletion_mark_and_loses_its_sessions(
 def test_inactive_account_without_credentials_is_not_counted(
     _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
 ) -> None:
-    _inactive_with_mark(django_user_model, "target+n@example.com")
+    """Revoking still runs for such an account (pending authorization codes, ID tokens), but it is not counted."""
+    user, _ = _inactive_with_mark(django_user_model, "target+n@example.com")
     _ban()
 
     assert sweep_email_bans(apply=False) == SweepCounts(deactivated=0, revoked=0)
-    assert sweep_email_bans() == SweepCounts(deactivated=0, revoked=0)
+    with patch("accounts.service.global_ban_service.blacklist_user_tokens") as revoke:
+        assert sweep_email_bans() == SweepCounts(deactivated=0, revoked=0)
+    assert [c.args[0].pk for c in revoke.call_args_list] == [user.pk]
 
 
 @patch("notifications.signals.notification_requested")
@@ -261,3 +264,17 @@ def test_sweep_commits_each_account_on_its_own(_mock_signal: MagicMock, django_u
         sweep_email_bans()
 
     assert RevelUser.objects.get(pk=done[0]).is_active is False
+
+
+@patch("notifications.signals.notification_requested")
+def test_email_ban_without_a_normalized_address_covers_nobody(
+    _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
+) -> None:
+    """A row inserted without save() and an empty normalized value never matches accounts with an empty email."""
+    no_email = django_user_model.objects.create_user(username="no-email", email="", password="strong-password-123!")
+    _ban(value="x@example.com", normalized="")
+
+    assert sweep_email_bans() == SweepCounts(deactivated=0, revoked=0)
+
+    no_email.refresh_from_db()
+    assert no_email.is_active is True

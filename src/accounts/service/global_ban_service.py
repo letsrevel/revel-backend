@@ -272,12 +272,11 @@ def _apply_to_variant(user: RevelUser, reason: str, *, apply: bool) -> _Outcome:
         if apply:
             deactivate_user_for_ban(user, reason=reason)
         return "deactivated"
-    if not _has_revocable_credentials(user):
-        return "none"
+    revocable = _has_revocable_credentials(user)  # for the count only: revoking always runs
     if apply:
         blacklist_user_tokens(user)
         _deactivate_apps_owned_by(user)
-    return "revoked"
+    return "revoked" if revocable else "none"
 
 
 @transaction.atomic
@@ -371,6 +370,8 @@ def sweep_email_bans(*, apply: bool = True) -> SweepCounts:
     bans = GlobalBan.objects.filter(ban_type=GlobalBan.BanType.EMAIL).values_list("normalized_value", flat=True)
     deactivated = revoked = 0
     for normalized in sorted(set(bans)):
+        if "@" not in normalized:
+            continue  # an email ban row without a usable address (inserted without save()) covers nobody
         counts = _reapply(normalized, apply=apply)
         deactivated += counts.deactivated
         revoked += counts.revoked
