@@ -73,6 +73,8 @@ with the `OAUTH_DCR_TRUSTED_CLIENTS_JSON` environment variable:
 Each entry needs a `name` and a non-empty `redirect_uris` list of exact `https` URIs. Invalid JSON,
 a wildcard, an `http` URI or a URI listed under two vendors stops the server at startup.
 
+Removing a vendor from the list does not un-verify clients that were already verified. Clear `verified` on those rows in the admin.
+
 ## Scopes
 
 The table is the contract; the wording is what the user reads before approving.
