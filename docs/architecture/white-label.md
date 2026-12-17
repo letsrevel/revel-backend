@@ -394,7 +394,8 @@ check `common.W008` warns about such a deployment.
    the browser goes to the platform `/login` with `error=oidc_state`. There is no fallback to a
    platform session. A tenant flow sends `prompt=select_account` to the IdP. The start also sets the
    `oidc_return_host` cookie: a later failure of the start or the callback sends the browser to the
-   custom domain's `/login?error=oidc_<code>` if the host is still active (else the platform `/login`).
+   custom domain's `/login?error=oidc_<code>` if the host is still active and the code is `denied`,
+   `provider` or `state`. Account-state codes and inactive hosts go to the platform `/login`.
    The optional `binding_hash` binds the final exchange to the browser (see
    [Authentication & Sessions](auth-sessions.md#oidc-sign-in-and-account-adoption)).
 2. **Callback.** The API checks the host again before the code exchange. Staff and superuser accounts

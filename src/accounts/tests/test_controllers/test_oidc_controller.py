@@ -257,7 +257,7 @@ def test_start_stores_a_valid_binding_hash(client: Client) -> None:
     assert cache.get(oidc_service._state_key(state))["exchange_binding"] == binding_hash
 
 
-@pytest.mark.parametrize("bad", ["A" * 64, "a" * 63, "a" * 65, "g" * 64, "é" * 64, "a" * 64 + "\n"])
+@pytest.mark.parametrize("bad", ["A" * 64, "a" * 63, "a" * 65, "a" * 200, "g" * 64, "é" * 64, "a" * 64 + "\n"])
 def test_start_refuses_a_malformed_binding_hash_and_writes_no_state(client: Client, bad: str) -> None:
     cache.clear()
     with patch.object(oidc_service, "discovery", return_value=DISCOVERY) as discovery:
@@ -279,7 +279,7 @@ def test_platform_exchange_with_the_right_secret_succeeds(client: Client, user: 
 
 
 @pytest.mark.parametrize("binding", [None, OTHER_SECRET, "", "é"])
-def test_platform_exchange_refuses_missing_or_wrong_secret_without_burning(
+def test_platform_exchange_refusal_burns_the_token(
     client: Client, user: RevelUser, binding: str | None
 ) -> None:
     token = _login_token(client, user, SECRET)
@@ -288,8 +288,9 @@ def test_platform_exchange_refuses_missing_or_wrong_secret_without_burning(
 
     assert refused.status_code == 401
     assert refused.json()["detail"] == "Invalid login token."
-    assert not BlacklistedToken.objects.exists()
-    assert _exchange(client, token, SECRET).status_code == 200
+    assert BlacklistedToken.objects.filter(token__jti=validate_oidc_login_token(token).jti).exists()
+    # The holder of the right secret cannot redeem it afterwards either: a refused hand-off is dead.
+    assert _exchange(client, token, SECRET).status_code == 401
 
 
 def test_platform_exchange_refuses_the_secret_of_another_attempt(client: Client, user: RevelUser) -> None:
@@ -298,7 +299,7 @@ def test_platform_exchange_refuses_the_secret_of_another_attempt(client: Client,
     _login_token(Client(), user, attacker_secret)
 
     assert _exchange(client, victim, attacker_secret).status_code == 401
-    assert _exchange(client, victim, SECRET).status_code == 200
+    assert _exchange(client, victim, SECRET).status_code == 401  # burned by the refusal
 
 
 def test_unbound_token_is_accepted_when_the_flag_is_off(client: Client, user: RevelUser) -> None:
@@ -317,7 +318,7 @@ def test_unbound_token_is_refused_when_the_flag_is_on(client: Client, user: Reve
 
     assert refused.status_code == 401
     assert refused.json()["detail"] == "Invalid login token."
-    assert not BlacklistedToken.objects.exists()
+    assert BlacklistedToken.objects.filter(token__jti="nb3").exists()
 
 
 def test_bound_token_is_accepted_when_the_flag_is_on(client: Client, user: RevelUser, settings: t.Any) -> None:

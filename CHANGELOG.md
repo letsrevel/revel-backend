@@ -11,13 +11,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- OIDC sign-in: the one-time sign-in token from the provider callback can now be bound to the browser that started the sign-in, on the main site and on custom domains. The frontend sends the SHA-256 of a per-sign-in secret as `binding_hash` to `/api/auth/oidc/{provider}/start` and the secret as `binding` to `POST /api/auth/oidc/exchange`. A token bound to a secret is refused (`401`) without the same secret. `OIDC_EXCHANGE_REQUIRE_BINDING` (default `False`) also refuses tokens that carry no binding. (#1897)
+- OIDC sign-in: the one-time sign-in token from the provider callback can now be bound to the browser that started the sign-in, on the main site and on custom domains. The frontend sends the SHA-256 of a per-sign-in secret as `binding_hash` to `/api/auth/oidc/{provider}/start` and the secret as `binding` to `POST /api/auth/oidc/exchange`. A token bound to a secret is refused (`401`) without the same secret, and the refusal consumes it. `OIDC_EXCHANGE_REQUIRE_BINDING` (default `False`) also refuses tokens that carry no binding. (#1897)
 - System check `common.W008`: a warning when OIDC providers and custom domains (`CUSTOM_DOMAIN_CNAME_TARGET`) are configured but `FRONTEND_BASE_URL` and `BASE_URL` are not on the same site. Sign-in on custom domains does not work on such a deployment. (#1896)
 
 ### Changed
 
 - System check `common.E002` now also fails when `CUSTOM_DOMAIN_URL_TEMPLATE` does not put `{hostname}` in the host part of the origin. (#1896)
-- When an OIDC sign-in that started on an active custom domain fails, the browser now goes to the login page of that custom domain, not to the main-site login page. A sign-in that started on an unknown or inactive host still goes to the main-site login page.
+- When an OIDC sign-in that started on an active custom domain fails because it was cancelled, the provider failed or the sign-in expired (`oidc_denied`, `oidc_provider`, `oidc_state`), the browser now goes to the login page of that custom domain. Other failures, and sign-ins that started on an unknown or inactive host, still go to the main-site login page.
 
 ### Fixed
 

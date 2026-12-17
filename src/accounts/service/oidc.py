@@ -200,9 +200,17 @@ class _StateEntry(t.TypedDict):
     exchange_binding: t.NotRequired[str]
 
 
+#: Failure codes about the flow, not the account: only these may go back to a custom domain, whose DNS the
+#: organization controls. Codes that describe the account (banned, inactive, staff, ...) stay on the platform.
+_TENANT_SAFE_ERROR_CODES = frozenset({"denied", "provider", "state"})
+
+
 def login_error_url(code: str, return_host: str | None) -> str:
-    """The login page a failed sign-in lands on: the active tenant host it started from, else the platform."""
-    host = tenant_service.active_tenant_host(return_host)
+    """The login page a failed sign-in lands on.
+
+    The active tenant host it started from for a flow-level failure, else the platform login page.
+    """
+    host = tenant_service.active_tenant_host(return_host) if code in _TENANT_SAFE_ERROR_CODES else None
     base = frontend_base_url_for_domain(host, True) if host else frontend_base_url()
     return f"{base}/login?error=oidc_{code}"
 
@@ -664,9 +672,11 @@ def redeem_login_token(token: str, binding: str | None = None) -> tuple[TokenObt
 
     The token is bound to the browser that started the sign-in (#1897): when it carries an
     ``exchange_binding``, ``binding`` must be the secret whose SHA-256 that is. With
-    ``OIDC_EXCHANGE_REQUIRE_BINDING`` on, a token without one is refused too. These refusals do not
-    burn the token, else anyone who sees the callback URL could kill the victim's sign-in. They run
-    before any user lookup and before the 2FA challenge.
+    ``OIDC_EXCHANGE_REQUIRE_BINDING`` on, a token without one is refused too. Every such refusal burns
+    the token. The hash comes from whoever built the ``/start`` link, so a refused token must not stay
+    redeemable for the holder of some other secret. (The confirm cookie in :func:`_load_pending` is the
+    opposite case: the API picks that secret, so a mismatch there does not burn.) The checks run before
+    any user lookup and before the 2FA challenge.
 
     For an account with 2FA the first item is instead the temporary OTP token (a ``str``) that the
     client exchanges, with the TOTP code, at ``POST /auth/token/pair/otp``. The code is never checked
@@ -687,9 +697,11 @@ def redeem_login_token(token: str, binding: str | None = None) -> tuple[TokenObt
             and secrets.compare_digest(_binding(binding), payload.exchange_binding)
         ):
             logger.warning("oidc_exchange_binding_mismatch")
+            blacklist_token(token)
             raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
     elif settings.OIDC_EXCHANGE_REQUIRE_BINDING:
         logger.warning("oidc_exchange_binding_missing")
+        blacklist_token(token)
         raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
     check_blacklist(payload.jti)
     user = RevelUser.objects.filter(id=payload.user_id, is_active=True).first()

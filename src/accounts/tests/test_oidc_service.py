@@ -589,3 +589,27 @@ def test_consume_one_shot_token_refuses_second_consumer(user: RevelUser) -> None
 def test_provider_display_name(providers: None) -> None:
     assert oidc.provider_display_name("google") == "Google"
     assert oidc.provider_display_name("gone") == "Gone"
+
+
+@pytest.mark.parametrize(
+    ("code", "to_tenant"),
+    [
+        ("denied", True),
+        ("provider", True),
+        ("state", True),
+        ("banned", False),
+        ("inactive", False),
+        ("staff_tenant", False),
+        ("unverified_email", False),
+        ("no_email", False),
+    ],
+)
+def test_login_error_url_sends_only_flow_codes_to_the_tenant(code: str, to_tenant: bool) -> None:
+    """Account-state codes never go to a custom domain, whose DNS the organization controls."""
+    with (
+        patch.object(oidc.tenant_service, "active_tenant_host", return_value="events.example.org"),
+        patch.object(oidc, "frontend_base_url", return_value="https://app.example.test"),
+    ):
+        url = oidc.login_error_url(code, "events.example.org")
+    expected = "https://events.example.org" if to_tenant else "https://app.example.test"
+    assert url == f"{expected}/login?error=oidc_{code}"

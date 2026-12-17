@@ -187,7 +187,7 @@ Provisioning is on only when **both** `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZON
 | `TURNSTILE_WIDGET_HOSTNAME_LIMIT` | `10` | Hostnames the widget can hold (Free plan: 10, Enterprise: up to 200). The sync alerts staff when more active domains exist than fit. `0` turns the check off. |
 | `CUSTOM_DOMAIN_LIMIT` | `9` | Hard cap on live (pending plus active) custom domains platform-wide. A new request is refused with 409 at the limit. `0` means unlimited. See [the domain cap](#the-domain-cap). |
 | `CUSTOM_DOMAIN_CNAME_TARGET` | empty | The fallback origin hostname organizers CNAME to, for example `customers.example.com` (the hostname registered as the zone's fallback origin). A bare hostname: no scheme, path, port or spaces. It is lowercased and a trailing dot is removed. Shown to organizers as the CNAME value. |
-| `CUSTOM_DOMAIN_URL_TEMPLATE` | `https://{hostname}` | Origin of an organization's active domain, used for links in emails and notifications. Must contain `{hostname}` and start with `http://` or `https://`. Local development and E2E use `http://{hostname}:5173`. |
+| `CUSTOM_DOMAIN_URL_TEMPLATE` | `https://{hostname}` | Origin of an organization's active domain, used for links in emails and notifications. Must contain `{hostname}` in the host part and start with `http://` or `https://`. Local development and E2E use `http://{hostname}:5173`. |
 | `PLATFORM_APEX_DOMAINS` | empty | Comma-separated registrable domains reserved for the platform: organizations cannot claim them or anything under them, for example `example.co.uk`. Entries are lowercased and trailing dots are removed; malformed entries are ignored. Empty (the default) derives the reserved apex from the last two labels of `FRONTEND_BASE_URL` and `BASE_URL`. **Set this if your platform host sits under a multi-part public suffix such as `co.uk`**, otherwise every `*.co.uk` custom domain is rejected as a platform host. The platform hosts themselves are always reserved. |
 
 Related variables that matter for white-label: `BASE_URL` and `FRONTEND_BASE_URL` (a custom
@@ -531,8 +531,9 @@ white-label configuration. IDs are verified against the code.
 |---|---|---|
 | `events.W001` | Warning | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` are set but `CUSTOM_DOMAIN_CNAME_TARGET` is empty, so organizers are not told which CNAME to create |
 | `events.W002` | Warning | `CUSTOM_DOMAIN_CNAME_TARGET` is set but is not a bare hostname (a scheme, path, port or spaces would be shown to organizers as the CNAME value). Fires with or without Cloudflare |
-| `common.E002` | **Error**: `check` and `migrate` fail | `CUSTOM_DOMAIN_URL_TEMPLATE` has no `{hostname}`, has stray braces or other placeholders, or does not start with `http://` or `https://`. Applies even with `DEBUG` on |
+| `common.E002` | **Error**: `check` and `migrate` fail | `CUSTOM_DOMAIN_URL_TEMPLATE` has no `{hostname}`, has stray braces or other placeholders, does not start with `http://` or `https://`, or does not put `{hostname}` in the host part of the origin. Applies even with `DEBUG` on |
 | `common.W005` | Warning | `CUSTOM_DOMAIN_URL_TEMPLATE` is not `https` while `DEBUG` is off |
+| `common.W008` | Warning | OIDC providers and `CUSTOM_DOMAIN_CNAME_TARGET` are set, but `FRONTEND_BASE_URL` and `BASE_URL` are not on the same site (scheme and registrable domain). Sign-in on custom domains then fails at the confirm step. Skipped with `DEBUG` on |
 
 Celery workers and beat do not run these checks. The table of all deploy-time checks is in
 [Tiers & Configuration](../../self-hosting/tiers.md#domains).

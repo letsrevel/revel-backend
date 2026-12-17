@@ -241,7 +241,7 @@ def test_callback_refuses_staff_on_tenant_flow(client: Client, domain: Organizat
 
     response = _callback(client, _state_of(_start(client)), staff)
 
-    assert response["Location"] == f"{TENANT_ORIGIN}/login?error=oidc_staff_tenant"
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_staff_tenant"
     assert "oidc_confirm" not in response.cookies
     assert not ExternalIdentity.objects.filter(user=staff).exists()  # refused before the identity is linked
 
@@ -256,7 +256,7 @@ def test_callback_refuses_staff_with_an_existing_identity(client: Client, domain
 
     response = _callback(client, _state_of(_start(client)), staff)
 
-    assert response["Location"] == f"{TENANT_ORIGIN}/login?error=oidc_staff_tenant"
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_staff_tenant"
     assert "oidc_confirm" not in response.cookies
     assert RevelUser.objects.values().get(pk=staff.pk) == before
     assert list(ExternalIdentity.objects.filter(user=staff)) == [identity]
@@ -270,7 +270,7 @@ def test_callback_staff_refusal_leaves_unverified_account_unchanged(client: Clie
 
     response = _callback(client, _state_of(_start(client)), staff)
 
-    assert response["Location"] == f"{TENANT_ORIGIN}/login?error=oidc_staff_tenant"
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_staff_tenant"
     staff.refresh_from_db()
     assert staff.has_usable_password()
     assert staff.totp_active
@@ -602,7 +602,7 @@ def test_tenant_flow_carries_the_binding_to_the_hand_off_token(
 
 
 @pytest.mark.parametrize("binding", [None, OTHER_SECRET, "", "é"])
-def test_tenant_exchange_refuses_missing_or_wrong_secret_without_burning(
+def test_tenant_exchange_refusal_burns_the_token(
     client: Client, domain: OrganizationDomain, sso_user: RevelUser, binding: str | None
 ) -> None:
     token = _confirm_token(client, sso_user, BINDING_HASH)
@@ -611,8 +611,8 @@ def test_tenant_exchange_refuses_missing_or_wrong_secret_without_burning(
 
     assert refused.status_code == 401
     assert refused.json()["detail"] == "Invalid login token."
-    assert not BlacklistedToken.objects.filter(token__jti=validate_oidc_exchange_token(token).jti).exists()
-    assert _exchange(client, token, binding=SECRET).status_code == 200
+    assert BlacklistedToken.objects.filter(token__jti=validate_oidc_exchange_token(token).jti).exists()
+    assert _exchange(client, token, binding=SECRET).status_code == 401  # a refused hand-off is dead
 
 
 def test_pending_token_carries_the_binding(client: Client, domain: OrganizationDomain, sso_user: RevelUser) -> None:
@@ -641,7 +641,7 @@ def test_tenant_binding_flag_on_refuses_unbound_token(
 
     assert refused.status_code == 401
     assert refused.json()["detail"] == "Invalid login token."
-    assert not BlacklistedToken.objects.filter(token__jti=validate_oidc_exchange_token(token).jti).exists()
+    assert BlacklistedToken.objects.filter(token__jti=validate_oidc_exchange_token(token).jti).exists()
 
 
 def test_tenant_binding_flag_on_accepts_bound_token(
@@ -661,7 +661,7 @@ def test_binding_is_enforced_before_the_otp_challenge(
 
     assert refused.status_code == 401
     assert "token" not in refused.json()
-    answered = _exchange(client, token, binding=SECRET)
+    answered = _exchange(client, _confirm_token(client, totp_sso_user, BINDING_HASH), binding=SECRET)
     assert answered.status_code == 200
     assert answered.json()["type"] == "otp"
 

@@ -126,7 +126,8 @@ class AuthController(TokenObtainPairController):
         provider: ProviderKey,
         return_url: t.Annotated[str | None, Query(max_length=2048)] = None,
         return_host: t.Annotated[str | None, Query(max_length=254)] = None,
-        binding_hash: t.Annotated[str | None, Query(max_length=128)] = None,
+        # No max_length: the exact-format check in ``begin_login`` is the only gate, so any bad value redirects.
+        binding_hash: t.Annotated[str | None, Query()] = None,
     ) -> HttpResponseRedirect:
         """Begin an OpenID Connect login: redirect the browser to the provider.
 
@@ -267,8 +268,8 @@ class AuthController(TokenObtainPairController):
         or already redeemed. A token from a sign-in that started on a custom domain binds the session to
         that domain (the `Origin` header is ignored) and is refused for staff accounts.
         The token is bound to the browser that started the sign-in: send the secret as `binding` (its SHA-256 was
-        the `binding_hash` of `/auth/oidc/{provider}/start`). A missing or wrong `binding` gives 401 and does not
-        consume the token.
+        the `binding_hash` of `/auth/oidc/{provider}/start`). A missing or wrong `binding` gives 401 and consumes
+        the token. Always call this route, with `binding` null when there is no secret.
         If the account has 2FA enabled, the answer has `type == "otp"` and
         carries a temporary `token` instead of access/refresh tokens: finish with
         POST /auth/token/pair/otp (`token` + TOTP code), then go to `return_url`. One wrong code
