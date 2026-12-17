@@ -35,3 +35,9 @@ SSO_SHOW_FORM_ON_ADMIN_PAGE = config("SSO_SHOW_FORM_ON_ADMIN_PAGE", cast=bool, d
 # Django admin login page only.
 OIDC_PROVIDERS = load_oidc_providers(config, debug=DEBUG)
 OIDC_LOGIN_TOKEN_LIFETIME = timedelta(seconds=config("OIDC_LOGIN_TOKEN_LIFETIME_SECONDS", default=60, cast=int))
+
+# Rollout switch for #1897. The frontend sends the SHA-256 of a per-sign-in secret (kept in its own cookie) as
+# ``binding_hash`` on ``/auth/oidc/{provider}/start`` and posts the secret to ``/auth/oidc/exchange``. A token that
+# carries a binding is always checked. When this is on, a token WITHOUT a binding is refused too. Ship it off, let the
+# frontend forward the binding, then turn it on (tokens live 60 s, so the switch needs no drain).
+OIDC_EXCHANGE_REQUIRE_BINDING = config("OIDC_EXCHANGE_REQUIRE_BINDING", default=False, cast=bool)

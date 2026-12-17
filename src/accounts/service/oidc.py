@@ -71,6 +71,9 @@ OIDC_STATE_COOKIE_PATH = "/api/auth/oidc"
 #: Binds the pending token of a tenant sign-in to the browser between the callback and the platform confirm step.
 OIDC_CONFIRM_COOKIE = "oidc_confirm"
 OIDC_CONFIRM_COOKIE_MAX_AGE = 300
+#: The validated tenant host a sign-in started from, so a failure can return the browser to that host's login page.
+OIDC_RETURN_HOST_COOKIE = "oidc_return_host"
+_BINDING_HASH_RE = re.compile(r"[0-9a-f]{64}")
 _INVALID_LOGIN_TOKEN = "Invalid login token."  # noqa: S105 - an error message, not a credential
 PICTURE_MAX_BYTES = 5 * 1024 * 1024
 _PICTURE_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
@@ -193,10 +196,23 @@ class _StateEntry(t.TypedDict):
     # Absent in platform flows and in entries stored by an older release. An older release's callback ignores it and
     # completes a plain platform login in the same browser: no token reaches the tenant host.
     tenant_host: t.NotRequired[str]
+    # SHA-256 hex of the secret the starting browser's frontend holds; copied into the hand-off token (#1897).
+    exchange_binding: t.NotRequired[str]
+
+
+def login_error_url(code: str, return_host: str | None) -> str:
+    """The login page a failed sign-in lands on: the active tenant host it started from, else the platform."""
+    host = tenant_service.active_tenant_host(return_host)
+    base = frontend_base_url_for_domain(host, True) if host else frontend_base_url()
+    return f"{base}/login?error=oidc_{code}"
 
 
 def begin_login(
-    provider: OIDCProviderConfig, return_url: str | None, *, tenant_host: str | None = None
+    provider: OIDCProviderConfig,
+    return_url: str | None,
+    *,
+    tenant_host: str | None = None,
+    binding_hash: str | None = None,
 ) -> OIDCLoginStart:
     """Start a login: store state/nonce/PKCE in the cache and return the IdP authorization URL.
 
@@ -206,7 +222,14 @@ def begin_login(
         tenant_host: A validated active tenant host (see ``tenant_service.active_tenant_host``) when the
             sign-in started on a custom domain. Kept server-side in the state entry. The IdP is asked to
             show its account chooser, so a session at the IdP is never reused silently.
+        binding_hash: SHA-256 hex of a secret the starting browser's frontend keeps. It is stored in the state
+            entry and ends up in the hand-off token, which ``redeem_login_token`` then checks. Never logged.
+
+    Raises:
+        OIDCLoginError("state"): ``binding_hash`` is not 64 lowercase hex characters.
     """
+    if binding_hash is not None and not _BINDING_HASH_RE.fullmatch(binding_hash):
+        raise OIDCLoginError("state")
     # Resolve discovery before writing any state, so a provider failure leaves nothing behind.
     authorization_endpoint = discovery(provider).authorization_endpoint
     state = secrets.token_urlsafe(32)
@@ -221,6 +244,8 @@ def begin_login(
     }
     if tenant_host is not None:
         entry["tenant_host"] = tenant_host
+    if binding_hash is not None:
+        entry["exchange_binding"] = binding_hash
     cache.set(_state_key(state), entry, STATE_TTL_SECONDS)
     params = {
         "response_type": "code",
@@ -512,8 +537,11 @@ def complete_login(provider: OIDCProviderConfig, code: str, state: str) -> str |
     id_token = _exchange_code(provider, code, entry["verifier"])
     claims = _verify_id_token(provider, id_token, entry["nonce"])
     user = _resolve_user(provider, claims, refuse_staff=tenant_host is not None)
+    exchange_binding = entry.get("exchange_binding")
     if tenant_host is None:
-        return create_oidc_login_token(user_id=str(user.id), return_url=entry["return_url"], jti=uuid4().hex)
+        return create_oidc_login_token(
+            user_id=str(user.id), return_url=entry["return_url"], jti=uuid4().hex, exchange_binding=exchange_binding
+        )
     secret = secrets.token_urlsafe(32)
     token = create_oidc_confirm_tenant_token(
         user_id=str(user.id),
@@ -521,6 +549,7 @@ def complete_login(provider: OIDCProviderConfig, code: str, state: str) -> str |
         tenant_host=tenant_host,
         binding=_binding(secret),
         jti=uuid4().hex,
+        exchange_binding=exchange_binding,
     )
     return TenantLoginPending(token=token, binding_secret=secret)
 
@@ -622,6 +651,7 @@ def confirm_pending_login(token: str, cookie_value: str | None, origin: str | No
             jti=uuid4().hex,
             tenant_host=payload.tenant_host,
             tenant_session_iat=int(time.time()),
+            exchange_binding=payload.exchange_binding,
         )
     logger.info("oidc_tenant_login_confirmed", user_id=str(user.id), tenant_host=payload.tenant_host)
     # Same origin rule as every other tenant link (``CUSTOM_DOMAIN_URL_TEMPLATE``, ``https://{hostname}`` in prod).
@@ -629,8 +659,14 @@ def confirm_pending_login(token: str, cookie_value: str | None, origin: str | No
     return f"{origin}/auth/callback?token={hand_off}"
 
 
-def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, str]:
+def redeem_login_token(token: str, binding: str | None = None) -> tuple[TokenObtainPairOutputSchema | str, str]:
     """Exchange a one-time login token for the normal access/refresh pair. Single use.
+
+    The token is bound to the browser that started the sign-in (#1897): when it carries an
+    ``exchange_binding``, ``binding`` must be the secret whose SHA-256 that is. With
+    ``OIDC_EXCHANGE_REQUIRE_BINDING`` on, a token without one is refused too. These refusals do not
+    burn the token, else anyone who sees the callback URL could kill the victim's sign-in. They run
+    before any user lookup and before the 2FA challenge.
 
     For an account with 2FA the first item is instead the temporary OTP token (a ``str``) that the
     client exchanges, with the TOTP code, at ``POST /auth/token/pair/otp``. The code is never checked
@@ -644,17 +680,28 @@ def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, s
     from accounts.service.global_ban_service import is_email_globally_banned
 
     payload = validate_oidc_exchange_token(token)
+    if payload.exchange_binding is not None:
+        if not (
+            binding is not None
+            and binding.isascii()
+            and secrets.compare_digest(_binding(binding), payload.exchange_binding)
+        ):
+            logger.warning("oidc_exchange_binding_mismatch")
+            raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
+    elif settings.OIDC_EXCHANGE_REQUIRE_BINDING:
+        logger.warning("oidc_exchange_binding_missing")
+        raise AuthenticationFailed(_INVALID_LOGIN_TOKEN)
     check_blacklist(payload.jti)
     user = RevelUser.objects.filter(id=payload.user_id, is_active=True).first()
     # Re-check the global ban at redemption time — a ban added after the callback must block the login.
     # A credential change (password reset, email-change undo) after the callback voids the hand-off:
     # it has no OutstandingToken row for blacklist_user_tokens to reach. Whole seconds, as in auth_base.
     refused = user is None or _credentials_stale(user, payload.iat) or is_email_globally_banned(user.email)
-    binding: dict[str, t.Any] = {}
+    session_binding: dict[str, t.Any] = {}
     if isinstance(payload, OIDCLoginTenantPayload):
         # The host comes from the signed token, never from ``Origin``. It must still be active and not
         # re-verified since the confirm step; staff never hold a tenant session started by SSO.
-        binding = {"tenant_host": payload.tenant_host, "tenant_session_iat": payload.tenant_session_iat}
+        session_binding = {"tenant_host": payload.tenant_host, "tenant_session_iat": payload.tenant_session_iat}
         claims = {
             tenant_session.TENANT_HOST_CLAIM: payload.tenant_host,
             tenant_session.TENANT_SESSION_IAT_CLAIM: payload.tenant_session_iat,
@@ -671,8 +718,8 @@ def redeem_login_token(token: str) -> tuple[TokenObtainPairOutputSchema | str, s
         consume_one_shot_token(token)  # refuses the loser of two concurrent redemptions
         if user.totp_active:
             logger.info("oidc_login_totp_challenge", user_id=str(user.id))
-            return get_temporary_otp_jwt(user, **binding), payload.return_url
-        return get_token_pair_for_user(user, **binding), payload.return_url
+            return get_temporary_otp_jwt(user, **session_binding), payload.return_url
+        return get_token_pair_for_user(user, **session_binding), payload.return_url
 
 
 def _picture_fetch_url(url: str) -> str:

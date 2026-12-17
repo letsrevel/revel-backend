@@ -95,6 +95,8 @@ class OIDCLoginPayload(BaseModel):
     type: t.Literal["oidc-login"] = "oidc-login"
     user_id: UUID4
     return_url: str
+    # SHA-256 hex of a secret the starting browser's frontend keeps; ``/auth/oidc/exchange`` checks it (#1897).
+    exchange_binding: str | None = None
 
 
 class OIDCLoginTenantPayload(OIDCLoginPayload):
@@ -128,6 +130,8 @@ class OIDCConfirmTenantPayload(BaseModel):
     return_url: str
     tenant_host: str
     binding: str
+    # Carried to the hand-off token. Unrelated to ``binding`` above (the confirm-cookie hash).
+    exchange_binding: str | None = None
 
 
 def validate_otp_jwt(
@@ -405,13 +409,19 @@ def _mint_oidc_token(
     return create_token(payload, signing_key(), settings.JWT_ALGORITHM)
 
 
-def create_oidc_login_token(*, user_id: str, return_url: str, jti: str) -> str:
+def _exchange_binding_claim(exchange_binding: str | None) -> dict[str, str]:
+    """The ``exchange_binding`` claim, or nothing: a token without a binding keeps its old shape."""
+    return {} if exchange_binding is None else {"exchange_binding": exchange_binding}
+
+
+def create_oidc_login_token(*, user_id: str, return_url: str, jti: str, exchange_binding: str | None = None) -> str:
     """Create the short-lived, single-use token handed to the frontend after an OIDC login.
 
     Args:
         user_id: UUID of the user who just authenticated at the IdP.
         return_url: Relative path to send the user to after the exchange.
         jti: Unique token id, blacklisted on redemption.
+        exchange_binding: SHA-256 hex of the secret the starting browser holds. The claim is left out when ``None``.
 
     Returns:
         Signed JWT string.
@@ -422,6 +432,7 @@ def create_oidc_login_token(*, user_id: str, return_url: str, jti: str) -> str:
         user_id=user_id,
         return_url=return_url,
         jti=jti,
+        **_exchange_binding_claim(exchange_binding),
     )
 
 
@@ -481,7 +492,13 @@ def _parse_oidc_payload(model: type[_OIDCPayloadT], decoded: dict[str, t.Any]) -
 
 
 def create_oidc_login_tenant_token(
-    *, user_id: str, return_url: str, jti: str, tenant_host: str, tenant_session_iat: int
+    *,
+    user_id: str,
+    return_url: str,
+    jti: str,
+    tenant_host: str,
+    tenant_session_iat: int,
+    exchange_binding: str | None = None,
 ) -> str:
     """Create the 60 s hand-off token for a confirmed tenant OIDC sign-in (type ``oidc-login-tenant``)."""
     return _mint_oidc_token(
@@ -492,6 +509,7 @@ def create_oidc_login_tenant_token(
         jti=jti,
         tenant_host=tenant_host,
         tenant_session_iat=tenant_session_iat,
+        **_exchange_binding_claim(exchange_binding),
     )
 
 
@@ -508,7 +526,15 @@ def validate_oidc_exchange_token(token: str) -> OIDCLoginPayload | OIDCLoginTena
     return _parse_oidc_payload(OIDCLoginPayload, decoded)
 
 
-def create_oidc_confirm_tenant_token(*, user_id: str, return_url: str, tenant_host: str, binding: str, jti: str) -> str:
+def create_oidc_confirm_tenant_token(
+    *,
+    user_id: str,
+    return_url: str,
+    tenant_host: str,
+    binding: str,
+    jti: str,
+    exchange_binding: str | None = None,
+) -> str:
     """Create the pending token (valid ``OIDC_CONFIRM_TOKEN_LIFETIME``) that the platform confirm page redeems."""
     return _mint_oidc_token(
         token_type="oidc-confirm-tenant",
@@ -518,6 +544,7 @@ def create_oidc_confirm_tenant_token(*, user_id: str, return_url: str, tenant_ho
         jti=jti,
         tenant_host=tenant_host,
         binding=binding,
+        **_exchange_binding_claim(exchange_binding),
     )
 
 
