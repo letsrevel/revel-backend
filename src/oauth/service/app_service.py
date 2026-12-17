@@ -73,7 +73,7 @@ def match_trusted_client(redirect_uris: list[str]) -> dict[str, t.Any] | None:
         return None
     for entry in settings.OAUTH_DCR_TRUSTED_CLIENTS.values():
         if all(uri in entry["redirect_uris"] for uri in redirect_uris):
-            return t.cast(dict[str, t.Any], entry)
+            return entry
     return None
 
 
