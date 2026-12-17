@@ -16,7 +16,7 @@ Release authors: a release that the previous release's code cannot run against n
 - MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) now show a preview before they put seats on sale or add them. Taking seats off sale (`is_active=false`) needs no preview.
 - Markdown: a `class` on a code block is kept only when it has the form `language-<name>`.
 - A password reset and an admin password change now also disconnect linked Telegram accounts, like the other account-recovery paths.
-- Rate limits on sign-in, registration, password reset, referral applications, city lookup and register invitation links now apply per client IP for all clients, also for requests that carry a signed-in browser session.
+- Rate limits on sign-in, registration, password reset, verification resend, referral applications, city lookup, register invitation links and media validation now apply per client IP for all clients, also for requests that carry a signed-in browser session.
 - Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. "Invite all" sends up to the daily invitation limit; the rest are sent on later runs.
 - Admin Google sign-in is limited to staff accounts. It no longer creates accounts.
 
