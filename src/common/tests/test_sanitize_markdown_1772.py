@@ -183,3 +183,19 @@ def test_strong_and_em_are_kept() -> None:
     text = "a <strong>bold</strong> and <em>soft</em> text"
 
     assert sanitize_markdown(text) == text
+
+
+@pytest.mark.parametrize(
+    "value,kept",
+    [
+        ("language-python", True),
+        ("language-c-sharp", True),
+        ("fixed inset-0", False),
+        ("language-python extra", False),
+        ("language-", False),
+        ("x language-python", False),
+    ],
+)
+def test_code_class_is_kept_only_for_a_language_class(value: str, kept: bool) -> None:
+    out = sanitize_html(f'<pre><code class="{value}">x</code></pre>')
+    assert (f'class="{value}"' in out) is kept

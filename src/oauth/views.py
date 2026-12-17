@@ -12,16 +12,20 @@ import typing as t
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from oauth2_provider.views import (
     ConnectDiscoveryInfoView,
+    DynamicClientRegistrationManagementView,
     DynamicClientRegistrationView,
     OAuthProtectedResourceMetadataView,
     OAuthServerMetadataView,
 )
 
+from oauth.models import OAuthApplication
+from oauth.service.app_service import VERIFIED_RESET_FIELDS, unverify
 from oauth.utils import oauth_provider_enabled
 
 # The dynamic-registration counter is keyed per UTC day. A 26-hour TTL covers the 24-hour
@@ -147,4 +151,22 @@ class RevelDynamicClientRegistrationView(DynamicClientRegistrationView):  # type
         # counter and the rows in step; the per-IP throttle is what limits garbage.
         if response.status_code != 201:
             cache.decr(key)
+        return response
+
+
+class RevelDynamicClientRegistrationManagementView(DynamicClientRegistrationManagementView):  # type: ignore[misc]
+    """DOT's RFC 7592 management view plus the rule that a changed name or redirect target voids ``verified``."""
+
+    def put(self, request: HttpRequest, client_id: str, *args: t.Any, **kwargs: t.Any) -> HttpResponse:
+        """Replace the client metadata; clear ``verified`` when a reviewed field changed."""
+        # The row lock makes the snapshot the version the PUT replaces: an operator's approval waits for
+        # the commit, so it can only land on the new version.
+        with transaction.atomic():
+            locked = OAuthApplication.objects.select_for_update().filter(client_id=client_id).first()
+            before = {f: getattr(locked, f) for f in VERIFIED_RESET_FIELDS} if locked else None
+            response = t.cast(HttpResponse, super().put(request, client_id, *args, **kwargs))
+            if before is not None and response.status_code == 200:
+                app = OAuthApplication.objects.get(client_id=client_id)
+                if any(before[f] != getattr(app, f) for f in VERIFIED_RESET_FIELDS):
+                    unverify(app)
         return response

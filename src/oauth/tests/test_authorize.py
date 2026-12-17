@@ -234,6 +234,8 @@ def test_no_resource_indicator_leaves_the_grant_unrestricted(
 
 def test_error_redirect_omits_an_absent_state(session_client: Client, public_oauth_app: OAuthApplication) -> None:
     """``state`` is optional (RFC 6749 §4.1.1) and must not be echoed back empty."""
+    public_oauth_app.verified = True
+    public_oauth_app.save(update_fields=["verified"])
     _, challenge = pkce()
     query = authorize_query(public_oauth_app, challenge, "org:read", prompt="none")
     del query["state"]
@@ -275,6 +277,7 @@ def test_error_redirect_preserves_the_registered_query_string(session_client: Cl
         allowed_scopes=sorted(SCOPES),
         registration_source=OAuthApplication.RegistrationSource.MANUAL,
     )
+    app.verified = True
     app.full_clean()
     app.save()
     _, challenge = pkce()
@@ -320,3 +323,41 @@ def test_disabled_rejects_a_decision(
         authorize_url(public_oauth_app, challenge, "org:read"), data={"allow": True}, content_type="application/json"
     )
     assert resp.status_code == 404
+
+
+def test_prompt_none_on_an_unvetted_app_shows_the_error_instead_of_redirecting(
+    session_client: Client, public_oauth_app: OAuthApplication
+) -> None:
+    """Only a verified (or operator-skip) app may be sent a silent redirect."""
+    _, challenge = pkce()
+    resp = session_client.get(
+        "/api/oauth/authorize", authorize_query(public_oauth_app, challenge, "org:read", prompt="none")
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "interaction_required"
+    assert "redirect_to" not in resp.json()
+
+
+def test_prompt_none_on_a_skip_authorization_app_still_issues_a_code(
+    session_client: Client, public_oauth_app: OAuthApplication
+) -> None:
+    public_oauth_app.skip_authorization = True
+    public_oauth_app.save(update_fields=["skip_authorization"])
+    _, challenge = pkce()
+    resp = session_client.get(
+        "/api/oauth/authorize", authorize_query(public_oauth_app, challenge, "org:read", prompt="none")
+    )
+    assert resp.status_code == 200 and "code=" in resp.json()["redirect_to"]
+
+
+def test_prompt_none_with_consent_on_a_skip_authorization_app_redirects_the_error(
+    session_client: Client, public_oauth_app: OAuthApplication
+) -> None:
+    """``consent`` blocks the auto-issue, so the ``none`` gate decides; a skip-authorization app passes it."""
+    public_oauth_app.skip_authorization = True
+    public_oauth_app.save(update_fields=["skip_authorization"])
+    _, challenge = pkce()
+    resp = session_client.get(
+        "/api/oauth/authorize", authorize_query(public_oauth_app, challenge, "org:read", prompt="none consent")
+    )
+    assert resp.status_code == 200 and "error=interaction_required" in resp.json()["redirect_to"]

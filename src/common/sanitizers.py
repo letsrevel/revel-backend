@@ -68,6 +68,9 @@ ALLOWED_ATTRIBUTES: dict[str, set[str]] = {
 }
 
 
+_CODE_CLASS_RE = re.compile(r"language-[\w-]+")
+
+
 def _filter_attributes(
     element: str,
     attribute: str,
@@ -94,6 +97,11 @@ def _filter_attributes(
         parsed = urlparse(decoded_value)
         if parsed.scheme and parsed.scheme not in ALLOWED_URL_SCHEMES:
             return None
+
+    if element == "code" and attribute == "class" and not _CODE_CLASS_RE.fullmatch(value):
+        # Only the ``language-xyz`` class that markdown fences emit; any other class could
+        # pick up the page's own CSS or script hooks.
+        return None
 
     return value
 

@@ -66,8 +66,8 @@ server must be on the `OAUTH_ISSUER` origin (ADR-0018). The endpoint ships ON by
    - A tool that notifies people, makes something public, or starts sales has a `confirm`
      argument. Without `confirm: true`, the tool returns a preview and does nothing. Examples:
      publish, unpublish, close or cancel an event; event edits that notify participants;
-     recurring auto-publish; tiers, passes and plans that go on sale; releasing blocked seats; questionnaire publish;
-     sending or editing an announcement; screening settings of a questionnaire; potluck item edits;
+     recurring auto-publish; tiers, passes and plans that go on sale; releasing blocked seats; creating or activating venue seats; questionnaire publish;
+     sending or editing an announcement; screening settings of a questionnaire; adding a potluck item;
      questionnaire event/series replacement. The
      announcement preview shows the recipient count and the audience (title, all members,
      staff only, tier names, event), never names. Previews fail closed: a preview read that the caller may not

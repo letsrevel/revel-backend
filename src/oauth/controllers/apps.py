@@ -117,7 +117,11 @@ class OAuthAppController(UserAwareController):
         """
         data = payload.model_dump(exclude_unset=True)
         app = self.get_one(app_id)
-        return app_service.update_app(app, data) if data else app
+        if data:
+            app_service.update_app(app, data)
+            # ``update_app`` returns the row it locked, which lacks the ``connections_count`` annotation.
+            app = self.get_one(app_id)
+        return app
 
     @route.delete(
         "/{app_id}",
@@ -196,4 +200,6 @@ class OAuthAppController(UserAwareController):
 
         Refused (403) in an impersonated session.
         """
-        return safe_save_uploaded_file(instance=self.get_one(app_id), field="logo", file=logo, uploader=self.user())
+        app = safe_save_uploaded_file(instance=self.get_one(app_id), field="logo", file=logo, uploader=self.user())
+        app_service.unverify(app)
+        return app

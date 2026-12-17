@@ -394,6 +394,13 @@ def describe(request: HttpRequest, user: RevelUser) -> AuthorizeDescription | Au
     if "consent" not in prompt and auto:
         return _issue(request, scopes, credentials, allow=True)
     if "none" in prompt:
+        # Only an app an operator vouched for (``verified`` or ``skip_authorization``) may be
+        # sent a silent redirect. Any developer or dynamic client can register a redirect URI
+        # of its choice, so for the rest the error is shown on our own page instead.
+        if not (application.verified or application.skip_authorization):
+            # Untranslated on purpose, like oauthlib's descriptions (see ``_as_error``): the text
+            # is developer-facing, and this change does not touch the message catalogs.
+            raise AuthorizationRequestError("interaction_required", "The user must give consent; prompt=none cannot.")
         return _error_redirect(redirect_uri, "interaction_required", state)
     return AuthorizeDescription(
         application=application,

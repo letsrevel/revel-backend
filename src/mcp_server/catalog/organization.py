@@ -5,7 +5,7 @@ All of these need the ``org:settings`` scope. The contact email is session-only 
 
 import typing as t
 
-from mcp_server.catalog.base import ORG, Confirm, read, when_any, write
+from mcp_server.catalog.base import ORG, Confirm, read, when_any, when_true, write
 from mcp_server.tool import Tool
 
 #: Visibilities that keep a new resource inside the organization's own people. Any other value (public, unlisted,
@@ -16,6 +16,29 @@ RESOURCE_CREATE_NOTICE = (
     "Creates a resource that people outside the organization's members can see "
     "(public, unlisted, private or attendees-only)."
 )
+
+SEAT_NOTICE = "Puts seats on sale: an active seat of a venue can be bought at once on every seated event that uses it."
+
+
+def _seat_flags(args: dict[str, t.Any]) -> list[t.Any]:
+    """The ``is_active`` value of each seat in the call; a seat without the key counts as ``_MISSING``."""
+    seats = args.get("seats")
+    if not isinstance(seats, list):
+        return [_MISSING]
+    return [seat.get("is_active", _MISSING) if isinstance(seat, dict) else _MISSING for seat in seats]
+
+
+_MISSING = object()
+
+
+def _activates_seats(args: dict[str, t.Any]) -> str | None:
+    """Confirm when any seat is sent with ``is_active`` other than an explicit false (fails closed)."""
+    return SEAT_NOTICE if any(f is not _MISSING and f is not False for f in _seat_flags(args)) else None
+
+
+def _creates_active_seats(args: dict[str, t.Any]) -> str | None:
+    """Confirm unless every new seat is explicitly inactive (a new seat is active by default)."""
+    return SEAT_NOTICE if any(f is not False for f in _seat_flags(args)) else None
 
 
 def _create_resource_confirm(args: dict[str, t.Any]) -> str | None:
@@ -180,23 +203,27 @@ ORGANIZATION_TOOLS: tuple[Tool, ...] = (
     write(
         "create_venue_seats",
         "Create seats in bulk",
-        f"Add many seats to a sector. {ORG} {VENUE} {SECTOR}",
+        f"Add many seats to a sector. New seats are on sale unless is_active=false: that needs confirm=true. "
+        f"{ORG} {VENUE} {SECTOR}",
         "bulk_create_venue_seats",
         "POST",
+        confirm=_creates_active_seats,
     ),
     write(
         "update_venue_seats",
         "Update seats in bulk",
-        f"Change many seats of a sector. {ORG} {VENUE} {SECTOR}",
+        f"Change many seats of a sector. Sending is_active needs confirm=true. {ORG} {VENUE} {SECTOR}",
         "bulk_update_venue_seats",
         "PUT",
+        confirm=_activates_seats,
     ),
     write(
         "update_venue_seat",
         "Update one seat",
-        f"Change one seat by its label. {ORG} {VENUE} {SECTOR}",
+        f"Change one seat by its label. Sending is_active needs confirm=true. {ORG} {VENUE} {SECTOR}",
         "update_venue_seat",
         "PUT",
+        confirm=when_true(SEAT_NOTICE, "is_active"),
     ),
     write(
         "paint_venue_seats",

@@ -17,6 +17,7 @@ from accounts.models import RevelUser
 from common.models import FileUploadAudit
 from oauth import schema
 from oauth.models import OAuthApplication
+from oauth.service import app_service
 from oauth.tests.test_auth_class import make_access_token
 from oauth.tests.test_token_service import make_token_pair
 
@@ -326,6 +327,17 @@ def test_connections_count_but_never_users(session_client: Client, user: RevelUs
     assert not {"user", "user_id", "email"} & set(detail)
 
 
+def test_patch_response_keeps_connections_count(session_client: Client, user: RevelUser) -> None:
+    data = create_app(session_client)
+    app = OAuthApplication.objects.get(pk=data["id"])
+    make_access_token(user, app, "openid")
+    response = session_client.patch(
+        f"/api/oauth/apps/{app.pk}", data={"name": "Renamed"}, content_type="application/json"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["connections_count"] == 1
+
+
 def test_connections_count_ignores_expired_tokens(session_client: Client, user: RevelUser) -> None:
     data = create_app(session_client)
     app = OAuthApplication.objects.get(pk=data["id"])
@@ -401,3 +413,64 @@ def test_app_schema_contract_is_strict() -> None:
         assert "anyOf" not in properties[name], f"{name} is nullable"
     assert properties["client_type"]["enum"] == ["confidential", "public"]
     assert properties["allowed_scopes"] == {"items": {"type": "string"}, "title": "Allowed Scopes", "type": "array"}
+
+
+def _verified_app(session_client: Client) -> dict[str, t.Any]:
+    data = create_app(session_client)
+    OAuthApplication.objects.filter(pk=data["id"]).update(verified=True)
+    return data
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "Another name"},
+        {"redirect_uris": ["https://elsewhere.example/cb"]},
+        {"allowed_scopes": ["org:read"]},
+        {"description": "New text"},
+        {"homepage_url": "https://elsewhere.example/"},
+        {"privacy_policy_url": "https://elsewhere.example/privacy"},
+    ],
+)
+def test_a_reviewed_field_edit_clears_verified(session_client: Client, change: dict[str, t.Any]) -> None:
+    data = _verified_app(session_client)
+    response = session_client.patch(f"/api/oauth/apps/{data['id']}", data=change, content_type="application/json")
+    assert response.status_code == 200, response.content
+    assert response.json()["verified"] is False
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is False
+
+
+def test_an_unchanged_value_keeps_verified(session_client: Client) -> None:
+    data = _verified_app(session_client)
+    body = {"name": data["name"], "redirect_uris": data["redirect_uris"]}
+    response = session_client.patch(f"/api/oauth/apps/{data['id']}", data=body, content_type="application/json")
+    assert response.status_code == 200, response.content
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is True
+
+
+def test_a_logo_upload_clears_verified(session_client: Client, png_bytes: bytes) -> None:
+    data = _verified_app(session_client)
+    logo = SimpleUploadedFile(name="logo.png", content=png_bytes, content_type="image/png")
+    assert session_client.post(f"/api/oauth/apps/{data['id']}/logo", data={"logo": logo}).status_code == 200
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is False
+
+
+def test_an_edit_clears_verified_set_after_the_app_was_loaded(session_client: Client) -> None:
+    """An operator verifies the app between the PATCH's read and its save: the stale copy says unverified."""
+    data = create_app(session_client)
+    stale = OAuthApplication.objects.get(pk=data["id"])
+    assert stale.verified is False
+    OAuthApplication.objects.filter(pk=data["id"]).update(verified=True)
+    app_service.update_app(stale, {"name": "Another name"})
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is False
+
+
+def test_an_edit_is_judged_against_the_stored_version_not_the_loaded_copy(session_client: Client) -> None:
+    """The loaded copy already holds the requested name, but the stored (and verified) version differs."""
+    data = create_app(session_client)
+    stale = OAuthApplication.objects.get(pk=data["id"])
+    OAuthApplication.objects.filter(pk=data["id"]).update(name="Changed meanwhile", verified=True)
+    app_service.update_app(stale, {"name": stale.name})
+    stored = OAuthApplication.objects.get(pk=data["id"])
+    assert stored.name == data["name"]
+    assert stored.verified is False

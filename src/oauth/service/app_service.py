@@ -60,6 +60,17 @@ def create_app(user: RevelUser, payload: schema.OAuthAppCreatePayload) -> tuple[
     return app, (raw_secret or None)
 
 
+# Edits that change what the consent screen shows or where a code is sent; they void ``verified``.
+VERIFIED_RESET_FIELDS = ("name", "description", "redirect_uris", "allowed_scopes", "homepage_url", "privacy_policy_url")
+
+
+def unverify(app: OAuthApplication) -> None:
+    """Clear ``verified`` after an edit an operator has not reviewed (for example a new logo)."""
+    if app.verified:
+        app.verified = False
+        app.save(update_fields=["verified", "updated"])
+
+
 @transaction.atomic
 def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplication:
     """Apply a partial update; narrowing ``allowed_scopes`` revokes what held a removed scope.
@@ -81,6 +92,9 @@ def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplicatio
         ValidationError: A field was sent as an explicit ``null``, or
             ``OAuthApplication.clean()`` refused the new values.
     """
+    # Lock the row and judge the edit against the stored version it overwrites, not the copy loaded
+    # earlier: an operator may have verified (or another edit may have changed) the app since then.
+    app = OAuthApplication.objects.select_for_update().get(pk=app.pk)
     fields = dict(data)
     # An explicit JSON ``null`` validates against every ``X | None`` field on the payload and
     # survives ``exclude_unset``, so it has to be refused here: ``None`` is only pydantic's
@@ -97,8 +111,16 @@ def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplicatio
     if "redirect_uris" in fields:
         fields["redirect_uris"] = " ".join(fields["redirect_uris"])
     removed = set(app.allowed_scopes) - set(fields.get("allowed_scopes", app.allowed_scopes))
+    # An operator verified the app as it looked then: a changed name, redirect target or scope
+    # set is a different app, so the badge and the trust it carries are cleared (``unverify``).
+    reverify = any(f in fields and fields[f] != getattr(app, f) for f in VERIFIED_RESET_FIELDS)
     for field, value in fields.items():
         setattr(app, field, value)
+    # Written even when the loaded row says ``False``: an operator may have verified the app since the
+    # read, and a partial save does not rewrite columns it does not name.
+    if reverify:
+        app.verified = False
+        fields["verified"] = False
     app.full_clean()
     app.save(update_fields=[*fields, "updated"])
     if removed:
