@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- OAuth: a dynamically registered client is now verified automatically, and shown under the vendor's name, when all its redirect URIs are the exact callbacks of Claude or ChatGPT. Self-hosters can change the list with `OAUTH_DCR_TRUSTED_CLIENTS_JSON`.
+
 ## [3.20.4] - 2026-12-17
 
 ### Changed

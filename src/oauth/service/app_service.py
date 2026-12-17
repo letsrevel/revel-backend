@@ -64,6 +64,39 @@ def create_app(user: RevelUser, payload: schema.OAuthAppCreatePayload) -> tuple[
 VERIFIED_RESET_FIELDS = ("name", "description", "redirect_uris", "allowed_scopes", "homepage_url", "privacy_policy_url")
 
 
+def match_trusted_client(redirect_uris: list[str]) -> dict[str, t.Any] | None:
+    """Return the ``OAUTH_DCR_TRUSTED_CLIENTS`` entry that owns EVERY one of ``redirect_uris``, else ``None``.
+
+    Exact string match only. A mix of a trusted and an untrusted URI, or URIs of two vendors, matches nothing.
+    """
+    if not redirect_uris:
+        return None
+    for entry in settings.OAUTH_DCR_TRUSTED_CLIENTS.values():
+        if all(uri in entry["redirect_uris"] for uri in redirect_uris):
+            return entry
+    return None
+
+
+def apply_trusted_client(app: OAuthApplication, *, verify: bool = True) -> bool:
+    """Force the vendor identity on a DCR app whose redirect URIs all belong to one trusted vendor.
+
+    With ``verify=False`` the name and homepage are forced but ``verified`` is left as it is, so a staff
+    decision to unverify one registration survives a later client update. Returns ``True`` when the app
+    matched. The caller decides what an unmatched app means.
+    """
+    entry = match_trusted_client(app.redirect_uris.split())
+    if entry is None:
+        return False
+    app.name = entry["name"]
+    app.homepage_url = entry.get("homepage_url", "")
+    fields = ["name", "homepage_url", "updated"]
+    if verify:
+        app.verified = True
+        fields.append("verified")
+    app.save(update_fields=fields)
+    return True
+
+
 def unverify(app: OAuthApplication) -> None:
     """Clear ``verified`` after an edit an operator has not reviewed (for example a new logo)."""
     if app.verified:

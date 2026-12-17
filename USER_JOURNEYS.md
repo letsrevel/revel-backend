@@ -1731,7 +1731,7 @@ Set on the ticket tier (see [Journey 10.4](#104-ticket-tier-management)); the mo
 
 ### 28.7 MCP Hosts & Dynamic Registration (Connected App)
 - A host pointed at the API origin gets a 401 with `resource_metadata`, discovers the authorization server (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`), self-registers at `/o/register`, then runs 28.2
-- Dynamically registered apps have no owner, are never verified (the consent screen always warns), and are pruned after `OAUTH_DCR_UNUSED_TTL_HOURS` (default 24) if never used; registration is IP-throttled with a daily instance-wide cap (429)
+- Dynamically registered apps have no owner, are unverified (the consent screen warns) unless every redirect URI belongs to one vendor in `OAUTH_DCR_TRUSTED_CLIENTS` (Claude and ChatGPT by default; override with `OAUTH_DCR_TRUSTED_CLIENTS_JSON`): then the client is verified and gets the vendor's name, re-checked on each registration update. They are pruned after `OAUTH_DCR_UNUSED_TTL_HOURS` (default 24) if never used; registration is IP-throttled with a daily instance-wide cap (429)
 
 ## Journey 29: EU Country Compliance
 

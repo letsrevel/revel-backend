@@ -52,6 +52,35 @@ curl -X POST https://api.letsrevel.io/api/oauth/apps/ \
 Revel staff can mark an app **verified**, which removes the "this app has not been reviewed"
 warning from the consent screen. There is no way for an app to set that itself.
 
+### Trusted dynamic clients
+
+A dynamically registered client is marked **verified** automatically when every one of its
+redirect URIs is listed under one vendor in `OAUTH_DCR_TRUSTED_CLIENTS`. The redirect URI is the
+trust anchor, because the authorization code goes only there. The client-supplied name is ignored:
+Revel sets the vendor's name and homepage. The match is exact (no prefix, wildcard or host-only
+match), and one untrusted URI in the list means the client stays unverified. The same rule runs
+again on every RFC 7592 `PUT`. A client that stays with the same vendor keeps the vendor name and
+keeps `verified` as it was. A client that moves from untrusted to
+trusted redirect URIs becomes verified. A client that moves to another vendor, or to an untrusted URI,
+has `verified` cleared. Existing rows are not changed.
+
+The badge follows the redirect URIs. A staff decision to unverify a client holds only until the client
+registers again or sets the vendor's callback again (for example, a `PUT` to an untrusted URI and then back
+to the vendor's callback). To block a client for good, deactivate it (`is_active`).
+
+The default list holds Claude (`https://claude.ai/api/mcp/auth_callback`) and ChatGPT
+(`https://chatgpt.com/connector_platform_oauth_redirect`). A self-hoster replaces the whole list
+with the `OAUTH_DCR_TRUSTED_CLIENTS_JSON` environment variable:
+
+```json
+{"acme": {"name": "Acme", "homepage_url": "https://acme.example", "redirect_uris": ["https://acme.example/oauth/cb"]}}
+```
+
+Each entry needs a `name` and a non-empty `redirect_uris` list of exact `https` URIs. Invalid JSON,
+a wildcard, an `http` URI or a URI listed under two vendors stops the server at startup.
+
+Removing a vendor from the list does not un-verify clients that were already verified. Clear `verified` on those rows in the admin.
+
 ## Scopes
 
 The table is the contract; the wording is what the user reads before approving.
