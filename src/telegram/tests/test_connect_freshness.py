@@ -3,9 +3,12 @@
 
 import datetime as dt
 import typing as t
+from unittest.mock import patch
 
 import pytest
+from django.test import Client
 from django.utils import timezone
+from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from common.auth_base import SessionRevoked
@@ -59,3 +62,18 @@ def test_connect_allowed_without_credentials_change(django_capture_on_commit_cal
         service.connect_accounts(user, otp.otp, issued_at=1)
     tg_user.refresh_from_db()
     assert tg_user.user_id == user.pk
+
+
+def test_connect_route_passes_the_token_iat_to_the_service(settings: t.Any) -> None:
+    """The route hands the access token's ``iat`` to the service, so the check under the lock runs in production."""
+    settings.FEATURE_TELEGRAM = True
+    user, _tg_user, otp = _setup(None)
+    access = RefreshToken.for_user(user).access_token  # type: ignore[attr-defined]
+    client = Client(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    with patch.object(service, "connect_accounts") as connect:
+        response = client.post("/api/telegram/connect", data={"otp": otp.otp}, content_type="application/json")
+
+    assert response.status_code == 200, response.content
+    connect.assert_called_once()
+    assert connect.call_args.kwargs["issued_at"] == access["iat"]
