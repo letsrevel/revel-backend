@@ -9,9 +9,10 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 from ninja import Field, FilterLookup, FilterSchema, Schema
-from pydantic import AwareDatetime, model_validator
+from pydantic import model_validator
 
 from common.models import Tag
+from common.schema import OffsetBoundedDatetime
 from events.models import (
     AdditionalResource,
     Announcement,
@@ -85,9 +86,9 @@ class EventFilterSchema(CityFilterMixin):
     past_events: bool | None = None
     status: Event.EventStatus | None = None
     tags: list[str] | None = None
-    date: AwareDatetime | None = None
-    start_after: AwareDatetime | None = None
-    start_before: AwareDatetime | None = None
+    date: OffsetBoundedDatetime | None = None
+    start_after: OffsetBoundedDatetime | None = None
+    start_before: OffsetBoundedDatetime | None = None
 
     def filter_event_series(self, event_series: UUID | None) -> Q:
         """Filter by event series id, with a defence-in-depth template exclusion.
@@ -116,19 +117,19 @@ class EventFilterSchema(CityFilterMixin):
             return Q(start__lt=timezone.now())
         return Q()
 
-    def filter_date(self, date: AwareDatetime | None) -> Q:
+    def filter_date(self, date: OffsetBoundedDatetime | None) -> Q:
         """Filter for events on a specific date (time component is ignored)."""
         if not date:
             return Q()
         return Q(start__date=date.date())
 
-    def filter_start_after(self, start_after: AwareDatetime | None) -> Q:
+    def filter_start_after(self, start_after: OffsetBoundedDatetime | None) -> Q:
         """Filter for events starting on or after the given datetime."""
         if not start_after:
             return Q()
         return Q(start__gte=start_after)
 
-    def filter_start_before(self, start_before: AwareDatetime | None) -> Q:
+    def filter_start_before(self, start_before: OffsetBoundedDatetime | None) -> Q:
         """Filter for events starting before the given datetime."""
         if not start_before:
             return Q()
@@ -423,7 +424,7 @@ class MembershipRecordFilterSchema(FilterSchema):
         description="Only non-revoked entries whose period overlaps this calendar day in the organization's timezone.",
     )
 
-    active_at: AwareDatetime | None = Field(
+    active_at: OffsetBoundedDatetime | None = Field(
         None,
         description="Only non-revoked, unmerged entries covering this exact instant "
         "(`valid_from <= active_at < valid_until`, or open). Unlike `active_on` it is not rounded to a calendar day. "
@@ -442,7 +443,7 @@ class MembershipRecordFilterSchema(FilterSchema):
         """No-op: the controller applies ``active_on`` (it needs the organization's timezone)."""
         return Q()
 
-    def filter_active_at(self, active_at: AwareDatetime | None) -> Q:
+    def filter_active_at(self, active_at: OffsetBoundedDatetime | None) -> Q:
         """No-op: the controller applies ``active_at`` (it is mutually exclusive with ``active_on``)."""
         return Q()
 

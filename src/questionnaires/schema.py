@@ -113,6 +113,8 @@ def seconds_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:
         if not _SECONDS.fullmatch(v):
             return _TIMEDELTA.validate_python(v)  # ISO 8601, as the field's schema advertises (#1790)
         v = int(v)
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise ValueError("Expected a number of seconds or an ISO 8601 duration.")  # not a TypeError (500) (#1930)
     return timedelta(seconds=v)
 
 

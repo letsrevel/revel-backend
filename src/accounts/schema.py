@@ -507,8 +507,8 @@ class UserDietaryPreferenceCreateSchema(Schema):
 class UserDietaryPreferenceUpdateSchema(Schema):
     """Schema for updating a UserDietaryPreference."""
 
-    comment: str | None = Field(None, description="Optional context about this preference")
-    is_public: bool | None = Field(None, description="Visible to all event attendees if True")
+    comment: str = Field(default="", description="Optional context about this preference")
+    is_public: bool = Field(default=False, description="Visible to all event attendees if True")
 
 
 # Impersonation Schemas

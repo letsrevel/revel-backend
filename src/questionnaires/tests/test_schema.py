@@ -372,3 +372,11 @@ def test_update_schema_accepts_zero_positive_and_null_can_retake_after(value: st
 def test_create_schema_accepts_zero_positive_and_null_can_retake_after(value: str | int | None) -> None:
     raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
     QuestionnaireCreateSchema.model_validate(raw)
+
+
+@pytest.mark.parametrize("value", [{}, [], 1.5, True])
+def test_create_schema_can_retake_after_rejects_non_duration_types(value: object) -> None:
+    """A non-number, non-string cooldown is a validation error, not a TypeError 500 (#1930)."""
+    raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
+    with pytest.raises(ValidationError):
+        QuestionnaireCreateSchema.model_validate(raw)

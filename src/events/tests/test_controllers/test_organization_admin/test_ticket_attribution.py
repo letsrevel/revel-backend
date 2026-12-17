@@ -114,3 +114,9 @@ def test_empty_organization(organization_owner_client: Client, organization: Org
 def test_requires_ticket_management_permission(member_client: Client, organization: Organization) -> None:
     response = member_client.get(_url(organization))
     assert response.status_code in (403, 404), response.content
+
+
+def test_since_with_unstorable_utc_offset_is_422(organization_owner_client: Client, organization: Organization) -> None:
+    """An offset Postgres cannot store is a validation error, not a 500 (#1927)."""
+    response = organization_owner_client.get(_url(organization), {"since": "2026-01-01T00:00:00+23:00"})
+    assert response.status_code == 422, response.content
