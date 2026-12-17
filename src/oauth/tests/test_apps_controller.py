@@ -452,3 +452,14 @@ def test_an_edit_clears_verified_set_after_the_app_was_loaded(session_client: Cl
     OAuthApplication.objects.filter(pk=data["id"]).update(verified=True)
     app_service.update_app(stale, {"name": "Another name"})
     assert OAuthApplication.objects.get(pk=data["id"]).verified is False
+
+
+def test_an_edit_is_judged_against_the_stored_version_not_the_loaded_copy(session_client: Client) -> None:
+    """The loaded copy already holds the requested name, but the stored (and verified) version differs."""
+    data = create_app(session_client)
+    stale = OAuthApplication.objects.get(pk=data["id"])
+    OAuthApplication.objects.filter(pk=data["id"]).update(name="Changed meanwhile", verified=True)
+    app_service.update_app(stale, {"name": stale.name})
+    stored = OAuthApplication.objects.get(pk=data["id"])
+    assert stored.name == data["name"]
+    assert stored.verified is False

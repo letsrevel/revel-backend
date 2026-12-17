@@ -92,6 +92,9 @@ def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplicatio
         ValidationError: A field was sent as an explicit ``null``, or
             ``OAuthApplication.clean()`` refused the new values.
     """
+    # Lock the row and judge the edit against the stored version it overwrites, not the copy loaded
+    # earlier: an operator may have verified (or another edit may have changed) the app since then.
+    app = OAuthApplication.objects.select_for_update().get(pk=app.pk)
     fields = dict(data)
     # An explicit JSON ``null`` validates against every ``X | None`` field on the payload and
     # survives ``exclude_unset``, so it has to be refused here: ``None`` is only pydantic's
