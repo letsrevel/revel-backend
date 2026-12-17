@@ -1,9 +1,11 @@
 """Tests for the ``email-ban-variant-sweep`` post-deploy task."""
 
 import typing as t
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.utils import timezone
 
 from accounts import post_deploy as accounts_post_deploy
 from accounts.models import GlobalBan, RevelUser
@@ -86,20 +88,25 @@ def test_staff_account_stays_active(_mock_signal: MagicMock, django_user_model: 
 
 
 @patch("notifications.signals.notification_requested")
-def test_inactive_account_gets_the_same_treatment_as_a_new_ban(
+def test_inactive_account_keeps_its_deletion_mark_and_loses_tokens_and_apps(
     _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
 ) -> None:
-    """An inactive match goes through ``deactivate_user_for_ban`` like on a new ban, and is not counted."""
+    """An inactive match keeps its row and deletion mark, no deletion run is queued; tokens and apps are revoked."""
+    requested_at = timezone.now() - timedelta(days=3)
     user = _make(django_user_model, "target+y@example.com", is_active=False)
+    RevelUser.objects.filter(pk=user.pk).update(deletion_requested_at=requested_at)
     _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
 
-    with patch(
-        "accounts.service.global_ban_service.deactivate_user_for_ban",
-        wraps=global_ban_service.deactivate_user_for_ban,
-    ) as deactivate:
+    with (
+        patch("accounts.service.global_ban_service.blacklist_user_tokens") as revoke_tokens,
+        patch("accounts.service.global_ban_service._deactivate_apps_owned_by") as disarm_apps,
+        patch("accounts.tasks.gdpr.account_deletion_dispatch") as deletion_dispatch,
+    ):
         assert sweep_email_bans() == 0
 
-    deactivate.assert_called_once()
-    assert deactivate.call_args.args[0].pk == user.pk
+    assert [c.args[0].pk for c in revoke_tokens.call_args_list] == [user.pk]
+    assert [c.args[0].pk for c in disarm_apps.call_args_list] == [user.pk]
+    deletion_dispatch.assert_not_called()
     user.refresh_from_db()
     assert user.is_active is False
+    assert user.deletion_requested_at == requested_at

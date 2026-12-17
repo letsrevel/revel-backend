@@ -247,11 +247,11 @@ def process_email_ban(ban: GlobalBan) -> None:
 
 
 def sweep_email_bans() -> int:
-    """Apply every existing email ban again to all the accounts it covers, as ``process_email_ban`` does.
+    """Apply every existing email ban again to the accounts it covers, without deletion side effects.
 
-    Each match goes through ``deactivate_user_for_ban``, so an inactive account gets the same treatment as on a
-    new ban (row lock, tokens, owned apps, deletion mark). Domain and Telegram bans are not touched. Running
-    it again deactivates nothing more.
+    An active match goes through ``deactivate_user_for_ban``, as on a new ban. An inactive match only loses its
+    tokens and the OAuth apps it owns: its row and any deletion mark stay as they are, so no deletion run is
+    queued at deploy time. Domain and Telegram bans are not touched. Running it again deactivates nothing more.
 
     Returns:
         The number of accounts that were active and are now deactivated.
@@ -261,9 +261,12 @@ def sweep_email_bans() -> int:
     for ban in bans:
         normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
         for user in _accounts_matching_email_ban(normalized):
-            was_active = user.is_active
-            deactivate_user_for_ban(user, reason=ban.reason)
-            deactivated += int(was_active)
+            if user.is_active:
+                deactivate_user_for_ban(user, reason=ban.reason)
+                deactivated += 1
+            else:
+                blacklist_user_tokens(user)
+                _deactivate_apps_owned_by(user)
     logger.info("email_ban_sweep_done", bans_checked=len(bans), accounts_deactivated=deactivated)
     return deactivated
 
