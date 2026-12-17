@@ -36,8 +36,11 @@ def _validate_dcr_entry(key: str, entry: t.Any, seen: dict[str, str]) -> None:
             raise ImproperlyConfigured(f"{where}: {uri!r} is not an exact https redirect URI.")
         if seen.setdefault(uri, key) != key:
             raise ImproperlyConfigured(f"OAUTH_DCR_TRUSTED_CLIENTS_JSON: {uri!r} belongs to two vendors.")
-    if not isinstance(entry.get("homepage_url", ""), str):
-        raise ImproperlyConfigured(f"{where}: 'homepage_url' must be a string.")
+    homepage = entry.get("homepage_url", "")
+    if not isinstance(homepage, str) or len(homepage) > 200:
+        raise ImproperlyConfigured(f"{where}: 'homepage_url' must be a string of at most 200 characters.")
+    if len(entry["name"]) > 255:
+        raise ImproperlyConfigured(f"{where}: 'name' must be at most 255 characters.")
 
 
 def load_dcr_trusted_clients(raw: str) -> dict[str, dict[str, t.Any]]:

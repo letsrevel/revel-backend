@@ -26,7 +26,7 @@ from oauth2_provider.views import (
 )
 
 from oauth.models import OAuthApplication
-from oauth.service.app_service import VERIFIED_RESET_FIELDS, apply_trusted_client, unverify
+from oauth.service.app_service import VERIFIED_RESET_FIELDS, apply_trusted_client, match_trusted_client, unverify
 from oauth.utils import oauth_provider_enabled
 
 # The dynamic-registration counter is keyed per UTC day. A 26-hour TTL covers the 24-hour
@@ -175,10 +175,16 @@ class RevelDynamicClientRegistrationManagementView(DynamicClientRegistrationMana
         with transaction.atomic():
             locked = OAuthApplication.objects.select_for_update().filter(client_id=client_id).first()
             before = {f: getattr(locked, f) for f in VERIFIED_RESET_FIELDS} if locked else None
+            was_trusted = match_trusted_client(locked.redirect_uris.split()) if locked else None
             response = t.cast(HttpResponse, super().put(request, client_id, *args, **kwargs))
             if before is not None and response.status_code == 200:
                 app = OAuthApplication.objects.get(client_id=client_id)
-                if apply_trusted_client(app):
+                # Same vendor before and after: keep the force-named identity and leave ``verified`` as staff
+                # left it. Newly trusted (was untrusted): verify. Vendor A -> vendor B: not an edit within one
+                # identity, so it takes the clear-verified path below (existing grants must not change vendor).
+                now_trusted = match_trusted_client(app.redirect_uris.split())
+                if now_trusted is not None and (was_trusted is None or was_trusted is now_trusted):
+                    apply_trusted_client(app, verify=was_trusted is None)
                     body = json.loads(response.content)
                     body["client_name"] = app.name
                     return JsonResponse(body, status=200)

@@ -59,8 +59,10 @@ redirect URIs is listed under one vendor in `OAUTH_DCR_TRUSTED_CLIENTS`. The red
 trust anchor, because the authorization code goes only there. The client-supplied name is ignored:
 Revel sets the vendor's name and homepage. The match is exact (no prefix, wildcard or host-only
 match), and one untrusted URI in the list means the client stays unverified. The same rule runs
-again on every RFC 7592 `PUT`: a client that stays trusted stays verified, and any other edit
-clears `verified`. Existing rows are not changed.
+again on every RFC 7592 `PUT`. A client that stays with the same vendor keeps the vendor name and
+keeps `verified` as it was (a staff decision to unverify it stands). A client that moves from untrusted to
+trusted redirect URIs becomes verified. A client that moves to another vendor, or to an untrusted URI,
+has `verified` cleared. Existing rows are not changed.
 
 The default list holds Claude (`https://claude.ai/api/mcp/auth_callback`) and ChatGPT
 (`https://chatgpt.com/connector_platform_oauth_redirect`). A self-hoster replaces the whole list

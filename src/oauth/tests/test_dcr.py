@@ -207,13 +207,36 @@ def _put(client: Client, data: dict[str, t.Any], **body: t.Any) -> t.Any:
     )
 
 
-def test_put_staying_trusted_keeps_verified_and_forces_name(client: Client) -> None:
+def test_put_same_vendor_forces_name_and_keeps_verified(client: Client) -> None:
     data = _register(client, redirect_uris=[CLAUDE_CB], token_endpoint_auth_method="none").json()
-    resp = _put(client, data, client_name="Renamed", redirect_uris=[CHATGPT_CB])
+    resp = _put(client, data, client_name="Renamed", redirect_uris=[CLAUDE_CB])
     assert resp.status_code == 200, resp.content
     app = _app(data)
+    assert app.verified is True and app.name == "Claude"
+    assert resp.json()["client_name"] == "Claude"
+
+
+def test_put_does_not_reverify_a_row_staff_unverified(client: Client) -> None:
+    data = _register(client, redirect_uris=[CLAUDE_CB], token_endpoint_auth_method="none").json()
+    OAuthApplication.objects.filter(client_id=data["client_id"]).update(verified=False)
+    assert _put(client, data, client_name="Claude", redirect_uris=[CLAUDE_CB]).status_code == 200
+    app = _app(data)
+    assert app.verified is False and app.name == "Claude"
+
+
+def test_put_switching_vendor_clears_verified(client: Client) -> None:
+    """An existing grant must not resurface under another vendor's verified identity."""
+    data = _register(client, redirect_uris=[CLAUDE_CB], token_endpoint_auth_method="none").json()
+    assert _put(client, data, client_name="x", redirect_uris=[CHATGPT_CB]).status_code == 200
+    app = _app(data)
+    assert app.verified is False and app.name == "x"
+
+
+def test_put_untrusted_to_trusted_verifies(client: Client) -> None:
+    data = _register(client, redirect_uris=["https://host.example/cb"], token_endpoint_auth_method="none").json()
+    assert _put(client, data, client_name="x", redirect_uris=[CHATGPT_CB]).status_code == 200
+    app = _app(data)
     assert app.verified is True and app.name == "ChatGPT"
-    assert resp.json()["client_name"] == "ChatGPT"
 
 
 def test_put_to_untrusted_redirect_clears_verified(client: Client) -> None:
@@ -247,6 +270,10 @@ def test_env_override_parsing() -> None:
         '{"a": {"name": "A", "redirect_uris": ["http://x.example/cb"]}}',
         '{"a": {"name": "A", "redirect_uris": ["https://x.example/*"]}}',
         '{"a": {"name": "", "redirect_uris": ["https://x.example/cb"]}}',
+        '{"a": {"name": "' + "n" * 256 + '", "redirect_uris": ["https://x.example/cb"]}}',
+        '{"a": {"name": "A", "homepage_url": "https://x.example/'
+        + "h" * 200
+        + '", "redirect_uris": ["https://x.example/cb"]}}',
         '{"a": {"name": "A", "redirect_uris": ["https://x.example/cb"]}, "b": {"name": "B", "redirect_uris": ["https://x.example/cb"]}}',
     ):
         with pytest.raises(ImproperlyConfigured):
