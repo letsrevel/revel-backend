@@ -64,7 +64,15 @@ def test_command_is_a_dry_run_by_default(_mock_signal: MagicMock, django_user_mo
 
     call_command("sweep_email_bans", stdout=out)
 
-    assert out.getvalue().strip() == "Would deactivate 1 account(s) and revoke credentials of 1 inactive account(s)."
+    lines = out.getvalue().strip().splitlines()
+    assert lines[-1] == "Would deactivate 1 account(s) and revoke credentials of 1 inactive account(s)."
+    assert sorted(lines[:-1]) == sorted(
+        [
+            f"deactivate\tuser={variant.pk}\tverified=False\tsame_spelling_as_ban=False\temail=-",
+            f"revoke\tuser={leaving.pk}\tverified=False\tsame_spelling_as_ban=False\temail=-",
+        ]
+    )
+    assert "@" not in out.getvalue()  # no addresses unless --show-emails
     variant.refresh_from_db()
     assert variant.is_active is True
     assert not BlacklistedToken.objects.filter(token__user=leaving).exists()
@@ -78,7 +86,9 @@ def test_command_apply_deactivates(_mock_signal: MagicMock, django_user_model: t
 
     call_command("sweep_email_bans", "--apply", stdout=out)
 
-    assert out.getvalue().strip() == "Deactivated 1 account(s); revoked credentials of 0 inactive account(s)."
+    assert out.getvalue().strip().splitlines()[-1] == (
+        "Deactivated 1 account(s); revoked credentials of 0 inactive account(s)."
+    )
     variant.refresh_from_db()
     assert variant.is_active is False
 
@@ -278,3 +288,24 @@ def test_email_ban_without_a_normalized_address_covers_nobody(
 
     no_email.refresh_from_db()
     assert no_email.is_active is True
+
+
+@patch("notifications.signals.notification_requested")
+def test_command_show_emails_lists_addresses_and_flags_the_banned_spelling(
+    _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
+) -> None:
+    """``--show-emails`` adds the address; ``same_spelling_as_ban`` marks the account the ban names verbatim."""
+    named = _make(django_user_model, "victim+spam@example.com")
+    real = _make(django_user_model, "victim@example.com")
+    _ban(value="victim+spam@example.com", normalized="victim@example.com")
+    out = StringIO()
+
+    call_command("sweep_email_bans", "--show-emails", stdout=out)
+
+    lines = sorted(out.getvalue().strip().splitlines()[:-1])
+    assert lines == sorted(
+        [
+            f"deactivate\tuser={named.pk}\tverified=False\tsame_spelling_as_ban=True\temail=victim+spam@example.com",
+            f"deactivate\tuser={real.pk}\tverified=False\tsame_spelling_as_ban=False\temail=victim@example.com",
+        ]
+    )

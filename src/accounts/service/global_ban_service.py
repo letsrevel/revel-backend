@@ -2,6 +2,7 @@
 
 import re
 import typing as t
+from dataclasses import dataclass
 from datetime import datetime
 
 import structlog
@@ -231,8 +232,9 @@ def _lock_matching_account(pk: t.Any, normalized: str) -> RevelUser | None:
     """Lock the account row and read it again; return it only if a ban of ``normalized`` still covers it.
 
     ``FOR NO KEY UPDATE``, as the GDPR deletion takes it, so a ban and a deletion of the same account serialize
-    on the account row. Ban rows are never locked here, so there is no lock cycle with a deletion (which locks
-    the account, then clears ``GlobalBan.user``).
+    on the account row. The re-apply paths never lock or write ban rows, so there is no lock cycle with a
+    deletion (which locks the account, then clears ``GlobalBan.user``). ``process_email_ban`` writes only the
+    ban row its own transaction inserted, which a concurrent deletion cannot see.
     """
     user = RevelUser.objects.select_for_update(no_key=True).filter(pk=pk).first()
     if user is None or user.is_staff or user.is_superuser:
@@ -284,9 +286,10 @@ def process_email_ban(ban: GlobalBan) -> None:
     """Process a new email ban: deactivate every account that it covers.
 
     An account is covered when its email has the same normalized form as the ban (case, ``+tag`` and, for
-    Gmail, dots do not count). Staff and superusers are never touched. The account whose email is exactly the
-    banned one gets the full ban handling (``deactivate_user_for_ban``) and becomes ``ban.user``, linked while
-    its row lock is held. Every other spelling gets ``_apply_to_variant``, without deletion side effects.
+    Gmail, dots do not count). Staff and superusers are never touched. The first account whose email is the
+    banned spelling itself or its normalized form gets the full ban handling (``deactivate_user_for_ban``) and
+    becomes ``ban.user``, linked while its row lock is held. Every other spelling gets ``_apply_to_variant``,
+    without deletion side effects.
 
     Args:
         ban: The GlobalBan instance (EMAIL type).
@@ -324,7 +327,18 @@ class SweepCounts(t.NamedTuple):
     revoked: int
 
 
-def _reapply_to_account(pk: t.Any, normalized: str, *, apply: bool) -> _Outcome:
+@dataclass(frozen=True)
+class SweepRow:
+    """One account a re-applied ban changes (or would change). ``email`` is for a human operator only."""
+
+    user_id: t.Any
+    email: str
+    email_verified: bool
+    action: t.Literal["deactivate", "revoke"]
+    same_spelling_as_ban: bool
+
+
+def _reapply_to_account(pk: t.Any, normalized: str, *, apply: bool, report: list[SweepRow] | None) -> _Outcome:
     """Apply an existing ban of ``normalized`` to one account, in its own transaction."""
     with transaction.atomic():
         user = _lock_matching_account(pk, normalized)
@@ -334,12 +348,24 @@ def _reapply_to_account(pk: t.Any, normalized: str, *, apply: bool) -> _Outcome:
         ban = GlobalBan.objects.filter(ban_type=GlobalBan.BanType.EMAIL, normalized_value=normalized).first()
         if ban is None:
             return "none"
-        return _apply_to_variant(user, ban.reason, apply=apply)
+        outcome = _apply_to_variant(user, ban.reason, apply=apply)
+        if report is not None and outcome != "none":
+            report.append(
+                SweepRow(
+                    user_id=user.pk,
+                    email=user.email,
+                    email_verified=user.email_verified,
+                    action="deactivate" if outcome == "deactivated" else "revoke",
+                    same_spelling_as_ban=user.email.strip().lower() == ban.value.strip().lower(),
+                )
+            )
+        return outcome
 
 
-def _reapply(normalized: str, *, apply: bool) -> SweepCounts:
+def _reapply(normalized: str, *, apply: bool, report: list[SweepRow] | None = None) -> SweepCounts:
     outcomes = [
-        _reapply_to_account(user.pk, normalized, apply=apply) for user in _accounts_matching_email_ban(normalized)
+        _reapply_to_account(user.pk, normalized, apply=apply, report=report)
+        for user in _accounts_matching_email_ban(normalized)
     ]
     return SweepCounts(deactivated=outcomes.count("deactivated"), revoked=outcomes.count("revoked"))
 
@@ -354,7 +380,7 @@ def reapply_email_ban(normalized: str) -> SweepCounts:
     return _reapply(normalized, apply=True)
 
 
-def sweep_email_bans(*, apply: bool = True) -> SweepCounts:
+def sweep_email_bans(*, apply: bool = True, report: list[SweepRow] | None = None) -> SweepCounts:
     """Apply every existing email ban again to the accounts it covers, without deletion side effects.
 
     Domain and Telegram bans are not touched. Running it again changes nothing more. Each account is committed
@@ -363,6 +389,7 @@ def sweep_email_bans(*, apply: bool = True) -> SweepCounts:
 
     Args:
         apply: When False, count only and change nothing.
+        report: When given, one ``SweepRow`` is appended for each account changed (or that would be).
 
     Returns:
         The counts of what was changed (or, when ``apply`` is False, what would be).
@@ -372,7 +399,7 @@ def sweep_email_bans(*, apply: bool = True) -> SweepCounts:
     for normalized in sorted(set(bans)):
         if "@" not in normalized:
             continue  # an email ban row without a usable address (inserted without save()) covers nobody
-        counts = _reapply(normalized, apply=apply)
+        counts = _reapply(normalized, apply=apply, report=report)
         deactivated += counts.deactivated
         revoked += counts.revoked
     logger.info(

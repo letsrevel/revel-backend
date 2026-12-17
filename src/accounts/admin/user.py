@@ -675,7 +675,12 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
 
     @admin.action(description=_("Ban selected users (global ban by email)"), permissions=["change"])
     def ban_selected_users(self, request: HttpRequest, queryset: QuerySet[RevelUser]) -> None:
-        """Create global email bans for selected users, deactivating them."""
+        """Create global email bans for selected users, deactivating them.
+
+        For an existing ban, the ban is applied again (``reapply_email_ban``). Under ``ATOMIC_REQUESTS`` the
+        account locks of all selected users are held until the request ends, so a concurrent account deletion
+        can deadlock with it through OAuth grant rows; Postgres then aborts one side and the admin retries.
+        """
         banned_count = 0
         skipped_count = 0
         for target_user in queryset:
