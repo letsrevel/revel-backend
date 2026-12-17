@@ -1,0 +1,84 @@
+"""System check for SSO on custom domains: frontend and API must be same-site (#1896)."""
+
+import typing as t
+
+import pytest
+from django.core.checks import WARNING, registry
+from django.test import override_settings
+
+from common import checks
+
+_ONE_PROVIDER: tuple[t.Any, ...] = (object(),)
+
+BASE: dict[str, t.Any] = {
+    "DEBUG": False,
+    "OIDC_PROVIDERS": _ONE_PROVIDER,
+    "CUSTOM_DOMAIN_CNAME_TARGET": "customers.example.org",
+    "PLATFORM_APEX_DOMAINS": (),
+    "FRONTEND_BASE_URL": "https://app.example.com",
+    "BASE_URL": "https://api.example.com",
+}
+
+
+def _messages(**overrides: t.Any) -> list[t.Any]:
+    with override_settings(**{**BASE, **overrides}):
+        return checks.check_custom_domain_sso_same_site(app_configs=None)
+
+
+@pytest.mark.parametrize(
+    ("frontend", "api"),
+    [
+        ("https://app.example.com", "https://api.example.com"),
+        ("https://example.org", "https://api.example.org"),
+        ("https://events.example.org", "https://api.example.org"),
+    ],
+)
+def test_same_site_is_silent(frontend: str, api: str) -> None:
+    assert _messages(FRONTEND_BASE_URL=frontend, BASE_URL=api) == []
+
+
+@pytest.mark.parametrize(
+    ("frontend", "api"),
+    [
+        ("https://app.example.com", "https://api.other.com"),  # different registrable domain
+        ("https://app.example.com", "http://api.example.com"),  # different scheme
+    ],
+)
+def test_not_same_site_is_a_warning(frontend: str, api: str) -> None:
+    messages = _messages(FRONTEND_BASE_URL=frontend, BASE_URL=api)
+
+    assert [m.id for m in messages] == ["common.W008"]
+    assert messages[0].level == WARNING
+    assert "not on the same site" in messages[0].msg
+    assert "SameSite=Lax" in (messages[0].hint or "")
+
+
+def test_configured_apex_makes_co_uk_subdomains_same_site() -> None:
+    assert (
+        _messages(
+            PLATFORM_APEX_DOMAINS=("example.co.uk",),
+            FRONTEND_BASE_URL="https://a.example.co.uk",
+            BASE_URL="https://b.example.co.uk",
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"DEBUG": True},
+        {"OIDC_PROVIDERS": ()},
+        {"CUSTOM_DOMAIN_CNAME_TARGET": ""},
+    ],
+)
+def test_silent_when_sso_or_custom_domains_are_off(overrides: dict[str, t.Any]) -> None:
+    assert _messages(FRONTEND_BASE_URL="https://app.example.com", BASE_URL="https://api.other.com", **overrides) == []
+
+
+def test_empty_host_is_left_to_deploy_url_checks() -> None:
+    assert _messages(BASE_URL="") == []
+
+
+def test_check_is_registered() -> None:
+    assert checks.check_custom_domain_sso_same_site in registry.registry.get_checks(include_deployment_checks=False)
