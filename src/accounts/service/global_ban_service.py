@@ -249,7 +249,8 @@ def process_email_ban(ban: GlobalBan) -> None:
 def sweep_email_bans() -> int:
     """Deactivate every active account that an existing email ban covers.
 
-    Inactive accounts are left alone. Domain and Telegram bans are not touched. Running it again
+    An inactive account keeps its row and deletion mark; only the OAuth apps it owns are deactivated.
+    Domain and Telegram bans are not touched. Running it again
     deactivates nothing more.
 
     Returns:
@@ -263,6 +264,9 @@ def sweep_email_bans() -> int:
             if user.is_active:
                 deactivate_user_for_ban(user, reason=ban.reason)
                 deactivated += 1
+            else:
+                # R-116, as in process_domain_ban: only the apps change; the row and its mark stay as they are.
+                _deactivate_apps_owned_by(user)
     logger.info("email_ban_sweep_done", bans_checked=len(bans), accounts_deactivated=deactivated)
     return deactivated
 
