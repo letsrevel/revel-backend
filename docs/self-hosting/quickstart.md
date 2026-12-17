@@ -52,8 +52,9 @@ ports 80/443, and backs up any existing `.env`. It then prompts you for:
     - **single-org mode** (default yes; sets `FEATURE_ORGANIZATION_CREATION=False`);
     - **Stripe payments** (secret key, platform account id, default currency).
 5. **Google login (optional)** — one Google OAuth client, used for user-facing login (written as
-   `OIDC_PROVIDERS=google` plus `OIDC_GOOGLE_*`), for the Django admin login (`GOOGLE_SSO_*`, with
-   an allow-list of admin emails and an optional SSO-only admin), or both.
+   `OIDC_PROVIDERS=google` plus `OIDC_GOOGLE_*`), for the Django admin login (`GOOGLE_SSO_*`), or both. Admin Google sign-in admits only an existing, active
+   staff or superuser account whose Google email is verified. It never creates accounts, and
+   `GOOGLE_SSO_STAFF_LIST` and `GOOGLE_SSO_SUPERUSER_LIST` do not admit anyone on their own.
 6. **Login canary** — only asked when observability is enabled; needs a dedicated account with no
    org/staff roles and 2FA disabled.
 7. **Cloudflare** — whether you proxy through Cloudflare (orange cloud), which picks the Caddyfile

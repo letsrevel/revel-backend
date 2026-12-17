@@ -22,6 +22,7 @@ from common.throttling import (
     MediaValidationThrottle,
     MemberRegisterInviteLookupThrottle,
     ReferralApplicationThrottle,
+    UserDefaultThrottle,
     UserRegistrationThrottle,
 )
 
@@ -98,3 +99,34 @@ def test_geo_cities_limits_a_session_user(session_client: Client) -> None:
     _fill_bucket(GeoThrottle)
 
     assert session_client.get(reverse("api:list_cities")).status_code == 429
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("method", "url_name", "kwargs", "body"),
+    [
+        ("post", "api:preview_ownership_transfer_offer", {}, {"token": "not-a-real-token"}),
+        ("get", "api:integration_callback", {"provider": "unknown"}, None),
+    ],
+    ids=["ownership-offer-preview", "integration-callback"],
+)
+def test_default_paired_public_routes_limit_a_session_user(
+    user: RevelUser,
+    session_client: Client,
+    method: str,
+    url_name: str,
+    kwargs: dict[str, str],
+    body: dict[str, t.Any] | None,
+) -> None:
+    """``auth=None`` routes pair the anonymous and the user throttle, so a session user is still limited."""
+    throttle: t.Any = UserDefaultThrottle()
+    key = throttle.cache_format % {"scope": throttle.scope, "ident": user.pk}
+    cache.set(key, [time.time()] * throttle.num_requests, throttle.duration)
+    url = reverse(url_name, kwargs=kwargs)
+
+    if method == "post":
+        response = session_client.post(url, data=json.dumps(body), content_type="application/json")
+    else:
+        response = session_client.get(url)
+
+    assert response.status_code == 429

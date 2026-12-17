@@ -1,11 +1,13 @@
 """Register invitations share the organization's daily budget of invitation emails to people without an account."""
 
 import typing as t
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
 from django.utils import timezone
+from freezegun import freeze_time
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
@@ -13,6 +15,7 @@ from events.models import Event, MembershipRecord, Organization
 from events.schema import DirectInvitationCreateSchema
 from events.service import invitation_service
 from events.service import member_register_linking as linking
+from events.service.invite_budget import reserve_cold_invite_budget
 
 from .conftest import RecordFactory
 
@@ -69,11 +72,58 @@ def test_resend_is_charged(settings: t.Any, organization: Organization, make_rec
     assert _spent(organization) == 2
 
 
-def test_bulk_over_budget_refuses_everything(
+def _invited(organization: Organization) -> list[str]:
+    return sorted(
+        MembershipRecord.objects.filter(organization=organization, invited_at__isnull=False).values_list(
+            "email", flat=True
+        )
+    )
+
+
+def _slot_free(organization: Organization, email: str) -> bool:
+    return cache.get(linking._invite_cooldown_key(organization.pk, email)) is None
+
+
+def test_bulk_over_budget_sends_the_part_that_fits_in_register_order(
+    settings: t.Any, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 2
+    now = timezone.now()
+    for i in (1, 2, 3):
+        make_record(email=f"x{i}@example.com", valid_from=now - timedelta(days=10 - i))
+    make_record(email=claimant.email.upper(), valid_from=now - timedelta(days=1))
+
+    assert linking.send_bulk_invites(organization) == 3
+
+    assert _invited(organization) == sorted(["x1@example.com", "x2@example.com", claimant.email.upper()])
+    third = MembershipRecord.objects.get(organization=organization, email="x3@example.com")
+    assert third.invite_token is None and third.invited_at is None
+    assert _slot_free(organization, "x3@example.com")
+    assert not _slot_free(organization, "x1@example.com")
+    assert _spent(organization) == 2
+
+
+def test_bulk_next_day_picks_up_the_rest(
     settings: t.Any, organization: Organization, make_record: RecordFactory
 ) -> None:
     settings.PENDING_INVITATION_DAILY_CAP = 2
-    emails = ["x1@example.com", "x2@example.com", "x3@example.com"]
+    now = timezone.now()
+    for i in (1, 2, 3):
+        make_record(email=f"x{i}@example.com", valid_from=now - timedelta(days=10 - i))
+    assert linking.send_bulk_invites(organization) == 2
+
+    with freeze_time(now + timedelta(days=1, minutes=1)):
+        assert linking.send_bulk_invites(organization) == 1
+
+    assert _invited(organization) == ["x1@example.com", "x2@example.com", "x3@example.com"]
+
+
+def test_bulk_with_no_budget_and_only_cold_records_is_refused(
+    settings: t.Any, organization: Organization, make_record: RecordFactory
+) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 1
+    linking.send_invite(make_record(email="used@example.com"))
+    emails = ["x1@example.com", "x2@example.com"]
     for email in emails:
         make_record(email=email)
 
@@ -81,11 +131,55 @@ def test_bulk_over_budget_refuses_everything(
         linking.send_bulk_invites(organization)
 
     assert exc.value.status_code == 400
-    assert not MembershipRecord.objects.filter(organization=organization, invited_at__isnull=False).exists()
-    assert not MembershipRecord.objects.filter(organization=organization, invite_token__isnull=False).exists()
-    for email in emails:
-        assert cache.get(linking._invite_cooldown_key(organization.pk, email)) is None
-    assert not _spent(organization)
+    assert _invited(organization) == ["used@example.com"]
+    assert not MembershipRecord.objects.filter(organization=organization, email__in=emails, invite_token__isnull=False)
+    assert all(_slot_free(organization, e) for e in emails)
+    assert _spent(organization) == 1
+
+
+def test_bulk_with_no_budget_still_invites_account_holders(
+    settings: t.Any, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 1
+    linking.send_invite(make_record(email="used@example.com"))
+    make_record(email=claimant.email.upper())
+    make_record(email="cold@example.com")
+
+    assert linking.send_bulk_invites(organization) == 1
+
+    assert _invited(organization) == sorted(["used@example.com", claimant.email.upper()])
+    assert _slot_free(organization, "cold@example.com")
+    assert _spent(organization) == 1
+
+
+def test_bulk_with_cap_disabled_invites_everyone(
+    settings: t.Any, organization: Organization, make_record: RecordFactory
+) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 0
+    for i in (1, 2, 3):
+        make_record(email=f"x{i}@example.com")
+    assert linking.send_bulk_invites(organization) == 3
+    assert len(_invited(organization)) == 3
+
+
+def test_reserve_grants_the_part_that_fits(settings: t.Any, organization: Organization) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 5
+    assert reserve_cold_invite_budget(organization.pk, 3) == 3
+    assert reserve_cold_invite_budget(organization.pk, 4) == 2
+    assert _spent(organization) == 5
+
+
+def test_reserve_grants_nothing_when_budget_is_used_up(settings: t.Any, organization: Organization) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 2
+    assert reserve_cold_invite_budget(organization.pk, 2) == 2
+    assert reserve_cold_invite_budget(organization.pk, 3) == 0
+    assert _spent(organization) == 2
+
+
+def test_reserve_with_cap_disabled_grants_everything(settings: t.Any, organization: Organization) -> None:
+    settings.PENDING_INVITATION_DAILY_CAP = 0
+    assert reserve_cold_invite_budget(organization.pk, 7) == 7
+    assert _spent(organization) is None
 
 
 def test_bulk_does_not_count_account_holders(

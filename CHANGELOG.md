@@ -17,7 +17,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Markdown: a `class` on a code block is kept only when it has the form `language-<name>`.
 - A password reset and an admin password change now also disconnect linked Telegram accounts, like the other account-recovery paths.
 - Rate limits on sign-in, registration, password reset, referral applications, city lookup and register invitation links now apply per client IP for all clients, also for requests that carry a signed-in browser session.
-- Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. A bulk invitation that would go over the limit is refused, and no invitation is sent.
+- Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. "Invite all" sends up to the daily invitation limit; the rest are sent on later runs.
 - Admin Google sign-in is limited to staff accounts. It no longer creates accounts.
 
 ## [3.20.2] - 2026-12-17

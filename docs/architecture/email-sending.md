@@ -123,10 +123,17 @@ sending domain, so each organization has a daily budget of them, `PENDING_INVITA
   `events/service/invitation_service.py`). A request that would go over the remaining budget is
   rejected whole with a `400` that says how many it would email, how many are left and the limit.
   Nothing is created.
+- Member-register invitations (single, resend and bulk) to an address with no account draw on the
+  same counter (`events/service/invite_budget.py`, `events/service/member_register_linking.py`).
+  A resend counts as one. A single invitation or a resend is refused with a `400` when the budget
+  is used up. A bulk request is not refused whole: it invites every account holder and then the
+  addresses without an account, in register order, up to the remaining budget. The rest stay
+  not invited, and a later run sends them. The bulk request gets a `400` only when nothing can be
+  sent: the budget is `0` and only addresses without an account are left.
 - Only addresses that would create a new pending invitation count. Addresses of existing users
   (they get a regular invitation) and addresses already pending for that event don't. Duplicates
   in one request count once. Addresses that opted out or are suppressed still count.
-- The budget is shared by all events of the organization and resets at midnight UTC. It is never
+- The budget is shared by all events of the organization and by its member-register invitations, and resets at midnight UTC. It is never
   refunded: deleting a pending invitation and creating it again spends budget again.
 - The counter lives in the cache (Redis), keyed `invite-cap:<org id>:<YYYYMMDD>`. It is not turned
   off by `DISABLE_THROTTLING`.

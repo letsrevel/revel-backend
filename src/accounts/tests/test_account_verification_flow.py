@@ -144,7 +144,7 @@ class TestPasswordResetOnUnverifiedAccount:
         assert not EmailVerificationReminderTracking.objects.filter(user=unverified).exists()
         assert unverified.check_password(NEW_PASSWORD)
 
-    def test_verified_account_keeps_totp(self, unverified: RevelUser) -> None:
+    def test_verified_account_keeps_totp_but_loses_telegram(self, unverified: RevelUser) -> None:
         unverified.email_verified = True
         unverified.save(update_fields=["email_verified"])
         TelegramUser.objects.create(telegram_id=6, user=unverified)
@@ -155,7 +155,7 @@ class TestPasswordResetOnUnverifiedAccount:
         unverified.refresh_from_db()
         assert unverified.totp_active is True
         assert unverified.totp_secret == old_secret
-        assert TelegramUser.objects.get(telegram_id=6).user == unverified
+        assert TelegramUser.objects.get(telegram_id=6).user is None  # a reset detaches every linked account
 
 
 @pytest.fixture

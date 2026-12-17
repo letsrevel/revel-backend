@@ -272,7 +272,8 @@ fewer than the reserve remain in the shared hourly budget.
 - `EMAIL_WEBHOOK_SECRET` (optional) — turns on the bounce and complaint webhook (below). Unset, the
   endpoint answers 404 and nothing is suppressed automatically.
 - `PENDING_INVITATION_DAILY_CAP` (default `200`) — how many invitations each organization can
-  send per UTC day to addresses that have no Revel account yet. `0` means unlimited. See
+  send per UTC day to addresses that have no Revel account yet. Event invitations and
+  member-register invitations (a resend counts) draw on the same budget. `0` means unlimited. See
   [pending invitation cap](../architecture/email-sending.md#pending-invitation-cap).
 - `ORG_NUDGE_REPLY_TO` (optional) — Reply-To on the [org setup nudges](../architecture/email-sending.md#org-setup-nudges),
   so owners of stalled organizations can answer a person. Unset, the nudges have no Reply-To and

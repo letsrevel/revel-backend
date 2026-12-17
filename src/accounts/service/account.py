@@ -132,8 +132,20 @@ def revoke_all_credentials(user: RevelUser) -> None:
     Args:
         user: The account to sign out everywhere.
     """
+    from telegram.models import TelegramUser
+    from telegram.signals import telegram_account_unlinked
+
     blacklist_user_tokens(user)
-    user.telegram_users.update(user=None)
+    with transaction.atomic():
+        for tg_user in TelegramUser.objects.select_for_update().filter(user=user):
+            tg_user.user = None
+            tg_user.save(update_fields=["user", "updated_at"])
+
+            def _notify(tg_user: TelegramUser = tg_user) -> None:
+                # Same signal as a normal disconnect: it turns TELEGRAM off in the notification preferences.
+                telegram_account_unlinked.send(sender=TelegramUser, user=user, telegram_user=tg_user)
+
+            transaction.on_commit(_notify)
 
 
 # The lookup filter of the emailed links (verify, reset): an erased account or one whose deletion is pending
