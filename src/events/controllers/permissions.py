@@ -56,6 +56,24 @@ def controller_uses_app_token(controller: ControllerBase) -> bool:
     return isinstance(getattr(request, "auth", None), OAuthPrincipal)
 
 
+def require_permission_on_event(
+    request: HttpRequest, organization: models.Organization, action: models.PermissionKey, event_id: UUID | None
+) -> None:
+    """Require ``action`` for the event an org-level route acts on (#1917).
+
+    For routes gated by ``OrganizationPermission`` (the default map) whose payload or row targets one
+    event: that event's override decides as well, so a staff member denied on the event is refused.
+    ``None`` (an org-wide target) adds no check.
+
+    Raises:
+        PermissionDenied: The user lacks ``action`` for the event.
+    """
+    if event_id is None:
+        return
+    if not organization.has_org_permission(t.cast(UUID, request.user.id), action, event_id=event_id):
+        raise PermissionDenied()
+
+
 def require_series_pass_link_access(request: HttpRequest, organization: models.Organization) -> None:
     """Gate inline ``series_pass_links`` on the same grants as the dedicated tier-links endpoint.
 

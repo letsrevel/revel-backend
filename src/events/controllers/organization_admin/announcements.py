@@ -3,6 +3,7 @@
 import typing as t
 
 from django.db.models import QuerySet
+from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja import Query
 from ninja.errors import HttpError
@@ -15,7 +16,7 @@ from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
 from common.throttling import SendAnnouncementThrottle, UserDefaultThrottle, WriteThrottle
 from events import filters, models
-from events.controllers.permissions import OrganizationPermission
+from events.controllers.permissions import OrganizationPermission, require_permission_on_event
 from events.schema.announcement import (
     AnnouncementCreateSchema,
     AnnouncementListSchema,
@@ -39,6 +40,11 @@ from .base import OrganizationAdminBaseController
 )
 class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
     """Organization announcement management endpoints."""
+
+    def _require_on_event(self, organization: models.Organization, event_id: t.Any) -> None:
+        """An announcement to one event's attendees also needs ``send_announcements`` on that event."""
+        request = t.cast(HttpRequest, self.context.request)  # type: ignore[union-attr]
+        require_permission_on_event(request, organization, "send_announcements", event_id)
 
     @route.get(
         "/announcements",
@@ -101,6 +107,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
           after it was sent (default: true)
         """
         organization = self.get_one(slug)
+        self._require_on_event(organization, payload.event_id)
         try:
             announcement = announcement_service.create_announcement(
                 organization=organization,
@@ -163,6 +170,9 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
                 models.Announcement.AnnouncementStatus.SCHEDULED,
             ],
         )
+        self._require_on_event(organization, announcement.event_id)
+        if "event_id" in payload.model_fields_set:
+            self._require_on_event(organization, payload.event_id)
         try:
             updated = announcement_service.update_announcement(announcement, payload)
         except ValueError as e:
@@ -231,6 +241,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
             organization=organization,
             status=models.Announcement.AnnouncementStatus.DRAFT,
         )
+        self._require_on_event(organization, announcement.event_id)
         announcement_service.send_announcement(announcement)
         # Reload with prefetched data for schema
         return models.Announcement.objects.full().get(id=announcement.id)
@@ -259,6 +270,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
             organization=organization,
             status=models.Announcement.AnnouncementStatus.DRAFT,
         )
+        self._require_on_event(organization, announcement.event_id)
         try:
             announcement_service.schedule_announcement(
                 announcement,

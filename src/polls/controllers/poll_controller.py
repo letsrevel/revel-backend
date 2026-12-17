@@ -16,6 +16,7 @@ import typing as t
 from uuid import UUID
 
 from django.db.models import QuerySet
+from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 from ninja_extra import route
@@ -29,7 +30,7 @@ from events.controllers.permissions import OrganizationPermission
 from events.models.mixins import ResourceVisibility
 from events.models.organization import Organization
 from polls.models import Poll
-from polls.permissions import IsPollOrganizationOwner, PollPermission
+from polls.permissions import IsPollOrganizationOwner, PollPermission, require_manage_polls_on_target_event
 from polls.schema import (
     PollCreateSchema,
     PollDetailSchema,
@@ -198,6 +199,12 @@ class PollController(UserAwareController):
         organization = t.cast(
             Organization, self.get_object_or_exception(self._organization_queryset(), pk=organization_id)
         )
+        if payload.event_id is not None:
+            require_manage_polls_on_target_event(
+                t.cast(HttpRequest, self.context.request),  # type: ignore[union-attr]
+                organization,
+                payload.event_id,
+            )
         poll = poll_service.create_poll(organization, payload)
         return 201, self._to_detail(self._refetch_for_detail(poll.pk), self.user())
 
@@ -219,6 +226,12 @@ class PollController(UserAwareController):
         dispatched to HTTP 422 by the registered exception handler.
         """
         poll = t.cast(Poll, self.get_object_or_exception(self._detail_queryset(), pk=poll_id))
+        if "event_id" in payload.model_fields_set and payload.event_id != poll.event_id:
+            require_manage_polls_on_target_event(
+                t.cast(HttpRequest, self.context.request),  # type: ignore[union-attr]
+                poll.organization,
+                payload.event_id,
+            )
         poll_service.update_poll(poll, payload)
         return self._to_detail(self._refetch_for_detail(poll_id), self.user())
 

@@ -240,12 +240,21 @@ decides on every path that acts on one event (#1917):
 
 - The event-admin routes: `EventPermission` and `ManagePotluckPermission` pass the event id, and so do
   the inline checks (the refund on cancel, the private note on a ticket).
-- `PollPermission` for a poll of an event. A poll of the organization uses the `default` map.
+- `PollPermission` for a poll of an event. A poll of the organization uses the `default` map. Creating a
+  poll on an event, or moving a poll to another event or to the organization, also needs `manage_polls`
+  for the target (`require_manage_polls_on_target_event`).
+- Announcements to one event's attendees. The announcement routes are gated by the `default` map; create,
+  update, send and schedule of an announcement that targets one event also need `send_announcements` for
+  that event (`require_permission_on_event`), on the current and on the new target.
 - The Telegram Accept and Reject buttons of an invitation request.
 
 Actions on the organization or a series use the `default` map: `OrganizationPermission`,
 `EventSeriesPermission`, `QuestionnairePermission`, the series pass links, and `CanDuplicateEvent`
 (a duplicate is a new event, so it needs `create_event` on the organization).
+
+On routes gated by the `default` map (poll create, announcements), the event check is added on top: a
+staff member needs the permission in the `default` map and for the event. An override that grants it
+only for the event does not open these routes.
 
 ## Permission Classes
 

@@ -7,12 +7,15 @@ permission. An event override must not add or remove a recipient of such a notic
 
 import typing as t
 import uuid
+from unittest.mock import patch
 
 import pytest
 
 from accounts.models import RevelUser
-from events.models import Event, Organization, OrganizationStaff
+from events.models import Event, Organization, OrganizationMembershipRequest, OrganizationStaff
 from events.models.organization import PermissionMap, PermissionsSchema
+from events.service import whitelist_service
+from events.service.membership_manager.notifications import notify_membership_request_created
 from notifications.enums import NotificationType
 from notifications.service.eligibility import NOTIFICATION_REQUIRED_PERMISSIONS, get_staff_for_notification
 
@@ -74,3 +77,39 @@ def test_org_wide_types_are_permission_gated() -> None:
     """Every type above needs a permission, so the test above cannot pass by "all staff" fallback."""
     for notification_type in ORG_WIDE_TYPES:
         assert notification_type in NOTIFICATION_REQUIRED_PERMISSIONS
+
+
+def _resolver_spy() -> t.Any:
+    """Spy on the resolver as ``notify_org_staff`` sees it, calling through to the real one."""
+    return patch(
+        "notifications.service.notification_helpers.get_staff_for_notification", wraps=get_staff_for_notification
+    )
+
+
+def _assert_org_wide_lookup(spy: t.Any, notification_type: NotificationType) -> None:
+    """The notice resolved its recipients once, with no event scope."""
+    calls = [c for c in spy.call_args_list if c.args[1] == notification_type]
+    assert len(calls) == 1
+    assert calls[0].kwargs.get("event_id") is None
+    assert not calls[0].kwargs.get("event_ids")
+
+
+def test_whitelist_request_notice_has_no_event_scope(
+    organization: Organization, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The real whitelist-request path asks for org-wide recipients, so overrides cannot change them."""
+    with _resolver_spy() as spy, django_capture_on_commit_callbacks(execute=True):
+        whitelist_service.create_whitelist_request(
+            user=revel_user_factory(), organization=organization, matched_entries=[], message="hi"
+        )
+    _assert_org_wide_lookup(spy, NotificationType.WHITELIST_REQUEST_CREATED)
+
+
+def test_membership_request_notice_has_no_event_scope(
+    organization: Organization, revel_user_factory: t.Any, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The real membership-request path asks for org-wide recipients, so overrides cannot change them."""
+    application = OrganizationMembershipRequest.objects.create(user=revel_user_factory(), organization=organization)
+    with _resolver_spy() as spy, django_capture_on_commit_callbacks(execute=True):
+        notify_membership_request_created(application)
+    _assert_org_wide_lookup(spy, NotificationType.MEMBERSHIP_REQUEST_CREATED)
