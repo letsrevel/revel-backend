@@ -184,7 +184,7 @@ EXPOSING_PROPERTIES: frozenset[str] = frozenset(
 )
 #: Reviewed: ``create_event`` only ever creates DRAFT things (nothing is public or sent until a gated publish).
 #: The discount code tools take ``is_active``, but a code is usable only by people who hold the code text, and a
-#: sector holds no seat until a (gated) seat tool adds one.
+#: sector's seats cannot be sold until a ticket tier (a gated tool) links to the sector.
 VISIBILITY_GATE_EXEMPT: frozenset[str] = frozenset(
     {"create_event", "create_discount_code", "update_discount_code", "create_venue_sector"}
 )

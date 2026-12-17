@@ -415,6 +415,9 @@ def _verified_app(session_client: Client) -> dict[str, t.Any]:
         {"name": "Another name"},
         {"redirect_uris": ["https://elsewhere.example/cb"]},
         {"allowed_scopes": ["org:read"]},
+        {"description": "New text"},
+        {"homepage_url": "https://elsewhere.example/"},
+        {"privacy_policy_url": "https://elsewhere.example/privacy"},
     ],
 )
 def test_a_reviewed_field_edit_clears_verified(session_client: Client, change: dict[str, t.Any]) -> None:
@@ -425,9 +428,9 @@ def test_a_reviewed_field_edit_clears_verified(session_client: Client, change: d
     assert OAuthApplication.objects.get(pk=data["id"]).verified is False
 
 
-def test_an_unrelated_edit_or_unchanged_value_keeps_verified(session_client: Client) -> None:
+def test_an_unchanged_value_keeps_verified(session_client: Client) -> None:
     data = _verified_app(session_client)
-    body = {"description": "New text", "name": data["name"]}
+    body = {"name": data["name"], "redirect_uris": data["redirect_uris"]}
     response = session_client.patch(f"/api/oauth/apps/{data['id']}", data=body, content_type="application/json")
     assert response.status_code == 200, response.content
     assert OAuthApplication.objects.get(pk=data["id"]).verified is True

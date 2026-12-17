@@ -348,3 +348,16 @@ def test_prompt_none_on_a_skip_authorization_app_still_issues_a_code(
         "/api/oauth/authorize", authorize_query(public_oauth_app, challenge, "org:read", prompt="none")
     )
     assert resp.status_code == 200 and "code=" in resp.json()["redirect_to"]
+
+
+def test_prompt_none_with_consent_on_a_skip_authorization_app_redirects_the_error(
+    session_client: Client, public_oauth_app: OAuthApplication
+) -> None:
+    """``consent`` blocks the auto-issue, so the ``none`` gate decides; a skip-authorization app passes it."""
+    public_oauth_app.skip_authorization = True
+    public_oauth_app.save(update_fields=["skip_authorization"])
+    _, challenge = pkce()
+    resp = session_client.get(
+        "/api/oauth/authorize", authorize_query(public_oauth_app, challenge, "org:read", prompt="none consent")
+    )
+    assert resp.status_code == 200 and "error=interaction_required" in resp.json()["redirect_to"]

@@ -61,7 +61,7 @@ def create_app(user: RevelUser, payload: schema.OAuthAppCreatePayload) -> tuple[
 
 
 # Edits that change what the consent screen shows or where a code is sent; they void ``verified``.
-VERIFIED_RESET_FIELDS = ("name", "redirect_uris", "allowed_scopes")
+VERIFIED_RESET_FIELDS = ("name", "description", "redirect_uris", "allowed_scopes", "homepage_url", "privacy_policy_url")
 
 
 def unverify(app: OAuthApplication) -> None:

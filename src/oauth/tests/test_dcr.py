@@ -84,6 +84,34 @@ def test_management_endpoint_round_trip(client: Client) -> None:
     assert not OAuthApplication.objects.filter(client_id=data["client_id"]).exists()
 
 
+@pytest.mark.parametrize(
+    ("change", "stays_verified"),
+    [
+        ({"client_name": "Renamed host"}, False),
+        ({"redirect_uris": ["https://elsewhere.example/cb"]}, False),
+        ({}, True),
+    ],
+)
+def test_management_put_clears_verified_only_when_a_reviewed_field_changes(
+    client: Client, change: dict[str, t.Any], stays_verified: bool
+) -> None:
+    data = _register(client, token_endpoint_auth_method="none").json()
+    OAuthApplication.objects.filter(client_id=data["client_id"]).update(verified=True)
+    body = {
+        "client_name": "MCP Host",
+        "redirect_uris": ["https://host.example/cb"],
+        "token_endpoint_auth_method": "none",
+    }
+    resp = client.put(
+        data["registration_client_uri"],
+        data=json.dumps({**body, **change}),
+        content_type="application/json",
+        headers={"Authorization": f"Bearer {data['registration_access_token']}"},
+    )
+    assert resp.status_code == 200, resp.content
+    assert OAuthApplication.objects.get(client_id=data["client_id"]).verified is stays_verified
+
+
 def test_daily_cap(settings: t.Any, client: Client) -> None:
     settings.OAUTH_DCR_DAILY_CAP = 1
     assert _register(client, token_endpoint_auth_method="none").status_code == 201

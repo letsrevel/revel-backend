@@ -76,7 +76,9 @@ _patterns = [
     ),
     path(
         "o/register/<str:client_id>",
-        views.provider_required(throttled(OAuthTokenThrottle)(dot.DynamicClientRegistrationManagementView.as_view())),
+        views.provider_required(
+            throttled(OAuthTokenThrottle)(views.RevelDynamicClientRegistrationManagementView.as_view())
+        ),
         name="dcr-register-management",
     ),
 ]

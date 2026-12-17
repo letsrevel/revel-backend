@@ -216,8 +216,26 @@ def _blocked_seat(w: World) -> dict[str, t.Any]:
     return {"event_id": w.event, "release_seat_ids": [str(seat.id)]}
 
 
+def _seat_args(w: World, **extra: t.Any) -> dict[str, t.Any]:
+    return {"slug": w.org.slug, "venue_id": w.venue, "sector_id": w.sector, **extra}
+
+
+def _off_sale_seat(w: World) -> dict[str, t.Any]:
+    """An inactive seat; the arguments put it on sale."""
+    VenueSeat.objects.create(sector_id=w.sector, label="Z1", is_active=False)
+    return _seat_args(w, label="Z1", is_active=True)
+
+
+def _off_sale_seats(w: World) -> dict[str, t.Any]:
+    VenueSeat.objects.create(sector_id=w.sector, label="Z2", is_active=False)
+    return _seat_args(w, seats=[{"label": "Z2", "is_active": True}])
+
+
 CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "block_seats": _blocked_seat,
+    "create_venue_seats": lambda w: _seat_args(w, seats=[{"label": "N1"}]),
+    "update_venue_seats": _off_sale_seats,
+    "update_venue_seat": _off_sale_seat,
     "create_potluck_item": lambda w: {"event_id": w.open_event, "name": "Cheese", "item_type": "food"},
     "update_event": lambda w: {"event_id": w.event, "name": "Renamed"},
     "publish_event": lambda w: {"event_id": w.event},
