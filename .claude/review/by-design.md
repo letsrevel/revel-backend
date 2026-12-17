@@ -283,6 +283,11 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a credential-minting route that a tenant session can reach, because it lacks the guard, is a valid finding. A claim-less request that passes the guard is not.
 - reference: #1891; docs/architecture/white-label.md.
 
+## OIDC exchange binding: a refusal burns the hand-off (#1897)
+- behaviour: `POST /auth/oidc/exchange` consumes (blacklists) a hand-off token on every binding refusal: a bound token with a missing or wrong `binding`, and an unbound token while `OIDC_EXCHANGE_REQUIRE_BINDING` is on. So whoever sees the callback URL can end that sign-in; the user starts again. This is deliberate: `binding_hash` is chosen by whoever built the `/start` link, so a token that its own frontend could not redeem must not stay redeemable for the holder of another secret. The confirm routes (previous entry) keep the opposite rule because the API picks that secret. Do not align the two.
+- boundary: a refused hand-off that can still be redeemed afterwards, or a bound token redeemed without the matching secret, is a valid finding. The sign-in DoS by a URL holder is not.
+- reference: #1897; docs/architecture/auth-sessions.md ("Browser binding of the hand-off").
+
 ## A tenant session can edit the profile; account takeover needs a secret (#1891)
 - behaviour: a tenant session can still edit the profile. Email change needs the current password plus a link sent to the new address. Account deletion and password reset need a link mailed to the account address. 2FA changes need the password. Starting an ownership transfer needs a usable password that checks out (and the OTP when 2FA is on), so it stays open to tenant sessions without NotTenantSession. So a tenant session cannot take over the account. The owner of the domain does not read the account mailbox.
 - boundary: a route that changes email, password, 2FA, transfers ownership or deletes the account from a tenant session with no password and no mailbox link is a valid finding. Profile edits are not.
