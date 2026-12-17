@@ -117,7 +117,11 @@ class OAuthAppController(UserAwareController):
         """
         data = payload.model_dump(exclude_unset=True)
         app = self.get_one(app_id)
-        return app_service.update_app(app, data) if data else app
+        if data:
+            app_service.update_app(app, data)
+            # ``update_app`` returns the row it locked, which lacks the ``connections_count`` annotation.
+            app = self.get_one(app_id)
+        return app
 
     @route.delete(
         "/{app_id}",

@@ -327,6 +327,17 @@ def test_connections_count_but_never_users(session_client: Client, user: RevelUs
     assert not {"user", "user_id", "email"} & set(detail)
 
 
+def test_patch_response_keeps_connections_count(session_client: Client, user: RevelUser) -> None:
+    data = create_app(session_client)
+    app = OAuthApplication.objects.get(pk=data["id"])
+    make_access_token(user, app, "openid")
+    response = session_client.patch(
+        f"/api/oauth/apps/{app.pk}", data={"name": "Renamed"}, content_type="application/json"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["connections_count"] == 1
+
+
 def test_connections_count_ignores_expired_tokens(session_client: Client, user: RevelUser) -> None:
     data = create_app(session_client)
     app = OAuthApplication.objects.get(pk=data["id"])
