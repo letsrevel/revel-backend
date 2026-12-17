@@ -191,3 +191,19 @@ def test_account_whose_email_changed_after_the_list_was_read_is_skipped(
 
     user.refresh_from_db()
     assert user.is_active is True
+
+
+@patch("notifications.signals.notification_requested")
+def test_reapply_uses_the_ban_as_it_is_now(_mock_signal: MagicMock, django_user_model: t.Type[RevelUser]) -> None:
+    """A ban deleted or changed after it was read is not applied with its old address."""
+    variant = _make(django_user_model, "Target+x@example.com")
+    _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
+    stale = GlobalBan.objects.get(normalized_value="target@example.com")
+
+    GlobalBan.objects.filter(pk=stale.pk).update(value="else@example.com", normalized_value="else@example.com")
+    assert global_ban_service.reapply_email_ban(stale) == 0
+    GlobalBan.objects.filter(pk=stale.pk).delete()
+    assert global_ban_service.reapply_email_ban(stale) == 0
+
+    variant.refresh_from_db()
+    assert variant.is_active is True

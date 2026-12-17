@@ -281,8 +281,11 @@ def reapply_email_ban(ban: GlobalBan) -> int:
     Returns:
         The number of active accounts deactivated.
     """
-    GlobalBan.objects.select_for_update().filter(pk=ban.pk).exists()  # lock order: GlobalBan -> RevelUser
-    return _reapply_locked_email_ban(ban, apply=True)
+    # Lock and read the ban again (lock order: GlobalBan -> RevelUser): it may have been edited or deleted.
+    fresh = GlobalBan.objects.select_for_update().filter(pk=ban.pk, ban_type=GlobalBan.BanType.EMAIL).first()
+    if fresh is None:
+        return 0
+    return _reapply_locked_email_ban(fresh, apply=True)
 
 
 @transaction.atomic
