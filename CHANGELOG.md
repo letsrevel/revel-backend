@@ -16,6 +16,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Public API: the public previews of organization tokens (`GET /api/organizations/tokens/{token_id}`) and event tokens no longer include the `issuer` field. The organization-admin and event-admin token lists still include it. Clients that read `issuer` from a preview must stop doing so.
 - Blacklisting by account (quick mode, `user_id`) now works only for accounts known to the organization: members, staff, people who bought tickets, RSVPed, applied, or took another action toward the organization themselves. For any other account the request returns 404 "User not found.". Use the manual mode with an email address for other people. (#1453)
 - The staff permission "view organization details" now controls the organization's billing identity in the organization admin. Staff without it see the VAT id, tax number, billing name, address and email, and the Stripe account id and email as empty values, and they cannot change them.
+- OAuth: a dynamically registered client is now verified automatically, and shown under the vendor's name, when all its redirect URIs are the exact callbacks of Claude or ChatGPT. Self-hosters can change the list with `OAUTH_DCR_TRUSTED_CLIENTS_JSON`.
 
 ### Fixed
 

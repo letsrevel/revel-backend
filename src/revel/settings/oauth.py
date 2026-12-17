@@ -5,9 +5,12 @@ Credential presence is the feature flag (ADR-0008): the provider is enabled iff
 See docs/superpowers/specs/2026-09-14-oauth-provider-design.md §5.
 """
 
+import json
+import typing as t
 from pathlib import Path
 
 from decouple import Csv, config
+from django.core.exceptions import ImproperlyConfigured
 
 OIDC_SIGNING_KEY_PATH: str = config("OIDC_SIGNING_KEY_PATH", default="")
 OIDC_SIGNING_KEYS_INACTIVE_PATHS: list[str] = config("OIDC_SIGNING_KEYS_INACTIVE_PATHS", default="", cast=Csv())
@@ -18,6 +21,67 @@ OAUTH_ISSUER: str = config("OAUTH_ISSUER", default="").rstrip("/")
 OAUTH_MAX_APPS_PER_USER: int = config("OAUTH_MAX_APPS_PER_USER", default=10, cast=int)
 OAUTH_DCR_DAILY_CAP: int = config("OAUTH_DCR_DAILY_CAP", default=500, cast=int)
 OAUTH_DCR_UNUSED_TTL_HOURS: int = config("OAUTH_DCR_UNUSED_TTL_HOURS", default=24, cast=int)
+
+
+def _validate_dcr_entry(key: str, entry: t.Any, seen: dict[str, str]) -> None:
+    """Raise ``ImproperlyConfigured`` unless ``entry`` is a well-formed vendor entry; ``seen`` maps URI -> vendor."""
+    where = f"OAUTH_DCR_TRUSTED_CLIENTS_JSON[{key!r}]"
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip():
+        raise ImproperlyConfigured(f"{where} needs a non-empty string 'name'.")
+    uris = entry.get("redirect_uris")
+    if not isinstance(uris, list) or not uris:
+        raise ImproperlyConfigured(f"{where} needs a non-empty 'redirect_uris' list.")
+    for uri in uris:
+        if not isinstance(uri, str) or not uri.startswith("https://") or "*" in uri or any(c.isspace() for c in uri):
+            raise ImproperlyConfigured(f"{where}: {uri!r} is not an exact https redirect URI.")
+        if seen.setdefault(uri, key) != key:
+            raise ImproperlyConfigured(f"OAUTH_DCR_TRUSTED_CLIENTS_JSON: {uri!r} belongs to two vendors.")
+    if not isinstance(entry.get("homepage_url", ""), str):
+        raise ImproperlyConfigured(f"{where}: 'homepage_url' must be a string.")
+
+
+def load_dcr_trusted_clients(raw: str) -> dict[str, dict[str, t.Any]]:
+    """Parse and validate ``OAUTH_DCR_TRUSTED_CLIENTS_JSON``, or return the built-in defaults when it is empty.
+
+    Fails at import (startup) on any malformed value: a silent fallback would either trust nothing
+    or trust the wrong redirect. Only exact ``https`` URIs are accepted, so no loopback, plain-http
+    or wildcard entry can ever make a client verified.
+    """
+    if not raw.strip():
+        return _DEFAULT_DCR_TRUSTED_CLIENTS
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"OAUTH_DCR_TRUSTED_CLIENTS_JSON is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ImproperlyConfigured("OAUTH_DCR_TRUSTED_CLIENTS_JSON must be a JSON object of vendor key -> entry.")
+    seen: dict[str, str] = {}
+    for key, entry in data.items():
+        _validate_dcr_entry(key, entry, seen)
+    return t.cast(dict[str, dict[str, t.Any]], data)
+
+
+# Dynamic clients whose EVERY redirect URI is listed under one vendor are marked ``verified`` and get the
+# vendor's display name (the trust anchor is the redirect URI, never the client-supplied name). Exact string
+# match only. Each URI comes from the vendor's own documentation:
+#   claude:  https://claude.com/docs/connectors/building/authentication ("Callback URLs")
+#   chatgpt: https://developers.openai.com/apps-sdk/build/auth (stable redirect URI)
+# Gemini and Mistral are absent: no exact, documented callback exists. Add them through the env override.
+_DEFAULT_DCR_TRUSTED_CLIENTS: dict[str, dict[str, t.Any]] = {
+    "claude": {
+        "name": "Claude",
+        "homepage_url": "https://claude.ai",
+        "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+    },
+    "chatgpt": {
+        "name": "ChatGPT",
+        "homepage_url": "https://chatgpt.com",
+        "redirect_uris": ["https://chatgpt.com/connector_platform_oauth_redirect"],
+    },
+}
+OAUTH_DCR_TRUSTED_CLIENTS: dict[str, dict[str, t.Any]] = load_dcr_trusted_clients(
+    config("OAUTH_DCR_TRUSTED_CLIENTS_JSON", default="")
+)
 
 
 #: Configured key paths that could not be read (missing, or not readable by this uid), as

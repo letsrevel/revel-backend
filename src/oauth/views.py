@@ -7,6 +7,7 @@ so that module is the single readable table of what protects each endpoint.
 """
 
 import functools
+import json
 import typing as t
 
 from django.conf import settings
@@ -25,7 +26,7 @@ from oauth2_provider.views import (
 )
 
 from oauth.models import OAuthApplication
-from oauth.service.app_service import VERIFIED_RESET_FIELDS, unverify
+from oauth.service.app_service import VERIFIED_RESET_FIELDS, apply_trusted_client, unverify
 from oauth.utils import oauth_provider_enabled
 
 # The dynamic-registration counter is keyed per UTC day. A 26-hour TTL covers the 24-hour
@@ -151,11 +152,21 @@ class RevelDynamicClientRegistrationView(DynamicClientRegistrationView):  # type
         # counter and the rows in step; the per-IP throttle is what limits garbage.
         if response.status_code != 201:
             cache.decr(key)
+            return response
+        body = json.loads(response.content)
+        app = OAuthApplication.objects.get(client_id=body["client_id"])
+        if apply_trusted_client(app):
+            body["client_name"] = app.name
+            return JsonResponse(body, status=201)
         return response
 
 
 class RevelDynamicClientRegistrationManagementView(DynamicClientRegistrationManagementView):  # type: ignore[misc]
-    """DOT's RFC 7592 management view plus the rule that a changed name or redirect target voids ``verified``."""
+    """DOT's RFC 7592 management view plus the rule that a changed name or redirect target voids ``verified``.
+
+    The exception is a client whose redirect URIs all belong to one trusted vendor: it stays verified and
+    its name is forced again.
+    """
 
     def put(self, request: HttpRequest, client_id: str, *args: t.Any, **kwargs: t.Any) -> HttpResponse:
         """Replace the client metadata; clear ``verified`` when a reviewed field changed."""
@@ -167,6 +178,10 @@ class RevelDynamicClientRegistrationManagementView(DynamicClientRegistrationMana
             response = t.cast(HttpResponse, super().put(request, client_id, *args, **kwargs))
             if before is not None and response.status_code == 200:
                 app = OAuthApplication.objects.get(client_id=client_id)
+                if apply_trusted_client(app):
+                    body = json.loads(response.content)
+                    body["client_name"] = app.name
+                    return JsonResponse(body, status=200)
                 if any(before[f] != getattr(app, f) for f in VERIFIED_RESET_FIELDS):
                     unverify(app)
         return response

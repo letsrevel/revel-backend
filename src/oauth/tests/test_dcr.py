@@ -160,3 +160,94 @@ def test_registration_throttle_ignores_session_authentication(
     resp = _register(client, token_endpoint_auth_method="none")
     assert resp.status_code == 429
     assert resp["Retry-After"]
+
+
+CLAUDE_CB = "https://claude.ai/api/mcp/auth_callback"
+CHATGPT_CB = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+
+def _app(data: dict[str, t.Any]) -> OAuthApplication:
+    return OAuthApplication.objects.get(client_id=data["client_id"])
+
+
+@pytest.mark.parametrize(("uri", "name"), [(CLAUDE_CB, "Claude"), (CHATGPT_CB, "ChatGPT")])
+def test_trusted_redirect_is_verified_and_named_from_allowlist(client: Client, uri: str, name: str) -> None:
+    """A spoofed ``client_name`` is ignored: the redirect URI is the trust anchor."""
+    resp = _register(client, client_name="Totally Not Evil", redirect_uris=[uri], token_endpoint_auth_method="none")
+    assert resp.status_code == 201, resp.content
+    app = _app(resp.json())
+    assert app.verified is True and app.name == name and app.homepage_url
+    assert resp.json()["client_name"] == name
+
+
+@pytest.mark.parametrize(
+    "uris",
+    [
+        [CLAUDE_CB, "https://evil.example/cb"],  # mixed trusted + untrusted
+        [CLAUDE_CB, CHATGPT_CB],  # two vendors
+        [CLAUDE_CB + "/"],  # not an exact match
+        [CLAUDE_CB + "?x=1"],
+        ["https://claude.ai/api/mcp/auth_callbackx"],
+        ["https://host.example/cb"],
+    ],
+)
+def test_untrusted_or_mixed_redirects_stay_unverified(client: Client, uris: list[str]) -> None:
+    resp = _register(client, client_name="Claude", redirect_uris=uris, token_endpoint_auth_method="none")
+    assert resp.status_code == 201, resp.content
+    app = _app(resp.json())
+    assert app.verified is False and app.name == "Claude" and not app.homepage_url
+
+
+def _put(client: Client, data: dict[str, t.Any], **body: t.Any) -> t.Any:
+    return client.put(
+        data["registration_client_uri"],
+        data=json.dumps({"token_endpoint_auth_method": "none", **body}),
+        content_type="application/json",
+        headers={"Authorization": f"Bearer {data['registration_access_token']}"},
+    )
+
+
+def test_put_staying_trusted_keeps_verified_and_forces_name(client: Client) -> None:
+    data = _register(client, redirect_uris=[CLAUDE_CB], token_endpoint_auth_method="none").json()
+    resp = _put(client, data, client_name="Renamed", redirect_uris=[CHATGPT_CB])
+    assert resp.status_code == 200, resp.content
+    app = _app(data)
+    assert app.verified is True and app.name == "ChatGPT"
+    assert resp.json()["client_name"] == "ChatGPT"
+
+
+def test_put_to_untrusted_redirect_clears_verified(client: Client) -> None:
+    data = _register(client, redirect_uris=[CLAUDE_CB], token_endpoint_auth_method="none").json()
+    resp = _put(client, data, client_name="Claude", redirect_uris=[CLAUDE_CB, "https://evil.example/cb"])
+    assert resp.status_code == 200, resp.content
+    app = _app(data)
+    assert app.verified is False
+
+
+def test_trusted_list_override(settings: t.Any, client: Client) -> None:
+    settings.OAUTH_DCR_TRUSTED_CLIENTS = {
+        "acme": {"name": "Acme", "redirect_uris": ["https://acme.example/cb"]},
+    }
+    assert _app(_register(client, redirect_uris=["https://acme.example/cb"]).json()).verified is True
+    assert _app(_register(client, redirect_uris=[CLAUDE_CB]).json()).verified is False
+
+
+def test_env_override_parsing() -> None:
+    from django.core.exceptions import ImproperlyConfigured
+
+    from revel.settings.oauth import load_dcr_trusted_clients as load
+
+    ok = '{"acme": {"name": "Acme", "redirect_uris": ["https://acme.example/cb"]}}'
+    assert load(ok)["acme"]["name"] == "Acme"
+    assert set(load("")) == {"claude", "chatgpt"}
+    for bad in (
+        "not json",
+        "[]",
+        '{"a": {"name": "A", "redirect_uris": []}}',
+        '{"a": {"name": "A", "redirect_uris": ["http://x.example/cb"]}}',
+        '{"a": {"name": "A", "redirect_uris": ["https://x.example/*"]}}',
+        '{"a": {"name": "", "redirect_uris": ["https://x.example/cb"]}}',
+        '{"a": {"name": "A", "redirect_uris": ["https://x.example/cb"]}, "b": {"name": "B", "redirect_uris": ["https://x.example/cb"]}}',
+    ):
+        with pytest.raises(ImproperlyConfigured):
+            load(bad)
