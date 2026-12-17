@@ -88,3 +88,56 @@ class TestProcessEmailBanVariants:
             assert user.is_active is True, user.email
         ban.refresh_from_db()
         assert ban.user == exact
+
+
+class TestNewEmailBanLinksOnlyTheExactAccount:
+    @patch("notifications.signals.notification_requested")
+    def test_no_exact_account_links_nothing_and_variants_keep_their_deletion_mark(
+        self, _mock_signal: MagicMock, django_user_model: t.Type[RevelUser], admin_user: RevelUser
+    ) -> None:
+        """Without an account at the exact address, no variant gets the full (destructive) ban handling."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        requested_at = timezone.now() - timedelta(days=2)
+        variant = django_user_model.objects.create_user(
+            username="t+v@example.com", email="t+v@example.com", password="strong-password-123!", is_active=False
+        )
+        RevelUser.objects.filter(pk=variant.pk).update(deletion_requested_at=requested_at)
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value="t@example.com", reason="R", created_by=admin_user)
+        _save_ban_without_signal(ban)
+
+        with patch("accounts.tasks.gdpr.account_deletion_dispatch") as deletion_dispatch:
+            process_email_ban(ban)
+
+        ban.refresh_from_db()
+        assert ban.user is None
+        deletion_dispatch.assert_not_called()
+        variant.refresh_from_db()
+        assert variant.deletion_requested_at == requested_at
+
+    @patch("notifications.signals.notification_requested")
+    def test_exact_account_is_linked_while_its_row_is_locked(
+        self, _mock_signal: MagicMock, django_user_model: t.Type[RevelUser], admin_user: RevelUser
+    ) -> None:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        exact = django_user_model.objects.create_user(
+            username="t@example.com", email="t@example.com", password="strong-password-123!"
+        )
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value="t@example.com", reason="R", created_by=admin_user)
+        _save_ban_without_signal(ban)
+
+        with CaptureQueriesContext(connection) as ctx:
+            process_email_ban(ban)
+
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        lock = next(
+            i for i, sql in enumerate(sqls) if 'FROM "accounts_reveluser"' in sql and "FOR NO KEY UPDATE" in sql
+        )
+        link = next(i for i, sql in enumerate(sqls) if sql.startswith('UPDATE "accounts_globalban"'))
+        assert lock < link
+        ban.refresh_from_db()
+        assert ban.user == exact

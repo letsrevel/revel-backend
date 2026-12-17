@@ -685,18 +685,18 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
             ban, created = GlobalBan.objects.get_or_create(
                 ban_type=GlobalBan.BanType.EMAIL,
                 normalized_value=normalize_email_for_matching(target_user.email),
+                # No "user" here: the new-ban handling links the account while it holds the account's row lock.
                 defaults={
                     "value": target_user.email,
                     "reason": str(_("Violation of terms of service")),
                     "created_by": t.cast(RevelUser, request.user),
-                    "user": target_user,
                 },
             )
             if created:
                 banned_count += 1
                 continue
             # The ban exists: apply it again, since other spellings of the address may still be active.
-            reapply_email_ban(ban)
+            reapply_email_ban(ban.normalized_value)
             if target_user.is_active:
                 banned_count += 1
             else:

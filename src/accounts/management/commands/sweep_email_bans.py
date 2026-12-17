@@ -20,6 +20,14 @@ class Command(BaseCommand):
     def handle(self, *args: t.Any, **options: t.Any) -> None:
         """Run the sweep and print the count."""
         apply: bool = options["apply"]
-        count = sweep_email_bans(apply=apply)
-        verb = "Deactivated" if apply else "Would deactivate"
-        self.stdout.write(f"{verb} {count} account(s).")
+        counts = sweep_email_bans(apply=apply)
+        if apply:
+            self.stdout.write(
+                f"Deactivated {counts.deactivated} account(s); revoked credentials of "
+                f"{counts.revoked} inactive account(s)."
+            )
+        else:
+            self.stdout.write(
+                f"Would deactivate {counts.deactivated} account(s) and revoke credentials of "
+                f"{counts.revoked} inactive account(s)."
+            )
