@@ -286,24 +286,27 @@ def process_email_ban(ban: GlobalBan) -> None:
     """Process a new email ban: deactivate every account that it covers.
 
     An account is covered when its email has the same normalized form as the ban (case, ``+tag`` and, for
-    Gmail, dots do not count). Staff and superusers are never touched. The first account whose email is the
-    banned spelling itself or its normalized form gets the full ban handling (``deactivate_user_for_ban``) and
-    becomes ``ban.user``, linked while its row lock is held. Every other spelling gets ``_apply_to_variant``,
-    without deletion side effects.
+    Gmail, dots do not count). Staff and superusers are never touched. The account at the banned spelling
+    itself (or, when there is none, at its normalized form) gets the full ban handling
+    (``deactivate_user_for_ban``) and becomes ``ban.user``, linked while its row lock is held. Every other
+    spelling gets ``_apply_to_variant``, without deletion side effects.
 
     Args:
         ban: The GlobalBan instance (EMAIL type).
     """
     normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
-    exact = {ban.value.strip().lower(), normalized}
+    candidates = _accounts_matching_email_ban(normalized)
+    # The banned spelling wins over the normalized form when both have an account (locks stay in pk order).
+    literal = ban.value.strip().lower()
+    primary = literal if any(c.email.strip().lower() == literal for c in candidates) else normalized
     linked: RevelUser | None = None
     matched = 0
-    for candidate in _accounts_matching_email_ban(normalized):
+    for candidate in candidates:
         user = _lock_matching_account(candidate.pk, normalized)
         if user is None:
             continue
         matched += 1
-        if linked is None and user.email.strip().lower() in exact:
+        if linked is None and user.email.strip().lower() == primary:
             GlobalBan.objects.filter(id=ban.id).update(user=user)
             linked = user
             deactivate_user_for_ban(user, reason=ban.reason)

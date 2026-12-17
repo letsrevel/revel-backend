@@ -141,3 +141,48 @@ class TestNewEmailBanLinksOnlyTheExactAccount:
         assert lock < link
         ban.refresh_from_db()
         assert ban.user == exact
+
+    @pytest.mark.parametrize("canonical_first", [True, False])
+    @patch("notifications.signals.notification_requested")
+    def test_banned_spelling_wins_over_the_normalized_account_in_any_pk_order(
+        self,
+        _mock_signal: MagicMock,
+        canonical_first: bool,
+        django_user_model: t.Type[RevelUser],
+        admin_user: RevelUser,
+    ) -> None:
+        """With accounts at both ``t@`` and the banned ``t+v@``, only ``t+v@`` gets the full ban handling."""
+        import uuid
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        low, high = uuid.UUID(int=1), uuid.UUID(int=2)
+        requested_at = timezone.now() - timedelta(days=2)
+        canonical = django_user_model.objects.create_user(
+            id=low if canonical_first else high,
+            username="t@example.com",
+            email="t@example.com",
+            password="strong-password-123!",
+            is_active=False,
+        )
+        RevelUser.objects.filter(pk=canonical.pk).update(deletion_requested_at=requested_at)
+        literal = django_user_model.objects.create_user(
+            id=high if canonical_first else low,
+            username="t+v@example.com",
+            email="t+v@example.com",
+            password="strong-password-123!",
+        )
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value="T+v@example.com", reason="R", created_by=admin_user)
+        _save_ban_without_signal(ban)
+
+        with patch("accounts.tasks.gdpr.account_deletion_dispatch") as deletion_dispatch:
+            process_email_ban(ban)
+
+        ban.refresh_from_db()
+        assert ban.user == literal
+        literal.refresh_from_db()
+        assert literal.is_active is False
+        canonical.refresh_from_db()
+        assert canonical.deletion_requested_at == requested_at
+        deletion_dispatch.assert_not_called()
