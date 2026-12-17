@@ -1691,19 +1691,20 @@ Set on the ticket tier (see [Journey 10.4](#104-ticket-tier-management)); the mo
 - Edit: shrinking `allowed_scopes` **immediately revokes** live tokens holding a removed scope
 - **Deactivate** revokes every token for every user; **Activate** re-enables (users must re-consent); **Delete** removes the app
 - Apps start **unverified**; only Revel staff can mark one verified (removes the consent-screen warning)
+- Editing the name, description, redirect URIs, scopes, homepage or privacy-policy link, or uploading a logo, **clears `verified`** again (this includes a client update through dynamic registration)
 
 ### 28.2 Connect an App — the Consent Screen (Authenticated User)
 - The app sends the browser to `{FRONTEND}/oauth/authorize?client_id=…&response_type=code&redirect_uri=…&scope=…&state=…&code_challenge=…&code_challenge_method=S256&resource=…`
 - Not logged in → login (or register), then **back to the same URL with the query string untouched**
 - The page calls `GET /api/oauth/authorize` with the **verbatim** query string and gets one of:
   - **Consent description**: app name, description, logo, homepage and privacy links, **verified** flag, the requested scopes as `{name, label, group}` rows (groups: identity / you / your organizations) and a `consent_ticket`
-  - **`redirect_to`** (no screen): the user already granted this app these scopes, or the client sent `prompt=none` — follow it immediately
+  - **`redirect_to`** (no screen): the user already granted this app these scopes, or the client sent `prompt=none` for a reviewed app (or one an operator marked to skip consent) — follow it immediately
   - **400 `{detail, error}`**: bad client, redirect URI, scope or PKCE — show the error on Revel's page; never redirect to an unvalidated URI
 - **Unverified app** → prominent "this app has not been reviewed by Revel" warning
 - **Allow** → `POST /api/oauth/authorize` (same query string) with `{allow: true, consent_ticket}` → `{redirect_to}` → browser goes back to the app with `?code=…&state=…`
 - **Deny** → `{allow: false}` → `redirect_to` carries `error=access_denied` back to the app
 - Ticket lives **5 minutes**: an expired one answers 400 `error=consent_required` → re-fetch and show the screen again; `invalid_request` means the decision did not match what was shown (do not retry unchanged)
-- `prompt=consent` always shows the screen even with a prior grant; `prompt=none` with no prior grant redirects with `error=interaction_required`
+- `prompt=consent` always shows the screen even with a prior grant; `prompt=none` with no prior grant redirects with `error=interaction_required` only for a reviewed app (or one marked to skip consent). For an **unverified** app it answers **400 with no `redirect_to`**: the frontend must show the error on Revel's page, and the app must start a new interactive request
 - "Sign in with Revel" is this same flow with the `openid` scope: the app gets an ID token and `/o/userinfo` claims gated by `profile` / `email`
 
 ### 28.3 Manage Connected Apps (Authenticated User)

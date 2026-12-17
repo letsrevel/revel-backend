@@ -11,9 +11,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- OAuth: a silent `prompt=none` redirect now happens only for reviewed apps and for apps an operator marked to skip the consent screen. Other apps show the error on the Revel page.
+- OAuth: a `prompt=none` request with no prior grant now gets the error redirect only for reviewed apps and for apps an operator marked to skip the consent screen. Other apps get a 400 on the Revel page, with no redirect. An app that has a prior grant still gets the silent code redirect.
 - Editing an OAuth app's name, description, redirect URIs, scopes, homepage or privacy-policy link, or uploading its logo, clears its reviewed badge. This includes a client update through the dynamic registration endpoint.
-- MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) now show a preview before they change seat availability.
+- MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) now show a preview before they put seats on sale or add them. Taking seats off sale (`is_active=false`) needs no preview.
 - Markdown: a `class` on a code block is kept only when it has the form `language-<name>`.
 
 ## [3.20.2] - 2026-12-17
