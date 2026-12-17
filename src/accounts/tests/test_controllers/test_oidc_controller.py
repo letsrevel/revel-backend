@@ -279,9 +279,7 @@ def test_platform_exchange_with_the_right_secret_succeeds(client: Client, user: 
 
 
 @pytest.mark.parametrize("binding", [None, OTHER_SECRET, "", "é"])
-def test_platform_exchange_refusal_burns_the_token(
-    client: Client, user: RevelUser, binding: str | None
-) -> None:
+def test_platform_exchange_refusal_burns_the_token(client: Client, user: RevelUser, binding: str | None) -> None:
     token = _login_token(client, user, SECRET)
 
     refused = _exchange(client, token, binding)
