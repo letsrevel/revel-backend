@@ -1,11 +1,9 @@
 """Tests for the ``email-ban-variant-sweep`` post-deploy task."""
 
 import typing as t
-from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.utils import timezone
 
 from accounts import post_deploy as accounts_post_deploy
 from accounts.models import GlobalBan, RevelUser
@@ -88,20 +86,20 @@ def test_staff_account_stays_active(_mock_signal: MagicMock, django_user_model: 
 
 
 @patch("notifications.signals.notification_requested")
-def test_inactive_account_keeps_its_row_and_loses_its_apps(
+def test_inactive_account_gets_the_same_treatment_as_a_new_ban(
     _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
 ) -> None:
-    """An inactive match keeps its row and deletion mark; only the OAuth apps it owns are disarmed."""
-    requested_at = timezone.now() - timedelta(days=3)
+    """An inactive match goes through ``deactivate_user_for_ban`` like on a new ban, and is not counted."""
     user = _make(django_user_model, "target+y@example.com", is_active=False)
-    RevelUser.objects.filter(pk=user.pk).update(deletion_requested_at=requested_at)
     _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
 
-    with patch("accounts.service.global_ban_service._deactivate_apps_owned_by") as disarm:
+    with patch(
+        "accounts.service.global_ban_service.deactivate_user_for_ban",
+        wraps=global_ban_service.deactivate_user_for_ban,
+    ) as deactivate:
         assert sweep_email_bans() == 0
 
-    disarm.assert_called_once()
-    assert disarm.call_args.args[0].pk == user.pk
+    deactivate.assert_called_once()
+    assert deactivate.call_args.args[0].pk == user.pk
     user.refresh_from_db()
     assert user.is_active is False
-    assert user.deletion_requested_at == requested_at
