@@ -138,7 +138,7 @@ async def handle_connect(message: Message, tg_user: TelegramUser) -> None:
     # Create or refresh OTP
     try:
         otp = await AccountOTP.objects.aget(tg_user=tg_user)
-        if otp.is_expired():
+        if otp.is_expired() or otp.used_at is not None:
             await otp.adelete()
             raise AccountOTP.DoesNotExist
     except AccountOTP.DoesNotExist:

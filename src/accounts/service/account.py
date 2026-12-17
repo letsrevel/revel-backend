@@ -46,6 +46,7 @@ from accounts.service.account_tokens import (
 )
 from accounts.service.referral_cleanup import assess_referral_forfeiture
 from common.thumbnails.service import delete_image_with_derivatives
+from common.utils import on_commit_independent
 
 logger = structlog.get_logger(__name__)
 
@@ -137,7 +138,7 @@ def revoke_all_credentials(user: RevelUser) -> None:
 
     blacklist_user_tokens(user)
     with transaction.atomic():
-        for tg_user in TelegramUser.objects.select_for_update().filter(user=user):
+        for tg_user in TelegramUser.objects.select_for_update(of=("self",)).filter(user=user):
             tg_user.user = None
             tg_user.save(update_fields=["user", "updated_at"])
 
@@ -145,7 +146,8 @@ def revoke_all_credentials(user: RevelUser) -> None:
                 # Same signal as a normal disconnect: it turns TELEGRAM off in the notification preferences.
                 telegram_account_unlinked.send(sender=TelegramUser, user=user, telegram_user=tg_user)
 
-            transaction.on_commit(_notify)
+            # Independent: a failing receiver must not skip the later commit callbacks (for example a reset mail).
+            on_commit_independent(_notify, "telegram_unlink_signal_failed", user_id=str(user.pk))
 
 
 # The lookup filter of the emailed links (verify, reset): an erased account or one whose deletion is pending

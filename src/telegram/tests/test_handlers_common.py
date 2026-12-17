@@ -332,6 +332,26 @@ class TestHandleConnect:
         assert not otp.is_expired()
 
     @pytest.mark.asyncio
+    async def test_replaces_used_otp(
+        self,
+        mock_message: AsyncMock,
+        aiogram_user: t.Any,
+    ) -> None:
+        """A used code is rejected at redemption, so /connect must issue a new one."""
+        from django.utils import timezone
+
+        tg_user = await _get_unlinked_tg_user(aiogram_user.id)
+        used_otp = await AccountOTP.objects.acreate(tg_user=tg_user)
+        used_otp.used_at = timezone.now()
+        await used_otp.asave(update_fields=["used_at"])
+
+        await handle_connect(mock_message, tg_user=tg_user)
+
+        otp = await AccountOTP.objects.aget(tg_user=tg_user)
+        assert otp.otp != used_otp.otp
+        assert otp.used_at is None
+
+    @pytest.mark.asyncio
     async def test_refuses_outside_private_chat(
         self,
         mock_message: AsyncMock,

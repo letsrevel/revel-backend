@@ -81,9 +81,11 @@ to see which views are throttling.
     `rate` in `common/throttling.py` (e.g. `UserRegistrationThrottle`).
 - **A single endpoint hammered, high volume, abusive pattern** → working as intended
   (throttle is doing its job). No action beyond confirming it's not a customer.
-- **Authenticated endpoints throwing 429** → keyed on `user.pk`, so it's a genuine
-  per-user limit (e.g. `ExportThrottle` 1/min); check whether the limit is too tight
-  for the workflow rather than an IP problem.
+- **Authenticated endpoints throwing 429** → check the throttle class in the table first.
+  An endpoint keyed on `user.pk` (`UserRateThrottle`, e.g. `ExportThrottle` 1/min) has a genuine
+  per-user limit; check whether the limit is too tight for the workflow. The IP-keyed classes
+  (`AuthThrottle`, `UserRegistrationThrottle`, `GeoThrottle` and the others in the table) key by
+  client IP, also for signed-in users, so users behind one IP share a bucket (see the shared-IP case above).
 
 ## Escape hatch
 

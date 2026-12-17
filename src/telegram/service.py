@@ -16,21 +16,25 @@ from accounts.service.global_ban_service import (
     deactivate_user_for_ban,
     is_telegram_globally_banned,
 )
+from common.auth_base import SessionRevoked, token_predates_credentials
 from telegram.bot import get_bot
 from telegram.models import AccountOTP, TelegramUser
 from telegram.signals import telegram_account_linked, telegram_account_unlinked
 from telegram.tasks import send_message_task
 
 
-def connect_accounts(user: RevelUser, otp: str) -> None:
+def connect_accounts(user: RevelUser, otp: str, *, issued_at: int | None = None) -> None:
     """Links Revel and Telegram accounts via OTP.
 
     Args:
         user: RevelUser to link.
         otp: 9-digit OTP code from Telegram bot.
+        issued_at: ``iat`` of the request's access token. When given, the link is refused if the account's
+            credentials changed after that second (a reset can commit while the request waits for the lock).
 
     Raises:
         HttpError: 400 if account is already connected, OTP is invalid/expired, or the account is being deleted.
+        SessionRevoked: 401 if the credentials changed after the request's token was issued.
     """
     # Check if user already has a linked Telegram account
     if TelegramUser.objects.filter(user=user).exists():
@@ -64,12 +68,15 @@ def connect_accounts(user: RevelUser, otp: str) -> None:
         state = (
             RevelUser.objects.select_for_update(no_key=True)
             .filter(pk=user.pk)
-            .values_list("erased_at", "deletion_requested_at")
+            .values_list("erased_at", "deletion_requested_at", "credentials_changed_at")
             .first()
         )
-        if state is None or any(state):
+        if state is None or state[0] or state[1]:
             # Erased or waiting for its deletion: attach nothing, keep the OTP unused, send no welcome.
             raise HttpError(400, str(_("This account is being deleted.")))
+        # Same rule as the per-request auth, re-checked under the lock: a reset may have committed since then.
+        if token_predates_credentials(issued_at, state[2]):
+            raise SessionRevoked
         # An admin can attach the row between the lookup above and this lock; then the OTP is not valid any more.
         if not TelegramUser.objects.select_for_update().filter(pk=tg_user.pk, user__isnull=True).exists():
             raise HttpError(400, str(_("Invalid or expired OTP code.")))

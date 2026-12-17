@@ -48,7 +48,8 @@ class TelegramController(UserAwareController):
         Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         _ensure_telegram_enabled()
-        service.connect_accounts(self.user(), payload.cleaned_otp())
+        claims = getattr(self.context.request, "jwt_claims", None) or {}  # type: ignore[union-attr]
+        service.connect_accounts(self.user(), payload.cleaned_otp(), issued_at=claims.get("iat"))
         return 200, ResponseMessage(message="Telegram account linked successfully")
 
     @route.post(
