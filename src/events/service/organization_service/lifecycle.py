@@ -1,5 +1,6 @@
 """Organization lifecycle: creation and editing of the organization entity itself."""
 
+import typing as t
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
@@ -231,6 +232,41 @@ def update_organization(
         raise ValidationError({"revenue_report_cadence": "A billing email is required to enable scheduled reports."})
 
     return update_db_instance(organization, payload)
+
+
+# Fields only staff with ``view_organization_details`` see: the organization's financial identity.
+_HIDDEN_NULL_FIELDS = ("stripe_account_id", "stripe_account_email")
+_HIDDEN_BLANK_FIELDS = (
+    "vat_id",
+    "tax_registration_number",
+    "billing_name",
+    "billing_address",
+    "billing_address_line1",
+    "billing_address_line2",
+    "billing_postal_code",
+    "billing_city",
+    "billing_subdivision",
+    "billing_country_code",
+    "billing_email",
+)
+
+
+def build_admin_detail(organization: Organization, requester: RevelUser) -> schema.OrganizationAdminDetailSchema:
+    """Build the admin detail response for ``requester``.
+
+    Requesters without ``view_organization_details`` get the financial identity fields blanked.
+    The model is never changed. The owner and platform admins always see every field.
+    """
+    detail = schema.OrganizationAdminDetailSchema.from_orm(organization)
+    if (
+        requester.is_superuser
+        or requester.is_staff
+        or organization.has_org_permission(requester.pk, "view_organization_details")
+    ):
+        return detail
+    hidden: dict[str, t.Any] = dict.fromkeys(_HIDDEN_NULL_FIELDS)
+    hidden.update(dict.fromkeys(_HIDDEN_BLANK_FIELDS, ""))
+    return detail.model_copy(update=hidden)
 
 
 def update_branding(organization: Organization, branding: OrganizationBranding) -> Organization:

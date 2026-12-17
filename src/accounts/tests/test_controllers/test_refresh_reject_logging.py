@@ -95,6 +95,18 @@ def test_session_not_allowed(client: Client, user: RevelUser) -> None:
     assert isinstance(event["token_age_s"], int)
 
 
+def test_session_not_allowed_for_banned_account(client: Client, user: RevelUser) -> None:
+    from accounts.models import GlobalBan
+
+    raw = str(RefreshToken.for_user(user))
+    GlobalBan.objects.bulk_create(
+        [GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value=user.email, normalized_value=user.email.lower())]
+    )
+    event = _one(client, raw)
+    assert event["reason"] == "session_not_allowed"
+    assert BlacklistedToken.objects.filter(token__jti=_jti(raw)).exists()
+
+
 def test_tenant_invalid(client: Client, user: RevelUser) -> None:
     org = Organization.objects.create(name="Tenant Org", slug="tenant-org", owner=user, custom_domain_enabled=True)
     row = OrganizationDomain.objects.create(organization=org, hostname=HOST, cloudflare_hostname_id="cf-1")

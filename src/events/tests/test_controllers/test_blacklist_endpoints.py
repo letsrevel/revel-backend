@@ -18,7 +18,7 @@ from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from events.models import Blacklist, Organization, WhitelistRequest
+from events.models import Blacklist, Organization, OrganizationMember, WhitelistRequest
 
 pytestmark = pytest.mark.django_db
 
@@ -154,7 +154,8 @@ class TestCreateBlacklistEntry:
         organization: Organization,
         blacklist_target_user: RevelUser,
     ) -> None:
-        """Should create entry from user ID (quick mode)."""
+        """Should create entry from user ID (quick mode) for a known holder."""
+        OrganizationMember.objects.create(organization=organization, user=blacklist_target_user)
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
         payload = {
             "user_id": str(blacklist_target_user.id),

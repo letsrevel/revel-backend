@@ -108,6 +108,8 @@ def test_owner_can_blacklist_a_staff_member_and_removes_the_staff_role(
 def test_non_owner_can_still_blacklist_a_non_staff_account(
     manager_client: Client, organization: Organization, nonmember_user: RevelUser
 ) -> None:
+    OrganizationMember.objects.create(organization=organization, user=nonmember_user)
+
     response = _post(manager_client, organization, {"user_id": str(nonmember_user.id)})
 
     assert response.status_code == 201
@@ -130,6 +132,8 @@ def test_staff_of_another_organization_is_not_a_staff_match(
 ) -> None:
     other_org = Organization.objects.create(name="Other", slug="other-org", owner=organization_owner_user)
     OrganizationStaff.objects.create(organization=other_org, user=nonmember_user)
+    # A known holder of this organization (quick mode refuses accounts it does not know), but not its staff.
+    OrganizationMember.objects.create(organization=organization, user=nonmember_user)
 
     response = _post(manager_client, organization, payload_for(nonmember_user))
 

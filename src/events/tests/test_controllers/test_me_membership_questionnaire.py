@@ -1,19 +1,23 @@
 """Tests for /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}[/submit]."""
 
 import json
+import re
 import typing as t
 import uuid
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.exceptions import TurnstileFailedError
 from accounts.models import RevelUser
 from events.models import MembershipTier, Organization, OrganizationQuestionnaire
+from events.service import membership_questionnaire_service
 from questionnaires.models import (
     FreeTextQuestion,
     MultipleChoiceOption,
@@ -22,6 +26,8 @@ from questionnaires.models import (
     QuestionnaireEvaluation,
     QuestionnaireSubmission,
 )
+from questionnaires.schema import QuestionnaireSubmissionSchema
+from questionnaires.service.submission_service import SubmissionService
 
 pytestmark = pytest.mark.django_db
 
@@ -659,3 +665,42 @@ def test_submit_with_rejected_token_returns_400(
     assert response.status_code == 400
     mock_verify.assert_called_once()
     assert QuestionnaireSubmission.objects.count() == 0
+
+
+_LOCK_SQL = re.compile(r"SELECT pg_advisory_xact_lock\(7314003, hashtext\(")
+
+
+def _service_submit_queries(
+    user: RevelUser, organization: Organization, questionnaire: Questionnaire, status: str
+) -> list[str]:
+    org_questionnaire = OrganizationQuestionnaire.objects.get(organization=organization, questionnaire=questionnaire)
+    schema = QuestionnaireSubmissionSchema.model_validate_json(_payload(questionnaire, status=status))
+    with patch(EVAL_TASK), CaptureQueriesContext(connection) as captured:
+        membership_questionnaire_service.submit_membership_questionnaire(
+            user=user,
+            org_questionnaire=org_questionnaire,
+            questionnaire_service=SubmissionService(questionnaire.pk),
+            submission_schema=schema,
+        )
+    return [q["sql"] for q in captured.captured_queries]
+
+
+def test_ready_submit_locks_before_reading_submissions(
+    nonmember_user: RevelUser, organization: Organization, membership_questionnaire: Questionnaire
+) -> None:
+    """The lock query comes before the first query that reads the user's earlier submissions."""
+    sqls = _service_submit_queries(nonmember_user, organization, membership_questionnaire, "ready")
+    lock_at = [i for i, sql in enumerate(sqls) if _LOCK_SQL.search(sql)]
+    read_at = [
+        i for i, sql in enumerate(sqls) if sql.startswith("SELECT") and "questionnaires_questionnairesubmission" in sql
+    ]
+    assert len(lock_at) == 1
+    assert read_at
+    assert lock_at[0] < read_at[0]
+
+
+def test_draft_submit_takes_no_lock(
+    nonmember_user: RevelUser, organization: Organization, membership_questionnaire: Questionnaire
+) -> None:
+    sqls = _service_submit_queries(nonmember_user, organization, membership_questionnaire, "draft")
+    assert not any(_LOCK_SQL.search(sql) for sql in sqls)

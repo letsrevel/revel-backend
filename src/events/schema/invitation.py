@@ -114,7 +114,9 @@ class EventInvitationRequestInternalSchema(EventInvitationRequestSchema):
     decided_by: MinimalRevelUserSchema | None = None
 
 
-class EventTokenSchema(ModelSchema):
+class EventTokenPreviewSchema(ModelSchema):
+    """Token preview for the unauthenticated pre-claim page: the token details without the issuer."""
+
     ticket_tiers: list[TicketTierSchema] = Field(default_factory=list)
     # Additive, public-safe event details so the pre-claim token preview (unauthenticated)
     # can render which event the invitee is joining without a second lookup.
@@ -130,7 +132,6 @@ class EventTokenSchema(ModelSchema):
         fields = [
             "id",
             "name",
-            "issuer",
             "event",
             "expires_at",
             "uses",
@@ -164,6 +165,17 @@ class EventTokenSchema(ModelSchema):
     def resolve_event_cover_url(obj: models.EventToken) -> str | None:
         """Return the event's social cover-art URL, if any (public, unsigned)."""
         return get_image_field_url(obj.event, "cover_art_social")
+
+
+class EventTokenSchema(EventTokenPreviewSchema):
+    """Token details for admin routes: the preview fields plus the issuer."""
+
+    issuer: UUID
+
+    @staticmethod
+    def resolve_issuer(obj: models.EventToken) -> UUID:
+        """Return the id of the user who issued the token."""
+        return obj.issuer_id
 
 
 class EventTokenRejectionSchema(Schema):

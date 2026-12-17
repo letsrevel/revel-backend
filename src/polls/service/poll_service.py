@@ -638,9 +638,14 @@ def withdraw_vote(*, user: t.Any, poll_id: UUID) -> None:
         PollNotOpenError: when the poll is not ``OPEN``.
         PollVoteChangesNotAllowedError: when the poll has
             ``allow_vote_changes=False``.
+        PollNotEligibleError: when the user is banned or blacklisted in the organization.
     """
+    from polls.service import eligibility as _eligibility
+
     with transaction.atomic():
         poll = get_object_or_404(Poll.objects.select_for_update(), pk=poll_id)
+        if _eligibility.is_excluded(user, poll):
+            raise PollNotEligibleError()
         if poll.status != Poll.PollStatus.OPEN:
             raise PollNotOpenError()
         if not poll.allow_vote_changes:

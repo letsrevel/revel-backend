@@ -65,7 +65,8 @@ standing come only from acts of the account holder.
   export, staff notifications, the register snapshot of a box-office day membership and the default
   invitation greeting use what staff supplied (ticket name, email).
 - Staff actions on an account (RSVP on behalf, box-office sale by `user_id`, private notes) require
-  a known, active holder; merging a note-bearing register entry into an account moves the note
+  a known, active holder. Blacklist quick mode by `user_id` requires a known holder: for any other account it
+  answers 404 "User not found.", as for an unknown id, and staff use manual mode with the email they typed. Merging a note-bearing register entry into an account moves the note
   only when that account is a known holder.
 - A CI guard (`test_holder_profile_guard.py`) pins every API operation that projects the full user
   profile schemas, each with the reason its subject is the holder or someone who acted. A new

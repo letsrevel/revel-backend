@@ -52,7 +52,7 @@ from accounts.service.account import (
     revoke_all_credentials,
     send_verification_email_for_user,
 )
-from accounts.service.global_ban_service import is_email_globally_banned
+from accounts.service.global_ban_service import deactivate_user_for_ban, is_email_globally_banned
 from accounts.service.impersonation import can_impersonate, create_impersonation_request
 from accounts.tasks.gdpr import account_deletion_dispatch
 from accounts.utils.email_normalization import normalize_email_for_matching
@@ -682,7 +682,7 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
             if target_user.is_superuser or target_user.is_staff:
                 skipped_count += 1
                 continue
-            _ban, created = GlobalBan.objects.get_or_create(
+            ban, created = GlobalBan.objects.get_or_create(
                 ban_type=GlobalBan.BanType.EMAIL,
                 normalized_value=normalize_email_for_matching(target_user.email),
                 defaults={
@@ -693,6 +693,10 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
                 },
             )
             if created:
+                banned_count += 1
+            elif target_user.is_active:
+                # The ban exists but this account is still active (it joined or changed its email after the ban).
+                deactivate_user_for_ban(target_user, reason=ban.reason)
                 banned_count += 1
             else:
                 skipped_count += 1

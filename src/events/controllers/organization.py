@@ -377,7 +377,7 @@ class OrganizationController(UserAwareController):
         "/tokens/{token_id}",
         url_name="get_organization_token",
         response={
-            200: schema.OrganizationTokenSchema,
+            200: schema.OrganizationTokenPreviewSchema,
             410: schema.OrganizationTokenRejectionSchema,
             404: ResponseMessage,
         },

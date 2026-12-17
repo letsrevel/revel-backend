@@ -9,6 +9,19 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- Public API: the public previews of organization tokens (`GET /api/organizations/tokens/{token_id}`) and event tokens no longer include the `issuer` field. The organization-admin and event-admin token lists still include it. Clients that read `issuer` from a preview must stop doing so.
+- Blacklisting by account (quick mode, `user_id`) now works only for accounts known to the organization: members, staff, people who bought tickets, RSVPed, applied, or took another action toward the organization themselves. For any other account the request returns 404 "User not found.". Use the manual mode with an email address for other people.
+- The staff permission "view organization details" now controls the organization's billing identity in the organization admin. Staff without it see the VAT id, tax number, billing name, address and email, and the Stripe account id and email as empty values, and they cannot change them.
+
+### Fixed
+
+- A global email ban now deactivates every non-staff account whose address matches the banned one after normalization (letter case, `+tag` suffix, dots in Gmail addresses). Before, only one account was deactivated. Banning a user from the admin also deactivates them when a matching ban already exists.
+- A banned account can no longer sign in with a password or refresh its session.
+- People banned from an organization can no longer see, vote on, or withdraw votes from its polls, or see poll results. Before, the poll list hid them, but a direct link still worked.
+- Two questionnaire submissions sent at the same moment by the same person can no longer both pass the attempt limit.
+
 ## [3.20.3] - 2026-12-17
 
 ### Changed

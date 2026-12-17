@@ -13,7 +13,8 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 from ninja_extra.exceptions import AuthenticationFailed
-from ninja_jwt.schema import TokenObtainPairOutputSchema
+from ninja_jwt import exceptions as ninja_jwt_exceptions
+from ninja_jwt.schema import TokenObtainPairInputSchema, TokenObtainPairOutputSchema
 from ninja_jwt.tokens import RefreshToken
 
 from accounts import schema
@@ -152,6 +153,22 @@ def refuse_staff_on_tenant(user: RevelUser) -> None:
 def is_session_allowed(user: RevelUser) -> bool:
     """Whether the account may hold a session: guests always, everyone else only with a verified email."""
     return user.guest or user.email_verified
+
+
+def refuse_banned_login(user: RevelUser) -> None:
+    """Refuse a login for an account under a global ban, with the refusal an inactive account gets.
+
+    Call it once the password has checked out, before the email and 2FA steps.
+
+    Raises:
+        AuthenticationFailed: The account is banned (401, same body as an inactive account).
+    """
+    from accounts.service.global_ban_service import is_user_banned  # lazy: it imports accounts.jwt
+
+    if is_user_banned(user):
+        raise ninja_jwt_exceptions.AuthenticationFailed(
+            TokenObtainPairInputSchema._default_error_messages["no_active_account"]
+        )
 
 
 def require_verified_email(user: RevelUser) -> None:

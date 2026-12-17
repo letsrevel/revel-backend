@@ -571,11 +571,12 @@ def add_user_to_blacklist(
         The created Blacklist entry, or the existing unlinked entry that was linked to the account
 
     Raises:
-        HttpError: If the user is not found (404), if no identifiers are provided or the user or an identifier
-            is already blacklisted (400), or if the entry matches a current staff member and ``created_by`` is
-            not the organization owner (403)
+        HttpError: If the user is not found or is not known to the organization (404), if no identifiers
+            are provided or the user or an identifier is already blacklisted (400), or if the entry matches
+            a current staff member and ``created_by`` is not the organization owner (403)
     """
-    if not (user := RevelUser.objects.filter(id=user_id).first()):
+    user = RevelUser.objects.filter(id=user_id).first()
+    if user is None or not is_known_holder(organization, user):
         raise HttpError(404, str(_("User not found.")))
 
     return add_to_blacklist(

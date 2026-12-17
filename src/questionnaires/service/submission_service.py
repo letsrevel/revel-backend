@@ -2,7 +2,7 @@ import random
 import typing as t
 from uuid import UUID
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -45,6 +45,23 @@ from ..schema import (
     SectionSchema,
 )
 from .questionnaire_service import load_questionnaire_with_relations
+
+# The first key of the two-key advisory lock: it keeps these locks apart from other advisory-lock users.
+_SUBMISSION_LOCK_CLASS = 7_314_003
+
+
+def lock_submissions_of(user_id: UUID, questionnaire_id: UUID) -> None:
+    """Take a transaction-level advisory lock for the submissions of one user on one questionnaire.
+
+    Call it before the attempt cap and the cooldown are read, so two parallel submissions of the same user
+    for the same questionnaire run one after the other. The lock is held to the end of the transaction, so it
+    is safe behind PgBouncer transaction pooling. It must be called inside a transaction.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+            [_SUBMISSION_LOCK_CLASS, f"{user_id}:{questionnaire_id}"],
+        )
 
 
 class SubmissionService:

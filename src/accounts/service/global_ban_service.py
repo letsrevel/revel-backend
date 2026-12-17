@@ -1,5 +1,6 @@
 """Service layer for global user banning."""
 
+import re
 from datetime import datetime
 
 import structlog
@@ -10,6 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from accounts.jwt import blacklist_user_tokens
 from accounts.models import GlobalBan, RevelUser
 from accounts.utils.email_normalization import (
+    DOT_INSENSITIVE_PROVIDERS,
     extract_domain,
     normalize_email_for_matching,
     normalize_telegram_for_matching,
@@ -46,6 +48,20 @@ def is_email_globally_banned(email: str) -> bool:
         True if the email or its domain is banned.
     """
     return GlobalBan.objects.filter(email_ban_filter(email)).exists()
+
+
+def is_user_banned(user: RevelUser) -> bool:
+    """Whether the account falls under a global email or domain ban. Staff and superusers never do.
+
+    Args:
+        user: The account to check.
+
+    Returns:
+        True if the email of the account, or its domain, is banned and the account is not privileged.
+    """
+    if user.is_staff or user.is_superuser:
+        return False
+    return is_email_globally_banned(user.email)
 
 
 def is_telegram_globally_banned(username: str) -> bool:
@@ -191,27 +207,52 @@ def _deactivate_apps_owned_by(user: RevelUser) -> None:
         )
 
 
+def _email_variants_regex(normalized: str) -> str:
+    """Build a case-insensitive Postgres regex that matches every spelling of a normalized email.
+
+    The spellings are the ones ``normalize_email_for_matching`` maps to ``normalized``: any ``+tag`` after
+    the local part and, for dot-insensitive providers, dots anywhere in the local part.
+    The regex only narrows the candidates in SQL; the caller compares the normalized forms again.
+    """
+    local, _sep, domain = normalized.rpartition("@")
+    chars = [re.escape(char) for char in local]
+    if domain in DOT_INSENSITIVE_PROVIDERS:
+        body = r"\.*" + r"\.*".join(chars) + r"\.*"
+    else:
+        body = "".join(chars)
+    return rf"^{body}(\+.*)?@{re.escape(domain)}$"
+
+
 @transaction.atomic
 def process_email_ban(ban: GlobalBan) -> None:
-    """Process an email ban: find and deactivate the matching user.
+    """Process an email ban: find and deactivate every account that the ban covers.
+
+    An account is covered when its email has the same normalized form as the ban (case, ``+tag`` and, for
+    Gmail, dots do not count). Staff and superusers are never deactivated.
 
     Args:
         ban: The GlobalBan instance (EMAIL type).
     """
     normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
-    # Match by exact email or by normalized form (catches Gmail dot/plus variations).
-    # NOTE: This lookup uses email__iexact, so it will NOT retroactively find users whose
-    # stored email differs only by Gmail dot-variants (e.g., banning "firstlast@gmail.com"
-    # won't match a user stored as "first.last@gmail.com"). This is acceptable because
-    # the normalization check in is_email_globally_banned() still blocks future logins.
-    user = RevelUser.objects.filter(Q(email__iexact=ban.value) | Q(email__iexact=normalized)).first()
-    if not user:
+    if "@" in normalized:
+        candidates = RevelUser.objects.filter(email__iregex=_email_variants_regex(normalized))
+    else:
+        candidates = RevelUser.objects.filter(email__iexact=normalized)
+    users = [
+        user
+        for user in candidates.exclude(is_staff=True).exclude(is_superuser=True).order_by("date_joined", "pk")
+        if normalize_email_for_matching(user.email) == normalized
+    ]
+    if not users:
         logger.info("email_ban_no_user_found", ban_id=str(ban.id))
         return
 
-    GlobalBan.objects.filter(id=ban.id).update(user=user)
-    deactivate_user_for_ban(user, reason=ban.reason)
-    logger.info("email_ban_processed", ban_id=str(ban.id), user_id=str(user.id))
+    exact = (ban.value.strip().lower(), normalized)
+    primary = next((user for user in users if user.email.strip().lower() in exact), users[0])
+    GlobalBan.objects.filter(id=ban.id).update(user=primary)
+    for user in users:
+        deactivate_user_for_ban(user, reason=ban.reason)
+    logger.info("email_ban_processed", ban_id=str(ban.id), user_id=str(primary.id), matched_count=len(users))
 
 
 @transaction.atomic

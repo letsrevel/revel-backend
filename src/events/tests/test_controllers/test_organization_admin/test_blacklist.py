@@ -8,7 +8,7 @@ from django.test.client import Client
 from django.urls import reverse
 
 from accounts.models import RevelUser
-from events.models import Blacklist, Organization, OrganizationStaff
+from events.models import Blacklist, Organization, OrganizationMember, OrganizationStaff
 
 pytestmark = pytest.mark.django_db
 
@@ -84,7 +84,8 @@ class TestCreateBlacklistEntry:
     def test_create_blacklist_entry_by_user_id(
         self, organization_owner_client: Client, organization: Organization, nonmember_user: RevelUser
     ) -> None:
-        """Test creating a blacklist entry by user_id (quick mode)."""
+        """Test creating a blacklist entry by user_id (quick mode) for a known holder."""
+        OrganizationMember.objects.create(organization=organization, user=nonmember_user)
         url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
         payload = {
             "user_id": str(nonmember_user.id),
@@ -128,6 +129,23 @@ class TestCreateBlacklistEntry:
         response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 404
+
+    def test_create_blacklist_entry_by_user_id_unrelated_account_returns_404(
+        self, organization_owner_client: Client, organization: Organization, nonmember_user: RevelUser
+    ) -> None:
+        """Quick mode refuses an account with no relation to the organization, like an unknown id."""
+        url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
+
+        response = organization_owner_client.post(
+            url, data=json.dumps({"user_id": str(nonmember_user.id), "reason": "x"}), content_type="application/json"
+        )
+        unknown = organization_owner_client.post(
+            url, data=json.dumps({"user_id": str(uuid.uuid4()), "reason": "x"}), content_type="application/json"
+        )
+
+        assert response.status_code == 404
+        assert response.json() == unknown.json()
+        assert not Blacklist.objects.filter(organization=organization).exists()
 
 
 class TestGetBlacklistEntry:

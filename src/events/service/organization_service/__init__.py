@@ -16,6 +16,7 @@ from events.service.organization_service.contact import (
 from events.service.organization_service.lifecycle import (
     MEMBERSHIP_POLICY_MANAGE_SUBSCRIPTIONS_MESSAGE,
     REVENUE_CADENCE_OWNER_ONLY_MESSAGE,
+    build_admin_detail,
     create_organization,
     delete_organization,
     lock_user_and_check_can_own,
@@ -71,6 +72,7 @@ __all__ = [
     "OrgTokenRejection",
     "add_staff",
     "approve_membership_request",
+    "build_admin_detail",
     "claim_invitation",
     "create_and_send_contact_email_verification",
     "create_contact_message",

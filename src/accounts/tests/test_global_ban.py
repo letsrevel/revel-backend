@@ -19,6 +19,7 @@ from accounts.service.global_ban_service import (
     deactivate_user_for_ban,
     is_email_globally_banned,
     is_telegram_globally_banned,
+    is_user_banned,
     process_domain_ban,
     process_email_ban,
     process_telegram_ban,
@@ -370,36 +371,6 @@ class TestProcessEmailBan:
         ban.refresh_from_db()
         assert ban.user == target_user
         mock_deactivate.assert_called_once_with(target_user, reason="Banned")
-
-    @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
-    def test_gmail_dot_variant_not_found_retroactively(
-        self, mock_deactivate: MagicMock, django_user_model: t.Type[RevelUser], admin_user: RevelUser
-    ) -> None:
-        """Banning the normalized form won't retroactively match a user stored with dots.
-
-        The ban still prevents future logins via is_email_globally_banned().
-        """
-        django_user_model.objects.create_user(
-            username="first.last@gmail.com",
-            email="first.last@gmail.com",
-            password="strong-password-123!",
-            is_active=True,
-        )
-        ban = GlobalBan(
-            ban_type=GlobalBan.BanType.EMAIL,
-            value="firstlast@gmail.com",
-            reason="Dot variant test",
-            created_by=admin_user,
-        )
-        _save_ban_without_signal(ban)
-
-        process_email_ban(ban)
-
-        # User is NOT found because email__iexact doesn't match dot-variants
-        mock_deactivate.assert_not_called()
-
-        # But future logins are still blocked via normalization check
-        assert is_email_globally_banned("first.last@gmail.com") is True
 
     @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
     def test_no_matching_user(self, mock_deactivate: MagicMock, admin_user: RevelUser) -> None:
@@ -919,6 +890,23 @@ class TestBanSelectedUsersAction:
             == 1
         )
 
+    @patch("notifications.signals.notification_requested")
+    def test_existing_ban_still_deactivates_active_account(
+        self, _mock_signal: MagicMock, admin_client: Client, target_user: RevelUser, admin_user: RevelUser
+    ) -> None:
+        from django.urls import reverse
+
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value=target_user.email, reason="Old", created_by=admin_user)
+        _save_ban_without_signal(ban)
+        response = admin_client.post(
+            reverse("admin:accounts_reveluser_changelist"),
+            {"action": "ban_selected_users", "_selected_action": [str(target_user.pk)]},
+        )
+        assert response.status_code == 302
+        target_user.refresh_from_db()
+        assert target_user.is_active is False
+        assert GlobalBan.objects.filter(normalized_value=target_user.email).count() == 1
+
 
 class TestBanWithoutAnAccountLogsNoValue:
     """A ban that finds no account logs its id, never the banned address or Telegram username (#1504)."""
@@ -959,3 +947,18 @@ def test_a_deactivation_for_a_ban_does_not_log_the_free_text_reason(
     assert entry["user_id"] == str(target_user.id)
     assert "reason" not in entry
     assert all("spammer_handle" not in str(v) for v in entry.values())
+
+
+class TestIsUserBanned:
+    """Tests for is_user_banned."""
+
+    def test_banned_email_variant(self, target_user: RevelUser, email_ban: GlobalBan) -> None:
+        assert is_user_banned(target_user) is False
+        RevelUser.objects.filter(pk=target_user.pk).update(email="Banned+z@example.com")
+        target_user.refresh_from_db()
+        assert is_user_banned(target_user) is True
+
+    def test_staff_is_never_banned(self, admin_user: RevelUser, email_ban: GlobalBan) -> None:
+        RevelUser.objects.filter(pk=admin_user.pk).update(email="banned@example.com")
+        admin_user.refresh_from_db()
+        assert is_user_banned(admin_user) is False

@@ -737,7 +737,9 @@ class OrganizationStaffSchema(Schema):
     permissions: PermissionsSchema
 
 
-class OrganizationTokenSchema(ModelSchema):
+class OrganizationTokenPreviewSchema(ModelSchema):
+    """Token preview for the unauthenticated pre-claim page: the token details without the issuer."""
+
     # Additive, public-safe org details so the pre-claim token preview (unauthenticated)
     # can render which organization the invitee is joining without a second lookup.
     # ``organization`` stays a bare UUID to keep the org-admin token list contract unchanged.
@@ -751,7 +753,6 @@ class OrganizationTokenSchema(ModelSchema):
         fields = [
             "id",
             "name",
-            "issuer",
             "organization",
             "expires_at",
             "uses",
@@ -781,6 +782,17 @@ class OrganizationTokenSchema(ModelSchema):
     def resolve_membership_tier_name(obj: models.OrganizationToken) -> str | None:
         """Return the granted membership tier's name, if the token targets a specific tier."""
         return obj.membership_tier.name if obj.membership_tier else None
+
+
+class OrganizationTokenSchema(OrganizationTokenPreviewSchema):
+    """Token details for admin routes: the preview fields plus the issuer."""
+
+    issuer: UUID
+
+    @staticmethod
+    def resolve_issuer(obj: models.OrganizationToken) -> UUID:
+        """Return the id of the user who issued the token."""
+        return obj.issuer_id
 
 
 class OrganizationTokenRejectionSchema(Schema):
