@@ -243,9 +243,10 @@ decides on every path that acts on one event (#1917):
 - `PollPermission` for a poll of an event. A poll of the organization uses the `default` map. Creating a
   poll on an event, or moving a poll to another event or to the organization, also needs `manage_polls`
   for the target (`require_manage_polls_on_target_event`).
-- Announcements to one event's attendees. The announcement routes are gated by the `default` map; create,
-  update, send and schedule of an announcement that targets one event also need `send_announcements` for
-  that event (`require_permission_on_event`), on the current and on the new target.
+- Announcements to one event's attendees. The announcement routes are gated by the `default` map; every
+  write to an announcement that targets one event (create, update, send, schedule, unschedule, delete) also
+  needs `send_announcements` for that event (`require_permission_on_event`), on the current and on the new
+  target. The read routes (list, detail, recipient count) use the `default` map.
 - The Telegram Accept and Reject buttons of an invitation request.
 
 Actions on the organization or a series use the `default` map: `OrganizationPermission`,

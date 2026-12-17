@@ -23,8 +23,9 @@ from polls.models import Poll
 class PollPermission(PermissionMapPermission):
     """Generic poll-action permission.
 
-    Delegates to ``Poll.organization.has_org_permission(user_id, action)``
-    using the action passed at construction time (e.g. ``"manage_polls"``).
+    Delegates to ``Poll.organization.has_org_permission(user_id, action, event_id=poll.event_id)``
+    with the action passed at construction time (e.g. ``"manage_polls"``). The override for the
+    poll's event decides (#1917); a poll without an event uses the default map.
     The ``action`` is constrained to a real ``PermissionMap`` key (see #683).
     """
 

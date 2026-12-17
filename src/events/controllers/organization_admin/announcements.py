@@ -205,6 +205,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
                 models.Announcement.AnnouncementStatus.SCHEDULED,
             ],
         )
+        self._require_on_event(organization, announcement.event_id)
         announcement_service.delete_announcement(announcement)
         return 204, None
 
@@ -300,6 +301,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
             organization=organization,
             status=models.Announcement.AnnouncementStatus.SCHEDULED,
         )
+        self._require_on_event(organization, announcement.event_id)
         try:
             announcement_service.unschedule_announcement(announcement)
         except ValueError as e:

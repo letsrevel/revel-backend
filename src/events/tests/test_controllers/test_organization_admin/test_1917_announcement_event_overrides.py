@@ -156,3 +156,27 @@ def test_edit_send_and_schedule_of_a_denied_event_are_refused(
     assert response.status_code == 200
     other = _draft(org, owner, allowed_event)
     assert client.post(_url("send_announcement", org, other), content_type="application/json").status_code == 200
+
+
+def test_unschedule_and_delete_of_a_denied_event_are_refused(
+    org: Organization, owner: RevelUser, staff: RevelUser, denied_event: Event, allowed_event: Event
+) -> None:
+    client = _client(staff)
+    scheduled = {
+        "status": Announcement.AnnouncementStatus.SCHEDULED,
+        "scheduled_at": timezone.now() + timedelta(days=1),
+    }
+    denied = _draft(org, owner, denied_event)
+    Announcement.objects.filter(pk=denied.pk).update(**scheduled)
+    allowed = _draft(org, owner, allowed_event)
+    Announcement.objects.filter(pk=allowed.pk).update(**scheduled)
+
+    assert client.post(_url("unschedule_announcement", org, denied), content_type="application/json").status_code == 403
+    assert client.delete(_url("delete_announcement", org, denied)).status_code == 403
+    denied.refresh_from_db()
+    assert denied.status == Announcement.AnnouncementStatus.SCHEDULED
+
+    assert (
+        client.post(_url("unschedule_announcement", org, allowed), content_type="application/json").status_code == 200
+    )
+    assert client.delete(_url("delete_announcement", org, allowed)).status_code == 204
