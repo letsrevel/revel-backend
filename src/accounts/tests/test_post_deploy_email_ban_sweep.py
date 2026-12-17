@@ -127,3 +127,20 @@ def test_account_reactivated_after_the_list_was_read_is_deactivated(
 
     user.refresh_from_db()
     assert user.is_active is False
+
+
+@patch("notifications.signals.notification_requested")
+def test_account_whose_email_changed_after_the_list_was_read_is_skipped(
+    _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
+) -> None:
+    """An account that left the banned address before the row lock is not deactivated."""
+    user = _make(django_user_model, "other@example.com")
+    _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
+    stale = RevelUser.objects.get(pk=user.pk)
+    stale.email = "target+x@example.com"  # as read before the email change
+
+    with patch("accounts.service.global_ban_service._accounts_matching_email_ban", return_value=[stale]):
+        assert sweep_email_bans() == 0
+
+    user.refresh_from_db()
+    assert user.is_active is True

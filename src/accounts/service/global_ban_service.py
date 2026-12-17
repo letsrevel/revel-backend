@@ -262,9 +262,11 @@ def sweep_email_bans() -> int:
     for ban in bans:
         normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
         for user in _accounts_matching_email_ban(normalized):
-            # Lock the row and read ``is_active`` again: the account may have become active since the list was read.
+            # Lock the row and read it again: the account may have changed since the list was read.
             RevelUser.objects.select_for_update().filter(pk=user.pk).exists()
-            user.refresh_from_db(fields=["is_active"])
+            user.refresh_from_db(fields=["is_active", "email", "is_staff", "is_superuser"])
+            if user.is_staff or user.is_superuser or normalize_email_for_matching(user.email) != normalized:
+                continue
             if user.is_active:
                 deactivate_user_for_ban(user, reason=ban.reason)
                 deactivated += 1
