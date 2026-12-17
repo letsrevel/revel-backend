@@ -23,7 +23,7 @@ from accounts.models import RevelUser
 from events.models import Organization, OrganizationQuestionnaire
 from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
 from questionnaires.schema import QuestionnaireSubmissionSchema
-from questionnaires.service.submission_service import SubmissionService
+from questionnaires.service.submission_service import SubmissionService, lock_submissions_of
 from questionnaires.tasks import evaluate_questionnaire_submission
 from questionnaires.utils.retake_policy import RetakeVerdict, approval_is_stale, evaluate_retake_policy
 
@@ -157,6 +157,8 @@ def submit_membership_questionnaire(
         HttpError: If the retake policy forbids this submission.
     """
     if submission_schema.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
+        # Serialise the user's READY submissions for this questionnaire before the attempt cap is read.
+        lock_submissions_of(user.id, org_questionnaire.questionnaire_id)
         _validate_resubmission(user=user, org_questionnaire=org_questionnaire)
 
     db_submission = questionnaire_service.submit(user, submission_schema)

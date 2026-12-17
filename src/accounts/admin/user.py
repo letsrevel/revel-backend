@@ -52,7 +52,7 @@ from accounts.service.account import (
     revoke_all_credentials,
     send_verification_email_for_user,
 )
-from accounts.service.global_ban_service import is_email_globally_banned
+from accounts.service.global_ban_service import is_email_globally_banned, reapply_email_ban
 from accounts.service.impersonation import can_impersonate, create_impersonation_request
 from accounts.tasks.gdpr import account_deletion_dispatch
 from accounts.utils.email_normalization import normalize_email_for_matching
@@ -675,24 +675,34 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
 
     @admin.action(description=_("Ban selected users (global ban by email)"), permissions=["change"])
     def ban_selected_users(self, request: HttpRequest, queryset: QuerySet[RevelUser]) -> None:
-        """Create global email bans for selected users, deactivating them."""
+        """Create global email bans for selected users, deactivating them.
+
+        For an existing ban, the ban is applied again (``reapply_email_ban``). Under ``ATOMIC_REQUESTS`` the
+        account locks of all selected users are held until the request ends, so a concurrent account deletion
+        can deadlock with it through OAuth grant rows; Postgres then aborts one side and the admin retries.
+        """
         banned_count = 0
         skipped_count = 0
         for target_user in queryset:
             if target_user.is_superuser or target_user.is_staff:
                 skipped_count += 1
                 continue
-            _ban, created = GlobalBan.objects.get_or_create(
+            ban, created = GlobalBan.objects.get_or_create(
                 ban_type=GlobalBan.BanType.EMAIL,
                 normalized_value=normalize_email_for_matching(target_user.email),
+                # No "user" here: the new-ban handling links the account while it holds the account's row lock.
                 defaults={
                     "value": target_user.email,
                     "reason": str(_("Violation of terms of service")),
                     "created_by": t.cast(RevelUser, request.user),
-                    "user": target_user,
                 },
             )
             if created:
+                banned_count += 1
+                continue
+            # The ban exists: apply it again, since other spellings of the address may still be active.
+            reapply_email_ban(ban.normalized_value)
+            if target_user.is_active:
                 banned_count += 1
             else:
                 skipped_count += 1

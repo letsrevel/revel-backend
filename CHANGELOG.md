@@ -9,6 +9,19 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- Public API: the public previews of organization tokens (`GET /api/organizations/tokens/{token_id}`) and event tokens no longer include the `issuer` field. The organization-admin and event-admin token lists still include it. Clients that read `issuer` from a preview must stop doing so.
+- Blacklisting by account (quick mode, `user_id`) now works only for accounts known to the organization: members, staff, people who bought tickets, RSVPed, applied, or took another action toward the organization themselves. For any other account the request returns 404 "User not found.". Use the manual mode with an email address for other people. (#1453)
+- The staff permission "view organization details" now controls the organization's billing identity in the organization admin. Staff without it see the VAT id, tax number, billing name, address and email, and the Stripe account id and email as empty values, and they cannot change them.
+
+### Fixed
+
+- A global email ban deactivates every non-staff account whose address matches the banned one after normalization (letter case, `+tag` suffix, dots in Gmail addresses). The admin action "Ban selected users" does the same when a matching ban already exists.
+- After the deploy, run `python manage.py sweep_email_bans` (a dry run that prints counts), then `python manage.py sweep_email_bans --apply`. It deactivates active accounts that an existing email ban covers, at the banned spelling or at another spelling of the address. Each OAuth app that such an account owns is switched off, and that app's tokens are revoked for every user of the app. The dry run lists each affected account by id, with its verified flag and the action (`--show-emails` adds the address, for the operator only). Deactivated accounts get the ban notification. Inactive accounts lose only their sessions, OAuth credentials and OAuth apps; their deletion requests are kept.
+- People banned from an organization cannot see its polls or their results, vote, or withdraw a vote.
+- Questionnaire submissions of one person for one questionnaire are handled one at a time, so the attempt limit always holds.
+
 ## [3.20.3] - 2026-12-17
 
 ### Changed

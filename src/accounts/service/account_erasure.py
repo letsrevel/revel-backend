@@ -352,8 +352,9 @@ def restore_access_after_failed_deletion(user_id: str, mark: datetime | None) ->
     (:func:`~accounts.service.global_ban_service.deactivate_restored_account_if_banned`), and a banned account
     goes back to the state that a refused restore leaves: inactive, with its mark. One of the two then
     sees the other: this check sees a ban that committed before it, and the task of a ban that commits later
-    sees the account active. An email or Telegram ban writes the account row itself, so the row lock orders it
-    with the UPDATE.
+    sees the account active. An email ban locks the account row (and writes it when it deactivates an active
+    account), and a Telegram ban writes it, so the row lock orders the ban with the UPDATE. An email ban leaves
+    an inactive account's mark in place; if the restore then wins, the check after it sees the ban.
     """
     if mark is None:
         return False

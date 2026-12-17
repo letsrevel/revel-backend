@@ -575,3 +575,50 @@ def test_expired_event_token_returns_410_via_slug_endpoint(client: Client, priva
     # Assert
     assert response.status_code == 410
     assert "expired" in response.json()["detail"].lower()
+
+
+# --- Token previews omit the issuer; admin token lists keep it ---
+
+
+def test_get_event_token_preview_omits_issuer(client: Client, event: Event, organization_owner_user: RevelUser) -> None:
+    """The unauthenticated event token preview does not carry the issuer."""
+    token = event_service.create_event_token(event=event, issuer=organization_owner_user, name="Test Token")
+
+    response = client.get(reverse("api:get_event_token", kwargs={"token_id": token.id}))
+
+    assert response.status_code == 200
+    assert "issuer" not in response.json()
+
+
+def test_get_organization_token_preview_omits_issuer(
+    client: Client, organization: Organization, organization_owner_user: RevelUser
+) -> None:
+    """The unauthenticated organization token preview does not carry the issuer."""
+    default_tier = MembershipTier.objects.get(organization=organization, name="General membership")
+    token = organization_service.create_organization_token(
+        organization=organization, issuer=organization_owner_user, name="Member Invite", membership_tier=default_tier
+    )
+
+    response = client.get(reverse("api:get_organization_token", kwargs={"token_id": token.id}))
+
+    assert response.status_code == 200
+    assert "issuer" not in response.json()
+
+
+def test_admin_organization_token_list_keeps_issuer(
+    organization_owner_client: Client, organization: Organization, organization_owner_user: RevelUser
+) -> None:
+    """The organization admin token list still carries the issuer."""
+    default_tier = MembershipTier.objects.get(organization=organization, name="General membership")
+    organization_service.create_organization_token(
+        organization=organization, issuer=organization_owner_user, name="Member Invite", membership_tier=default_tier
+    )
+
+    response = organization_owner_client.get(
+        reverse("api:list_organization_tokens", kwargs={"slug": organization.slug})
+    )
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert results
+    assert all("issuer" in item for item in results)

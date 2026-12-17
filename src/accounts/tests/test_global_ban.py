@@ -372,36 +372,6 @@ class TestProcessEmailBan:
         mock_deactivate.assert_called_once_with(target_user, reason="Banned")
 
     @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
-    def test_gmail_dot_variant_not_found_retroactively(
-        self, mock_deactivate: MagicMock, django_user_model: t.Type[RevelUser], admin_user: RevelUser
-    ) -> None:
-        """Banning the normalized form won't retroactively match a user stored with dots.
-
-        The ban still prevents future logins via is_email_globally_banned().
-        """
-        django_user_model.objects.create_user(
-            username="first.last@gmail.com",
-            email="first.last@gmail.com",
-            password="strong-password-123!",
-            is_active=True,
-        )
-        ban = GlobalBan(
-            ban_type=GlobalBan.BanType.EMAIL,
-            value="firstlast@gmail.com",
-            reason="Dot variant test",
-            created_by=admin_user,
-        )
-        _save_ban_without_signal(ban)
-
-        process_email_ban(ban)
-
-        # User is NOT found because email__iexact doesn't match dot-variants
-        mock_deactivate.assert_not_called()
-
-        # But future logins are still blocked via normalization check
-        assert is_email_globally_banned("first.last@gmail.com") is True
-
-    @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
     def test_no_matching_user(self, mock_deactivate: MagicMock, admin_user: RevelUser) -> None:
         ban = GlobalBan(
             ban_type=GlobalBan.BanType.EMAIL,
@@ -918,6 +888,66 @@ class TestBanSelectedUsersAction:
             ).count()
             == 1
         )
+
+    @patch("notifications.signals.notification_requested")
+    def test_existing_ban_still_deactivates_active_account(
+        self, _mock_signal: MagicMock, admin_client: Client, target_user: RevelUser, admin_user: RevelUser
+    ) -> None:
+        from django.urls import reverse
+
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value=target_user.email, reason="Old", created_by=admin_user)
+        _save_ban_without_signal(ban)
+        local, domain = target_user.email.split("@")
+        variant = RevelUser.objects.create_user(
+            username=f"{local.upper()}+x@{domain}", email=f"{local.upper()}+x@{domain}", password="pw-123456!x"
+        )
+        staff_variant = RevelUser.objects.create_user(
+            username=f"{local}+s@{domain}", email=f"{local}+s@{domain}", password="pw-123456!x", is_staff=True
+        )
+        response = admin_client.post(
+            reverse("admin:accounts_reveluser_changelist"),
+            {"action": "ban_selected_users", "_selected_action": [str(target_user.pk)]},
+        )
+        assert response.status_code == 302
+        target_user.refresh_from_db()
+        variant.refresh_from_db()
+        staff_variant.refresh_from_db()
+        assert target_user.is_active is False
+        assert variant.is_active is False
+        assert staff_variant.is_active is True
+        assert GlobalBan.objects.filter(normalized_value=target_user.email).count() == 1
+
+    @patch("notifications.signals.notification_requested")
+    def test_existing_ban_applies_again_when_the_selected_account_is_inactive(
+        self, _mock_signal: MagicMock, admin_client: Client, target_user: RevelUser, admin_user: RevelUser
+    ) -> None:
+        """Selecting an inactive account still applies the existing ban to the other spellings."""
+        from django.urls import reverse
+
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value=target_user.email, reason="Old", created_by=admin_user)
+        _save_ban_without_signal(ban)
+        RevelUser.objects.filter(pk=target_user.pk).update(is_active=False)
+        local, domain = target_user.email.split("@")
+        variant = RevelUser.objects.create_user(
+            username=f"{local}+v@{domain}", email=f"{local}+v@{domain}", password="pw-123456!x"
+        )
+        requested_at = timezone.now() - timedelta(days=2)
+        leaving = RevelUser.objects.create_user(
+            username=f"{local}+d@{domain}", email=f"{local}+d@{domain}", password="pw-123456!x", is_active=False
+        )
+        RevelUser.objects.filter(pk=leaving.pk).update(deletion_requested_at=requested_at)
+
+        response = admin_client.post(
+            reverse("admin:accounts_reveluser_changelist"),
+            {"action": "ban_selected_users", "_selected_action": [str(target_user.pk)]},
+        )
+
+        assert response.status_code == 302
+        variant.refresh_from_db()
+        assert variant.is_active is False
+        # No deletion side effect: an inactive account with a pending deletion keeps its mark.
+        leaving.refresh_from_db()
+        assert leaving.deletion_requested_at == requested_at
 
 
 class TestBanWithoutAnAccountLogsNoValue:

@@ -38,7 +38,7 @@ from questionnaires.models import (
 )
 from questionnaires.schema import QuestionnaireSubmissionSchema
 from questionnaires.service.questionnaire_service import QuestionnaireService
-from questionnaires.service.submission_service import SubmissionService
+from questionnaires.service.submission_service import SubmissionService, lock_submissions_of
 from questionnaires.utils.retake_policy import RetakeVerdict, approval_is_stale, evaluate_retake_policy
 
 if t.TYPE_CHECKING:
@@ -163,6 +163,10 @@ def submit_event_questionnaire(
         HttpError: If user cannot submit an admission questionnaire due to
             pending/approved/rejected status or retake restrictions.
     """
+    if submission_schema.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
+        # Serialise the user's READY submissions for this questionnaire before the attempt cap is read.
+        lock_submissions_of(user.id, org_questionnaire.questionnaire_id)
+
     # Validate admission questionnaire resubmission eligibility
     if (
         submission_schema.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY

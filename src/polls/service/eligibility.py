@@ -47,6 +47,21 @@ def is_staff_or_owner(user: UserLike, poll: Poll) -> bool:
     return OrganizationStaff.objects.filter(organization=poll.organization, user=user).exists()
 
 
+def is_excluded(user: UserLike, poll: Poll) -> bool:
+    """Return True if ``user`` is banned or hard-blacklisted in the poll's organization.
+
+    Mirrors the carve-outs of :meth:`polls.models.PollQuerySet.for_user`: anonymous users,
+    Django superusers/staff and the organization owner are never excluded.
+    """
+    if user.is_anonymous or user.is_superuser or user.is_staff:
+        return False
+    if poll.organization.owner_id == user.id:
+        return False
+    from events.utils.visibility import get_excluded_org_ids
+
+    return poll.organization_id in get_excluded_org_ids(user)
+
+
 def _passes_members_only(
     user: RevelUser,
     poll: Poll,
@@ -155,7 +170,7 @@ def can_vote(user: UserLike, poll: Poll, *, _is_staff: bool | None = None) -> bo
     ``_is_staff`` is an optional pre-computed :func:`is_staff_or_owner` result
     threaded through to :func:`_passes_visibility` (see its docstring).
     """
-    if user.is_anonymous:
+    if user.is_anonymous or is_excluded(user, poll):
         return False
     return _passes_visibility(user, poll, poll.vote_visibility, poll.vote_membership_tiers.all(), _is_staff=_is_staff)
 
@@ -174,6 +189,8 @@ def can_see_poll(user: UserLike, poll: Poll, *, _is_staff: bool | None = None) -
     (which also resolves staffness in ``_to_detail``) doesn't repeat the
     ``OrganizationStaff`` lookup. See :func:`_passes_visibility` for details.
     """
+    if is_excluded(user, poll):
+        return False
     is_staff = _is_staff if _is_staff is not None else is_staff_or_owner(user, poll)
     if is_staff:
         return True
@@ -197,6 +214,8 @@ def can_see_results(user: UserLike, poll: Poll, *, _is_staff: bool | None = None
     threaded through to :func:`_passes_visibility` and used to short-circuit
     the staff/owner check (see :func:`_passes_visibility` for details).
     """
+    if is_excluded(user, poll):
+        return False
     is_staff = _is_staff if _is_staff is not None else is_staff_or_owner(user, poll)
 
     # Staff/owner always see results (anonymity governs identity exposure separately).

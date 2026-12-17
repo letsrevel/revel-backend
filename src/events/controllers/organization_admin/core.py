@@ -63,14 +63,14 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         permissions=[IsOrganizationStaff()],
         throttle=UserDefaultThrottle(),
     )
-    def get_organization(self, slug: str) -> models.Organization:
+    def get_organization(self, slug: str) -> schema.OrganizationAdminDetailSchema:
         """Get comprehensive organization details including all platform fee and Stripe fields.
 
         The response carries an ``ETag``. Send it back as ``If-Match`` on ``PUT /{slug}/faq``.
         """
         organization = self.get_one(slug)
         self.context.response["ETag"] = etag_for(organization)  # type: ignore[union-attr,index]
-        return organization
+        return organization_service.build_admin_detail(organization, self.user())
 
     @route.put(
         "",
@@ -83,7 +83,9 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         response={200: schema.OrganizationAdminDetailSchema, 409: schema.OrgVisibilityBelowLiveEventsSchema},
         permissions=[OrganizationPermission("edit_organization")],
     )
-    def update_organization(self, slug: str, payload: schema.OrganizationEditSchema) -> models.Organization:
+    def update_organization(
+        self, slug: str, payload: schema.OrganizationEditSchema
+    ) -> schema.OrganizationAdminDetailSchema:
         """Update organization by slug.
 
         Echoes the full admin representation (same schema as ``GET``) so callers get
@@ -94,7 +96,8 @@ class OrganizationAdminCoreController(OrganizationAdminBaseController):
         Use the update-contact-email endpoint instead for email changes.
         """
         organization = self.get_one(slug)
-        return organization_service.update_organization(organization, payload, requester=self.user())
+        updated = organization_service.update_organization(organization, payload, requester=self.user())
+        return organization_service.build_admin_detail(updated, self.user())
 
     @route.patch(
         "/profile",

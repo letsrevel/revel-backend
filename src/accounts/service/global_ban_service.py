@@ -1,5 +1,8 @@
 """Service layer for global user banning."""
 
+import re
+import typing as t
+from dataclasses import dataclass
 from datetime import datetime
 
 import structlog
@@ -10,6 +13,7 @@ from django.utils.translation import gettext_lazy as _
 from accounts.jwt import blacklist_user_tokens
 from accounts.models import GlobalBan, RevelUser
 from accounts.utils.email_normalization import (
+    DOT_INSENSITIVE_PROVIDERS,
     extract_domain,
     normalize_email_for_matching,
     normalize_telegram_for_matching,
@@ -191,27 +195,220 @@ def _deactivate_apps_owned_by(user: RevelUser) -> None:
         )
 
 
+def _email_variants_regex(normalized: str) -> str:
+    """Build a case-insensitive Postgres regex that matches every spelling of a normalized email.
+
+    The spellings are the ones ``normalize_email_for_matching`` maps to ``normalized``: any ``+tag`` after
+    the local part and, for dot-insensitive providers, dots anywhere in the local part.
+    The regex only narrows the candidates in SQL; the caller compares the normalized forms again.
+    """
+    local, _sep, domain = normalized.rpartition("@")
+    chars = [re.escape(char) for char in local]
+    if domain in DOT_INSENSITIVE_PROVIDERS:
+        body = r"\.*" + r"\.*".join(chars) + r"\.*"
+    else:
+        body = "".join(chars)
+    return rf"^{body}(\+.*)?@{re.escape(domain)}$"
+
+
+def _accounts_matching_email_ban(normalized: str) -> list[RevelUser]:
+    """Return the non-staff accounts whose email has the normalized form ``normalized``, in primary-key order.
+
+    A plain read: callers lock and read each account again (``_lock_matching_account``). The primary-key order
+    keeps the lock order of one ban stable.
+    """
+    if "@" in normalized:
+        candidates = RevelUser.objects.filter(email__iregex=_email_variants_regex(normalized))
+    else:
+        candidates = RevelUser.objects.filter(email__iexact=normalized)
+    return [
+        user
+        for user in candidates.exclude(is_staff=True).exclude(is_superuser=True).order_by("pk")
+        if normalize_email_for_matching(user.email) == normalized
+    ]
+
+
+def _lock_matching_account(pk: t.Any, normalized: str) -> RevelUser | None:
+    """Lock the account row and read it again; return it only if a ban of ``normalized`` still covers it.
+
+    ``FOR NO KEY UPDATE``, as the GDPR deletion takes it, so a ban and a deletion of the same account serialize
+    on the account row. The re-apply paths never lock or write ban rows, so there is no lock cycle with a
+    deletion (which locks the account, then clears ``GlobalBan.user``). ``process_email_ban`` writes only the
+    ban row its own transaction inserted, which a concurrent deletion cannot see.
+    """
+    user = RevelUser.objects.select_for_update(no_key=True).filter(pk=pk).first()
+    if user is None or user.is_staff or user.is_superuser:
+        return None  # deleted, or privileged, since the list was read
+    if normalize_email_for_matching(user.email) != normalized:
+        return None  # moved to another address since the list was read
+    return user
+
+
+def _has_revocable_credentials(user: RevelUser) -> bool:
+    """Whether a ban would revoke something of this account: sessions, OAuth credentials or active owned apps."""
+    from ninja_jwt.token_blacklist.models import OutstandingToken
+    from oauth2_provider.models import AccessToken, RefreshToken
+
+    from oauth.models import OAuthApplication  # lazy: oauth imports accounts
+
+    return (
+        OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True).exists()
+        or AccessToken.objects.filter(user=user).exists()
+        or RefreshToken.objects.filter(user=user, revoked__isnull=True).exists()
+        or OAuthApplication.objects.filter(user=user, is_active=True).exists()
+    )
+
+
+_Outcome = t.Literal["deactivated", "revoked", "none"]
+
+
+def _apply_to_variant(user: RevelUser, reason: str, *, apply: bool) -> _Outcome:
+    """Apply a ban to a locked account without deletion side effects.
+
+    An active account goes through ``deactivate_user_for_ban``. An inactive account only loses its sessions,
+    its OAuth credentials and its owned OAuth apps: its row and any deletion mark stay as they are. If a failed
+    self-service deletion restores it meanwhile, the check after the restore
+    (``deactivate_restored_account_if_banned``) sees the ban and makes it inactive again.
+    """
+    if user.is_active:
+        if apply:
+            deactivate_user_for_ban(user, reason=reason)
+        return "deactivated"
+    revocable = _has_revocable_credentials(user)  # for the count only: revoking always runs
+    if apply:
+        blacklist_user_tokens(user)
+        _deactivate_apps_owned_by(user)
+    return "revoked" if revocable else "none"
+
+
 @transaction.atomic
 def process_email_ban(ban: GlobalBan) -> None:
-    """Process an email ban: find and deactivate the matching user.
+    """Process a new email ban: deactivate every account that it covers.
+
+    An account is covered when its email has the same normalized form as the ban (case, ``+tag`` and, for
+    Gmail, dots do not count). Staff and superusers are never touched. The account at the banned spelling
+    itself (or, when there is none, at its normalized form) gets the full ban handling
+    (``deactivate_user_for_ban``) and becomes ``ban.user``, linked while its row lock is held. Every other
+    spelling gets ``_apply_to_variant``, without deletion side effects.
 
     Args:
         ban: The GlobalBan instance (EMAIL type).
     """
     normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
-    # Match by exact email or by normalized form (catches Gmail dot/plus variations).
-    # NOTE: This lookup uses email__iexact, so it will NOT retroactively find users whose
-    # stored email differs only by Gmail dot-variants (e.g., banning "firstlast@gmail.com"
-    # won't match a user stored as "first.last@gmail.com"). This is acceptable because
-    # the normalization check in is_email_globally_banned() still blocks future logins.
-    user = RevelUser.objects.filter(Q(email__iexact=ban.value) | Q(email__iexact=normalized)).first()
-    if not user:
+    candidates = _accounts_matching_email_ban(normalized)
+    # The banned spelling wins over the normalized form when both have an account (locks stay in pk order).
+    literal = ban.value.strip().lower()
+    primary = literal if any(c.email.strip().lower() == literal for c in candidates) else normalized
+    linked: RevelUser | None = None
+    matched = 0
+    for candidate in candidates:
+        user = _lock_matching_account(candidate.pk, normalized)
+        if user is None:
+            continue
+        matched += 1
+        if linked is None and user.email.strip().lower() == primary:
+            GlobalBan.objects.filter(id=ban.id).update(user=user)
+            linked = user
+            deactivate_user_for_ban(user, reason=ban.reason)
+        else:
+            _apply_to_variant(user, ban.reason, apply=True)
+    if not matched:
         logger.info("email_ban_no_user_found", ban_id=str(ban.id))
         return
+    logger.info(
+        "email_ban_processed",
+        ban_id=str(ban.id),
+        user_id=str(linked.id) if linked else None,
+        matched_count=matched,
+    )
 
-    GlobalBan.objects.filter(id=ban.id).update(user=user)
-    deactivate_user_for_ban(user, reason=ban.reason)
-    logger.info("email_ban_processed", ban_id=str(ban.id), user_id=str(user.id))
+
+class SweepCounts(t.NamedTuple):
+    """Accounts deactivated, and inactive accounts whose sessions, OAuth credentials or apps were revoked."""
+
+    deactivated: int
+    revoked: int
+
+
+@dataclass(frozen=True)
+class SweepRow:
+    """One account a re-applied ban changes (or would change). ``email`` is for a human operator only."""
+
+    user_id: t.Any
+    email: str
+    email_verified: bool
+    action: t.Literal["deactivate", "revoke"]
+    same_spelling_as_ban: bool
+
+
+def _reapply_to_account(pk: t.Any, normalized: str, *, apply: bool, report: list[SweepRow] | None) -> _Outcome:
+    """Apply an existing ban of ``normalized`` to one account, in its own transaction."""
+    with transaction.atomic():
+        user = _lock_matching_account(pk, normalized)
+        if user is None:
+            return "none"
+        # Read the ban again under the account lock, by its address (not its id): it may have been changed.
+        ban = GlobalBan.objects.filter(ban_type=GlobalBan.BanType.EMAIL, normalized_value=normalized).first()
+        if ban is None:
+            return "none"
+        outcome = _apply_to_variant(user, ban.reason, apply=apply)
+        if report is not None and outcome != "none":
+            report.append(
+                SweepRow(
+                    user_id=user.pk,
+                    email=user.email,
+                    email_verified=user.email_verified,
+                    action="deactivate" if outcome == "deactivated" else "revoke",
+                    same_spelling_as_ban=user.email.strip().lower() == ban.value.strip().lower(),
+                )
+            )
+        return outcome
+
+
+def _reapply(normalized: str, *, apply: bool, report: list[SweepRow] | None = None) -> SweepCounts:
+    outcomes = [
+        _reapply_to_account(user.pk, normalized, apply=apply, report=report)
+        for user in _accounts_matching_email_ban(normalized)
+    ]
+    return SweepCounts(deactivated=outcomes.count("deactivated"), revoked=outcomes.count("revoked"))
+
+
+def reapply_email_ban(normalized: str) -> SweepCounts:
+    """Apply the existing email ban of ``normalized`` again to every account it covers.
+
+    Used by the admin action when the ban already exists. Nothing is written to the ban, and no account gets a
+    deletion side effect (see ``_apply_to_variant``). Each account is handled in its own transaction (a
+    savepoint inside a request).
+    """
+    return _reapply(normalized, apply=True)
+
+
+def sweep_email_bans(*, apply: bool = True, report: list[SweepRow] | None = None) -> SweepCounts:
+    """Apply every existing email ban again to the accounts it covers, without deletion side effects.
+
+    Domain and Telegram bans are not touched. Running it again changes nothing more. Each account is committed
+    on its own, so one failure does not undo the others and no transaction holds two account locks. Called by
+    the ``sweep_email_bans`` management command (a manual operator step: ADR-0021 keeps destructive work manual).
+
+    Args:
+        apply: When False, count only and change nothing.
+        report: When given, one ``SweepRow`` is appended for each account changed (or that would be).
+
+    Returns:
+        The counts of what was changed (or, when ``apply`` is False, what would be).
+    """
+    bans = GlobalBan.objects.filter(ban_type=GlobalBan.BanType.EMAIL).values_list("normalized_value", flat=True)
+    deactivated = revoked = 0
+    for normalized in sorted(set(bans)):
+        if "@" not in normalized:
+            continue  # an email ban row without a usable address (inserted without save()) covers nobody
+        counts = _reapply(normalized, apply=apply, report=report)
+        deactivated += counts.deactivated
+        revoked += counts.revoked
+    logger.info(
+        "email_ban_sweep_done", applied=apply, bans_checked=len(set(bans)), deactivated=deactivated, revoked=revoked
+    )
+    return SweepCounts(deactivated=deactivated, revoked=revoked)
 
 
 @transaction.atomic

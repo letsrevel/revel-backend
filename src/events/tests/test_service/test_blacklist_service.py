@@ -11,6 +11,8 @@ Tests cover:
 - Phone number normalization
 """
 
+import uuid
+
 import pytest
 from ninja.errors import HttpError
 
@@ -323,6 +325,8 @@ class TestAddUserToBlacklist:
         target_user: RevelUser,
     ) -> None:
         """Should blacklist user by UUID."""
+        OrganizationMember.objects.create(organization=blacklist_org, user=target_user)
+
         entry = blacklist_service.add_user_to_blacklist(
             organization=blacklist_org,
             user_id=target_user.id,
@@ -332,6 +336,30 @@ class TestAddUserToBlacklist:
 
         assert entry.user == target_user
         assert entry.reason == "Quick blacklist"
+
+    def test_raises_404_for_user_not_known_to_organization(
+        self,
+        blacklist_org: Organization,
+        blacklist_admin: RevelUser,
+        target_user: RevelUser,
+    ) -> None:
+        """An account with no relation to the organization gets the same 404 as an unknown id."""
+        with pytest.raises(HttpError) as exc_info:
+            blacklist_service.add_user_to_blacklist(
+                organization=blacklist_org,
+                user_id=target_user.id,
+                created_by=blacklist_admin,
+            )
+        with pytest.raises(HttpError) as unknown_info:
+            blacklist_service.add_user_to_blacklist(
+                organization=blacklist_org,
+                user_id=uuid.uuid4(),
+                created_by=blacklist_admin,
+            )
+
+        assert exc_info.value.status_code == 404
+        assert exc_info.value.message == unknown_info.value.message
+        assert not Blacklist.objects.filter(organization=blacklist_org).exists()
 
     def test_raises_404_for_nonexistent_user(
         self,

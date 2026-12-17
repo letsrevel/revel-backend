@@ -46,9 +46,9 @@ SCOPES: dict[str, Scope] = dict(
         _s("email", _("See your email address"), "identity"),
         _s("offline_access", _("Stay connected"), "identity"),
         _s("me:read", _("See your profile, tickets, RSVPs, memberships, invoices and payments"), "me"),
-        # ``view_organization_details`` is keyed by no permission class and no route (it is only
-        # the Literal member, the ``PermissionMap`` default ``True`` and the seeder), so the
-        # mapping exists to satisfy the "every key mapped or explicitly unscoped" contract.
+        # ``view_organization_details`` is keyed by no permission class and no route: only
+        # ``organization_service.build_admin_detail`` reads it (to hide the financial identity from
+        # staff without it), so the mapping exists to satisfy the "every key mapped or explicitly unscoped" contract.
         # ``org:read`` is therefore enforced solely by ``RequireScope`` on the switched
         # controllers, never by ``scope_allows()``.
         _s("org:read", _("See your organizations, events and settings"), "org", "view_organization_details"),

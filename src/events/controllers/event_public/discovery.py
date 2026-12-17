@@ -122,7 +122,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         "/tokens/{token_id}",
         url_name="get_event_token",
         response={
-            200: schema.EventTokenSchema,
+            200: schema.EventTokenPreviewSchema,
             410: schema.EventTokenRejectionSchema,
             # ``{message}`` for an unknown token; ``{detail}`` when the rejected
             # token's event has since been deleted (``get_object_or_404``).

@@ -145,7 +145,7 @@ A flat set of boolean flags representing individual actions:
 
 | Permission | Default | Description |
 |---|---|---|
-| `view_organization_details` | `True` | View organization admin details |
+| `view_organization_details` | `True` | See the organization's financial identity (VAT id, tax number, billing name, address and email, Stripe account id and email) in the organization admin detail. Without it these fields come back empty (`""`) or `null`, and a returned form cannot change them |
 | `create_event` | `False` | Create new events |
 | `create_event_series` | `False` | Create event series |
 | `edit_event_series` | `False` | Edit event series |
