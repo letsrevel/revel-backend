@@ -233,3 +233,27 @@ def test_register_invite_refused_after_event_invitations_spend_the_budget(
     assert exc.value.status_code == 400
     record.refresh_from_db()
     assert record.invited_at is None
+
+
+def test_bulk_failure_keeps_a_slot_another_invite_claimed_meanwhile(
+    settings: t.Any, organization: Organization, make_record: RecordFactory
+) -> None:
+    """A dropped address is released before the write; a failed write must not release it a second time."""
+    settings.PENDING_INVITATION_DAILY_CAP = 1
+    now = timezone.now()
+    make_record(email="x1@example.com", valid_from=now - timedelta(days=2))
+    make_record(email="x2@example.com", valid_from=now - timedelta(days=1))
+
+    def successor_claims_then_write_fails(*args: t.Any, **kwargs: t.Any) -> None:
+        # x2 was dropped (over budget) and its slot released: a single invite claims it before the write fails.
+        assert linking._claim_invite_slot(organization, "x2@example.com")
+        raise RuntimeError("write failed")
+
+    with (
+        patch.object(MembershipRecord.objects, "bulk_update", side_effect=successor_claims_then_write_fails),
+        pytest.raises(RuntimeError),
+    ):
+        linking.send_bulk_invites(organization)
+
+    assert _slot_free(organization, "x1@example.com")
+    assert not _slot_free(organization, "x2@example.com")

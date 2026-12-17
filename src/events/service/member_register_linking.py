@@ -406,6 +406,8 @@ def send_bulk_invites(organization: Organization) -> int:
                 if _claim_invite_slot(organization, record.email):
                     claimed.append(record)
             records = _reserve_bulk_budget(organization, claimed)
+            # The dropped addresses are released already; from here on only the kept slots are ours.
+            claimed = records
             for record in records:
                 record.invite_token = _new_token()
                 record.invited_at = now
