@@ -1,21 +1,21 @@
-"""Tests for the ``email-ban-variant-sweep`` post-deploy task."""
+"""Tests for the email-ban sweep and its ``sweep_email_bans`` management command."""
 
 import typing as t
 from datetime import timedelta
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from accounts import post_deploy as accounts_post_deploy
 from accounts.models import GlobalBan, RevelUser
 from accounts.service import global_ban_service
 from accounts.service.global_ban_service import sweep_email_bans
-from common import post_deploy
 
 pytestmark = pytest.mark.django_db
-
-TASK_ID = "email-ban-variant-sweep"
 
 
 def _make(model: t.Type[RevelUser], email: str, **extra: t.Any) -> RevelUser:
@@ -25,13 +25,6 @@ def _make(model: t.Type[RevelUser], email: str, **extra: t.Any) -> RevelUser:
 def _ban(ban_type: GlobalBan.BanType, value: str, normalized: str) -> None:
     """Insert a ban without the post_save signal, as an old release left it."""
     GlobalBan.objects.bulk_create([GlobalBan(ban_type=ban_type, value=value, normalized_value=normalized)])
-
-
-def test_task_is_registered() -> None:
-    task = next(task for task in post_deploy.registered() if task.id == TASK_ID)
-    assert task.release == "3.20.3"
-    with patch("notifications.signals.notification_requested"):
-        assert task.run() == "Deactivated 0 account(s)."
 
 
 @patch("notifications.signals.notification_requested")
@@ -50,11 +43,65 @@ def test_sweep_deactivates_variant_accounts_once(_mock_signal: MagicMock, django
 
 
 @patch("notifications.signals.notification_requested")
-def test_task_run_returns_text(_mock_signal: MagicMock, django_user_model: t.Type[RevelUser]) -> None:
+def test_command_is_a_dry_run_by_default(_mock_signal: MagicMock, django_user_model: t.Type[RevelUser]) -> None:
+    variant = _make(django_user_model, "Target+x@example.com")
+    _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
+    out = StringIO()
+
+    call_command("sweep_email_bans", stdout=out)
+
+    assert out.getvalue().strip() == "Would deactivate 1 account(s)."
+    variant.refresh_from_db()
+    assert variant.is_active is True
+
+
+@patch("notifications.signals.notification_requested")
+def test_command_apply_deactivates(_mock_signal: MagicMock, django_user_model: t.Type[RevelUser]) -> None:
+    variant = _make(django_user_model, "Target+x@example.com")
+    _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
+    out = StringIO()
+
+    call_command("sweep_email_bans", "--apply", stdout=out)
+
+    assert out.getvalue().strip() == "Deactivated 1 account(s)."
+    variant.refresh_from_db()
+    assert variant.is_active is False
+
+
+@patch("notifications.signals.notification_requested")
+def test_bans_are_locked_before_the_accounts(_mock_signal: MagicMock, django_user_model: t.Type[RevelUser]) -> None:
+    """A ban edited during the sweep waits for it: the email bans are read FOR UPDATE, before any account lock."""
     _make(django_user_model, "Target+x@example.com")
     _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
 
-    assert accounts_post_deploy._sweep_email_bans() == "Deactivated 1 account(s)."
+    with CaptureQueriesContext(connection) as ctx:
+        sweep_email_bans()
+
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    ban_lock = next(i for i, sql in enumerate(sqls) if 'FROM "accounts_globalban"' in sql and "FOR UPDATE" in sql)
+    user_lock = next(i for i, sql in enumerate(sqls) if 'FROM "accounts_reveluser"' in sql and "FOR UPDATE" in sql)
+    assert ban_lock < user_lock
+
+
+@patch("notifications.signals.notification_requested")
+def test_account_deleted_after_the_list_was_read_is_skipped(
+    _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
+) -> None:
+    """An account deleted before the row lock does not stop the sweep of the others."""
+    gone = _make(django_user_model, "target+g@example.com")
+    stale = RevelUser.objects.get(pk=gone.pk)
+    kept = _make(django_user_model, "target+k@example.com")
+    _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
+    gone.delete()
+
+    with patch(
+        "accounts.service.global_ban_service._accounts_matching_email_ban",
+        return_value=[stale, RevelUser.objects.get(pk=kept.pk)],
+    ):
+        assert sweep_email_bans() == 1
+
+    kept.refresh_from_db()
+    assert kept.is_active is False
 
 
 @patch("notifications.signals.notification_requested")

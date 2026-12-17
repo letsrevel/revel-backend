@@ -917,6 +917,30 @@ class TestBanSelectedUsersAction:
         assert staff_variant.is_active is True
         assert GlobalBan.objects.filter(normalized_value=target_user.email).count() == 1
 
+    @patch("notifications.signals.notification_requested")
+    def test_existing_ban_applies_again_when_the_selected_account_is_inactive(
+        self, _mock_signal: MagicMock, admin_client: Client, target_user: RevelUser, admin_user: RevelUser
+    ) -> None:
+        """Selecting an inactive account still applies the existing ban to the other spellings."""
+        from django.urls import reverse
+
+        ban = GlobalBan(ban_type=GlobalBan.BanType.EMAIL, value=target_user.email, reason="Old", created_by=admin_user)
+        _save_ban_without_signal(ban)
+        RevelUser.objects.filter(pk=target_user.pk).update(is_active=False)
+        local, domain = target_user.email.split("@")
+        variant = RevelUser.objects.create_user(
+            username=f"{local}+v@{domain}", email=f"{local}+v@{domain}", password="pw-123456!x"
+        )
+
+        response = admin_client.post(
+            reverse("admin:accounts_reveluser_changelist"),
+            {"action": "ban_selected_users", "_selected_action": [str(target_user.pk)]},
+        )
+
+        assert response.status_code == 302
+        variant.refresh_from_db()
+        assert variant.is_active is False
+
 
 class TestBanWithoutAnAccountLogsNoValue:
     """A ban that finds no account logs its id, never the banned address or Telegram username (#1504)."""

@@ -694,9 +694,10 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
             )
             if created:
                 banned_count += 1
-            elif target_user.is_active:
-                # The ban exists but this account is still active (it joined or changed its email after the ban).
-                process_email_ban(ban)
+                continue
+            # The ban exists: apply it again, since other spellings of the address may still be active.
+            process_email_ban(ban)
+            if target_user.is_active:
                 banned_count += 1
             else:
                 skipped_count += 1

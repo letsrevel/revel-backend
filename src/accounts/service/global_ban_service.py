@@ -247,33 +247,41 @@ def process_email_ban(ban: GlobalBan) -> None:
 
 
 @transaction.atomic
-def sweep_email_bans() -> int:
+def sweep_email_bans(*, apply: bool = True) -> int:
     """Apply every existing email ban again to the accounts it covers, without deletion side effects.
 
     An active match goes through ``deactivate_user_for_ban``, as on a new ban. An inactive match only loses its
     tokens and the OAuth apps it owns: its row and any deletion mark stay as they are, so no deletion run is
-    queued at deploy time. Domain and Telegram bans are not touched. Running it again deactivates nothing more.
+    queued. Domain and Telegram bans are not touched. Running it again deactivates nothing more. Called by the
+    ``sweep_email_bans`` management command (a manual operator step, ADR-0021 keeps destructive work manual).
+
+    Args:
+        apply: When False, count only and change nothing.
 
     Returns:
-        The number of accounts that were active and are now deactivated.
+        The number of active accounts deactivated (or, when ``apply`` is False, that would be).
     """
-    bans = list(GlobalBan.objects.filter(ban_type=GlobalBan.BanType.EMAIL))
+    # Lock the bans first (lock order: GlobalBan -> RevelUser, as on a new ban), so a ban edited meanwhile waits.
+    bans = list(GlobalBan.objects.select_for_update().filter(ban_type=GlobalBan.BanType.EMAIL).order_by("pk"))
     deactivated = 0
     for ban in bans:
         normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
         for user in _accounts_matching_email_ban(normalized):
             # Lock the row and read it again: the account may have changed since the list was read.
-            RevelUser.objects.select_for_update().filter(pk=user.pk).exists()
+            if not RevelUser.objects.select_for_update().filter(pk=user.pk).exists():
+                continue  # deleted since the list was read
             user.refresh_from_db(fields=["is_active", "email", "is_staff", "is_superuser"])
             if user.is_staff or user.is_superuser or normalize_email_for_matching(user.email) != normalized:
                 continue
-            if user.is_active:
+            if not apply:
+                deactivated += int(user.is_active)
+            elif user.is_active:
                 deactivate_user_for_ban(user, reason=ban.reason)
                 deactivated += 1
             else:
                 blacklist_user_tokens(user)
                 _deactivate_apps_owned_by(user)
-    logger.info("email_ban_sweep_done", bans_checked=len(bans), accounts_deactivated=deactivated)
+    logger.info("email_ban_sweep_done", applied=apply, bans_checked=len(bans), accounts_deactivated=deactivated)
     return deactivated
 
 
