@@ -11,9 +11,9 @@ from django.utils.translation import gettext_lazy as _
 from accounts import schema
 from accounts.exceptions import EmailChangeError, EmailChangeErrorCode, LinkTokenError, LinkTokenErrorCode
 from accounts.jwt import blacklist as blacklist_token
-from accounts.jwt import blacklist_user_tokens, check_blacklist
+from accounts.jwt import check_blacklist
 from accounts.models import EmailChange, RevelUser
-from accounts.service.account import NOT_BEING_DELETED, request_password_reset
+from accounts.service.account import NOT_BEING_DELETED, request_password_reset, revoke_all_credentials
 from accounts.service.account_tokens import token_to_payload
 
 logger = structlog.get_logger(__name__)
@@ -80,8 +80,7 @@ def _lock_down(user: RevelUser, change: EmailChange, now: t.Any) -> None:
         user.identities_changed_at = now
         fields.append("identities_changed_at")
     user.save(update_fields=fields)
-    blacklist_user_tokens(user)
-    user.telegram_users.update(user=None)
+    revoke_all_credentials(user)
 
 
 def revert_email_change(token: str) -> RevelUser:

@@ -333,6 +333,26 @@ class TestRevert:
         tg.refresh_from_db()
         assert tg.user is None
 
+    def test_failing_unlink_receiver_does_not_skip_the_reset_mail(
+        self, user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        """A raising unlink receiver must not stop the later commit callbacks (the reset mail)."""
+        from telegram.models import TelegramUser
+        from telegram.signals import telegram_account_unlinked
+
+        token = _confirm(user, NEW, django_capture_on_commit_callbacks)
+        TelegramUser.objects.create(user=user, telegram_id=987654322)
+
+        def boom(**kwargs: t.Any) -> None:
+            raise RuntimeError("receiver failed")
+
+        telegram_account_unlinked.connect(boom, weak=False)
+        try:
+            mock_send = _revert(token, django_capture_on_commit_callbacks)
+        finally:
+            telegram_account_unlinked.disconnect(boom)
+        assert any(c.args[0] == AccountEmail.PASSWORD_RESET for c in mock_send.call_args_list)
+
     def test_old_address_held_by_older_unverified_guest_refused(
         self, user: RevelUser, django_user_model: t.Type[RevelUser], django_capture_on_commit_callbacks: t.Any
     ) -> None:

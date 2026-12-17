@@ -16,7 +16,9 @@ from accounts.jwt import create_token
 from accounts.models import Referral, ReferralCode, RevelUser
 from accounts.service import account as account_service
 from accounts.tasks import AccountEmail
-from notifications.models import get_default_notification_type_settings
+from notifications.enums import DeliveryChannel, NotificationType
+from notifications.models import NotificationPreference, get_default_notification_type_settings
+from telegram.models import TelegramUser
 
 pytestmark = pytest.mark.django_db
 
@@ -353,6 +355,46 @@ def test_reset_password_success(user: RevelUser) -> None:
     reset_user.refresh_from_db()
     assert reset_user.password != old_password_hash
     assert reset_user.check_password(new_valid_password)
+
+
+def test_reset_password_of_a_verified_account_detaches_telegram(user: RevelUser) -> None:
+    """A password reset signs out linked Telegram accounts too, not only sessions and app tokens."""
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    TelegramUser.objects.create(telegram_id=7001, user=user)
+    payload = schema.PasswordResetJWTPayloadSchema(
+        user_id=user.id, email=user.email, exp=timezone.now() + settings.VERIFY_TOKEN_LIFETIME
+    )
+    token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
+
+    account_service.reset_password(token, "a-new-valid-Password-123!")
+
+    assert not user.telegram_users.exists()
+    assert TelegramUser.objects.filter(telegram_id=7001, user__isnull=True).exists()
+
+
+def test_reset_password_disables_telegram_in_notification_preferences(
+    user: RevelUser, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The detach sends the unlink signal, so TELEGRAM leaves the global list and every per-type override."""
+    user.email_verified = True
+    user.save(update_fields=["email_verified"])
+    TelegramUser.objects.create(telegram_id=7003, user=user)
+    prefs = NotificationPreference.objects.get(user=user)
+    prefs.enabled_channels = [DeliveryChannel.EMAIL, DeliveryChannel.TELEGRAM]
+    prefs.notification_type_settings = {NotificationType.EVENT_UPDATED: {"enabled": True, "channels": ["telegram"]}}
+    prefs.save()
+    payload = schema.PasswordResetJWTPayloadSchema(
+        user_id=user.id, email=user.email, exp=timezone.now() + settings.VERIFY_TOKEN_LIFETIME
+    )
+    token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        account_service.reset_password(token, "a-new-valid-Password-123!")
+
+    prefs.refresh_from_db()
+    assert DeliveryChannel.TELEGRAM not in prefs.enabled_channels
+    assert prefs.notification_type_settings[NotificationType.EVENT_UPDATED]["channels"] == []
 
 
 @patch("accounts.tasks.send_account_email.delay")

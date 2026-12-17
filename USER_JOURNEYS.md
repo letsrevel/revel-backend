@@ -845,7 +845,7 @@ DRAFT → OPEN → CLOSED
 - Email sent to invitee, from the organization's sender (`"<Org> via Revel"`), carrying a visible "stop these emails" link and one-click `List-Unsubscribe` ([15.8](#158-invitation-opt-out-no-account))
 - When user registers with that email → PendingEventInvitation converted to EventInvitation
 - Waivers preserved
-- **Daily cap (#1035)**: an organization can create at most `PENDING_INVITATION_DAILY_CAP` new pending invitations (default **200**, `0` = unlimited) per **UTC calendar day**, summed across all its events
+- **Daily cap (#1035)**: an organization can create at most `PENDING_INVITATION_DAILY_CAP` new pending invitations (default **200**, `0` = unlimited) per **UTC calendar day**, summed across all its events. Member-register invitations (single, resend, bulk) to addresses without an account draw on the same counter; a resend counts. A single invite or resend is refused when the budget is used up; a bulk invite sends to every account holder plus addresses without an account up to the remaining budget, in register order, and the rest wait for a later run (a **400** only when nothing can be sent)
   - Only addresses that would create a **new** pending invitation count: registered users and addresses already pending for that event don't; duplicates in one request count once; opted-out/suppressed addresses **still count**
   - Deleting and re-creating a pending invitation still counts (the budget is never refunded)
   - Over the cap → **400** with a translated `detail` (how many more are allowed today, the limit, the reset at midnight UTC); **all-or-nothing**: nothing is created, neither pending nor direct invitations

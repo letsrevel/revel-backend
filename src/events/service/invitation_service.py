@@ -1,11 +1,8 @@
-import contextlib
 import typing as t
 from uuid import UUID
 
 from django.conf import settings
-from django.core.cache import cache
 from django.db import transaction
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -13,6 +10,7 @@ from accounts.models import RevelUser
 from events.models import Event, EventInvitation, PendingEventInvitation, TicketTier
 from events.schema import DirectInvitationCreateSchema
 from events.service.holder_visibility import is_known_holder
+from events.service.invite_budget import charge_cold_invite_budget
 from events.utils import get_invitation_message
 
 
@@ -83,10 +81,6 @@ def create_direct_invitations(
     }
 
 
-# The counter must outlive the UTC day it names; the date in the key is what resets it.
-_INVITE_CAP_COUNTER_TTL_SECONDS = 26 * 3600
-
-
 def _charge_pending_invitation_budget(event: Event, emails: set[str]) -> None:
     """Charge the org's daily budget of invitation emails to people without a Revel account.
 
@@ -98,41 +92,11 @@ def _charge_pending_invitation_budget(event: Event, emails: set[str]) -> None:
     Raises:
         HttpError: 400 when the request would exceed the remaining budget; nothing is charged.
     """
-    # ponytail: an error after the charge (same transaction) over-counts slightly, the safe side.
-    # A per-org override would be a nullable ``Organization`` field read in place of the setting.
-    cap = settings.PENDING_INVITATION_DAILY_CAP
-    if not cap:
+    if not settings.PENDING_INVITATION_DAILY_CAP:
         return
     existing = set(RevelUser.objects.filter(email__in=emails).values_list("email", flat=True))
     pending = set(PendingEventInvitation.objects.filter(event=event, email__in=emails).values_list("email", flat=True))
-    count = len(emails - existing - pending)
-    if not count:
-        return
-    # Fail-closed by design: if Redis is unreachable this raises (500). Invitation emails go out via
-    # Celery, whose broker is the same Redis, so nothing could be sent during the outage anyway.
-    key = f"invite-cap:{event.organization_id}:{timezone.now():%Y%m%d}"
-    cache.add(key, 0, timeout=_INVITE_CAP_COUNTER_TTL_SECONDS)
-    try:
-        spent = cache.incr(key, count)
-    except ValueError:  # key expired/evicted between add() and incr(): start today's count afresh
-        # add(), not set(): if a concurrent request recreated the key first, keep its charge.
-        if cache.add(key, count, timeout=_INVITE_CAP_COUNTER_TTL_SECONDS):
-            spent = count
-        else:
-            spent = cache.incr(key, count)
-    if spent > cap:
-        with contextlib.suppress(ValueError):  # key gone since incr(): nothing left to refund
-            cache.decr(key, count)
-        raise HttpError(
-            400,
-            str(
-                _(
-                    "This would email {count} people who don't have a Revel account yet, but your "
-                    "organization can invite only {remaining} more today (limit {cap} per day, resets "
-                    "at midnight UTC). Invite fewer people or try again tomorrow."
-                )
-            ).format(count=count, remaining=max(cap - (spent - count), 0), cap=cap),
-        )
+    charge_cold_invite_budget(event.organization_id, len(emails - existing - pending))
 
 
 def _with_default_message(invitation_fields: dict[str, t.Any], display_name: str, event: Event) -> dict[str, t.Any]:

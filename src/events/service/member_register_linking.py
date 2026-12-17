@@ -17,9 +17,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import structlog
+from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -28,6 +30,7 @@ from accounts.models import RevelUser
 from common.utils import get_or_create_with_race_protection
 from events.models import MembershipRecord, MembershipRecordLinkMethod, Organization, OrganizationMember
 from events.service import blacklist_service
+from events.service.invite_budget import charge_cold_invite_budget, raise_over_budget, reserve_cold_invite_budget
 from events.service.user_note_transfer import transfer_record_note
 from events.suppression import is_membership_granted_suppressed, suppress_membership_granted
 from events.utils import format_organization_datetime
@@ -329,6 +332,8 @@ def send_invite(record: MembershipRecord) -> MembershipRecord:
             ),
         )
     try:
+        if not RevelUser.objects.filter(email__iexact=record.email).exists():
+            charge_cold_invite_budget(organization.pk, 1)  # a resend sends a new email, so it counts
         record.invite_token = _new_token()
         record.invited_at = timezone.now()
         record.save(update_fields=["invite_token", "invited_at", "updated_at"])
@@ -339,11 +344,46 @@ def send_invite(record: MembershipRecord) -> MembershipRecord:
     return record
 
 
+def _reserve_bulk_budget(organization: Organization, records: list[MembershipRecord]) -> list[MembershipRecord]:
+    """Keep the account holders and the cold records that fit today's budget, in register order.
+
+    Cold means the address has no account (one query, case-insensitive). The records dropped here
+    release their resend slot. Raises 400 only when the budget is 0 and nothing at all can be sent.
+    """
+    emails = {r.email.strip().lower() for r in records}
+    with_account = set(
+        RevelUser.objects.annotate(email_lower=Lower("email"))
+        .filter(email_lower__in=emails)
+        .values_list("email_lower", flat=True)
+    )
+    cold = [r for r in records if r.email.strip().lower() not in with_account]
+    if not cold:
+        return records
+    cold_addresses = {r.email.strip().lower() for r in cold}
+    granted = reserve_cold_invite_budget(organization.pk, len(cold_addresses))
+    if granted >= len(cold_addresses):
+        return records
+    if granted == 0 and len(cold) == len(records):
+        cap = settings.PENDING_INVITATION_DAILY_CAP
+        raise_over_budget(len(cold_addresses), 0, cap)
+    # Slots are claimed one per address, so each cold record is its own address here.
+    dropped = cold[granted:]
+    for record in dropped:
+        release_invite_slot(organization, record.email)
+    dropped_ids = {r.pk for r in dropped}
+    return [r for r in records if r.pk not in dropped_ids]
+
+
 def send_bulk_invites(organization: Organization) -> int:
-    """Invite every open STANDARD, unlinked, never-invited record that has an email. Returns the count.
+    """Invite open STANDARD, unlinked, never-invited records that have an email. Returns the count sent.
 
     Closed records and already-invited ones are skipped; a resend is per record. An address that was
     invited within the resend interval (or appears on an earlier record of the same batch) is skipped too.
+
+    Every account holder is invited. Addresses without an account share the organization's daily
+    budget: they are invited in register order (``valid_from``, ``created_at``) until it runs out.
+    The rest stay un-invited and the next run picks them up. A 400 is raised only when the budget
+    is used up and nothing else can be sent.
     """
     now = timezone.now()
     with transaction.atomic():
@@ -358,19 +398,24 @@ def send_bulk_invites(organization: Organization) -> int:
                 valid_from__lte=now,
             )
             .exclude(email="")
+            .order_by("valid_from", "created_at", "pk")
         )
-        records: list[MembershipRecord] = []
+        claimed: list[MembershipRecord] = []
         try:
             for record in candidates:
                 if _claim_invite_slot(organization, record.email):
-                    records.append(record)
-                    record.invite_token = _new_token()
-                    record.invited_at = now
-                    record.updated_at = now
+                    claimed.append(record)
+            records = _reserve_bulk_budget(organization, claimed)
+            # The dropped addresses are released already; from here on only the kept slots are ours.
+            claimed = records
+            for record in records:
+                record.invite_token = _new_token()
+                record.invited_at = now
+                record.updated_at = now
             MembershipRecord.objects.bulk_update(records, ["invite_token", "invited_at", "updated_at"])
         except Exception:
             # Nothing committed: free the addresses so a retry is not locked out for the cooldown.
-            for record in records:
+            for record in claimed:
                 release_invite_slot(organization, record.email)
             raise
         for record in records:

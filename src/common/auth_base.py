@@ -1,6 +1,7 @@
 """Base authentication classes for Revel API."""
 
 import typing as t
+from datetime import datetime
 
 import structlog
 from django.conf import settings
@@ -31,6 +32,15 @@ class SessionRevoked(InvalidToken):
     A dedicated subclass so ``OptionalAuth`` can treat exactly this case as anonymous, while
     expired or forged tokens keep failing as before.
     """
+
+
+def token_predates_credentials(issued_at: int | None, changed_at: datetime | None) -> bool:
+    """Tell whether a token issued at ``issued_at`` is older than the credential change.
+
+    ``iat`` has whole-second precision, so a token minted in the same second still passes.
+    A missing ``iat`` or ``changed_at`` means no refusal.
+    """
+    return changed_at is not None and issued_at is not None and issued_at < int(changed_at.timestamp())
 
 
 class PermissionDenied(APIException):
@@ -98,7 +108,7 @@ class BaseJWTAuth(JWTAuth):
         user = super().get_user(validated_token)
         changed_at = getattr(user, "credentials_changed_at", None)
         issued_at = validated_token.payload.get("iat")
-        if changed_at is not None and issued_at is not None and issued_at < int(changed_at.timestamp()):
+        if token_predates_credentials(issued_at, changed_at):
             raise SessionRevoked
         return user
 

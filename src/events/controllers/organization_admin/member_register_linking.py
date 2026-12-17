@@ -34,7 +34,11 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
         throttle=MemberRegisterBulkInviteThrottle(),
     )
     def invite_all_member_register(self, slug: str) -> tuple[int, schema.MemberRegisterBulkInviteResultSchema]:
-        """Invite every open, unlinked, never-invited entry that has an email address."""
+        """Invite open, unlinked, never-invited entries that have an email address.
+
+        Everyone with a Revel account is invited. People without one are invited in register order while
+        the organization's daily budget lasts; run it again after midnight UTC for the rest.
+        """
         organization = self.get_one(slug)
         count = member_register_linking.send_bulk_invites(organization)
         return 202, schema.MemberRegisterBulkInviteResultSchema(invited=count)

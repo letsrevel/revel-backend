@@ -10,7 +10,7 @@ from ninja_extra import ControllerBase, route
 
 from common.api_controller import api_controller
 from common.models import SiteSettings
-from common.throttling import AnonDefaultThrottle
+from common.throttling import AnonDefaultThrottle, UserDefaultThrottle
 from events.models import Organization
 from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import IntegrationError
@@ -32,7 +32,9 @@ def _settings_url(slug: str | None, **params: str) -> str:
     return f"{base}?{urlencode(params)}"
 
 
-@api_controller("/integrations", auth=None, tags=["Integrations"], throttle=AnonDefaultThrottle())
+@api_controller(
+    "/integrations", auth=None, tags=["Integrations"], throttle=[AnonDefaultThrottle(), UserDefaultThrottle()]
+)
 class IntegrationsPublicController(ControllerBase):
     """Browser mid-navigation on the callback → always redirect; webhook → always JSON."""
 

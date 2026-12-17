@@ -46,6 +46,7 @@ from accounts.service.account_tokens import (
 )
 from accounts.service.referral_cleanup import assess_referral_forfeiture
 from common.thumbnails.service import delete_image_with_derivatives
+from common.utils import on_commit_independent
 
 logger = structlog.get_logger(__name__)
 
@@ -121,8 +122,32 @@ def reset_unverified_credentials(user: RevelUser, *, password: str | None) -> No
     user.totp_secret = pyotp.random_base32()
     user.credentials_changed_at = user.totp_changed_at = timezone.now()
     user.save(update_fields=["password", "totp_active", "totp_secret", "credentials_changed_at", "totp_changed_at"])
+    revoke_all_credentials(user)
+
+
+def revoke_all_credentials(user: RevelUser) -> None:
+    """End every session and app token of the user and detach the linked Telegram accounts.
+
+    Every recovery and password-change path uses this one helper.
+
+    Args:
+        user: The account to sign out everywhere.
+    """
+    from telegram.models import TelegramUser
+    from telegram.signals import telegram_account_unlinked
+
     blacklist_user_tokens(user)
-    user.telegram_users.update(user=None)
+    with transaction.atomic():
+        for tg_user in TelegramUser.objects.select_for_update(of=("self",)).filter(user=user):
+            tg_user.user = None
+            tg_user.save(update_fields=["user", "updated_at"])
+
+            def _notify(tg_user: TelegramUser = tg_user) -> None:
+                # Same signal as a normal disconnect: it turns TELEGRAM off in the notification preferences.
+                telegram_account_unlinked.send(sender=TelegramUser, user=user, telegram_user=tg_user)
+
+            # Independent: a failing receiver must not skip the later commit callbacks (for example a reset mail).
+            on_commit_independent(_notify, "telegram_unlink_signal_failed", user_id=str(user.pk))
 
 
 # The lookup filter of the emailed links (verify, reset): an erased account or one whose deletion is pending
@@ -593,8 +618,8 @@ def _apply_password_reset(user: RevelUser, token: str, new_password: str, link_e
             convert_guest(user)
 
     blacklist_token(token)
-    # Reset is the account-recovery path — sign out everywhere, apps included (#1020).
-    blacklist_user_tokens(user)
+    # Reset is the account-recovery path: sign out everywhere, apps and linked Telegram accounts included (#1020).
+    revoke_all_credentials(user)
     logger.info("password_reset_completed", user_id=str(user.id))
     return user
 
