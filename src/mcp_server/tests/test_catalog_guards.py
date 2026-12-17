@@ -132,6 +132,9 @@ CONFIRM_TOOLS: frozenset[str] = frozenset(
         "create_ticket_tier",
         "update_ticket_tier",
         "block_seats",
+        "create_venue_seats",
+        "update_venue_seats",
+        "update_venue_seat",
         "create_series_pass",
         "create_potluck_item",
         "update_series_pass",
@@ -177,10 +180,14 @@ PREVIEW_URL_NAMES: frozenset[str] = frozenset(
 #: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
 #: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.
 EXPOSING_PROPERTIES: frozenset[str] = frozenset(
-    {"visibility", "auto_publish", "display_on_organization_page", "visibility_settings"}
+    {"visibility", "auto_publish", "display_on_organization_page", "visibility_settings", "is_active"}
 )
-#: Reviewed: these tools only ever create DRAFT things (nothing is public or sent until a gated publish).
-VISIBILITY_GATE_EXEMPT: frozenset[str] = frozenset({"create_event"})
+#: Reviewed: ``create_event`` only ever creates DRAFT things (nothing is public or sent until a gated publish).
+#: The discount code tools take ``is_active``, but a code is usable only by people who hold the code text, and a
+#: sector holds no seat until a (gated) seat tool adds one.
+VISIBILITY_GATE_EXEMPT: frozenset[str] = frozenset(
+    {"create_event", "create_discount_code", "update_discount_code", "create_venue_sector"}
+)
 
 _ALL = tools.TOOLS
 

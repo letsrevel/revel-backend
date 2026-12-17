@@ -290,7 +290,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "slug",
     ),
     "create_venue_price_category": ("color", "display_order", "name", "slug", "venue_id"),
-    "create_venue_seats": ("seats", "sector_id", "slug", "venue_id"),
+    "create_venue_seats": ("confirm", "seats", "sector_id", "slug", "venue_id"),
     "create_venue_sector": (
         "capacity",
         "code",
@@ -799,6 +799,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "update_venue_price_category": ("category_id", "color", "display_order", "name", "slug", "venue_id"),
     "update_venue_seat": (
         "adjacency_index",
+        "confirm",
         "is_accessible",
         "is_active",
         "is_obstructed_view",
@@ -812,7 +813,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "slug",
         "venue_id",
     ),
-    "update_venue_seats": ("seats", "sector_id", "slug", "venue_id"),
+    "update_venue_seats": ("confirm", "seats", "sector_id", "slug", "venue_id"),
     "update_venue_sector": (
         "capacity",
         "code",

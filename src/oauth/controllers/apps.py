@@ -196,4 +196,6 @@ class OAuthAppController(UserAwareController):
 
         Refused (403) in an impersonated session.
         """
-        return safe_save_uploaded_file(instance=self.get_one(app_id), field="logo", file=logo, uploader=self.user())
+        app = safe_save_uploaded_file(instance=self.get_one(app_id), field="logo", file=logo, uploader=self.user())
+        app_service.unverify(app)
+        return app

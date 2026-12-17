@@ -209,6 +209,43 @@ def test_seat_labels_with_spaces_and_unicode_reach_the_route_unquoted(label: str
     }
 
 
+def test_update_venue_seat_is_active_needs_confirm(world: World) -> None:
+    seat = VenueSeat.objects.create(sector_id=world.sector, label="A1", is_active=False)
+    args = {"slug": world.org.slug, "venue_id": world.venue, "sector_id": world.sector, "label": "A1"}
+    preview = ok(world.mcp, "update_venue_seat", {**args, "is_active": True})
+    assert preview["preview"] is True and "on sale" in preview["will_happen"]
+    seat.refresh_from_db()
+    assert seat.is_active is False
+    assert "preview" not in ok(world.mcp, "update_venue_seat", {**args, "is_active": True, "confirm": True})
+    seat.refresh_from_db()
+    assert seat.is_active is True
+
+
+@pytest.mark.parametrize("flag", [True, "true", 1, "no", None])
+def test_seat_gates_fail_closed_on_anything_but_explicit_false(flag: t.Any) -> None:
+    for name in ("update_venue_seats", "create_venue_seats"):
+        gate = tools.BY_NAME[name].confirm
+        assert gate is not None
+        assert gate({"seats": [{"label": "A1", "is_active": flag}]}) is not None
+    one = tools.BY_NAME["update_venue_seat"].confirm
+    assert one is not None
+    assert (one({"is_active": flag}) is not None) == (flag is not None)
+
+
+def test_seat_gates_let_inactive_and_unrelated_edits_through() -> None:
+    bulk_update = tools.BY_NAME["update_venue_seats"].confirm
+    bulk_create = tools.BY_NAME["create_venue_seats"].confirm
+    one = tools.BY_NAME["update_venue_seat"].confirm
+    assert bulk_update is not None and bulk_create is not None and one is not None
+    assert bulk_update({"seats": [{"label": "A1", "row": "B"}]}) is None
+    assert bulk_update({"seats": [{"label": "A1", "is_active": False}]}) is None
+    assert bulk_create({"seats": [{"label": "A1", "is_active": False}]}) is None
+    assert one({"label": "A1", "row": "B"}) is None and one({"is_active": False}) is None
+    # A new seat is active by default, so omitting the flag still needs the confirmation.
+    assert bulk_create({"seats": [{"label": "A1"}]}) is not None
+    assert bulk_update({"seats": "garbage"}) is None and bulk_create({}) is not None
+
+
 def test_update_questionnaire_confirm_set_includes_screening_fields() -> None:
     gate = next(tl for tl in tools.TOOLS if tl.name == "update_questionnaire").confirm
     assert gate is not None

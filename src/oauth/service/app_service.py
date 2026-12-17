@@ -60,6 +60,17 @@ def create_app(user: RevelUser, payload: schema.OAuthAppCreatePayload) -> tuple[
     return app, (raw_secret or None)
 
 
+# Edits that change what the consent screen shows or where a code is sent; they void ``verified``.
+VERIFIED_RESET_FIELDS = ("name", "redirect_uris", "allowed_scopes")
+
+
+def unverify(app: OAuthApplication) -> None:
+    """Clear ``verified`` after an edit an operator has not reviewed (for example a new logo)."""
+    if app.verified:
+        app.verified = False
+        app.save(update_fields=["verified", "updated"])
+
+
 @transaction.atomic
 def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplication:
     """Apply a partial update; narrowing ``allowed_scopes`` revokes what held a removed scope.
@@ -97,8 +108,14 @@ def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplicatio
     if "redirect_uris" in fields:
         fields["redirect_uris"] = " ".join(fields["redirect_uris"])
     removed = set(app.allowed_scopes) - set(fields.get("allowed_scopes", app.allowed_scopes))
+    # An operator verified the app as it looked then: a changed name, redirect target or scope
+    # set is a different app, so the badge and the trust it carries are cleared (``unverify``).
+    reverify = any(f in fields and fields[f] != getattr(app, f) for f in VERIFIED_RESET_FIELDS)
     for field, value in fields.items():
         setattr(app, field, value)
+    if reverify and app.verified:
+        app.verified = False
+        fields["verified"] = False
     app.full_clean()
     app.save(update_fields=[*fields, "updated"])
     if removed:

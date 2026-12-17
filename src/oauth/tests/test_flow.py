@@ -397,6 +397,8 @@ def test_deactivated_app_cannot_refresh_or_userinfo(
 def test_prompt_none_without_grant_is_interaction_required(
     session_client: Client, public_oauth_app: OAuthApplication
 ) -> None:
+    public_oauth_app.verified = True
+    public_oauth_app.save(update_fields=["verified"])
     _, challenge = pkce()
     resp = session_client.get(
         "/api/oauth/authorize", authorize_query(public_oauth_app, challenge, "openid org:read", prompt="none")

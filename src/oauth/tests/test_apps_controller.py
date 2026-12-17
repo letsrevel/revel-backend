@@ -401,3 +401,40 @@ def test_app_schema_contract_is_strict() -> None:
         assert "anyOf" not in properties[name], f"{name} is nullable"
     assert properties["client_type"]["enum"] == ["confidential", "public"]
     assert properties["allowed_scopes"] == {"items": {"type": "string"}, "title": "Allowed Scopes", "type": "array"}
+
+
+def _verified_app(session_client: Client) -> dict[str, t.Any]:
+    data = create_app(session_client)
+    OAuthApplication.objects.filter(pk=data["id"]).update(verified=True)
+    return data
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "Another name"},
+        {"redirect_uris": ["https://elsewhere.example/cb"]},
+        {"allowed_scopes": ["org:read"]},
+    ],
+)
+def test_a_reviewed_field_edit_clears_verified(session_client: Client, change: dict[str, t.Any]) -> None:
+    data = _verified_app(session_client)
+    response = session_client.patch(f"/api/oauth/apps/{data['id']}", data=change, content_type="application/json")
+    assert response.status_code == 200, response.content
+    assert response.json()["verified"] is False
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is False
+
+
+def test_an_unrelated_edit_or_unchanged_value_keeps_verified(session_client: Client) -> None:
+    data = _verified_app(session_client)
+    body = {"description": "New text", "name": data["name"]}
+    response = session_client.patch(f"/api/oauth/apps/{data['id']}", data=body, content_type="application/json")
+    assert response.status_code == 200, response.content
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is True
+
+
+def test_a_logo_upload_clears_verified(session_client: Client, png_bytes: bytes) -> None:
+    data = _verified_app(session_client)
+    logo = SimpleUploadedFile(name="logo.png", content=png_bytes, content_type="image/png")
+    assert session_client.post(f"/api/oauth/apps/{data['id']}/logo", data={"logo": logo}).status_code == 200
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is False

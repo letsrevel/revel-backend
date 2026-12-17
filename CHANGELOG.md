@@ -9,6 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Security
+
+- OAuth: `prompt=none` redirects silently only for verified apps (or apps with operator-set skip). Other apps get the error on the Revel page.
+- OAuth: editing an app's name, redirect URIs or scopes, or uploading a logo, clears its `verified` flag.
+- MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) ask for `confirm` when they put seats on sale.
+- Markdown: a `class` on `<code>` is kept only when it has the form `language-<name>`.
+
 ## [3.20.2] - 2026-12-17
 
 ### Changed
