@@ -386,12 +386,17 @@ could give a session to a host that the user never chose.
 **Deployment requirement:** the platform frontend and the API must be on the same registrable domain
 (for example `app.example.com` and `api.example.com`). The confirm step reads the `oidc_confirm`
 cookie (`SameSite=Lax`, API host) on a credentialed fetch from the platform frontend. Browsers send
-it only on a same-site request. On a cross-site deployment the confirm step answers 401.
+it only on a same-site request. On a cross-site deployment the confirm step answers 401. The system
+check `common.W008` warns about such a deployment.
 
 1. **Start.** The tenant frontend opens `GET /api/auth/oidc/{provider}/start?return_host=<host>`.
    The host must be an ACTIVE custom domain of an organization with `custom_domain_enabled`. If not,
    the browser goes to the platform `/login` with `error=oidc_state`. There is no fallback to a
-   platform session. A tenant flow sends `prompt=select_account` to the IdP.
+   platform session. A tenant flow sends `prompt=select_account` to the IdP. The start also sets the
+   `oidc_return_host` cookie: a later failure of the start or the callback sends the browser to the
+   custom domain's `/login?error=oidc_<code>` if the host is still active (else the platform `/login`).
+   The optional `binding_hash` binds the final exchange to the browser (see
+   [Authentication & Sessions](auth-sessions.md#oidc-sign-in-and-account-adoption)).
 2. **Callback.** The API checks the host again before the code exchange. Staff and superuser accounts
    are refused (`oidc_staff_tenant`). The callback does **not** go to the tenant. It redirects to the
    platform page `/auth/oidc/confirm?token=<pending>`.
@@ -408,7 +413,8 @@ it only on a same-site request. On a cross-site deployment the confirm step answ
 4. **Exchange.** The tenant frontend redeems the hand-off at `POST /auth/oidc/exchange`. The hand-off
    has type `oidc-login-tenant` and lives about 60 seconds. The session is **always** bound to the
    token's host, whatever the `Origin` is. The API checks the host again with the same check as the
-   session re-verification, and it refuses staff.
+   session re-verification, and it refuses staff. When the sign-in was started with `binding_hash`,
+   the exchange also needs the matching `binding` secret from the tenant frontend.
 5. **2FA.** When the account has 2FA, the temporary token has type `totp-access-tenant`.
    `POST /auth/token/pair/otp` binds the session to the host of that token, whatever the `Origin` is.
 

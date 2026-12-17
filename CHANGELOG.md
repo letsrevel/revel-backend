@@ -9,11 +9,25 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- OIDC sign-in: the one-time sign-in token from the provider callback can now be bound to the browser that started the sign-in, on the main site and on custom domains. The frontend sends the SHA-256 of a per-sign-in secret as `binding_hash` to `/api/auth/oidc/{provider}/start` and the secret as `binding` to `POST /api/auth/oidc/exchange`. A token bound to a secret is refused (`401`) without the same secret. `OIDC_EXCHANGE_REQUIRE_BINDING` (default `False`) also refuses tokens that carry no binding. (#1897)
+- System check `common.W008`: a warning when OIDC providers and custom domains (`CUSTOM_DOMAIN_CNAME_TARGET`) are configured but `FRONTEND_BASE_URL` and `BASE_URL` are not on the same site. Sign-in on custom domains does not work on such a deployment. (#1896)
+
+### Changed
+
+- System check `common.E002` now also fails when `CUSTOM_DOMAIN_URL_TEMPLATE` does not put `{hostname}` in the host part of the origin. (#1896)
+- When an OIDC sign-in that started on an active custom domain fails, the browser now goes to the login page of that custom domain, not to the main-site login page. A sign-in that started on an unknown or inactive host still goes to the main-site login page.
+
 ### Fixed
 
 - API: bad input now answers 4xx instead of 500. This covers a `null` in the dietary-preference and notification-preference PATCH bodies, a time zone on `digest_send_time`, a UTC offset the database cannot store in a date query parameter, a malformed multipart body, and a `can_retake_after` of a type that is neither a number nor an ISO 8601 duration. Those preference fields are no longer nullable in the OpenAPI schema.
 - Staff permissions: a per-event permission override now applies on every path that acts on one event. This covers the event-admin routes, potluck management, polls of an event (also when a poll is created on an event or moved to another one), announcements to one event's attendees, and the Telegram Accept and Reject buttons of an invitation request. Actions on the organization or a series still use the default permissions (#1917).
 - Staff notices: the series pass purchase and cancellation notices go to staff who have `manage_tickets` on every event the pass covers (#1918).
+
+### Deployment
+
+- Frontend: run `pnpm generate:api` (new optional `binding` field on `POST /api/auth/oidc/exchange`). Turn on `OIDC_EXCHANGE_REQUIRE_BINDING` only after a frontend release that sends the binding is deployed.
 
 ## [3.21.0] - 2026-12-17
 

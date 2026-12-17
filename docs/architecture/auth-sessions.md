@@ -9,7 +9,7 @@ Revel's API authenticates first-party clients with short-lived **JWT access toke
 | Access | 1 hour | `ACCESS_TOKEN_LIFETIME_HOURS` |
 | Refresh | 30 days | `REFRESH_TOKEN_LIFETIME_DAYS` |
 
-Tokens are HS256 JWTs signed with `SECRET_KEY` (see [Key rotation](#key-rotation)), with the audience from `JWT_AUDIENCE`. The API returns both tokens in the response body; the web frontend keeps the access token in memory only and stores the refresh token in an httpOnly cookie set by its own server. The backend never puts a JWT in a cookie (its only auth-flow cookies are the short-lived OIDC `state` and, for sign-in on a custom domain, `oidc_confirm`).
+Tokens are HS256 JWTs signed with `SECRET_KEY` (see [Key rotation](#key-rotation)), with the audience from `JWT_AUDIENCE`. The API returns both tokens in the response body; the web frontend keeps the access token in memory only and stores the refresh token in an httpOnly cookie set by its own server. The backend never puts a JWT in a cookie (its only auth-flow cookies are the short-lived OIDC `state`, and, for sign-in on a custom domain, `oidc_return_host` and `oidc_confirm`).
 
 `POST /api/auth/refresh` **rotates** the refresh token on every use: the presented token is blacklisted and a new pair is issued. Rotation is implemented in `accounts/service/token_refresh.py`, not by ninja-jwt's stock view.
 
@@ -109,6 +109,17 @@ Revel is an OIDC relying party ([ADR-0016](../adr/0016-oidc-relying-party.md)). 
 A verified existing account is linked without any of this.
 
 **On a custom domain.** OIDC sign-in can also start on an organization's custom domain (`return_host`). The callback then goes to a platform confirm page, not to the tenant. The user confirms the destination there. The tenant gets a single-use hand-off token (about 60 seconds), and the session is bound to that host. The `oidc_confirm` HttpOnly cookie (path `/api/auth/oidc`) binds the confirm step to the browser. Staff and superuser accounts cannot use this flow. See [SSO on custom domains](white-label.md#sso-on-custom-domains).
+
+**Browser binding of the hand-off (#1897).** The one-time token that the frontend redeems at `POST /auth/oidc/exchange` can be bound to the browser that started the sign-in. The API cannot set that cookie itself: the frontend server calls the exchange, on the host where the sign-in started (the platform host or the custom domain), and the API is on a different host. So the frontend owns the secret:
+
+1. Before it opens `/auth/oidc/{provider}/start`, the frontend makes a random secret (at least 32 bytes) and keeps it in its own HttpOnly cookie (`Secure`, `SameSite=Lax` so that it survives the redirect back from the provider, about 10 minutes, a narrow path).
+2. It sends only the SHA-256 hex digest as `binding_hash` (exactly 64 lowercase hex characters, else the browser goes to the login page with `error=oidc_state`). The secret never goes in a URL.
+3. The API keeps the digest in the state entry and copies it into the `oidc-login` token, or into the `oidc-confirm-tenant` token and then the `oidc-login-tenant` token (claim `exchange_binding`).
+4. The frontend server posts `{"token": ..., "binding": <secret>}` to the exchange and deletes its cookie after a successful exchange.
+
+A bound token is refused with the same `401` as an invalid token when `binding` is missing or does not hash to the digest (constant-time compare). The refusal does not burn the token: anyone who holds the URL could otherwise stop the user's sign-in. A token without a binding is accepted while `OIDC_EXCHANGE_REQUIRE_BINDING` is `False` (the default, for the rollout: the backend ships first, then the frontend sends the binding, then the setting is turned on); with it `True` such a token gets the same `401`. The 2FA branch checks the binding before it returns the temporary token.
+
+**Failure redirect.** Every start or callback failure sends the browser to a login page with `?error=oidc_<code>`. When the sign-in started on a custom domain, `/start` also sets the HttpOnly cookie `oidc_return_host` (path `/api/auth/oidc`, `SameSite=Lax`, same lifetime as the state). The cookie is only a hint: the failure handler checks the host again with `tenant_service.active_tenant_host` and sends the browser to that custom domain's `/login` only when the host is still active. Otherwise the browser goes to the platform `/login`.
 
 ## Unverified accounts
 
