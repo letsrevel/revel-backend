@@ -110,3 +110,20 @@ def test_inactive_account_keeps_its_deletion_mark_and_loses_tokens_and_apps(
     user.refresh_from_db()
     assert user.is_active is False
     assert user.deletion_requested_at == requested_at
+
+
+@patch("notifications.signals.notification_requested")
+def test_account_reactivated_after_the_list_was_read_is_deactivated(
+    _mock_signal: MagicMock, django_user_model: t.Type[RevelUser]
+) -> None:
+    """The sweep reads ``is_active`` again under the row lock, so a stale inactive read does not skip the account."""
+    user = _make(django_user_model, "target+r@example.com")
+    _ban(GlobalBan.BanType.EMAIL, "target@example.com", "target@example.com")
+    stale = RevelUser.objects.get(pk=user.pk)
+    stale.is_active = False  # as read before the account became active again
+
+    with patch("accounts.service.global_ban_service._accounts_matching_email_ban", return_value=[stale]):
+        assert sweep_email_bans() == 1
+
+    user.refresh_from_db()
+    assert user.is_active is False

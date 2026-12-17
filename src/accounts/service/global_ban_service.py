@@ -246,6 +246,7 @@ def process_email_ban(ban: GlobalBan) -> None:
     logger.info("email_ban_processed", ban_id=str(ban.id), user_id=str(primary.id), matched_count=len(users))
 
 
+@transaction.atomic
 def sweep_email_bans() -> int:
     """Apply every existing email ban again to the accounts it covers, without deletion side effects.
 
@@ -261,6 +262,9 @@ def sweep_email_bans() -> int:
     for ban in bans:
         normalized = ban.normalized_value or normalize_email_for_matching(ban.value)
         for user in _accounts_matching_email_ban(normalized):
+            # Lock the row and read ``is_active`` again: the account may have become active since the list was read.
+            RevelUser.objects.select_for_update().filter(pk=user.pk).exists()
+            user.refresh_from_db(fields=["is_active"])
             if user.is_active:
                 deactivate_user_for_ban(user, reason=ban.reason)
                 deactivated += 1
