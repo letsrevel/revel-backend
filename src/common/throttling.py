@@ -32,6 +32,46 @@ class DisableableThrottleMixin:
         return t.cast(bool, super().allow_request(request))  # type: ignore[misc]
 
 
+class _IPRateThrottle:
+    """Key every caller by client IP, authenticated or not.
+
+    A **plain keying mixin**: it deliberately inherits neither ``DisableableThrottleMixin`` nor
+    a throttle base, so ``issubclass(cls, DisableableThrottleMixin)`` is False for it and
+    ``common/tests/test_throttling.py``'s collector skips it without needing a name-based
+    filter. That matters because such a filter is purely lexical: a future *concrete* throttle
+    whose name happened to start with an underscore would be dropped from all three #936
+    convention tests while inheriting ``scope = "anon"``, i.e. sharing the
+    ``AnonDefaultThrottle`` bucket (R-60/R-129). The subclasses below supply the real bases.
+
+    ``AnonRateThrottle.get_cache_key`` returns ``None`` (and ninja's
+    ``SimpleRateThrottle.allow_request`` then allows the request unconditionally) as soon as
+    ``request.user.is_authenticated``. That is right for a route that is paired with a
+    ``UserRateThrottle``. It is wrong where the throttle is the only limit and the caller can
+    be signed in without presenting credentials, because ``AuthenticationMiddleware`` sets
+    ``request.user`` from a session cookie. This applies to DOT's protocol views (plain Django
+    views) and to ninja routes with ``auth=None``. A session cookie must not switch rate
+    limiting off, so these throttles key on the client IP.
+
+    ``get_ident`` trusts exactly the last ``X-Forwarded-For`` entry (``NUM_PROXIES = 1``, the
+    one Caddy appends), so the bucket cannot be evaded with a forged header.
+
+    Use the stock ``AnonRateThrottle`` keying only where a ``UserRateThrottle`` covers
+    signed-in callers on the same route.
+    """
+
+    if t.TYPE_CHECKING:
+        # Supplied by the ``SimpleRateThrottle`` each subclass mixes in. Declared for mypy
+        # only — a real base class here is exactly what this mixin must not have.
+        cache_format: str
+        scope: str
+
+        def get_ident(self, request: HttpRequest) -> str | None: ...
+
+    def get_cache_key(self, request: HttpRequest) -> str | None:
+        """Key on the client IP, skipping the authenticated-user short-circuit."""
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
 class AnonDefaultThrottle(DisableableThrottleMixin, AnonRateThrottle):
     """Anonymous user default throttle (150 requests/min).
 
@@ -41,8 +81,8 @@ class AnonDefaultThrottle(DisableableThrottleMixin, AnonRateThrottle):
     rate = "150/min"
 
 
-class MemberRegisterInviteLookupThrottle(DisableableThrottleMixin, AnonRateThrottle):
-    """Register invitation link preview (20 requests/min per client).
+class MemberRegisterInviteLookupThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """Register invitation link preview (20 requests/min per client IP, signed in or not).
 
     Tokens are 256-bit random, so guessing is infeasible; this is defence in depth on an unauthenticated
     token lookup.
@@ -58,15 +98,15 @@ class UserDefaultThrottle(DisableableThrottleMixin, UserRateThrottle):
     rate = "200/min"
 
 
-class AuthThrottle(DisableableThrottleMixin, AnonRateThrottle):
-    """Authentication endpoint throttle (100 requests/min)."""
+class AuthThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """Authentication endpoint throttle (100 requests/min per client IP, signed in or not)."""
 
     scope = "auth"
     rate = "100/min"
 
 
-class MediaValidationThrottle(DisableableThrottleMixin, AnonRateThrottle):
-    """Throttle for media validation endpoint called by Caddy.
+class MediaValidationThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """Throttle for media validation endpoint called by Caddy (per client IP, signed in or not).
 
     This is higher than AuthThrottle because:
     1. Caddy is a single IP making all validation requests
@@ -81,15 +121,15 @@ class MediaValidationThrottle(DisableableThrottleMixin, AnonRateThrottle):
     rate = "1000/min"
 
 
-class UserRegistrationThrottle(DisableableThrottleMixin, AnonRateThrottle):
-    """User registration throttle (100 requests/day)."""
+class UserRegistrationThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """User registration and account-recovery throttle (100 requests/day per client IP, signed in or not)."""
 
     scope = "user_registration"
     rate = "100/day"
 
 
-class ReferralApplicationThrottle(DisableableThrottleMixin, AnonRateThrottle):
-    """Public referral-program applications (10 requests/day per IP)."""
+class ReferralApplicationThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """Public referral-program applications (10 requests/day per client IP, signed in or not)."""
 
     scope = "referral_application"
     rate = "10/day"
@@ -102,8 +142,8 @@ class WriteThrottle(DisableableThrottleMixin, UserRateThrottle):
     rate = "100/min"
 
 
-class GeoThrottle(DisableableThrottleMixin, AnonRateThrottle):
-    """Geolocation endpoint throttle (100 requests/min)."""
+class GeoThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """Geolocation endpoint throttle (100 requests/min per client IP, signed in or not)."""
 
     scope = "geo"
     rate = "100/min"
@@ -188,49 +228,6 @@ class WebhookSecretRotateThrottle(DisableableThrottleMixin, UserRateThrottle):
 
     scope = "webhook_secret_rotate"
     rate = "5/hour"
-
-
-class _IPRateThrottle:
-    """Key every caller by client IP, authenticated or not.
-
-    A **plain keying mixin**: it deliberately inherits neither ``DisableableThrottleMixin`` nor
-    a throttle base, so ``issubclass(cls, DisableableThrottleMixin)`` is False for it and
-    ``common/tests/test_throttling.py``'s collector skips it without needing a name-based
-    filter. That matters because such a filter is purely lexical: a future *concrete* throttle
-    whose name happened to start with an underscore would be dropped from all three #936
-    convention tests while inheriting ``scope = "anon"``, i.e. sharing the
-    ``AnonDefaultThrottle`` bucket (R-60/R-129). The subclasses below supply the real bases.
-
-    ``AnonRateThrottle.get_cache_key`` returns ``None`` — and ninja's
-    ``SimpleRateThrottle.allow_request`` then allows the request unconditionally — as soon as
-    ``request.user.is_authenticated``. That is correct for a ninja controller, where the auth
-    class runs and a ``UserRateThrottle`` takes over. It is NOT correct for DOT's protocol
-    views: those are plain Django views sitting behind ``SessionMiddleware`` and
-    ``AuthenticationMiddleware``, so a mere session cookie makes ``request.user``
-    authenticated and would switch their rate limiting off entirely. Anyone can obtain such a
-    cookie on the API origin (``GOOGLE_SSO_ALLOWABLE_DOMAINS = ["*"]`` with auto-created
-    users), so the exemption is self-service.
-
-    Unauthenticated OAuth clients are the norm on these endpoints and there is no per-user
-    identity to key on before the token is issued, so the client IP is the only honest key.
-    ``get_ident`` trusts exactly the last ``X-Forwarded-For`` entry (``NUM_PROXIES = 1``, the
-    one Caddy appends), so the bucket cannot be evaded with a forged header.
-
-    Deliberately a new base rather than a change to the classes above: every other endpoint in
-    this module wants the stock anonymous-only semantics.
-    """
-
-    if t.TYPE_CHECKING:
-        # Supplied by the ``SimpleRateThrottle`` each subclass mixes in. Declared for mypy
-        # only — a real base class here is exactly what this mixin must not have.
-        cache_format: str
-        scope: str
-
-        def get_ident(self, request: HttpRequest) -> str | None: ...
-
-    def get_cache_key(self, request: HttpRequest) -> str | None:
-        """Key on the client IP, skipping the authenticated-user short-circuit."""
-        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
 
 
 class OAuthTokenThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):

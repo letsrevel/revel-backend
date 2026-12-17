@@ -121,6 +121,17 @@ def reset_unverified_credentials(user: RevelUser, *, password: str | None) -> No
     user.totp_secret = pyotp.random_base32()
     user.credentials_changed_at = user.totp_changed_at = timezone.now()
     user.save(update_fields=["password", "totp_active", "totp_secret", "credentials_changed_at", "totp_changed_at"])
+    revoke_all_credentials(user)
+
+
+def revoke_all_credentials(user: RevelUser) -> None:
+    """End every session and app token of the user and detach the linked Telegram accounts.
+
+    Every recovery and password-change path uses this one helper.
+
+    Args:
+        user: The account to sign out everywhere.
+    """
     blacklist_user_tokens(user)
     user.telegram_users.update(user=None)
 
@@ -593,8 +604,8 @@ def _apply_password_reset(user: RevelUser, token: str, new_password: str, link_e
             convert_guest(user)
 
     blacklist_token(token)
-    # Reset is the account-recovery path — sign out everywhere, apps included (#1020).
-    blacklist_user_tokens(user)
+    # Reset is the account-recovery path: sign out everywhere, apps and linked Telegram accounts included (#1020).
+    revoke_all_credentials(user)
     logger.info("password_reset_completed", user_id=str(user.id))
     return user
 

@@ -15,6 +15,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Editing an OAuth app's name, description, redirect URIs, scopes, homepage or privacy-policy link, or uploading its logo, clears its reviewed badge. This includes a client update through the dynamic registration endpoint.
 - MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) now show a preview before they put seats on sale or add them. Taking seats off sale (`is_active=false`) needs no preview.
 - Markdown: a `class` on a code block is kept only when it has the form `language-<name>`.
+- A password reset and an admin password change now also disconnect linked Telegram accounts, like the other account-recovery paths.
+- Rate limits on sign-in, registration, password reset, referral applications, city lookup and register invitation links now apply per client IP for all clients, also for requests that carry a signed-in browser session.
+- Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. A bulk invitation that would go over the limit is refused, and no invitation is sent.
+- Admin Google sign-in is limited to staff accounts. It no longer creates accounts.
 
 ## [3.20.2] - 2026-12-17
 

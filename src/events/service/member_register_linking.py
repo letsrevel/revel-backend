@@ -20,6 +20,7 @@ import structlog
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -28,6 +29,7 @@ from accounts.models import RevelUser
 from common.utils import get_or_create_with_race_protection
 from events.models import MembershipRecord, MembershipRecordLinkMethod, Organization, OrganizationMember
 from events.service import blacklist_service
+from events.service.invite_budget import charge_cold_invite_budget
 from events.service.user_note_transfer import transfer_record_note
 from events.suppression import is_membership_granted_suppressed, suppress_membership_granted
 from events.utils import format_organization_datetime
@@ -329,6 +331,8 @@ def send_invite(record: MembershipRecord) -> MembershipRecord:
             ),
         )
     try:
+        if not RevelUser.objects.filter(email__iexact=record.email).exists():
+            charge_cold_invite_budget(organization.pk, 1)  # a resend sends a new email, so it counts
         record.invite_token = _new_token()
         record.invited_at = timezone.now()
         record.save(update_fields=["invite_token", "invited_at", "updated_at"])
@@ -337,6 +341,17 @@ def send_invite(record: MembershipRecord) -> MembershipRecord:
         raise
     _dispatch_invite(record)
     return record
+
+
+def _charge_bulk_invites(organization: Organization, records: list[MembershipRecord]) -> None:
+    """Charge the daily budget for the claimed records whose address has no account (one query)."""
+    emails = {r.email.strip().lower() for r in records}
+    with_account = set(
+        RevelUser.objects.annotate(email_lower=Lower("email"))
+        .filter(email_lower__in=emails)
+        .values_list("email_lower", flat=True)
+    )
+    charge_cold_invite_budget(organization.pk, len(emails - with_account))
 
 
 def send_bulk_invites(organization: Organization) -> int:
@@ -367,6 +382,7 @@ def send_bulk_invites(organization: Organization) -> int:
                     record.invite_token = _new_token()
                     record.invited_at = now
                     record.updated_at = now
+            _charge_bulk_invites(organization, records)
             MembershipRecord.objects.bulk_update(records, ["invite_token", "invited_at", "updated_at"])
         except Exception:
             # Nothing committed: free the addresses so a retry is not locked out for the cooldown.

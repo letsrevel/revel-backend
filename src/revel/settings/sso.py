@@ -12,7 +12,10 @@ GOOGLE_SSO_CLIENT_ID = config("GOOGLE_SSO_CLIENT_ID", "fake-id")
 GOOGLE_SSO_CLIENT_SECRET = config("GOOGLE_SSO_CLIENT_SECRET", "fake-secret")
 GOOGLE_SSO_PROJECT_ID = config("GOOGLE_SSO_PROJECT_ID", "fake-project-id")
 
-GOOGLE_SSO_AUTO_CREATE_USERS = True
+# Admin Google sign-in admits an EXISTING, active, staff or superuser account whose Google email is verified.
+# It never creates accounts. The STAFF/SUPERUSER lists below no longer admit anyone on their own.
+GOOGLE_SSO_AUTO_CREATE_USERS = False
+GOOGLE_SSO_PRE_VALIDATE_CALLBACK = "accounts.utils.google_sso.staff_only"
 GOOGLE_SSO_ALWAYS_UPDATE_USER_DATA = True
 
 GOOGLE_SSO_SUPERUSER_LIST = [

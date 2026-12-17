@@ -34,12 +34,13 @@ The access token already issued stays valid until it expires (at most one hour);
 
 ## Revoking every session
 
-Some events end all of a user's sessions, not one lineage. They call `accounts.jwt.blacklist_user_tokens(user)`, which blacklists every outstanding refresh token (including those issued by rotation) and also revokes the OAuth app tokens the user authorized:
+Some events end all of a user's sessions, not one lineage. They call `accounts.jwt.blacklist_user_tokens(user)` (the recovery paths call `accounts.service.account.revoke_all_credentials(user)`, which also detaches linked Telegram accounts), which blacklists every outstanding refresh token (including those issued by rotation) and also revokes the OAuth app tokens the user authorized:
 
 | Event | Where |
 |---|---|
-| Password reset | `accounts/service/account.py` |
+| Password reset (also detaches linked Telegram accounts) | `accounts/service/account.py` |
 | Email change confirmed | `accounts/service/account.py` |
+| Admin password change (also detaches linked Telegram accounts) | `accounts/admin/user.py` |
 | Global ban | `accounts/service/global_ban_service.py` |
 | OIDC adoption of an unverified account | `accounts/service/oidc.py` |
 | Adoption of an unverified account (verifying a contested one, password reset on an unverified one) | `accounts/service/account.py` |

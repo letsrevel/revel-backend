@@ -36,7 +36,6 @@ from accounts.admin.user_extras import (
     IsOrganizationOwnerFilter,
     ReferralCodeInline,
 )
-from accounts.jwt import blacklist_user_tokens
 from accounts.models import (
     DietaryRestriction,
     EmailVerificationReminderTracking,
@@ -47,7 +46,12 @@ from accounts.models import (
     UserDataExport,
     UserDietaryPreference,
 )
-from accounts.service.account import convert_guest, request_password_reset, send_verification_email_for_user
+from accounts.service.account import (
+    convert_guest,
+    request_password_reset,
+    revoke_all_credentials,
+    send_verification_email_for_user,
+)
 from accounts.service.global_ban_service import is_email_globally_banned
 from accounts.service.impersonation import can_impersonate, create_impersonation_request
 from accounts.tasks.gdpr import account_deletion_dispatch
@@ -234,7 +238,8 @@ class RevelUserChangeForm(UserChangeForm):  # type: ignore[type-arg]
 class RevelAdminPasswordChangeForm(AdminPasswordChangeForm):  # type: ignore[type-arg]
     """The admin password change writes only the password, and refuses an erased or deleted account.
 
-    Like a password reset, it sets ``credentials_changed_at`` and ends every session of the account.
+    Like a password reset, it sets ``credentials_changed_at``, ends every session of the account
+    and detaches its linked Telegram accounts.
     The view loads the account before the post is checked, so the instance can be stale: a full save would
     write back every other field, for example the personal data that an erasure removed meanwhile.
     ``user_change_password`` runs the check and the save in one transaction, under the row lock. The error
@@ -254,7 +259,7 @@ class RevelAdminPasswordChangeForm(AdminPasswordChangeForm):  # type: ignore[typ
         if commit:
             user.credentials_changed_at = timezone.now()
             user.save(update_fields=["password", "credentials_changed_at"])
-            blacklist_user_tokens(user)
+            revoke_all_credentials(user)
         return user
 
 

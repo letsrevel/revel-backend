@@ -19,6 +19,7 @@ from ninja_jwt.tokens import RefreshToken
 from accounts.admin.user import RevelUserAdmin
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.tests.test_convert_guest_admin import _change_form_post_data
+from telegram.models import TelegramUser
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("no_manifest_storage")]
 
@@ -85,6 +86,17 @@ class TestPasswordChange:
         assert changed.credentials_changed_at is not None
         assert changed.credentials_changed_at >= before
         assert BlacklistedToken.objects.filter(token__user=person).count() == 1
+
+    def test_it_detaches_linked_telegram_accounts(self, admin_client: Client, person: RevelUser) -> None:
+        TelegramUser.objects.create(telegram_id=7002, user=person)
+
+        response = admin_client.post(
+            reverse("admin:auth_user_password_change", args=[person.pk]),
+            {"usable_password": "true", "password1": NEW_PASSWORD, "password2": NEW_PASSWORD},
+        )
+
+        assert response.status_code == 302
+        assert TelegramUser.objects.filter(telegram_id=7002, user__isnull=True).exists()
 
     def test_disabling_password_sign_in_also_ends_the_sessions(self, admin_client: Client, person: RevelUser) -> None:
         RefreshToken.for_user(person)

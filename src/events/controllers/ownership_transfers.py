@@ -48,7 +48,7 @@ class OwnershipTransfersController(UserAwareController):
         url_name="preview_ownership_transfer_offer",
         response={200: schema.OwnershipTransferOfferSchema, **ERRORS},
         auth=None,
-        throttle=AnonDefaultThrottle(),
+        throttle=[AnonDefaultThrottle(), UserDefaultThrottle()],
     )
     def preview_offer(self, payload: schema.OwnershipTransferTokenSchema) -> models.OrganizationOwnershipTransfer:
         """Show what an offer link is for. The link stays valid.
