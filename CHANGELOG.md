@@ -12,6 +12,8 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - API: bad input now answers 4xx instead of 500. This covers a `null` in the dietary-preference and notification-preference PATCH bodies, a time zone on `digest_send_time`, a UTC offset the database cannot store in a date query parameter, a malformed multipart body, and a `can_retake_after` of a type that is neither a number nor an ISO 8601 duration. Those preference fields are no longer nullable in the OpenAPI schema.
+- Staff permissions: a per-event permission override now applies on every path that acts on one event. This covers the event-admin routes, potluck management, polls of an event, and the Telegram Accept and Reject buttons of an invitation request. Actions on the organization or a series still use the default permissions (#1917).
+- Staff notices: the series pass purchase and cancellation notices go to staff who have `manage_tickets` on every event the pass covers (#1918).
 
 ## [3.21.0] - 2026-12-17
 

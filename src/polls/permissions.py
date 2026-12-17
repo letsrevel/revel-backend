@@ -35,7 +35,7 @@ class PollPermission(PermissionMapPermission):
     ) -> bool:
         """Return True iff ``request.user`` has ``self.action`` on the poll's organization."""
         scope_allows(request, self.action)
-        return obj.organization.has_org_permission(t.cast(UUID, request.user.id), self.action)
+        return obj.organization.has_org_permission(t.cast(UUID, request.user.id), self.action, event_id=obj.event_id)
 
 
 class IsPollOrganizationOwner(RootPermission):

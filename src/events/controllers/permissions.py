@@ -123,7 +123,7 @@ class EventPermission(PermissionMapPermission):
     ) -> bool:
         """Can edit event."""
         scope_allows(request, self.action)
-        return obj.organization.has_org_permission(t.cast(UUID, request.user.id), self.action)
+        return obj.organization.has_org_permission(t.cast(UUID, request.user.id), self.action, event_id=obj.id)
 
 
 class OrganizationPermission(PermissionMapPermission):
@@ -238,7 +238,9 @@ class ManagePotluckPermission(RootPermission):
         scope_allows(request, self.action)
         if obj.created_by_id == request.user.id:
             return True
-        return obj.event.organization.has_org_permission(t.cast(UUID, request.user.id), self.action)
+        return obj.event.organization.has_org_permission(
+            t.cast(UUID, request.user.id), self.action, event_id=obj.event_id
+        )
 
 
 class PotluckItemPermission(RootPermission):

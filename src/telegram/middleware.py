@@ -23,6 +23,7 @@ logger = structlog.get_logger(__name__)
 class _StaffPermissionConfig:
     resolve: t.Callable[[uuid.UUID], t.Awaitable[django_models.Model | None]]
     get_organization: t.Callable[[t.Any], Organization]
+    get_event_id: t.Callable[[t.Any], uuid.UUID | None]
     deny_message: str
 
 
@@ -38,24 +39,31 @@ _STAFF_PERMISSION_CONFIGS: dict[str, _StaffPermissionConfig] = {
     "invitation_request": _StaffPermissionConfig(
         resolve=_resolve_invitation_request,
         get_organization=lambda r: r.event.organization,
+        get_event_id=lambda r: r.event_id,
         deny_message="You no longer have permission to manage invitations.",
     ),
     "whitelist_request": _StaffPermissionConfig(
         resolve=_resolve_whitelist_request,
         get_organization=lambda r: r.organization,
+        get_event_id=lambda r: None,
         deny_message="You no longer have permission to manage members.",
     ),
 }
 
 
-async def _check_staff_permission(user: RevelUser, organization: Organization, action: str) -> bool:
-    """Check if a user has a specific staff permission on an organization."""
+async def _check_staff_permission(
+    user: RevelUser, organization: Organization, action: str, event_id: uuid.UUID | None = None
+) -> bool:
+    """Check if a user has a specific staff permission on an organization.
+
+    With ``event_id``, a non-empty override of the staff member for that event decides.
+    """
     if organization.owner_id == user.id:
         return True
     staff = await OrganizationStaff.objects.filter(organization=organization, user=user).afirst()
     if staff is None:
         return False
-    return staff.has_permission(action)
+    return staff.has_permission(action, str(event_id) if event_id else None)
 
 
 class TelegramUserMiddleware(BaseMiddleware):
@@ -197,7 +205,7 @@ class AuthorizationMiddleware(BaseMiddleware):
             return False
 
         organization = config.get_organization(entity)
-        if not await _check_staff_permission(user, organization, staff_permission):
+        if not await _check_staff_permission(user, organization, staff_permission, config.get_event_id(entity)):
             await event.answer(f"❌ {config.deny_message}", show_alert=True)
             return False
 

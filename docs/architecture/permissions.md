@@ -202,7 +202,7 @@ The JSON stored on `OrganizationStaff.permissions` looks like:
 ```
 
 !!! tip "Per-event override resolution"
-    When checking a permission, `OrganizationStaff.has_permission(permission, event_id)` first looks in `event_overrides[event_id]`. If found, it uses that map. Otherwise, it falls back to `default`.
+    When checking a permission, `OrganizationStaff.has_permission(permission, event_id)` first looks in `event_overrides[event_id]`. If that map is not empty, it replaces `default` for the event: a permission that it does not list is denied. Otherwise, it falls back to `default`. The keys are event ids as strings; `Organization.has_org_permission(user_id, action, event_id)` takes a `UUID` and converts it.
 
     ```python
     def has_permission(self, permission: str, event_id: str | None = None) -> bool:
@@ -229,10 +229,23 @@ notification only when they hold its required permission:
   payments and its stored event, and the staff member needs the permission on each. The owner gets every document.
 - For an organization-wide notification, the `default` map decides.
 - RSVP notifications need `invite_to_event`. Follower notifications need `manage_members`.
+- Series pass purchase and cancellation notices go to staff who hold `manage_tickets` on every
+  event the pass covers (`SeriesPass.covered_tier_links()`: a cancelled event is not covered, #1918).
+  A pass that covers no event follows the `default` map.
 
-!!! note
-    The event-admin routes do not yet apply event overrides (#1917). Series pass purchase and
-    cancellation notices still use the `default` map; #1918 decides how overrides apply to them.
+### Where event overrides apply
+
+The effective permission for the event (override first, then `default`; the owner is always allowed)
+decides on every path that acts on one event (#1917):
+
+- The event-admin routes: `EventPermission` and `ManagePotluckPermission` pass the event id, and so do
+  the inline checks (the refund on cancel, the private note on a ticket).
+- `PollPermission` for a poll of an event. A poll of the organization uses the `default` map.
+- The Telegram Accept and Reject buttons of an invitation request.
+
+Actions on the organization or a series use the `default` map: `OrganizationPermission`,
+`EventSeriesPermission`, `QuestionnairePermission`, the series pass links, and `CanDuplicateEvent`
+(a duplicate is a new event, so it needs `create_event` on the organization).
 
 ## Permission Classes
 

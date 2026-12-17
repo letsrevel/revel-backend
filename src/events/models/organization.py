@@ -611,16 +611,17 @@ class Organization(
         """Check if user is the organization owner or a staff member."""
         return self.owner_id == user.id or OrganizationStaff.objects.filter(organization=self, user_id=user.id).exists()
 
-    def has_org_permission(self, user_id: UUID, action: str) -> bool:
+    def has_org_permission(self, user_id: UUID, action: str, event_id: UUID | None = None) -> bool:
         """Check if user has a specific permission on this organization.
 
-        Owners implicitly have all permissions. Staff members are checked
-        against their permission map for the given action.
+        The owner is always allowed. A staff member is checked against the default permission map.
+        With ``event_id``, a non-empty override of the staff member for that event decides instead
+        (a permission missing from it is denied). Override keys are strings, so the id is converted here.
         """
         if self.owner_id == user_id:
             return True
         if staff := OrganizationStaff.objects.filter(organization=self, user_id=user_id).first():
-            return staff.has_permission(action)
+            return staff.has_permission(action, str(event_id) if event_id else None)
         return False
 
 
