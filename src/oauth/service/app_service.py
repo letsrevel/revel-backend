@@ -113,7 +113,9 @@ def update_app(app: OAuthApplication, data: dict[str, t.Any]) -> OAuthApplicatio
     reverify = any(f in fields and fields[f] != getattr(app, f) for f in VERIFIED_RESET_FIELDS)
     for field, value in fields.items():
         setattr(app, field, value)
-    if reverify and app.verified:
+    # Written even when the loaded row says ``False``: an operator may have verified the app since the
+    # read, and a partial save does not rewrite columns it does not name.
+    if reverify:
         app.verified = False
         fields["verified"] = False
     app.full_clean()

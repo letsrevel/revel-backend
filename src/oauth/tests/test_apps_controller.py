@@ -17,6 +17,7 @@ from accounts.models import RevelUser
 from common.models import FileUploadAudit
 from oauth import schema
 from oauth.models import OAuthApplication
+from oauth.service import app_service
 from oauth.tests.test_auth_class import make_access_token
 from oauth.tests.test_token_service import make_token_pair
 
@@ -440,4 +441,14 @@ def test_a_logo_upload_clears_verified(session_client: Client, png_bytes: bytes)
     data = _verified_app(session_client)
     logo = SimpleUploadedFile(name="logo.png", content=png_bytes, content_type="image/png")
     assert session_client.post(f"/api/oauth/apps/{data['id']}/logo", data={"logo": logo}).status_code == 200
+    assert OAuthApplication.objects.get(pk=data["id"]).verified is False
+
+
+def test_an_edit_clears_verified_set_after_the_app_was_loaded(session_client: Client) -> None:
+    """An operator verifies the app between the PATCH's read and its save: the stale copy says unverified."""
+    data = create_app(session_client)
+    stale = OAuthApplication.objects.get(pk=data["id"])
+    assert stale.verified is False
+    OAuthApplication.objects.filter(pk=data["id"]).update(verified=True)
+    app_service.update_app(stale, {"name": "Another name"})
     assert OAuthApplication.objects.get(pk=data["id"]).verified is False
