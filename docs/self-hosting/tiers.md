@@ -190,6 +190,25 @@ every signup). `GET /api/version` exposes the site key so the frontend renders t
 | `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | `30` | A refresh token presented again within this window after its rotation gets one fresh pair (`0` is strict, no grace) |
 | `VERIFY_TOKEN_LIFETIME_MINUTES` | `15` | Validity of emailed verification and reset links |
 
+### Admin Google sign-in
+
+The Django admin page can offer "Sign in with Google" (`GOOGLE_SSO_*`). It admits only an
+existing, active staff or superuser account whose Google email is verified. The email match ignores
+case. Every other Google account is refused.
+
+- Google sign-in never creates accounts.
+- `GOOGLE_SSO_STAFF_LIST` and `GOOGLE_SSO_SUPERUSER_LIST` admit nobody on their own, and they do not
+  promote an account at sign-in. Give staff or superuser rights in the admin, or with the commands below.
+- `GOOGLE_SSO_ALWAYS_UPDATE_USER_DATA` has no effect, because the account must already exist.
+
+**Upgrade note.** Before you upgrade, make sure that every person who signs in to the admin with
+Google already has an active staff or superuser account with the same email. To create the first
+admin, run the bootstrap command (or the stock `createsuperuser`), then sign in with Google:
+
+```bash
+docker compose exec web python manage.py bootstrap_admin
+```
+
 ### Admin alerts
 
 | Variable | Default | Purpose |

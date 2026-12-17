@@ -18,7 +18,8 @@ Release authors: a release that the previous release's code cannot run against n
 - A password reset and an admin password change now also disconnect linked Telegram accounts, like the other account-recovery paths.
 - Rate limits on sign-in, registration, password reset, verification resend, referral applications, city lookup, register invitation links and media validation now apply per client IP for all clients, also for requests that carry a signed-in browser session.
 - Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. "Invite all" sends up to the daily invitation limit; the rest are sent on later runs.
-- Admin Google sign-in is limited to staff accounts. It no longer creates accounts.
+- Admin Google sign-in is limited to staff accounts. Only an existing, active staff or superuser account whose Google email is verified can sign in. Google sign-in no longer creates accounts. `GOOGLE_SSO_STAFF_LIST` and `GOOGLE_SSO_SUPERUSER_LIST` no longer create or promote accounts on their own.
+  **Operators, before you upgrade:** make sure that every admin who signs in with Google already has an active staff or superuser account with the same email. Create a missing one with `python manage.py bootstrap_admin` (or `createsuperuser`), then sign in with Google. See [Admin Google sign-in](docs/self-hosting/tiers.md#admin-google-sign-in).
 
 ## [3.20.2] - 2026-12-17
 

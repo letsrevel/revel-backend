@@ -21,9 +21,7 @@ GOOGLE_SSO_PRE_VALIDATE_CALLBACK = "accounts.utils.google_sso.staff_only"
 GOOGLE_SSO_ALWAYS_UPDATE_USER_DATA = True
 
 GOOGLE_SSO_SUPERUSER_LIST = [
-    _email
-    for _email in config("GOOGLE_SSO_SUPERUSER_LIST", cast=Csv(), default="me@kbiagiodistefano.io,")
-    if "@" in _email
+    _email for _email in config("GOOGLE_SSO_SUPERUSER_LIST", cast=Csv(), default="me@example.com,") if "@" in _email
 ]
 _GOOGLE_SSO_STAFF_LIST = [_email for _email in config("GOOGLE_SSO_STAFF_LIST", cast=Csv(), default="") if "@" in _email]
 GOOGLE_SSO_STAFF_LIST = GOOGLE_SSO_SUPERUSER_LIST + _GOOGLE_SSO_STAFF_LIST
