@@ -9,17 +9,24 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.20.3] - 2026-12-17
+
 ### Changed
 
-- OAuth: a `prompt=none` request with no prior grant now gets the error redirect only for reviewed apps and for apps an operator marked to skip the consent screen. Other apps get a 400 on the Revel page, with no redirect. An app that has a prior grant still gets the silent code redirect.
-- Editing an OAuth app's name, description, redirect URIs, scopes, homepage or privacy-policy link, or uploading its logo, clears its reviewed badge. This includes a client update through the dynamic registration endpoint.
-- MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) now show a preview before they put seats on sale or add them. Taking seats off sale (`is_active=false`) needs no preview.
-- Markdown: a `class` on a code block is kept only when it has the form `language-<name>`.
-- A password reset and an admin password change now also disconnect linked Telegram accounts, like the other account-recovery paths.
-- Rate limits on sign-in, registration, password reset, verification resend, referral applications, city lookup, register invitation links and media validation now apply per client IP for all clients, also for requests that carry a signed-in browser session.
-- Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. "Invite all" sends up to the daily invitation limit; the rest are sent on later runs.
-- Admin Google sign-in is limited to staff accounts. Only an existing, active staff or superuser account whose Google email is verified can sign in. Google sign-in no longer creates accounts. `GOOGLE_SSO_STAFF_LIST` and `GOOGLE_SSO_SUPERUSER_LIST` no longer create or promote accounts on their own.
+- OAuth: a `prompt=none` request with no prior grant now gets the error redirect only for reviewed apps and for apps an operator marked to skip the consent screen. Other apps get a 400 on the Revel page, with no redirect. An app that has a prior grant still gets the silent code redirect. (#1932)
+- Editing an OAuth app's name, description, redirect URIs, scopes, homepage or privacy-policy link, or uploading its logo, clears its reviewed badge. This includes a client update through the dynamic registration endpoint. (#1932)
+- MCP: the venue seat tools (`create_venue_seats`, `update_venue_seats`, `update_venue_seat`) now show a preview before they put seats on sale or add them. Taking seats off sale (`is_active=false`) needs no preview. (#1932)
+- Markdown: a `class` on a code block is kept only when it has the form `language-<name>`. (#1932)
+- A password reset and an admin password change now also disconnect linked Telegram accounts, like the other account-recovery paths. (#1934)
+- Rate limits on sign-in, registration, password reset, verification resend, referral applications, city lookup, register invitation links and media validation now apply per client IP for all clients, also for requests that carry a signed-in browser session. (#1934)
+- Member-register invitations now share the organization's daily limit of invitation emails to people without a Revel account with event invitations. "Invite all" sends up to the daily invitation limit; the rest are sent on later runs. (#1934)
+- Admin Google sign-in is limited to staff accounts. Only an existing, active staff or superuser account whose Google email is verified can sign in. Google sign-in no longer creates accounts. `GOOGLE_SSO_STAFF_LIST` and `GOOGLE_SSO_SUPERUSER_LIST` no longer create or promote accounts on their own. (#1934)
   **Operators, before you upgrade:** make sure that every admin who signs in with Google already has an active staff or superuser account with the same email. Create a missing one with `python manage.py bootstrap_admin` (or `createsuperuser`), then sign in with Google. See [Admin Google sign-in](docs/self-hosting/tiers.md#admin-google-sign-in).
+
+### Deployment
+
+- This release adds no migration. Deploy order is free.
+- **Operators, before you upgrade:** every admin who signs in with Google needs an existing, active staff or superuser account with the same email (see the admin Google sign-in entry above).
 
 ## [3.20.2] - 2026-12-17
 
