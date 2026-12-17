@@ -2,7 +2,7 @@
 
 import typing as t
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
@@ -27,9 +27,13 @@ def _spent(organization: Organization) -> t.Any:
 
 
 @pytest.fixture(autouse=True)
-def _no_dispatch() -> t.Generator[None]:
-    with patch.object(linking, "_dispatch_invite"):
-        yield
+def dispatch() -> t.Generator[MagicMock]:
+    with patch.object(linking, "_dispatch_invite") as mock:
+        yield mock
+
+
+def _dispatched(dispatch: MagicMock) -> list[str]:
+    return sorted(call.args[0].email for call in dispatch.call_args_list)
 
 
 def test_single_invite_over_budget_is_refused_and_slot_released(
@@ -85,7 +89,11 @@ def _slot_free(organization: Organization, email: str) -> bool:
 
 
 def test_bulk_over_budget_sends_the_part_that_fits_in_register_order(
-    settings: t.Any, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+    settings: t.Any,
+    organization: Organization,
+    make_record: RecordFactory,
+    claimant: RevelUser,
+    dispatch: MagicMock,
 ) -> None:
     settings.PENDING_INVITATION_DAILY_CAP = 2
     now = timezone.now()
@@ -96,6 +104,7 @@ def test_bulk_over_budget_sends_the_part_that_fits_in_register_order(
     assert linking.send_bulk_invites(organization) == 3
 
     assert _invited(organization) == sorted(["x1@example.com", "x2@example.com", claimant.email.upper()])
+    assert _dispatched(dispatch) == _invited(organization)
     third = MembershipRecord.objects.get(organization=organization, email="x3@example.com")
     assert third.invite_token is None and third.invited_at is None
     assert _slot_free(organization, "x3@example.com")
@@ -138,14 +147,21 @@ def test_bulk_with_no_budget_and_only_cold_records_is_refused(
 
 
 def test_bulk_with_no_budget_still_invites_account_holders(
-    settings: t.Any, organization: Organization, make_record: RecordFactory, claimant: RevelUser
+    settings: t.Any,
+    organization: Organization,
+    make_record: RecordFactory,
+    claimant: RevelUser,
+    dispatch: MagicMock,
 ) -> None:
     settings.PENDING_INVITATION_DAILY_CAP = 1
     linking.send_invite(make_record(email="used@example.com"))
     make_record(email=claimant.email.upper())
     make_record(email="cold@example.com")
+    dispatch.reset_mock()
 
     assert linking.send_bulk_invites(organization) == 1
+
+    assert _dispatched(dispatch) == [claimant.email.upper()]
 
     assert _invited(organization) == sorted(["used@example.com", claimant.email.upper()])
     assert _slot_free(organization, "cold@example.com")
