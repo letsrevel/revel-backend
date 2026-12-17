@@ -931,6 +931,11 @@ class TestBanSelectedUsersAction:
         variant = RevelUser.objects.create_user(
             username=f"{local}+v@{domain}", email=f"{local}+v@{domain}", password="pw-123456!x"
         )
+        requested_at = timezone.now() - timedelta(days=2)
+        leaving = RevelUser.objects.create_user(
+            username=f"{local}+d@{domain}", email=f"{local}+d@{domain}", password="pw-123456!x", is_active=False
+        )
+        RevelUser.objects.filter(pk=leaving.pk).update(deletion_requested_at=requested_at)
 
         response = admin_client.post(
             reverse("admin:accounts_reveluser_changelist"),
@@ -940,6 +945,9 @@ class TestBanSelectedUsersAction:
         assert response.status_code == 302
         variant.refresh_from_db()
         assert variant.is_active is False
+        # No deletion side effect: an inactive account with a pending deletion keeps its mark.
+        leaving.refresh_from_db()
+        assert leaving.deletion_requested_at == requested_at
 
 
 class TestBanWithoutAnAccountLogsNoValue:

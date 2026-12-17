@@ -52,7 +52,7 @@ from accounts.service.account import (
     revoke_all_credentials,
     send_verification_email_for_user,
 )
-from accounts.service.global_ban_service import is_email_globally_banned, process_email_ban
+from accounts.service.global_ban_service import is_email_globally_banned, reapply_email_ban
 from accounts.service.impersonation import can_impersonate, create_impersonation_request
 from accounts.tasks.gdpr import account_deletion_dispatch
 from accounts.utils.email_normalization import normalize_email_for_matching
@@ -696,7 +696,7 @@ class RevelUserAdmin(UserAdmin, ModelAdmin):  # type: ignore[type-arg,misc]
                 banned_count += 1
                 continue
             # The ban exists: apply it again, since other spellings of the address may still be active.
-            process_email_ban(ban)
+            reapply_email_ban(ban)
             if target_user.is_active:
                 banned_count += 1
             else:
