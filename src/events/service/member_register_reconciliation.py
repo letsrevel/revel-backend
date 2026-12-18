@@ -182,6 +182,7 @@ def _lock_survivor_account(survivor: MembershipRecord) -> None:
     """
     if survivor.user_id is not None:
         RevelUser.objects.select_for_update(no_key=True).filter(pk=survivor.user_id).first()
+        member_register_subscriptions.lock_register_transfer(survivor.organization_id, survivor.user_id)
 
 
 def _check_merge_state(survivor: MembershipRecord, absorbed: MembershipRecord, locked_user_id: UUID | None) -> None:

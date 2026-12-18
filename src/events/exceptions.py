@@ -418,3 +418,7 @@ class OrgVisibilityBelowLiveEventsError(Exception):
         super().__init__(required_min)
         self.required_min = required_min
         self.blocking_events = blocking_events
+
+
+class SubscriptionTransferCollisionError(Exception):
+    """A register transfer would give the account a second live subscription (#1950). Mapped to HTTP 409."""

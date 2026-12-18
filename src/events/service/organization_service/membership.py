@@ -238,6 +238,7 @@ def _link_register_entry_to_applicant(
     # User -> subscriptions -> member -> record (#1874): the account first, as ``link_record`` does, so a subscribe
     # for the applicant (it holds this row while it inserts) is serialized with the transfer below.
     RevelUser.objects.select_for_update(no_key=True).filter(pk=applicant.pk).first()
+    member_register_subscriptions.lock_register_transfer(record.organization_id, applicant.pk)
     first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
     list(
         OrganizationMember.objects.select_for_update(of=("self",)).filter(

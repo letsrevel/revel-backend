@@ -63,6 +63,7 @@ from events.exceptions import (
     StripeRefundFailed,
     SubscriptionActivationPendingError,
     SubscriptionPlanChangeRefusedError,
+    SubscriptionTransferCollisionError,
     TicketAlreadyCancelledError,
     TicketTierHasTicketsError,
     TooManyItemsError,
@@ -371,6 +372,9 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # Checkout already paid, activation webhooks in flight → 409 with a stable
     # ``code`` the frontend keys on (the translated ``detail`` is unmatchable).
     SubscriptionActivationPendingError: handle_subscription_activation_pending_error,
+    SubscriptionTransferCollisionError: make_static_handler(
+        409, _("This account got a live subscription in the meantime; reload and try again.")
+    ),
     TooManyItemsError: make_static_handler(400, _("You have created too many items.")),
     # Typed ``already_member`` code for the frontend (same ``detail`` as before).
     AlreadyMemberError: handle_already_member_error,

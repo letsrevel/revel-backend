@@ -261,20 +261,19 @@ class TestPayments:
 
 
 class TestCreateSubscriptionLocks:
-    def test_the_account_row_is_the_first_lock(
+    def test_the_advisory_lock_precedes_every_row_lock(
         self, plan: MembershipSubscriptionPlan, accountless: MembershipSubscription
     ) -> None:
-        """Lock order user -> subscription -> member -> record: the first FOR UPDATE is on the account.
-
-        The organization has a live account-less subscription, so a transfer could race the create.
-        """
+        """The register-transfer advisory lock (#1950) comes before the first row lock, with or without a transfer."""
         user = RevelUser.objects.create_user(username="locker", email="locker@example.com", password="x")
 
         with CaptureQueriesContext(connection) as queries:
             subscription_lifecycle.create_subscription(plan, user)
 
-        locks = [q["sql"] for q in queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
-        assert re.search(r'FROM "accounts_reveluser".* FOR NO KEY UPDATE', locks[0])
+        sqls = [q["sql"] for q in queries]
+        advisory = next(i for i, sql in enumerate(sqls) if "pg_advisory_xact_lock" in sql)
+        row_locks = [i for i, sql in enumerate(sqls) if "FOR NO KEY UPDATE" in sql or "FOR UPDATE" in sql]
+        assert all(advisory < i for i in row_locks)
 
     def test_no_account_lock_without_a_live_accountless_subscription(self, plan: MembershipSubscriptionPlan) -> None:
         """Nothing can be moved to the account, so no account lock is held (it would span Stripe calls)."""

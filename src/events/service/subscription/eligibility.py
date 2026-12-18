@@ -14,6 +14,8 @@ Lives apart from ``subscription.lifecycle`` / ``subscription.stripe.checkout`` s
 neither money module grows a dependency on ``membership_manager``.
 """
 
+from django.db import transaction
+
 from accounts.models import RevelUser
 from events.exceptions import AlreadyMemberError
 from events.models import (
@@ -24,7 +26,7 @@ from events.models import (
 )
 from events.service.membership_manager import MembershipApplicationIneligibleError, MembershipEligibilityService
 from events.service.membership_manager.enums import MembershipReasonCode
-from events.service.subscription.core import create_subscription
+from events.service.subscription.core import create_subscription, lock_register_transfer
 from events.service.subscription.offline import open_offline_subscription
 from events.service.subscription.stripe import checkout as stripe_checkout
 from events.utils.membership_access import active_member_refused_plan
@@ -88,6 +90,7 @@ def _refuse_active_member(plan: MembershipSubscriptionPlan, user: RevelUser) -> 
         raise AlreadyMemberError
 
 
+@transaction.atomic
 def subscribe_to_plan(plan: MembershipSubscriptionPlan, user: RevelUser) -> tuple[MembershipSubscription, str | None]:
     """Gate-checked ``/subscribe`` workflow: eligibility, activation, application link.
 
@@ -117,6 +120,20 @@ def subscribe_to_plan(plan: MembershipSubscriptionPlan, user: RevelUser) -> tupl
         The local subscription row and the hosted Checkout URL — ``None`` for a
         FREE plan (already ACTIVE) or an OFFLINE plan (PENDING until paid).
     """
+    # The gate reads the owner of the application's subscription (``_approval_moved_with_subscription``): lock that
+    # row first, so a concurrent hand-back cannot change it between the gate and the write (#1950). The eligibility
+    # service loads the application only after the lock, so it sees the committed owner.
+    organization_id = plan.tier.organization_id
+    lock_register_transfer(organization_id, user.pk)
+    list(
+        MembershipSubscription.objects.select_for_update(of=("self",))
+        .filter(
+            pk__in=OrganizationMembershipRequest.objects.filter(
+                organization_id=organization_id, user=user, tier_id=plan.tier_id, subscription__isnull=False
+            ).values("subscription_id")
+        )
+        .order_by("pk")
+    )
     _refuse_active_member(plan, user)
     eligibility_service = _ensure_plan_eligibility(user, plan)
     application = eligibility_service.current_application

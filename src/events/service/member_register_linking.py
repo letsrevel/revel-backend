@@ -148,6 +148,7 @@ def link_record(
         # NO KEY UPDATE: a plain FOR UPDATE would conflict with the KEY SHARE lock that inserting a record
         # or access row referencing this user takes on it (FK check), deadlocking against concurrent inserts.
         user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+        member_register_subscriptions.lock_register_transfer(record.organization_id, user.pk)
         # Subscription after user, before member and record (#1874): the entry's account-less ones and the user's.
         first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, user.pk)
         member = (

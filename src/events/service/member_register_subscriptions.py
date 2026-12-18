@@ -13,13 +13,32 @@ import typing as t
 from datetime import datetime
 from uuid import UUID
 
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from events.exceptions import SubscriptionTransferCollisionError
 from events.models import MembershipPayment, MembershipRecord, MembershipSubscription
+
+_REGISTER_TRANSFER_LOCK_CLASS = 7_314_004
+
+
+def lock_register_transfer(organization_id: UUID, user_id: UUID) -> None:
+    """Take the transaction-scoped advisory lock for one (organization, account) pair (#1950).
+
+    It serializes a create and a transfer of a live subscription for the same (organization, account), so the
+    one-live-subscription unique index is never the arbiter. It does not block writes to the account row.
+    Order position: after the account row lock (where a path takes one), before subscription locks. A hash
+    collision only serializes two unrelated pairs. Must be called inside a transaction.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+            [_REGISTER_TRANSFER_LOCK_CLASS, f"{organization_id}:{user_id}"],
+        )
 
 
 def held_member_after_link() -> bool | None:
@@ -193,11 +212,17 @@ def _save_owner(
 def transfer_to_account(record: MembershipRecord, user: RevelUser, subs: list[MembershipSubscription]) -> int:
     """Move the account-less subscriptions of ``record`` found in the locked ``subs`` to ``user``.
 
-    ``record`` stays set on each row (origin). Returns how many moved. The caller already refused a collision.
+    ``record`` stays set on each row (origin). Returns how many moved. The caller already refused a collision;
+    a live subscription that still got in raises :class:`SubscriptionTransferCollisionError` (#1950), which the
+    callers' atomic blocks roll back in full.
     """
     moved = [s for s in subs if s.user_id is None and s.record_id == record.pk]
     for sub in moved:
-        _save_owner(sub, user=user, held_member=held_member_after_link())
+        try:
+            with transaction.atomic():
+                _save_owner(sub, user=user, held_member=held_member_after_link())
+        except (IntegrityError, ValidationError) as exc:
+            raise SubscriptionTransferCollisionError(str(exc)) from exc
     return len(moved)
 
 

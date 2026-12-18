@@ -237,6 +237,44 @@ class SubscriptionReminderCounters(t.TypedDict):
     sent: int
 
 
+_STRANDED_REMINDER_MIN_AGE = datetime.timedelta(minutes=15)
+_STRANDED_REMINDER_MAX_AGE = datetime.timedelta(hours=48)
+
+
+def _redispatch_stranded_reminders() -> int:
+    """Queue again the renewal reminders whose first enqueue failed.
+
+    The notification and the period stamp commit together. If the ``on_commit`` enqueue then fails
+    (broker error), the notification has no ``NotificationDelivery`` row and nothing retries it.
+    ``dispatch_notification`` creates the delivery rows with ``get_or_create``, so queuing it again is safe.
+
+    # ponytail: scoped to this notification type because other code may create notifications that are not
+    # meant to be dispatched. A generic outbox is the upgrade path. A user with every channel off gets no
+    # delivery row, so that user's reminder is queued once per run inside the 48 h window.
+
+    Returns:
+        The number of notifications queued again.
+    """
+    from notifications.enums import NotificationType
+    from notifications.models import Notification
+    from notifications.tasks import dispatch_notification
+
+    now = timezone.now()
+    ids = list(
+        Notification.objects.filter(
+            notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
+            created_at__gte=now - _STRANDED_REMINDER_MAX_AGE,
+            created_at__lte=now - _STRANDED_REMINDER_MIN_AGE,
+            deliveries__isnull=True,
+        ).values_list("id", flat=True)
+    )
+    for notification_id in ids:
+        dispatch_notification.delay(str(notification_id))
+    if ids:
+        logger.info("subscription_renewal_reminders_redispatched", count=len(ids))
+    return len(ids)
+
+
 @shared_task(name="events.send_subscription_renewal_reminders")
 def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
     """Fire SUBSCRIPTION_RENEWAL_REMINDER for subscriptions renewing in REMINDER_DAYS.
@@ -254,9 +292,10 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
     stamped in one transaction that holds the row lock, so a row whose owner changed after
     the snapshot (a hand-back to its register entry, #1874) is skipped and its former owner
     gets no reminder. The send is queued when that transaction commits. An error for one row is
-    logged and the run goes on: a database error rolls the row back (the next run retries it); a
-    broker error on the enqueue comes after the commit, so that period's reminder is lost. After a missed
-    day, the next run sends the reminder, as long as the period has not ended.
+    logged and the run goes on: a database error rolls the row back (the next run retries it). A
+    broker error on the enqueue comes after the commit. The reminder notification is then stored with no
+    delivery record, and the start of the next run queues it again (see ``_redispatch_stranded_reminders``).
+    After a missed day, the next run sends the reminder, as long as the period has not ended.
 
     Returns:
         Counters dict: {"sent": N}.
@@ -266,6 +305,8 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
     from events.utils.subscription_periods import REMINDER_DAYS
     from notifications.enums import NotificationType
     from notifications.signals import notification_requested
+
+    _redispatch_stranded_reminders()
 
     # localdate(), not now().date(): the ``__date`` lookup below renders as
     # ``current_period_end AT TIME ZONE <settings.TIME_ZONE>)::date``, so the
@@ -337,7 +378,8 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
                 MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=sub.current_period_end)
         except Exception:
             # One row's error must not stop the run. A broker error from the on_commit enqueue is raised after the
-            # commit (the row is stamped, that reminder is lost); a database error has rolled the row back.
+            # commit (the row is stamped; the next run's recovery sweep queues that reminder again); a database
+            # error has rolled the row back.
             logger.exception("subscription_renewal_reminder_failed", subscription_id=str(sub.pk))
             continue
         sent += 1

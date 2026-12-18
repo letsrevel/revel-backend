@@ -13,7 +13,6 @@ import dataclasses
 import datetime
 from contextlib import nullcontext
 from decimal import Decimal
-from uuid import UUID
 
 import structlog
 from django.db import transaction
@@ -35,6 +34,7 @@ from events.models import (
 from events.service import member_register_service
 from events.service.blacklist_service import check_user_hard_blacklisted
 from events.service.member_register_linking import notify_membership_granted
+from events.service.member_register_subscriptions import lock_register_transfer
 from events.service.subscription.notifications import _dispatch_renewal_succeeded
 from events.service.subscription.offline import (
     activate_on_first_payment,
@@ -178,23 +178,6 @@ def _hold_member_awaiting_payment(plan: MembershipSubscriptionPlan, user: RevelU
     return created or is_awaiting_payment_status(member.status)
 
 
-def lock_account_for_register_transfer(user: RevelUser, organization_id: UUID) -> None:
-    """Lock the account row (NO KEY UPDATE) before the duplicate check, but only when a transfer could race it (#1874).
-
-    ``link_record``, merge and applicant approval move a live account-less subscription to an account under this
-    lock, so a concurrent create sees the moved row and answers 400 instead of hitting the unique index. The
-    source of such a move is always a committed live account-less row of the organization; without one there is
-    nothing to move, so the lock is skipped. Under ATOMIC_REQUESTS the lock lasts until the request commits, and
-    the ONLINE checkout makes Stripe calls in that time: skipping it keeps profile and ``last_login`` writes of
-    the account from waiting on Stripe while the feature is unused.
-
-    ponytail: a row created and moved to this account while the request runs (create + link inside one checkout)
-    can still end in the unique-index error, rolled back in full. The upgrade path is an advisory lock per account.
-    """
-    if MembershipSubscription.objects.accountless().live().filter(organization_id=organization_id).exists():
-        RevelUser.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
-
-
 @transaction.atomic
 def create_subscription(
     plan: MembershipSubscriptionPlan,
@@ -216,7 +199,7 @@ def create_subscription(
     """
     organization = plan.tier.organization
 
-    lock_account_for_register_transfer(user, organization.pk)
+    lock_register_transfer(organization.pk, user.pk)
 
     if not plan.is_active:
         raise HttpError(400, str(_("This plan is archived and no longer accepts new subscriptions.")))
