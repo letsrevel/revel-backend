@@ -23,6 +23,7 @@ from events.models import (
     OrganizationMembershipRequest,
     RegisterMatchReason,
 )
+from events.service import member_register_subscriptions
 from events.service.holder_visibility import is_known_holder_id
 from events.service.user_note_transfer import transfer_record_note
 from events.utils.membership_access import visible_memberships
@@ -179,12 +180,19 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
     ``valid_from`` (a merge never moves it); the absorbed entry keeps its own dates, is kept for audit
     (``merged_into``) and counts nowhere. Closed or TEMPORARY
     absorbed: it is just attached to the survivor's account. Anything else is a 400.
+
+    Subscriptions (#1874): the absorbed entry's account-less subscriptions follow the link. Into a linked survivor
+    they move to its account (origin stays the absorbed entry; both live is a 400). Into an account-less survivor
+    they are re-pointed to it (both live is a 400); un-merging cannot restore that.
     """
     if survivor.pk == absorbed.pk:
         raise HttpError(400, str(_("A register entry cannot be merged into itself.")))
     if survivor.organization_id != absorbed.organization_id:
         raise HttpError(400, str(_("Register entries must belong to the same organization.")))
     with transaction.atomic():
+        # Subscriptions before members and records (user -> subscription -> member -> record).
+        subs = member_register_subscriptions.lock_record_subscriptions(absorbed.pk, survivor.user_id)
+        member_register_subscriptions.lock_record_subscriptions(survivor.pk)
         _lock_members(survivor.organization_id, [survivor.user_id])
         locked = _lock_records(survivor.pk, absorbed.pk)
         survivor, absorbed = locked[survivor.pk], locked[absorbed.pk]
@@ -206,7 +214,7 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
             absorbed.save(update_fields=["merged_into", "invite_token", "duplicate_claimant", "updated_at"])
             # The survivor is untouched: it keeps its own start, and its own duplicate claim (if any) concerns
             # another claimant, so it stays for staff.
-            if survivor.user_id is not None:
+            if survivor.user is not None:
                 _transfer_note_to_known_account(absorbed, survivor)
             else:
                 transfer_record_note(absorbed, to_record=survivor)
@@ -222,6 +230,7 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
                 update_fields=["user", "invite_token", "duplicate_claimant", "linked_via", "linked_at", "updated_at"]
             )
             _transfer_note_to_known_account(absorbed, survivor)
+        member_register_subscriptions.follow_merge(absorbed, survivor, subs)  # a 400 here rolls the merge back
         logger.info("member_register_merged", survivor_id=str(survivor.pk), absorbed_id=str(absorbed.pk))
         return survivor
 
@@ -235,11 +244,9 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
     link takes away the membership it granted). Linked and closed/TEMPORARY: only the account is removed.
     """
     with transaction.atomic():
-        if record.user_id is not None:
-            from events.service import organization_service  # lazy: avoid import cycle
-
-            # Subscription -> member -> record: the cancel below goes through ``update_member``, which takes it too.
-            organization_service.lock_live_subscriptions(record.user_id, record.organization_id)
+        # Subscription -> member -> record: the cancel below goes through ``update_member``, which takes it too.
+        # Covers the account's live subscriptions, its entry-origin rows (live or terminal) and the entry's own.
+        member_register_subscriptions.lock_record_subscriptions(record.pk, record.user_id)
         _lock_members(record.organization_id, [record.user_id])
         locked = _lock_records(record.pk, record.merged_into_id)
         current = locked[record.pk]
@@ -280,6 +287,8 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
         current.linked_via = None
         current.linked_at = None
         current.save(update_fields=["user", "linked_via", "linked_at", "updated_at"])
+        # Before the member cancel below: the subscriptions that came from this entry go back to it (#1874).
+        member_register_subscriptions.hand_back_to_record(current, user_id)
         if was_open_standard:
             member = (
                 visible_memberships()

@@ -348,6 +348,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         erase_account_keeping_holdings,
         erase_referral_applications,
     )
+    from events.service import member_register_subscriptions
     from events.service.member_register_service import suppress_mirror
     from webhooks.service.erasure import redact_user_payloads
 
@@ -407,6 +408,8 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
             erase_account_keeping_holdings(user, kept)
         else:
             delete_profile_files_after_commit(user)
+            # Entry-origin subscriptions (and their payments) go back to the register entry before the cascade (#1874).
+            member_register_subscriptions.hand_back_for_erased_account(user)
             user.delete()
         gdpr.purge_user_history(pk)
         redact_user_payloads(pk, emails)

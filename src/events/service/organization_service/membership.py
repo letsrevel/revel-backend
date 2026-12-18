@@ -48,7 +48,7 @@ if t.TYPE_CHECKING:
 # events/migrations/0001_initial.py (referenced as a field `default=`), so it
 # cannot be renamed without breaking historical migrations.
 from events.models.organization import _get_default_permissions
-from events.service import blacklist_service, member_register_service
+from events.service import blacklist_service, member_register_service, member_register_subscriptions
 from events.service.subscription.offline import open_offline_subscription
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -233,7 +233,8 @@ def _link_register_entry_to_applicant(
 ) -> None:
     """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record."""
     applicant = membership_request.user
-    # Member row before record: the same lock order as the register mirror.
+    # Subscriptions first (#1874), then member before record: the same lock order as the register mirror.
+    member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
     list(
         OrganizationMember.objects.select_for_update(of=("self",)).filter(
             organization_id=membership_request.organization_id, user=applicant
@@ -271,6 +272,12 @@ def _link_register_entry_to_applicant(
         raise MembershipApprovalRefusedError(
             MembershipApprovalRefusalCode.LINK_FUTURE_DATED, str(_("This register entry starts in the future."))
         )
+    if member_register_subscriptions.collides(locked, applicant):
+        raise MembershipApprovalRefusedError(
+            MembershipApprovalRefusalCode.APPLICANT_HAS_ENTRY,
+            str(_("The register entry and the applicant each have a live subscription.")),
+        )
+    subs = member_register_subscriptions.lock_record_subscriptions(locked.pk)  # a row committed since the lock above
     locked.user = applicant
     locked.invite_token = None
     locked.duplicate_claimant = None
@@ -286,6 +293,7 @@ def _link_register_entry_to_applicant(
         update_fields += ["questionnaire_submission", "accepted_at", "questionnaire_name"]
     locked.save(update_fields=update_fields)
     transfer_record_note(locked, to_user_id=applicant.pk)
+    member_register_subscriptions.transfer_to_account(locked, applicant, subs)
 
 
 def _approve_paid_application(

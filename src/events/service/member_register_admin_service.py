@@ -23,6 +23,7 @@ from events.models import (
     Organization,
     OrganizationMember,
 )
+from events.service import member_register_subscriptions
 
 END_REASONS = (MembershipRecord.EndedReason.CANCELLED, MembershipRecord.EndedReason.REMOVED)
 
@@ -65,6 +66,13 @@ def _lock(record: MembershipRecord) -> MembershipRecord:
     return get_object_or_404(
         MembershipRecord.objects.select_for_update(of=("self",)).select_related("tier"), pk=record.pk
     )
+
+
+def _lock_with_subscriptions(record: MembershipRecord) -> MembershipRecord:
+    """Lock an account-less entry's subscriptions, then the entry (subscription before record, #1874)."""
+    if record.user_id is None:
+        member_register_subscriptions.lock_record_subscriptions(record.pk)
+    return _lock(record)
 
 
 def _lock_after_member_check(record: MembershipRecord) -> MembershipRecord:
@@ -121,6 +129,8 @@ def _apply_valid_until(record: MembershipRecord, new_until: datetime | None, *, 
         record.ended_reason = None
         changed.append("ended_reason")
     record.valid_until = new_until
+    if record.user_id is None and new_until is not None:  # the entry's live subscription ends with it (#1874)
+        member_register_subscriptions.cancel_entry_subscription(record, new_until, timezone.now())
     return changed
 
 
@@ -132,7 +142,7 @@ def update_record(record: MembershipRecord, payload_data: dict[str, t.Any]) -> M
     """
     # ponytail: no overlap check against the person's other periods (e.g. a TIER_CHANGED successor);
     # staff corrections are trusted. Add one if overlapping periods start confusing "member on date X".
-    record = _lock(record)
+    record = _lock_with_subscriptions(record)
     linked_open = (
         record.user_id is not None and record.kind == MembershipRecord.Kind.STANDARD and record.valid_until is None
     )
@@ -141,6 +151,7 @@ def update_record(record: MembershipRecord, payload_data: dict[str, t.Any]) -> M
     if "tier_id" in payload_data and payload_data["tier_id"] != record.tier_id:
         if linked_open:
             raise HttpError(409, str(_("The tier of a linked membership is changed through member management.")))
+        member_register_subscriptions.refuse_tier_edit_with_live_subscription(record)
         tier = _resolve_tier(record.organization, payload_data["tier_id"])
         record.tier, record.tier_name = tier, tier.name
         fields += ["tier", "tier_name"]
@@ -177,6 +188,8 @@ def end_record(
     if reason not in END_REASONS:
         raise HttpError(400, str(_("Reason must be 'cancelled' or 'removed'.")))
     member = _live_access_row(record)
+    if record.user_id is None:
+        member_register_subscriptions.lock_record_subscriptions(record.pk)  # subscription before record (#1874)
     record = _lock_after_member_check(record)
     if record.valid_until is not None:
         raise HttpError(409, str(_("This membership has already ended.")))
@@ -198,12 +211,15 @@ def end_record(
     record.valid_until = end
     record.ended_reason = reason
     record.save(update_fields=["valid_until", "ended_reason", "updated_at"])
+    if record.user_id is None:
+        member_register_subscriptions.cancel_entry_subscription(record, end, now)
     return record
 
 
 @transaction.atomic
 def delete_record(record: MembershipRecord) -> None:
     """Hard-delete a register entry, unless it is the open record of a live member."""
+    member_register_subscriptions.lock_all_record_subscriptions(record.pk)  # subscription first (#1874)
     if _live_access_row(record) is not None:
         raise HttpError(
             409, str(_("Remove the member from the organization before deleting their open register entry."))
@@ -212,4 +228,5 @@ def delete_record(record: MembershipRecord) -> None:
     if locked.absorbed_records.exists():
         # Deleting the survivor would SET_NULL ``merged_into`` and resurrect the absorbed entries as live ones.
         raise HttpError(409, str(_("Unlink the entries merged into this one before deleting it.")))
+    member_register_subscriptions.detach_for_delete(locked)
     locked.delete()
