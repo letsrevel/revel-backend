@@ -68,6 +68,7 @@ def send_series_pass_purchased(held_pass_id: UUID) -> None:
         notification_type=NotificationType.STAFF_SERIES_PASS_PURCHASED,
         context=staff_context,
         sender=HeldSeriesPass,
+        event_ids=set(held_pass.series_pass.covered_tier_links().values_list("event_id", flat=True)),
     )
 
 
@@ -162,4 +163,5 @@ def send_series_pass_cancelled(held_pass_id: UUID, refunded_total: Decimal, canc
         notification_type=NotificationType.STAFF_SERIES_PASS_CANCELLED,
         context=staff_context,
         sender=HeldSeriesPass,
+        event_ids=set(held_pass.series_pass.covered_tier_links().values_list("event_id", flat=True)),
     )

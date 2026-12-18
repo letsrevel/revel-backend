@@ -68,6 +68,12 @@ class SeriesPass(TimeStampedModel, VisibilityMixin):
     def __str__(self) -> str:
         return f"{self.name} for series {self.event_series.name}"
 
+    def covered_tier_links(self) -> "models.QuerySet[SeriesPassTierLink]":
+        """The links of the events this pass covers: a CANCELLED event is not covered (#1494)."""
+        from .event import Event
+
+        return self.tier_links.exclude(event__status=Event.EventStatus.CANCELLED)
+
     def _validate_sales_window(self, old: t.Mapping[str, t.Any] | None) -> None:
         """Refuse a sales end at or before the sales start; only for a new row or a changed window field."""
         if old is not None and (

@@ -314,7 +314,7 @@ class EventAdminTicketsController(EventAdminBaseController):
             models.Ticket.objects.full().with_membership_record().with_group_members(), event.organization_id
         )
         if not controller_uses_app_token(self) and event.organization.has_org_permission(
-            self.user().id, "check_in_attendees"
+            self.user().id, "check_in_attendees", event_id=event.id
         ):
             tickets = check_in_service.annotate_private_note(tickets, event.organization_id)
         ticket = get_object_or_404(tickets, pk=ticket_id, event=event)

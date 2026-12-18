@@ -272,7 +272,7 @@ class EventAdminCoreController(EventAdminBaseController):
             request = t.cast(HttpRequest, self.context.request)  # type: ignore[union-attr]
             scope_allows(request, "manage_tickets")
             # Same org-permission the per-ticket refund route enforces (applies to every principal).
-            if not event.organization.has_org_permission(self.user().id, "manage_tickets"):
+            if not event.organization.has_org_permission(self.user().id, "manage_tickets", event_id=event.id):
                 raise HttpError(403, str(_("You do not have permission to refund tickets.")))
         return self._with_etag(
             event_service.update_status(
