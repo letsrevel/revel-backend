@@ -24,9 +24,10 @@ from events.models import (
     OrganizationMember,
     OrganizationMembershipRequest,
 )
+from events.service.member_register_subscriptions import lock_register_transfer
 from events.service.membership_manager import MembershipApplicationIneligibleError, MembershipEligibilityService
 from events.service.membership_manager.enums import MembershipReasonCode
-from events.service.subscription.core import create_subscription, lock_register_transfer
+from events.service.subscription.core import create_subscription
 from events.service.subscription.offline import open_offline_subscription
 from events.service.subscription.stripe import checkout as stripe_checkout
 from events.utils.membership_access import active_member_refused_plan

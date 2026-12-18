@@ -96,7 +96,7 @@ def test_start_online_subscription_takes_the_advisory_lock_before_the_pending_fo
     _sub(plan.tier.organization, plan, None, user=account)
     with (
         patch.object(stripe_checkout, "require_stripe_connected"),
-        patch.object(stripe_checkout.sales, "ensure_plan_on_sale"),
+        patch("events.service.subscription.sales.ensure_plan_on_sale"),
         CaptureQueriesContext(connection) as ctx,
         patch.object(stripe_checkout, "ensure_stripe_price"),
         patch.object(stripe_checkout, "ensure_customer_profile"),

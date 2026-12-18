@@ -28,6 +28,7 @@ from events.models import (
     MembershipSubscriptionPlan,
     Organization,
 )
+from events.service import member_register_subscriptions
 from events.service.subscription import core, sales
 from events.service.subscription.stripe.base import (
     ensure_stripe_price as ensure_stripe_price,
@@ -260,7 +261,7 @@ def start_online_subscription(
 
     # Lock order user -> advisory -> subscription: the advisory lock comes before the PENDING-row lock taken in
     # ``_maybe_resume_pending_checkout``, and serializes this create against a register transfer (#1950).
-    core.lock_register_transfer(org.pk, user.pk)
+    member_register_subscriptions.lock_register_transfer(org.pk, user.pk)
 
     # Abandoned-checkout recovery: a PENDING row from an abandoned redirect
     # would otherwise trip create_subscription's duplicate-active check and
