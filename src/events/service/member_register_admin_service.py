@@ -77,7 +77,10 @@ def _lock_with_subscriptions(record: MembershipRecord) -> tuple[MembershipRecord
     Returns the locked entry and the locked rows (None for a linked entry, whose rows are not locked here).
     """
     held = member_register_subscriptions.lock_record_subscriptions(record.pk) if record.user_id is None else None
-    return _lock(record), held
+    locked = _lock(record)
+    if locked.user_id != record.user_id:  # the first decision (which rows to lock) was made on a stale owner
+        raise HttpError(409, str(_("This register entry was just linked to an account; reload it and try again.")))
+    return locked, held
 
 
 def _lock_after_member_check(record: MembershipRecord) -> MembershipRecord:
@@ -139,7 +142,13 @@ def _check_held_subscriptions(
         )
 
 
-def _apply_valid_until(record: MembershipRecord, new_until: datetime | None, *, linked_open: bool) -> list[str]:
+def _apply_valid_until(
+    record: MembershipRecord,
+    new_until: datetime | None,
+    *,
+    linked_open: bool,
+    live: MembershipSubscription | None = None,
+) -> list[str]:
     """Set ``valid_until`` on ``record`` (guarding linked records); returns the changed field names."""
     if record.user_id is not None and new_until is None and record.valid_until is not None:
         raise HttpError(409, str(_("A linked membership cannot be reopened from the register.")))
@@ -151,7 +160,7 @@ def _apply_valid_until(record: MembershipRecord, new_until: datetime | None, *, 
         changed.append("ended_reason")
     record.valid_until = new_until
     if record.user_id is None and new_until is not None:  # the entry's live subscription ends with it (#1874)
-        member_register_subscriptions.cancel_entry_subscription(record, new_until, timezone.now())
+        member_register_subscriptions.cancel_entry_subscription(live, new_until, timezone.now())
     return changed
 
 
@@ -198,7 +207,8 @@ def update_record(
         record.valid_from = payload_data["valid_from"]
         fields.append("valid_from")
     if "valid_until" in payload_data:
-        fields += _apply_valid_until(record, payload_data["valid_until"], linked_open=linked_open)
+        live = member_register_subscriptions.live_accountless_of(held or [], record.pk)
+        fields += _apply_valid_until(record, payload_data["valid_until"], linked_open=linked_open, live=live)
 
     _check_range(record.valid_from, record.valid_until)
     if fields:
@@ -226,12 +236,14 @@ def end_record(
     if record.user_id is None:
         held = member_register_subscriptions.lock_record_subscriptions(record.pk)  # subscription before record (#1874)
     record = _lock_after_member_check(record)
+    live: MembershipSubscription | None = None
     if held is not None:
         # A creator that committed before the record lock is not in ``held``: answer 409 rather than lock it late.
         member_register_subscriptions.reread_accountless(held, record.pk)
         member_register_subscriptions.require_authority(
             member_register_subscriptions.accountless_rows_of(held, record.pk), can_manage_subscriptions
         )
+        live = member_register_subscriptions.live_accountless_of(held, record.pk)
     if record.valid_until is not None:
         raise HttpError(409, str(_("This membership has already ended.")))
     now = timezone.now()
@@ -253,7 +265,7 @@ def end_record(
     record.ended_reason = reason
     record.save(update_fields=["valid_until", "ended_reason", "updated_at"])
     if record.user_id is None:
-        member_register_subscriptions.cancel_entry_subscription(record, end, now)
+        member_register_subscriptions.cancel_entry_subscription(live, end, now)
     return record
 
 

@@ -54,6 +54,9 @@ def create_record_subscription(
     With an initial payment, the first payment activates it. The entry row is locked NO KEY UPDATE, because
     the subscription insert takes KEY SHARE on it. The checks run on the locked row.
     """
+    # The plan row before the record row: create_subscription with an initial payment holds the plan, then
+    # reaches the record (adopt_unlinked_record). The capacity check does not depend on the record.
+    ensure_plan_sales_capacity(plan)
     locked = MembershipRecord.objects.select_for_update(no_key=True, of=("self",)).get(pk=record.pk)
     _refuse_unless_open_standard_accountless(locked, plan)
     _refuse_unless_offline_plan_for_tier(locked, plan)
@@ -61,7 +64,6 @@ def create_record_subscription(
         raise HttpError(403, str(_("This person is blacklisted from the organization.")))
     if MembershipSubscription.objects.owned_by_record(locked.pk).live().exists():
         raise HttpError(400, str(_("This register entry already has an active subscription.")))
-    ensure_plan_sales_capacity(plan)
 
     subscription, created = get_or_create_with_race_protection(
         MembershipSubscription,

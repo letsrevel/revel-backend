@@ -30,10 +30,18 @@ def lock_register_transfer(organization_id: UUID, user_id: UUID) -> None:
     """Take the transaction-scoped advisory lock for one (organization, account) pair (#1950).
 
     It serializes a create and a transfer of a live subscription for the same (organization, account), so the
-    one-live-subscription unique index is never the arbiter. It does not block writes to the account row.
+    one-live-subscription unique index is never the arbiter. The lock itself never locks the account row.
+    A link, merge or approval that waits for it already holds the account row (NO KEY UPDATE). So while an
+    ONLINE checkout holds the advisory lock across its Stripe calls, such a waiter holds that one account row
+    for as long. The blast radius is one account.
     Order position: after the account row lock (where a path takes one), before subscription locks. A hash
-    collision only serializes two unrelated pairs. Must be called inside a transaction.
+    collision only serializes two unrelated pairs.
+
+    Raises:
+        RuntimeError: Called outside a transaction. A transaction-scoped lock would be released at once.
     """
+    if not connection.in_atomic_block:
+        raise RuntimeError("lock_register_transfer must run inside a transaction.")
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
@@ -345,13 +353,17 @@ def follow_merge(absorbed: MembershipRecord, survivor: MembershipRecord, subs: l
         transfer_to_account(absorbed, survivor.user, subs)
 
 
-def cancel_entry_subscription(record: MembershipRecord, end: datetime, now: datetime) -> None:
-    """Cancel the live account-less subscription of an entry that ends at ``end`` (now: at once; later: scheduled)."""
+def live_accountless_of(subs: t.Iterable[MembershipSubscription], record_id: UUID) -> MembershipSubscription | None:
+    """The live account-less row of ``record_id`` among the locked ``subs``: the row an authority check covered."""
+    return next((s for s in accountless_rows_of(subs, record_id) if not s.is_terminal), None)
+
+
+def cancel_entry_subscription(live: MembershipSubscription | None, end: datetime, now: datetime) -> None:
+    """Cancel ``live``, the row the authority check covered, when an entry ends at ``end`` (now: at once)."""
     from events.service.subscription.lifecycle import cancel_subscription  # lazy: lifecycle is a big module
 
-    sub = accountless_live(record.pk)
-    if sub is not None:
-        cancel_subscription(sub, immediate=end <= now)
+    if live is not None:
+        cancel_subscription(live, immediate=end <= now)
 
 
 def refuse_tier_edit_with_live_subscription(record: MembershipRecord) -> None:

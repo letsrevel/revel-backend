@@ -14,7 +14,7 @@ Lives apart from ``subscription.lifecycle`` / ``subscription.stripe.checkout`` s
 neither money module grows a dependency on ``membership_manager``.
 """
 
-from django.db import transaction
+from django.db.models import Q
 
 from accounts.models import RevelUser
 from events.exceptions import AlreadyMemberError
@@ -91,7 +91,6 @@ def _refuse_active_member(plan: MembershipSubscriptionPlan, user: RevelUser) -> 
         raise AlreadyMemberError
 
 
-@transaction.atomic
 def subscribe_to_plan(plan: MembershipSubscriptionPlan, user: RevelUser) -> tuple[MembershipSubscription, str | None]:
     """Gate-checked ``/subscribe`` workflow: eligibility, activation, application link.
 
@@ -125,13 +124,23 @@ def subscribe_to_plan(plan: MembershipSubscriptionPlan, user: RevelUser) -> tupl
     # row first, so a concurrent hand-back cannot change it between the gate and the write (#1950). The eligibility
     # service loads the application only after the lock, so it sees the committed owner.
     organization_id = plan.tier.organization_id
+    if plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE:
+        # Account row first, as every other path does (link, merge, approval): open_offline_subscription takes it
+        # later, which would invert the order against the advisory lock below. ONLINE and FREE hold no account
+        # row: an ONLINE checkout keeps the advisory lock across Stripe calls.
+        RevelUser.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
     lock_register_transfer(organization_id, user.pk)
+    # One pk-ordered statement: the application-linked rows and the user's own non-terminal rows (a PENDING ONLINE
+    # row that the checkout resumes later). Unlink and delete lock the same set in one statement.
     list(
         MembershipSubscription.objects.select_for_update(of=("self",))
         .filter(
-            pk__in=OrganizationMembershipRequest.objects.filter(
-                organization_id=organization_id, user=user, tier_id=plan.tier_id, subscription__isnull=False
-            ).values("subscription_id")
+            Q(
+                pk__in=OrganizationMembershipRequest.objects.filter(
+                    organization_id=organization_id, user=user, tier_id=plan.tier_id, subscription__isnull=False
+                ).values("subscription_id")
+            )
+            | (Q(user=user, organization_id=organization_id) & ~Q(status__in=MembershipSubscription.TERMINAL_STATUSES))
         )
         .order_by("pk")
     )
