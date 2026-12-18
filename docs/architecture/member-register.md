@@ -163,11 +163,12 @@ Mounted under `/organization-admin/{slug}`, all requiring `manage_members` and *
 | `POST` | `/member-register` | Add a manual account-less entry (`full_name`, `email`, `tier_id`, `valid_from`, `valid_until`) |
 | `GET` / `PATCH` | `/member-register/{id}` | Read / edit. Linked live memberships are edited through member management (409) |
 | `POST` | `/member-register/{id}/end` | End an entry (`cancelled` or `removed`); for a linked live membership this cancels the member |
-| `DELETE` | `/member-register/{id}` | Hard-delete. **Owner only**; refused for the open entry of a live member and for a survivor with merged entries |
+| `DELETE` | `/member-register/{id}` | Hard-delete. **Owner only**; refused for the open entry of a live member, for a survivor with merged entries, and for an entry whose account-less subscription has payments |
 | `POST` | `/member-register/{id}/invite` | Send or resend the claim link |
 | `POST` | `/member-register/invite-all` | Invite every eligible entry (202, `{invited}`). Throttled to **5 per day** per user (`MemberRegisterBulkInviteThrottle`) |
 | `POST` | `/member-register/{id}/merge` | Merge an account-less entry into this one |
 | `POST` | `/member-register/{id}/unlink` | Reverse a link or merge |
+| `POST` | `/member-register/{id}/subscriptions` | Open an OFFLINE-plan subscription on an account-less entry (`plan_id`, optional `initial_payment_*`); 201 `SubscriptionSchema`. Needs `manage_members` **and** `manage_subscriptions`. 404 while `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` is off (also exposed as `features.accountless_subscriptions` on `/version`). See [Subscriptions on entries without an account](#subscriptions-on-entries-without-an-account) |
 | `GET` | `/member-register/possible-duplicates` | Unlinked entries that may duplicate a linked open one |
 | `GET` | `/membership-requests/{id}/register-matches` | Unlinked entries that may be this applicant |
 | `POST` | `/member-register/export` | Start an xlsx export (`active_on`, `include_merged`); 202 with a `FileExport` to poll. Export-throttled; see [Exports](exports.md) |
