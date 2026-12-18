@@ -242,6 +242,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "create_ticket_tier": (
         "allow_user_cancellation",
         "cancellation_deadline_hours",
+        "cancellation_deadline_minutes",
         "category_prices",
         "check_in_closes_offset",
         "check_in_opens_offset",
@@ -747,6 +748,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "update_ticket_tier": (
         "allow_user_cancellation",
         "cancellation_deadline_hours",
+        "cancellation_deadline_minutes",
         "category_prices",
         "check_in_closes_offset",
         "check_in_opens_offset",

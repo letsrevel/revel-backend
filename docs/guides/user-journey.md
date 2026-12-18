@@ -516,7 +516,7 @@ Users can privately bookmark events for later. Bookmarks do not sign you up and 
 
 ### Self-Service Ticket Cancellation & Refunds
 
-Opt-in per ticket tier via `allow_user_cancellation`, `cancellation_deadline_hours`, and `refund_policy` (tiered % by hours-before-event + flat fee). Buyers see the cancellation terms **before purchase** on `TicketTierSchema`, and the active policy is **snapshotted onto the ticket at purchase** (`refund_policy_snapshot`) so later policy changes never affect issued tickets.
+Opt-in per ticket tier via `allow_user_cancellation`, `cancellation_deadline_minutes`, and `refund_policy` (tiered % by `minutes_before_event` + flat fee). Both stay relative to the event start. The hour fields (`cancellation_deadline_hours`, `hours_before_event`) are deprecated, kept in sync (rounded down), and lose to the minute fields when both are sent. Buyers see the cancellation terms **before purchase** on `TicketTierSchema`, and the active policy is **snapshotted onto the ticket at purchase** (`refund_policy_snapshot`) so later policy changes never affect issued tickets.
 
 - `GET /events/tickets/{id}/cancellation-preview` — policy windows + a live refund quote for this ticket
 - `POST /events/tickets/{id}/cancel` — works for free, offline, at-the-door, and online (Stripe) tickets; online tickets trigger a per-`Payment`, partial-amount-aware Stripe refund

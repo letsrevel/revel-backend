@@ -24,6 +24,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events import models
 from events.admin.base import _is_stale
+from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES
 
 pytestmark = pytest.mark.django_db
 
@@ -69,6 +70,136 @@ def test_a_stale_tier_change_post_keeps_the_sold_count(
     assert response.status_code == 302
     event_ticket_tier.refresh_from_db()
     assert event_ticket_tier.quantity_sold == 3
+    assert event_ticket_tier.name == "Renamed"
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_minutes_edit_derives_the_deprecated_hours_column(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    assert "cancellation_deadline_hours" not in form.fields  # read-only
+    data = _initial(type(form), event_ticket_tier)
+
+    assert client.post(url, {**data, "cancellation_deadline_minutes": "150"}).status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (150, 2)
+
+    data = _initial(type(form), event_ticket_tier)
+    data.pop("cancellation_deadline_minutes")  # cleared
+    data["initial-cancellation_deadline_minutes"] = "150"
+    assert client.post(url, data).status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_save_without_a_deadline_edit_keeps_a_legacy_hours_value(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=3
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+
+    response = client.post(url, {**_initial(type(form), event_ticket_tier), "name": "Renamed"})
+
+    assert response.status_code == 302
+    event_ticket_tier.refresh_from_db()
+    # The form shows the legacy deadline as 180 minutes and saves it back: the same deadline, now in both columns.
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (180, 3)
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_can_clear_a_legacy_hours_only_deadline(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: the read-only hours deadline shows in the minutes field, so clearing that field clears it."""
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=3
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    assert form.initial["cancellation_deadline_minutes"] == 180
+    data = _initial(type(form), event_ticket_tier)
+    data.pop("cancellation_deadline_minutes")  # cleared; the hidden initial still says 180
+
+    assert client.post(url, data).status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_shows_the_effective_deadline_over_stale_minutes(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: stale minutes from the previous release (minutes // 60 != hours) show as the hours deadline in force."""
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=200, cancellation_deadline_hours=5
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    assert form.initial["cancellation_deadline_minutes"] == 300
+
+    response = client.post(url, {**_initial(type(form), event_ticket_tier), "name": "Renamed"})
+
+    assert response.status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (300, 5)
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_refuses_a_deadline_above_the_api_bound(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: the admin applies the API's ten-year bound, so the deadline date can never overflow."""
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    data = _initial(type(form), event_ticket_tier)
+
+    response = client.post(url, {**data, "cancellation_deadline_minutes": str(MAX_CANCELLATION_DEADLINE_MINUTES + 1)})
+
+    assert response.status_code == 200  # the form is shown again with the error
+    assert "cancellation_deadline_minutes" in response.context["adminform"].form.errors
+    event_ticket_tier.refresh_from_db()
+    assert event_ticket_tier.cancellation_deadline_minutes is None
+    ok = client.post(url, {**data, "cancellation_deadline_minutes": str(MAX_CANCELLATION_DEADLINE_MINUTES)})
+    assert ok.status_code == 302
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_an_untouched_legacy_deadline_above_the_bound_does_not_block_a_save(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """The bound applies to edits only: an old hours value above it still lets staff save other fields."""
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=100_000
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+
+    response = client.post(url, {**_initial(type(form), event_ticket_tier), "name": "Renamed"})
+
+    assert response.status_code == 302
+    event_ticket_tier.refresh_from_db()
     assert event_ticket_tier.name == "Renamed"
 
 
@@ -492,3 +623,68 @@ def test_is_stale_compares_each_field_type_as_its_field_does(
     field: forms.Field, initial: t.Any, posted: t.Any, stale: bool
 ) -> None:
     assert _is_stale(field, initial, posted) is stale
+
+
+def test_the_event_inline_derives_the_deadline_hours_from_edited_minutes(
+    rf: t.Any, superuser: RevelUser, event: models.Event, two_tiers: tuple[models.TicketTier, models.TicketTier]
+) -> None:
+    """#1768: the hours column is read-only on the inline too and follows an edited minutes value."""
+    models.TicketTier.objects.filter(event=event).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=48
+    )
+    formset = _inline_formset(
+        rf, superuser, event, models.TicketTier, {"cancellation_deadline_minutes": "90", "category_prices": "{}"}
+    )
+    first, second = formset.get_queryset()[:2]
+    assert "cancellation_deadline_hours" not in formset.forms[0].fields
+
+    assert formset.is_valid(), formset.errors
+    formset.save()
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.cancellation_deadline_minutes, first.cancellation_deadline_hours) == (90, 1)
+    assert (second.cancellation_deadline_minutes, second.cancellation_deadline_hours) == (None, 48)  # untouched
+
+
+def test_the_event_inline_derives_the_deadline_hours_of_a_new_tier(
+    rf: t.Any, superuser: RevelUser, event: models.Event, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: a tier added through the inline gets its read-only hours from the minutes (``save_new``)."""
+    bound = _inline_formset(rf, superuser, event, models.TicketTier, {"category_prices": "{}"})
+    prefix = bound.prefix
+    data = bound.data.copy()
+    total = int(data[f"{prefix}-TOTAL_FORMS"])
+    for key, value in list(data.items()):
+        if key.startswith(f"{prefix}-0-") and not key.endswith(("-id", "-cancellation_deadline_minutes")):
+            data[key.replace(f"{prefix}-0-", f"{prefix}-{total}-", 1)] = value
+    data[f"{prefix}-{total}-name"] = "Added inline"
+    data[f"{prefix}-{total}-cancellation_deadline_minutes"] = "90"
+    data[f"{prefix}-TOTAL_FORMS"] = str(total + 1)
+    formset = type(bound)(data=data, instance=event, prefix=prefix)
+
+    assert formset.is_valid(), formset.errors
+    formset.save()
+
+    added = models.TicketTier.objects.get(event=event, name="Added inline")
+    assert (added.cancellation_deadline_minutes, added.cancellation_deadline_hours) == (90, 1)
+
+
+def test_the_event_inline_can_clear_a_legacy_hours_only_deadline(
+    rf: t.Any, superuser: RevelUser, event: models.Event, event_ticket_tier: models.TicketTier
+) -> None:
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=3
+    )
+    formset = _inline_formset(
+        rf, superuser, event, models.TicketTier, {"cancellation_deadline_minutes": "", "category_prices": "{}"}
+    )
+
+    assert formset.is_valid(), formset.errors
+    formset.save()
+
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (
+        None,
+        None,
+    )

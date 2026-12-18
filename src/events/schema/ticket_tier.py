@@ -14,7 +14,13 @@ from events import models
 from events.compliance.enforcement import attendee_invoicing_active
 from events.models import TicketTier
 from events.models.ticket import MAX_CHECK_IN_OFFSET
-from events.utils.refund_policy import RefundPolicy, RefundPolicyTier
+from events.utils.refund_policy import (
+    MAX_CANCELLATION_DEADLINE_MINUTES,
+    RefundPolicy,
+    RefundPolicyInput,
+    RefundPolicyTier,
+    effective_cancellation_deadline_minutes,
+)
 from events.utils.tier_pricing import painted_categories, parse_price_map, unsellable_zone_ids
 
 from .organization import MembershipTierSchema
@@ -138,6 +144,10 @@ class TicketTierSchema(ModelSchema):
     seat_pricing: TierSeatPricingSchema | None = None
     effective_check_in_opens_at: AwareDatetime | None = None
     effective_check_in_closes_at: AwareDatetime | None = None
+    cancellation_deadline_minutes: int | None = None
+    cancellation_deadline_hours: int | None = Field(
+        default=None, description="Deprecated: use cancellation_deadline_minutes. Whole hours, rounded down."
+    )
 
     class Meta:
         model = TicketTier
@@ -226,6 +236,18 @@ class TicketTierSchema(ModelSchema):
         if getattr(obj, "event", None) is None:
             return t.cast(datetime | None, getattr(obj, "effective_check_in_opens_at", None))
         return t.cast(TicketTier, obj).effective_check_in_window()[0]
+
+    @staticmethod
+    def resolve_cancellation_deadline_minutes(obj: t.Any) -> int | None:
+        """The effective deadline: the minutes column, else the legacy hours column times 60.
+
+        ``obj`` may be an already-assembled schema on ninja's re-validation pass; its value is kept.
+        """
+        if isinstance(obj, TicketTierSchema):
+            return obj.cancellation_deadline_minutes
+        return effective_cancellation_deadline_minutes(
+            obj.cancellation_deadline_minutes, obj.cancellation_deadline_hours
+        )
 
     @staticmethod
     def resolve_effective_check_in_closes_at(obj: t.Any) -> datetime | None:
@@ -379,13 +401,21 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
     display_order: int | None = None
 
     allow_user_cancellation: bool = False
+    cancellation_deadline_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_CANCELLATION_DEADLINE_MINUTES,
+        description="Minutes before the event start when attendees can no longer cancel (1440 = 1 day). "
+        "Null means attendees can cancel until the event starts.",
+    )
     cancellation_deadline_hours: int | None = Field(
         default=None,
         ge=0,
-        description="Hours before the event start when attendees can no longer cancel (48 = 2 days). "
-        "Null means attendees can cancel until the event starts.",
+        le=MAX_CANCELLATION_DEADLINE_MINUTES // 60,
+        description="Deprecated: use cancellation_deadline_minutes, which wins if both are sent. "
+        "Hours before the event start when attendees can no longer cancel (48 = 2 days).",
     )
-    refund_policy: RefundPolicySchema | None = None
+    refund_policy: RefundPolicyInput | None = None
 
     @model_validator(mode="after")
     def validate_pwyc_fields(self) -> t.Self:
@@ -462,13 +492,21 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
     display_order: int | None = None
 
     allow_user_cancellation: bool | None = None
+    cancellation_deadline_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_CANCELLATION_DEADLINE_MINUTES,
+        description="Minutes before the event start when attendees can no longer cancel (1440 = 1 day). "
+        "Null means attendees can cancel until the event starts.",
+    )
     cancellation_deadline_hours: int | None = Field(
         default=None,
         ge=0,
-        description="Hours before the event start when attendees can no longer cancel (48 = 2 days). "
-        "Null means attendees can cancel until the event starts.",
+        le=MAX_CANCELLATION_DEADLINE_MINUTES // 60,
+        description="Deprecated: use cancellation_deadline_minutes, which wins if both are sent. "
+        "Hours before the event start when attendees can no longer cancel (48 = 2 days).",
     )
-    refund_policy: RefundPolicySchema | None = None
+    refund_policy: RefundPolicyInput | None = None
 
     @model_validator(mode="after")
     def validate_pwyc_fields(self) -> t.Self:
@@ -506,6 +544,10 @@ def _clamp_to_event(total_available: int | None, remaining: int | None) -> int |
 
 class TicketTierDetailSchema(ModelSchema):
     event_id: UUID
+    cancellation_deadline_minutes: int | None = None
+    cancellation_deadline_hours: int | None = Field(
+        default=None, description="Deprecated: use cancellation_deadline_minutes. Whole hours, rounded down."
+    )
     total_available: int | None = None
     groups_available: int | None = None
     capped_by_event: bool = False
@@ -562,6 +604,15 @@ class TicketTierDetailSchema(ModelSchema):
             "allow_user_cancellation",
             "cancellation_deadline_hours",
         ]
+
+    @staticmethod
+    def resolve_cancellation_deadline_minutes(obj: t.Any) -> int | None:
+        """The effective deadline: the minutes column, else the legacy hours column times 60."""
+        if isinstance(obj, TicketTierDetailSchema):
+            return obj.cancellation_deadline_minutes
+        return effective_cancellation_deadline_minutes(
+            obj.cancellation_deadline_minutes, obj.cancellation_deadline_hours
+        )
 
     @staticmethod
     def resolve_total_available(obj: t.Any) -> int | None:

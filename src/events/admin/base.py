@@ -7,6 +7,7 @@ import typing as t
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest
@@ -20,6 +21,7 @@ from unfold.widgets import UnfoldBooleanWidget
 
 from common.models import SiteSettings
 from events import models
+from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
 from events.utils.ticket_tier_groups import waitlist_group_message
 
 
@@ -416,8 +418,66 @@ class VenueSeatInline(TabularInline):  # type: ignore[misc]
     ordering = ["row_order", "adjacency_index", "label"]
 
 
+class TicketTierAdminForm(EditGuardForm):
+    """Ticket tier admin form: the minutes field shows the effective deadline (#1768).
+
+    The hours column is read-only. A row with only hours would show an empty minutes field that staff could not
+    clear, and a row with stale minutes (written by the previous release) would show a deadline that is not the one
+    in force. Seeding the initial value fixes both, and a cleared field is a change. The hidden initial input carries
+    the same seeded value, so the stale check compares like with like.
+    """
+
+    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Show the effective deadline in the minutes field (a legacy hours-only row, or stale minutes)."""
+        super().__init__(*args, **kwargs)
+        tier = self.instance
+        if not tier.pk:
+            return
+        effective = effective_cancellation_deadline_minutes(
+            tier.cancellation_deadline_minutes, tier.cancellation_deadline_hours
+        )
+        if effective != tier.cancellation_deadline_minutes:
+            self.initial["cancellation_deadline_minutes"] = effective
+
+    def clean_cancellation_deadline_minutes(self) -> int | None:
+        """Apply the API's ten-year bound to an edited deadline (a larger one would overflow the deadline date).
+
+        Only an edit is checked: an untouched legacy deadline above the bound must not block unrelated saves.
+        """
+        value = t.cast(int | None, self.cleaned_data.get("cancellation_deadline_minutes"))
+        if value is not None and "cancellation_deadline_minutes" in self.changed_data:
+            MaxValueValidator(MAX_CANCELLATION_DEADLINE_MINUTES)(value)
+        return value
+
+
+def derive_deadline_hours(form: t.Any, is_new: bool) -> bool:
+    """Set the deprecated hours column from the minutes field when the admin edits it (#1768).
+
+    Returns:
+        True when the hours column was set and so must be written too.
+    """
+    if not is_new and "cancellation_deadline_minutes" not in form.changed_data:
+        return False
+    minutes = form.instance.cancellation_deadline_minutes
+    form.instance.cancellation_deadline_hours = None if minutes is None else minutes // 60
+    return True
+
+
 class TicketTierFormSet(SaveEditedFieldsFormSetMixin, forms.BaseInlineFormSet):  # type: ignore[type-arg]
     """Rejects new tiers when the parent Event is RSVP-only, incl. on the add page (#1295)."""
+
+    def save_new(self, form: t.Any, commit: bool = True) -> t.Any:
+        derive_deadline_hours(form, is_new=True)
+        return super().save_new(form, commit)
+
+    def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
+        if not derive_deadline_hours(form, is_new=False):
+            return super().save_existing(form, obj, commit)
+        obj = form.save(commit=False)
+        if commit:
+            obj.save(update_fields=[*edited_fields(form, skip=self.fk.name), "cancellation_deadline_hours"])
+            form.save_m2m()
+        return obj
 
     def clean(self) -> None:
         super().clean()
@@ -446,12 +506,13 @@ class GrantsTemporaryTierMixin:
 class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore[misc]
     model = models.TicketTier
     formset = TicketTierFormSet
-    form = EditGuardForm
+    form = TicketTierAdminForm
     extra = 1
     # No inline delete: it would call ``obj.delete()`` and skip
     # ``ticket_tier_deletion_service.delete_ticket_tier`` (#1499).
     can_delete = False
-    readonly_fields = ["quantity_sold"]  # only the ticket services change the count (#1594)
+    # quantity_sold: only the ticket services change the count (#1594). The deadline hours follow the minutes (#1768).
+    readonly_fields = ["quantity_sold", "cancellation_deadline_hours"]
     # raw_id: plain <select>s here enumerate every venue/sector/membership-tier in the DB
     # and fire one __str__ query per <option>, per row + empty form (#880).
     raw_id_fields = [

@@ -1,6 +1,7 @@
 """Tests for TicketTier CRUD endpoints and membership restrictions."""
 
 import json
+import typing as t
 
 import pytest
 from django.test.client import Client
@@ -817,3 +818,98 @@ def test_update_ticket_tier_with_refund_policy(
     assert len(event_ticket_tier.refund_policy["tiers"]) == 2
     assert event_ticket_tier.refund_policy["tiers"][0]["refund_percentage"] == "100"
     assert event_ticket_tier.refund_policy["tiers"][1]["refund_percentage"] == "50"
+
+
+# --- #1768: minute precision for brackets and the cancellation deadline ---
+
+
+def _listed_tier(client: Client, event: Event, tier_id: str) -> dict[str, t.Any]:
+    response = client.get(reverse("api:list_ticket_tiers", kwargs={"event_id": event.pk}))
+    assert response.status_code == 200, response.content
+    return next(row for row in response.json()["results"] if row["id"] == tier_id)
+
+
+def test_create_ticket_tier_with_minutes_round_trips(organization_owner_client: Client, event: Event) -> None:
+    """Minutes in brackets and the deadline are stored with both units, and the read returns both."""
+    url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
+    payload = {
+        "name": "GA",
+        "payment_method": "offline",
+        "price": "20",
+        "currency": "EUR",
+        "allow_user_cancellation": True,
+        "cancellation_deadline_minutes": 90,
+        "refund_policy": {
+            "tiers": [
+                {"minutes_before_event": 1110, "refund_percentage": 100},
+                {"minutes_before_event": 100, "refund_percentage": 50},
+            ],
+            "flat_fee": "0",
+        },
+    }
+
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert (body["cancellation_deadline_minutes"], body["cancellation_deadline_hours"]) == (90, 1)
+    assert body["refund_policy"]["tiers"][0]["minutes_before_event"] == 1110
+    assert body["refund_policy"]["tiers"][0]["hours_before_event"] == 18
+    tier = TicketTier.objects.get(pk=body["id"])
+    assert tier.refund_policy is not None
+    assert tier.refund_policy["tiers"][1] == {
+        "minutes_before_event": 100,
+        "hours_before_event": 1,
+        "refund_percentage": "50",
+    }
+    listed = _listed_tier(organization_owner_client, event, body["id"])
+    assert listed["cancellation_deadline_minutes"] == 90
+    assert listed["refund_policy"]["tiers"][1]["minutes_before_event"] == 100
+
+
+def test_update_ticket_tier_with_hours_only_overwrites_stored_minutes(
+    organization_owner_client: Client, event: Event, event_ticket_tier: TicketTier
+) -> None:
+    TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=90, cancellation_deadline_hours=1
+    )
+    url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
+
+    response = organization_owner_client.put(
+        url, data=json.dumps({"cancellation_deadline_hours": 5}), content_type="application/json"
+    )
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert (body["cancellation_deadline_minutes"], body["cancellation_deadline_hours"]) == (300, 5)
+
+
+def test_legacy_hours_only_tier_reads_back_as_minutes(
+    organization_owner_client: Client, event: Event, event_ticket_tier: TicketTier
+) -> None:
+    TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=3
+    )
+    listed = _listed_tier(organization_owner_client, event, str(event_ticket_tier.pk))
+    assert (listed["cancellation_deadline_minutes"], listed["cancellation_deadline_hours"]) == (180, 3)
+
+
+def test_update_ticket_tier_negative_minutes_is_422(
+    organization_owner_client: Client, event: Event, event_ticket_tier: TicketTier
+) -> None:
+    url = reverse("api:update_ticket_tier", kwargs={"event_id": event.pk, "tier_id": event_ticket_tier.pk})
+    response = organization_owner_client.put(
+        url, data=json.dumps({"cancellation_deadline_minutes": -1}), content_type="application/json"
+    )
+    assert response.status_code == 422
+
+
+def test_create_ticket_tier_negative_bracket_minutes_is_422(organization_owner_client: Client, event: Event) -> None:
+    url = reverse("api:create_ticket_tier", kwargs={"event_id": event.pk})
+    payload = {
+        "name": "GA",
+        "price": "20",
+        "refund_policy": {"tiers": [{"minutes_before_event": -5, "refund_percentage": 100}]},
+    }
+    response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
+    assert response.status_code == 422

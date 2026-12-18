@@ -96,7 +96,13 @@ def test_minute_and_hour_inputs_state_their_unit_with_an_example() -> None:
             description = schema.get("description", "")
             assert unit in description.lower() and "=" in description, (tool.name, name, description)
             seen.add(name)
-    assert {"offset_minutes", "duration_minutes", "cancellation_deadline_hours", "schedule_offset_minutes"} <= seen
+    assert {
+        "offset_minutes",
+        "duration_minutes",
+        "cancellation_deadline_hours",
+        "cancellation_deadline_minutes",
+        "schedule_offset_minutes",
+    } <= seen
 
 
 def _duration_fields(node: t.Any, in_names: bool = False) -> list[tuple[str, dict[str, t.Any]]]:

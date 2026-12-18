@@ -281,7 +281,15 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
     cancellation_deadline_hours = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Users can self-cancel up to this many hours before event start. Null = until event start.",
+        help_text="Deprecated, kept in sync with cancellation_deadline_minutes (rounded down). "
+        "Users can self-cancel up to this many hours before event start.",
+    )
+    cancellation_deadline_minutes = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Users can self-cancel up to this many minutes before event start (1440 = 1 day). "
+        "Takes precedence over cancellation_deadline_hours. "
+        "Null = fall back to the hours field, then until event start.",
     )
     refund_policy = models.JSONField(
         null=True,
