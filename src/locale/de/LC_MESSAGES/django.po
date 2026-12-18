@@ -9831,3 +9831,48 @@ msgstr "Gültig für {count}"
 
 msgid "This group ticket was already checked in at {time} ({count} people)."
 msgstr "Dieses Gruppenticket wurde bereits um {time} eingecheckt ({count} Personen)."
+
+msgid "A subscription needs an account or a register entry."
+msgstr "Ein Abonnement benötigt ein Konto oder einen Registereintrag."
+
+msgid "Both register entries have a live subscription. Cancel one of them first."
+msgstr "Beide Registereinträge haben ein aktives Abonnement. Kündigen Sie zuerst eines davon."
+
+msgid "Only an OFFLINE plan can be used for a register entry without an account."
+msgstr "Für einen Registereintrag ohne Konto kann nur ein OFFLINE-Plan verwendet werden."
+
+msgid "Only an open, standard register entry without an account can hold a subscription."
+msgstr "Nur ein offener Standard-Registereintrag ohne Konto kann ein Abonnement haben."
+
+msgid "The plan does not belong to the organization of the register entry."
+msgstr "Der Plan gehört nicht zur Organisation des Registereintrags."
+
+msgid "The plan's tier must match the register entry's tier."
+msgstr "Die Stufe des Plans muss mit der Stufe des Registereintrags übereinstimmen."
+
+msgid "The register entry and the applicant each have a live subscription."
+msgstr "Der Registereintrag und die antragstellende Person haben jeweils ein aktives Abonnement."
+
+msgid "This action is not available for a subscription without an account."
+msgstr "Diese Aktion ist für ein Abonnement ohne Konto nicht verfügbar."
+
+msgid "This person is blacklisted from the organization."
+msgstr "Diese Person steht auf der Sperrliste der Organisation."
+
+msgid "This register entry already has an active subscription."
+msgstr "Dieser Registereintrag hat bereits ein aktives Abonnement."
+
+msgid "This register entry has a live subscription and the account already has one. Cancel one of them first."
+msgstr "Dieser Registereintrag hat ein aktives Abonnement, und das Konto hat bereits eines. Kündigen Sie zuerst eines davon."
+
+msgid "This register entry has a live subscription; end it before changing the tier."
+msgstr "Dieser Registereintrag hat ein aktives Abonnement. Beenden Sie es, bevor Sie die Stufe ändern."
+
+msgid "This register entry has recorded membership payments; it cannot be deleted."
+msgstr "Für diesen Registereintrag sind Mitgliedschaftszahlungen erfasst; er kann nicht gelöscht werden."
+
+msgid "This register entry is linked to an account; open the subscription for the account instead."
+msgstr "Dieser Registereintrag ist mit einem Konto verknüpft. Öffnen Sie stattdessen das Abonnement für das Konto."
+
+msgid "This register entry would own two live subscriptions; cancel one first."
+msgstr "Dieser Registereintrag würde zwei aktive Abonnements haben. Kündigen Sie zuerst eines davon."

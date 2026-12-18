@@ -9814,3 +9814,48 @@ msgstr "Valido per {count}"
 
 msgid "This group ticket was already checked in at {time} ({count} people)."
 msgstr "Questo biglietto di gruppo è già stato registrato alle {time} ({count} persone)."
+
+msgid "A subscription needs an account or a register entry."
+msgstr "Un abbonamento richiede un account o una voce del registro."
+
+msgid "Both register entries have a live subscription. Cancel one of them first."
+msgstr "Entrambe le voci del registro hanno un abbonamento attivo. Occorre prima annullarne uno."
+
+msgid "Only an OFFLINE plan can be used for a register entry without an account."
+msgstr "Per una voce del registro senza account si può usare solo un piano OFFLINE."
+
+msgid "Only an open, standard register entry without an account can hold a subscription."
+msgstr "Solo una voce del registro aperta e standard senza account può avere un abbonamento."
+
+msgid "The plan does not belong to the organization of the register entry."
+msgstr "Il piano non appartiene all'organizzazione della voce del registro."
+
+msgid "The plan's tier must match the register entry's tier."
+msgstr "Il livello del piano deve corrispondere al livello della voce del registro."
+
+msgid "The register entry and the applicant each have a live subscription."
+msgstr "La voce del registro e il richiedente hanno ciascuno un abbonamento attivo."
+
+msgid "This action is not available for a subscription without an account."
+msgstr "Questa azione non è disponibile per un abbonamento senza account."
+
+msgid "This person is blacklisted from the organization."
+msgstr "Questa persona è nella lista nera dell'organizzazione."
+
+msgid "This register entry already has an active subscription."
+msgstr "Questa voce del registro ha già un abbonamento attivo."
+
+msgid "This register entry has a live subscription and the account already has one. Cancel one of them first."
+msgstr "Questa voce del registro ha un abbonamento attivo e l'account ne ha già uno. Occorre prima annullarne uno."
+
+msgid "This register entry has a live subscription; end it before changing the tier."
+msgstr "Questa voce del registro ha un abbonamento attivo. Occorre terminarlo prima di cambiare il livello."
+
+msgid "This register entry has recorded membership payments; it cannot be deleted."
+msgstr "Questa voce del registro ha pagamenti di iscrizione registrati; non può essere eliminata."
+
+msgid "This register entry is linked to an account; open the subscription for the account instead."
+msgstr "Questa voce del registro è collegata a un account; occorre invece aprire l'abbonamento dell'account."
+
+msgid "This register entry would own two live subscriptions; cancel one first."
+msgstr "Questa voce del registro avrebbe due abbonamenti attivi. Occorre prima annullarne uno."
