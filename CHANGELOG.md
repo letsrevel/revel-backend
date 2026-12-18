@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.22.0] - 2026-12-18
+
 ### Added
 
 - OIDC sign-in: the one-time sign-in token from the provider callback can now be bound to the browser that started the sign-in, on the main site and on custom domains. The frontend sends the SHA-256 of a per-sign-in secret as `binding_hash` to `/api/auth/oidc/{provider}/start` and the secret as `binding` to `POST /api/auth/oidc/exchange`. A token bound to a secret is refused (`401`) without the same secret, and the refusal consumes it. `OIDC_EXCHANGE_REQUIRE_BINDING` (default `False`) also refuses tokens that carry no binding. (#1897)
@@ -27,7 +29,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Deployment
 
+- This release adds no migration. Deploy order is free.
 - Frontend: run `pnpm generate:api` (new optional `binding` field on `POST /api/auth/oidc/exchange`). Turn on `OIDC_EXCHANGE_REQUIRE_BINDING` only after a frontend release that sends the binding is deployed, and at least 20 minutes later (sign-ins already started can still produce unbound tokens until then; longer if `OIDC_LOGIN_TOKEN_LIFETIME_SECONDS` was raised).
+- Rollback: once the frontend sends the binding, roll the API back only together with the frontend, or keep `OIDC_EXCHANGE_REQUIRE_BINDING` off. An API from before this release ignores the binding, so sign-in still works, unbound.
 
 ## [3.21.0] - 2026-12-17
 
