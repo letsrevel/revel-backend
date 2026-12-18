@@ -11,11 +11,17 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- Ticket tiers: refund brackets and the self-cancellation deadline can be set to the minute, still relative to the event start. Use `minutes_before_event` in each `refund_policy` bracket and `cancellation_deadline_minutes` on the tier; the MCP ticket-tier tools accept them too. The hour fields still work, are kept in sync (rounded down) and are deprecated; if both are sent, minutes win. Tickets bought earlier keep their refund policy and their refunds do not change (#1768).
+- Ticket tiers: refund brackets and the self-cancellation deadline can be set to the minute, still relative to the event start (#1768).
+  - Use `minutes_before_event` in each `refund_policy` bracket and `cancellation_deadline_minutes` on the tier; the MCP ticket-tier tools accept them too.
+  - The hour fields still work, are kept in sync (rounded down) and are deprecated; if both are sent, minutes win.
+  - Tickets bought earlier keep their refund policy, and their refunds do not change.
 
 ### Deployment
 
-- Until the frontend tier form sends minutes, a save from the web form keeps a minute-precision deadline only while its hours are unchanged. An edit of the refund brackets in the web form rounds them down to whole hours, and a tier whose brackets are less than 60 minutes apart cannot be saved from the web form. Set minute values through the API or the MCP tools.
+- Until the frontend tier form sends minutes, the web form has limits (#1768).
+  - A save keeps a minute-precision deadline only while its hours are unchanged.
+  - An edit of the refund brackets rounds them down to whole hours; set minute values through the API or the MCP tools.
+- Rollback safety: two refund brackets cannot fall in the same hour before the event yet (for example 100 and 90 minutes), so the previous release can still read every stored policy after an image-only rollback; the release that drops the hours mirror lifts this (#1948).
 
 ## [3.22.0] - 2026-12-18
 

@@ -22,6 +22,7 @@ from events.admin.base import (
     EventLinkMixin,
     GrantsTemporaryTierMixin,
     SaveEditedFieldsMixin,
+    TicketTierAdminForm,
     UserLinkMixin,
     VenueLinkMixin,
     derive_deadline_hours,
@@ -43,7 +44,7 @@ class TicketTierAdmin(
 ):
     """Admin view for TicketTier."""
 
-    form = EditGuardForm
+    form = TicketTierAdminForm
 
     create_only_fields = ("event",)
     # Only the ticket services change the count, with F() updates. An editable field would write back the count

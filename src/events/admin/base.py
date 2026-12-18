@@ -416,6 +416,22 @@ class VenueSeatInline(TabularInline):  # type: ignore[misc]
     ordering = ["row_order", "adjacency_index", "label"]
 
 
+class TicketTierAdminForm(EditGuardForm):
+    """Ticket tier admin form: a legacy row shows its hours deadline in the minutes field (#1768).
+
+    The hours column is read-only, so a row with only hours would show an empty minutes field that staff could not
+    clear. Seeding the initial value makes a cleared field a change. The hidden initial input carries the same seeded
+    value, so the stale check compares like with like.
+    """
+
+    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Seed the minutes field from a legacy hours-only deadline."""
+        super().__init__(*args, **kwargs)
+        tier = self.instance
+        if tier.pk and tier.cancellation_deadline_minutes is None and tier.cancellation_deadline_hours is not None:
+            self.initial["cancellation_deadline_minutes"] = tier.cancellation_deadline_hours * 60
+
+
 def derive_deadline_hours(form: t.Any, is_new: bool) -> bool:
     """Set the deprecated hours column from the minutes field when the admin edits it (#1768).
 
@@ -472,7 +488,7 @@ class GrantsTemporaryTierMixin:
 class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore[misc]
     model = models.TicketTier
     formset = TicketTierFormSet
-    form = EditGuardForm
+    form = TicketTierAdminForm
     extra = 1
     # No inline delete: it would call ``obj.delete()`` and skip
     # ``ticket_tier_deletion_service.delete_ticket_tier`` (#1499).

@@ -1,10 +1,12 @@
 """Unit tests for RefundPolicy Pydantic validation."""
 
+import itertools
+import random
 import typing as t
 from decimal import Decimal
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from events.schema.ticket_tier import TicketTierCreateSchema, TicketTierUpdateSchema
 from events.utils.refund_policy import (
@@ -88,16 +90,39 @@ class TestRefundPolicyTierMinutes:
         )
         assert [tier.minutes_before_event for tier in policy.tiers] == [2880, 1440]
 
-    def test_brackets_less_than_an_hour_apart_are_allowed(self) -> None:
+    def test_two_brackets_in_the_same_hour_are_refused_for_now(self) -> None:
+        """Transitional (#1768): 100 and 90 minutes both mirror to hour 1, which the previous release rejects."""
+        with pytest.raises(ValidationError, match="cannot fall in the same hour"):
+            RefundPolicy.model_validate(
+                {
+                    "tiers": [
+                        {"minutes_before_event": 100, "refund_percentage": "100"},
+                        {"minutes_before_event": 90, "refund_percentage": "50"},
+                    ]
+                }
+            )
+
+    def test_brackets_in_different_hours_keep_minute_precision(self) -> None:
         policy = RefundPolicy.model_validate(
             {
                 "tiers": [
-                    {"minutes_before_event": 100, "refund_percentage": "100"},
-                    {"minutes_before_event": 90, "refund_percentage": "50"},
+                    {"minutes_before_event": 1110, "refund_percentage": "100"},
+                    {"minutes_before_event": 1020, "refund_percentage": "50"},
                 ]
             }
         )
-        assert [tier.minutes_before_event for tier in policy.tiers] == [100, 90]
+        assert [(b.minutes_before_event, b.hours_before_event) for b in policy.tiers] == [(1110, 18), (1020, 17)]
+
+    def test_1110_and_1080_minutes_share_hour_18_and_are_refused_for_now(self) -> None:
+        with pytest.raises(ValidationError, match="cannot fall in the same hour"):
+            RefundPolicy.model_validate(
+                {
+                    "tiers": [
+                        {"minutes_before_event": 1110, "refund_percentage": "100"},
+                        {"minutes_before_event": 1080, "refund_percentage": "50"},
+                    ]
+                }
+            )
 
     def test_equal_minutes_rejected_even_when_hours_differ_in_input(self) -> None:
         with pytest.raises(ValidationError, match="minutes_before_event"):
@@ -254,3 +279,60 @@ class TestCancellationDeadlineBounds:
     )
     def test_at_the_bound_is_accepted(self, field: str, value: int) -> None:
         assert getattr(TicketTierUpdateSchema.model_validate({field: value}), field) == value
+
+
+class _PreviousReleaseRefundPolicyTier(BaseModel):
+    """Frozen copy of the bracket model of the release before #1768 (hours only)."""
+
+    hours_before_event: int = Field(ge=0)
+    refund_percentage: Decimal = Field(ge=0, le=100, max_digits=5, decimal_places=2)
+
+
+class _PreviousReleaseRefundPolicy(BaseModel):
+    """Frozen copy of the policy model of the release before #1768, with its ordering validator."""
+
+    tiers: list[_PreviousReleaseRefundPolicyTier] = Field(min_length=1)
+    flat_fee: Decimal = Field(default=Decimal("0"), ge=0, max_digits=10, decimal_places=2)
+
+    @model_validator(mode="after")
+    def _validate_monotonic(self) -> t.Self:
+        for prev, curr in itertools.pairwise(self.tiers):
+            if curr.hours_before_event >= prev.hours_before_event:
+                raise ValueError("hours_before_event must be strictly descending across tiers")
+            if curr.refund_percentage > prev.refund_percentage:
+                raise ValueError("refund_percentage must be monotonically non-increasing across tiers")
+        return self
+
+
+class TestPreviousReleaseCanReadNewPolicies:
+    """Rollback safety (#1768): every policy this release accepts, the previous release parses too."""
+
+    def test_random_minute_policies_accepted_now_parse_in_the_previous_release(self) -> None:
+        rng = random.Random(1768)
+        accepted = 0
+        for _ in range(2000):
+            minutes = sorted(rng.sample(range(0, 72 * 60), rng.randint(1, 5)), reverse=True)
+            pcts = sorted((rng.randint(0, 100) for _ in minutes), reverse=True)
+            raw = {
+                "tiers": [{"minutes_before_event": m, "refund_percentage": str(p)} for m, p in zip(minutes, pcts)],
+                "flat_fee": "1.50",
+            }
+            try:
+                policy = RefundPolicy.model_validate(raw)
+            except ValidationError:
+                continue
+            accepted += 1
+            stored = policy.model_dump(mode="json")
+            _PreviousReleaseRefundPolicy.model_validate(stored)  # raises if a rollback could not read it
+        assert accepted > 100  # the sample really exercises the accepted space
+
+    def test_same_hour_brackets_would_break_the_previous_release(self) -> None:
+        """Why the transitional rule exists: without it, this policy would be stored and the old reader rejects it."""
+        stored = {
+            "tiers": [
+                {"minutes_before_event": 100, "hours_before_event": 1, "refund_percentage": "100"},
+                {"minutes_before_event": 90, "hours_before_event": 1, "refund_percentage": "50"},
+            ]
+        }
+        with pytest.raises(ValidationError):
+            _PreviousReleaseRefundPolicy.model_validate(stored)
