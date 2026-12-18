@@ -89,10 +89,14 @@ def _kill(domain: OrganizationDomain) -> None:
     cache.clear()
 
 
-def _start(client: Client, host: str | None = HOST, return_url: str = "/events/1") -> t.Any:
+def _start(
+    client: Client, host: str | None = HOST, return_url: str = "/events/1", binding_hash: str | None = None
+) -> t.Any:
     params: dict[str, str] = {"return_url": return_url}
     if host is not None:
         params["return_host"] = host
+    if binding_hash is not None:
+        params["binding_hash"] = binding_hash
     with patch.object(oidc_service, "discovery", return_value=DISCOVERY):
         return client.get(reverse("api:oidc_start", kwargs={"provider": "google"}), params)
 
@@ -114,9 +118,9 @@ def _state_of(start_response: t.Any) -> str:
     return str(parse_qs(urlparse(start_response["Location"]).query)["state"][0])
 
 
-def _pending(client: Client, user: RevelUser) -> str:
+def _pending(client: Client, user: RevelUser, binding_hash: str | None = None) -> str:
     """Run start + callback on the tenant host; return the pending token from the confirm redirect."""
-    state = _state_of(_start(client))
+    state = _state_of(_start(client, binding_hash=binding_hash))
     response = _callback(client, state, user)
     assert response.status_code == 302
     return str(parse_qs(urlparse(response["Location"]).query)["token"][0])
@@ -129,15 +133,21 @@ def _post(client: Client, name: str, token: str, origin: str | None = PLATFORM) 
     )
 
 
-def _confirm_token(client: Client, user: RevelUser) -> str:
+def _confirm_token(client: Client, user: RevelUser, binding_hash: str | None = None) -> str:
     """Pending token -> confirm -> the hand-off token in the tenant redirect URL."""
-    response = _post(client, "oidc_confirm", _pending(client, user))
+    response = _post(client, "oidc_confirm", _pending(client, user, binding_hash))
     assert response.status_code == 200, response.content
     return str(parse_qs(urlparse(response.json()["redirect_url"]).query)["token"][0])
 
 
-def _exchange(client: Client, token: str, origin: str | None = None) -> t.Any:
-    return _post(client, "oidc_exchange", token, origin)
+def _exchange(client: Client, token: str, origin: str | None = None, binding: str | None = None) -> t.Any:
+    body: dict[str, str] = {"token": token}
+    if binding is not None:
+        body["binding"] = binding
+    headers = {"Origin": origin} if origin else {}
+    return client.post(
+        reverse("api:oidc_exchange"), data=json.dumps(body), content_type="application/json", headers=headers
+    )
 
 
 # --- start -----------------------------------------------------------------------------------------------------
@@ -571,3 +581,170 @@ def test_platform_temp_token_keeps_origin_behaviour(
 
     assert RefreshToken(body["refresh"]).payload["tenant_host"] == HOST
     assert validate_otp_jwt(temp).type == "totp-access"
+
+
+# --- exchange binding (#1897) ----------------------------------------------------------------------------------
+
+SECRET = "browser-secret-1"  # noqa: S105 - a test value
+OTHER_SECRET = "browser-secret-2"  # noqa: S105 - a test value
+BINDING_HASH = oidc_service._binding(SECRET)
+
+
+def test_tenant_flow_carries_the_binding_to_the_hand_off_token(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser
+) -> None:
+    token = _confirm_token(client, sso_user, BINDING_HASH)
+
+    payload = validate_oidc_exchange_token(token)
+    assert isinstance(payload, OIDCLoginTenantPayload)
+    assert payload.exchange_binding == BINDING_HASH
+    assert _exchange(client, token, binding=SECRET).status_code == 200
+
+
+@pytest.mark.parametrize("binding", [None, OTHER_SECRET, "", "é"])
+def test_tenant_exchange_refusal_burns_the_token(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser, binding: str | None
+) -> None:
+    token = _confirm_token(client, sso_user, BINDING_HASH)
+
+    refused = _exchange(client, token, binding=binding)
+
+    assert refused.status_code == 401
+    assert refused.json()["detail"] == "Invalid login token."
+    assert BlacklistedToken.objects.filter(token__jti=validate_oidc_exchange_token(token).jti).exists()
+    assert _exchange(client, token, binding=SECRET).status_code == 401  # a refused hand-off is dead
+
+
+def test_pending_token_carries_the_binding(client: Client, domain: OrganizationDomain, sso_user: RevelUser) -> None:
+    from accounts.jwt import validate_oidc_confirm_tenant_token
+
+    pending = _pending(client, sso_user, BINDING_HASH)
+
+    assert validate_oidc_confirm_tenant_token(pending).exchange_binding == BINDING_HASH
+
+
+def test_tenant_binding_flag_off_accepts_unbound_token(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser
+) -> None:
+    token = _confirm_token(client, sso_user)
+
+    assert _exchange(client, token, binding=OTHER_SECRET).status_code == 200
+
+
+def test_tenant_binding_flag_on_refuses_unbound_token(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser, settings: t.Any
+) -> None:
+    settings.OIDC_EXCHANGE_REQUIRE_BINDING = True
+    token = _confirm_token(client, sso_user)
+
+    refused = _exchange(client, token, binding=SECRET)
+
+    assert refused.status_code == 401
+    assert refused.json()["detail"] == "Invalid login token."
+    assert BlacklistedToken.objects.filter(token__jti=validate_oidc_exchange_token(token).jti).exists()
+
+
+def test_tenant_binding_flag_on_accepts_bound_token(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser, settings: t.Any
+) -> None:
+    settings.OIDC_EXCHANGE_REQUIRE_BINDING = True
+
+    assert _exchange(client, _confirm_token(client, sso_user, BINDING_HASH), binding=SECRET).status_code == 200
+
+
+def test_binding_is_enforced_before_the_otp_challenge(
+    client: Client, domain: OrganizationDomain, totp_sso_user: RevelUser
+) -> None:
+    token = _confirm_token(client, totp_sso_user, BINDING_HASH)
+
+    refused = _exchange(client, token, binding=OTHER_SECRET)
+
+    assert refused.status_code == 401
+    assert "token" not in refused.json()
+    answered = _exchange(client, _confirm_token(client, totp_sso_user, BINDING_HASH), binding=SECRET)
+    assert answered.status_code == 200
+    assert answered.json()["type"] == "otp"
+
+
+# --- login error destination (return host) ---------------------------------------------------------------------
+
+
+def test_start_failure_with_active_host_lands_on_tenant_login(client: Client, domain: OrganizationDomain) -> None:
+    response = _start(client, binding_hash="NOT-A-HASH")
+
+    assert response.status_code == 302
+    assert response["Location"] == f"{TENANT_ORIGIN}/login?error=oidc_state"
+    assert response.cookies["oidc_state"]["max-age"] == 0
+    assert response.cookies["oidc_return_host"]["max-age"] == 0
+
+
+def test_start_failure_with_inactive_host_lands_on_platform_login(client: Client, org: Organization) -> None:
+    response = _start(client, host="unknown.example.org", binding_hash="NOT-A-HASH")
+
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_state"
+
+
+def test_start_sets_the_return_host_cookie_only_for_an_active_host(client: Client, domain: OrganizationDomain) -> None:
+    cookie = _start(client).cookies["oidc_return_host"]
+    assert cookie.value == HOST
+    assert cookie["httponly"] is True
+    assert cookie["samesite"] == "Lax"
+    assert cookie["path"] == "/api/auth/oidc"
+    assert int(cookie["max-age"]) == oidc_service.STATE_TTL_SECONDS
+    assert _start(client, host=None).cookies["oidc_return_host"]["max-age"] == 0  # a platform start clears it
+    assert _start(client, host="unknown.example.org").cookies["oidc_return_host"]["max-age"] == 0
+
+
+def _denied_callback(client: Client, state: str | None = None) -> t.Any:
+    """The IdP's error redirect. It echoes the ``state`` of the attempt (the one in the cookie by default)."""
+    cookie = client.cookies.get("oidc_state")
+    params = {"error": "access_denied", "state": state if state is not None else (cookie.value if cookie else "")}
+    return client.get(reverse("api:oidc_callback", kwargs={"provider": "google"}), params)
+
+
+def test_callback_failure_of_another_attempt_lands_on_platform_login(
+    client: Client, domain: OrganizationDomain
+) -> None:
+    """The return-host cookie belongs to the latest start: a callback with another state does not use it."""
+    _start(client)
+
+    response = _denied_callback(client, state="state-of-an-older-attempt")
+
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_denied"
+    assert response.cookies["oidc_return_host"]["max-age"] == 0
+
+
+def test_callback_failure_with_active_host_cookie_lands_on_tenant_login(
+    client: Client, domain: OrganizationDomain
+) -> None:
+    _start(client)
+
+    response = _denied_callback(client)
+
+    assert response["Location"] == f"{TENANT_ORIGIN}/login?error=oidc_denied"
+    assert response.cookies["oidc_state"]["max-age"] == 0
+    assert response.cookies["oidc_return_host"]["max-age"] == 0
+
+
+def test_callback_failure_with_inactive_host_cookie_lands_on_platform_login(
+    client: Client, domain: OrganizationDomain
+) -> None:
+    _start(client)
+    _kill(domain)
+
+    response = _denied_callback(client)
+
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_denied"
+    assert response.cookies["oidc_return_host"]["max-age"] == 0
+
+
+def test_callback_failure_without_cookie_lands_on_platform_login(client: Client, domain: OrganizationDomain) -> None:
+    assert _denied_callback(client)["Location"] == f"{PLATFORM}/login?error=oidc_denied"
+
+
+def test_callback_success_clears_the_return_host_cookie(
+    client: Client, domain: OrganizationDomain, sso_user: RevelUser
+) -> None:
+    response = _callback(client, _state_of(_start(client)), sso_user)
+
+    assert response.cookies["oidc_return_host"]["max-age"] == 0

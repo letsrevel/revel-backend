@@ -19,6 +19,7 @@ from accounts.jwt import consume_one_shot_token, create_oidc_login_token, valida
 from accounts.models import ExternalIdentity, GlobalBan, RevelUser
 from accounts.service import oidc
 from accounts.tests.oidc_helpers import PUBLIC_KEY, make_id_token
+from events.service import tenant_service
 from revel.oidc_config import OIDCProviderConfig
 
 GOOGLE = OIDCProviderConfig(
@@ -219,6 +220,34 @@ def test_begin_login_discovery_failure_writes_no_state(providers: None, monkeypa
     with patch.object(cache, "set") as cache_set, pytest.raises(OIDCLoginError):
         oidc.begin_login(GOOGLE, "/")
     cache_set.assert_not_called()
+
+
+def test_begin_login_stores_the_exchange_binding(providers: None, mock_http: list[httpx.Request]) -> None:
+    binding_hash = oidc._binding("secret")
+    start = oidc.begin_login(GOOGLE, "/", binding_hash=binding_hash)
+    assert cache.get(oidc._state_key(start.state))["exchange_binding"] == binding_hash
+
+
+@pytest.mark.parametrize("bad", ["", "A" * 64, "a" * 63, "z" * 64, "a" * 64 + "\n"])
+def test_begin_login_refuses_a_malformed_binding_before_any_work(providers: None, bad: str) -> None:
+    with (
+        patch.object(oidc, "discovery") as discovery,
+        patch.object(cache, "set") as cache_set,
+        pytest.raises(OIDCLoginError) as exc,
+    ):
+        oidc.begin_login(GOOGLE, "/", binding_hash=bad)
+    assert exc.value.code == "state"
+    discovery.assert_not_called()
+    cache_set.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_login_error_url_picks_the_host_origin(providers: None, settings: t.Any) -> None:
+    settings.CUSTOM_DOMAIN_URL_TEMPLATE = "https://{hostname}"
+    with patch.object(tenant_service, "active_tenant_host", side_effect=lambda h: h if h == "a.example.com" else None):
+        assert oidc.login_error_url("state", "a.example.com") == "https://a.example.com/login?error=oidc_state"
+        assert oidc.login_error_url("state", "b.example.com") == f"{oidc.frontend_base_url()}/login?error=oidc_state"
+        assert oidc.login_error_url("state", None) == f"{oidc.frontend_base_url()}/login?error=oidc_state"
 
 
 def test_state_matches_cookie() -> None:
@@ -561,3 +590,28 @@ def test_consume_one_shot_token_refuses_second_consumer(user: RevelUser) -> None
 def test_provider_display_name(providers: None) -> None:
     assert oidc.provider_display_name("google") == "Google"
     assert oidc.provider_display_name("gone") == "Gone"
+
+
+@pytest.mark.parametrize(
+    ("code", "to_tenant"),
+    [
+        ("denied", True),
+        ("provider", True),
+        ("state", True),
+        ("banned", False),
+        ("inactive", False),
+        ("staff_tenant", False),
+        ("unverified_email", False),
+        ("no_email", False),
+    ],
+)
+def test_login_error_url_sends_only_flow_codes_to_the_tenant(code: str, to_tenant: bool, settings: t.Any) -> None:
+    """Account-state codes never go to a custom domain, whose DNS the organization controls."""
+    settings.CUSTOM_DOMAIN_URL_TEMPLATE = "https://{hostname}"
+    with (
+        patch("events.service.tenant_service.active_tenant_host", return_value="events.example.org"),
+        patch.object(oidc, "frontend_base_url", return_value="https://app.example.test"),
+    ):
+        url = oidc.login_error_url(code, "events.example.org")
+    expected = "https://events.example.org" if to_tenant else "https://app.example.test"
+    assert url == f"{expected}/login?error=oidc_{code}"

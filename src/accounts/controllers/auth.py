@@ -126,6 +126,8 @@ class AuthController(TokenObtainPairController):
         provider: ProviderKey,
         return_url: t.Annotated[str | None, Query(max_length=2048)] = None,
         return_host: t.Annotated[str | None, Query(max_length=254)] = None,
+        # No max_length: the exact-format check in ``begin_login`` is the only gate, so any bad value redirects.
+        binding_hash: t.Annotated[str | None, Query()] = None,
     ) -> HttpResponseRedirect:
         """Begin an OpenID Connect login: redirect the browser to the provider.
 
@@ -135,16 +137,18 @@ class AuthController(TokenObtainPairController):
 
         ``return_host`` is set when the sign-in starts on a custom domain. It must be an active tenant
         host, else the browser lands on the platform login page (no fallback to a platform session).
+
+        ``binding_hash`` is the SHA-256 hex of a secret the frontend keeps in its own cookie. The hand-off
+        token carries it, and ``/auth/oidc/exchange`` then requires the secret itself.
         """
         config = oidc_service.get_provider(provider)
-        if return_host is None:
-            start = oidc_service.begin_login(config, return_url)
-        else:
+        tenant_host: str | None = None
+        if return_host is not None:
             tenant_host = tenant_service.active_tenant_host(return_host)
             if tenant_host is None:
                 logger.warning("oidc_start_inactive_tenant_host")
                 raise OIDCLoginError("state")
-            start = oidc_service.begin_login(config, return_url, tenant_host=tenant_host)
+        start = oidc_service.begin_login(config, return_url, tenant_host=tenant_host, binding_hash=binding_hash)
         response = HttpResponseRedirect(start.url)
         response.set_cookie(
             oidc_service.OIDC_STATE_COOKIE,
@@ -155,6 +159,20 @@ class AuthController(TokenObtainPairController):
             samesite="Lax",
             path=oidc_service.OIDC_STATE_COOKIE_PATH,
         )
+        if tenant_host is not None:
+            # Lets a failure later in the flow return the browser to the login page of this host.
+            response.set_cookie(
+                oidc_service.OIDC_RETURN_HOST_COOKIE,
+                tenant_host,
+                max_age=oidc_service.STATE_TTL_SECONDS,
+                httponly=True,
+                secure=not settings.DEBUG,
+                samesite="Lax",
+                path=oidc_service.OIDC_STATE_COOKIE_PATH,
+            )
+        else:
+            # A platform sign-in must not inherit the host of an earlier, abandoned custom-domain sign-in.
+            response.delete_cookie(oidc_service.OIDC_RETURN_HOST_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)
         return response
 
     @route.get("/oidc/{provider}/callback", include_in_schema=False, url_name="oidc_callback", response=None)
@@ -197,6 +215,7 @@ class AuthController(TokenObtainPairController):
         else:
             response = HttpResponseRedirect(f"{base}/auth/callback?token={result}")
         response.delete_cookie(oidc_service.OIDC_STATE_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)
+        response.delete_cookie(oidc_service.OIDC_RETURN_HOST_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)
         # The URL carries a one-time token: keep it out of Referer headers and caches.
         response["Referrer-Policy"] = "no-referrer"
         response["Cache-Control"] = "no-store"
@@ -248,12 +267,15 @@ class AuthController(TokenObtainPairController):
         Single use, valid for ~60 seconds. Returns 401 if the token is invalid, expired,
         or already redeemed. A token from a sign-in that started on a custom domain binds the session to
         that domain (the `Origin` header is ignored) and is refused for staff accounts.
+        The token is bound to the browser that started the sign-in: send the secret as `binding` (its SHA-256 was
+        the `binding_hash` of `/auth/oidc/{provider}/start`). A missing or wrong `binding` gives 401 and consumes
+        the token. Always call this route, with `binding` null when there is no secret.
         If the account has 2FA enabled, the answer has `type == "otp"` and
         carries a temporary `token` instead of access/refresh tokens: finish with
         POST /auth/token/pair/otp (`token` + TOTP code), then go to `return_url`. One wrong code
         burns the temporary token, so the client restarts the OIDC sign-in.
         """
-        result, return_url = oidc_service.redeem_login_token(payload.token)
+        result, return_url = oidc_service.redeem_login_token(payload.token, payload.binding)
         if isinstance(result, str):
             return schema.OIDCOTPChallengeSchema(token=result, return_url=return_url)
         return schema.OIDCExchangeResponseSchema(

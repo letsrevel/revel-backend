@@ -160,6 +160,14 @@ class TempTokenWithTOTP(Schema):
 
 class OIDCExchangeRequestSchema(Schema):
     token: str = Field(..., max_length=4096, description="One-time login token from the OIDC callback redirect.")
+    binding: str | None = Field(
+        default=None,
+        max_length=256,
+        description=(
+            "The per-sign-in secret the frontend keeps in its own cookie; its SHA-256 was sent as `binding_hash` "
+            "to `/auth/oidc/{provider}/start`."
+        ),
+    )
 
 
 class OIDCConfirmRequestSchema(Schema):

@@ -14,8 +14,10 @@ from ninja_extra.exceptions import AuthenticationFailed
 from accounts.jwt import (
     OIDC_CONFIRM_TOKEN_LIFETIME,
     create_oidc_confirm_tenant_token,
+    create_oidc_login_tenant_token,
     create_oidc_login_token,
     validate_oidc_confirm_tenant_token,
+    validate_oidc_exchange_token,
     validate_oidc_login_token,
 )
 
@@ -92,3 +94,38 @@ def test_confirm_tenant_rejects_expired_token() -> None:
         )
     with pytest.raises(AuthenticationFailed):
         validate_oidc_confirm_tenant_token(token)
+
+
+def test_exchange_binding_claim_only_when_given() -> None:
+    plain = pyjwt.decode(
+        create_oidc_login_token(user_id=str(uuid4()), return_url="/", jti="a"), options={"verify_signature": False}
+    )
+    bound = create_oidc_login_token(user_id=str(uuid4()), return_url="/", jti="b", exchange_binding="h" * 64)
+    assert "exchange_binding" not in plain
+    assert validate_oidc_login_token(bound).exchange_binding == "h" * 64
+
+
+def test_exchange_binding_on_tenant_tokens() -> None:
+    tenant = create_oidc_login_tenant_token(
+        user_id=str(uuid4()),
+        return_url="/",
+        jti="c",
+        tenant_host="a.example.com",
+        tenant_session_iat=1,
+        exchange_binding="h" * 64,
+    )
+    payload = validate_oidc_exchange_token(tenant)
+    assert payload.exchange_binding == "h" * 64
+    confirm = create_oidc_confirm_tenant_token(
+        user_id=str(uuid4()),
+        return_url="/",
+        tenant_host="a.example.com",
+        binding="b",
+        jti="d",
+        exchange_binding="h" * 64,
+    )
+    assert validate_oidc_confirm_tenant_token(confirm).exchange_binding == "h" * 64
+    unbound = create_oidc_confirm_tenant_token(
+        user_id=str(uuid4()), return_url="/", tenant_host="a.example.com", binding="b", jti="e"
+    )
+    assert validate_oidc_confirm_tenant_token(unbound).exchange_binding is None
