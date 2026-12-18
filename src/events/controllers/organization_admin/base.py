@@ -2,6 +2,7 @@ from django.db.models import QuerySet
 
 from common.controllers import UserAwareController
 from events import models
+from events.controllers.permissions import OrganizationPermission
 
 
 class OrganizationAdminBaseController(UserAwareController):
@@ -18,3 +19,12 @@ class OrganizationAdminBaseController(UserAwareController):
     def get_one(self, slug: str) -> models.Organization:
         """Get one organization."""
         return self.get_object_or_exception(self.get_queryset(), slug=slug)  # type: ignore[no-any-return]
+
+    def require_org_permission(self, organization: models.Organization, action: models.PermissionKey) -> None:
+        """Raise the standard 403 unless the requester holds ``action`` in ``organization``.
+
+        For a right that depends on the data, so a route-level ``permissions=`` list cannot state it.
+        """
+        permission = OrganizationPermission(action)
+        if not permission.has_object_permission(self.context.request, self, organization):  # type: ignore[union-attr, arg-type]
+            self.permission_denied(permission)

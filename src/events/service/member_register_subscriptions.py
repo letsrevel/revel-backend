@@ -41,6 +41,11 @@ def hand_back_on_erasure() -> bool:
     return True
 
 
+def has_live_accountless(*record_ids: UUID) -> bool:
+    """Whether any of the entries owns a live (non-terminal) account-less subscription."""
+    return MembershipSubscription.objects.accountless().live().filter(record_id__in=record_ids).exists()
+
+
 def lock_record_subscriptions(
     record_id: UUID,
     user_id: UUID | None = None,

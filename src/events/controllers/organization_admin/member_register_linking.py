@@ -11,7 +11,7 @@ from common.schema import ErrorDetail
 from common.throttling import MemberRegisterBulkInviteThrottle, UserDefaultThrottle, WriteThrottle
 from events import models, schema
 from events.controllers.permissions import OrganizationPermission
-from events.service import member_register_linking, member_register_reconciliation
+from events.service import member_register_linking, member_register_reconciliation, member_register_subscriptions
 
 from .base import OrganizationAdminBaseController
 
@@ -70,7 +70,7 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
     @route.post(
         "/member-register/{record_id}/merge",
         url_name="merge_member_register_record",
-        response={200: schema.MembershipRecordSchema, 400: ErrorDetail, 404: ErrorDetail},
+        response={200: schema.MembershipRecordSchema, 400: ErrorDetail, 403: ErrorDetail, 404: ErrorDetail},
     )
     def merge_member_register_record(
         self, slug: str, record_id: UUID, payload: schema.MemberRegisterMergeSchema
@@ -79,6 +79,8 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
         organization = self.get_one(slug)
         survivor = get_object_or_404(models.MembershipRecord, pk=record_id, organization=organization)
         absorbed = get_object_or_404(models.MembershipRecord, pk=payload.absorbed_record_id, organization=organization)
+        if member_register_subscriptions.has_live_accountless(survivor.pk, absorbed.pk):
+            self.require_org_permission(organization, "manage_subscriptions")
         return member_register_reconciliation.merge_records(survivor, absorbed)
 
     @route.post(

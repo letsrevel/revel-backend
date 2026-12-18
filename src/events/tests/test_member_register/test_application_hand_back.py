@@ -331,3 +331,62 @@ def test_after_staff_end_the_entry_the_applicant_must_apply_again(
         MembershipReasonCode.REQUIRES_APPROVAL,
         MembershipNextStep.SUBMIT_APPLICATION,
     )
+
+
+@pytest.mark.parametrize("method", ["FREE", "ONLINE"])
+def test_a_moved_subscription_asks_for_a_new_approval_on_any_payment_method(
+    claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest],
+    organization: Organization,
+    claimant: RevelUser,
+    plan: MembershipSubscriptionPlan,
+    approval_required: None,
+    method: str,
+) -> None:
+    """The handed-back OFFLINE row is not the applicant's: a FREE or ONLINE plan on the tier needs approval too."""
+    record, _, _ = claimed
+    unlink_record(record)
+    other_plan = MembershipSubscriptionPlan.objects.create(
+        tier=plan.tier,
+        name=f"Other {method}",
+        price=Decimal("0") if method == "FREE" else Decimal("10"),
+        currency="EUR",
+        period_unit=MembershipSubscriptionPlan.PeriodUnit.LIFETIME
+        if method == "FREE"
+        else MembershipSubscriptionPlan.PeriodUnit.MONTH,
+        payment_method=getattr(MembershipSubscriptionPlan.PaymentMethod, method),
+    )
+
+    assert _subscribe_verdict(organization, claimant, other_plan) == (
+        MembershipReasonCode.REQUIRES_APPROVAL,
+        MembershipNextStep.SUBMIT_APPLICATION,
+    )
+
+
+def test_an_own_terminal_subscription_still_passes_on_a_free_plan(
+    organization: Organization,
+    claimant: RevelUser,
+    plan: MembershipSubscriptionPlan,
+    approval_required: None,
+) -> None:
+    """Base behaviour (#1396): the terminal-link term stays OFFLINE-only; the applicant owns the row."""
+    free_plan = MembershipSubscriptionPlan.objects.create(
+        tier=plan.tier,
+        name="Free",
+        price=Decimal("0"),
+        currency="EUR",
+        period_unit=MembershipSubscriptionPlan.PeriodUnit.LIFETIME,
+        payment_method=MembershipSubscriptionPlan.PaymentMethod.FREE,
+    )
+    sub = MembershipSubscription.objects.create(
+        plan=plan, organization=organization, user=claimant, status=SubStatus.CANCELLED
+    )
+    OrganizationMembershipRequest.objects.create(
+        organization=organization,
+        user=claimant,
+        plan=plan,
+        tier=plan.tier,
+        status=AppStatus.APPROVED,
+        subscription=sub,
+    )
+
+    assert _subscribe_verdict(organization, claimant, free_plan)[0] != MembershipReasonCode.REQUIRES_APPROVAL
