@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.23.0] - 2026-12-18
+
 ### Added
 
 - Ticket tiers: refund brackets and the self-cancellation deadline can be set to the minute, still relative to the event start (#1768).
