@@ -147,6 +147,14 @@ def _save_without_member_sync(sub: MembershipSubscription, fields: list[str]) ->
         del sub._skip_member_sync  # type: ignore[attr-defined]
 
 
+def _last_account_id(sub: MembershipSubscription) -> UUID | None:
+    """The last account that owned ``sub`` before now, from its history (None if it never had one)."""
+    return t.cast(
+        UUID | None,
+        sub.history.exclude(user_id=None).order_by("-history_date").values_list("user_id", flat=True).first(),
+    )
+
+
 def _save_owner(
     sub: MembershipSubscription,
     *,
@@ -158,12 +166,13 @@ def _save_owner(
 
     ``record`` also re-points the origin entry.
     """
-    previous_user_id = sub.user_id
     sub.user = user
     sub.held_member = held_member
-    # The next owner gets the reminder for the current period: the stamp belonged to the previous owner.
     fields = ["user", "held_member", "updated_at"]
-    if sub.user_id != previous_user_id:
+    if user is not None and sub.renewal_reminded_for is not None and _last_account_id(sub) != user.pk:
+        # The stamp belonged to another account: the new owner gets the reminder for the current period.
+        # A hand-back keeps it (rows without an account are never reminded), so an unlink and a re-link to
+        # the same account do not remind that account twice for one period.
         sub.renewal_reminded_for = None
         fields.append("renewal_reminded_for")
     if record is not None:

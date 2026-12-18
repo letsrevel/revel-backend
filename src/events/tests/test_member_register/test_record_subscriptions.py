@@ -562,17 +562,35 @@ class TestOwnerChangeResetsReminderStamp:
         stamp = timezone.now() + 5 * DAY
         sub = make_sub(record, status=SubStatus.ACTIVE, user=account, renewal_reminded_for=stamp)
 
-        unlink_record_for = member_register_subscriptions.hand_back_to_record
-        unlink_record_for(record, account.pk)
+        member_register_subscriptions.hand_back_to_record(record, account.pk)
         sub.refresh_from_db()
-        assert sub.user_id is None and sub.renewal_reminded_for is None
-        MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=stamp)
+        assert sub.user_id is None and sub.renewal_reminded_for == stamp
 
         link_record(record, claimant, token="tok")
 
         sub.refresh_from_db()
         assert sub.user_id == claimant.pk
         assert sub.renewal_reminded_for is None
+
+    def test_relink_to_the_same_account_keeps_the_stamp(
+        self,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        account: RevelUser,
+    ) -> None:
+        """An unlink and a re-link to the same account must not remind that account twice for one period."""
+        record = make_record(invite_token="tok")
+        stamp = timezone.now() + 5 * DAY
+        sub = make_sub(record, status=SubStatus.ACTIVE, user=account, renewal_reminded_for=stamp)
+
+        member_register_subscriptions.hand_back_to_record(record, account.pk)
+        member_register_subscriptions.transfer_to_account(
+            MembershipRecord.objects.get(pk=record.pk), account, [MembershipSubscription.objects.get(pk=sub.pk)]
+        )
+
+        sub.refresh_from_db()
+        assert sub.user_id == account.pk
+        assert sub.renewal_reminded_for == stamp
 
 
 class TestUnlink:
