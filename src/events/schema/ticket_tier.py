@@ -14,7 +14,12 @@ from events import models
 from events.compliance.enforcement import attendee_invoicing_active
 from events.models import TicketTier
 from events.models.ticket import MAX_CHECK_IN_OFFSET
-from events.utils.refund_policy import RefundPolicy, RefundPolicyTier, effective_cancellation_deadline_minutes
+from events.utils.refund_policy import (
+    MAX_CANCELLATION_DEADLINE_MINUTES,
+    RefundPolicy,
+    RefundPolicyTier,
+    effective_cancellation_deadline_minutes,
+)
 from events.utils.tier_pricing import painted_categories, parse_price_map, unsellable_zone_ids
 
 from .organization import MembershipTierSchema
@@ -398,12 +403,14 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
     cancellation_deadline_minutes: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_CANCELLATION_DEADLINE_MINUTES,
         description="Minutes before the event start when attendees can no longer cancel (1440 = 1 day). "
         "Null means attendees can cancel until the event starts.",
     )
     cancellation_deadline_hours: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_CANCELLATION_DEADLINE_MINUTES // 60,
         description="Deprecated: use cancellation_deadline_minutes, which wins if both are sent. "
         "Hours before the event start when attendees can no longer cancel (48 = 2 days).",
     )
@@ -487,12 +494,14 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
     cancellation_deadline_minutes: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_CANCELLATION_DEADLINE_MINUTES,
         description="Minutes before the event start when attendees can no longer cancel (1440 = 1 day). "
         "Null means attendees can cancel until the event starts.",
     )
     cancellation_deadline_hours: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_CANCELLATION_DEADLINE_MINUTES // 60,
         description="Deprecated: use cancellation_deadline_minutes, which wins if both are sent. "
         "Hours before the event start when attendees can no longer cancel (48 = 2 days).",
     )

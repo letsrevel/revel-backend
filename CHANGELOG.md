@@ -13,6 +13,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Ticket tiers: refund brackets and the self-cancellation deadline can be set to the minute, still relative to the event start. Use `minutes_before_event` in each `refund_policy` bracket and `cancellation_deadline_minutes` on the tier; the MCP ticket-tier tools accept them too. The hour fields still work, are kept in sync (rounded down) and are deprecated; if both are sent, minutes win. Tickets bought earlier keep their refund policy and their refunds do not change (#1768).
 
+### Deployment
+
+- Until the frontend tier form sends minutes, a save from the web form keeps a minute-precision deadline only while its hours are unchanged, and a tier whose refund brackets are less than 60 minutes apart cannot be saved from the web form (set those through the API or the MCP tools).
+
 ## [3.22.0] - 2026-12-18
 
 ### Added

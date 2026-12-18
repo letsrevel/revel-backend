@@ -151,3 +151,21 @@ def test_update_without_deadline_keeps_both(tier_factory: t.Callable[..., Ticket
     ticket_service.update_ticket_tier(tier=tier, payload=TicketTierUpdateSchema.model_validate({"name": "Renamed"}))
     tier.refresh_from_db()
     assert (tier.cancellation_deadline_minutes, tier.cancellation_deadline_hours) == (90, 1)
+
+
+def test_update_with_unchanged_hours_only_keeps_minute_precision(tier_factory: t.Callable[..., TicketTier]) -> None:
+    """An hours-only client (the web form) re-sends hours on every save: equal to stored minutes // 60 = no edit."""
+    tier = tier_factory(cancellation_deadline_minutes=90, cancellation_deadline_hours=1)
+    payload = TicketTierUpdateSchema.model_validate({"cancellation_deadline_hours": 1, "name": "Renamed"})
+    ticket_service.update_ticket_tier(tier=tier, payload=payload)
+    tier.refresh_from_db()
+    assert (tier.name, tier.cancellation_deadline_minutes, tier.cancellation_deadline_hours) == ("Renamed", 90, 1)
+
+
+def test_update_with_null_hours_only_clears_both(tier_factory: t.Callable[..., TicketTier]) -> None:
+    tier = tier_factory(cancellation_deadline_minutes=90, cancellation_deadline_hours=1)
+    ticket_service.update_ticket_tier(
+        tier=tier, payload=TicketTierUpdateSchema.model_validate({"cancellation_deadline_hours": None})
+    )
+    tier.refresh_from_db()
+    assert (tier.cancellation_deadline_minutes, tier.cancellation_deadline_hours) == (None, None)

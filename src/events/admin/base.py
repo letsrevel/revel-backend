@@ -416,8 +416,34 @@ class VenueSeatInline(TabularInline):  # type: ignore[misc]
     ordering = ["row_order", "adjacency_index", "label"]
 
 
+def derive_deadline_hours(form: t.Any, is_new: bool) -> bool:
+    """Set the deprecated hours column from the minutes field when the admin edits it (#1768).
+
+    Returns:
+        True when the hours column was set and so must be written too.
+    """
+    if not is_new and "cancellation_deadline_minutes" not in form.changed_data:
+        return False
+    minutes = form.instance.cancellation_deadline_minutes
+    form.instance.cancellation_deadline_hours = None if minutes is None else minutes // 60
+    return True
+
+
 class TicketTierFormSet(SaveEditedFieldsFormSetMixin, forms.BaseInlineFormSet):  # type: ignore[type-arg]
     """Rejects new tiers when the parent Event is RSVP-only, incl. on the add page (#1295)."""
+
+    def save_new(self, form: t.Any, commit: bool = True) -> t.Any:
+        derive_deadline_hours(form, is_new=True)
+        return super().save_new(form, commit)
+
+    def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
+        if not derive_deadline_hours(form, is_new=False):
+            return super().save_existing(form, obj, commit)
+        obj = form.save(commit=False)
+        if commit:
+            obj.save(update_fields=[*edited_fields(form, skip=self.fk.name), "cancellation_deadline_hours"])
+            form.save_m2m()
+        return obj
 
     def clean(self) -> None:
         super().clean()
@@ -451,7 +477,8 @@ class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore
     # No inline delete: it would call ``obj.delete()`` and skip
     # ``ticket_tier_deletion_service.delete_ticket_tier`` (#1499).
     can_delete = False
-    readonly_fields = ["quantity_sold"]  # only the ticket services change the count (#1594)
+    # quantity_sold: only the ticket services change the count (#1594). The deadline hours follow the minutes (#1768).
+    readonly_fields = ["quantity_sold", "cancellation_deadline_hours"]
     # raw_id: plain <select>s here enumerate every venue/sector/membership-tier in the DB
     # and fire one __str__ query per <option>, per row + empty form (#880).
     raw_id_fields = [

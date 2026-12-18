@@ -9,6 +9,11 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
 
+# Ten years. Keeps ``hours * 60`` inside the int32 minutes column (an overflow would be a 500, not a 422).
+MAX_CANCELLATION_DEADLINE_MINUTES = 10 * 366 * 24 * 60
+
+_UNIT_KEYS = frozenset({"minutes_before_event", "hours_before_event"})
+
 
 class RefundPolicyTier(BaseModel):
     """One bracket of the refund policy: refund X% if cancelling at least N minutes before event.
@@ -17,8 +22,8 @@ class RefundPolicyTier(BaseModel):
     Output and storage always carry both keys, so the previous release can still read new data.
     """
 
-    # Both fields have defaults only so that clients may send either one; the before-validator
-    # guarantees at least one is present and fills in the other.
+    # Both fields have defaults only so that clients may send either one. The before-validator
+    # requires at least one; the after-validator fills in the other from the coerced value.
     minutes_before_event: int = Field(
         default=0,
         ge=0,
@@ -33,28 +38,30 @@ class RefundPolicyTier(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _normalize_units(cls, data: t.Any) -> t.Any:
-        """Fill ``minutes_before_event`` and ``hours_before_event`` from whichever was sent.
+    def _require_one_unit(cls, data: t.Any) -> t.Any:
+        """Drop null unit keys and require at least one of them.
 
         Raises:
             ValueError: if neither field is present.
         """
         if not isinstance(data, dict):
             return data
-        minutes = data.get("minutes_before_event")
-        hours = data.get("hours_before_event")
-        if minutes is None and hours is None:
+        cleaned = {k: v for k, v in data.items() if not (k in _UNIT_KEYS and v is None)}
+        if not _UNIT_KEYS & cleaned.keys():
             raise ValueError("minutes_before_event (or the deprecated hours_before_event) is required")
-        source = hours if minutes is None else minutes
-        if isinstance(source, bool) or not isinstance(source, int):
-            return data  # let field validation report the type error
-        normalized = dict(data)
-        if minutes is None:
-            normalized["minutes_before_event"] = source * 60
+        return cleaned
+
+    @model_validator(mode="after")
+    def _fill_missing_unit(self) -> t.Self:
+        """Derive the unit that was not sent, from the value pydantic has already coerced to ``int``.
+
+        Minutes win. Hours is derived, so a client that round-trips both cannot make them disagree.
+        """
+        if "minutes_before_event" in self.model_fields_set:
+            self.hours_before_event = self.minutes_before_event // 60
         else:
-            # Minutes win. Hours is derived, so a client that round-trips both cannot make them disagree.
-            normalized["hours_before_event"] = source // 60
-        return normalized
+            self.minutes_before_event = self.hours_before_event * 60
+        return self
 
 
 class RefundPolicy(BaseModel):
@@ -87,8 +94,13 @@ class RefundPolicy(BaseModel):
 
 
 def effective_cancellation_deadline_minutes(minutes: int | None, hours: int | None) -> int | None:
-    """Return the self-cancellation deadline in minutes: minutes, else hours * 60, else ``None``."""
-    if minutes is not None:
+    """Return the self-cancellation deadline in minutes.
+
+    The minutes column counts only while it agrees with the hours column (``minutes // 60 == hours``), which every
+    write path of this release keeps true. A writer that knows only hours (the previous release after a rollback)
+    leaves stale minutes behind: then the hours value is the organizer's latest choice and wins.
+    """
+    if minutes is not None and hours is not None and minutes // 60 == hours:
         return minutes
     if hours is not None:
         return hours * 60
@@ -107,6 +119,20 @@ def sync_cancellation_deadline(data: dict[str, t.Any]) -> None:
     elif "cancellation_deadline_hours" in data:
         hours = data["cancellation_deadline_hours"]
         data["cancellation_deadline_minutes"] = None if hours is None else hours * 60
+
+
+def drop_unchanged_deadline_hours(data: dict[str, t.Any], stored_minutes: int | None) -> None:
+    """Treat an hours-only update that repeats the stored deadline's hours as no edit (mutates ``data``).
+
+    A client that knows only hours (the web form before its minutes update) sends the hours on every save. When that
+    value equals ``stored_minutes // 60`` the organizer did not change the deadline, so the stored minute precision
+    stays. A different value, or null, is an edit and still overwrites the minutes (see ``sync_cancellation_deadline``).
+    """
+    if "cancellation_deadline_minutes" in data or stored_minutes is None:
+        return
+    hours = data.get("cancellation_deadline_hours")
+    if hours is not None and hours == stored_minutes // 60:
+        del data["cancellation_deadline_hours"]
 
 
 def validate_refund_policy(data: dict[str, t.Any] | None) -> RefundPolicy | None:

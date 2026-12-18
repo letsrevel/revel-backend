@@ -536,3 +536,25 @@ def test_is_stale_compares_each_field_type_as_its_field_does(
     field: forms.Field, initial: t.Any, posted: t.Any, stale: bool
 ) -> None:
     assert _is_stale(field, initial, posted) is stale
+
+
+def test_the_event_inline_derives_the_deadline_hours_from_edited_minutes(
+    rf: t.Any, superuser: RevelUser, event: models.Event, two_tiers: tuple[models.TicketTier, models.TicketTier]
+) -> None:
+    """#1768: the hours column is read-only on the inline too and follows an edited minutes value."""
+    models.TicketTier.objects.filter(event=event).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=48
+    )
+    formset = _inline_formset(
+        rf, superuser, event, models.TicketTier, {"cancellation_deadline_minutes": "90", "category_prices": "{}"}
+    )
+    first, second = formset.get_queryset()[:2]
+    assert "cancellation_deadline_hours" not in formset.forms[0].fields
+
+    assert formset.is_valid(), formset.errors
+    formset.save()
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.cancellation_deadline_minutes, first.cancellation_deadline_hours) == (90, 1)
+    assert (second.cancellation_deadline_minutes, second.cancellation_deadline_hours) == (None, 48)  # untouched

@@ -319,15 +319,21 @@ class TestMinutePrecision:
         assert preview.windows[0].effective_until == event.start - timedelta(minutes=self.CUT_OFF)
 
     @pytest.mark.parametrize(
-        ("minutes", "hours", "minutes_before_start", "reason"),
+        ("minutes", "hours", "minutes_before_start", "reason", "deadline_minutes"),
         [
-            (90, None, 91, None),
-            (90, None, 90, None),
-            (90, None, 89, CancellationBlockReason.PAST_DEADLINE),
-            (None, 2, 121, None),
-            (None, 2, 119, CancellationBlockReason.PAST_DEADLINE),
-            (90, 48, 100, None),  # minutes win over a stale, stricter hours value
-            (90, 0, 89, CancellationBlockReason.PAST_DEADLINE),
+            (90, 1, 91, None, 90),  # columns in step (as every write path keeps them): minute precision counts
+            (90, 1, 90, None, 90),
+            (90, 1, 89, CancellationBlockReason.PAST_DEADLINE, 90),
+            (None, 2, 121, None, 120),  # legacy row: hours only
+            (None, 2, 119, CancellationBlockReason.PAST_DEADLINE, 120),
+            (
+                90,
+                48,
+                100,
+                CancellationBlockReason.PAST_DEADLINE,
+                2880,
+            ),  # hours edited by the previous release: hours win
+            (90, None, 1, None, 0),  # deadline cleared by the previous release: until the start
         ],
     )
     def test_deadline(
@@ -336,6 +342,7 @@ class TestMinutePrecision:
         hours: int | None,
         minutes_before_start: int,
         reason: CancellationBlockReason | None,
+        deadline_minutes: int,
         event: t.Any,
         tier_factory: t.Callable[..., TicketTier],
         ticket_factory: t.Callable[..., Ticket],
@@ -354,8 +361,7 @@ class TestMinutePrecision:
         result = quote_cancellation(ticket, now)
         assert result.reason == reason
         assert result.can_cancel is (reason is None)
-        if minutes is not None:
-            assert result.deadline == event.start - timedelta(minutes=minutes)
+        assert result.deadline == event.start - timedelta(minutes=deadline_minutes)
 
 
 class TestBuildCancellationPreview:

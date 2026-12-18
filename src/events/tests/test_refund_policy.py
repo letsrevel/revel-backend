@@ -6,7 +6,9 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
+from events.schema.ticket_tier import TicketTierUpdateSchema
 from events.utils.refund_policy import (
+    MAX_CANCELLATION_DEADLINE_MINUTES,
     RefundPolicy,
     RefundPolicyTier,
     effective_cancellation_deadline_minutes,
@@ -63,6 +65,29 @@ class TestRefundPolicyTierMinutes:
         assert dumped["minutes_before_event"] == 90
         assert dumped["hours_before_event"] == 1
 
+    @pytest.mark.parametrize("hours", ["48", 48.0])
+    def test_coercible_legacy_hours_derive_minutes(self, hours: t.Any) -> None:
+        """A legacy hours value that pydantic coerces to int still fills minutes (not the default 0)."""
+        tier = RefundPolicyTier.model_validate({"hours_before_event": hours, "refund_percentage": "50"})
+        assert (tier.minutes_before_event, tier.hours_before_event) == (2880, 48)
+
+    def test_null_minutes_falls_back_to_hours(self) -> None:
+        tier = RefundPolicyTier.model_validate(
+            {"minutes_before_event": None, "hours_before_event": 3, "refund_percentage": "50"}
+        )
+        assert (tier.minutes_before_event, tier.hours_before_event) == (180, 3)
+
+    def test_string_hours_policy_keeps_its_brackets(self) -> None:
+        policy = RefundPolicy.model_validate(
+            {
+                "tiers": [
+                    {"hours_before_event": "48", "refund_percentage": "100"},
+                    {"hours_before_event": "24", "refund_percentage": "50"},
+                ]
+            }
+        )
+        assert [tier.minutes_before_event for tier in policy.tiers] == [2880, 1440]
+
     def test_brackets_less_than_an_hour_apart_are_allowed(self) -> None:
         policy = RefundPolicy.model_validate(
             {
@@ -89,7 +114,14 @@ class TestRefundPolicyTierMinutes:
 class TestCancellationDeadlineHelpers:
     @pytest.mark.parametrize(
         ("minutes", "hours", "expected"),
-        [(90, 48, 90), (0, 5, 0), (None, 2, 120), (None, None, None), (30, None, 30)],
+        [
+            (90, 1, 90),  # in step: minute precision counts
+            (0, 0, 0),
+            (None, 2, 120),  # legacy row: hours only
+            (None, None, None),
+            (2880, 24, 1440),  # the previous release changed hours only: hours wins over stale minutes
+            (2880, None, None),  # the previous release cleared the deadline
+        ],
     )
     def test_effective_minutes(self, minutes: int | None, hours: int | None, expected: int | None) -> None:
         assert effective_cancellation_deadline_minutes(minutes, hours) == expected
@@ -193,3 +225,29 @@ class TestValidateRefundPolicyHelper:
                     "flat_fee": "0",
                 }
             )
+
+
+class TestCancellationDeadlineBounds:
+    """The tier deadline inputs are bounded, so ``hours * 60`` can never overflow the int32 minutes column."""
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("cancellation_deadline_minutes", MAX_CANCELLATION_DEADLINE_MINUTES + 1),
+            ("cancellation_deadline_hours", MAX_CANCELLATION_DEADLINE_MINUTES // 60 + 1),
+            ("cancellation_deadline_hours", 40_000_000),
+        ],
+    )
+    def test_over_the_bound_is_rejected(self, field: str, value: int) -> None:
+        with pytest.raises(ValidationError):
+            TicketTierUpdateSchema.model_validate({field: value})
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("cancellation_deadline_minutes", MAX_CANCELLATION_DEADLINE_MINUTES),
+            ("cancellation_deadline_hours", MAX_CANCELLATION_DEADLINE_MINUTES // 60),
+        ],
+    )
+    def test_at_the_bound_is_accepted(self, field: str, value: int) -> None:
+        assert getattr(TicketTierUpdateSchema.model_validate({field: value}), field) == value

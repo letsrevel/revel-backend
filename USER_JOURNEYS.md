@@ -439,8 +439,8 @@ See [Journey 19: Venue & Seating](#journey-19-venue--seating) for the full chart
 - Discount applied: percentage or fixed amount off
 
 ### 6.12 Cancel Ticket & Refund (Self-Service)
-Opt-in per tier via `allow_user_cancellation`, `cancellation_deadline_hours`, and `refund_policy`:
-- Buyers see the cancellation terms **before purchase** — `TicketTierSchema` exposes `allow_user_cancellation`, `cancellation_deadline_hours`, and `refund_policy` (tiered % by hours-before-event + flat fee)
+Opt-in per tier via `allow_user_cancellation`, `cancellation_deadline_minutes`, and `refund_policy` (the hour fields `cancellation_deadline_hours` and `hours_before_event` are deprecated, kept in sync, and lose to the minute fields when both are sent):
+- Buyers see the cancellation terms **before purchase** — `TicketTierSchema` exposes `allow_user_cancellation`, `cancellation_deadline_minutes`, and `refund_policy` (tiered % by `minutes_before_event` + flat fee)
 - The active policy is snapshotted onto the ticket at purchase time (`refund_policy_snapshot`), so later policy changes never retroactively affect issued tickets
 - **Preview**: `GET /events/tickets/{id}/cancellation-preview` returns the policy windows + a live refund quote for this ticket
 - **Cancel**: `POST /events/tickets/{id}/cancel` works for free, offline, at-the-door, and online (Stripe) tickets

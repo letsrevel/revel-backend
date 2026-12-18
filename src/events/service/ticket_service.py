@@ -48,7 +48,11 @@ from events.service.seating.pricing import price_paid_is_admin_entered, recorded
 from events.service.ticket_group import lock_tier_then_ticket as lock_tier_then_ticket  # re-exported
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.coverage_lock import lock_row, lock_rows
-from events.utils.refund_policy import sync_cancellation_deadline
+from events.utils.refund_policy import (
+    drop_unchanged_deadline_hours,
+    effective_cancellation_deadline_minutes,
+    sync_cancellation_deadline,
+)
 from events.utils.tier_pricing import ONLINE_MINIMUM
 from events.utils.vat_category import ZERO_RATE_RULE_FIELDS, effective_vat_exemption_reason, is_paid_online
 from webhooks.service import org_events
@@ -535,6 +539,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
+    drop_unchanged_deadline_hours(
+        payload_dict,
+        effective_cancellation_deadline_minutes(tier.cancellation_deadline_minutes, tier.cancellation_deadline_hours),
+    )
     sync_cancellation_deadline(payload_dict)
     payload_dict = {k: v for k, v in payload_dict.items() if v is not None or k not in GROUP_FIELDS}  # null = keep
     if payload_dict.get("people_per_ticket", tier.people_per_ticket) > 1:

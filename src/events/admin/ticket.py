@@ -24,6 +24,7 @@ from events.admin.base import (
     SaveEditedFieldsMixin,
     UserLinkMixin,
     VenueLinkMixin,
+    derive_deadline_hours,
     edited_fields,
 )
 from events.exceptions import TicketTierHasTicketsError
@@ -78,12 +79,9 @@ class TicketTierAdmin(
 
     def save_model(self, request: HttpRequest, obj: models.TicketTier, form: t.Any, change: bool) -> None:
         """Keep the deprecated hours column in step when the admin edits the deadline in minutes."""
-        if not change or "cancellation_deadline_minutes" in form.changed_data:
-            minutes = obj.cancellation_deadline_minutes
-            obj.cancellation_deadline_hours = None if minutes is None else minutes // 60
-            if change:
-                obj.save(update_fields=[*edited_fields(form), "cancellation_deadline_hours"])
-                return
+        if derive_deadline_hours(form, is_new=not change) and change:
+            obj.save(update_fields=[*edited_fields(form), "cancellation_deadline_hours"])
+            return
         super().save_model(request, obj, form, change)
 
     def get_deleted_objects(
