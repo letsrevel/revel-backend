@@ -260,6 +260,8 @@ def adopt_unlinked_record(member: OrganizationMember) -> MembershipRecord | None
         return None
     # The exclude above runs on the statement snapshot: a creator that held the entry lock while it inserted is
     # invisible to it (the lock wait does not re-evaluate the subquery). A fresh statement sees the committed row.
+    # ponytail: this gives up instead of trying the next matching entry (it needs a race; the result is a
+    # duplicate that staff can merge).
     if MembershipSubscription.objects.owned_by_record(record.pk).exists():
         return None
     record.user = user

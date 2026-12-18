@@ -229,7 +229,8 @@ def close_unpaid_offline(subscription: MembershipSubscription) -> None:
     if not subscription.is_terminal or not is_never_paid_on_offline_plan(subscription):
         return
     subscription.originating_application.filter(
-        status__in=(OrganizationMembershipRequest.Status.PENDING, OrganizationMembershipRequest.Status.APPROVED)
+        status__in=(OrganizationMembershipRequest.Status.PENDING, OrganizationMembershipRequest.Status.APPROVED),
+        user_id=subscription.user_id,  # a row now owned by someone else leaves the applicant's application alone
     ).update(status=OrganizationMembershipRequest.Status.CANCELLED, updated_at=timezone.now())
     member = _held_member(subscription, include_awaiting=True)
     if member is not None:

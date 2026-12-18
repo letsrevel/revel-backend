@@ -94,9 +94,11 @@ def settle_originating_application(subscription: MembershipSubscription, *, anno
         OrganizationMembershipRequest.Status.PENDING,
         OrganizationMembershipRequest.Status.APPROVED,
     )
-    for application in subscription.originating_application.filter(status__in=open_statuses).select_related(
-        "organization", "plan", "user"
-    ):
+    for application in subscription.originating_application.filter(
+        status__in=open_statuses,
+        # Only the row's own owner: an account-less row, or one handed to another account, settles nothing.
+        user_id=subscription.user_id,
+    ).select_related("organization", "plan", "user"):
         # The status filter makes the update win once: a redelivered webhook or a concurrent settle gets 0 rows.
         settled = OrganizationMembershipRequest.objects.filter(pk=application.pk, status__in=open_statuses).update(
             status=OrganizationMembershipRequest.Status.COMPLETED, updated_at=timezone.now()

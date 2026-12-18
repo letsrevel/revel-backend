@@ -568,13 +568,20 @@ class PaymentReadyGate(BaseMembershipEligibilityGate):
         return next((sub for sub in candidates if is_never_paid_offline(sub)), None)
 
     def _approval_closed_with_subscription(self) -> bool:
-        """APPROVED application with a terminal linked subscription needs re-approval (NULL-link rows pass)."""
+        """APPROVED application whose linked subscription is terminal or moved to another owner needs re-approval.
+
+        NULL-link rows pass. A row handed back to a register entry or to another account (#1874) is no longer
+        the applicant's, so the approval cannot be used for it.
+        """
         app = self.handler.current_application
         return (
             app is not None
             and app.status == OrganizationMembershipRequest.Status.APPROVED
             and app.subscription is not None
-            and app.subscription.status in MembershipSubscription.TERMINAL_STATUSES
+            and (
+                app.subscription.status in MembershipSubscription.TERMINAL_STATUSES
+                or app.subscription.user_id != app.user_id
+            )
             and resolve_requires_membership_approval(self.organization, self.tier)
         )
 

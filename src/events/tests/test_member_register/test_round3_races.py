@@ -244,3 +244,23 @@ def test_applicant_approval_locks_the_account_before_the_subscriptions(
     locks = [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
     assert 'FROM "accounts_reveluser"' in locks[0] and "FOR NO KEY UPDATE" in locks[0]
     assert 'FROM "events_membershipsubscription"' in locks[1]
+
+
+def test_end_record_answers_409_when_an_unlink_handed_rows_back_before_the_entry_lock(
+    make_record: RecordFactory, account: RevelUser
+) -> None:
+    """The unlocked read saw a linked entry; an unlink commits before the lock and hands rows back."""
+    record = make_record(user=account)
+    stale = MembershipRecord.objects.get(pk=record.pk)
+    real = admin_service._lock_after_member_check
+
+    def wrapper(rec: MembershipRecord) -> MembershipRecord:
+        MembershipRecord.objects.filter(pk=record.pk).update(user=None)  # an unlink commits here
+        return real(rec)
+
+    with patch.object(admin_service, "_lock_after_member_check", side_effect=wrapper):
+        with pytest.raises(HttpError) as exc:
+            admin_service.end_record(stale, reason=MembershipRecord.EndedReason.CANCELLED, valid_until=None)
+
+    assert exc.value.status_code == 409
+    assert MembershipRecord.objects.get(pk=record.pk).valid_until is None

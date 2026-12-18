@@ -253,8 +253,8 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
     so a period is not reminded again once it is recorded. Each row is checked, sent and
     stamped in one transaction that holds the row lock, so a row whose owner changed after
     the snapshot (a hand-back to its register entry, #1874) is skipped and its former owner
-    gets no reminder. The send is queued when that transaction commits; a run that dies
-    before then sends nothing and stamps nothing. After a missed
+    gets no reminder. The send is queued when that transaction commits; a row whose
+    transaction fails (for example a broker error) is logged and skipped, and the run goes on. After a missed
     day, the next run sends the reminder, as long as the period has not ended.
 
     Returns:
@@ -312,27 +312,32 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
         # A staff unlink since the snapshot hands the row back to its register entry, which gets no reminder.
         # Lock the row and ask the database again: a hand-back holds this lock, so the owner cannot change between
         # the check and the send. The handler's on_commit enqueue runs when this block exits.
-        with transaction.atomic():
-            still_eligible = (
-                MembershipSubscription.objects.select_for_update(of=("self",))
-                .filter(
-                    pk=sub.pk,
-                    user_id=sub.user_id,
-                    status=MembershipSubscription.SubscriptionStatus.ACTIVE,
-                    cancel_at_period_end=False,
-                    renewal_reminded_for=sub.renewal_reminded_for,
+        try:
+            with transaction.atomic():
+                still_eligible = (
+                    MembershipSubscription.objects.select_for_update(of=("self",))
+                    .filter(
+                        pk=sub.pk,
+                        user_id=sub.user_id,
+                        status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+                        cancel_at_period_end=False,
+                        renewal_reminded_for=sub.renewal_reminded_for,
+                    )
+                    .first()
                 )
-                .first()
-            )
-            if still_eligible is None:
-                continue
-            notification_requested.send(
-                sender=MembershipSubscription,
-                user=sub.user,
-                notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
-                context=ctx,
-            )
-            MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=sub.current_period_end)
+                if still_eligible is None:
+                    continue
+                notification_requested.send(
+                    sender=MembershipSubscription,
+                    user=sub.user,
+                    notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
+                    context=ctx,
+                )
+                MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=sub.current_period_end)
+        except Exception:
+            # A broker error from the on_commit enqueue (raised when the block exits) must not stop the run.
+            logger.exception("subscription_renewal_reminder_failed", subscription_id=str(sub.pk))
+            continue
         sent += 1
     logger.info("send_subscription_renewal_reminders_done", sent=sent)
     return SubscriptionReminderCounters(sent=sent)
@@ -659,9 +664,9 @@ def expire_stale_approved_applications() -> int:
             plan__isnull=False,
             updated_at__lt=cutoff,
         )
-        # A row whose linked subscription is non-terminal is payment in flight.
+        # A row whose linked subscription is non-terminal AND still the applicant's is payment in flight.
         # NULL subscriptions survive the exclude (NULL never matches __in).
-        .exclude(subscription__status__in=non_terminal)
+        .exclude(models.Q(subscription__status__in=non_terminal) & models.Q(subscription__user_id=models.F("user_id")))
         # Bulk update bypasses auto_now — stamp updated_at so the row records
         # its actual cancellation time, not the stale approval timestamp.
         .update(status=OrganizationMembershipRequest.Status.CANCELLED, updated_at=timezone.now())

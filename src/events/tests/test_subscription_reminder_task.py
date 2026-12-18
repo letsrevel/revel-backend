@@ -3,6 +3,7 @@
 import typing as t
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -320,3 +321,46 @@ class TestRenewalReminderBeforeEveryCharge:
         assert (
             Notification.objects.filter(notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER).count() == 1
         )
+
+
+@pytest.mark.django_db
+def test_a_failed_send_for_one_row_does_not_stop_the_run(
+    plan: MembershipSubscriptionPlan,
+    organization: Organization,
+    subscriber: RevelUser,
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """A broker error on one row (raised when its transaction exits) is logged; the other row is still reminded."""
+    from notifications.signals import notification_requested
+
+    other = django_user_model.objects.create_user(username="rem_two", email="rem_two@example.com", password="pass")
+    period_end_day = timezone.localdate() + timedelta(days=REMINDER_DAYS)
+    period_end = timezone.make_aware(datetime.combine(period_end_day, time(12, 0)))
+    subs = [
+        MembershipSubscription.objects.create(
+            user=user,
+            plan=plan,
+            organization=organization,
+            status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+            current_period_end=period_end,
+        )
+        for user in (subscriber, other)
+    ]
+    real_send = notification_requested.send
+    calls: list[RevelUser] = []
+
+    def flaky_send(*args: t.Any, **kwargs: t.Any) -> t.Any:
+        calls.append(kwargs["user"])
+        if len(calls) == 1:
+            raise ConnectionError("broker down")
+        return real_send(*args, **kwargs)
+
+    with patch.object(notification_requested, "send", side_effect=flaky_send):
+        result = send_subscription_renewal_reminders()
+
+    assert result["sent"] == 1
+    assert len(calls) == 2
+    by_user = {sub.user_id: MembershipSubscription.objects.get(pk=sub.pk) for sub in subs}
+    failed, ok = by_user[calls[0].pk], by_user[calls[1].pk]
+    assert failed.renewal_reminded_for is None  # the failed row is retried by the next run
+    assert ok.renewal_reminded_for is not None
