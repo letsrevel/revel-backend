@@ -105,19 +105,29 @@ class NotificationPreferenceSchema(ModelSchema):
 class UpdateNotificationPreferenceSchema(Schema):
     """Schema for updating notification preferences."""
 
-    silence_all_notifications: bool | None = None
-    enabled_channels: list[ChannelType] | None = Field(None, max_length=3)
-    digest_frequency: str | None = None
-    digest_send_time: time | None = None
-    event_reminders_enabled: bool | None = None
-    notification_type_settings: dict[str, NotificationTypeSettings] | None = None
+    # Omitted keys stay unset (the controller uses exclude_unset); an explicit null is a 422,
+    # because every one of these columns is NOT NULL (#1926).
+    silence_all_notifications: bool = False
+    enabled_channels: list[ChannelType] = Field(default_factory=list, max_length=3)
+    digest_frequency: str = "immediate"
+    digest_send_time: time = time(9, 0)
+    event_reminders_enabled: bool = True
+    notification_type_settings: dict[str, NotificationTypeSettings] = Field(default_factory=dict)
 
     @field_validator("enabled_channels")
     @classmethod
-    def validate_unique_channels(cls, v: list[ChannelType] | None) -> list[ChannelType] | None:
+    def validate_unique_channels(cls, v: list[ChannelType]) -> list[ChannelType]:
         """Ensure all channel types are unique."""
-        if v is not None and len(v) != len(set(v)):
+        if len(v) != len(set(v)):
             raise ValueError("All channel types must be unique")
+        return v
+
+    @field_validator("digest_send_time")
+    @classmethod
+    def reject_timezone_in_send_time(cls, v: time) -> time:
+        """Refuse an offset: the column is a naive local time and cannot serialize a tz-aware value (#1928)."""
+        if v.tzinfo is not None:
+            raise ValueError("digest_send_time must not include a timezone offset")
         return v
 
 

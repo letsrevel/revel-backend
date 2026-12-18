@@ -5,10 +5,10 @@ from uuid import UUID
 
 from ninja import Query
 from ninja_extra import route
-from pydantic import AwareDatetime
 
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
+from common.schema import OffsetBoundedDatetime
 from common.throttling import UserDefaultThrottle
 from events import models, schema
 from events.controllers.permissions import OrganizationPermission
@@ -36,7 +36,7 @@ class OrganizationAdminTicketsController(OrganizationAdminBaseController):
     def ticket_attribution_breakdown(
         self,
         slug: str,
-        since: t.Annotated[AwareDatetime | None, Query()] = None,
+        since: t.Annotated[OffsetBoundedDatetime | None, Query()] = None,
         event_ids: t.Annotated[list[UUID] | None, Query()] = None,
     ) -> list[ticket_attribution_service.TicketAttributionBucket]:
         """Which campaign tags the organization's tickets were bought through (#922).

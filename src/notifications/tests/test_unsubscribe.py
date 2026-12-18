@@ -55,7 +55,7 @@ def test_confirm_unsubscribe_with_silence_all_enabled(user: RevelUser) -> None:
     )
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act
     result = confirm_unsubscribe(token, preferences)
@@ -130,7 +130,7 @@ def test_confirm_unsubscribe_with_empty_preferences_returns_unchanged(user: Reve
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
     # Empty preferences - no fields set
-    preferences = UpdateNotificationPreferenceSchema()  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema()
 
     # Act
     result = confirm_unsubscribe(token, preferences)
@@ -151,7 +151,7 @@ def test_confirm_unsubscribe_creates_preferences_if_none_exist(user: RevelUser) 
     )
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act
     result = confirm_unsubscribe(token, preferences)
@@ -175,7 +175,7 @@ def test_confirm_unsubscribe_updates_existing_preferences(user: RevelUser) -> No
     )
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act
     result = confirm_unsubscribe(token, preferences)
@@ -197,7 +197,7 @@ def test_confirm_unsubscribe_with_notification_type_settings(user: RevelUser) ->
     from notifications.enums import NotificationType
     from notifications.schema import NotificationTypeSettings
 
-    preferences = UpdateNotificationPreferenceSchema(  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(
         notification_type_settings={
             NotificationType.TICKET_CREATED: NotificationTypeSettings(enabled=False, channels=[]),
             NotificationType.EVENT_REMINDER: NotificationTypeSettings(enabled=True, channels=["email"]),
@@ -227,7 +227,7 @@ def test_confirm_unsubscribe_with_expired_token_raises_error(user: RevelUser) ->
     )
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act & Assert
     with pytest.raises(LinkTokenError) as exc_info:
@@ -240,7 +240,7 @@ def test_confirm_unsubscribe_with_invalid_token_raises_error(user: RevelUser) ->
     """Test unsubscribe with malformed token raises HttpError."""
     # Arrange
     invalid_token = "this.is.not.a.valid.jwt.token"
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act & Assert
     with pytest.raises(LinkTokenError) as exc_info:
@@ -260,7 +260,7 @@ def test_confirm_unsubscribe_with_blacklisted_token_raises_error(user: RevelUser
     # Blacklist the token (simulate it being used already)
     blacklist_token(token)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act & Assert
     with pytest.raises(HttpError) as exc_info:
@@ -284,7 +284,7 @@ def test_confirm_unsubscribe_with_nonexistent_user_raises_404(user: RevelUser) -
     # Delete the user
     user.delete()
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act & Assert - get_object_or_404 raises Http404, not HttpError
     with pytest.raises(Http404):
@@ -318,7 +318,7 @@ def test_confirm_unsubscribe_logs_correctly(mock_logger: MagicMock, user: RevelU
     )
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act
     confirm_unsubscribe(token, preferences)
@@ -376,7 +376,7 @@ def test_confirm_unsubscribe_idempotent_with_same_values(user: RevelUser) -> Non
     )
     token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
 
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)  # type: ignore[call-arg]
+    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
 
     # Act - Apply twice (second token needed since first is not blacklisted by this service)
     result1 = confirm_unsubscribe(token, preferences)

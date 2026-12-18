@@ -474,8 +474,8 @@ class DietaryRestrictionUpdateSchema(Schema):
     restriction_type: DietaryRestriction.RestrictionType | None = Field(
         None, description="Type of restriction (dislike, intolerant, allergy, severe_allergy)"
     )
-    notes: str | None = Field(None, description="Optional additional context")
-    is_public: bool | None = Field(None, description="Visible to all event attendees if True")
+    notes: str = Field(default="", description="Optional additional context")
+    is_public: bool = Field(default=False, description="Visible to all event attendees if True")
 
 
 class DietaryPreferenceSchema(ModelSchema):
@@ -507,8 +507,8 @@ class UserDietaryPreferenceCreateSchema(Schema):
 class UserDietaryPreferenceUpdateSchema(Schema):
     """Schema for updating a UserDietaryPreference."""
 
-    comment: str | None = Field(None, description="Optional context about this preference")
-    is_public: bool | None = Field(None, description="Visible to all event attendees if True")
+    comment: str = Field(default="", description="Optional context about this preference")
+    is_public: bool = Field(default=False, description="Visible to all event attendees if True")
 
 
 # Impersonation Schemas

@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- API: bad input now answers 4xx instead of 500. This covers a `null` in the dietary-preference and notification-preference PATCH bodies, a time zone on `digest_send_time`, a UTC offset the database cannot store in a date query parameter, a malformed multipart body, and a `can_retake_after` of a type that is neither a number nor an ISO 8601 duration. Those preference fields are no longer nullable in the OpenAPI schema.
+
 ## [3.21.0] - 2026-12-17
 
 ### Changed

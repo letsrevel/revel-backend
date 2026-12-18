@@ -515,3 +515,31 @@ def test_delete_dietary_preference_not_found(auth_client: Client) -> None:
     response = auth_client.delete(url)
 
     assert response.status_code == 404
+
+
+def test_update_dietary_preference_null_comment_is_422(auth_client: Client, user: RevelUser) -> None:
+    """An explicit null comment is a 422, not a NOT NULL 500 (#1926)."""
+    pref = DietaryPreference.objects.get(name="Vegan")
+    user_pref = UserDietaryPreference.objects.create(user=user, preference=pref, comment="keep")
+
+    url = reverse("api:update-dietary-preference", args=[user_pref.id])
+    response = auth_client.patch(url, data=json.dumps({"comment": None}), content_type="application/json")
+
+    assert response.status_code == 422
+    user_pref.refresh_from_db()
+    assert user_pref.comment == "keep"
+
+
+def test_update_dietary_restriction_null_notes_is_422(auth_client: Client, user: RevelUser) -> None:
+    """An explicit null notes is a 422, not a NOT NULL 500 (#1926 sibling)."""
+    food, _ = FoodItem.objects.get_or_create(name="Peanuts")
+    restriction = DietaryRestriction.objects.create(
+        user=user, food_item=food, restriction_type=DietaryRestriction.RestrictionType.ALLERGY, notes="keep"
+    )
+
+    url = reverse("api:update-dietary-restriction", args=[restriction.id])
+    response = auth_client.patch(url, data=json.dumps({"notes": None}), content_type="application/json")
+
+    assert response.status_code == 422
+    restriction.refresh_from_db()
+    assert restriction.notes == "keep"

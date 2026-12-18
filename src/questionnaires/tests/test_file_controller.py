@@ -632,3 +632,13 @@ class TestSchemaResponse:
         item = data["results"][0]
         expected_fields = {"id", "original_filename", "mime_type", "file_size", "file_url", "created_at"}
         assert expected_fields.issubset(set(item.keys()))
+
+
+def test_upload_with_multipart_missing_boundary_is_400(user_client: Client) -> None:
+    """A non-empty ``multipart/form-data`` body with no boundary is a client error, not a 500 (#1929)."""
+    response = user_client.post(
+        reverse("api:upload_questionnaire_file"), data=b"abc", content_type="multipart/form-data"
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json() == {"detail": "Malformed multipart body."}

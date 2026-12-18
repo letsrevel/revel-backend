@@ -30,6 +30,7 @@ import typing as t
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpRequest, HttpResponse
+from django.http.multipartparser import MultiPartParserError
 from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 from ninja.responses import Response
@@ -134,6 +135,7 @@ def handle_precondition_failed(request: HttpRequest, exc: Exception | t.Type[Exc
 
 # Single source of truth for the exception → status mapping.
 HANDLERS: dict[type[Exception], ExceptionHandler] = {
+    MultiPartParserError: make_static_handler(400, "Malformed multipart body."),
     PreconditionFailedError: handle_precondition_failed,
     VIESUnavailableResponseError: handle_vies_unavailable,
 }

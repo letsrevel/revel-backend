@@ -1,11 +1,12 @@
 """Common schemas for the API."""
 
+import datetime
 import re
 import typing as t
 
 from django.contrib.auth.models import AnonymousUser
 from ninja import ModelSchema, Schema
-from pydantic import AwareDatetime, EmailStr, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, AwareDatetime, EmailStr, StringConstraints, field_validator, model_validator
 
 from common.constants import is_valid_country_code
 from common.country import normalize_country_code
@@ -27,6 +28,18 @@ OneToOneFiftyString = t.Annotated[str, StringConstraints(min_length=1, max_lengt
 # For update schemas (BillingInfoSchemaMixin), the field allows empty string to clear the value,
 # so the mixin uses its own annotation without min_length.
 VATCountryCode = t.Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=2, max_length=2)]
+
+
+def _check_utc_offset(v: datetime.datetime) -> datetime.datetime:
+    """Refuse a UTC offset Postgres cannot store (it accepts at most +/-15:59:59)."""
+    offset = v.utcoffset()
+    if offset is None or abs(offset) >= datetime.timedelta(hours=16):
+        raise ValueError("UTC offset must be less than 16 hours")
+    return v
+
+
+# AwareDatetime for query params: pydantic accepts offsets that Postgres rejects, which is a 500 (#1927).
+OffsetBoundedDatetime = t.Annotated[AwareDatetime, AfterValidator(_check_utc_offset)]
 VatExemptionReason = t.Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 
 

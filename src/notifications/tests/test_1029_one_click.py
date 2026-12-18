@@ -195,7 +195,7 @@ def test_confirm_unsubscribe_rejects_token_after_email_change(regular_user: Reve
     regular_user.save()
 
     with pytest.raises(HttpError) as exc:
-        confirm_unsubscribe(token, UpdateNotificationPreferenceSchema(silence_all_notifications=True))  # type: ignore[call-arg]
+        confirm_unsubscribe(token, UpdateNotificationPreferenceSchema(silence_all_notifications=True))
 
     assert exc.value.status_code == 400
 
@@ -206,7 +206,7 @@ def test_confirm_unsubscribe_accepts_typed_token(regular_user: RevelUser, organi
         regular_user, notification_type=NotificationType.ORG_ANNOUNCEMENT, organization_id=organization.id
     )
 
-    prefs = confirm_unsubscribe(token, UpdateNotificationPreferenceSchema(silence_all_notifications=True))  # type: ignore[call-arg]
+    prefs = confirm_unsubscribe(token, UpdateNotificationPreferenceSchema(silence_all_notifications=True))
 
     assert prefs.silence_all_notifications is True
 
@@ -215,4 +215,4 @@ def test_confirm_unsubscribe_rejects_email_opt_out_token() -> None:
     token = generate_email_opt_out_token("invitee@example.com", organization_id=None)
 
     with pytest.raises(LinkTokenError):
-        confirm_unsubscribe(token, UpdateNotificationPreferenceSchema(silence_all_notifications=True))  # type: ignore[call-arg]
+        confirm_unsubscribe(token, UpdateNotificationPreferenceSchema(silence_all_notifications=True))

@@ -79,3 +79,14 @@ def test_register_handlers_registers_every_mapping() -> None:
     register_handlers(api, {ValueError: simple, KeyError: static})
 
     assert api.registered == {ValueError: simple, KeyError: static}
+
+
+def test_multipart_parser_error_maps_to_400() -> None:
+    """A malformed multipart body is a client error, not a 500 (#1929)."""
+    from django.http.multipartparser import MultiPartParserError
+
+    from common.exception_handlers import HANDLERS
+
+    response = HANDLERS[MultiPartParserError](_REQUEST, MultiPartParserError("Invalid boundary"))
+    assert response.status_code == 400
+    assert json.loads(response.content) == {"detail": "Malformed multipart body."}
