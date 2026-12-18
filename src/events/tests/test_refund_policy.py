@@ -12,6 +12,7 @@ from events.schema.ticket_tier import TicketTierCreateSchema, TicketTierUpdateSc
 from events.utils.refund_policy import (
     MAX_CANCELLATION_DEADLINE_MINUTES,
     RefundPolicy,
+    RefundPolicyInput,
     RefundPolicyTier,
     effective_cancellation_deadline_minutes,
     sync_cancellation_deadline,
@@ -93,7 +94,7 @@ class TestRefundPolicyTierMinutes:
     def test_two_brackets_in_the_same_hour_are_refused_for_now(self) -> None:
         """Transitional (#1768): 100 and 90 minutes both mirror to hour 1, which the previous release rejects."""
         with pytest.raises(ValidationError, match="cannot fall in the same hour"):
-            RefundPolicy.model_validate(
+            RefundPolicyInput.model_validate(
                 {
                     "tiers": [
                         {"minutes_before_event": 100, "refund_percentage": "100"},
@@ -103,7 +104,7 @@ class TestRefundPolicyTierMinutes:
             )
 
     def test_brackets_in_different_hours_keep_minute_precision(self) -> None:
-        policy = RefundPolicy.model_validate(
+        policy = RefundPolicyInput.model_validate(
             {
                 "tiers": [
                     {"minutes_before_event": 1110, "refund_percentage": "100"},
@@ -115,7 +116,7 @@ class TestRefundPolicyTierMinutes:
 
     def test_1110_and_1080_minutes_share_hour_18_and_are_refused_for_now(self) -> None:
         with pytest.raises(ValidationError, match="cannot fall in the same hour"):
-            RefundPolicy.model_validate(
+            RefundPolicyInput.model_validate(
                 {
                     "tiers": [
                         {"minutes_before_event": 1110, "refund_percentage": "100"},
@@ -318,7 +319,7 @@ class TestPreviousReleaseCanReadNewPolicies:
                 "flat_fee": "1.50",
             }
             try:
-                policy = RefundPolicy.model_validate(raw)
+                policy = RefundPolicyInput.model_validate(raw)
             except ValidationError:
                 continue
             accepted += 1
@@ -336,3 +337,24 @@ class TestPreviousReleaseCanReadNewPolicies:
         }
         with pytest.raises(ValidationError):
             _PreviousReleaseRefundPolicy.model_validate(stored)
+
+
+class TestSameHourRuleIsWriteOnly:
+    """The transitional rule (#1768) must never turn a stored policy or snapshot into "no refund"."""
+
+    SAME_HOUR = {
+        "tiers": [
+            {"minutes_before_event": 100, "hours_before_event": 1, "refund_percentage": "100"},
+            {"minutes_before_event": 90, "hours_before_event": 1, "refund_percentage": "50"},
+        ]
+    }
+
+    def test_stored_same_hour_policy_still_loads(self) -> None:
+        policy = validate_refund_policy(self.SAME_HOUR)
+        assert policy is not None
+        assert [b.minutes_before_event for b in policy.tiers] == [100, 90]
+
+    @pytest.mark.parametrize("schema", [TicketTierCreateSchema, TicketTierUpdateSchema])
+    def test_tier_write_schemas_refuse_it(self, schema: type[t.Any]) -> None:
+        with pytest.raises(ValidationError, match="cannot fall in the same hour"):
+            schema.model_validate({"refund_policy": self.SAME_HOUR})

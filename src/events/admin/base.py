@@ -20,6 +20,7 @@ from unfold.widgets import UnfoldBooleanWidget
 
 from common.models import SiteSettings
 from events import models
+from events.utils.refund_policy import effective_cancellation_deadline_minutes
 from events.utils.ticket_tier_groups import waitlist_group_message
 
 
@@ -417,19 +418,25 @@ class VenueSeatInline(TabularInline):  # type: ignore[misc]
 
 
 class TicketTierAdminForm(EditGuardForm):
-    """Ticket tier admin form: a legacy row shows its hours deadline in the minutes field (#1768).
+    """Ticket tier admin form: the minutes field shows the effective deadline (#1768).
 
-    The hours column is read-only, so a row with only hours would show an empty minutes field that staff could not
-    clear. Seeding the initial value makes a cleared field a change. The hidden initial input carries the same seeded
-    value, so the stale check compares like with like.
+    The hours column is read-only. A row with only hours would show an empty minutes field that staff could not
+    clear, and a row with stale minutes (written by the previous release) would show a deadline that is not the one
+    in force. Seeding the initial value fixes both, and a cleared field is a change. The hidden initial input carries
+    the same seeded value, so the stale check compares like with like.
     """
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
-        """Seed the minutes field from a legacy hours-only deadline."""
+        """Show the effective deadline in the minutes field (a legacy hours-only row, or stale minutes)."""
         super().__init__(*args, **kwargs)
         tier = self.instance
-        if tier.pk and tier.cancellation_deadline_minutes is None and tier.cancellation_deadline_hours is not None:
-            self.initial["cancellation_deadline_minutes"] = tier.cancellation_deadline_hours * 60
+        if not tier.pk:
+            return
+        effective = effective_cancellation_deadline_minutes(
+            tier.cancellation_deadline_minutes, tier.cancellation_deadline_hours
+        )
+        if effective != tier.cancellation_deadline_minutes:
+            self.initial["cancellation_deadline_minutes"] = effective
 
 
 def derive_deadline_hours(form: t.Any, is_new: bool) -> bool:

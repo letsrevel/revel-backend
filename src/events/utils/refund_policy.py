@@ -4,6 +4,7 @@ This module is pure utility — no DB access, no imports from services.
 Safe to import from models, admin, and service code alike.
 """
 
+import itertools
 import typing as t
 from decimal import Decimal
 
@@ -88,16 +89,31 @@ class RefundPolicy(BaseModel):
             curr = self.tiers[i]
             if curr.minutes_before_event >= prev.minutes_before_event:
                 raise ValueError("minutes_before_event must be strictly descending across tiers")
-            # Transitional (#1768): the previous release reads the ``hours_before_event`` mirror and rejects equal
-            # hours, so two brackets in the same hour would break it after an image-only rollback. Lift this check in
-            # the release that drops the hours mirror (#1948).
+            if curr.refund_percentage > prev.refund_percentage:
+                raise ValueError("refund_percentage must be monotonically non-increasing across tiers")
+        return self
+
+
+# Transitional (#1768): the previous release reads the ``hours_before_event`` mirror and rejects equal hours, so two
+# brackets in the same hour would break it after an image-only rollback. Only writes check this: stored policies and
+# snapshots still load through ``RefundPolicy``, so no stored data turns into "no refund". Lift the rule in the
+# release that drops the hours mirror (#1948). The docstring is short on purpose: it is the OpenAPI/MCP description.
+class RefundPolicyInput(RefundPolicy):
+    """A refund policy on write. Two brackets cannot fall in the same hour yet."""
+
+    @model_validator(mode="after")
+    def _validate_distinct_hours(self) -> t.Self:
+        """Refuse two brackets whose ``minutes_before_event // 60`` is the same.
+
+        Raises:
+            ValueError: if the hours mirrors are not strictly descending.
+        """
+        for prev, curr in itertools.pairwise(self.tiers):
             if curr.hours_before_event >= prev.hours_before_event:
                 raise ValueError(
                     "Two refund brackets cannot fall in the same hour before the event yet: "
                     "minutes_before_event // 60 must be strictly descending across tiers"
                 )
-            if curr.refund_percentage > prev.refund_percentage:
-                raise ValueError("refund_percentage must be monotonically non-increasing across tiers")
         return self
 
 

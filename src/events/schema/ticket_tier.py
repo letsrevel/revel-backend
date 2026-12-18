@@ -17,6 +17,7 @@ from events.models.ticket import MAX_CHECK_IN_OFFSET
 from events.utils.refund_policy import (
     MAX_CANCELLATION_DEADLINE_MINUTES,
     RefundPolicy,
+    RefundPolicyInput,
     RefundPolicyTier,
     effective_cancellation_deadline_minutes,
 )
@@ -414,7 +415,7 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
         description="Deprecated: use cancellation_deadline_minutes, which wins if both are sent. "
         "Hours before the event start when attendees can no longer cancel (48 = 2 days).",
     )
-    refund_policy: RefundPolicySchema | None = None
+    refund_policy: RefundPolicyInput | None = None
 
     @model_validator(mode="after")
     def validate_pwyc_fields(self) -> t.Self:
@@ -505,7 +506,7 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
         description="Deprecated: use cancellation_deadline_minutes, which wins if both are sent. "
         "Hours before the event start when attendees can no longer cancel (48 = 2 days).",
     )
-    refund_policy: RefundPolicySchema | None = None
+    refund_policy: RefundPolicyInput | None = None
 
     @model_validator(mode="after")
     def validate_pwyc_fields(self) -> t.Self:

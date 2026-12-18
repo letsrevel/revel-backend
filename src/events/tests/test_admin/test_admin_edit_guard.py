@@ -141,6 +141,27 @@ def test_admin_can_clear_a_legacy_hours_only_deadline(
     )
 
 
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_shows_the_effective_deadline_over_stale_minutes(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: stale minutes from the previous release (minutes // 60 != hours) show as the hours deadline in force."""
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=200, cancellation_deadline_hours=5
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    assert form.initial["cancellation_deadline_minutes"] == 300
+
+    response = client.post(url, {**_initial(type(form), event_ticket_tier), "name": "Renamed"})
+
+    assert response.status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (300, 5)
+
+
 def _initial(form_class: t.Any, obj: dj_models.Model) -> dict[str, t.Any]:
     """The POST data of an unchanged change form."""
     form = form_class(instance=obj)
