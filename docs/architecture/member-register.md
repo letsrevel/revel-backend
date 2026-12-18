@@ -103,24 +103,29 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   (RESTRICT). A check constraint requires `user` or `record`. A partial unique constraint allows one live
   account-less subscription per entry. `record` stays set after a link: it is the origin pointer.
 - **Create rules.** The entry is open, STANDARD, unlinked, unmerged and not revoked. The plan is OFFLINE (FREE
-  and ONLINE are refused), active, and on the entry's tier. An entry email on the organization's hard blacklist
+  and ONLINE are refused), active, and on the entry's tier. The blacklist check matches the entry's email only. The account checks also match phone and Telegram. They never
+  match names, and an entry has only an email and a name. An entry email on the organization's hard blacklist
   is refused. The service locks the entry row, then inserts.
 - **Grants nothing, tells nobody.** An account-less subscription never creates or changes an
   `OrganizationMember`. No notification goes out, and the entry's own email is never used. Payments, voids,
   payment edits, cancel and uncancel work as usual. Pause, resume, revive and plan changes need an account (400).
   Lapse and expiry still move the status, so metrics stay true. The unpaid-offline sweep and the renewal
-  reminders skip these rows.
+  reminders skip these rows. If queuing a renewal reminder fails after the commit, the next daily run queues it
+  again. It picks up reminder notifications that are 15 minutes to 48 hours old and have no delivery record.
 - **Link.** Every path that links an entry (invite claim, verified-email auto-link at claim time, application
   approval, merge into a linked entry) moves the entry's subscriptions to the account, with their payments
   (same rows, so nothing is counted twice). The link makes the member ACTIVE from the open entry, also when the
   subscription is still unpaid (`held_member=False`): the register entry is staff's decision. The first payment
   then aligns the tier and sends a receipt. If the account already has a live subscription in the organization,
   the link is refused as a duplicate (`duplicate_claimant`) and nothing moves. `adopt_unlinked_record` never
-  adopts an entry that owns a subscription. Lock order: user, subscription, member, record.
+  adopts an entry that owns a subscription. Lock order: user, advisory lock, subscription, member, record (see Concurrency).
 - **Unlink.** Subscriptions that came from the entry go back to it (live and terminal) before the account's
   member is cancelled. Unlinking a linked survivor also gives the survivor itself the subscriptions that came
   from entries merged into it (they stay live, now without an account). An un-merge from a survivor that has an
   account hands them back too.
+- **Scheduled cancellation.** An owner change (link, unlink, merge hand-back) keeps a scheduled cancellation. The
+  scheduled cancellation of an account-less row is always staff's decision. The new owner or staff can uncancel
+  it. No notification is sent for it.
 - **Merge into an entry on another tier.** A merge is refused (400) when the entry's live subscription is on
   another tier than the surviving entry.
 - **Merge into an entry without an account.** The subscriptions follow the survivor (both live is a 400). An
@@ -136,8 +141,20 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   register. The check is `common.authentication.request_uses_app_token`.
 - **Account erasure.** Before the account is deleted, the subscriptions that came from a register entry go back
   to that entry with their payments, instead of cascading away.
+- **Authority (#1950).** Staff need `manage_subscriptions` in addition to `manage_members` only when a staff action
+  directly cancels or moves a live register subscription. These actions are: ending an account-less entry or
+  setting its `valid_until`, unlink hand-backs, merge moves, and link on approval. A subscription that is
+  cancelled only because the account lost its membership needs `manage_members` only. That covers remove, ban,
+  blacklist, status `cancelled`, GDPR erasure, and ending or unlinking a linked entry whose rows do not move. The
+  service makes the check inside the locked transition, against the rows that it cancels or moves. If a
+  subscription appears between the first lock and the entry lock, the answer is 409 (retry). The 403 body is the
+  standard permission-denied body.
+- **Concurrency (#1950).** A transaction-scoped advisory lock on (organization, account)
+  (`member_register_subscriptions.lock_register_transfer`) is always taken by: create, ONLINE checkout start,
+  `/subscribe`, link and claim, approval link, and merge into a linked entry. A live subscription that still
+  collides at the transfer answers 409 (retry), never 500.
 - **Known limit.** When the mirror closes an entry and opens a successor (tier change), the subscription keeps
-  pointing at the closed predecessor; an unlink of the successor does not move it back.
+  pointing at the closed predecessor; an unlink of the successor does not move it back (#1952).
 
 ## Day memberships
 

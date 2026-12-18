@@ -9871,3 +9871,6 @@ msgstr "L'abbonamento della voce del registro è su un livello diverso da quello
 
 msgid "This register entry changed while it was being updated; reload it and try again."
 msgstr "Questa voce del registro è cambiata durante l'aggiornamento. Ricaricala e riprova."
+
+msgid "This account got a live subscription in the meantime; reload and try again."
+msgstr "Questo account ha ottenuto un abbonamento attivo nel frattempo; ricarica e riprova."

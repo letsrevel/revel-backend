@@ -9817,3 +9817,6 @@ msgstr "La suscripción de la entrada del registro está en un nivel distinto al
 
 msgid "This register entry changed while it was being updated; reload it and try again."
 msgstr "Esta entrada del registro cambió mientras se actualizaba. Vuelve a cargarla e inténtalo de nuevo."
+
+msgid "This account got a live subscription in the meantime; reload and try again."
+msgstr "Esta cuenta obtuvo una suscripción activa mientras tanto; recarga la página e inténtalo de nuevo."
