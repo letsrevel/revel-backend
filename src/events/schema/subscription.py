@@ -9,6 +9,7 @@ from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_validator
 
 from accounts.schema import MemberUserSchema
+from common.authentication import request_uses_app_token
 from events.exceptions import MembershipPaymentEditRefusalCode
 from events.models import (
     MembershipPayment,
@@ -32,17 +33,31 @@ from .subscription_plan import MemberPlanSchema, PlanSchema, PublicPlanSchema
 from .ticket import Currencies
 
 
-def _subscriber_email(sub: MembershipSubscription) -> str:
-    """Return the subscriber's email: the account's, else the register entry's (account-less rows)."""
+def _hides_register_identity(sub: MembershipSubscription, context: t.Any) -> bool:
+    """Whether the register entry's identity must be hidden: account-less row seen through an app token.
+
+    The member register is session-only, so an app token sees the row (money and counts stay
+    correct) but not the entry's name, email or id. A schema built without a request is never redacted.
+    """
+    request = context.get("request") if context else None
+    return sub.user is None and request_uses_app_token(request)
+
+
+def _subscriber_email(sub: MembershipSubscription, context: t.Any = None) -> str | None:
+    """Return the subscriber's email: the account's, else the register entry's (``None`` when redacted)."""
     if sub.user is not None:
         return sub.user.email
+    if _hides_register_identity(sub, context):
+        return None
     return sub.record.email if sub.record is not None else ""
 
 
-def _subscriber_name(sub: MembershipSubscription) -> str:
-    """Return the subscriber's display name: the account's, else the register entry's full name."""
+def _subscriber_name(sub: MembershipSubscription, context: t.Any = None) -> str | None:
+    """Return the subscriber's display name: the account's, else the entry's full name (``None`` when redacted)."""
     if sub.user is not None:
         return sub.user.get_display_name()
+    if _hides_register_identity(sub, context):
+        return None
     return sub.record.full_name if sub.record is not None else ""
 
 
@@ -369,8 +384,8 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
 
     user_id: UUID | None = None
     record_id: UUID | None = None
-    user_email: str
-    user_display_name: str
+    user_email: str | None
+    user_display_name: str | None
     plan_id: UUID
     plan_name: str
     payment_method: SubscriptionPaymentMethod
@@ -381,19 +396,21 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
         return obj.subscription.user_id
 
     @staticmethod
-    def resolve_record_id(obj: MembershipPayment) -> UUID | None:
-        """Return the member-register entry the subscription belongs to, if any."""
+    def resolve_record_id(obj: MembershipPayment, context: t.Any) -> UUID | None:
+        """Return the member-register entry the subscription belongs to (``None`` when redacted for app tokens)."""
+        if _hides_register_identity(obj.subscription, context):
+            return None
         return obj.subscription.record_id
 
     @staticmethod
-    def resolve_user_email(obj: MembershipPayment) -> str:
+    def resolve_user_email(obj: MembershipPayment, context: t.Any) -> str | None:
         """Return the subscriber's email."""
-        return _subscriber_email(obj.subscription)
+        return _subscriber_email(obj.subscription, context)
 
     @staticmethod
-    def resolve_user_display_name(obj: MembershipPayment) -> str:
+    def resolve_user_display_name(obj: MembershipPayment, context: t.Any) -> str | None:
         """Return the subscriber's display name."""
-        return _subscriber_name(obj.subscription)
+        return _subscriber_name(obj.subscription, context)
 
     @staticmethod
     def resolve_plan_id(obj: MembershipPayment) -> UUID:
@@ -576,8 +593,8 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
 
     user_id: UUID | None = None
     record_id: UUID | None = None
-    user_display_name: str
-    user_email: str
+    user_display_name: str | None
+    user_email: str | None
     plan: PlanSchema
     member_status: OrganizationMember.MembershipStatus | None = None
     stripe_subscription_id: str | None = None
@@ -615,14 +632,19 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
         )
 
     @staticmethod
-    def resolve_user_display_name(obj: MembershipSubscription) -> str:
-        """Display name of the subscriber."""
-        return _subscriber_name(obj)
+    def resolve_user_display_name(obj: MembershipSubscription, context: t.Any) -> str | None:
+        """Display name of the subscriber (``None`` for an account-less row seen through an app token)."""
+        return _subscriber_name(obj, context)
 
     @staticmethod
-    def resolve_user_email(obj: MembershipSubscription) -> str:
-        """Email of the subscriber."""
-        return _subscriber_email(obj)
+    def resolve_user_email(obj: MembershipSubscription, context: t.Any) -> str | None:
+        """Email of the subscriber (``None`` for an account-less row seen through an app token)."""
+        return _subscriber_email(obj, context)
+
+    @staticmethod
+    def resolve_record_id(obj: MembershipSubscription, context: t.Any) -> UUID | None:
+        """Register entry id (``None`` for an account-less row seen through an app token)."""
+        return None if _hides_register_identity(obj, context) else obj.record_id
 
     @staticmethod
     def resolve_plan(obj: MembershipSubscription) -> MembershipSubscriptionPlan:

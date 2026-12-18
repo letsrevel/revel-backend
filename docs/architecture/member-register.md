@@ -129,6 +129,10 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   end). A tier edit is refused while a live subscription exists. A delete is refused (409) while an
   account-less subscription of the entry has any payment row, voided ones too; otherwise those subscriptions are
   deleted and moved ones lose their origin pointer.
+- **App tokens.** An app-token (OAuth) view of the subscription list, detail and payment ledger keeps rows without
+  an account, but the entry's name, email and `record_id` are null. Money and counts stay correct. The register
+  search fields (`record__full_name`, `record__email`) apply only to session auth, so a search cannot probe the
+  register. The check is `common.authentication.request_uses_app_token`.
 - **Account erasure.** Before the account is deleted, the subscriptions that came from a register entry go back
   to that entry with their payments, instead of cascading away.
 - **Known limit.** When the mirror closes an entry and opens a successor (tier change), the subscription keeps

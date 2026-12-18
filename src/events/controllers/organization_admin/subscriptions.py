@@ -11,7 +11,7 @@ from ninja import Body, Query
 from ninja.errors import HttpError
 from ninja_extra import route
 from ninja_extra.pagination import PageNumberPaginationExtra, PaginatedResponseSchema, paginate
-from ninja_extra.searching import Searching, searching
+from ninja_extra.searching import searching
 
 from accounts.models import RevelUser
 from common.api_controller import api_controller
@@ -19,7 +19,7 @@ from common.authentication import ScopedJWTAuth
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
-from events.controllers.permissions import OrganizationPermission
+from events.controllers.permissions import OrganizationPermission, controller_uses_app_token
 from events.service import organization_service
 from events.service.subscription import lifecycle as subscription_lifecycle
 from events.service.subscription import payment_edits as subscription_payment_edits
@@ -33,6 +33,7 @@ from events.utils.subscription_payment import annotate_payment_progress
 from oauth.permissions import RequireScope
 
 from ._initial_payment import initial_payment_from_payload
+from ._register_search import RegisterAwareSearching, allow_register_search
 from .base import OrganizationAdminBaseController
 
 
@@ -230,19 +231,19 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
     @searching(
-        Searching,
+        RegisterAwareSearching,
         search_fields=[
             "user__email",
             "user__first_name",
             "user__last_name",
             "user__preferred_name",
-            "record__full_name",
-            "record__email",
             "status",
             # Reverse lookup from a Stripe dashboard id back to the member it belongs to.
             "stripe_subscription_id",
             "stripe_checkout_session_id",
         ],
+        # Register entry identity: session auth only (an app token must not probe the register).
+        register_fields=["record__full_name", "record__email"],
     )
     def list_subscriptions(
         self,
@@ -277,7 +278,7 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
             qs = qs.filter(status=status)
         if payment_method is not None:
             qs = qs.filter(plan__payment_method=payment_method)
-        return qs
+        return allow_register_search(qs, controller_uses_app_token(self))
 
     @route.get(
         "/subscriptions/{sub_id}",
@@ -613,19 +614,19 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
     @searching(
-        Searching,
+        RegisterAwareSearching,
         search_fields=[
             "subscription__user__email",
             "subscription__user__first_name",
             "subscription__user__last_name",
             "subscription__user__preferred_name",
-            "subscription__record__full_name",
-            "subscription__record__email",
             # Reverse lookup from a Stripe payout line back to the member it paid for.
             "stripe_invoice_id",
             "stripe_payment_intent_id",
             "stripe_refund_id",
         ],
+        # Register entry identity: session auth only (an app token must not probe the register).
+        register_fields=["subscription__record__full_name", "subscription__record__email"],
     )
     def list_organization_subscription_payments(
         self,
@@ -639,8 +640,11 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
         Voided payments are hidden unless ``include_voided`` is set or ``status=voided``.
         """
         organization = self.get_one(slug)
-        return subscription_reporting.organization_payments(
-            organization, status=status, plan_id=plan_id, include_voided=include_voided
+        return allow_register_search(
+            subscription_reporting.organization_payments(
+                organization, status=status, plan_id=plan_id, include_voided=include_voided
+            ),
+            controller_uses_app_token(self),
         )
 
     @route.post(

@@ -9,7 +9,7 @@ from ninja_extra.permissions import BasePermission
 
 from accounts.models import RevelUser
 from common.api_controller import api_controller
-from common.authentication import I18nJWTAuth, OAuthPrincipal
+from common.authentication import I18nJWTAuth, OAuthPrincipal, request_uses_app_token
 from common.controllers import UserAwareController
 from events import models, schema
 from events.service import permission_snapshot
@@ -53,7 +53,7 @@ def scope_allows(request: HttpRequest, action: models.PermissionKey) -> None:
 def controller_uses_app_token(controller: ControllerBase) -> bool:
     """Whether the controller's current request is authenticated by a third-party app token."""
     request = controller.context.request if controller.context else None
-    return isinstance(getattr(request, "auth", None), OAuthPrincipal)
+    return request_uses_app_token(request)
 
 
 def require_permission_on_event(

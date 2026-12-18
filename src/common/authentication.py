@@ -125,6 +125,14 @@ class OAuthPrincipal:
     scopes: frozenset[str]
 
 
+def request_uses_app_token(request: t.Any) -> bool:
+    """Whether ``request`` was authenticated with a third-party app token (not a session JWT).
+
+    The one place that tells the two principals apart. ``None`` (a schema built outside a request) is not an app token.
+    """
+    return isinstance(getattr(request, "auth", None), OAuthPrincipal)
+
+
 class InvalidBearerToken(APIException):
     """401 for a rejected app token, with the RFC 6750 / RFC 9728 challenge header.
 
