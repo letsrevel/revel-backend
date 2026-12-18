@@ -253,8 +253,9 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
     so a period is not reminded again once it is recorded. Each row is checked, sent and
     stamped in one transaction that holds the row lock, so a row whose owner changed after
     the snapshot (a hand-back to its register entry, #1874) is skipped and its former owner
-    gets no reminder. The send is queued when that transaction commits; a row whose
-    transaction fails (for example a broker error) is logged and skipped, and the run goes on. After a missed
+    gets no reminder. The send is queued when that transaction commits. An error for one row is
+    logged and the run goes on: a database error rolls the row back (the next run retries it); a
+    broker error on the enqueue comes after the commit, so that period's reminder is lost. After a missed
     day, the next run sends the reminder, as long as the period has not ended.
 
     Returns:
@@ -335,7 +336,8 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
                 )
                 MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=sub.current_period_end)
         except Exception:
-            # A broker error from the on_commit enqueue (raised when the block exits) must not stop the run.
+            # One row's error must not stop the run. A broker error from the on_commit enqueue is raised after the
+            # commit (the row is stamped, that reminder is lost); a database error has rolled the row back.
             logger.exception("subscription_renewal_reminder_failed", subscription_id=str(sub.pk))
             continue
         sent += 1
