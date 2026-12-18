@@ -22,7 +22,6 @@ from common.throttling import ExportThrottle, UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import IsOrganizationOwner, OrganizationPermission
 from events.service import member_register_admin_service as register_service
-from events.service import member_register_subscriptions as subscription_service
 from events.service.export.member_register_export import start_member_register_export
 from events.service.subscription import register as subscription_register
 from events.utils import get_organization_day_bounds
@@ -116,16 +115,28 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
     @route.patch(
         "/member-register/{record_id}",
         url_name="update_member_register_record",
-        response={200: schema.MembershipRecordSchema, 400: ErrorDetail, 404: ErrorDetail, 409: ErrorDetail},
+        response={
+            200: schema.MembershipRecordSchema,
+            400: ErrorDetail,
+            403: ErrorDetail,
+            404: ErrorDetail,
+            409: ErrorDetail,
+        },
     )
     def update_member_register_record(
         self, slug: str, record_id: UUID, payload: schema.MembershipRecordUpdateSchema
     ) -> models.MembershipRecord:
-        """Edit a register entry. Linked live memberships are edited through member management."""
+        """Edit a register entry. Linked live memberships are edited through member management.
+
+        Setting ``valid_until`` ends the entry, which cancels its live subscription: that also needs
+        ``manage_subscriptions``.
+        """
         record = self._get_record(slug, record_id)
         data = payload.model_dump(exclude_unset=True)
         if not data:
             return record
+        if data.get("valid_until") is not None:
+            self.require_subscription_authority(self.get_one(slug), record.pk)
         return register_service.update_record(record, data)
 
     @route.post(
@@ -148,8 +159,7 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
         cancels that subscription.
         """
         record = self._get_record(slug, record_id)
-        if subscription_service.has_live_accountless(record.pk):
-            self.require_org_permission(self.get_one(slug), "manage_subscriptions")
+        self.require_subscription_authority(self.get_one(slug), record.pk)
         return register_service.end_record(record, reason=payload.reason, valid_until=payload.valid_until)
 
     @route.delete(

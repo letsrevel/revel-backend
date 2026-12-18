@@ -41,9 +41,13 @@ def hand_back_on_erasure() -> bool:
     return True
 
 
-def has_live_accountless(*record_ids: UUID) -> bool:
-    """Whether any of the entries owns a live (non-terminal) account-less subscription."""
-    return MembershipSubscription.objects.accountless().live().filter(record_id__in=record_ids).exists()
+def touches_live_register_subscription(*record_ids: UUID) -> bool:
+    """Whether a live (non-terminal) subscription of any owner has one of the entries as its origin.
+
+    It covers the account-less rows and the rows that moved to an account. Staff actions that cancel or
+    move such a row need ``manage_subscriptions``. Over-inclusive on purpose: the safe direction.
+    """
+    return MembershipSubscription.objects.live().filter(record_id__in=record_ids).exists()
 
 
 def lock_record_subscriptions(

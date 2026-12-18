@@ -61,7 +61,7 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
     @route.post(
         "/membership-requests/{request_id}/approve",
         url_name="approve_membership_request",
-        response={204: None, 400: schema.MembershipApprovalRefusedSchema | ErrorDetail},
+        response={204: None, 400: schema.MembershipApprovalRefusedSchema | ErrorDetail, 403: ErrorDetail},
     )
     def approve_membership_request(
         self, slug: str, request_id: UUID, payload: schema.ApproveMembershipRequestSchema
@@ -97,6 +97,7 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
             link_record = get_object_or_404(
                 models.MembershipRecord, pk=payload.link_record_id, organization=organization
             )
+            self.require_subscription_authority(organization, link_record.pk)
 
         organization_service.approve_membership_request(
             membership_request, self.user(), tier, force=payload.force, link_record=link_record
