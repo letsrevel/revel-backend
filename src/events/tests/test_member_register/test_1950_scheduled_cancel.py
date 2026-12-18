@@ -81,10 +81,9 @@ def test_unlink_keeps_the_scheduled_cancellation(
     sub.refresh_from_db()
     assert sub.user_id == claimant.pk
 
-    # May need ``can_manage_subscriptions=True`` once unlink_record requires it (#1950).
-    unlink_record(MembershipRecord.objects.get(pk=record.pk))
+    unlink_record(MembershipRecord.objects.get(pk=record.pk), can_manage_subscriptions=True)
 
-    sub.refresh_from_db()
+    sub = MembershipSubscription.objects.get(pk=sub.pk)
     assert sub.user_id is None
     assert sub.record_id == record.pk
     assert sub.cancel_at_period_end is True
@@ -107,14 +106,13 @@ def test_hand_back_to_survivor_keeps_the_scheduled_cancellation(
     )
     absorbed = make_record(full_name="Dup", email="dup@example.com")
     sub = make_scheduled_sub(absorbed)
-    merge_records(survivor, absorbed)
+    merge_records(survivor, absorbed, can_manage_subscriptions=True)
     sub.refresh_from_db()
     assert sub.user_id == account.pk
 
-    # May need ``can_manage_subscriptions=True`` once unlink_record requires it (#1950).
-    unlink_record(MembershipRecord.objects.get(pk=survivor.pk))
+    unlink_record(MembershipRecord.objects.get(pk=survivor.pk), can_manage_subscriptions=True)
 
-    sub.refresh_from_db()
+    sub = MembershipSubscription.objects.get(pk=sub.pk)
     assert sub.user_id is None
     assert sub.record_id == survivor.pk
     assert sub.cancel_at_period_end is True

@@ -422,3 +422,10 @@ class OrgVisibilityBelowLiveEventsError(Exception):
 
 class SubscriptionTransferCollisionError(Exception):
     """A register transfer would give the account a second live subscription (#1950). Mapped to HTTP 409."""
+
+
+class SubscriptionAuthorityRequiredError(Exception):
+    """A live register subscription would be cancelled or moved and the right to do so is missing (#1950).
+
+    Raised by the service on the locked rows. Mapped to HTTP 403 with the body of a route-level denial.
+    """

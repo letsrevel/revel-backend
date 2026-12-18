@@ -131,7 +131,7 @@ def test_approval_link_takes_the_advisory_lock(
     record = make_record()
     request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
     with CaptureQueriesContext(connection) as ctx:
-        _link_register_entry_to_applicant(record, request)
+        _link_register_entry_to_applicant(record, request, can_manage_subscriptions=True)
 
     assert _advisory(_sqls(ctx))
 
@@ -145,7 +145,7 @@ def test_merge_into_a_linked_survivor_takes_the_advisory_lock(
     )
     absorbed = make_record(email="other@example.com")
     with CaptureQueriesContext(connection) as ctx:
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
     assert _advisory(_sqls(ctx))
 
@@ -221,7 +221,7 @@ def test_merge_collision_at_transfer_time_raises_the_collision_error_and_moves_n
 
     with patch.object(member_register_subscriptions, "collides", return_value=False):
         with pytest.raises(SubscriptionTransferCollisionError):
-            merge_records(survivor, absorbed)
+            merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
     entry_sub.refresh_from_db()
     absorbed.refresh_from_db()

@@ -76,6 +76,9 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
         ``false`` means it is refused regardless (``link_paid_application``,
         ``link_future_dated``, ``link_unavailable``, ``applicant_has_entry``,
         ``applicant_already_member``).
+
+        Linking a register entry that owns a live subscription moves it to the applicant: that also needs
+        ``manage_subscriptions`` (403 otherwise).
         """
         organization = self.get_one(slug)
         membership_request = get_object_or_404(
@@ -97,10 +100,15 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
             link_record = get_object_or_404(
                 models.MembershipRecord, pk=payload.link_record_id, organization=organization
             )
-            self.require_subscription_authority(organization, link_record.pk)
 
         organization_service.approve_membership_request(
-            membership_request, self.user(), tier, force=payload.force, link_record=link_record
+            membership_request,
+            self.user(),
+            tier,
+            force=payload.force,
+            link_record=link_record,
+            can_manage_subscriptions=link_record is not None
+            and self.has_org_permission(organization, "manage_subscriptions"),
         )
         return 204, None
 

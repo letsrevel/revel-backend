@@ -15,6 +15,7 @@ import typing as t
 from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 from ninja.responses import Response
+from ninja_extra.exceptions import PermissionDenied as NinjaPermissionDenied
 
 from common.exception_handlers import (
     ExceptionHandler,
@@ -62,6 +63,7 @@ from events.exceptions import (
     StripeNotConnectedError,
     StripeRefundFailed,
     SubscriptionActivationPendingError,
+    SubscriptionAuthorityRequiredError,
     SubscriptionPlanChangeRefusedError,
     SubscriptionTransferCollisionError,
     TicketAlreadyCancelledError,
@@ -372,6 +374,8 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # Checkout already paid, activation webhooks in flight → 409 with a stable
     # ``code`` the frontend keys on (the translated ``detail`` is unmatchable).
     SubscriptionActivationPendingError: handle_subscription_activation_pending_error,
+    # Same body as a route-level permission denial (ninja_extra's ``PermissionDenied``).
+    SubscriptionAuthorityRequiredError: make_static_handler(403, NinjaPermissionDenied.default_detail),
     SubscriptionTransferCollisionError: make_static_handler(
         409, _("This account got a live subscription in the meantime; reload and try again.")
     ),

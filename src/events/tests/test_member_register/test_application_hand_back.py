@@ -96,7 +96,7 @@ def test_unlink_keeps_the_application_link_and_status(
 ) -> None:
     record, sub, application = claimed
 
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
 
     application.refresh_from_db()
     assert application.subscription_id == sub.pk
@@ -126,7 +126,7 @@ def test_cancelling_after_an_unlink_leaves_the_subscription_pending(
     claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest],
 ) -> None:
     record, sub, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     application.refresh_from_db()
 
     cancelled = cancel_application(application)
@@ -141,7 +141,7 @@ def test_payment_after_relink_to_another_account_does_not_settle_the_first_appli
     claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest], other_account: RevelUser
 ) -> None:
     record, sub, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _relink(record, other_account)
     sub.refresh_from_db()
     assert sub.user_id == other_account.pk
@@ -156,7 +156,7 @@ def test_payment_after_relink_to_the_same_applicant_settles_the_application(
     claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest], claimant: RevelUser
 ) -> None:
     record, sub, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _relink(record, claimant)
     sub.refresh_from_db()
     assert sub.user_id == claimant.pk
@@ -172,7 +172,7 @@ def test_cancelling_leaves_a_subscription_now_owned_by_another_account_alone(
 ) -> None:
     """The application keeps its link, but the cancel skips a row it no longer owns."""
     record, sub, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _relink(record, other_account)
     application.refresh_from_db()
     assert application.subscription_id == sub.pk
@@ -200,7 +200,7 @@ def test_close_unpaid_offline_on_a_row_owned_by_someone_else_leaves_the_applicat
     claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest], other_account: RevelUser
 ) -> None:
     record, sub, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _relink(record, other_account)
     sub.refresh_from_db()
     MembershipSubscription.objects.filter(pk=sub.pk).update(status=SubStatus.CANCELLED)
@@ -235,7 +235,7 @@ def test_sweep_cancels_an_approved_application_linked_to_a_live_row_owned_by_som
     claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest], other_account: RevelUser
 ) -> None:
     record, _, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _relink(record, other_account)
     _age(application)
 
@@ -249,7 +249,7 @@ def test_sweep_cancels_an_approved_application_linked_to_an_account_less_row(
     claimed: tuple[MembershipRecord, MembershipSubscription, OrganizationMembershipRequest],
 ) -> None:
     record, _, application = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _age(application)
 
     assert expire_stale_approved_applications() == 1
@@ -293,7 +293,7 @@ def test_after_an_unlink_the_applicant_must_apply_again(
     approval_required: None,
 ) -> None:
     record, _, _ = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
 
     assert _subscribe_verdict(organization, claimant, plan) == (
         MembershipReasonCode.REQUIRES_APPROVAL,
@@ -310,7 +310,7 @@ def test_after_a_relink_to_another_account_the_applicant_must_apply_again(
     approval_required: None,
 ) -> None:
     record, _, _ = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     _relink(record, other_account)
 
     assert _subscribe_verdict(organization, claimant, plan)[0] == MembershipReasonCode.REQUIRES_APPROVAL
@@ -324,7 +324,7 @@ def test_after_staff_end_the_entry_the_applicant_must_apply_again(
     approval_required: None,
 ) -> None:
     record, sub, _ = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     MembershipSubscription.objects.filter(pk=sub.pk).update(status=SubStatus.CANCELLED)
 
     assert _subscribe_verdict(organization, claimant, plan) == (
@@ -344,7 +344,7 @@ def test_a_moved_subscription_asks_for_a_new_approval_on_any_payment_method(
 ) -> None:
     """The handed-back OFFLINE row is not the applicant's: a FREE or ONLINE plan on the tier needs approval too."""
     record, _, _ = claimed
-    unlink_record(record)
+    unlink_record(record, can_manage_subscriptions=True)
     other_plan = MembershipSubscriptionPlan.objects.create(
         tier=plan.tier,
         name=f"Other {method}",

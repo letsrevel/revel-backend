@@ -29,19 +29,21 @@ from events.service import member_register_subscriptions
 END_REASONS = (MembershipRecord.EndedReason.CANCELLED, MembershipRecord.EndedReason.REMOVED)
 
 
-def _live_access_row(record: MembershipRecord) -> OrganizationMember | None:
+def _live_access_row(record: MembershipRecord, *, subscriptions_locked: bool = False) -> OrganizationMember | None:
     """The ACTIVE/PAUSED access row backing an open linked STANDARD record, if any.
 
     The member row is locked whatever its status, so a concurrent status change cannot slip in between
     this check and the caller's write. Callers lock it before the record: the mirror's member -> record order.
     The user's live subscriptions are locked before the member (subscription -> member), because the callers
-    go on to ``update_member``, which takes that order too.
+    go on to ``update_member``, which takes that order too. ``subscriptions_locked`` says the caller already holds
+    those locks (it locked them in one statement with its own), so they are not locked again.
     """
     if record.user_id is None or record.kind != MembershipRecord.Kind.STANDARD or record.valid_until is not None:
         return None
     from events.service import organization_service  # lazy: avoid import cycle
 
-    organization_service.lock_live_subscriptions(record.user_id, record.organization_id)
+    if not subscriptions_locked:
+        organization_service.lock_live_subscriptions(record.user_id, record.organization_id)
     member = (
         OrganizationMember.objects.select_for_update(of=("self",))
         .select_related("user", "organization", "tier")
@@ -69,11 +71,13 @@ def _lock(record: MembershipRecord) -> MembershipRecord:
     )
 
 
-def _lock_with_subscriptions(record: MembershipRecord) -> MembershipRecord:
-    """Lock an account-less entry's subscriptions, then the entry (subscription before record, #1874)."""
-    if record.user_id is None:
-        member_register_subscriptions.lock_record_subscriptions(record.pk)
-    return _lock(record)
+def _lock_with_subscriptions(record: MembershipRecord) -> tuple[MembershipRecord, list[MembershipSubscription] | None]:
+    """Lock an account-less entry's subscriptions, then the entry (subscription before record, #1874).
+
+    Returns the locked entry and the locked rows (None for a linked entry, whose rows are not locked here).
+    """
+    held = member_register_subscriptions.lock_record_subscriptions(record.pk) if record.user_id is None else None
+    return _lock(record), held
 
 
 def _lock_after_member_check(record: MembershipRecord) -> MembershipRecord:
@@ -119,6 +123,22 @@ def create_manual_record(
     )
 
 
+def _check_held_subscriptions(
+    record: MembershipRecord, held: list[MembershipSubscription] | None, can_manage_subscriptions: bool, cancels: bool
+) -> None:
+    """After the record lock: answer 409 for a late row, then 403 when ``cancels`` a live row without the right.
+
+    A creator that committed before the record lock is not in ``held``: 409 rather than taking it late.
+    """
+    if held is None:
+        return
+    member_register_subscriptions.reread_accountless(held, record.pk)
+    if cancels:
+        member_register_subscriptions.require_authority(
+            member_register_subscriptions.accountless_rows_of(held, record.pk), can_manage_subscriptions
+        )
+
+
 def _apply_valid_until(record: MembershipRecord, new_until: datetime | None, *, linked_open: bool) -> list[str]:
     """Set ``valid_until`` on ``record`` (guarding linked records); returns the changed field names."""
     if record.user_id is not None and new_until is None and record.valid_until is not None:
@@ -136,14 +156,19 @@ def _apply_valid_until(record: MembershipRecord, new_until: datetime | None, *, 
 
 
 @transaction.atomic
-def update_record(record: MembershipRecord, payload_data: dict[str, t.Any]) -> MembershipRecord:
+def update_record(
+    record: MembershipRecord, payload_data: dict[str, t.Any], *, can_manage_subscriptions: bool = False
+) -> MembershipRecord:
     """Apply a partial update (``model_dump(exclude_unset=True)`` of the update schema).
 
-    Records without a user are fully editable (a hand-corrected legal log).
+    Records without a user are fully editable (a hand-corrected legal log). Setting ``valid_until`` on an
+    account-less entry cancels its live subscription, which needs ``can_manage_subscriptions`` (checked on the
+    locked rows; 403 otherwise). A subscription that committed after the subscription lock answers 409.
     """
     # ponytail: no overlap check against the person's other periods (e.g. a TIER_CHANGED successor);
     # staff corrections are trusted. Add one if overlapping periods start confusing "member on date X".
-    record = _lock_with_subscriptions(record)
+    record, held = _lock_with_subscriptions(record)
+    _check_held_subscriptions(record, held, can_manage_subscriptions, payload_data.get("valid_until") is not None)
     linked_open = (
         record.user_id is not None and record.kind == MembershipRecord.Kind.STANDARD and record.valid_until is None
     )
@@ -183,9 +208,17 @@ def update_record(record: MembershipRecord, payload_data: dict[str, t.Any]) -> M
 
 @transaction.atomic
 def end_record(
-    record: MembershipRecord, *, reason: MembershipRecordEndedReason, valid_until: datetime | None
+    record: MembershipRecord,
+    *,
+    reason: MembershipRecordEndedReason,
+    valid_until: datetime | None,
+    can_manage_subscriptions: bool = False,
 ) -> MembershipRecord:
-    """End a register entry; a linked live one is ended by cancelling the member."""
+    """End a register entry; a linked live one is ended by cancelling the member.
+
+    An account-less entry's live subscription is cancelled with it, which needs ``can_manage_subscriptions`` (403
+    otherwise). A linked entry's subscription goes through the membership-loss cascade: no extra right.
+    """
     if reason not in END_REASONS:
         raise HttpError(400, str(_("Reason must be 'cancelled' or 'removed'.")))
     member = _live_access_row(record)
@@ -196,6 +229,9 @@ def end_record(
     if held is not None:
         # A creator that committed before the record lock is not in ``held``: answer 409 rather than lock it late.
         member_register_subscriptions.reread_accountless(held, record.pk)
+        member_register_subscriptions.require_authority(
+            member_register_subscriptions.accountless_rows_of(held, record.pk), can_manage_subscriptions
+        )
     if record.valid_until is not None:
         raise HttpError(409, str(_("This membership has already ended.")))
     now = timezone.now()
@@ -224,8 +260,11 @@ def end_record(
 @transaction.atomic
 def delete_record(record: MembershipRecord) -> None:
     """Hard-delete a register entry, unless it is the open record of a live member."""
-    held = member_register_subscriptions.lock_all_record_subscriptions(record.pk)  # subscription first (#1874)
-    if _live_access_row(record) is not None:
+    # Subscription first (#1874): the entry's origin rows and the account's live rows, in one statement.
+    held = member_register_subscriptions.lock_all_record_subscriptions(
+        record.pk, record.user_id, record.organization_id
+    )
+    if _live_access_row(record, subscriptions_locked=True) is not None:
         raise HttpError(
             409, str(_("Remove the member from the organization before deleting their open register entry."))
         )

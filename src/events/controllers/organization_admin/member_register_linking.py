@@ -75,12 +75,16 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
     def merge_member_register_record(
         self, slug: str, record_id: UUID, payload: schema.MemberRegisterMergeSchema
     ) -> models.MembershipRecord:
-        """Merge an account-less entry into this one (an open duplicate is absorbed; a closed one is attached)."""
+        """Merge an account-less entry into this one (an open duplicate is absorbed; a closed one is attached).
+
+        Moving the absorbed entry's live subscription also needs ``manage_subscriptions``.
+        """
         organization = self.get_one(slug)
         survivor = get_object_or_404(models.MembershipRecord, pk=record_id, organization=organization)
         absorbed = get_object_or_404(models.MembershipRecord, pk=payload.absorbed_record_id, organization=organization)
-        self.require_subscription_authority(organization, survivor.pk, absorbed.pk)
-        return member_register_reconciliation.merge_records(survivor, absorbed)
+        return member_register_reconciliation.merge_records(
+            survivor, absorbed, can_manage_subscriptions=self.has_org_permission(organization, "manage_subscriptions")
+        )
 
     @route.post(
         "/member-register/{record_id}/unlink",
@@ -94,13 +98,16 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
         },
     )
     def unlink_member_register_record(self, slug: str, record_id: UUID) -> models.MembershipRecord:
-        """Reverse a link or a merge. Reversing the link of an open entry cancels the access it granted."""
+        """Reverse a link or a merge. Reversing the link of an open entry cancels the access it granted.
+
+        Handing a live subscription back to the entry also needs ``manage_subscriptions``. A subscription that only
+        the access cancel ends needs ``manage_members`` alone.
+        """
         organization = self.get_one(slug)
         record = get_object_or_404(models.MembershipRecord, pk=record_id, organization=organization)
-        absorbed_ids = models.MembershipRecord.objects.filter(merged_into=record.pk).values_list("pk", flat=True)
-        origin_ids = (record.pk, *absorbed_ids, *([record.merged_into_id] if record.merged_into_id else []))
-        self.require_subscription_authority(organization, *origin_ids)
-        return member_register_reconciliation.unlink_record(record)
+        return member_register_reconciliation.unlink_record(
+            record, can_manage_subscriptions=self.has_org_permission(organization, "manage_subscriptions")
+        )
 
     @route.get(
         "/membership-requests/{request_id}/register-matches",

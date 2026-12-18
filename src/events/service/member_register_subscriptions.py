@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
-from events.exceptions import SubscriptionTransferCollisionError
+from events.exceptions import SubscriptionAuthorityRequiredError, SubscriptionTransferCollisionError
 from events.models import MembershipPayment, MembershipRecord, MembershipSubscription
 
 _REGISTER_TRANSFER_LOCK_CLASS = 7_314_004
@@ -60,13 +60,22 @@ def hand_back_on_erasure() -> bool:
     return True
 
 
-def touches_live_register_subscription(*record_ids: UUID) -> bool:
-    """Whether a live (non-terminal) subscription of any owner has one of the entries as its origin.
+def require_authority(rows: t.Iterable[MembershipSubscription], can_manage_subscriptions: bool) -> None:
+    """Refuse (403) a transition that cancels or moves a LIVE subscription when the requester lacks the right.
 
-    It covers the account-less rows and the rows that moved to an account. Staff actions that cancel or
-    move such a row need ``manage_subscriptions``. Over-inclusive on purpose: the safe direction.
+    ``rows`` are exactly the rows the transition is about to cancel or move, read under the locks. A terminal row
+    needs no right. Call it before any write.
+
+    Raises:
+        SubscriptionAuthorityRequiredError: A row is live and ``can_manage_subscriptions`` is False.
     """
-    return MembershipSubscription.objects.live().filter(record_id__in=record_ids).exists()
+    if not can_manage_subscriptions and any(not s.is_terminal for s in rows):
+        raise SubscriptionAuthorityRequiredError
+
+
+def accountless_rows_of(subs: t.Iterable[MembershipSubscription], record_id: UUID) -> list[MembershipSubscription]:
+    """The account-less rows of ``record_id`` among the locked ``subs`` (what a link or merge moves)."""
+    return [s for s in subs if s.user_id is None and s.record_id == record_id]
 
 
 def lock_record_subscriptions(
@@ -128,11 +137,20 @@ def reread_accountless(subs: list[MembershipSubscription], record_id: UUID) -> l
     return subs
 
 
-def lock_all_record_subscriptions(record_id: UUID) -> list[MembershipSubscription]:
-    """Lock every subscription whose origin is ``record_id`` (account-less or moved), in pk order."""
-    return list(
-        MembershipSubscription.objects.select_for_update(of=("self",)).filter(record_id=record_id).order_by("pk")
-    )
+def lock_all_record_subscriptions(
+    record_id: UUID, user_id: UUID | None = None, organization_id: UUID | None = None
+) -> list[MembershipSubscription]:
+    """Lock, in one pk-ordered statement, every subscription whose origin is ``record_id`` (any owner or status).
+
+    With ``user_id`` and ``organization_id`` it also locks that user's live subscriptions in the organization, so a
+    caller that goes on to lock the member (``_live_access_row``) need not lock them again.
+    """
+    scope = Q(record_id=record_id)
+    if user_id is not None and organization_id is not None:
+        scope |= Q(user_id=user_id, organization_id=organization_id) & ~Q(
+            status__in=MembershipSubscription.TERMINAL_STATUSES
+        )
+    return list(MembershipSubscription.objects.select_for_update(of=("self",)).filter(scope).order_by("pk"))
 
 
 def accountless_live(record_id: UUID) -> MembershipSubscription | None:
@@ -226,35 +244,41 @@ def transfer_to_account(record: MembershipRecord, user: RevelUser, subs: list[Me
     return len(moved)
 
 
-def hand_back_to_record(record: MembershipRecord, user_id: UUID) -> int:
+def hand_back_to_record(record: MembershipRecord, user_id: UUID, *, can_manage_subscriptions: bool = False) -> int:
     """Give every subscription of ``user_id`` that originates from ``record`` back to the entry (``user=None``).
 
     Live and terminal rows. Call it with the rows locked (see :func:`lock_record_subscriptions`) and before a
     member cancel, so the cancel does not see them. At most one live row can exist, because a link that would
-    give an entry two live subscriptions is refused; if that ever fails, the call answers 409.
+    give an entry two live subscriptions is refused; if that ever fails, the call answers 409. A live row needs
+    ``can_manage_subscriptions`` (403 otherwise, before any write).
     """
     owned = list(MembershipSubscription.objects.filter(record=record, user_id=user_id).order_by("pk"))
     live = [s for s in owned if not s.is_terminal]
     if len(live) > 1 or (live and MembershipSubscription.objects.owned_by_record(record.pk).live().exists()):
         raise HttpError(409, str(_("This register entry would own two live subscriptions; cancel one first.")))
+    require_authority(owned, can_manage_subscriptions)
     for sub in owned:
         _save_owner(sub, user=None, held_member=sub.held_member)
     return len(owned)
 
 
-def hand_back_absorbed_to_survivor(survivor: MembershipRecord, user_id: UUID) -> int:
+def hand_back_absorbed_to_survivor(
+    survivor: MembershipRecord, user_id: UUID, *, can_manage_subscriptions: bool = False
+) -> int:
     """Unlink of a linked survivor: the subscriptions that merges moved to its account go to the survivor itself.
 
     Rows of ``user_id`` whose origin is an entry merged into ``survivor`` become account-less and are re-pointed
     to ``survivor`` (``record=survivor``), as a merge into an account-less survivor does. Call it after the
     survivor lost its account and after :func:`hand_back_to_record`, with the rows locked (see
-    :func:`lock_record_subscriptions`). Answers 409 when the survivor would own two live subscriptions.
+    :func:`lock_record_subscriptions`). Answers 409 when the survivor would own two live subscriptions. A live row
+    needs ``can_manage_subscriptions`` (403 otherwise, before any write).
     """
     absorbed_ids = list(MembershipRecord.objects.filter(merged_into=survivor).values_list("pk", flat=True))
     owned = list(MembershipSubscription.objects.filter(record_id__in=absorbed_ids, user_id=user_id).order_by("pk"))
     live = [s for s in owned if not s.is_terminal]
     if len(live) > 1 or (live and accountless_live(survivor.pk) is not None):
         raise HttpError(409, str(_("This register entry would own two live subscriptions; cancel one first.")))
+    require_authority(owned, can_manage_subscriptions)
     for sub in owned:
         _save_owner(sub, user=None, held_member=sub.held_member, record=survivor)
     return len(owned)
