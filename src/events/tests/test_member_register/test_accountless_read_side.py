@@ -81,8 +81,8 @@ def payment(subscription: MembershipSubscription) -> MembershipPayment:
         amount=Decimal("10.00"),
         currency="EUR",
         status=MembershipPayment.PaymentStatus.SUCCEEDED,
-        period_start=subscription.current_period_start,
-        period_end=subscription.current_period_end,
+        period_start=t.cast(dt.datetime, subscription.current_period_start),
+        period_end=t.cast(dt.datetime, subscription.current_period_end),
     )
 
 

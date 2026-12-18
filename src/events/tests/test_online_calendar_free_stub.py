@@ -365,6 +365,7 @@ class TestFreeStubInvoice:
         }
 
     def test_existing_member_is_told_zero_charged(self, pending_calendar_sub: MembershipSubscription) -> None:
+        assert pending_calendar_sub.user is not None
         OrganizationMember.objects.create(
             user=pending_calendar_sub.user,
             organization=pending_calendar_sub.organization,

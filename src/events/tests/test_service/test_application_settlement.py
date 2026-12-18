@@ -59,6 +59,7 @@ def subscription(
 def _application(
     subscription: MembershipSubscription, status: str = OrganizationMembershipRequest.Status.APPROVED
 ) -> OrganizationMembershipRequest:
+    assert subscription.user is not None
     return OrganizationMembershipRequest.objects.create(
         user=subscription.user,
         organization=subscription.organization,
@@ -110,6 +111,7 @@ def test_activation_leaves_cancelled_application_alone(subscription: MembershipS
 
 def test_activation_settles_for_existing_member_too(subscription: MembershipSubscription) -> None:
     """A revival/upgrade ("existing" outcome) still owes the application its settlement."""
+    assert subscription.user is not None
     OrganizationMember.objects.create(
         user=subscription.user,
         organization=subscription.organization,

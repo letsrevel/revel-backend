@@ -549,6 +549,8 @@ class SubscriptionWebhookHandlersMixin:
             failure_reason=refund.get("failure_reason"),
             previous_status=previous_status,
         )
+        holder = subscription.user
+        assert holder is not None  # noqa: S101  # ONLINE (Stripe) rows always have an account (#1874)
         send_refund_failed(
             organization=subscription.organization,
             refund_id=str(refund.get("id") or ""),
@@ -556,8 +558,8 @@ class SubscriptionWebhookHandlersMixin:
             refund_amount=from_stripe_amount(int(refund.get("amount") or 0), membership_payment.currency),
             currency=membership_payment.currency,
             failure_reason=str(refund.get("failure_reason") or ""),
-            holder_name=subscription.user.get_display_name(),
-            holder_email=subscription.user.email,
+            holder_name=holder.get_display_name(),
+            holder_email=holder.email,
             plan_name=subscription.plan.name,
             subscription_cancelled_by_refund=(
                 previous_status == MembershipPayment.PaymentStatus.REFUNDED

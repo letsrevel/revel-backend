@@ -212,8 +212,7 @@ class TestPayments:
         accountless.refresh_from_db()
         assert accountless.cancel_at_period_end is True
         uncancel.uncancel_subscription(accountless, staff=True)
-        accountless.refresh_from_db()
-        assert accountless.cancel_at_period_end is False
+        assert MembershipSubscription.objects.get(pk=accountless.pk).cancel_at_period_end is False
         subscription_lifecycle.cancel_subscription(accountless, immediate=True)
         accountless.refresh_from_db()
         assert accountless.status == Status.CANCELLED
