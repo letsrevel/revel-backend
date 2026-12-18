@@ -9575,3 +9575,9 @@ msgstr "Esta entrada do registo está associada a uma conta; em vez disso, é pr
 
 msgid "This register entry would own two live subscriptions; cancel one first."
 msgstr "Esta entrada do registo teria duas subscrições ativas. Primeiro é preciso cancelar uma delas."
+
+msgid "This register entry has ended; open a new subscription instead."
+msgstr "Esta entrada do registo terminou; em vez disso, é preciso abrir uma nova subscrição."
+
+msgid "The entry's subscription is on another tier than the surviving entry."
+msgstr "A subscrição da entrada está num nível diferente do da entrada sobrevivente."

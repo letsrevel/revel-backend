@@ -19,6 +19,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from events.models import MembershipSubscription, MembershipSubscriptionPlan, OrganizationMember
+from events.service.subscription.accountless import refuse_uncancel_of_ended_entry
 from events.service.subscription.stripe.payloads import stripe_account_kwargs
 
 logger = structlog.get_logger(__name__)
@@ -111,7 +112,7 @@ def uncancel_subscription(subscription: MembershipSubscription, *, staff: bool =
     # webhooks (see docs/engineering-notes.md).
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
-            "plan", "plan__tier", "organization"
+            "plan", "plan__tier", "organization", "record"
         ),
         pk=subscription.pk,
     )
@@ -124,6 +125,7 @@ def uncancel_subscription(subscription: MembershipSubscription, *, staff: bool =
         # keeping the renewal alive would go on billing a retired plan.
         raise HttpError(400, str(_("This plan is archived and no longer accepts new subscriptions.")))
     _assert_membership_allows_renewal(subscription, staff=staff)
+    refuse_uncancel_of_ended_entry(subscription)
 
     if (
         subscription.plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.ONLINE

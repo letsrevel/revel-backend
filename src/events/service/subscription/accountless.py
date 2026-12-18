@@ -14,3 +14,12 @@ def refuse_accountless(subscription: MembershipSubscription) -> None:
     """
     if subscription.user_id is None:
         raise HttpError(400, str(_("This action is not available for a subscription without an account.")))
+
+
+def refuse_uncancel_of_ended_entry(subscription: MembershipSubscription) -> None:
+    """Refuse (400) to re-arm an account-less subscription whose entry has ended or was merged away."""
+    record = subscription.record
+    if subscription.user_id is not None or record is None:
+        return
+    if record.valid_until is not None or record.merged_into_id is not None or record.ended_reason is not None:
+        raise HttpError(400, str(_("This register entry has ended; open a new subscription instead.")))

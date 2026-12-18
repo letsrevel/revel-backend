@@ -346,6 +346,31 @@ class TestMerge:
         sub.refresh_from_db()
         assert sub.record_id == absorbed.pk
 
+    @pytest.mark.parametrize("linked", [True, False])
+    def test_survivor_on_another_tier_is_400(
+        self,
+        organization: Organization,
+        account: RevelUser,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        linked: bool,
+    ) -> None:
+        other_tier = MembershipTier.objects.create(organization=organization, name="Other Tier")
+        if linked:
+            survivor = make_record(user=account, tier=other_tier, tier_name=other_tier.name, email="acct@example.com")
+        else:
+            survivor = make_record(tier=other_tier, tier_name=other_tier.name, email="s@example.com")
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        sub = make_sub(absorbed)
+
+        with pytest.raises(HttpError) as exc:
+            merge_records(survivor, absorbed)
+
+        assert exc.value.status_code == 400
+        sub.refresh_from_db()
+        assert sub.user_id is None and sub.record_id == absorbed.pk
+        assert MembershipRecord.objects.get(pk=absorbed.pk).merged_into_id is None
+
 
 # --------------------------------------------------------------------------------------- unlink
 
@@ -403,6 +428,35 @@ class TestUnlink:
             unlink_record(MembershipRecord.objects.get(pk=absorbed.pk))
 
         lock.assert_called_once_with(absorbed.pk, None)
+
+    def test_unmerge_from_a_linked_survivor_hands_the_subscriptions_back(
+        self,
+        organization: Organization,
+        account: RevelUser,
+        link_tier: MembershipTier,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+    ) -> None:
+        survivor = make_record(user=account, full_name="Survivor", email="acct@example.com")
+        OrganizationMember.objects.create(organization=organization, user=account, tier=link_tier, status=Status.ACTIVE)
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        old = make_sub(absorbed, status=SubStatus.EXPIRED)
+        live = make_sub(absorbed)
+        merge_records(survivor, absorbed)
+        assert MembershipSubscription.objects.filter(user=account).count() == 2
+
+        with patch.object(
+            member_register_subscriptions,
+            "lock_record_subscriptions",
+            wraps=member_register_subscriptions.lock_record_subscriptions,
+        ) as lock:
+            unlink_record(MembershipRecord.objects.get(pk=absorbed.pk))
+
+        lock.assert_called_once_with(absorbed.pk, account.pk)
+        for sub in (old, live):
+            sub.refresh_from_db()
+            assert sub.user_id is None and sub.record_id == absorbed.pk
+        assert OrganizationMember.objects.get(organization=organization, user=account).status == Status.ACTIVE
 
 
 # --------------------------------------------------------------------------------------- end / update / delete
@@ -555,3 +609,37 @@ def test_erasure_hands_the_subscription_back_to_the_entry(
     assert MembershipPayment.objects.get(pk=payment.pk).subscription_id == sub.pk
     record.refresh_from_db()
     assert record.user_id is None  # SET_NULL: the entry is an account-less one again
+
+
+# --------------------------------------------------------------------------------------- admin
+
+
+class TestAdminReadonly:
+    def _readonly(self, record: MembershipRecord) -> list[str]:
+        from django.contrib import admin
+        from django.test import RequestFactory
+
+        from events.admin.membership_record import MembershipRecordAdmin
+
+        model_admin = MembershipRecordAdmin(MembershipRecord, admin.site)
+        return list(model_admin.get_readonly_fields(RequestFactory().get("/"), record))
+
+    def test_live_accountless_subscription_locks_tier_and_end_fields(
+        self, make_record: RecordFactory, make_sub: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        record = make_record()
+        make_sub(record)
+
+        readonly = self._readonly(record)
+
+        assert {"tier", "valid_until", "ended_reason", "kind", "merged_into", "user"} <= set(readonly)
+
+    def test_without_a_live_subscription_the_fields_stay_editable(
+        self, make_record: RecordFactory, make_sub: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        record = make_record()
+        make_sub(record, status=SubStatus.CANCELLED)
+
+        readonly = self._readonly(record)
+
+        assert not {"tier", "valid_until", "ended_reason", "kind", "merged_into"} & set(readonly)

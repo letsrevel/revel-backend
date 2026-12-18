@@ -1,6 +1,7 @@
 """Guards for account-less subscriptions (#1874): offline only, grants nothing, notifies nobody."""
 
 import datetime
+import re
 import typing as t
 from decimal import Decimal
 from unittest.mock import patch
@@ -55,6 +56,21 @@ def record(organization: Organization, tier: MembershipTier) -> MembershipRecord
         user=None,
         full_name="Pat Register",
         email="pat@example.com",
+        tier=tier,
+        tier_name=tier.name,
+        valid_from=timezone.now(),
+        source=MembershipRecord.Source.MANUAL,
+    )
+
+
+@pytest.fixture
+def make_record_other(organization: Organization, tier: MembershipTier) -> MembershipRecord:
+    """A second open entry, used as a merge survivor."""
+    return MembershipRecord.objects.create(
+        organization=organization,
+        user=None,
+        full_name="Other Entry",
+        email="other-entry@example.com",
         tier=tier,
         tier_name=tier.name,
         valid_from=timezone.now(),
@@ -216,6 +232,43 @@ class TestPayments:
         subscription_lifecycle.cancel_subscription(accountless, immediate=True)
         accountless.refresh_from_db()
         assert accountless.status == Status.CANCELLED
+
+    @pytest.mark.parametrize("ended", ["valid_until", "merged"])
+    def test_uncancel_is_refused_once_the_entry_has_ended(
+        self,
+        accountless: MembershipSubscription,
+        record: MembershipRecord,
+        make_record_other: MembershipRecord,
+        ended: str,
+    ) -> None:
+        from events.service.subscription import uncancel
+
+        record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        subscription_lifecycle.cancel_subscription(accountless)
+        if ended == "valid_until":
+            MembershipRecord.objects.filter(pk=record.pk).update(
+                valid_until=timezone.now() + datetime.timedelta(days=5)
+            )
+        else:
+            MembershipRecord.objects.filter(pk=record.pk).update(merged_into=make_record_other)
+
+        with pytest.raises(HttpError) as exc:
+            uncancel.uncancel_subscription(accountless, staff=True)
+
+        assert exc.value.status_code == 400
+        assert MembershipSubscription.objects.get(pk=accountless.pk).cancel_at_period_end is True
+
+
+class TestCreateSubscriptionLocks:
+    def test_the_account_row_is_the_first_lock(self, plan: MembershipSubscriptionPlan) -> None:
+        """Lock order user -> subscription -> member -> record: the first FOR UPDATE is on the account."""
+        user = RevelUser.objects.create_user(username="locker", email="locker@example.com", password="x")
+
+        with CaptureQueriesContext(connection) as queries:
+            subscription_lifecycle.create_subscription(plan, user)
+
+        locks = [q["sql"] for q in queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
+        assert re.search(r'FROM "accounts_reveluser".* FOR NO KEY UPDATE', locks[0])
 
 
 class TestSweepTasks:

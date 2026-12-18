@@ -9859,3 +9859,9 @@ msgstr "Questa voce del registro è collegata a un account; occorre invece aprir
 
 msgid "This register entry would own two live subscriptions; cancel one first."
 msgstr "Questa voce del registro avrebbe due abbonamenti attivi. Occorre prima annullarne uno."
+
+msgid "This register entry has ended; open a new subscription instead."
+msgstr "Questa voce del registro è terminata; occorre invece aprire un nuovo abbonamento."
+
+msgid "The entry's subscription is on another tier than the surviving entry."
+msgstr "L'abbonamento della voce è su un livello diverso da quello della voce superstite."

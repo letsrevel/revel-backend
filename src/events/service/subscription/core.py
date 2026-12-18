@@ -198,6 +198,10 @@ def create_subscription(
     """
     organization = plan.tier.organization
 
+    # The account row first (NO KEY UPDATE, as ``link_record`` and ``open_offline_subscription`` take it), so a
+    # link that moves an entry's subscription to this user cannot interleave with the duplicate check below (#1874).
+    RevelUser.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+
     if not plan.is_active:
         raise HttpError(400, str(_("This plan is archived and no longer accepts new subscriptions.")))
 

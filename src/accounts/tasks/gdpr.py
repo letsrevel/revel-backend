@@ -404,12 +404,13 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
             proven.update((old_email, new_email))
         erase_transfer_emails(user, proven)
+        # Entry-origin subscriptions (and their payments) go back to the register entry before any cascade (#1874).
+        # Both paths need it: the erase-in-place path also deletes the rows that cascade from the account.
+        member_register_subscriptions.hand_back_for_erased_account(user)
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:
             delete_profile_files_after_commit(user)
-            # Entry-origin subscriptions (and their payments) go back to the register entry before the cascade (#1874).
-            member_register_subscriptions.hand_back_for_erased_account(user)
             user.delete()
         gdpr.purge_user_history(pk)
         redact_user_payloads(pk, emails)

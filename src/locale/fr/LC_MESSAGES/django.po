@@ -9901,3 +9901,9 @@ msgstr "Cette entrée du registre est liée à un compte ; il faut plutôt ouvri
 
 msgid "This register entry would own two live subscriptions; cancel one first."
 msgstr "Cette entrée du registre aurait deux abonnements actifs. Il faut d'abord en annuler un."
+
+msgid "This register entry has ended; open a new subscription instead."
+msgstr "Cette entrée du registre est terminée ; il faut plutôt ouvrir un nouvel abonnement."
+
+msgid "The entry's subscription is on another tier than the surviving entry."
+msgstr "L'abonnement de l'entrée est sur un autre niveau que l'entrée conservée."

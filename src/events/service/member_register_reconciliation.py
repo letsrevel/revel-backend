@@ -246,8 +246,14 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
     with transaction.atomic():
         # Subscription -> member -> record: the cancel below goes through ``update_member``, which takes it too.
         # Covers the account's live subscriptions, its entry-origin rows (live or terminal) and the entry's own.
-        member_register_subscriptions.lock_record_subscriptions(record.pk, record.user_id)
-        _lock_members(record.organization_id, [record.user_id])
+        # A merged entry's subscriptions may sit on its survivor's account: that account is the one to lock.
+        account_id = record.user_id
+        if record.merged_into_id is not None:
+            account_id = (
+                MembershipRecord.objects.filter(pk=record.merged_into_id).values_list("user_id", flat=True).first()
+            )
+        member_register_subscriptions.lock_record_subscriptions(record.pk, account_id)
+        _lock_members(record.organization_id, [account_id])
         locked = _lock_records(record.pk, record.merged_into_id)
         current = locked[record.pk]
         if current.user_id != record.user_id:
@@ -277,6 +283,9 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
             current.merged_into = None
             current.merge_prior_valid_from = None
             current.save(update_fields=["merged_into", "merge_prior_valid_from", "updated_at"])
+            if survivor.user_id is not None:
+                # The merge moved the entry's subscriptions to the survivor's account: they go back (#1874).
+                member_register_subscriptions.hand_back_to_record(current, survivor.user_id)
             return current
         if current.user_id is None:
             raise HttpError(400, str(_("This register entry is not linked or merged.")))

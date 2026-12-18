@@ -24,9 +24,9 @@ from events.controllers.permissions import IsOrganizationOwner, OrganizationPerm
 from events.service import member_register_admin_service as register_service
 from events.service.export.member_register_export import start_member_register_export
 from events.service.subscription import register as subscription_register
-from events.service.subscription.core import InitialPayment
 from events.utils import get_organization_day_bounds
 
+from ._initial_payment import initial_payment_from_payload
 from .base import OrganizationAdminBaseController
 
 
@@ -180,17 +180,5 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
             pk=payload.plan_id,
             tier__organization=organization,
         )
-        if payload.initial_payment_occurred_at is not None and payload.initial_payment_amount is None:
-            raise HttpError(400, str(_("initial_payment_occurred_at requires initial_payment_amount.")))
-        initial: InitialPayment | None = None
-        if payload.initial_payment_amount is not None:
-            # The schema validator guarantees the currency is set with the amount.
-            assert payload.initial_payment_currency is not None  # noqa: S101
-            initial = InitialPayment(
-                amount=payload.initial_payment_amount,
-                currency=payload.initial_payment_currency,
-                recorded_by=self.user(),
-                notes=payload.initial_payment_notes,
-                occurred_at=payload.initial_payment_occurred_at,
-            )
+        initial = initial_payment_from_payload(payload, self.user())
         return 201, subscription_register.create_record_subscription(record, plan, initial_payment=initial)

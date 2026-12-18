@@ -155,6 +155,15 @@ def hand_back_for_erased_account(user: RevelUser) -> int:
     return len(owned)
 
 
+def _require_same_tier(moved: list[MembershipSubscription], survivor: MembershipRecord) -> None:
+    """Refuse (400) a merge that would put a live subscription on another tier than the surviving entry.
+
+    A subscription save aligns the member's tier to its plan's tier, so the survivor would silently change tier.
+    """
+    if any(not s.is_terminal and s.plan.tier_id != survivor.tier_id for s in moved):
+        raise HttpError(400, str(_("The entry's subscription is on another tier than the surviving entry.")))
+
+
 def repoint_to_survivor(
     absorbed: MembershipRecord, survivor: MembershipRecord, subs: list[MembershipSubscription]
 ) -> None:
@@ -166,6 +175,7 @@ def repoint_to_survivor(
     moved = [s for s in subs if s.user_id is None and s.record_id == absorbed.pk]
     if any(not s.is_terminal for s in moved) and accountless_live(survivor.pk) is not None:
         raise HttpError(400, str(_("Both register entries have a live subscription. Cancel one of them first.")))
+    _require_same_tier(moved, survivor)
     for sub in moved:
         sub.record = survivor
         sub.save(update_fields=["record", "updated_at"])
@@ -182,6 +192,7 @@ def follow_merge(absorbed: MembershipRecord, survivor: MembershipRecord, subs: l
         repoint_to_survivor(absorbed, survivor, subs)
     else:
         raise_if_collides(absorbed, survivor.user)
+        _require_same_tier([s for s in subs if s.user_id is None and s.record_id == absorbed.pk], survivor)
         transfer_to_account(absorbed, survivor.user, subs)
 
 

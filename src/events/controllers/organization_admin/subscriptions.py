@@ -32,6 +32,7 @@ from events.utils.membership_payment_rules import with_latest_payment_id
 from events.utils.subscription_payment import annotate_payment_progress
 from oauth.permissions import RequireScope
 
+from ._initial_payment import initial_payment_from_payload
 from .base import OrganizationAdminBaseController
 
 
@@ -350,26 +351,9 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
                 400,
                 str(_("FREE plans cost nothing, so no initial payment can be recorded against them.")),
             )
-        if payload.initial_payment_occurred_at is not None and payload.initial_payment_amount is None:
-            raise HttpError(
-                400,
-                str(_("initial_payment_occurred_at requires initial_payment_amount.")),
-            )
+        initial = initial_payment_from_payload(payload, self.user())
         user = get_object_or_404(RevelUser, pk=payload.user_id, is_active=True)
         organization_service.require_relationship(organization, user)
-
-        initial: InitialPayment | None = None
-        if payload.initial_payment_amount is not None:
-            # ``SubscriptionCreateSchema._validate_initial_payment`` guarantees
-            # ``initial_payment_currency`` is set when amount is provided.
-            assert payload.initial_payment_currency is not None  # noqa: S101
-            initial = InitialPayment(
-                amount=payload.initial_payment_amount,
-                currency=payload.initial_payment_currency,
-                recorded_by=self.user(),
-                notes=payload.initial_payment_notes,
-                occurred_at=payload.initial_payment_occurred_at,
-            )
 
         subscription = subscription_lifecycle.create_staff_subscription(plan, user, initial_payment=initial)
         return 201, subscription
