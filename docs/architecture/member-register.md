@@ -159,7 +159,7 @@ Mounted under `/organization-admin/{slug}`, all requiring `manage_members` and *
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/member-register` | List entries, newest first; searchable on name and email. Filters: `kind`, `tier_id`, `user_id`, `include_merged`, `merged_into`, `is_open`, `has_account`, `ended`, `active_on`, `active_at`. `active_on` is a calendar day in the organization's timezone (overlap); `active_at` is an exact instant. Passing **both** is a 400. Each row carries `has_note`, `is_current`, the linked account's `member_status` and live subscription summary, invite status and `can_invite` / `invite_blocked_reason` |
+| `GET` | `/member-register` | List entries, newest first; searchable on name and email. Filters: `kind`, `tier_id`, `user_id`, `include_merged`, `merged_into`, `is_open`, `has_account`, `ended`, `active_on`, `active_at`. `active_on` is a calendar day in the organization's timezone (overlap); `active_at` is an exact instant. Passing **both** is a 400. Each row carries `has_note`, `is_current`, the linked account's `member_status` and live subscription summary (for an unlinked open entry: its own account-less subscription, if any), invite status and `can_invite` / `invite_blocked_reason` |
 | `POST` | `/member-register` | Add a manual account-less entry (`full_name`, `email`, `tier_id`, `valid_from`, `valid_until`) |
 | `GET` / `PATCH` | `/member-register/{id}` | Read / edit. Linked live memberships are edited through member management (409) |
 | `POST` | `/member-register/{id}/end` | End an entry (`cancelled` or `removed`); for a linked live membership this cancels the member |
