@@ -7,6 +7,7 @@ import typing as t
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest
@@ -20,7 +21,7 @@ from unfold.widgets import UnfoldBooleanWidget
 
 from common.models import SiteSettings
 from events import models
-from events.utils.refund_policy import effective_cancellation_deadline_minutes
+from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
 from events.utils.ticket_tier_groups import waitlist_group_message
 
 
@@ -437,6 +438,16 @@ class TicketTierAdminForm(EditGuardForm):
         )
         if effective != tier.cancellation_deadline_minutes:
             self.initial["cancellation_deadline_minutes"] = effective
+
+    def clean_cancellation_deadline_minutes(self) -> int | None:
+        """Apply the API's ten-year bound to an edited deadline (a larger one would overflow the deadline date).
+
+        Only an edit is checked: an untouched legacy deadline above the bound must not block unrelated saves.
+        """
+        value = t.cast(int | None, self.cleaned_data.get("cancellation_deadline_minutes"))
+        if value is not None and "cancellation_deadline_minutes" in self.changed_data:
+            MaxValueValidator(MAX_CANCELLATION_DEADLINE_MINUTES)(value)
+        return value
 
 
 def derive_deadline_hours(form: t.Any, is_new: bool) -> bool:

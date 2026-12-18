@@ -24,6 +24,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events import models
 from events.admin.base import _is_stale
+from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES
 
 pytestmark = pytest.mark.django_db
 
@@ -160,6 +161,46 @@ def test_admin_shows_the_effective_deadline_over_stale_minutes(
     assert response.status_code == 302
     event_ticket_tier.refresh_from_db()
     assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (300, 5)
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_refuses_a_deadline_above_the_api_bound(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: the admin applies the API's ten-year bound, so the deadline date can never overflow."""
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    data = _initial(type(form), event_ticket_tier)
+
+    response = client.post(url, {**data, "cancellation_deadline_minutes": str(MAX_CANCELLATION_DEADLINE_MINUTES + 1)})
+
+    assert response.status_code == 200  # the form is shown again with the error
+    assert "cancellation_deadline_minutes" in response.context["adminform"].form.errors
+    event_ticket_tier.refresh_from_db()
+    assert event_ticket_tier.cancellation_deadline_minutes is None
+    ok = client.post(url, {**data, "cancellation_deadline_minutes": str(MAX_CANCELLATION_DEADLINE_MINUTES)})
+    assert ok.status_code == 302
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_an_untouched_legacy_deadline_above_the_bound_does_not_block_a_save(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    """The bound applies to edits only: an old hours value above it still lets staff save other fields."""
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=100_000
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+
+    response = client.post(url, {**_initial(type(form), event_ticket_tier), "name": "Renamed"})
+
+    assert response.status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert event_ticket_tier.name == "Renamed"
 
 
 def _initial(form_class: t.Any, obj: dj_models.Model) -> dict[str, t.Any]:
