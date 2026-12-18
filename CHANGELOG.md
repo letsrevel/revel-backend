@@ -17,7 +17,11 @@ Release authors: a release that the previous release's code cannot run against n
   - Use `minutes_before_event` in each `refund_policy` bracket and `cancellation_deadline_minutes` on the tier; the MCP ticket-tier tools accept them too.
   - The hour fields still work, are kept in sync (rounded down) and are deprecated; if both are sent, minutes win.
   - Tickets bought earlier keep their refund policy, and their refunds do not change.
-- Member register: staff can open an offline-plan subscription on a register entry without an account and record its payments. Such a subscription gives no access and sends no notices. When the entry is linked to an account, the subscription and its payments move to that account. The create route is off until `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` is set. API: subscription and payment responses now have a nullable `user_id` and a new `record_id` (#1874).
+- Member register: staff can open an offline-plan subscription on a register entry without an account and record its payments (#1874).
+  - Such a subscription gives no access and sends no notices.
+  - When the entry is linked to an account, the subscription and its payments move to that account.
+  - The create route is off until `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` is set.
+  - API: subscription and payment responses now have a nullable `user_id` and a new `record_id`.
 
 ### Deployment
 
@@ -25,7 +29,9 @@ Release authors: a release that the previous release's code cannot run against n
   - A save keeps a minute-precision deadline only while its hours are unchanged.
   - An edit of the refund brackets rounds them down to whole hours; set minute values through the API or the MCP tools.
 - Rollback safety: two refund brackets cannot fall in the same hour before the event yet (for example 100 and 90 minutes), so the previous release can still read every stored policy after an image-only rollback; the release that drops the hours mirror lifts this (#1948).
-- Leave `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` off for this release. An image rollback to a release before this one is unsafe once a subscription without an account exists: older code fails on such rows in staff lists, the revenue report and a beat task (#1874).
+- Leave `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` off for this release (#1874).
+  - An image rollback to a release before this one is unsafe once a subscription without an account exists.
+  - Older code fails on such rows in staff lists, the revenue report and a beat task.
 
 ## [3.22.0] - 2026-12-18
 

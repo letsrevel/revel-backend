@@ -9547,7 +9547,7 @@ msgid "The plan does not belong to the organization of the register entry."
 msgstr "O plano não pertence à organização da entrada do registo."
 
 msgid "The plan's tier must match the register entry's tier."
-msgstr "O nível do plano tem de corresponder ao nível da entrada do registo."
+msgstr "O nível de adesão do plano tem de corresponder ao nível de adesão da entrada do registo."
 
 msgid "The register entry and the applicant each have a live subscription."
 msgstr "A entrada do registo e o candidato têm cada um uma subscrição ativa."
@@ -9565,7 +9565,7 @@ msgid "This register entry has a live subscription and the account already has o
 msgstr "Esta entrada do registo tem uma subscrição ativa e a conta já tem uma. Primeiro é preciso cancelar uma delas."
 
 msgid "This register entry has a live subscription; end it before changing the tier."
-msgstr "Esta entrada do registo tem uma subscrição ativa. É preciso terminá-la antes de alterar o nível."
+msgstr "Esta entrada do registo tem uma subscrição ativa. É preciso terminá-la antes de alterar o nível de adesão."
 
 msgid "This register entry has recorded membership payments; it cannot be deleted."
 msgstr "Esta entrada do registo tem pagamentos de adesão registados; não pode ser eliminada."
@@ -9580,10 +9580,10 @@ msgid "This register entry has ended; open a new subscription instead."
 msgstr "Esta entrada do registo terminou; em vez disso, é preciso abrir uma nova subscrição."
 
 msgid "The entry's subscription is on another tier than the surviving entry."
-msgstr "A subscrição da entrada está num nível diferente do da entrada sobrevivente."
+msgstr "A subscrição da entrada está num nível de adesão diferente do da entrada sobrevivente."
 
 msgid "The register entry's subscription is on another tier than the approval."
-msgstr "A subscrição da entrada do registo está num nível diferente do da aprovação."
+msgstr "A subscrição da entrada do registo está num nível de adesão diferente do da aprovação."
 
 msgid "This register entry changed while it was being updated; reload it and try again."
 msgstr "Esta entrada do registo mudou durante a atualização. Volte a carregá-la e tente novamente."
