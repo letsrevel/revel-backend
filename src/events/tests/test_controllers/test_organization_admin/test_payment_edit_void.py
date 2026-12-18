@@ -506,6 +506,7 @@ class TestVoid:
 
         extra = _record(sub, organization_owner_user)
         MembershipPayment.objects.filter(pk=extra.pk).update(status=Status.VOIDED)
+        assert sub.user is not None
         token = RefreshToken.for_user(sub.user)
         client = Client(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")  # type: ignore[attr-defined]
         url = reverse("api:list_my_membership_payments", kwargs={"org_id": organization.id})

@@ -187,6 +187,9 @@ class FeaturesSchema(Schema):
     #: Whether organization ownership transfer is on (``FEATURE_ORGANIZATION_TRANSFER``), so clients can hide its
     #: entry points instead of linking them at 404s.
     ownership_transfer: bool
+    #: Whether staff can open subscriptions on register entries without an account
+    #: (``FEATURE_ACCOUNTLESS_SUBSCRIPTIONS``, #1874), so clients can hide that entry point.
+    accountless_subscriptions: bool
     #: Whether the MCP server (``POST /mcp``) answers: ``MCP_ENABLED`` and the OAuth provider is on.
     mcp: bool
 

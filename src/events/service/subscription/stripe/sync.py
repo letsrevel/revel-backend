@@ -94,9 +94,11 @@ def settle_originating_application(subscription: MembershipSubscription, *, anno
         OrganizationMembershipRequest.Status.PENDING,
         OrganizationMembershipRequest.Status.APPROVED,
     )
-    for application in subscription.originating_application.filter(status__in=open_statuses).select_related(
-        "organization", "plan", "user"
-    ):
+    for application in subscription.originating_application.filter(
+        status__in=open_statuses,
+        # Only the row's own owner: an account-less row, or one handed to another account, settles nothing.
+        user_id=subscription.user_id,
+    ).select_related("organization", "plan", "user"):
         # The status filter makes the update win once: a redelivered webhook or a concurrent settle gets 0 rows.
         settled = OrganizationMembershipRequest.objects.filter(pk=application.pk, status__in=open_statuses).update(
             status=OrganizationMembershipRequest.Status.COMPLETED, updated_at=timezone.now()
@@ -155,6 +157,9 @@ def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivat
     Returns:
         Which of the three cases applied — see :data:`MemberActivation`.
     """
+    user = subscription.user
+    if user is None:
+        return "blocked"  # account-less (#1874): never a member (Stripe rows always have a user; defense in depth)
     existing = OrganizationMember.objects.filter(
         organization=subscription.organization,
         user=subscription.user,
@@ -173,7 +178,7 @@ def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivat
         settle_originating_application(subscription, announce_join=False)
         return "existing"
 
-    if check_user_hard_blacklisted(subscription.user, subscription.organization):
+    if check_user_hard_blacklisted(user, subscription.organization):
         stripe_incidents.record_subscription_paid_while_blacklisted(
             subscription_id=str(subscription.pk),
             organization_id=str(subscription.organization_id),

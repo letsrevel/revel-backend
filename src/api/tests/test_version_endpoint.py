@@ -60,6 +60,7 @@ class TestVersionEndpointFeatures:
             "oauth_provider": False,
             "org_webhooks": False,
             "ownership_transfer": False,
+            "accountless_subscriptions": False,
             "mcp": False,
         }
 
@@ -92,6 +93,13 @@ class TestVersionEndpointFeatures:
         settings.FEATURE_ORGANIZATION_TRANSFER = True
         assert client.get(VERSION_URL).json()["features"]["ownership_transfer"] is True
 
+    def test_accountless_subscriptions_flag_reflects_setting(self, client: Client, settings: t.Any) -> None:
+        """The accountless_subscriptions feature follows FEATURE_ACCOUNTLESS_SUBSCRIPTIONS."""
+        settings.FEATURE_ACCOUNTLESS_SUBSCRIPTIONS = False
+        assert client.get(VERSION_URL).json()["features"]["accountless_subscriptions"] is False
+        settings.FEATURE_ACCOUNTLESS_SUBSCRIPTIONS = True
+        assert client.get(VERSION_URL).json()["features"]["accountless_subscriptions"] is True
+
     def test_referral_applications_flag_reflects_site_settings(self, client: Client) -> None:
         """The referral-applications flag comes from SiteSettings, not Django settings."""
         site = SiteSettings.get_solo()
@@ -112,6 +120,7 @@ class TestVersionEndpointFeatures:
             "oauth_provider",
             "org_webhooks",
             "ownership_transfer",
+            "accountless_subscriptions",
             "mcp",
         }
 

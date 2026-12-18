@@ -389,6 +389,7 @@ from .subscription import (
     SubscribeRequestSchema,
     SubscribeResponseSchema,
     SubscriptionActivationPendingSchema,
+    RecordSubscriptionCreateSchema,
     SubscriptionCreateSchema,
     SubscriptionSchema,
 )
@@ -827,6 +828,7 @@ __all__ = [
     "SubscribeRequestSchema",
     "SubscribeResponseSchema",
     "SubscriptionActivationPendingSchema",
+    "RecordSubscriptionCreateSchema",
     "SubscriptionCreateSchema",
     "SubscriptionMetricsSchema",
     "SubscriptionPlanChangeRefusedSchema",

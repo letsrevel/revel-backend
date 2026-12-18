@@ -15,6 +15,7 @@ price migration live in ``subscription.plans``.
 
 import functools
 from datetime import timedelta
+from uuid import UUID
 
 import stripe
 import structlog
@@ -36,6 +37,7 @@ from events.models import (
     Organization,
 )
 from events.service import stripe_incidents
+from events.service.subscription.accountless import refuse_accountless
 
 # ``create_subscription`` / ``record_payment`` / ``InitialPayment`` live in
 # :mod:`events.service.subscription.core` (so the Stripe service can use them
@@ -222,6 +224,7 @@ def cancel_subscription(
     subscription: MembershipSubscription,
     *,
     immediate: bool = False,
+    expected_user_id: UUID | None = None,
 ) -> MembershipSubscription:
     """Cancel a subscription.
 
@@ -233,6 +236,9 @@ def cancel_subscription(
     For Stripe-managed (ONLINE) subscriptions, dispatches to the Stripe
     service so the cancel is mirrored to Stripe; the webhook then settles
     local state. Falls back to the OFFLINE path when no Stripe link exists.
+
+    ``expected_user_id`` (the member-facing caller's id) answers 404 when the locked row no longer belongs to
+    that user, for example after staff unlinked it from the account (#1874). Staff paths pass nothing.
     """
     # Reload up front so the dispatch check sees committed plan/Stripe data.
     subscription = get_object_or_404(
@@ -241,6 +247,8 @@ def cancel_subscription(
         ),
         pk=subscription.pk,
     )
+    if expected_user_id is not None and subscription.user_id != expected_user_id:
+        raise HttpError(404, str(_("Not found.")))
     if subscription.is_terminal:
         return subscription
 
@@ -341,9 +349,10 @@ def cancel_subscriptions_for_membership_loss(
         subscription = (
             MembershipSubscription.objects.select_for_update(of=("self",))
             .select_related("plan", "plan__tier", "organization")
-            .get(pk=sub_id)
+            .filter(pk=sub_id, user=user)  # an unlink may have handed the row back since the id read
+            .first()
         )
-        if subscription.is_terminal:
+        if subscription is None or subscription.is_terminal:
             continue
         prior_status = subscription.status
         subscription.status = MembershipSubscription.SubscriptionStatus.CANCELLED
@@ -380,9 +389,11 @@ def pause_subscription(subscription: MembershipSubscription) -> MembershipSubscr
     keep generating on the Stripe side while we believe collection is
     halted.
     """
+    refuse_accountless(subscription)
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related("plan"), pk=subscription.pk
     )
+    refuse_accountless(subscription)  # again on the locked row: an unlink may have handed it back
     if subscription.is_terminal:
         raise HttpError(400, str(_("Cannot pause a terminal subscription.")))
     # Guard the reverse of ``cancel_subscription``'s PAUSED refusal: pausing a
@@ -415,12 +426,14 @@ def resume_subscription(subscription: MembershipSubscription) -> MembershipSubsc
     :func:`pause_subscription`: an ONLINE row without a Stripe link is
     refused outright rather than resumed locally.
     """
+    refuse_accountless(subscription)
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
             "plan", "plan__tier", "organization"
         ),
         pk=subscription.pk,
     )
+    refuse_accountless(subscription)  # again on the locked row: an unlink may have handed it back
     if subscription.status != MembershipSubscription.SubscriptionStatus.PAUSED:
         raise HttpError(400, str(_("Only paused subscriptions can be resumed.")))
     if subscription.plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.ONLINE:
@@ -472,6 +485,7 @@ def _validate_revivable(subscription: MembershipSubscription, *, member_facing: 
             raise HttpError(400, str(_("You already have an active subscription in this organization.")))
         raise HttpError(400, str(_("This user already has an active subscription in this organization.")))
 
+    assert subscription.user is not None  # noqa: S101  # revive_subscription refuses account-less rows
     ensure_member_not_excluded(subscription.user, org, member_facing=member_facing)
 
 
@@ -519,6 +533,7 @@ def revive_subscription(
         ``enforce_sales_status=False``) or the plan's cap is reached
         (everyone — the revived sub re-occupies a slot)
     """
+    refuse_accountless(subscription)
     with transaction.atomic():
         subscription = get_object_or_404(
             MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
@@ -526,6 +541,7 @@ def revive_subscription(
             ),
             pk=subscription.pk,
         )
+        refuse_accountless(subscription)  # again on the locked row: an unlink may have handed it back
         # Same "is this the subscriber themself?" test the checkout-email
         # dispatch below uses — here it decides the voice of every refusal.
         is_subscriber = revived_by is not None and revived_by.pk == subscription.user_id
@@ -683,6 +699,7 @@ def change_plan(
     re-gated. ``enforce_eligibility=False`` (staff callers, who can assign any tier
     directly) skips that gate.
     """
+    refuse_accountless(subscription)
     if enforce_eligibility:
         ensure_tier_change_allowed(subscription, new_plan)
     subscription = get_object_or_404(
@@ -756,6 +773,7 @@ def staff_change_plan(
     Raises:
         SubscriptionPlanChangeRefusedError: (409) see :class:`SubscriptionPlanChangeRefusalCode`.
     """
+    refuse_accountless(subscription)
     locked = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
             "plan", "plan__tier", "organization", "user"

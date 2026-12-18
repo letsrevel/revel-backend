@@ -45,9 +45,10 @@ logger = structlog.get_logger(__name__)
 
 def refuse_blacklisted_first_payment(subscription: MembershipSubscription) -> None:
     """Refuse (400) a first offline payment for a hard-blacklisted user, before any row is written."""
-    if is_never_paid_offline(subscription) and check_user_hard_blacklisted(
-        subscription.user, subscription.organization
-    ):
+    user = subscription.user
+    if user is None:
+        return  # account-less (#1874): the blacklist is checked on create, by email
+    if is_never_paid_offline(subscription) and check_user_hard_blacklisted(user, subscription.organization):
         raise HttpError(400, str(_("This user is blacklisted from the organization.")))
 
 
@@ -64,7 +65,11 @@ def activate_on_first_payment(subscription: MembershipSubscription, *, send_rece
     - ``PAUSED`` / ``BANNED`` members are left alone, silently.
 
     Finally the originating application, if any, settles.
+
+    An account-less subscription (#1874) has no member and no originating application: nothing to do.
     """
+    if subscription.user_id is None:
+        return
     # lazy: subscription.stripe.sync -> ... -> subscription.lifecycle imports core, which imports this module.
     from events.service.subscription.stripe.sync import settle_originating_application
 
@@ -190,7 +195,7 @@ def _held_member(subscription: MembershipSubscription, *, include_awaiting: bool
     awaiting state existed), never an upgrading free member. For both True and NULL, an ACTIVE member on a
     tier other than the plan's was moved there by staff and is left alone.
     """
-    if subscription.held_member is False:
+    if subscription.user_id is None or subscription.held_member is False:
         return None
     candidates = payment_held_memberships() if include_awaiting else eligible_memberships()
     member = (
@@ -224,7 +229,8 @@ def close_unpaid_offline(subscription: MembershipSubscription) -> None:
     if not subscription.is_terminal or not is_never_paid_on_offline_plan(subscription):
         return
     subscription.originating_application.filter(
-        status__in=(OrganizationMembershipRequest.Status.PENDING, OrganizationMembershipRequest.Status.APPROVED)
+        status__in=(OrganizationMembershipRequest.Status.PENDING, OrganizationMembershipRequest.Status.APPROVED),
+        user_id=subscription.user_id,  # a row now owned by someone else leaves the applicant's application alone
     ).update(status=OrganizationMembershipRequest.Status.CANCELLED, updated_at=timezone.now())
     member = _held_member(subscription, include_awaiting=True)
     if member is not None:

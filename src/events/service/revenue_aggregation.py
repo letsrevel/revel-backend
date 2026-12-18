@@ -477,7 +477,9 @@ def _membership_payments(scope: ReportScope) -> QuerySet[MembershipPayment]:
     """
     if scope.event_id is not None:
         return MembershipPayment.objects.none()
-    return MembershipPayment.objects.select_related("subscription__user", "subscription__plan").filter(
+    return MembershipPayment.objects.select_related(
+        "subscription__user", "subscription__record", "subscription__plan"
+    ).filter(
         subscription__organization=scope.org,
         status__in=[MembershipPayment.PaymentStatus.SUCCEEDED, MembershipPayment.PaymentStatus.REFUNDED],
     )
@@ -505,6 +507,12 @@ def _aggregate_memberships(scope: ReportScope, *, include_transactions: bool = T
             acc.refunded += payment.refund_amount
         if include_transactions:
             subscription = payment.subscription
+            # Account-less subscription (#1874): the member is the register entry.
+            if subscription.user is not None:
+                member_email, member_name = subscription.user.email, subscription.user.get_display_name()
+            else:
+                member_email = subscription.record.email if subscription.record else ""
+                member_name = subscription.record.full_name if subscription.record else ""
             acc.transactions.append(
                 MembershipTxnRow(
                     # A recurring subscription routinely straddles a period boundary. When the
@@ -514,8 +522,8 @@ def _aggregate_memberships(scope: ReportScope, *, include_transactions: bool = T
                     # sale date, matching where the money is attributed above.
                     date=sale_date if sale_in or refund_date is None else refund_date,
                     payment_id=str(payment.id),
-                    member_email=subscription.user.email,
-                    member_name=subscription.user.get_display_name(),
+                    member_email=member_email,
+                    member_name=member_name,
                     plan=subscription.plan.name,
                     gross=payment.amount,
                     currency=payment.currency,

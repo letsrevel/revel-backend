@@ -44,7 +44,10 @@ class RegisterSubscriptionSummarySchema(Schema):
 
 
 def _shows_access_state(obj: MembershipRecord) -> bool:
-    return obj.user_id is not None and obj.valid_until is None and obj.kind == MembershipRecord.Kind.STANDARD
+    """Linked, open, standard entries show the account's access state; unlinked ones only their own subscription."""
+    if obj.user_id is None and obj.merged_into_id is not None:
+        return False
+    return obj.valid_until is None and obj.kind == MembershipRecord.Kind.STANDARD
 
 
 class MembershipRecordSchema(ModelSchema):
@@ -96,7 +99,7 @@ class MembershipRecordSchema(ModelSchema):
     @staticmethod
     def resolve_member_status(obj: MembershipRecord) -> OrganizationMember.MembershipStatus | None:
         """The account's access-row status; only for linked, open, standard entries."""
-        if not _shows_access_state(obj):
+        if obj.user_id is None or not _shows_access_state(obj):
             return None
         if hasattr(obj, "access_member_status"):
             return obj.access_member_status  # type: ignore[no-any-return]
@@ -118,9 +121,13 @@ class MembershipRecordSchema(ModelSchema):
                 current_period_end=annotated.access_sub_period_end,
                 cancel_at_period_end=annotated.access_sub_cancel_at_period_end,
             )
+        owned = (
+            MembershipSubscription.objects.owned_by_record(obj.pk)
+            if obj.user_id is None
+            else MembershipSubscription.objects.filter(organization_id=obj.organization_id, user_id=obj.user_id)
+        )
         sub = (
-            MembershipSubscription.objects.select_related("plan")
-            .filter(organization_id=obj.organization_id, user_id=obj.user_id)
+            owned.select_related("plan")
             .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
             .order_by("-created_at")
             .first()

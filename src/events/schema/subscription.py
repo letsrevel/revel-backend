@@ -9,6 +9,7 @@ from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_validator
 
 from accounts.schema import MemberUserSchema
+from common.authentication import request_uses_app_token
 from events.exceptions import MembershipPaymentEditRefusalCode
 from events.models import (
     MembershipPayment,
@@ -30,6 +31,40 @@ from .mixins import get_image_field_url
 from .organization import MembershipTierSchema
 from .subscription_plan import MemberPlanSchema, PlanSchema, PublicPlanSchema
 from .ticket import Currencies
+
+
+def _request_uses_app_token(context: t.Any) -> bool:
+    """Whether the request in ``context`` is authenticated with an OAuth app token (no request: False)."""
+    request = context.get("request") if context else None
+    return request_uses_app_token(request)
+
+
+def _hides_register_identity(sub: MembershipSubscription, context: t.Any) -> bool:
+    """Whether the register entry's identity must be hidden: account-less row seen through an app token.
+
+    The member register is session-only, so an app token sees the row (money and counts stay
+    correct) but not the entry's name, email or id. A schema built without a request is never redacted.
+    """
+    return sub.user is None and _request_uses_app_token(context)
+
+
+def _subscriber_email(sub: MembershipSubscription, context: t.Any = None) -> str | None:
+    """Return the subscriber's email: the account's, else the register entry's (``None`` when redacted)."""
+    if sub.user is not None:
+        return sub.user.email
+    if _hides_register_identity(sub, context):
+        return None
+    return sub.record.email if sub.record is not None else ""
+
+
+def _subscriber_name(sub: MembershipSubscription, context: t.Any = None) -> str | None:
+    """Return the subscriber's display name: the account's, else the entry's full name (``None`` when redacted)."""
+    if sub.user is not None:
+        return sub.user.get_display_name()
+    if _hides_register_identity(sub, context):
+        return None
+    return sub.record.full_name if sub.record is not None else ""
+
 
 #: Statuses staff may set by hand; REFUNDED and VOIDED have dedicated flows.
 EDITABLE_PAYMENT_STATUSES: frozenset[str] = frozenset(
@@ -104,17 +139,10 @@ class PublicMembershipTierSchema(ModelSchema):
         return not getattr(obj, "active_plans", [])
 
 
-class SubscriptionCreateSchema(Schema):
-    """Staff create payload for a subscription on an OFFLINE or FREE plan.
-
-    ONLINE plans are refused — the member must subscribe themselves so they can
-    confirm the first payment. The ``initial_payment_*`` fields are for the
-    OFFLINE case only: a FREE plan has nothing to collect, so supplying them
-    with one is refused too.
-    """
+class _PlanWithInitialPaymentSchema(Schema):
+    """A plan and the optional first payment, shared by the staff subscription create payloads."""
 
     plan_id: UUID
-    user_id: UUID
     initial_payment_amount: Decimal | None = Field(None, ge=Decimal("0"))
     initial_payment_currency: Currencies | None = None
     initial_payment_notes: str = ""
@@ -127,11 +155,27 @@ class SubscriptionCreateSchema(Schema):
     )
 
     @model_validator(mode="after")
-    def _validate_initial_payment(self) -> "SubscriptionCreateSchema":
+    def _validate_initial_payment(self) -> "_PlanWithInitialPaymentSchema":
         """Require ``initial_payment_currency`` when ``initial_payment_amount`` is set."""
         if self.initial_payment_amount is not None and not self.initial_payment_currency:
             raise ValueError("initial_payment_currency is required when initial_payment_amount is set.")
         return self
+
+
+class SubscriptionCreateSchema(_PlanWithInitialPaymentSchema):
+    """Staff create payload for a subscription on an OFFLINE or FREE plan.
+
+    ONLINE plans are refused — the member must subscribe themselves so they can
+    confirm the first payment. The ``initial_payment_*`` fields are for the
+    OFFLINE case only: a FREE plan has nothing to collect, so supplying them
+    with one is refused too.
+    """
+
+    user_id: UUID
+
+
+class RecordSubscriptionCreateSchema(_PlanWithInitialPaymentSchema):
+    """Staff create payload for an OFFLINE subscription on a register entry without an account (#1874)."""
 
 
 class CancelSubscriptionSchema(Schema):
@@ -343,27 +387,33 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
     fields, mirroring :class:`SubscriptionSchema`'s member identity).
     """
 
-    user_id: UUID
-    user_email: str
-    user_display_name: str
+    user_id: UUID | None = None
+    record_id: UUID | None = None
+    user_email: str | None
+    user_display_name: str | None
     plan_id: UUID
     plan_name: str
     payment_method: SubscriptionPaymentMethod
 
     @staticmethod
-    def resolve_user_id(obj: MembershipPayment) -> UUID:
-        """Return the subscriber's user id."""
+    def resolve_user_id(obj: MembershipPayment) -> UUID | None:
+        """Return the subscriber's user id (``None`` for an account-less subscription)."""
         return obj.subscription.user_id
 
     @staticmethod
-    def resolve_user_email(obj: MembershipPayment) -> str:
-        """Return the subscriber's email."""
-        return obj.subscription.user.email
+    def resolve_record_id(obj: MembershipPayment, context: t.Any) -> UUID | None:
+        """Return the member-register entry the subscription belongs to (``None`` for app tokens, linked or not)."""
+        return None if _request_uses_app_token(context) else obj.subscription.record_id
 
     @staticmethod
-    def resolve_user_display_name(obj: MembershipPayment) -> str:
+    def resolve_user_email(obj: MembershipPayment, context: t.Any) -> str | None:
+        """Return the subscriber's email."""
+        return _subscriber_email(obj.subscription, context)
+
+    @staticmethod
+    def resolve_user_display_name(obj: MembershipPayment, context: t.Any) -> str | None:
         """Return the subscriber's display name."""
-        return obj.subscription.user.get_display_name()
+        return _subscriber_name(obj.subscription, context)
 
     @staticmethod
     def resolve_plan_id(obj: MembershipPayment) -> UUID:
@@ -544,9 +594,10 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
     what makes a PENDING (not-yet-linked) subscription inspectable.
     """
 
-    user_id: UUID
-    user_display_name: str
-    user_email: str
+    user_id: UUID | None = None
+    record_id: UUID | None = None
+    user_display_name: str | None
+    user_email: str | None
     plan: PlanSchema
     member_status: OrganizationMember.MembershipStatus | None = None
     stripe_subscription_id: str | None = None
@@ -572,6 +623,8 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
         annotated = getattr(obj, "member_status", None)
         if annotated is not None:
             return t.cast(str, annotated)
+        if obj.user_id is None:
+            return None
         return (
             OrganizationMember.objects.filter(
                 organization_id=obj.organization_id,
@@ -582,14 +635,19 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
         )
 
     @staticmethod
-    def resolve_user_display_name(obj: MembershipSubscription) -> str:
-        """Display name of the subscriber."""
-        return obj.user.get_display_name()
+    def resolve_user_display_name(obj: MembershipSubscription, context: t.Any) -> str | None:
+        """Display name of the subscriber (``None`` for an account-less row seen through an app token)."""
+        return _subscriber_name(obj, context)
 
     @staticmethod
-    def resolve_user_email(obj: MembershipSubscription) -> str:
-        """Email of the subscriber."""
-        return obj.user.email
+    def resolve_user_email(obj: MembershipSubscription, context: t.Any) -> str | None:
+        """Email of the subscriber (``None`` for an account-less row seen through an app token)."""
+        return _subscriber_email(obj, context)
+
+    @staticmethod
+    def resolve_record_id(obj: MembershipSubscription, context: t.Any) -> UUID | None:
+        """Register entry id (``None`` for every app-token read, linked or not)."""
+        return None if _request_uses_app_token(context) else obj.record_id
 
     @staticmethod
     def resolve_plan(obj: MembershipSubscription) -> MembershipSubscriptionPlan:

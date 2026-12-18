@@ -42,6 +42,17 @@ class MembershipRecordAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[
     exclude = ["invite_token"]  # a bearer secret: never shown or editable
     readonly_fields = ["created_at", "updated_at"]
 
+    def get_readonly_fields(self, request: HttpRequest, obj: models.MembershipRecord | None = None) -> t.Any:
+        """Lock the account link on an existing entry: linking moves the subscription and the note (service only)."""
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            fields.append("user")
+            if models.MembershipSubscription.objects.owned_by_record(obj.pk).live().exists():
+                # A live account-less subscription pins the tier and ends with the entry: these edits skip the
+                # service rules that enforce it (#1874).
+                fields.extend(["organization", "tier", "valid_until", "ended_reason", "kind", "merged_into"])
+        return fields
+
     def save_model(self, request: HttpRequest, obj: models.MembershipRecord, form: t.Any, change: bool) -> None:
         """Move the entry's private note onto the account when staff link it here."""
         was_unlinked = change and not models.MembershipRecord.objects.filter(pk=obj.pk, user__isnull=False).exists()

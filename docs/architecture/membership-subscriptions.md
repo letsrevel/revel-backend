@@ -156,6 +156,7 @@ paused" vs a normal subscribe CTA.
 | Field | Notes |
 |---|---|
 | `user`, `plan`, `organization` | `organization` is denormalized for permission/query simplicity; `clean()` enforces `plan.tier.organization_id == organization_id` |
+| `record` | Register entry an account-less OFFLINE subscription was opened on (#1874). `user` is NULL until the entry is linked; `record` stays set afterwards as the origin. A check constraint requires `user` or `record`; one live account-less subscription per entry. Such rows grant nothing and notify nobody: see [Member Register](member-register.md#subscriptions-on-entries-without-an-account) |
 | `status` | See [State Machine](#state-machine) |
 | `current_period_start` / `current_period_end` | Driven by `record_payment` (OFFLINE) or `invoice.paid` (ONLINE). On a `LIFETIME` plan `current_period_end` stays **NULL forever** — that NULL is what keeps the beats away from it |
 | `cancel_at_period_end`, `cancelled_at` | Scheduled vs. immediate cancellation |

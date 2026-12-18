@@ -48,7 +48,7 @@ if t.TYPE_CHECKING:
 # events/migrations/0001_initial.py (referenced as a field `default=`), so it
 # cannot be renamed without breaking historical migrations.
 from events.models.organization import _get_default_permissions
-from events.service import blacklist_service, member_register_service
+from events.service import blacklist_service, member_register_service, member_register_subscriptions
 from events.service.subscription.offline import open_offline_subscription
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -229,11 +229,16 @@ def _assert_link_fits_application(
 
 
 def _link_register_entry_to_applicant(
-    record: models.MembershipRecord, membership_request: models.OrganizationMembershipRequest
+    record: models.MembershipRecord,
+    membership_request: models.OrganizationMembershipRequest,
+    effective_tier: MembershipTier | None = None,
 ) -> None:
     """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record."""
     applicant = membership_request.user
-    # Member row before record: the same lock order as the register mirror.
+    # User -> subscriptions -> member -> record (#1874): the account first, as ``link_record`` does, so a subscribe
+    # for the applicant (it holds this row while it inserts) is serialized with the transfer below.
+    RevelUser.objects.select_for_update(no_key=True).filter(pk=applicant.pk).first()
+    first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
     list(
         OrganizationMember.objects.select_for_update(of=("self",)).filter(
             organization_id=membership_request.organization_id, user=applicant
@@ -271,6 +276,28 @@ def _link_register_entry_to_applicant(
         raise MembershipApprovalRefusedError(
             MembershipApprovalRefusalCode.LINK_FUTURE_DATED, str(_("This register entry starts in the future."))
         )
+    if member_register_subscriptions.collides(locked, applicant):
+        raise MembershipApprovalRefusedError(
+            MembershipApprovalRefusalCode.APPLICANT_HAS_ENTRY,
+            str(_("The register entry and the applicant each have a live subscription.")),
+        )
+    # A row committed since the first lock is not locked now (another transaction may hold it and wait for the record
+    # lock we hold): the approval is refused and staff retry it.
+    if member_register_subscriptions.new_accountless_since(first_subs, locked.pk):
+        raise MembershipApprovalRefusedError(
+            MembershipApprovalRefusalCode.LINK_UNAVAILABLE,
+            str(_("This register entry changed while it was being updated; reload it and try again.")),
+        )
+    subs = first_subs
+    tier_id = effective_tier.pk if effective_tier is not None else membership_request.tier_id
+    if tier_id is not None and any(
+        s.user_id is None and s.record_id == locked.pk and not s.is_terminal and s.plan.tier_id != tier_id for s in subs
+    ):
+        # The link makes the member ACTIVE on the approval tier; the first payment would reset it to the plan's tier.
+        raise MembershipApprovalRefusedError(
+            MembershipApprovalRefusalCode.LINK_UNAVAILABLE,
+            str(_("The register entry's subscription is on another tier than the approval.")),
+        )
     locked.user = applicant
     locked.invite_token = None
     locked.duplicate_claimant = None
@@ -286,6 +313,7 @@ def _link_register_entry_to_applicant(
         update_fields += ["questionnaire_submission", "accepted_at", "questionnaire_name"]
     locked.save(update_fields=update_fields)
     transfer_record_note(locked, to_user_id=applicant.pk)
+    member_register_subscriptions.transfer_to_account(locked, applicant, subs)
 
 
 def _approve_paid_application(
@@ -371,7 +399,7 @@ def approve_membership_request(
     if plan is None:
         _assert_free_grant_allowed(membership_request, force=force)
         if link_record is not None:
-            _link_register_entry_to_applicant(link_record, membership_request)
+            _link_register_entry_to_applicant(link_record, membership_request, effective_tier)
         # Free path: complete now.
         membership_request.status = models.OrganizationMembershipRequest.Status.COMPLETED
         update_fields = ["status", "decided_by"]

@@ -240,7 +240,9 @@ class MeSubscriptionsController(UserAwareController):
             .order_by("-created_at")
         )
         subscription = get_object_or_404(qs)
-        return subscription_lifecycle.cancel_subscription(subscription, immediate=payload.immediate)
+        return subscription_lifecycle.cancel_subscription(
+            subscription, immediate=payload.immediate, expected_user_id=self.user().pk
+        )
 
     @route.post(
         "/organizations/{org_id}/subscription/uncancel",
@@ -270,7 +272,7 @@ class MeSubscriptionsController(UserAwareController):
             .order_by("-created_at")
         )
         subscription = get_object_or_404(qs)
-        return subscription_uncancel.uncancel_subscription(subscription)
+        return subscription_uncancel.uncancel_subscription(subscription, expected_user_id=self.user().pk)
 
     @route.post(
         "/organizations/{org_id}/subscription/change-plan",

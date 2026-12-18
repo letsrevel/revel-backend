@@ -389,11 +389,32 @@ class MembershipSubscriptionPlan(TimeStampedModel):
         return self._live_subscriptions().count()
 
 
+class MembershipSubscriptionQuerySet(models.QuerySet["MembershipSubscription"]):
+    """Owner helpers: a subscription belongs to an account (``user``) or, without one, to a register entry."""
+
+    def accountless(self) -> "MembershipSubscriptionQuerySet":
+        """Subscriptions with no account: owned by their register entry (``record``) only (#1874)."""
+        return self.filter(user__isnull=True)
+
+    def owned_by_record(self, record_id: t.Any) -> "MembershipSubscriptionQuerySet":
+        """The account-less subscriptions of one register entry."""
+        return self.filter(user__isnull=True, record_id=record_id)
+
+    def live(self) -> "MembershipSubscriptionQuerySet":
+        """Subscriptions not in a terminal status."""
+        return self.exclude(status__in=_TERMINAL_STATUS_VALUES)
+
+
 class MembershipSubscription(TimeStampedModel):
-    """A user's subscription to a :class:`MembershipSubscriptionPlan`.
+    """A subscription to a :class:`MembershipSubscriptionPlan`.
 
     ``organization`` is denormalized for query/permission simplicity and kept
     consistent with the plan's tier via ``clean()``.
+
+    Owner (#1874): ``user`` when set. An OFFLINE subscription staff open on a member-register entry
+    without an account has ``user=None`` and ``record`` set; it grants nothing and notifies nobody.
+    ``record`` stays set after the entry is linked to an account (origin), so an unlink can hand the
+    subscription back to the entry.
     """
 
     class SubscriptionStatus(models.TextChoices):
@@ -409,7 +430,19 @@ class MembershipSubscription(TimeStampedModel):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="membership_subscriptions",
+    )
+    # RESTRICT, not CASCADE: deleting an entry must never take payment rows (and their history) with it.
+    # The service refuses or detaches first; RESTRICT still lets an organization cascade proceed.
+    record = models.ForeignKey(
+        "events.MembershipRecord",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="subscriptions",
+        help_text="Register entry this subscription was opened on without an account (#1874). Kept after a link.",
     )
     plan = models.ForeignKey(
         MembershipSubscriptionPlan,
@@ -471,6 +504,8 @@ class MembershipSubscription(TimeStampedModel):
 
     history = HistoricalRecords()
 
+    objects = MembershipSubscriptionQuerySet.as_manager()
+
     class Meta:
         ordering = ["-created_at"]
         constraints = [
@@ -478,6 +513,15 @@ class MembershipSubscription(TimeStampedModel):
                 fields=["user", "organization"],
                 condition=~models.Q(status__in=list(_TERMINAL_STATUS_VALUES)),
                 name="one_active_subscription_per_user_org",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(user__isnull=False) | models.Q(record__isnull=False),
+                name="membership_subscription_has_owner",
+            ),
+            models.UniqueConstraint(
+                fields=["record"],
+                condition=models.Q(user__isnull=True) & ~models.Q(status__in=list(_TERMINAL_STATUS_VALUES)),
+                name="one_live_accountless_subscription_per_record",
             ),
         ]
         indexes = [
@@ -489,8 +533,10 @@ class MembershipSubscription(TimeStampedModel):
         return f"{self.user_id} @ {self.organization_id} ({self.status})"
 
     def clean(self) -> None:
-        """Enforce subscription/plan-tier organization integrity."""
+        """Enforce the owner rule and subscription/plan-tier organization integrity."""
         super().clean()
+        if self.user_id is None and self.record_id is None:
+            raise DjangoValidationError({"user": _("A subscription needs an account or a register entry.")})
         if self.plan_id and self.organization_id and self.plan.tier.organization_id != self.organization_id:
             raise DjangoValidationError(
                 {"organization": _("Subscription organization must match the plan's tier organization.")}

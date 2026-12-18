@@ -115,19 +115,25 @@ class MembershipRecordQuerySet(models.QuerySet["MembershipRecord"]):
         member = OrganizationMember.objects.filter(
             organization_id=models.OuterRef("organization_id"), user_id=models.OuterRef("user_id")
         )
-        sub = (
-            MembershipSubscription.objects.filter(
-                organization_id=models.OuterRef("organization_id"), user_id=models.OuterRef("user_id")
+        live = MembershipSubscription.objects.exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
+        linked_sub = live.filter(
+            organization_id=models.OuterRef("organization_id"), user_id=models.OuterRef("user_id")
+        ).order_by("-created_at")
+        # An unlinked entry shows its live account-less subscription (#1874); at most one exists per entry.
+        accountless_sub = live.filter(user__isnull=True, record_id=models.OuterRef("pk")).order_by("-created_at")
+
+        def pick(field: str) -> models.Case:
+            return models.Case(
+                models.When(user__isnull=True, then=models.Subquery(accountless_sub.values(field)[:1])),
+                default=models.Subquery(linked_sub.values(field)[:1]),
             )
-            .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
-            .order_by("-created_at")
-        )
+
         return self.annotate(
             access_member_status=models.Subquery(member.values("status")[:1]),
-            access_sub_status=models.Subquery(sub.values("status")[:1]),
-            access_sub_plan_name=models.Subquery(sub.values("plan__name")[:1]),
-            access_sub_period_end=models.Subquery(sub.values("current_period_end")[:1]),
-            access_sub_cancel_at_period_end=models.Subquery(sub.values("cancel_at_period_end")[:1]),
+            access_sub_status=pick("status"),
+            access_sub_plan_name=pick("plan__name"),
+            access_sub_period_end=pick("current_period_end"),
+            access_sub_cancel_at_period_end=pick("cancel_at_period_end"),
         )
 
     def unmerged(self) -> t.Self:

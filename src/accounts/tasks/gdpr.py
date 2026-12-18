@@ -348,6 +348,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         erase_account_keeping_holdings,
         erase_referral_applications,
     )
+    from events.service import member_register_subscriptions
     from events.service.member_register_service import suppress_mirror
     from webhooks.service.erasure import redact_user_payloads
 
@@ -403,6 +404,9 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         for old_email, new_email in user.email_changes.values_list("old_email", "new_email"):
             proven.update((old_email, new_email))
         erase_transfer_emails(user, proven)
+        # Entry-origin subscriptions (and their payments) go back to the register entry before any cascade (#1874).
+        # Both paths need it: the erase-in-place path also deletes the rows that cascade from the account.
+        member_register_subscriptions.hand_back_for_erased_account(user)
         if kept:
             erase_account_keeping_holdings(user, kept)
         else:

@@ -258,6 +258,11 @@ def start_online_subscription(
     org = plan.tier.organization
     require_stripe_connected(org)
 
+    # Lock order user -> subscription: when it is needed at all, the account row comes before the PENDING-row lock in
+    # ``_maybe_resume_pending_checkout``. It is skipped while the organization has no live account-less subscription,
+    # so with the feature unused no account lock is held across the Stripe calls below (see the helper).
+    core.lock_account_for_register_transfer(user, org.pk)
+
     # Abandoned-checkout recovery: a PENDING row from an abandoned redirect
     # would otherwise trip create_subscription's duplicate-active check and
     # lock the user out until the session expires on Stripe's side.
@@ -611,6 +616,7 @@ def create_revival_checkout(subscription: MembershipSubscription) -> str:
         plan = ensure_stripe_price(plan)
         subscription.plan = plan
 
+    assert subscription.user is not None  # noqa: S101  # ONLINE rows always have an account (#1874)
     customer = ensure_customer_profile(subscription.user, org)
 
     # Per-attempt idempotency key. It cannot be anchored on ``expired_at``: an

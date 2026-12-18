@@ -3,6 +3,7 @@
 import typing as t
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -320,3 +321,44 @@ class TestRenewalReminderBeforeEveryCharge:
         assert (
             Notification.objects.filter(notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER).count() == 1
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_failed_enqueue_for_one_row_does_not_stop_the_run(
+    plan: MembershipSubscriptionPlan,
+    organization: Organization,
+    subscriber: RevelUser,
+    django_user_model: t.Type[RevelUser],
+) -> None:
+    """A broker error on one row's enqueue is logged and the run goes on to the next row.
+
+    ``transaction=True``: each row's ``atomic()`` must be a real transaction, so the handler's
+    ``on_commit`` enqueue runs (and raises) when the block exits, as in production. The failing
+    row is already committed: stamped, so its reminder is lost for that period (as before #1874).
+    """
+    other = django_user_model.objects.create_user(username="rem_two", email="rem_two@example.com", password="pass")
+    period_end_day = timezone.localdate() + timedelta(days=REMINDER_DAYS)
+    period_end = timezone.make_aware(datetime.combine(period_end_day, time(12, 0)))
+    subs = [
+        MembershipSubscription.objects.create(
+            user=user,
+            plan=plan,
+            organization=organization,
+            status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+            current_period_end=period_end,
+        )
+        for user in (subscriber, other)
+    ]
+    calls: list[str] = []
+
+    def flaky_delay(notification_id: str) -> None:
+        calls.append(notification_id)
+        if len(calls) == 1:
+            raise ConnectionError("broker down")
+
+    with patch("notifications.tasks.dispatch_notification.delay", side_effect=flaky_delay):
+        result = send_subscription_renewal_reminders()
+
+    assert len(calls) == 2  # the run went on after the first enqueue failed
+    assert result["sent"] == 1
+    assert all(MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for is not None for sub in subs)

@@ -70,7 +70,7 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
     @route.post(
         "/member-register/{record_id}/merge",
         url_name="merge_member_register_record",
-        response={200: schema.MembershipRecordSchema, 400: ErrorDetail, 404: ErrorDetail},
+        response={200: schema.MembershipRecordSchema, 400: ErrorDetail, 403: ErrorDetail, 404: ErrorDetail},
     )
     def merge_member_register_record(
         self, slug: str, record_id: UUID, payload: schema.MemberRegisterMergeSchema
@@ -79,17 +79,27 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
         organization = self.get_one(slug)
         survivor = get_object_or_404(models.MembershipRecord, pk=record_id, organization=organization)
         absorbed = get_object_or_404(models.MembershipRecord, pk=payload.absorbed_record_id, organization=organization)
+        self.require_subscription_authority(organization, survivor.pk, absorbed.pk)
         return member_register_reconciliation.merge_records(survivor, absorbed)
 
     @route.post(
         "/member-register/{record_id}/unlink",
         url_name="unlink_member_register_record",
-        response={200: schema.MembershipRecordSchema, 400: ErrorDetail, 404: ErrorDetail, 409: ErrorDetail},
+        response={
+            200: schema.MembershipRecordSchema,
+            400: ErrorDetail,
+            403: ErrorDetail,
+            404: ErrorDetail,
+            409: ErrorDetail,
+        },
     )
     def unlink_member_register_record(self, slug: str, record_id: UUID) -> models.MembershipRecord:
         """Reverse a link or a merge. Reversing the link of an open entry cancels the access it granted."""
         organization = self.get_one(slug)
         record = get_object_or_404(models.MembershipRecord, pk=record_id, organization=organization)
+        absorbed_ids = models.MembershipRecord.objects.filter(merged_into=record.pk).values_list("pk", flat=True)
+        origin_ids = (record.pk, *absorbed_ids, *([record.merged_into_id] if record.merged_into_id else []))
+        self.require_subscription_authority(organization, *origin_ids)
         return member_register_reconciliation.unlink_record(record)
 
     @route.get(

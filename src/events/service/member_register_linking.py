@@ -20,7 +20,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -28,8 +28,14 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from common.utils import get_or_create_with_race_protection
-from events.models import MembershipRecord, MembershipRecordLinkMethod, Organization, OrganizationMember
-from events.service import blacklist_service
+from events.models import (
+    MembershipRecord,
+    MembershipRecordLinkMethod,
+    MembershipSubscription,
+    Organization,
+    OrganizationMember,
+)
+from events.service import blacklist_service, member_register_subscriptions
 from events.service.invite_budget import charge_cold_invite_budget, raise_over_budget, reserve_cold_invite_budget
 from events.service.user_note_transfer import transfer_record_note
 from events.suppression import is_membership_granted_suppressed, suppress_membership_granted
@@ -142,6 +148,8 @@ def link_record(
         # NO KEY UPDATE: a plain FOR UPDATE would conflict with the KEY SHARE lock that inserting a record
         # or access row referencing this user takes on it (FK check), deadlocking against concurrent inserts.
         user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
+        # Subscription after user, before member and record (#1874): the entry's account-less ones and the user's.
+        first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, user.pk)
         member = (
             OrganizationMember.objects.select_for_update(of=("self",))
             .select_related("organization", "tier")
@@ -153,6 +161,11 @@ def link_record(
             .select_related("organization", "tier")
             .get(pk=record.pk)
         )
+        # A creator holds the record lock while it inserts, so a row it committed before our record lock is in this
+        # read but not in ``first_subs``. We do not lock it (a transaction that follows the lock order may hold it
+        # and wait for our record lock): the link is refused and the caller retries with that row in the first lock.
+        subs = first_subs
+        new_row = member_register_subscriptions.new_accountless_since(first_subs, locked.pk)
 
         # A revoked entry is dead for every link path (invite claims and automatic links alike).
         revoked = locked.ended_reason == MembershipRecord.EndedReason.REVOKED
@@ -167,8 +180,16 @@ def link_record(
         merged = locked.merged_into_id is not None  # merged after the caller's selection: it is not linkable
         if locked.user_id is not None or merged or revoked or stale_token or email_mismatch:
             return LinkResult(LinkOutcome.ALREADY_LINKED, locked)
+        if new_row:
+            if require_verified_email:
+                return LinkResult(
+                    LinkOutcome.ALREADY_LINKED, locked
+                )  # automatic link: nothing changes, a later run links
+            raise member_register_subscriptions.entry_changed_error()
 
         open_standard = locked.valid_until is None and locked.kind == MembershipRecord.Kind.STANDARD
+        # Two live subscriptions for one account cannot exist: staff reconcile them (same path as a second entry).
+        collision = member_register_subscriptions.collides(locked, user)
         if open_standard:
             if locked.valid_from > timezone.now():
                 return LinkResult(LinkOutcome.NOT_STARTED, locked)
@@ -176,15 +197,15 @@ def link_record(
                 user, locked.organization
             ):
                 return LinkResult(LinkOutcome.BANNED, locked)
-            has_open_standard = (
+            collision = collision or (
                 MembershipRecord.objects.open()
                 .filter(organization_id=locked.organization_id, user=user, kind=MembershipRecord.Kind.STANDARD)
                 .exists()
             )
-            if has_open_standard:
-                locked.duplicate_claimant = user
-                locked.save(update_fields=["duplicate_claimant", "updated_at"])
-                return LinkResult(LinkOutcome.DUPLICATE, locked)
+        if collision:
+            locked.duplicate_claimant = user
+            locked.save(update_fields=["duplicate_claimant", "updated_at"])
+            return LinkResult(LinkOutcome.DUPLICATE, locked)
 
         locked.user = user
         locked.invite_token = None
@@ -202,6 +223,7 @@ def link_record(
                 member = _make_access_row_agree(locked, user, member)
         else:
             member = None  # closed / TEMPORARY records grant nothing: no access row is touched
+        member_register_subscriptions.transfer_to_account(locked, user, subs)
         return LinkResult(LinkOutcome.LINKED, locked, member)
 
 
@@ -228,10 +250,19 @@ def adopt_unlinked_record(member: OrganizationMember) -> MembershipRecord | None
             # A future-dated entry can't back access that starts now (same rule as NOT_STARTED on claims).
             valid_from__lte=timezone.now(),
         )
+        # An entry with account-less subscriptions is left to staff (merge later): this runs under the member lock,
+        # and a transfer needs the subscription locks first (user -> subscription -> member -> record).
+        .exclude(member_register_subscriptions.has_account_less_subscription(OuterRef("pk")))
         .order_by("valid_from", "created_at")
         .first()
     )
     if record is None:
+        return None
+    # The exclude above runs on the statement snapshot: a creator that held the entry lock while it inserted is
+    # invisible to it (the lock wait does not re-evaluate the subquery). A fresh statement sees the committed row.
+    # ponytail: this gives up instead of trying the next matching entry (it needs a race; the result is a
+    # duplicate that staff can merge).
+    if MembershipSubscription.objects.owned_by_record(record.pk).exists():
         return None
     record.user = user
     record.invite_token = None

@@ -458,6 +458,23 @@ class TestCancelMyMembershipEndpoint:
         their_subscription.refresh_from_db()
         assert their_subscription.cancel_at_period_end is True
 
+    def test_cancel_route_passes_the_caller_to_the_service(
+        self,
+        subscriber_client: Client,
+        subscriber_user: RevelUser,
+        their_subscription: MembershipSubscription,
+        organization: Organization,
+    ) -> None:
+        """So a row staff unlinked in the meantime is a 404 under the lock (#1874)."""
+        url = reverse("api:cancel_my_membership_subscription", kwargs={"org_id": organization.id})
+        with mock.patch.object(
+            subscription_lifecycle, "cancel_subscription", wraps=subscription_lifecycle.cancel_subscription
+        ) as spy:
+            response = subscriber_client.post(url, data={"immediate": True}, content_type="application/json")
+
+        assert response.status_code == 200, response.content
+        assert spy.call_args.kwargs["expected_user_id"] == subscriber_user.pk
+
     def test_cancel_404_when_no_active(self, subscriber_client: Client, organization: Organization) -> None:
         url = reverse("api:cancel_my_membership_subscription", kwargs={"org_id": organization.id})
         response = subscriber_client.post(url, data={"immediate": False}, content_type="application/json")

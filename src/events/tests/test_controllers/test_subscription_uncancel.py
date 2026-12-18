@@ -119,6 +119,24 @@ class TestMemberUncancel:
         assert subscription.cancel_at_period_end is False
         assert subscription.status == MembershipSubscription.SubscriptionStatus.ACTIVE
 
+    def test_member_route_passes_the_caller_to_the_service(
+        self,
+        subscriber_client: Client,
+        subscriber_user: RevelUser,
+        plan: MembershipSubscriptionPlan,
+        organization: Organization,
+    ) -> None:
+        """So a row staff unlinked in the meantime is a 404 under the lock (#1874)."""
+        _scheduled_cancel(plan, subscriber_user, organization)
+
+        with mock.patch.object(
+            subscription_uncancel, "uncancel_subscription", wraps=subscription_uncancel.uncancel_subscription
+        ) as spy:
+            response = subscriber_client.post(_member_url(organization))
+
+        assert response.status_code == 200, response.content
+        assert spy.call_args.kwargs["expected_user_id"] == subscriber_user.pk
+
     @mock.patch("events.service.subscription.uncancel.stripe.Subscription.modify")
     def test_online_clears_the_flag_on_stripe(
         self,

@@ -271,6 +271,8 @@ HANDLED_PROTECTED_EDGES: frozenset[tuple[str, str, str]] = frozenset(
         ("events.OrganizationMembershipRequest", "plan", "events.MembershipSubscriptionPlan"),
         ("events.MembershipSubscription", "plan", "events.MembershipSubscriptionPlan"),
         ("events.MembershipSubscription", "pending_plan", "events.MembershipSubscriptionPlan"),
+        # Same pre-delete clears the register-entry origin FK (RESTRICT, #1874).
+        ("events.MembershipSubscription", "record", "events.MembershipRecord"),
     }
 )
 

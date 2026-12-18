@@ -23,6 +23,7 @@ from events.models import (
     OrganizationMembershipRequest,
     RegisterMatchReason,
 )
+from events.service import member_register_subscriptions
 from events.service.holder_visibility import is_known_holder_id
 from events.service.user_note_transfer import transfer_record_note
 from events.utils.membership_access import visible_memberships
@@ -172,6 +173,30 @@ def _transfer_note_to_known_account(absorbed: MembershipRecord, survivor: Member
         transfer_record_note(absorbed, to_user_id=survivor.user_id)
 
 
+def _lock_survivor_account(survivor: MembershipRecord) -> None:
+    """Lock the linked survivor's account first (user -> subscription -> member -> record).
+
+    A subscribe for that account holds this row while it inserts, so the collision check must come after it, to
+    see that row once it commits. NO KEY UPDATE, as in ``link_record``: FK inserts that share-lock the user do not
+    deadlock against it.
+    """
+    if survivor.user_id is not None:
+        RevelUser.objects.select_for_update(no_key=True).filter(pk=survivor.user_id).first()
+
+
+def _check_merge_state(survivor: MembershipRecord, absorbed: MembershipRecord, locked_user_id: UUID | None) -> None:
+    """Check the locked entries of a merge. ``locked_user_id`` is the survivor account the locks covered."""
+    if survivor.user_id != locked_user_id:
+        # A link of the survivor committed after the unlocked read: its account is not locked. Retry.
+        raise member_register_subscriptions.entry_changed_error()
+    if survivor.merged_into_id is not None or absorbed.merged_into_id is not None:
+        raise HttpError(400, str(_("A merged register entry cannot be merged again.")))
+    if absorbed.absorbed_records.exists():
+        raise HttpError(400, str(_("An entry that has absorbed other entries cannot be merged; unlink them first.")))
+    if absorbed.user_id is not None:
+        raise HttpError(400, str(_("Only an entry without an account can be merged into another entry.")))
+
+
 def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> MembershipRecord:
     """Merge the account-less ``absorbed`` entry into ``survivor`` (same org, distinct, neither merged).
 
@@ -179,23 +204,28 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
     ``valid_from`` (a merge never moves it); the absorbed entry keeps its own dates, is kept for audit
     (``merged_into``) and counts nowhere. Closed or TEMPORARY
     absorbed: it is just attached to the survivor's account. Anything else is a 400.
+
+    Subscriptions (#1874): the absorbed entry's account-less subscriptions follow the link. Into a linked survivor
+    they move to its account (origin stays the absorbed entry; both live is a 400). Into an account-less survivor
+    they are re-pointed to it (both live is a 400); un-merging cannot restore that. A subscription that
+    appears on the absorbed entry between the first lock and the record lock answers 409 (retry).
     """
     if survivor.pk == absorbed.pk:
         raise HttpError(400, str(_("A register entry cannot be merged into itself.")))
     if survivor.organization_id != absorbed.organization_id:
         raise HttpError(400, str(_("Register entries must belong to the same organization.")))
     with transaction.atomic():
+        locked_user_id = survivor.user_id  # the account the locks below cover
+        _lock_survivor_account(survivor)
+        # Subscriptions before members and records.
+        # One pk-ordered statement over both entries, so merge(A, B) and merge(B, A) cannot lock in opposite order.
+        subs = member_register_subscriptions.lock_record_subscriptions(
+            absorbed.pk, survivor.user_id, also_accountless_of=(survivor.pk,)
+        )
         _lock_members(survivor.organization_id, [survivor.user_id])
         locked = _lock_records(survivor.pk, absorbed.pk)
         survivor, absorbed = locked[survivor.pk], locked[absorbed.pk]
-        if survivor.merged_into_id is not None or absorbed.merged_into_id is not None:
-            raise HttpError(400, str(_("A merged register entry cannot be merged again.")))
-        if absorbed.absorbed_records.exists():
-            raise HttpError(
-                400, str(_("An entry that has absorbed other entries cannot be merged; unlink them first."))
-            )
-        if absorbed.user_id is not None:
-            raise HttpError(400, str(_("Only an entry without an account can be merged into another entry.")))
+        _check_merge_state(survivor, absorbed, locked_user_id)
 
         if _is_open_standard(absorbed):
             if not _is_open_standard(survivor):
@@ -206,7 +236,7 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
             absorbed.save(update_fields=["merged_into", "invite_token", "duplicate_claimant", "updated_at"])
             # The survivor is untouched: it keeps its own start, and its own duplicate claim (if any) concerns
             # another claimant, so it stays for staff.
-            if survivor.user_id is not None:
+            if survivor.user is not None:
                 _transfer_note_to_known_account(absorbed, survivor)
             else:
                 transfer_record_note(absorbed, to_record=survivor)
@@ -222,8 +252,50 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
                 update_fields=["user", "invite_token", "duplicate_claimant", "linked_via", "linked_at", "updated_at"]
             )
             _transfer_note_to_known_account(absorbed, survivor)
+        # A creator that committed before the record lock is missing from ``subs``: re-read it now.
+        subs = member_register_subscriptions.reread_accountless(subs, absorbed.pk)
+        member_register_subscriptions.follow_merge(absorbed, survivor, subs)  # a 400 here rolls the merge back
         logger.info("member_register_merged", survivor_id=str(survivor.pk), absorbed_id=str(absorbed.pk))
         return survivor
+
+
+def _lock_unlink_subscriptions(record: MembershipRecord, account_id: UUID | None) -> set[UUID]:
+    """Lock the subscriptions an unlink can touch; a linked survivor also locks the rows its merges moved (#1874).
+
+    Returns the ids of the absorbed entries whose rows were locked.
+    """
+    absorbed_ids = (
+        list(MembershipRecord.objects.filter(merged_into=record.pk).values_list("pk", flat=True))
+        if record.user_id is not None
+        else []
+    )
+    if absorbed_ids:
+        member_register_subscriptions.lock_record_subscriptions(record.pk, account_id, absorbed_ids)
+    else:
+        member_register_subscriptions.lock_record_subscriptions(record.pk, account_id)
+    return set(absorbed_ids)
+
+
+def _refuse_if_unlink_is_stale(
+    record: MembershipRecord,
+    current: MembershipRecord,
+    locked: dict[UUID, MembershipRecord],
+    account_id: UUID | None,
+    locked_absorbed_ids: set[UUID],
+) -> None:
+    """Answer 409 when the entry changed between the unlocked reads and the record lock (#1874).
+
+    The subscription, account and member locks covered what ``record`` showed. Something else that appeared since
+    cannot be locked now without breaking the order user -> subscription -> member -> record: retry instead.
+    """
+    stale = current.merged_into_id != record.merged_into_id
+    if not stale and current.merged_into_id is not None:
+        stale = locked[current.merged_into_id].user_id != account_id  # the survivor's account was linked since
+    if not stale and current.user_id is not None:
+        absorbed_now = set(MembershipRecord.objects.filter(merged_into=current).values_list("pk", flat=True))
+        stale = absorbed_now != locked_absorbed_ids  # an entry was merged into the linked survivor since
+    if stale:
+        raise member_register_subscriptions.entry_changed_error()
 
 
 def unlink_record(record: MembershipRecord) -> MembershipRecord:
@@ -235,20 +307,23 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
     link takes away the membership it granted). Linked and closed/TEMPORARY: only the account is removed.
     """
     with transaction.atomic():
-        if record.user_id is not None:
-            from events.service import organization_service  # lazy: avoid import cycle
-
-            # Subscription -> member -> record: the cancel below goes through ``update_member``, which takes it too.
-            organization_service.lock_live_subscriptions(record.user_id, record.organization_id)
-        _lock_members(record.organization_id, [record.user_id])
+        # Subscription -> member -> record: the cancel below goes through ``update_member``, which takes it too.
+        # Covers the account's live subscriptions, its entry-origin rows (live or terminal) and the entry's own.
+        # A merged entry's subscriptions may sit on its survivor's account: that account is the one to lock.
+        account_id = record.user_id
+        if record.merged_into_id is not None:
+            account_id = (
+                MembershipRecord.objects.filter(pk=record.merged_into_id).values_list("user_id", flat=True).first()
+            )
+        locked_absorbed_ids = _lock_unlink_subscriptions(record, account_id)
+        _lock_members(record.organization_id, [account_id])
         locked = _lock_records(record.pk, record.merged_into_id)
         current = locked[record.pk]
         if current.user_id != record.user_id:
             raise HttpError(409, str(_("This register entry was just linked to an account; reload it and try again.")))
+        _refuse_if_unlink_is_stale(record, current, locked, account_id, locked_absorbed_ids)
         if current.merged_into_id is not None:
-            survivor = (
-                locked.get(current.merged_into_id) or _lock_records(current.merged_into_id)[current.merged_into_id]
-            )
+            survivor = locked[current.merged_into_id]
             others = list(
                 MembershipRecord.objects.filter(merged_into=survivor)
                 .exclude(pk=current.pk)
@@ -270,6 +345,9 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
             current.merged_into = None
             current.merge_prior_valid_from = None
             current.save(update_fields=["merged_into", "merge_prior_valid_from", "updated_at"])
+            if survivor.user_id is not None:
+                # The merge moved the entry's subscriptions to the survivor's account: they go back (#1874).
+                member_register_subscriptions.hand_back_to_record(current, survivor.user_id)
             return current
         if current.user_id is None:
             raise HttpError(400, str(_("This register entry is not linked or merged.")))
@@ -280,6 +358,9 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
         current.linked_via = None
         current.linked_at = None
         current.save(update_fields=["user", "linked_via", "linked_at", "updated_at"])
+        # Before the member cancel below: the subscriptions that came from this entry go back to it (#1874).
+        member_register_subscriptions.hand_back_to_record(current, user_id)
+        member_register_subscriptions.hand_back_absorbed_to_survivor(current, user_id)
         if was_open_standard:
             member = (
                 visible_memberships()

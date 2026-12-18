@@ -9,6 +9,20 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Member register: staff can open an offline-plan subscription on a register entry without an account and record its payments (#1874).
+  - Such a subscription gives no access and sends no notices.
+  - When the entry is linked to an account, the subscription and its payments move to that account.
+  - The create route is off until `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` is set.
+  - API: subscription and payment responses now have a nullable `user_id` and a new `record_id`.
+
+### Deployment
+
+- Leave `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` off for this release (#1874).
+  - An image rollback to a release before this one is unsafe once a subscription without an account exists.
+  - Older code fails on such rows in staff lists, the revenue report and a beat task.
+
 ## [3.23.0] - 2026-12-18
 
 ### Added

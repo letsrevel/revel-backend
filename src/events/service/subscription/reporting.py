@@ -188,7 +188,9 @@ def organization_payments(
     """
     qs = with_latest_payment_id(
         MembershipPayment.objects.filter(subscription__organization=organization)
-        .select_related("subscription", "subscription__user", "subscription__plan", "recorded_by")
+        .select_related(
+            "subscription", "subscription__user", "subscription__record", "subscription__plan", "recorded_by"
+        )
         .order_by("-created_at", "-id")
     )
     if status is not None:

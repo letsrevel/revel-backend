@@ -94,6 +94,51 @@ An account-less record's private note moves onto the user's note when the entry 
 
 ---
 
+## Subscriptions on entries without an account
+
+Staff can open an OFFLINE-plan subscription on a register entry that has no account (#1874), so offline-only
+members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` (off by default).
+
+- **Model.** `MembershipSubscription.user` is nullable and `MembershipSubscription.record` points at the entry
+  (RESTRICT). A check constraint requires `user` or `record`. A partial unique constraint allows one live
+  account-less subscription per entry. `record` stays set after a link: it is the origin pointer.
+- **Create rules.** The entry is open, STANDARD, unlinked, unmerged and not revoked. The plan is OFFLINE (FREE
+  and ONLINE are refused), active, and on the entry's tier. An entry email on the organization's hard blacklist
+  is refused. The service locks the entry row, then inserts.
+- **Grants nothing, tells nobody.** An account-less subscription never creates or changes an
+  `OrganizationMember`. No notification goes out, and the entry's own email is never used. Payments, voids,
+  payment edits, cancel and uncancel work as usual. Pause, resume, revive and plan changes need an account (400).
+  Lapse and expiry still move the status, so metrics stay true. The unpaid-offline sweep and the renewal
+  reminders skip these rows.
+- **Link.** Every path that links an entry (invite claim, verified-email auto-link at claim time, application
+  approval, merge into a linked entry) moves the entry's subscriptions to the account, with their payments
+  (same rows, so nothing is counted twice). The link makes the member ACTIVE from the open entry, also when the
+  subscription is still unpaid (`held_member=False`): the register entry is staff's decision. The first payment
+  then aligns the tier and sends a receipt. If the account already has a live subscription in the organization,
+  the link is refused as a duplicate (`duplicate_claimant`) and nothing moves. `adopt_unlinked_record` never
+  adopts an entry that owns a subscription. Lock order: user, subscription, member, record.
+- **Unlink.** Subscriptions that came from the entry go back to it (live and terminal) before the account's
+  member is cancelled. Unlinking a linked survivor also gives the survivor itself the subscriptions that came
+  from entries merged into it (they stay live, now without an account). An un-merge from a survivor that has an
+  account hands them back too.
+- **Merge into an entry on another tier.** A merge is refused (400) when the entry's live subscription is on
+  another tier than the surviving entry.
+- **Merge into an entry without an account.** The subscriptions follow the survivor (both live is a 400). An
+  un-merge does not move them back.
+- **End, tier edit, delete.** Ending an entry cancels its live subscription: now, or at period end for a future
+  end when the subscription has a billing period; an unpaid one (no period yet) is cancelled at once. A tier edit is refused while a live subscription exists. A delete is refused (409) while an
+  account-less subscription of the entry has any payment row, voided ones too; otherwise those subscriptions are
+  deleted and moved ones lose their origin pointer.
+- **App tokens.** An app-token (OAuth) view of the subscription list, detail and payment ledger keeps rows without
+  an account, but the entry's name and email are null for those rows. `record_id` is null on every app-token
+  subscription and payment read, linked or not: an app has no use for a register entry id. Money and counts stay correct. The register
+  search fields (`record__full_name`, `record__email`) apply only to session auth, so a search cannot probe the
+  register. The check is `common.authentication.request_uses_app_token`.
+- **Account erasure.** Before the account is deleted, the subscriptions that came from a register entry go back
+  to that entry with their payments, instead of cascading away.
+- **Known limit.** When the mirror closes an entry and opens a successor (tier change), the subscription keeps
+  pointing at the closed predecessor; an unlink of the successor does not move it back.
+
 ## Day memberships
 
 A **day membership** is a TEMPORARY record granted by a ticket whose tier has `grants_membership_tier` set (`src/events/service/day_membership_service.py`). It exists for the organization's register and for the door scan; it never creates an `OrganizationMember`, so it carries **no platform privileges** (no member-only visibility, no member prices).
@@ -123,15 +168,16 @@ Mounted under `/organization-admin/{slug}`, all requiring `manage_members` and *
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/member-register` | List entries, newest first; searchable on name and email. Filters: `kind`, `tier_id`, `user_id`, `include_merged`, `merged_into`, `is_open`, `has_account`, `ended`, `active_on`, `active_at`. `active_on` is a calendar day in the organization's timezone (overlap); `active_at` is an exact instant. Passing **both** is a 400. Each row carries `has_note`, `is_current`, the linked account's `member_status` and live subscription summary, invite status and `can_invite` / `invite_blocked_reason` |
+| `GET` | `/member-register` | List entries, newest first; searchable on name and email. Filters: `kind`, `tier_id`, `user_id`, `include_merged`, `merged_into`, `is_open`, `has_account`, `ended`, `active_on`, `active_at`. `active_on` is a calendar day in the organization's timezone (overlap); `active_at` is an exact instant. Passing **both** is a 400. Each row carries `has_note`, `is_current`, the linked account's `member_status` and live subscription summary (for an unlinked open entry: its own account-less subscription, if any), invite status and `can_invite` / `invite_blocked_reason` |
 | `POST` | `/member-register` | Add a manual account-less entry (`full_name`, `email`, `tier_id`, `valid_from`, `valid_until`) |
 | `GET` / `PATCH` | `/member-register/{id}` | Read / edit. Linked live memberships are edited through member management (409) |
 | `POST` | `/member-register/{id}/end` | End an entry (`cancelled` or `removed`); for a linked live membership this cancels the member |
-| `DELETE` | `/member-register/{id}` | Hard-delete. **Owner only**; refused for the open entry of a live member and for a survivor with merged entries |
+| `DELETE` | `/member-register/{id}` | Hard-delete. **Owner only**; refused for the open entry of a live member, for a survivor with merged entries, and for an entry whose account-less subscription has payments |
 | `POST` | `/member-register/{id}/invite` | Send or resend the claim link |
 | `POST` | `/member-register/invite-all` | Invite every eligible entry (202, `{invited}`). Throttled to **5 per day** per user (`MemberRegisterBulkInviteThrottle`) |
 | `POST` | `/member-register/{id}/merge` | Merge an account-less entry into this one |
 | `POST` | `/member-register/{id}/unlink` | Reverse a link or merge |
+| `POST` | `/member-register/{id}/subscriptions` | Open an OFFLINE-plan subscription on an account-less entry (`plan_id`, optional `initial_payment_*`); 201 `SubscriptionSchema`. Needs `manage_members` **and** `manage_subscriptions`. 404 while `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` is off (also exposed as `features.accountless_subscriptions` on `/version`). See [Subscriptions on entries without an account](#subscriptions-on-entries-without-an-account) |
 | `GET` | `/member-register/possible-duplicates` | Unlinked entries that may duplicate a linked open one |
 | `GET` | `/membership-requests/{id}/register-matches` | Unlinked entries that may be this applicant |
 | `POST` | `/member-register/export` | Start an xlsx export (`active_on`, `include_merged`); 202 with a `FileExport` to poll. Export-throttled; see [Exports](exports.md) |

@@ -567,16 +567,35 @@ class PaymentReadyGate(BaseMembershipEligibilityGate):
         ).select_related("plan")
         return next((sub for sub in candidates if is_never_paid_offline(sub)), None)
 
-    def _approval_closed_with_subscription(self) -> bool:
-        """APPROVED application with a terminal linked subscription needs re-approval (NULL-link rows pass)."""
+    def _approved_with_linked_subscription(self) -> MembershipSubscription | None:
+        """The subscription linked to an APPROVED application that still needs approval for this tier, if any."""
         app = self.handler.current_application
-        return (
-            app is not None
-            and app.status == OrganizationMembershipRequest.Status.APPROVED
-            and app.subscription is not None
-            and app.subscription.status in MembershipSubscription.TERMINAL_STATUSES
-            and resolve_requires_membership_approval(self.organization, self.tier)
-        )
+        if (
+            app is None
+            or app.status != OrganizationMembershipRequest.Status.APPROVED
+            or app.subscription is None
+            or not resolve_requires_membership_approval(self.organization, self.tier)
+        ):
+            return None
+        return app.subscription
+
+    def _approval_closed_with_terminal_subscription(self) -> bool:
+        """APPROVED application whose linked subscription is terminal needs re-approval (OFFLINE plans only).
+
+        NULL-link rows pass.
+        """
+        sub = self._approved_with_linked_subscription()
+        return sub is not None and sub.status in MembershipSubscription.TERMINAL_STATUSES
+
+    def _approval_moved_with_subscription(self) -> bool:
+        """APPROVED application whose linked subscription moved to another owner needs re-approval (any plan).
+
+        A row handed back to a register entry or to another account (#1874) is no longer the applicant's,
+        so the approval cannot be used for it.
+        """
+        sub = self._approved_with_linked_subscription()
+        app = self.handler.current_application
+        return sub is not None and app is not None and sub.user_id != app.user_id
 
     def check(self) -> MembershipEligibility | None:
         """Readiness check for a plan-bearing verdict; allow ends in PROCEED_TO_PAYMENT."""
@@ -594,7 +613,11 @@ class PaymentReadyGate(BaseMembershipEligibilityGate):
                     application_id=app.pk if app and app.subscription_id == awaiting.pk else None,
                 )
         if self.handler.approval_required_annotation or (
-            is_offline and not self.handler.is_own_tier_paid_start and self._approval_closed_with_subscription()
+            not self.handler.is_own_tier_paid_start
+            and (
+                (is_offline and self._approval_closed_with_terminal_subscription())
+                or self._approval_moved_with_subscription()
+            )
         ):
             # Approval required but nothing usable on file: the user must create the
             # application first so staff have something to approve. No prose —
