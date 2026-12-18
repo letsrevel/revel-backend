@@ -183,6 +183,14 @@ def check_custom_domain_url_template(app_configs: t.Any, **kwargs: t.Any) -> lis
     return []
 
 
+def _idna(host: str) -> str:
+    """``host`` in IDNA (punycode) form, as ``events.utils.hostname.normalize_hostname`` does; unchanged if invalid."""
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
 def _registrable_domain(host: str) -> str:
     """Return the registrable domain of ``host``.
 
@@ -200,7 +208,7 @@ def _registrable_domain(host: str) -> str:
         (
             apex
             for entry in settings.PLATFORM_APEX_DOMAINS
-            if (apex := str(entry).strip().lower().rstrip(".")).count(".") >= 1
+            if (apex := _idna(str(entry).strip().lower().rstrip("."))).count(".") >= 1
             and all(map(_APEX_LABEL_RE.fullmatch, apex.split(".")))
         ),
         key=len,
@@ -234,8 +242,8 @@ def check_custom_domain_sso_same_site(app_configs: t.Any, **kwargs: t.Any) -> li
         return []
     frontend_url = str(settings.FRONTEND_BASE_URL or "").strip()
     api_url = str(settings.BASE_URL or "").strip()
-    frontend_host = _host(frontend_url)
-    api_host = _host(api_url)
+    frontend_host = _idna(_host(frontend_url))
+    api_host = _idna(_host(api_url))
     if not frontend_host or not api_host:
         return []  # check_deploy_urls already reports bad URLs
     same_site = urlsplit(frontend_url).scheme.lower() == urlsplit(api_url).scheme.lower() and _registrable_domain(

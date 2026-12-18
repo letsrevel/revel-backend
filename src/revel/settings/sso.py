@@ -39,5 +39,6 @@ OIDC_LOGIN_TOKEN_LIFETIME = timedelta(seconds=config("OIDC_LOGIN_TOKEN_LIFETIME_
 # Rollout switch for #1897. The frontend sends the SHA-256 of a per-sign-in secret (kept in its own cookie) as
 # ``binding_hash`` on ``/auth/oidc/{provider}/start`` and posts the secret to ``/auth/oidc/exchange``. A token that
 # carries a binding is always checked. When this is on, a token WITHOUT a binding is refused too. Ship it off, let the
-# frontend forward the binding, then turn it on (tokens live 60 s, so the switch needs no drain).
+# frontend forward the binding, then turn it on. Wait at least 15 minutes after the frontend release: a sign-in
+# started before it can still mint an unbound token from its state (10 min) or its pending tenant confirm (5 min).
 OIDC_EXCHANGE_REQUIRE_BINDING = config("OIDC_EXCHANGE_REQUIRE_BINDING", default=False, cast=bool)

@@ -62,6 +62,23 @@ def test_malformed_apex_entries_are_ignored(bad: str) -> None:
     assert [m.id for m in messages] == [checks.CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID]
 
 
+@pytest.mark.parametrize("apex", ["exämple.co.uk", "xn--exmple-cua.co.uk"])
+def test_internationalized_apex_is_kept(apex: str) -> None:
+    """A Unicode or punycode apex entry matches the host in either form (IDNA), like the platform-host rule."""
+    assert (
+        _messages(
+            PLATFORM_APEX_DOMAINS=(apex,),
+            FRONTEND_BASE_URL="https://app.exämple.co.uk",
+            BASE_URL="https://api.xn--exmple-cua.co.uk",
+        )
+        == []
+    )
+    messages = _messages(
+        PLATFORM_APEX_DOMAINS=(apex,), FRONTEND_BASE_URL="https://app.exämple.co.uk", BASE_URL="https://api.other.co.uk"
+    )
+    assert [m.id for m in messages] == [checks.CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID]
+
+
 def test_configured_apex_makes_co_uk_subdomains_same_site() -> None:
     assert (
         _messages(

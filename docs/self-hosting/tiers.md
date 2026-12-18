@@ -142,7 +142,8 @@ needs credentials from an identity provider to do anything (the opt-in rule is e
   `OIDC_LOGIN_TOKEN_LIFETIME_SECONDS` (default `60`) controls how long the one-time hand-off
   token from the callback to the frontend stays valid.
   `OIDC_EXCHANGE_REQUIRE_BINDING` (default `False`) refuses a hand-off token that is not bound to
-  the browser that started the sign-in. Turn it on only when your frontend sends the binding
+  the browser that started the sign-in. Turn it on only when your frontend sends the binding, at least
+  15 minutes after that frontend release
   (see [Authentication & Sessions](../architecture/auth-sessions.md#oidc-sign-in-and-account-adoption)).
 - `OIDC_SIGNING_KEY_PATH` + `OAUTH_ISSUER` — opt-in, unset by default; not a `FEATURE_*` flag but
   credential presence. With a readable RSA signing key and an issuer, Revel becomes an OAuth 2.1 /

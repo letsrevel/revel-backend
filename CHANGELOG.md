@@ -27,7 +27,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Deployment
 
-- Frontend: run `pnpm generate:api` (new optional `binding` field on `POST /api/auth/oidc/exchange`). Turn on `OIDC_EXCHANGE_REQUIRE_BINDING` only after a frontend release that sends the binding is deployed.
+- Frontend: run `pnpm generate:api` (new optional `binding` field on `POST /api/auth/oidc/exchange`). Turn on `OIDC_EXCHANGE_REQUIRE_BINDING` only after a frontend release that sends the binding is deployed, and at least 15 minutes later (sign-ins already started can still produce unbound tokens until then).
 
 ## [3.21.0] - 2026-12-17
 
