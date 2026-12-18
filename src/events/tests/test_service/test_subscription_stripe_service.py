@@ -18,6 +18,7 @@ from events.exceptions import SubscriptionActivationPendingError
 from events.models import (
     CustomerProfile,
     MembershipPayment,
+    MembershipRecord,
     MembershipSubscription,
     MembershipSubscriptionPlan,
     MembershipTier,
@@ -379,9 +380,29 @@ class TestStartOnlineSubscription:
         mock_retrieve: mock.Mock,
         stripe_org: Organization,
         online_plan: MembershipSubscriptionPlan,
+        offline_plan: MembershipSubscriptionPlan,
         subscriber: RevelUser,
     ) -> None:
-        """Lock order user -> subscription: the resume path must not lock the PENDING row before the account."""
+        """Lock order user -> subscription: the resume path must not lock the PENDING row before the account.
+
+        The organization has a live account-less subscription, so the account lock is taken (#1874).
+        """
+        entry = MembershipRecord.objects.create(
+            organization=stripe_org,
+            full_name="Pat Register",
+            email="pat@example.com",
+            tier=offline_plan.tier,
+            tier_name=offline_plan.tier.name,
+            valid_from=timezone.now(),
+            source=MembershipRecord.Source.MANUAL,
+        )
+        MembershipSubscription.objects.create(
+            user=None,
+            record=entry,
+            plan=offline_plan,
+            organization=stripe_org,
+            status=MembershipSubscription.SubscriptionStatus.PENDING,
+        )
         MembershipSubscription.objects.create(
             user=subscriber,
             plan=online_plan,
@@ -402,6 +423,33 @@ class TestStartOnlineSubscription:
         assert re.search(r'FROM "accounts_reveluser".* FOR NO KEY UPDATE', locks[0]), locks[0]
         first_sub = next(i for i, sql in enumerate(locks) if re.search(r'FROM "events_membershipsubscription"', sql))
         assert first_sub > 0
+
+    @mock.patch("events.service.subscription.stripe.checkout.stripe.checkout.Session.retrieve")
+    def test_no_account_lock_without_a_live_accountless_subscription(
+        self,
+        mock_retrieve: mock.Mock,
+        stripe_org: Organization,
+        online_plan: MembershipSubscriptionPlan,
+        subscriber: RevelUser,
+    ) -> None:
+        """No account-less row to move: no account lock, so none is held across the Stripe calls (#1874)."""
+        MembershipSubscription.objects.create(
+            user=subscriber,
+            plan=online_plan,
+            organization=stripe_org,
+            status=MembershipSubscription.SubscriptionStatus.PENDING,
+            stripe_checkout_session_id="cs_pending",
+        )
+        mock_retrieve.return_value = mock.MagicMock(id="cs_pending", status="open", url="https://x.test/cs_pending")
+
+        with CaptureQueriesContext(connection) as queries:
+            subscription_stripe_checkout.start_online_subscription(online_plan, subscriber)
+
+        assert not [
+            q["sql"]
+            for q in queries.captured_queries
+            if re.search(r'FROM "accounts_reveluser".* FOR (NO KEY )?UPDATE', q["sql"])
+        ]
 
     @mock.patch("events.service.subscription.stripe.checkout.stripe.checkout.Session.create")
     @mock.patch("events.service.subscription.stripe.checkout.stripe.checkout.Session.retrieve")

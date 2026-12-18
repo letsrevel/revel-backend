@@ -261,8 +261,13 @@ class TestPayments:
 
 
 class TestCreateSubscriptionLocks:
-    def test_the_account_row_is_the_first_lock(self, plan: MembershipSubscriptionPlan) -> None:
-        """Lock order user -> subscription -> member -> record: the first FOR UPDATE is on the account."""
+    def test_the_account_row_is_the_first_lock(
+        self, plan: MembershipSubscriptionPlan, accountless: MembershipSubscription
+    ) -> None:
+        """Lock order user -> subscription -> member -> record: the first FOR UPDATE is on the account.
+
+        The organization has a live account-less subscription, so a transfer could race the create.
+        """
         user = RevelUser.objects.create_user(username="locker", email="locker@example.com", password="x")
 
         with CaptureQueriesContext(connection) as queries:
@@ -270,6 +275,17 @@ class TestCreateSubscriptionLocks:
 
         locks = [q["sql"] for q in queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
         assert re.search(r'FROM "accounts_reveluser".* FOR NO KEY UPDATE', locks[0])
+
+    def test_no_account_lock_without_a_live_accountless_subscription(self, plan: MembershipSubscriptionPlan) -> None:
+        """Nothing can be moved to the account, so no account lock is held (it would span Stripe calls)."""
+        user = RevelUser.objects.create_user(username="nolock", email="nolock@example.com", password="x")
+
+        with CaptureQueriesContext(connection) as queries:
+            subscription_lifecycle.create_subscription(plan, user)
+
+        assert not [
+            q["sql"] for q in queries if re.search(r'FROM "accounts_reveluser".* FOR (NO KEY )?UPDATE', q["sql"])
+        ]
 
 
 class TestSweepTasks:
