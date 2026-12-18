@@ -94,6 +94,42 @@ An account-less record's private note moves onto the user's note when the entry 
 
 ---
 
+## Subscriptions on entries without an account
+
+Staff can open an OFFLINE-plan subscription on a register entry that has no account (#1874), so offline-only
+members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` (off by default).
+
+- **Model.** `MembershipSubscription.user` is nullable and `MembershipSubscription.record` points at the entry
+  (RESTRICT). A check constraint requires `user` or `record`. A partial unique constraint allows one live
+  account-less subscription per entry. `record` stays set after a link: it is the origin pointer.
+- **Create rules.** The entry is open, STANDARD, unlinked, unmerged and not revoked. The plan is OFFLINE (FREE
+  and ONLINE are refused), active, and on the entry's tier. An entry email on the organization's hard blacklist
+  is refused. The service locks the entry row, then inserts.
+- **Grants nothing, tells nobody.** An account-less subscription never creates or changes an
+  `OrganizationMember`. No notification goes out, and the entry's own email is never used. Payments, voids,
+  payment edits, cancel and uncancel work as usual. Pause, resume, revive and plan changes need an account (400).
+  Lapse and expiry still move the status, so metrics stay true. The unpaid-offline sweep and the renewal
+  reminders skip these rows.
+- **Link.** Every path that links an entry (invite claim, verified-email auto-link at claim time, application
+  approval, merge into a linked entry) moves the entry's subscriptions to the account, with their payments
+  (same rows, so nothing is counted twice). The link makes the member ACTIVE from the open entry, also when the
+  subscription is still unpaid (`held_member=False`): the register entry is staff's decision. The first payment
+  then aligns the tier and sends a receipt. If the account already has a live subscription in the organization,
+  the link is refused as a duplicate (`duplicate_claimant`) and nothing moves. `adopt_unlinked_record` never
+  adopts an entry that owns a subscription. Lock order: user, subscription, member, record.
+- **Unlink.** Subscriptions that came from the entry go back to it (live and terminal) before the account's
+  member is cancelled.
+- **Merge into an entry without an account.** The subscriptions follow the survivor (both live is a 400). An
+  un-merge does not move them back.
+- **End, tier edit, delete.** Ending an entry cancels its live subscription (now, or at period end for a future
+  end). A tier edit is refused while a live subscription exists. A delete is refused (409) while an
+  account-less subscription of the entry has any payment row, voided ones too; otherwise those subscriptions are
+  deleted and moved ones lose their origin pointer.
+- **Account erasure.** Before the account is deleted, the subscriptions that came from a register entry go back
+  to that entry with their payments, instead of cascading away.
+- **Known limit.** When the mirror closes an entry and opens a successor (tier change), the subscription keeps
+  pointing at the closed predecessor; an unlink of the successor does not move it back.
+
 ## Day memberships
 
 A **day membership** is a TEMPORARY record granted by a ticket whose tier has `grants_membership_tier` set (`src/events/service/day_membership_service.py`). It exists for the organization's register and for the door scan; it never creates an `OrganizationMember`, so it carries **no platform privileges** (no member-only visibility, no member prices).
