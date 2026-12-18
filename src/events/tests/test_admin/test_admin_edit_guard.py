@@ -558,3 +558,26 @@ def test_the_event_inline_derives_the_deadline_hours_from_edited_minutes(
     second.refresh_from_db()
     assert (first.cancellation_deadline_minutes, first.cancellation_deadline_hours) == (90, 1)
     assert (second.cancellation_deadline_minutes, second.cancellation_deadline_hours) == (None, 48)  # untouched
+
+
+def test_the_event_inline_derives_the_deadline_hours_of_a_new_tier(
+    rf: t.Any, superuser: RevelUser, event: models.Event, event_ticket_tier: models.TicketTier
+) -> None:
+    """#1768: a tier added through the inline gets its read-only hours from the minutes (``save_new``)."""
+    bound = _inline_formset(rf, superuser, event, models.TicketTier, {"category_prices": "{}"})
+    prefix = bound.prefix
+    data = bound.data.copy()
+    total = int(data[f"{prefix}-TOTAL_FORMS"])
+    for key, value in list(data.items()):
+        if key.startswith(f"{prefix}-0-") and not key.endswith(("-id", "-cancellation_deadline_minutes")):
+            data[key.replace(f"{prefix}-0-", f"{prefix}-{total}-", 1)] = value
+    data[f"{prefix}-{total}-name"] = "Added inline"
+    data[f"{prefix}-{total}-cancellation_deadline_minutes"] = "90"
+    data[f"{prefix}-TOTAL_FORMS"] = str(total + 1)
+    formset = type(bound)(data=data, instance=event, prefix=prefix)
+
+    assert formset.is_valid(), formset.errors
+    formset.save()
+
+    added = models.TicketTier.objects.get(event=event, name="Added inline")
+    assert (added.cancellation_deadline_minutes, added.cancellation_deadline_hours) == (90, 1)

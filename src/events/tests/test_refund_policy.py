@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from events.schema.ticket_tier import TicketTierUpdateSchema
+from events.schema.ticket_tier import TicketTierCreateSchema, TicketTierUpdateSchema
 from events.utils.refund_policy import (
     MAX_CANCELLATION_DEADLINE_MINUTES,
     RefundPolicy,
@@ -238,9 +238,12 @@ class TestCancellationDeadlineBounds:
             ("cancellation_deadline_hours", 40_000_000),
         ],
     )
-    def test_over_the_bound_is_rejected(self, field: str, value: int) -> None:
-        with pytest.raises(ValidationError):
-            TicketTierUpdateSchema.model_validate({field: value})
+    @pytest.mark.parametrize("schema", [TicketTierCreateSchema, TicketTierUpdateSchema])
+    def test_over_the_bound_is_rejected(self, schema: type[t.Any], field: str, value: int) -> None:
+        with pytest.raises(ValidationError) as exc_info:
+            schema.model_validate({field: value})
+        # Judge the bound itself: the create schema also reports its missing required fields.
+        assert any(e["loc"] == (field,) and e["type"] == "less_than_equal" for e in exc_info.value.errors())
 
     @pytest.mark.parametrize(
         ("field", "value"),

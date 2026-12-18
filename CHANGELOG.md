@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Deployment
 
-- Until the frontend tier form sends minutes, a save from the web form keeps a minute-precision deadline only while its hours are unchanged, and a tier whose refund brackets are less than 60 minutes apart cannot be saved from the web form (set those through the API or the MCP tools).
+- Until the frontend tier form sends minutes, a save from the web form keeps a minute-precision deadline only while its hours are unchanged. An edit of the refund brackets in the web form rounds them down to whole hours, and a tier whose brackets are less than 60 minutes apart cannot be saved from the web form. Set minute values through the API or the MCP tools.
 
 ## [3.22.0] - 2026-12-18
 
