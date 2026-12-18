@@ -114,7 +114,9 @@ class Command(BaseCommand):
             # aborts the whole cascade if any subscription exists (active or
             # otherwise). Production lifecycle goes through the subscriptions
             # service, but the demo-reset path can shortcut by deleting
-            # subscriptions directly.
+            # subscriptions directly. The same pre-delete also clears the
+            # MembershipRecord ← MembershipSubscription.record RESTRICT FK (#1874),
+            # which would otherwise abort the cascade at the register entries.
             # Membership applications PROTECT both their tier and their plan, so
             # they have to go before the subscriptions (whose deletion only
             # SET_NULLs the application's subscription FK) and before the org
