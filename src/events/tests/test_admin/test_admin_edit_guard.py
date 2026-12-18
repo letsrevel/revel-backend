@@ -72,6 +72,50 @@ def test_a_stale_tier_change_post_keeps_the_sold_count(
     assert event_ticket_tier.name == "Renamed"
 
 
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_minutes_edit_derives_the_deprecated_hours_column(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+    assert "cancellation_deadline_hours" not in form.fields  # read-only
+    data = _initial(type(form), event_ticket_tier)
+
+    assert client.post(url, {**data, "cancellation_deadline_minutes": "150"}).status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (150, 2)
+
+    data = _initial(type(form), event_ticket_tier)
+    data.pop("cancellation_deadline_minutes")  # cleared
+    data["initial-cancellation_deadline_minutes"] = "150"
+    assert client.post(url, data).status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_save_without_a_deadline_edit_keeps_a_legacy_hours_value(
+    client: Client, superuser: RevelUser, event_ticket_tier: models.TicketTier
+) -> None:
+    models.TicketTier.objects.filter(pk=event_ticket_tier.pk).update(
+        cancellation_deadline_minutes=None, cancellation_deadline_hours=3
+    )
+    event_ticket_tier.refresh_from_db()
+    client.force_login(superuser)
+    url = reverse("admin:events_tickettier_change", args=[event_ticket_tier.pk])
+    form = client.get(url).context["adminform"].form
+
+    response = client.post(url, {**_initial(type(form), event_ticket_tier), "name": "Renamed"})
+
+    assert response.status_code == 302
+    event_ticket_tier.refresh_from_db()
+    assert (event_ticket_tier.cancellation_deadline_minutes, event_ticket_tier.cancellation_deadline_hours) == (None, 3)
+
+
 def _initial(form_class: t.Any, obj: dj_models.Model) -> dict[str, t.Any]:
     """The POST data of an unchanged change form."""
     form = form_class(instance=obj)

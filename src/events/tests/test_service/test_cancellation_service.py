@@ -229,6 +229,135 @@ class TestQuoteCancellationRefundMath:
         assert result.refund_amount == Decimal("40.00")
 
 
+def _minute_policy(*tiers: tuple[int, str]) -> dict[str, t.Any]:
+    """A policy as stored since #1768: both unit keys per bracket."""
+    return {
+        "tiers": [
+            {"minutes_before_event": m, "hours_before_event": m // 60, "refund_percentage": pct} for m, pct in tiers
+        ],
+        "flat_fee": "0",
+    }
+
+
+class TestMinutePrecision:
+    """#1768: brackets and the cancellation deadline have minute precision."""
+
+    CUT_OFF = 1110  # 18h30
+
+    @pytest.fixture
+    def policy(self) -> dict[str, t.Any]:
+        return _minute_policy((self.CUT_OFF, "100"), (60, "50"))
+
+    def _quote(
+        self,
+        minutes_before_start: float,
+        policy: dict[str, t.Any],
+        event: t.Any,
+        tier_factory: t.Callable[..., TicketTier],
+        ticket_factory: t.Callable[..., Ticket],
+        payment_factory: t.Callable[..., t.Any],
+    ) -> Decimal:
+        now = timezone.now()
+        event.start = now + timedelta(minutes=minutes_before_start)
+        event.end = event.start + timedelta(hours=1)
+        event.save(update_fields=["start", "end"])
+        tier = tier_factory(allow_user_cancellation=True, refund_policy=policy)
+        ticket = ticket_factory(tier=tier, refund_policy_snapshot=policy)
+        payment_factory(ticket=ticket, amount=Decimal("40.00"))
+        return quote_cancellation(ticket, now).refund_amount
+
+    @pytest.mark.parametrize(
+        ("minutes_before_start", "expected"),
+        [(1110, "40.00"), (1111, "40.00"), (1109, "20.00"), (60, "20.00"), (59, "0")],
+    )
+    def test_bracket_at_minute_boundaries(
+        self,
+        minutes_before_start: int,
+        expected: str,
+        policy: dict[str, t.Any],
+        event: t.Any,
+        tier_factory: t.Callable[..., TicketTier],
+        ticket_factory: t.Callable[..., Ticket],
+        payment_factory: t.Callable[..., t.Any],
+    ) -> None:
+        refund = self._quote(minutes_before_start, policy, event, tier_factory, ticket_factory, payment_factory)
+        assert refund == Decimal(expected)
+
+    @pytest.mark.parametrize(
+        ("hours_before_start", "expected"),
+        [(48, "40.00"), (47.99, "20.00"), (200, "40.00"), (24, "20.00"), (23.99, "0")],
+    )
+    def test_legacy_hours_only_snapshot_keeps_its_refunds(
+        self,
+        hours_before_start: float,
+        expected: str,
+        event: t.Any,
+        tier_factory: t.Callable[..., TicketTier],
+        ticket_factory: t.Callable[..., Ticket],
+        payment_factory: t.Callable[..., t.Any],
+    ) -> None:
+        legacy = _policy((48, "100"), (24, "50"))  # hours_before_event only, as stored before #1768
+        refund = self._quote(hours_before_start * 60, legacy, event, tier_factory, ticket_factory, payment_factory)
+        assert refund == Decimal(expected)
+
+    def test_preview_window_ends_at_the_minute(
+        self,
+        policy: dict[str, t.Any],
+        event: t.Any,
+        tier_factory: t.Callable[..., TicketTier],
+        ticket_factory: t.Callable[..., Ticket],
+        payment_factory: t.Callable[..., t.Any],
+    ) -> None:
+        now = timezone.now()
+        event.start = now + timedelta(days=5)
+        event.end = event.start + timedelta(hours=1)
+        event.save(update_fields=["start", "end"])
+        tier = tier_factory(allow_user_cancellation=True, refund_policy=policy)
+        ticket = ticket_factory(tier=tier, refund_policy_snapshot=policy)
+        payment_factory(ticket=ticket, amount=Decimal("40.00"))
+        preview = build_cancellation_preview(ticket, now)
+        assert preview.windows[0].effective_until == event.start - timedelta(minutes=self.CUT_OFF)
+
+    @pytest.mark.parametrize(
+        ("minutes", "hours", "minutes_before_start", "reason"),
+        [
+            (90, None, 91, None),
+            (90, None, 90, None),
+            (90, None, 89, CancellationBlockReason.PAST_DEADLINE),
+            (None, 2, 121, None),
+            (None, 2, 119, CancellationBlockReason.PAST_DEADLINE),
+            (90, 48, 100, None),  # minutes win over a stale, stricter hours value
+            (90, 0, 89, CancellationBlockReason.PAST_DEADLINE),
+        ],
+    )
+    def test_deadline(
+        self,
+        minutes: int | None,
+        hours: int | None,
+        minutes_before_start: int,
+        reason: CancellationBlockReason | None,
+        event: t.Any,
+        tier_factory: t.Callable[..., TicketTier],
+        ticket_factory: t.Callable[..., Ticket],
+    ) -> None:
+        now = timezone.now()
+        event.start = now + timedelta(minutes=minutes_before_start)
+        event.end = event.start + timedelta(hours=1)
+        event.save(update_fields=["start", "end"])
+        tier = tier_factory(
+            allow_user_cancellation=True,
+            cancellation_deadline_minutes=minutes,
+            cancellation_deadline_hours=hours,
+            refund_policy=_policy((0, "100")),
+        )
+        ticket = ticket_factory(tier=tier, refund_policy_snapshot=tier.refund_policy)
+        result = quote_cancellation(ticket, now)
+        assert result.reason == reason
+        assert result.can_cancel is (reason is None)
+        if minutes is not None:
+            assert result.deadline == event.start - timedelta(minutes=minutes)
+
+
 class TestBuildCancellationPreview:
     def test_three_tier_policy_produces_three_windows(
         self,

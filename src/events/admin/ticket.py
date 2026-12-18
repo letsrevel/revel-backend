@@ -24,6 +24,7 @@ from events.admin.base import (
     SaveEditedFieldsMixin,
     UserLinkMixin,
     VenueLinkMixin,
+    edited_fields,
 )
 from events.exceptions import TicketTierHasTicketsError
 from events.service import pending_checkout, ticket_service, ticket_tier_deletion_service
@@ -46,7 +47,8 @@ class TicketTierAdmin(
     create_only_fields = ("event",)
     # Only the ticket services change the count, with F() updates. An editable field would write back the count
     # shown when the page opened, over the sales made since (#1594).
-    readonly_fields = ["quantity_sold"]
+    # ``cancellation_deadline_hours`` is deprecated: ``save_model`` derives it from the minutes field.
+    readonly_fields = ["quantity_sold", "cancellation_deadline_hours"]
 
     list_display = [
         "__str__",
@@ -73,6 +75,16 @@ class TicketTierAdmin(
     search_fields = ["name", "event__name", "description"]
     autocomplete_fields = ["event", "venue", "sector", "grants_membership_tier"]
     filter_horizontal = ["restricted_to_membership_tiers", "excluded_membership_tiers"]
+
+    def save_model(self, request: HttpRequest, obj: models.TicketTier, form: t.Any, change: bool) -> None:
+        """Keep the deprecated hours column in step when the admin edits the deadline in minutes."""
+        if not change or "cancellation_deadline_minutes" in form.changed_data:
+            minutes = obj.cancellation_deadline_minutes
+            obj.cancellation_deadline_hours = None if minutes is None else minutes // 60
+            if change:
+                obj.save(update_fields=[*edited_fields(form), "cancellation_deadline_hours"])
+                return
+        super().save_model(request, obj, form, change)
 
     def get_deleted_objects(
         self, objs: t.Sequence[models.TicketTier] | QuerySet[models.TicketTier], request: HttpRequest

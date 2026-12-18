@@ -25,7 +25,7 @@ def test_list_tiers_exposes_cancellation_policy_fields(
     """Buyers must see cancellation/refund policy *before* committing (issue #382)."""
     refund_policy = {
         "tiers": [
-            {"hours_before_event": 48, "refund_percentage": "100"},
+            {"hours_before_event": 48, "refund_percentage": "100"},  # legacy row: hours only
             {"hours_before_event": 24, "refund_percentage": "50"},
         ],
         "flat_fee": "1.00",
@@ -46,13 +46,15 @@ def test_list_tiers_exposes_cancellation_policy_fields(
     cancellable = next(t for t in body if t["name"] == "Cancellable")
     assert cancellable["allow_user_cancellation"] is True
     assert cancellable["cancellation_deadline_hours"] == 24
+    assert cancellable["cancellation_deadline_minutes"] == 1440
     assert cancellable["refund_policy"] == {
         "tiers": [
-            {"hours_before_event": 48, "refund_percentage": "100"},
-            {"hours_before_event": 24, "refund_percentage": "50"},
+            {"minutes_before_event": 2880, "hours_before_event": 48, "refund_percentage": "100"},
+            {"minutes_before_event": 1440, "hours_before_event": 24, "refund_percentage": "50"},
         ],
         "flat_fee": "1.00",
     }
+    assert cancellable["cancellation_deadline_minutes"] == 1440
 
 
 def test_list_tiers_defaults_when_cancellation_disabled(

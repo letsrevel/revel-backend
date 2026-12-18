@@ -20,7 +20,7 @@ from events.models.ticket import CancellationBlockReason, CancellationSource
 from events.service import discount_code_service, ticket_group
 from events.service.offline_payment_state import record_offline_payment_kept
 from events.service.waitlist_service import enqueue_waitlist_processing
-from events.utils.refund_policy import RefundPolicy, validate_refund_policy
+from events.utils.refund_policy import RefundPolicy, effective_cancellation_deadline_minutes, validate_refund_policy
 from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
@@ -126,10 +126,12 @@ def _remaining_refundable(ticket: Ticket) -> Decimal:
 
 
 def _deadline(ticket: Ticket) -> datetime:
-    hours = ticket.tier.cancellation_deadline_hours
-    if hours is None:
+    minutes = effective_cancellation_deadline_minutes(
+        ticket.tier.cancellation_deadline_minutes, ticket.tier.cancellation_deadline_hours
+    )
+    if minutes is None:
         return ticket.event.start
-    return ticket.event.start - timedelta(hours=hours)
+    return ticket.event.start - timedelta(minutes=minutes)
 
 
 def _load_snapshot(ticket: Ticket) -> RefundPolicy | None:
@@ -173,7 +175,7 @@ def _refund_for_tier(gross: Decimal, tier_pct: Decimal, flat_fee: Decimal) -> De
     """Per-tier refund: ``gross × pct / 100 − flat_fee``, clamped to zero, quantized to cents.
 
     Single source of truth for the refund formula — used by both ``_compute_refund``
-    (live quote against the user's current ``hours_remaining``) and ``_derive_windows``
+    (live quote against the user's current ``minutes_remaining``) and ``_derive_windows``
     (preview of every window's refund amount). Keeps quote and preview from drifting.
     """
     adjusted = (gross * tier_pct) / Decimal(100) - flat_fee
@@ -182,9 +184,9 @@ def _refund_for_tier(gross: Decimal, tier_pct: Decimal, flat_fee: Decimal) -> De
     return adjusted.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
-def _compute_refund(policy: RefundPolicy, hours_remaining: Decimal, gross: Decimal) -> Decimal:
+def _compute_refund(policy: RefundPolicy, minutes_remaining: Decimal, gross: Decimal) -> Decimal:
     for tier in policy.tiers:
-        if hours_remaining >= tier.hours_before_event:
+        if minutes_remaining >= tier.minutes_before_event:
             return _refund_for_tier(gross, tier.refund_percentage, policy.flat_fee)
     return _ZERO
 
@@ -231,15 +233,15 @@ def quote_cancellation(ticket: Ticket, now: datetime) -> RefundQuote:
             deadline=deadline,
         )
 
-    # Convert timedelta → Decimal hours without going through float. ``total_seconds()``
+    # Convert timedelta → Decimal minutes without going through float. ``total_seconds()``
     # returns a float, and ``Decimal(float)`` carries binary-float artifacts (e.g.
     # ``Decimal(0.1) → Decimal('0.10000000000000000555…')``) which can flip the
-    # ``hours_remaining >= tier.hours_before_event`` comparison for users cancelling
-    # exactly on a tier edge (T-48h ± a few µs). Sum the timedelta components instead.
+    # ``minutes_remaining >= tier.minutes_before_event`` comparison for users cancelling
+    # exactly on a tier edge (T-2880min ± a few µs). Sum the timedelta components instead.
     delta = ticket.event.start - now
     total_microseconds = delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
-    hours_remaining = Decimal(total_microseconds) / Decimal(3_600_000_000)
-    refund = _compute_refund(policy, hours_remaining, gross)
+    minutes_remaining = Decimal(total_microseconds) / Decimal(60_000_000)
+    refund = _compute_refund(policy, minutes_remaining, gross)
     # Policy math stays gross-based (the preview windows display policy tiers),
     # but the quoted amount must never exceed what is actually still refundable —
     # a prior organizer partial refund (#865) reduces the remainder while the
@@ -267,7 +269,7 @@ def _derive_windows(
             RefundWindowDto(
                 refund_percentage=tier.refund_percentage,
                 refund_amount=amount,
-                effective_until=event_start - timedelta(hours=tier.hours_before_event),
+                effective_until=event_start - timedelta(minutes=tier.minutes_before_event),
             )
         )
     return windows

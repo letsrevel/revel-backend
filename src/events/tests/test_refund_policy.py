@@ -1,11 +1,18 @@
 """Unit tests for RefundPolicy Pydantic validation."""
 
+import typing as t
 from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
 
-from events.utils.refund_policy import RefundPolicy, RefundPolicyTier, validate_refund_policy
+from events.utils.refund_policy import (
+    RefundPolicy,
+    RefundPolicyTier,
+    effective_cancellation_deadline_minutes,
+    sync_cancellation_deadline,
+    validate_refund_policy,
+)
 
 
 class TestRefundPolicyTierValidation:
@@ -23,6 +30,89 @@ class TestRefundPolicyTierValidation:
             RefundPolicyTier(hours_before_event=1, refund_percentage=Decimal("101"))
         with pytest.raises(ValidationError):
             RefundPolicyTier(hours_before_event=1, refund_percentage=Decimal("-1"))
+
+
+class TestRefundPolicyTierMinutes:
+    """#1768: brackets take minutes; hours stays as a deprecated alias."""
+
+    def test_hours_only_derives_minutes(self) -> None:
+        tier = RefundPolicyTier.model_validate({"hours_before_event": 2, "refund_percentage": "50"})
+        assert (tier.minutes_before_event, tier.hours_before_event) == (120, 2)
+
+    def test_minutes_only_derives_hours_rounded_down(self) -> None:
+        tier = RefundPolicyTier.model_validate({"minutes_before_event": 1110, "refund_percentage": "50"})
+        assert (tier.minutes_before_event, tier.hours_before_event) == (1110, 18)
+
+    def test_both_sent_minutes_win(self) -> None:
+        tier = RefundPolicyTier.model_validate(
+            {"minutes_before_event": 90, "hours_before_event": 48, "refund_percentage": "50"}
+        )
+        assert (tier.minutes_before_event, tier.hours_before_event) == (90, 1)
+
+    def test_neither_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="minutes_before_event"):
+            RefundPolicyTier.model_validate({"refund_percentage": "50"})
+
+    def test_negative_minutes_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            RefundPolicyTier.model_validate({"minutes_before_event": -1, "refund_percentage": "50"})
+
+    def test_dump_contains_both_keys(self) -> None:
+        policy = RefundPolicy.model_validate({"tiers": [{"minutes_before_event": 90, "refund_percentage": "50"}]})
+        dumped = policy.model_dump(mode="json")["tiers"][0]
+        assert dumped["minutes_before_event"] == 90
+        assert dumped["hours_before_event"] == 1
+
+    def test_brackets_less_than_an_hour_apart_are_allowed(self) -> None:
+        policy = RefundPolicy.model_validate(
+            {
+                "tiers": [
+                    {"minutes_before_event": 100, "refund_percentage": "100"},
+                    {"minutes_before_event": 90, "refund_percentage": "50"},
+                ]
+            }
+        )
+        assert [tier.minutes_before_event for tier in policy.tiers] == [100, 90]
+
+    def test_equal_minutes_rejected_even_when_hours_differ_in_input(self) -> None:
+        with pytest.raises(ValidationError, match="minutes_before_event"):
+            RefundPolicy.model_validate(
+                {
+                    "tiers": [
+                        {"minutes_before_event": 90, "refund_percentage": "100"},
+                        {"minutes_before_event": 90, "hours_before_event": 0, "refund_percentage": "50"},
+                    ]
+                }
+            )
+
+
+class TestCancellationDeadlineHelpers:
+    @pytest.mark.parametrize(
+        ("minutes", "hours", "expected"),
+        [(90, 48, 90), (0, 5, 0), (None, 2, 120), (None, None, None), (30, None, 30)],
+    )
+    def test_effective_minutes(self, minutes: int | None, hours: int | None, expected: int | None) -> None:
+        assert effective_cancellation_deadline_minutes(minutes, hours) == expected
+
+    def test_sync_minutes_wins(self) -> None:
+        data = {"cancellation_deadline_minutes": 150, "cancellation_deadline_hours": 99}
+        sync_cancellation_deadline(data)
+        assert data == {"cancellation_deadline_minutes": 150, "cancellation_deadline_hours": 2}
+
+    def test_sync_hours_only_overwrites_minutes(self) -> None:
+        data: dict[str, t.Any] = {"cancellation_deadline_hours": 3}
+        sync_cancellation_deadline(data)
+        assert data == {"cancellation_deadline_hours": 3, "cancellation_deadline_minutes": 180}
+
+    def test_sync_null_clears_both(self) -> None:
+        data: dict[str, t.Any] = {"cancellation_deadline_minutes": None}
+        sync_cancellation_deadline(data)
+        assert data == {"cancellation_deadline_minutes": None, "cancellation_deadline_hours": None}
+
+    def test_sync_leaves_unrelated_payload_alone(self) -> None:
+        data: dict[str, t.Any] = {"name": "x"}
+        sync_cancellation_deadline(data)
+        assert data == {"name": "x"}
 
 
 class TestRefundPolicyValidation:
@@ -44,7 +134,7 @@ class TestRefundPolicyValidation:
         assert len(policy.tiers) == 3
 
     def test_non_descending_hours_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="hours_before_event"):
+        with pytest.raises(ValidationError, match="minutes_before_event"):
             RefundPolicy(
                 tiers=[
                     RefundPolicyTier(hours_before_event=24, refund_percentage=Decimal("100")),
@@ -53,7 +143,7 @@ class TestRefundPolicyValidation:
             )
 
     def test_equal_hours_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="hours_before_event"):
+        with pytest.raises(ValidationError, match="minutes_before_event"):
             RefundPolicy(
                 tiers=[
                     RefundPolicyTier(hours_before_event=24, refund_percentage=Decimal("100")),
