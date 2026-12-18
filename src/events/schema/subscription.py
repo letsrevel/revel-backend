@@ -31,6 +31,21 @@ from .organization import MembershipTierSchema
 from .subscription_plan import MemberPlanSchema, PlanSchema, PublicPlanSchema
 from .ticket import Currencies
 
+
+def _subscriber_email(sub: MembershipSubscription) -> str:
+    """Return the subscriber's email: the account's, else the register entry's (account-less rows)."""
+    if sub.user is not None:
+        return sub.user.email
+    return sub.record.email if sub.record is not None else ""
+
+
+def _subscriber_name(sub: MembershipSubscription) -> str:
+    """Return the subscriber's display name: the account's, else the register entry's full name."""
+    if sub.user is not None:
+        return sub.user.get_display_name()
+    return sub.record.full_name if sub.record is not None else ""
+
+
 #: Statuses staff may set by hand; REFUNDED and VOIDED have dedicated flows.
 EDITABLE_PAYMENT_STATUSES: frozenset[str] = frozenset(
     {
@@ -343,7 +358,8 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
     fields, mirroring :class:`SubscriptionSchema`'s member identity).
     """
 
-    user_id: UUID
+    user_id: UUID | None = None
+    record_id: UUID | None = None
     user_email: str
     user_display_name: str
     plan_id: UUID
@@ -351,19 +367,24 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
     payment_method: SubscriptionPaymentMethod
 
     @staticmethod
-    def resolve_user_id(obj: MembershipPayment) -> UUID:
-        """Return the subscriber's user id."""
+    def resolve_user_id(obj: MembershipPayment) -> UUID | None:
+        """Return the subscriber's user id (``None`` for an account-less subscription)."""
         return obj.subscription.user_id
+
+    @staticmethod
+    def resolve_record_id(obj: MembershipPayment) -> UUID | None:
+        """Return the member-register entry the subscription belongs to, if any."""
+        return obj.subscription.record_id
 
     @staticmethod
     def resolve_user_email(obj: MembershipPayment) -> str:
         """Return the subscriber's email."""
-        return obj.subscription.user.email
+        return _subscriber_email(obj.subscription)
 
     @staticmethod
     def resolve_user_display_name(obj: MembershipPayment) -> str:
         """Return the subscriber's display name."""
-        return obj.subscription.user.get_display_name()
+        return _subscriber_name(obj.subscription)
 
     @staticmethod
     def resolve_plan_id(obj: MembershipPayment) -> UUID:
@@ -544,7 +565,8 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
     what makes a PENDING (not-yet-linked) subscription inspectable.
     """
 
-    user_id: UUID
+    user_id: UUID | None = None
+    record_id: UUID | None = None
     user_display_name: str
     user_email: str
     plan: PlanSchema
@@ -572,6 +594,8 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
         annotated = getattr(obj, "member_status", None)
         if annotated is not None:
             return t.cast(str, annotated)
+        if obj.user_id is None:
+            return None
         return (
             OrganizationMember.objects.filter(
                 organization_id=obj.organization_id,
@@ -584,12 +608,12 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
     @staticmethod
     def resolve_user_display_name(obj: MembershipSubscription) -> str:
         """Display name of the subscriber."""
-        return obj.user.get_display_name()
+        return _subscriber_name(obj)
 
     @staticmethod
     def resolve_user_email(obj: MembershipSubscription) -> str:
         """Email of the subscriber."""
-        return obj.user.email
+        return _subscriber_email(obj)
 
     @staticmethod
     def resolve_plan(obj: MembershipSubscription) -> MembershipSubscriptionPlan:

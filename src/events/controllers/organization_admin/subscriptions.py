@@ -235,6 +235,8 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
             "user__first_name",
             "user__last_name",
             "user__preferred_name",
+            "record__full_name",
+            "record__email",
             "status",
             # Reverse lookup from a Stripe dashboard id back to the member it belongs to.
             "stripe_subscription_id",
@@ -255,7 +257,7 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
         plan_qs = models.MembershipSubscriptionPlan.objects.with_active_subscription_count().select_related("tier")
         qs = (
             annotate_payment_progress(models.MembershipSubscription.objects.filter(organization=organization))
-            .select_related("user", "organization")
+            .select_related("user", "record", "organization")
             .prefetch_related(Prefetch("plan", queryset=plan_qs))
             # ``SubscriptionSchema.member_status`` reads this annotation so the
             # list stays one query; without it the resolver falls back to a
@@ -286,7 +288,9 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
         """Get a single subscription by id."""
         organization = self.get_one(slug)
         return get_object_or_404(
-            models.MembershipSubscription.objects.select_related("user", "plan", "plan__tier", "organization"),
+            models.MembershipSubscription.objects.select_related(
+                "user", "record", "plan", "plan__tier", "organization"
+            ),
             pk=sub_id,
             organization=organization,
         )
@@ -631,6 +635,8 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
             "subscription__user__first_name",
             "subscription__user__last_name",
             "subscription__user__preferred_name",
+            "subscription__record__full_name",
+            "subscription__record__email",
             # Reverse lookup from a Stripe payout line back to the member it paid for.
             "stripe_invoice_id",
             "stripe_payment_intent_id",

@@ -103,16 +103,19 @@ class MembershipSubscriptionAdmin(
         "pending_plan",
     ]
     list_filter = ["status", "cancel_at_period_end", "organization__name"]
-    list_select_related = ["user", "organization", "plan", "plan__tier", "pending_plan"]
+    list_select_related = ["user", "record", "organization", "plan", "plan__tier", "pending_plan"]
     search_fields = [
         "user__username",
         "user__email",
+        "record__full_name",
+        "record__email",
         "organization__name",
         "plan__name",
         "stripe_subscription_id",
         "stripe_schedule_id",
     ]
     autocomplete_fields = ["user", "organization", "plan", "pending_plan"]
+    raw_id_fields = ["record"]
     readonly_fields = [
         "status",
         "current_period_start",
@@ -125,6 +128,14 @@ class MembershipSubscriptionAdmin(
         "updated_at",
     ]
     date_hierarchy = "current_period_end"
+
+    def user_link(self, obj: models.MembershipSubscription) -> str:
+        """Link to the account; an account-less subscription (#1874) shows its register entry's name instead."""
+        if obj.user is None:
+            return obj.record.full_name if obj.record is not None else "-"
+        return str(UserLinkMixin.user_link(self, obj))
+
+    user_link.short_description = "User"  # type: ignore[attr-defined]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         """Subscriptions are created by the subscription service only (it checks plan capacity and sales controls)."""
@@ -154,6 +165,8 @@ class MembershipPaymentAdmin(NoOwnDeleteMixin, ViewOnlyHistoryMixin, GuardedHist
     search_fields = [
         "subscription__user__username",
         "subscription__user__email",
+        "subscription__record__full_name",
+        "subscription__record__email",
         "subscription__organization__name",
         "stripe_invoice_id",
         "stripe_payment_intent_id",
