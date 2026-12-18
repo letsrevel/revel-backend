@@ -31,8 +31,10 @@ CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID = "common.W008"
 # One DNS label (letters, digits, inner hyphens), for validating PLATFORM_APEX_DOMAINS entries.
 _APEX_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
-# Hostname used to probe CUSTOM_DOMAIN_URL_TEMPLATE. Distinct so a template that ignores it is obvious.
+# Hostnames used to probe CUSTOM_DOMAIN_URL_TEMPLATE. Two of them, so a template whose fixed host happens to equal
+# one probe still fails: the host must follow the placeholder.
 _TEMPLATE_PROBE_HOST = "probe-host.example"
+_TEMPLATE_PROBE_HOST_ALT = "other-probe.example"
 
 # The old BASE_URL default: the demo *frontend* host, never a valid API origin (#1039).
 _OLD_DEFAULT_HOST = "demo.letsrevel.io"
@@ -162,7 +164,10 @@ def check_custom_domain_url_template(app_configs: t.Any, **kwargs: t.Any) -> lis
         else:
             if urlsplit(origin).scheme not in ("http", "https") or not _host(origin):
                 problem = "does not start with http:// or https://"
-            elif _host(origin) != _TEMPLATE_PROBE_HOST:
+            elif (
+                _host(origin) != _TEMPLATE_PROBE_HOST
+                or _host(template.format(hostname=_TEMPLATE_PROBE_HOST_ALT)) != _TEMPLATE_PROBE_HOST_ALT
+            ):
                 problem = "does not put {hostname} in the host part"
     if problem:
         return [

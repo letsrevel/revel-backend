@@ -34,6 +34,7 @@ def test_hostname_in_host_part_is_silent(settings: t.Any, template: str) -> None
         "https://example.com",  # no placeholder: every tenant collapses onto one origin
         "https://{hostname}.evil.com",  # hostname is only a label prefix of a foreign host
         "https://evil.com/{hostname}",  # hostname sits in the path, not the host
+        "https://probe-host.example/{hostname}",  # a fixed host that happens to equal the check's probe
         "https://{hostname}/{",  # stray brace
         "https://{hostname}/{}",  # positional placeholder
         "https://{hostname}:{port}",  # unknown placeholder
