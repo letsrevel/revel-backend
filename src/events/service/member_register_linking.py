@@ -143,7 +143,7 @@ def link_record(
         # or access row referencing this user takes on it (FK check), deadlocking against concurrent inserts.
         user = RevelUser.objects.select_for_update(no_key=True).get(pk=user.pk)
         # Subscription after user, before member and record (#1874): the entry's account-less ones and the user's.
-        member_register_subscriptions.lock_record_subscriptions(record.pk, user.pk)
+        first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, user.pk)
         member = (
             OrganizationMember.objects.select_for_update(of=("self",))
             .select_related("organization", "tier")
@@ -155,10 +155,11 @@ def link_record(
             .select_related("organization", "tier")
             .get(pk=record.pk)
         )
-        # A subscription opened on the entry after the lock above has committed by now (its creator locks the
-        # record first, then inserts) and nobody else holds a lock on that brand-new row, so locking it here, after
-        # the record, cannot deadlock. A creator that comes later waits for our record lock and then sees the link.
-        subs = member_register_subscriptions.lock_record_subscriptions(locked.pk)
+        # A creator holds the record lock while it inserts, so a row it committed before our record lock is in this
+        # read but not in ``first_subs``. We do not lock it (a transaction that follows the lock order may hold it
+        # and wait for our record lock): the link is refused and the caller retries with that row in the first lock.
+        subs = first_subs
+        new_row = member_register_subscriptions.new_accountless_since(first_subs, locked.pk)
 
         # A revoked entry is dead for every link path (invite claims and automatic links alike).
         revoked = locked.ended_reason == MembershipRecord.EndedReason.REVOKED
@@ -173,6 +174,12 @@ def link_record(
         merged = locked.merged_into_id is not None  # merged after the caller's selection: it is not linkable
         if locked.user_id is not None or merged or revoked or stale_token or email_mismatch:
             return LinkResult(LinkOutcome.ALREADY_LINKED, locked)
+        if new_row:
+            if require_verified_email:
+                return LinkResult(
+                    LinkOutcome.ALREADY_LINKED, locked
+                )  # automatic link: nothing changes, a later run links
+            raise member_register_subscriptions.entry_changed_error()
 
         open_standard = locked.valid_until is None and locked.kind == MembershipRecord.Kind.STANDARD
         # Two live subscriptions for one account cannot exist: staff reconcile them (same path as a second entry).

@@ -482,3 +482,41 @@ class TestHandedBackBetweenReadAndLock:
         assert result["sent"] == 0
         assert Notification.objects.count() == 0
         assert MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for is None
+
+    def test_reminder_is_enqueued_before_the_stamp_is_written(
+        self, owned: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        """Send, then stamp: a crash between the two sends twice, never loses the reminder."""
+        end = timezone.now() + datetime.timedelta(days=REMINDER_DAYS)
+        sub = owned(current_period_start=end - datetime.timedelta(days=30), current_period_end=end)
+        stamp_at_send: list[t.Any] = []
+
+        def record_stamp(*args: t.Any, **kwargs: t.Any) -> None:
+            stamp_at_send.append(MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for)
+
+        with patch("notifications.signals.notification_requested.send", side_effect=record_stamp):
+            result = send_subscription_renewal_reminders()
+
+        assert result["sent"] == 1
+        assert stamp_at_send == [None]
+        assert MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for == end
+
+    def test_cancel_of_a_row_that_left_the_caller_is_404(self, owned: t.Callable[..., MembershipSubscription]) -> None:
+        sub = owned(current_period_end=timezone.now() + datetime.timedelta(days=5))
+        stale = MembershipSubscription.objects.get(pk=sub.pk)
+        holder_id = stale.user_id
+        _hand_back(sub)
+
+        with pytest.raises(HttpError) as exc:
+            subscription_lifecycle.cancel_subscription(stale, expected_user_id=holder_id)
+
+        assert exc.value.status_code == 404
+        row = MembershipSubscription.objects.get(pk=sub.pk)
+        assert row.status == Status.ACTIVE and row.cancel_at_period_end is False
+
+    def test_cancel_still_works_for_the_owner(self, owned: t.Callable[..., MembershipSubscription]) -> None:
+        sub = owned(current_period_end=timezone.now() + datetime.timedelta(days=5))
+
+        subscription_lifecycle.cancel_subscription(sub, expected_user_id=sub.user_id)
+
+        assert MembershipSubscription.objects.get(pk=sub.pk).cancel_at_period_end is True

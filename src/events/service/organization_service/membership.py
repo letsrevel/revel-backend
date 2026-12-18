@@ -236,7 +236,7 @@ def _link_register_entry_to_applicant(
     """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record."""
     applicant = membership_request.user
     # Subscriptions first (#1874), then member before record: the same lock order as the register mirror.
-    member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
+    first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
     list(
         OrganizationMember.objects.select_for_update(of=("self",)).filter(
             organization_id=membership_request.organization_id, user=applicant
@@ -279,7 +279,14 @@ def _link_register_entry_to_applicant(
             MembershipApprovalRefusalCode.APPLICANT_HAS_ENTRY,
             str(_("The register entry and the applicant each have a live subscription.")),
         )
-    subs = member_register_subscriptions.lock_record_subscriptions(locked.pk)  # a row committed since the lock above
+    # A row committed since the first lock is not locked now (another transaction may hold it and wait for the record
+    # lock we hold): the approval is refused and staff retry it.
+    if member_register_subscriptions.new_accountless_since(first_subs, locked.pk):
+        raise MembershipApprovalRefusedError(
+            MembershipApprovalRefusalCode.LINK_UNAVAILABLE,
+            str(_("This register entry changed while it was being updated; reload it and try again.")),
+        )
+    subs = first_subs
     tier_id = effective_tier.pk if effective_tier is not None else membership_request.tier_id
     if tier_id is not None and any(
         s.user_id is None and s.record_id == locked.pk and not s.is_terminal and s.plan.tier_id != tier_id for s in subs

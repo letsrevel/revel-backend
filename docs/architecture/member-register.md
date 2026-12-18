@@ -125,8 +125,8 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   another tier than the surviving entry.
 - **Merge into an entry without an account.** The subscriptions follow the survivor (both live is a 400). An
   un-merge does not move them back.
-- **End, tier edit, delete.** Ending an entry cancels its live subscription (now, or at period end for a future
-  end). A tier edit is refused while a live subscription exists. A delete is refused (409) while an
+- **End, tier edit, delete.** Ending an entry cancels its live subscription: now, or at period end for a future
+  end when the subscription has a billing period; an unpaid one (no period yet) is cancelled at once. A tier edit is refused while a live subscription exists. A delete is refused (409) while an
   account-less subscription of the entry has any payment row, voided ones too; otherwise those subscriptions are
   deleted and moved ones lose their origin pointer.
 - **App tokens.** An app-token (OAuth) view of the subscription list, detail and payment ledger keeps rows without

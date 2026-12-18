@@ -250,10 +250,11 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
     and also a run that was missed while the beat was down.
 
     Idempotency: ``renewal_reminded_for`` records the period end already reminded,
-    so a period is not reminded again once it is recorded. Each row is stamped first,
-    and only while it still belongs to the same account (a row handed back to its
-    register entry is skipped, #1874), then notified in the same transaction: a failed
-    send rolls the stamp back. Two runs that overlap can still send twice. After a missed
+    so a period is not reminded again once it is recorded. The stamp is written after
+    the send, so two runs that overlap, or a run that stops between the send and the
+    stamp, can send the reminder twice. A row whose owner changed after the snapshot
+    (a hand-back to its register entry, #1874) is skipped, and the stamp only lands
+    while the row still belongs to the same account. After a missed
     day, the next run sends the reminder, as long as the period has not ended.
 
     Returns:
@@ -308,20 +309,28 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
         )
         if plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE.value:
             ctx["payment_instructions"] = plan.effective_payment_instructions or ""
-        # The stamp is conditional on the owner: a staff unlink since the snapshot hands the row back to its
-        # register entry, which gets no reminder. A failed send rolls the stamp back.
-        with transaction.atomic():
-            stamped = MembershipSubscription.objects.filter(pk=sub.pk, user_id=sub.user_id).update(
-                renewal_reminded_for=sub.current_period_end
-            )
-            if not stamped:
-                continue
-            notification_requested.send(
-                sender=MembershipSubscription,
-                user=sub.user,
-                notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
-                context=ctx,
-            )
+        # A staff unlink since the snapshot hands the row back to its register entry, which gets no reminder:
+        # ask the database again just before the send (no lock, the task has no outer transaction).
+        still_eligible = MembershipSubscription.objects.filter(
+            pk=sub.pk,
+            user_id=sub.user_id,
+            status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+            cancel_at_period_end=False,
+            renewal_reminded_for=sub.renewal_reminded_for,
+        ).exists()
+        if not still_eligible:
+            continue
+        # Outside any transaction.atomic block, so the handler's on_commit enqueues the send at once.
+        notification_requested.send(
+            sender=MembershipSubscription,
+            user=sub.user,
+            notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
+            context=ctx,
+        )
+        # Stamp after the send; conditional on the owner, so a hand-back in between keeps the next owner's stamp clear.
+        MembershipSubscription.objects.filter(pk=sub.pk, user_id=sub.user_id).update(
+            renewal_reminded_for=sub.current_period_end
+        )
         sent += 1
     logger.info("send_subscription_renewal_reminders_done", sent=sent)
     return SubscriptionReminderCounters(sent=sent)

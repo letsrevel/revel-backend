@@ -396,7 +396,7 @@ class TestMerge:
         make_record: RecordFactory,
         make_sub: t.Callable[..., MembershipSubscription],
     ) -> None:
-        """A creator that commits between the first read and the record lock is not missed by the merge."""
+        """A creator that commits between the first lock and the record lock makes the merge answer 409."""
         from events.service import member_register_reconciliation as reconciliation
 
         survivor = make_record(full_name="Survivor", email="s@example.com")
@@ -412,8 +412,25 @@ class TestMerge:
             with pytest.raises(HttpError) as exc:
                 merge_records(survivor, absorbed)
 
-        assert exc.value.status_code == 400  # both entries own a live subscription
+        assert exc.value.status_code == 409  # the new row was not locked: retry
         assert MembershipRecord.objects.get(pk=absorbed.pk).merged_into_id is None
+
+    def test_into_linked_survivor_locks_the_account_before_the_subscriptions(
+        self,
+        survivor: MembershipRecord,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+    ) -> None:
+        """user -> subscription: a subscribe for the survivor's account holds that row while it inserts."""
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        make_sub(absorbed, status=SubStatus.ACTIVE)
+
+        with CaptureQueriesContext(connection) as ctx:
+            merge_records(survivor, absorbed)
+
+        locks = [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
+        assert 'FROM "accounts_reveluser"' in locks[0] and "FOR NO KEY UPDATE" in locks[0]
+        assert any('FROM "events_membershipsubscription"' in sql for sql in locks[1:])
 
     @pytest.mark.parametrize("linked", [True, False])
     def test_survivor_on_another_tier_is_400(
@@ -442,6 +459,120 @@ class TestMerge:
 
 
 # --------------------------------------------------------------------------------------- unlink
+
+
+class TestLateSubscription:
+    """A row that committed between the first lock and the record lock is never locked late (deadlock): 409/refusal."""
+
+    def test_claim_link_answers_409_and_moves_nothing(
+        self,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        claimant: RevelUser,
+    ) -> None:
+        record = make_record(invite_token="tok")
+        first = make_sub(record, status=SubStatus.CANCELLED)  # in the first lock: it must stay on the entry
+        real = MembershipRecord.objects.select_for_update
+
+        def creator_commits_before_record_lock(*args: t.Any, **kwargs: t.Any) -> t.Any:
+            make_sub(record)
+            return real(*args, **kwargs)
+
+        with patch.object(
+            MembershipRecord.objects, "select_for_update", side_effect=creator_commits_before_record_lock
+        ):
+            with pytest.raises(HttpError) as exc:
+                link_record(record, claimant, token="tok")
+
+        assert exc.value.status_code == 409
+        first.refresh_from_db()
+        assert first.user_id is None
+        record.refresh_from_db()
+        assert record.user_id is None
+
+    def test_automatic_link_is_a_no_op(
+        self,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        claimant: RevelUser,
+    ) -> None:
+        record = make_record(email=claimant.email)
+        real = MembershipRecord.objects.select_for_update
+
+        def creator_commits_before_record_lock(*args: t.Any, **kwargs: t.Any) -> t.Any:
+            make_sub(record)
+            return real(*args, **kwargs)
+
+        with patch.object(
+            MembershipRecord.objects, "select_for_update", side_effect=creator_commits_before_record_lock
+        ):
+            result = link_record(
+                record,
+                claimant,
+                require_verified_email=True,
+                via=MembershipRecord.LinkMethod.AUTO_EMAIL,
+            )
+
+        assert result.outcome == LinkOutcome.ALREADY_LINKED
+        record.refresh_from_db()
+        assert record.user_id is None
+
+    def test_approval_is_refused_and_moves_nothing(
+        self,
+        organization: Organization,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        account: RevelUser,
+    ) -> None:
+        from events.service.organization_service.membership import _link_register_entry_to_applicant
+
+        record = make_record()
+        first = make_sub(record, status=SubStatus.CANCELLED)  # in the first lock: it must stay on the entry
+        request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
+        real = MembershipRecord.objects.select_for_update
+
+        def creator_commits_before_record_lock(*args: t.Any, **kwargs: t.Any) -> t.Any:
+            make_sub(record)
+            return real(*args, **kwargs)
+
+        with patch.object(
+            MembershipRecord.objects,
+            "select_for_update",
+            side_effect=creator_commits_before_record_lock,
+        ):
+            with pytest.raises(MembershipApprovalRefusedError) as exc:
+                _link_register_entry_to_applicant(record, request)
+
+        assert exc.value.code == MembershipApprovalRefusalCode.LINK_UNAVAILABLE
+        first.refresh_from_db()
+        assert first.user_id is None
+        record.refresh_from_db()
+        assert record.user_id is None
+
+
+class TestOwnerChangeResetsReminderStamp:
+    def test_handed_back_row_linked_to_another_account_is_not_stamped(
+        self,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        account: RevelUser,
+        claimant: RevelUser,
+    ) -> None:
+        record = make_record(invite_token="tok")
+        stamp = timezone.now() + 5 * DAY
+        sub = make_sub(record, status=SubStatus.ACTIVE, user=account, renewal_reminded_for=stamp)
+
+        unlink_record_for = member_register_subscriptions.hand_back_to_record
+        unlink_record_for(record, account.pk)
+        sub.refresh_from_db()
+        assert sub.user_id is None and sub.renewal_reminded_for is None
+        MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=stamp)
+
+        link_record(record, claimant, token="tok")
+
+        sub.refresh_from_db()
+        assert sub.user_id == claimant.pk
+        assert sub.renewal_reminded_for is None
 
 
 class TestUnlink:

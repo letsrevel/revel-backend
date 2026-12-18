@@ -9868,3 +9868,6 @@ msgstr "L'abbonamento della voce è su un livello diverso da quello della voce s
 
 msgid "The register entry's subscription is on another tier than the approval."
 msgstr "L'abbonamento della voce del registro è su un livello diverso da quello dell'approvazione."
+
+msgid "This register entry changed while it was being updated; reload it and try again."
+msgstr "Questa voce del registro è cambiata durante l'aggiornamento. Ricaricala e riprova."

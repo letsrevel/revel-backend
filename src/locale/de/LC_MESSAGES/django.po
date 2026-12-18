@@ -9885,3 +9885,6 @@ msgstr "Das Abonnement des Eintrags gehört zu einer anderen Stufe als der beste
 
 msgid "The register entry's subscription is on another tier than the approval."
 msgstr "Das Abonnement des Registereintrags gehört zu einer anderen Stufe als die Genehmigung."
+
+msgid "This register entry changed while it was being updated; reload it and try again."
+msgstr "Dieser Registereintrag hat sich während der Aktualisierung geändert. Lade ihn neu und versuche es erneut."

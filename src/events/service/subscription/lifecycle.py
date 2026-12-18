@@ -15,6 +15,7 @@ price migration live in ``subscription.plans``.
 
 import functools
 from datetime import timedelta
+from uuid import UUID
 
 import stripe
 import structlog
@@ -223,6 +224,7 @@ def cancel_subscription(
     subscription: MembershipSubscription,
     *,
     immediate: bool = False,
+    expected_user_id: UUID | None = None,
 ) -> MembershipSubscription:
     """Cancel a subscription.
 
@@ -234,6 +236,9 @@ def cancel_subscription(
     For Stripe-managed (ONLINE) subscriptions, dispatches to the Stripe
     service so the cancel is mirrored to Stripe; the webhook then settles
     local state. Falls back to the OFFLINE path when no Stripe link exists.
+
+    ``expected_user_id`` (the member-facing caller's id) answers 404 when the locked row no longer belongs to
+    that user, for example after staff unlinked it from the account (#1874). Staff paths pass nothing.
     """
     # Reload up front so the dispatch check sees committed plan/Stripe data.
     subscription = get_object_or_404(
@@ -242,6 +247,8 @@ def cancel_subscription(
         ),
         pk=subscription.pk,
     )
+    if expected_user_id is not None and subscription.user_id != expected_user_id:
+        raise HttpError(404, str(_("Not found.")))
     if subscription.is_terminal:
         return subscription
 

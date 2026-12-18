@@ -70,20 +70,34 @@ def lock_record_subscriptions(
     return list(MembershipSubscription.objects.select_for_update(of=("self",)).filter(scope).order_by("pk"))
 
 
-def reread_accountless(subs: list[MembershipSubscription], record_id: UUID) -> list[MembershipSubscription]:
-    """Return ``subs`` with the account-less rows of ``record_id`` re-read, after the record lock was taken.
+def entry_changed_error() -> HttpError:
+    """The 409 for a register entry that got a new subscription while a write was waiting for its lock."""
+    return HttpError(409, str(_("This register entry changed while it was being updated; reload it and try again.")))
 
-    A creator holds the record lock while it inserts, so after the caller's record lock no new row can appear.
-    A row found now is brand new and no other transaction holds it; lock it here (it comes after the record lock
-    only because it did not exist earlier, as in ``link_record``).
+
+def new_accountless_since(held: t.Iterable[MembershipSubscription], record_id: UUID) -> bool:
+    """Whether the entry owns an account-less subscription that is not in ``held`` (a creator committed meanwhile).
+
+    Call it after the record lock. The row is not locked here (see :func:`reread_accountless`).
     """
-    held = {s.pk for s in subs}
-    fresh = list(MembershipSubscription.objects.owned_by_record(record_id).order_by("pk"))
-    new_pks = [s.pk for s in fresh if s.pk not in held]
-    if not new_pks:
-        return subs
-    locked = MembershipSubscription.objects.select_for_update(of=("self",)).filter(pk__in=new_pks).order_by("pk")
-    return [*subs, *locked]
+    held_pks = {s.pk for s in held}
+    return any(s.pk not in held_pks for s in MembershipSubscription.objects.owned_by_record(record_id))
+
+
+def reread_accountless(subs: list[MembershipSubscription], record_id: UUID) -> list[MembershipSubscription]:
+    """Return ``subs`` after a re-read of the account-less rows of ``record_id``, taken after the record lock.
+
+    A creator holds the record lock while it inserts, so after the caller's record lock no new row can appear. A
+    row that committed between the first lock and the record lock is NOT locked here: another transaction that
+    follows the lock order may already hold it and wait for the record lock we hold, so locking it now could
+    deadlock. Answer 409 instead; the caller retries and the first lock then covers the row.
+
+    Raises:
+        HttpError: 409 when the entry owns an account-less row that ``subs`` did not lock.
+    """
+    if new_accountless_since(subs, record_id):
+        raise entry_changed_error()
+    return subs
 
 
 def lock_all_record_subscriptions(record_id: UUID) -> list[MembershipSubscription]:
@@ -144,9 +158,14 @@ def _save_owner(
 
     ``record`` also re-points the origin entry.
     """
+    previous_user_id = sub.user_id
     sub.user = user
     sub.held_member = held_member
+    # The next owner gets the reminder for the current period: the stamp belonged to the previous owner.
     fields = ["user", "held_member", "updated_at"]
+    if sub.user_id != previous_user_id:
+        sub.renewal_reminded_for = None
+        fields.append("renewal_reminded_for")
     if record is not None:
         sub.record = record
         fields.append("record")

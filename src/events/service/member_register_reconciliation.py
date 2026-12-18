@@ -173,6 +173,17 @@ def _transfer_note_to_known_account(absorbed: MembershipRecord, survivor: Member
         transfer_record_note(absorbed, to_user_id=survivor.user_id)
 
 
+def _lock_survivor_account(survivor: MembershipRecord) -> None:
+    """Lock the linked survivor's account first (user -> subscription -> member -> record).
+
+    A subscribe for that account holds this row while it inserts, so the collision check must come after it, to
+    see that row once it commits. NO KEY UPDATE, as in ``link_record``: FK inserts that share-lock the user do not
+    deadlock against it.
+    """
+    if survivor.user_id is not None:
+        RevelUser.objects.select_for_update(no_key=True).filter(pk=survivor.user_id).first()
+
+
 def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> MembershipRecord:
     """Merge the account-less ``absorbed`` entry into ``survivor`` (same org, distinct, neither merged).
 
@@ -183,14 +194,16 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
 
     Subscriptions (#1874): the absorbed entry's account-less subscriptions follow the link. Into a linked survivor
     they move to its account (origin stays the absorbed entry; both live is a 400). Into an account-less survivor
-    they are re-pointed to it (both live is a 400); un-merging cannot restore that.
+    they are re-pointed to it (both live is a 400); un-merging cannot restore that. A subscription that
+    appears on the absorbed entry between the first lock and the record lock answers 409 (retry).
     """
     if survivor.pk == absorbed.pk:
         raise HttpError(400, str(_("A register entry cannot be merged into itself.")))
     if survivor.organization_id != absorbed.organization_id:
         raise HttpError(400, str(_("Register entries must belong to the same organization.")))
     with transaction.atomic():
-        # Subscriptions before members and records (user -> subscription -> member -> record).
+        _lock_survivor_account(survivor)
+        # Subscriptions before members and records.
         # One pk-ordered statement over both entries, so merge(A, B) and merge(B, A) cannot lock in opposite order.
         subs = member_register_subscriptions.lock_record_subscriptions(
             absorbed.pk, survivor.user_id, also_accountless_of=(survivor.pk,)

@@ -9584,3 +9584,6 @@ msgstr "A subscrição da entrada está num nível diferente do da entrada sobre
 
 msgid "The register entry's subscription is on another tier than the approval."
 msgstr "A subscrição da entrada do registo está num nível diferente do da aprovação."
+
+msgid "This register entry changed while it was being updated; reload it and try again."
+msgstr "Esta entrada do registo mudou durante a atualização. Volte a carregá-la e tente novamente."
