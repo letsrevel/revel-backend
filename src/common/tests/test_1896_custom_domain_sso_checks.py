@@ -79,6 +79,27 @@ def test_internationalized_apex_is_kept(apex: str) -> None:
     assert [m.id for m in messages] == [checks.CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID]
 
 
+@pytest.mark.parametrize(
+    ("frontend", "api"),
+    [
+        ("https://192.168.1.5", "https://10.0.1.5"),  # IP literals are compared whole, not by their last two parts
+        ("https://app.one.com.", "https://api.two.com."),  # a trailing dot must not collapse the sites onto "com."
+    ],
+)
+def test_distinct_sites_in_edge_forms_warn(frontend: str, api: str) -> None:
+    assert [m.id for m in _messages(FRONTEND_BASE_URL=frontend, BASE_URL=api)] == [
+        checks.CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID
+    ]
+
+
+@pytest.mark.parametrize(
+    ("frontend", "api"),
+    [("https://10.0.1.5", "https://10.0.1.5:8443"), ("https://app.example.com.", "https://api.example.com")],
+)
+def test_same_site_in_edge_forms_is_silent(frontend: str, api: str) -> None:
+    assert _messages(FRONTEND_BASE_URL=frontend, BASE_URL=api) == []
+
+
 def test_configured_apex_makes_co_uk_subdomains_same_site() -> None:
     assert (
         _messages(

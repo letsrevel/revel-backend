@@ -222,6 +222,12 @@ def _registrable_domain(host: str) -> str:
     for apex in apexes:
         if host == apex or host.endswith(f".{apex}"):
             return apex
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return host  # an IP literal is its own site: never split it into labels
     # ponytail: naive last-two-labels rule, wrong under multi-part public suffixes (a.co.uk gives co.uk).
     # Operators set PLATFORM_APEX_DOMAINS for those. Upgrade path: a public suffix list (e.g. tldextract).
     return ".".join(host.split(".")[-2:])
@@ -247,8 +253,9 @@ def check_custom_domain_sso_same_site(app_configs: t.Any, **kwargs: t.Any) -> li
         return []
     frontend_url = str(settings.FRONTEND_BASE_URL or "").strip()
     api_url = str(settings.BASE_URL or "").strip()
-    frontend_host = _idna(_host(frontend_url))
-    api_host = _idna(_host(api_url))
+    # A trailing dot (fully qualified form) names the same site; drop it so it cannot collapse labels.
+    frontend_host = _idna(_host(frontend_url).rstrip("."))
+    api_host = _idna(_host(api_url).rstrip("."))
     if not frontend_host or not api_host:
         return []  # check_deploy_urls already reports bad URLs
     same_site = urlsplit(frontend_url).scheme.lower() == urlsplit(api_url).scheme.lower() and _registrable_domain(
