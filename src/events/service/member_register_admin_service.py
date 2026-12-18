@@ -19,6 +19,7 @@ from accounts.models import RevelUser
 from events.models import (
     MembershipRecord,
     MembershipRecordEndedReason,
+    MembershipSubscription,
     MembershipTier,
     Organization,
     OrganizationMember,
@@ -188,9 +189,13 @@ def end_record(
     if reason not in END_REASONS:
         raise HttpError(400, str(_("Reason must be 'cancelled' or 'removed'.")))
     member = _live_access_row(record)
+    held: list[MembershipSubscription] | None = None
     if record.user_id is None:
-        member_register_subscriptions.lock_record_subscriptions(record.pk)  # subscription before record (#1874)
+        held = member_register_subscriptions.lock_record_subscriptions(record.pk)  # subscription before record (#1874)
     record = _lock_after_member_check(record)
+    if held is not None:
+        # A creator that committed before the record lock is not in ``held``: answer 409 rather than lock it late.
+        member_register_subscriptions.reread_accountless(held, record.pk)
     if record.valid_until is not None:
         raise HttpError(409, str(_("This membership has already ended.")))
     now = timezone.now()
@@ -219,12 +224,13 @@ def end_record(
 @transaction.atomic
 def delete_record(record: MembershipRecord) -> None:
     """Hard-delete a register entry, unless it is the open record of a live member."""
-    member_register_subscriptions.lock_all_record_subscriptions(record.pk)  # subscription first (#1874)
+    held = member_register_subscriptions.lock_all_record_subscriptions(record.pk)  # subscription first (#1874)
     if _live_access_row(record) is not None:
         raise HttpError(
             409, str(_("Remove the member from the organization before deleting their open register entry."))
         )
     locked = _lock_after_member_check(record)
+    member_register_subscriptions.reread_accountless(held, locked.pk)  # a late row answers 409, never locked late
     if locked.absorbed_records.exists():
         # Deleting the survivor would SET_NULL ``merged_into`` and resurrect the absorbed entries as live ones.
         raise HttpError(409, str(_("Unlink the entries merged into this one before deleting it.")))

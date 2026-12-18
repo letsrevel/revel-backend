@@ -177,3 +177,32 @@ def test_session_staff_sees_and_searches_register(
     detail = organization_owner_client.get(urls["detail"]).json()
     assert detail["record_id"] == str(accountless.record_id)
     assert detail["user_email"] == ENTRY_EMAIL
+
+
+def test_app_token_hides_record_id_of_a_linked_row_session_keeps_it(
+    app_client: Client,
+    organization_owner_client: Client,
+    organization: Organization,
+    plan: MembershipSubscriptionPlan,
+    revel_user_factory: RevelUserFactory,
+) -> None:
+    """``record_id`` is null for every app-token read, even when the row moved to an account (#1874)."""
+    record = MembershipRecord.objects.create(
+        organization=organization,
+        full_name=ENTRY_NAME,
+        email=ENTRY_EMAIL,
+        valid_from=timezone.now() - dt.timedelta(days=1),
+        source=MembershipRecord.Source.MANUAL,
+    )
+    linked, _ = _sub(organization, plan, user=revel_user_factory(email="linked@example.com"), record=record)
+    urls = _urls(organization, linked)
+
+    for client, expected in ((app_client, None), (organization_owner_client, str(record.pk))):
+        listing = client.get(urls["list"])
+        detail = client.get(urls["detail"])
+        ledger = client.get(urls["ledger"])
+        assert listing.status_code == detail.status_code == ledger.status_code == 200
+        row = _by_sub(listing.json()["results"], "id", linked)
+        pay = _by_sub(ledger.json()["results"], "subscription_id", linked)
+        assert row["record_id"] == detail.json()["record_id"] == pay["record_id"] == expected
+        assert row["user_email"] == "linked@example.com"  # the account's own email is unchanged

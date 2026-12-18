@@ -184,6 +184,19 @@ def _lock_survivor_account(survivor: MembershipRecord) -> None:
         RevelUser.objects.select_for_update(no_key=True).filter(pk=survivor.user_id).first()
 
 
+def _check_merge_state(survivor: MembershipRecord, absorbed: MembershipRecord, locked_user_id: UUID | None) -> None:
+    """Check the locked entries of a merge. ``locked_user_id`` is the survivor account the locks covered."""
+    if survivor.user_id != locked_user_id:
+        # A link of the survivor committed after the unlocked read: its account is not locked. Retry.
+        raise member_register_subscriptions.entry_changed_error()
+    if survivor.merged_into_id is not None or absorbed.merged_into_id is not None:
+        raise HttpError(400, str(_("A merged register entry cannot be merged again.")))
+    if absorbed.absorbed_records.exists():
+        raise HttpError(400, str(_("An entry that has absorbed other entries cannot be merged; unlink them first.")))
+    if absorbed.user_id is not None:
+        raise HttpError(400, str(_("Only an entry without an account can be merged into another entry.")))
+
+
 def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> MembershipRecord:
     """Merge the account-less ``absorbed`` entry into ``survivor`` (same org, distinct, neither merged).
 
@@ -202,6 +215,7 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
     if survivor.organization_id != absorbed.organization_id:
         raise HttpError(400, str(_("Register entries must belong to the same organization.")))
     with transaction.atomic():
+        locked_user_id = survivor.user_id  # the account the locks below cover
         _lock_survivor_account(survivor)
         # Subscriptions before members and records.
         # One pk-ordered statement over both entries, so merge(A, B) and merge(B, A) cannot lock in opposite order.
@@ -211,14 +225,7 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
         _lock_members(survivor.organization_id, [survivor.user_id])
         locked = _lock_records(survivor.pk, absorbed.pk)
         survivor, absorbed = locked[survivor.pk], locked[absorbed.pk]
-        if survivor.merged_into_id is not None or absorbed.merged_into_id is not None:
-            raise HttpError(400, str(_("A merged register entry cannot be merged again.")))
-        if absorbed.absorbed_records.exists():
-            raise HttpError(
-                400, str(_("An entry that has absorbed other entries cannot be merged; unlink them first."))
-            )
-        if absorbed.user_id is not None:
-            raise HttpError(400, str(_("Only an entry without an account can be merged into another entry.")))
+        _check_merge_state(survivor, absorbed, locked_user_id)
 
         if _is_open_standard(absorbed):
             if not _is_open_standard(survivor):
@@ -252,8 +259,11 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
         return survivor
 
 
-def _lock_unlink_subscriptions(record: MembershipRecord, account_id: UUID | None) -> None:
-    """Lock the subscriptions an unlink can touch; a linked survivor also locks the rows its merges moved (#1874)."""
+def _lock_unlink_subscriptions(record: MembershipRecord, account_id: UUID | None) -> set[UUID]:
+    """Lock the subscriptions an unlink can touch; a linked survivor also locks the rows its merges moved (#1874).
+
+    Returns the ids of the absorbed entries whose rows were locked.
+    """
     absorbed_ids = (
         list(MembershipRecord.objects.filter(merged_into=record.pk).values_list("pk", flat=True))
         if record.user_id is not None
@@ -263,6 +273,29 @@ def _lock_unlink_subscriptions(record: MembershipRecord, account_id: UUID | None
         member_register_subscriptions.lock_record_subscriptions(record.pk, account_id, absorbed_ids)
     else:
         member_register_subscriptions.lock_record_subscriptions(record.pk, account_id)
+    return set(absorbed_ids)
+
+
+def _refuse_if_unlink_is_stale(
+    record: MembershipRecord,
+    current: MembershipRecord,
+    locked: dict[UUID, MembershipRecord],
+    account_id: UUID | None,
+    locked_absorbed_ids: set[UUID],
+) -> None:
+    """Answer 409 when the entry changed between the unlocked reads and the record lock (#1874).
+
+    The subscription, account and member locks covered what ``record`` showed. Something else that appeared since
+    cannot be locked now without breaking the order user -> subscription -> member -> record: retry instead.
+    """
+    stale = current.merged_into_id != record.merged_into_id
+    if not stale and current.merged_into_id is not None:
+        stale = locked[current.merged_into_id].user_id != account_id  # the survivor's account was linked since
+    if not stale and current.user_id is not None:
+        absorbed_now = set(MembershipRecord.objects.filter(merged_into=current).values_list("pk", flat=True))
+        stale = absorbed_now != locked_absorbed_ids  # an entry was merged into the linked survivor since
+    if stale:
+        raise member_register_subscriptions.entry_changed_error()
 
 
 def unlink_record(record: MembershipRecord) -> MembershipRecord:
@@ -282,16 +315,15 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
             account_id = (
                 MembershipRecord.objects.filter(pk=record.merged_into_id).values_list("user_id", flat=True).first()
             )
-        _lock_unlink_subscriptions(record, account_id)
+        locked_absorbed_ids = _lock_unlink_subscriptions(record, account_id)
         _lock_members(record.organization_id, [account_id])
         locked = _lock_records(record.pk, record.merged_into_id)
         current = locked[record.pk]
         if current.user_id != record.user_id:
             raise HttpError(409, str(_("This register entry was just linked to an account; reload it and try again.")))
+        _refuse_if_unlink_is_stale(record, current, locked, account_id, locked_absorbed_ids)
         if current.merged_into_id is not None:
-            survivor = (
-                locked.get(current.merged_into_id) or _lock_records(current.merged_into_id)[current.merged_into_id]
-            )
+            survivor = locked[current.merged_into_id]
             others = list(
                 MembershipRecord.objects.filter(merged_into=survivor)
                 .exclude(pk=current.pk)

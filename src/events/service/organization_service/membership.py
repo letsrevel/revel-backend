@@ -235,7 +235,9 @@ def _link_register_entry_to_applicant(
 ) -> None:
     """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record."""
     applicant = membership_request.user
-    # Subscriptions first (#1874), then member before record: the same lock order as the register mirror.
+    # User -> subscriptions -> member -> record (#1874): the account first, as ``link_record`` does, so a subscribe
+    # for the applicant (it holds this row while it inserts) is serialized with the transfer below.
+    RevelUser.objects.select_for_update(no_key=True).filter(pk=applicant.pk).first()
     first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
     list(
         OrganizationMember.objects.select_for_update(of=("self",)).filter(

@@ -33,14 +33,19 @@ from .subscription_plan import MemberPlanSchema, PlanSchema, PublicPlanSchema
 from .ticket import Currencies
 
 
+def _request_uses_app_token(context: t.Any) -> bool:
+    """Whether the request in ``context`` is authenticated with an OAuth app token (no request: False)."""
+    request = context.get("request") if context else None
+    return request_uses_app_token(request)
+
+
 def _hides_register_identity(sub: MembershipSubscription, context: t.Any) -> bool:
     """Whether the register entry's identity must be hidden: account-less row seen through an app token.
 
     The member register is session-only, so an app token sees the row (money and counts stay
     correct) but not the entry's name, email or id. A schema built without a request is never redacted.
     """
-    request = context.get("request") if context else None
-    return sub.user is None and request_uses_app_token(request)
+    return sub.user is None and _request_uses_app_token(context)
 
 
 def _subscriber_email(sub: MembershipSubscription, context: t.Any = None) -> str | None:
@@ -397,10 +402,8 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
 
     @staticmethod
     def resolve_record_id(obj: MembershipPayment, context: t.Any) -> UUID | None:
-        """Return the member-register entry the subscription belongs to (``None`` when redacted for app tokens)."""
-        if _hides_register_identity(obj.subscription, context):
-            return None
-        return obj.subscription.record_id
+        """Return the member-register entry the subscription belongs to (``None`` for app tokens, linked or not)."""
+        return None if _request_uses_app_token(context) else obj.subscription.record_id
 
     @staticmethod
     def resolve_user_email(obj: MembershipPayment, context: t.Any) -> str | None:
@@ -643,8 +646,8 @@ class SubscriptionSchema(_BaseSubscriptionSchema):
 
     @staticmethod
     def resolve_record_id(obj: MembershipSubscription, context: t.Any) -> UUID | None:
-        """Register entry id (``None`` for an account-less row seen through an app token)."""
-        return None if _hides_register_identity(obj, context) else obj.record_id
+        """Register entry id (``None`` for every app-token read, linked or not)."""
+        return None if _request_uses_app_token(context) else obj.record_id
 
     @staticmethod
     def resolve_plan(obj: MembershipSubscription) -> MembershipSubscriptionPlan:

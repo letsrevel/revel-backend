@@ -28,7 +28,13 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from common.utils import get_or_create_with_race_protection
-from events.models import MembershipRecord, MembershipRecordLinkMethod, Organization, OrganizationMember
+from events.models import (
+    MembershipRecord,
+    MembershipRecordLinkMethod,
+    MembershipSubscription,
+    Organization,
+    OrganizationMember,
+)
 from events.service import blacklist_service, member_register_subscriptions
 from events.service.invite_budget import charge_cold_invite_budget, raise_over_budget, reserve_cold_invite_budget
 from events.service.user_note_transfer import transfer_record_note
@@ -251,6 +257,10 @@ def adopt_unlinked_record(member: OrganizationMember) -> MembershipRecord | None
         .first()
     )
     if record is None:
+        return None
+    # The exclude above runs on the statement snapshot: a creator that held the entry lock while it inserted is
+    # invisible to it (the lock wait does not re-evaluate the subquery). A fresh statement sees the committed row.
+    if MembershipSubscription.objects.owned_by_record(record.pk).exists():
         return None
     record.user = user
     record.invite_token = None

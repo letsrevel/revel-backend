@@ -605,7 +605,13 @@ def _cancel_locked_application(application: OrganizationMembershipRequest) -> Or
     }:
         return application
     subscription = application.subscription
-    if subscription is not None and not subscription.is_terminal and is_never_paid_offline(subscription):
+    if (
+        subscription is not None
+        # A row that moved to another owner or back to a register entry (#1874) is not this applicant's to cancel.
+        and subscription.user_id == application.user_id
+        and not subscription.is_terminal
+        and is_never_paid_offline(subscription)
+    ):
         subscription_lifecycle.cancel_subscription(subscription, immediate=True)
     application.status = OrganizationMembershipRequest.Status.CANCELLED
     application.save(update_fields=["status", "updated_at"])

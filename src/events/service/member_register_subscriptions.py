@@ -166,6 +166,10 @@ def _save_owner(
 
     ``record`` also re-points the origin entry.
     """
+    if user is None:
+        # A hand-back: the former owner's applications no longer point at the row, so a cancel or a payment
+        # on it cannot reach them (status stays as it is). The subscription lock is already held.
+        sub.originating_application.update(subscription=None)
     sub.user = user
     sub.held_member = held_member
     fields = ["user", "held_member", "updated_at"]

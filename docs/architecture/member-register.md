@@ -130,7 +130,8 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   account-less subscription of the entry has any payment row, voided ones too; otherwise those subscriptions are
   deleted and moved ones lose their origin pointer.
 - **App tokens.** An app-token (OAuth) view of the subscription list, detail and payment ledger keeps rows without
-  an account, but the entry's name, email and `record_id` are null. Money and counts stay correct. The register
+  an account, but the entry's name and email are null for those rows. `record_id` is null on every app-token
+  subscription and payment read, linked or not: an app has no use for a register entry id. Money and counts stay correct. The register
   search fields (`record__full_name`, `record__email`) apply only to session auth, so a search cannot probe the
   register. The check is `common.authentication.request_uses_app_token`.
 - **Account erasure.** Before the account is deleted, the subscriptions that came from a register entry go back

@@ -501,6 +501,29 @@ class TestHandedBackBetweenReadAndLock:
         assert stamp_at_send == [None]
         assert MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for == end
 
+    def test_reminder_is_checked_and_sent_while_the_row_is_locked(
+        self, owned: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        """A hand-back holds the row lock, so the owner cannot change between the check and the send."""
+        end = timezone.now() + datetime.timedelta(days=REMINDER_DAYS)
+        sub = owned(current_period_start=end - datetime.timedelta(days=30), current_period_end=end)
+        seen: dict[str, t.Any] = {}
+
+        def at_send(*args: t.Any, **kwargs: t.Any) -> None:
+            seen["locked_before_send"] = any(
+                "FOR UPDATE" in q["sql"] and 'FROM "events_membershipsubscription"' in q["sql"]
+                for q in ctx.captured_queries
+            )
+            seen["in_savepoint"] = len(connection.savepoint_ids) > 0
+
+        with CaptureQueriesContext(connection) as ctx:
+            with patch("notifications.signals.notification_requested.send", side_effect=at_send):
+                result = send_subscription_renewal_reminders()
+
+        assert result["sent"] == 1
+        assert seen == {"locked_before_send": True, "in_savepoint": True}
+        assert MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for == end
+
     def test_cancel_of_a_row_that_left_the_caller_is_404(self, owned: t.Callable[..., MembershipSubscription]) -> None:
         sub = owned(current_period_end=timezone.now() + datetime.timedelta(days=5))
         stale = MembershipSubscription.objects.get(pk=sub.pk)
