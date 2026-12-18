@@ -258,6 +258,10 @@ def start_online_subscription(
     org = plan.tier.organization
     require_stripe_connected(org)
 
+    # Lock order user -> subscription (as ``link_record`` and ``create_subscription``): the account row comes before
+    # the PENDING-row lock in ``_maybe_resume_pending_checkout``; ``create_subscription`` then re-takes it as a no-op.
+    RevelUser.objects.select_for_update(no_key=True).filter(pk=user.pk).first()
+
     # Abandoned-checkout recovery: a PENDING row from an abandoned redirect
     # would otherwise trip create_subscription's duplicate-active check and
     # lock the user out until the session expires on Stripe's side.

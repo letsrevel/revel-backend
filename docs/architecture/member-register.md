@@ -118,7 +118,9 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   the link is refused as a duplicate (`duplicate_claimant`) and nothing moves. `adopt_unlinked_record` never
   adopts an entry that owns a subscription. Lock order: user, subscription, member, record.
 - **Unlink.** Subscriptions that came from the entry go back to it (live and terminal) before the account's
-  member is cancelled. An un-merge from a survivor that has an account hands them back too.
+  member is cancelled. Unlinking a linked survivor also gives the survivor itself the subscriptions that came
+  from entries merged into it (they stay live, now without an account). An un-merge from a survivor that has an
+  account hands them back too.
 - **Merge into an entry on another tier.** A merge is refused (400) when the entry's live subscription is on
   another tier than the surviving entry.
 - **Merge into an entry without an account.** The subscriptions follow the survivor (both live is a 400). An

@@ -235,6 +235,19 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
         return survivor
 
 
+def _lock_unlink_subscriptions(record: MembershipRecord, account_id: UUID | None) -> None:
+    """Lock the subscriptions an unlink can touch; a linked survivor also locks the rows its merges moved (#1874)."""
+    absorbed_ids = (
+        list(MembershipRecord.objects.filter(merged_into=record.pk).values_list("pk", flat=True))
+        if record.user_id is not None
+        else []
+    )
+    if absorbed_ids:
+        member_register_subscriptions.lock_record_subscriptions(record.pk, account_id, absorbed_ids)
+    else:
+        member_register_subscriptions.lock_record_subscriptions(record.pk, account_id)
+
+
 def unlink_record(record: MembershipRecord) -> MembershipRecord:
     """Reverse a merge or a link.
 
@@ -252,7 +265,7 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
             account_id = (
                 MembershipRecord.objects.filter(pk=record.merged_into_id).values_list("user_id", flat=True).first()
             )
-        member_register_subscriptions.lock_record_subscriptions(record.pk, account_id)
+        _lock_unlink_subscriptions(record, account_id)
         _lock_members(record.organization_id, [account_id])
         locked = _lock_records(record.pk, record.merged_into_id)
         current = locked[record.pk]
@@ -298,6 +311,7 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
         current.save(update_fields=["user", "linked_via", "linked_at", "updated_at"])
         # Before the member cancel below: the subscriptions that came from this entry go back to it (#1874).
         member_register_subscriptions.hand_back_to_record(current, user_id)
+        member_register_subscriptions.hand_back_absorbed_to_survivor(current, user_id)
         if was_open_standard:
             member = (
                 visible_memberships()

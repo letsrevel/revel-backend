@@ -459,6 +459,61 @@ class TestUnlink:
         assert OrganizationMember.objects.get(organization=organization, user=account).status == Status.ACTIVE
 
 
+class TestUnlinkLinkedSurvivor:
+    """Unlinking a linked survivor gives it the subscriptions that merges moved to its account."""
+
+    @pytest.fixture
+    def survivor(
+        self, organization: Organization, account: RevelUser, link_tier: MembershipTier, make_record: RecordFactory
+    ) -> MembershipRecord:
+        record = make_record(user=account, full_name="Survivor", email="acct@example.com")
+        OrganizationMember.objects.create(organization=organization, user=account, tier=link_tier, status=Status.ACTIVE)
+        return record
+
+    def test_absorbed_entry_subscription_goes_to_the_survivor(
+        self,
+        survivor: MembershipRecord,
+        account: RevelUser,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+    ) -> None:
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        sub = make_sub(absorbed, status=SubStatus.ACTIVE)
+        payment = _pay(sub)
+        merge_records(survivor, absorbed)
+        sub.refresh_from_db()
+        assert sub.user_id == account.pk and sub.record_id == absorbed.pk
+
+        unlink_record(MembershipRecord.objects.get(pk=survivor.pk))
+
+        sub = MembershipSubscription.objects.get(pk=sub.pk)
+        assert sub.user_id is None and sub.record_id == survivor.pk
+        assert sub.status == SubStatus.ACTIVE  # the member cancel did not see it
+        assert list(sub.payments.values_list("pk", flat=True)) == [payment.pk]
+        payment.refresh_from_db()
+        assert payment.status == MembershipPayment.PaymentStatus.SUCCEEDED
+
+    def test_two_live_subscriptions_on_the_survivor_is_409(
+        self,
+        survivor: MembershipRecord,
+        account: RevelUser,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+    ) -> None:
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        absorbed_sub = make_sub(absorbed, status=SubStatus.ACTIVE)
+        merge_records(survivor, absorbed)
+        # Not reachable through the services (a link refuses the collision); forced to prove the guard.
+        make_sub(survivor, status=SubStatus.ACTIVE)
+
+        with pytest.raises(HttpError) as exc:
+            unlink_record(MembershipRecord.objects.get(pk=survivor.pk))
+
+        assert exc.value.status_code == 409
+        absorbed_sub.refresh_from_db()
+        assert absorbed_sub.user_id == account.pk  # the 409 rolled everything back
+
+
 # --------------------------------------------------------------------------------------- end / update / delete
 
 

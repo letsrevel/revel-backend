@@ -9,6 +9,7 @@ Lock order everywhere: user -> subscription -> member -> record. Never lock "the
 with ``user_id=None``: that value matches every account-less row of every entry.
 """
 
+import typing as t
 from datetime import datetime
 from uuid import UUID
 
@@ -40,16 +41,19 @@ def hand_back_on_erasure() -> bool:
     return True
 
 
-def lock_record_subscriptions(record_id: UUID, user_id: UUID | None = None) -> list[MembershipSubscription]:
+def lock_record_subscriptions(
+    record_id: UUID, user_id: UUID | None = None, absorbed_ids: t.Sequence[UUID] = ()
+) -> list[MembershipSubscription]:
     """Lock, in pk order, the subscriptions that a link, merge, unlink or end of ``record_id`` can touch.
 
     That is every account-less subscription of the entry (live and terminal), and, when ``user_id`` is given,
     the entry-origin rows of that user (``record=record_id``, any status) and the user's live subscriptions
-    in the entry's organization. Call it right after the user lock and before the member and record locks.
+    in the entry's organization. ``absorbed_ids`` adds the rows of ``user_id`` that came from those entries (the
+    entries merged into ``record_id``). Call it right after the user lock and before the member and record locks.
     """
     scope = Q(user__isnull=True, record_id=record_id)
     if user_id is not None:
-        scope |= Q(user_id=user_id, record_id=record_id)
+        scope |= Q(user_id=user_id, record_id__in=[record_id, *absorbed_ids])
         # A separate plain read (not a subquery), so no register table shows up inside the locking statement.
         organization_id = (
             MembershipRecord.objects.filter(pk=record_id).values_list("organization_id", flat=True).first()
@@ -95,15 +99,28 @@ def raise_if_collides(record: MembershipRecord, user: RevelUser) -> None:
         )
 
 
-def _save_owner(sub: MembershipSubscription, *, user: RevelUser | None, held_member: bool | None) -> None:
-    """Change the owner of ``sub`` through ``save`` (history is recorded) without touching any member."""
+def _save_owner(
+    sub: MembershipSubscription,
+    *,
+    user: RevelUser | None,
+    held_member: bool | None,
+    record: MembershipRecord | None = None,
+) -> None:
+    """Change the owner of ``sub`` through ``save`` (history is recorded) without touching any member.
+
+    ``record`` also re-points the origin entry.
+    """
     sub.user = user
     sub.held_member = held_member
+    fields = ["user", "held_member", "updated_at"]
+    if record is not None:
+        sub.record = record
+        fields.append("record")
     # Read by ``sync_member_from_subscription``: a moved terminal paid row would cancel the member the link
     # just activated.
     sub._skip_member_sync = True  # type: ignore[attr-defined]
     try:
-        sub.save(update_fields=["user", "held_member", "updated_at"])
+        sub.save(update_fields=fields)
     finally:
         del sub._skip_member_sync  # type: ignore[attr-defined]
 
@@ -132,6 +149,24 @@ def hand_back_to_record(record: MembershipRecord, user_id: UUID) -> int:
         raise HttpError(409, str(_("This register entry would own two live subscriptions; cancel one first.")))
     for sub in owned:
         _save_owner(sub, user=None, held_member=sub.held_member)
+    return len(owned)
+
+
+def hand_back_absorbed_to_survivor(survivor: MembershipRecord, user_id: UUID) -> int:
+    """Unlink of a linked survivor: the subscriptions that merges moved to its account go to the survivor itself.
+
+    Rows of ``user_id`` whose origin is an entry merged into ``survivor`` become account-less and are re-pointed
+    to ``survivor`` (``record=survivor``), as a merge into an account-less survivor does. Call it after the
+    survivor lost its account and after :func:`hand_back_to_record`, with the rows locked (see
+    :func:`lock_record_subscriptions`). Answers 409 when the survivor would own two live subscriptions.
+    """
+    absorbed_ids = list(MembershipRecord.objects.filter(merged_into=survivor).values_list("pk", flat=True))
+    owned = list(MembershipSubscription.objects.filter(record_id__in=absorbed_ids, user_id=user_id).order_by("pk"))
+    live = [s for s in owned if not s.is_terminal]
+    if len(live) > 1 or (live and accountless_live(survivor.pk) is not None):
+        raise HttpError(409, str(_("This register entry would own two live subscriptions; cancel one first.")))
+    for sub in owned:
+        _save_owner(sub, user=None, held_member=sub.held_member, record=survivor)
     return len(owned)
 
 

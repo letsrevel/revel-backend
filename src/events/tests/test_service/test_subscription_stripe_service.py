@@ -1,5 +1,6 @@
 """Tests for the Stripe-backed membership subscription service (Phase 2)."""
 
+import re
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
@@ -7,6 +8,8 @@ from unittest import mock
 
 import pytest
 import stripe
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -369,6 +372,36 @@ class TestStartOnlineSubscription:
         assert subscription.pk == pending.pk
         assert checkout_url == "https://checkout.stripe.com/c/pay/cs_pending"
         assert MembershipSubscription.objects.filter(user=subscriber, organization=stripe_org).count() == 1
+
+    @mock.patch("events.service.subscription.stripe.checkout.stripe.checkout.Session.retrieve")
+    def test_account_row_is_locked_before_the_pending_subscription(
+        self,
+        mock_retrieve: mock.Mock,
+        stripe_org: Organization,
+        online_plan: MembershipSubscriptionPlan,
+        subscriber: RevelUser,
+    ) -> None:
+        """Lock order user -> subscription: the resume path must not lock the PENDING row before the account."""
+        MembershipSubscription.objects.create(
+            user=subscriber,
+            plan=online_plan,
+            organization=stripe_org,
+            status=MembershipSubscription.SubscriptionStatus.PENDING,
+            stripe_checkout_session_id="cs_pending",
+        )
+        mock_retrieve.return_value = mock.MagicMock(id="cs_pending", status="open", url="https://x.test/cs_pending")
+
+        with CaptureQueriesContext(connection) as queries:
+            subscription_stripe_checkout.start_online_subscription(online_plan, subscriber)
+
+        locks = [
+            q["sql"]
+            for q in queries.captured_queries
+            if re.search(r"FOR (NO KEY )?UPDATE", q["sql"]) and q["sql"].startswith("SELECT")
+        ]
+        assert re.search(r'FROM "accounts_reveluser".* FOR NO KEY UPDATE', locks[0]), locks[0]
+        first_sub = next(i for i, sql in enumerate(locks) if re.search(r'FROM "events_membershipsubscription"', sql))
+        assert first_sub > 0
 
     @mock.patch("events.service.subscription.stripe.checkout.stripe.checkout.Session.create")
     @mock.patch("events.service.subscription.stripe.checkout.stripe.checkout.Session.retrieve")
