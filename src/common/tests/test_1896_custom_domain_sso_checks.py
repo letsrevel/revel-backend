@@ -53,6 +53,15 @@ def test_not_same_site_is_a_warning(frontend: str, api: str) -> None:
     assert "SameSite=Lax" in (messages[0].hint or "")
 
 
+@pytest.mark.parametrize("bad", ["com", "", "  ", "-bad-.com", "a..com"])
+def test_malformed_apex_entries_are_ignored(bad: str) -> None:
+    """A malformed entry (e.g. a bare public suffix) must not make two different sites look the same."""
+    messages = _messages(
+        PLATFORM_APEX_DOMAINS=(bad,), FRONTEND_BASE_URL="https://app.example.com", BASE_URL="https://api.other.com"
+    )
+    assert [m.id for m in messages] == [checks.CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID]
+
+
 def test_configured_apex_makes_co_uk_subdomains_same_site() -> None:
     assert (
         _messages(

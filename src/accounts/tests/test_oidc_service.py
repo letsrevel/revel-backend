@@ -242,7 +242,8 @@ def test_begin_login_refuses_a_malformed_binding_before_any_work(providers: None
 
 
 @pytest.mark.django_db
-def test_login_error_url_picks_the_host_origin(providers: None) -> None:
+def test_login_error_url_picks_the_host_origin(providers: None, settings: t.Any) -> None:
+    settings.CUSTOM_DOMAIN_URL_TEMPLATE = "https://{hostname}"
     with patch.object(tenant_service, "active_tenant_host", side_effect=lambda h: h if h == "a.example.com" else None):
         assert oidc.login_error_url("state", "a.example.com") == "https://a.example.com/login?error=oidc_state"
         assert oidc.login_error_url("state", "b.example.com") == f"{oidc.frontend_base_url()}/login?error=oidc_state"
@@ -604,8 +605,9 @@ def test_provider_display_name(providers: None) -> None:
         ("no_email", False),
     ],
 )
-def test_login_error_url_sends_only_flow_codes_to_the_tenant(code: str, to_tenant: bool) -> None:
+def test_login_error_url_sends_only_flow_codes_to_the_tenant(code: str, to_tenant: bool, settings: t.Any) -> None:
     """Account-state codes never go to a custom domain, whose DNS the organization controls."""
+    settings.CUSTOM_DOMAIN_URL_TEMPLATE = "https://{hostname}"
     with (
         patch("events.service.tenant_service.active_tenant_host", return_value="events.example.org"),
         patch.object(oidc, "frontend_base_url", return_value="https://app.example.test"),

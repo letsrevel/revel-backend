@@ -695,8 +695,23 @@ def test_start_sets_the_return_host_cookie_only_for_an_active_host(client: Clien
     assert _start(client, host="unknown.example.org").cookies["oidc_return_host"]["max-age"] == 0
 
 
-def _denied_callback(client: Client) -> t.Any:
-    return client.get(reverse("api:oidc_callback", kwargs={"provider": "google"}), {"error": "access_denied"})
+def _denied_callback(client: Client, state: str | None = None) -> t.Any:
+    """The IdP's error redirect. It echoes the ``state`` of the attempt (the one in the cookie by default)."""
+    cookie = client.cookies.get("oidc_state")
+    params = {"error": "access_denied", "state": state if state is not None else (cookie.value if cookie else "")}
+    return client.get(reverse("api:oidc_callback", kwargs={"provider": "google"}), params)
+
+
+def test_callback_failure_of_another_attempt_lands_on_platform_login(
+    client: Client, domain: OrganizationDomain
+) -> None:
+    """The return-host cookie belongs to the latest start: a callback with another state does not use it."""
+    _start(client)
+
+    response = _denied_callback(client, state="state-of-an-older-attempt")
+
+    assert response["Location"] == f"{PLATFORM}/login?error=oidc_denied"
+    assert response.cookies["oidc_return_host"]["max-age"] == 0
 
 
 def test_callback_failure_with_active_host_cookie_lands_on_tenant_login(

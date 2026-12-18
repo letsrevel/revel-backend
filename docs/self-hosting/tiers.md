@@ -74,7 +74,7 @@ the `telegram` container's `run_telegram_bot` (Celery workers and beat don't):
 | `common.W004` | Warning | `DEFAULT_FROM_EMAIL` is on `letsrevel.io` but `BASE_URL` isn't, so you would be sending as our domain |
 | `common.E002` | Error: `check`/`migrate` fail, the API doesn't start | `CUSTOM_DOMAIN_URL_TEMPLATE` has no `{hostname}`, has stray braces or other placeholders, doesn't start with `http://` or `https://`, or doesn't put `{hostname}` in the host part. Checked even with `DEBUG` on |
 | `common.W005` | Warning | `CUSTOM_DOMAIN_URL_TEMPLATE` is not `https://` (with `DEBUG` off) |
-| `common.W008` | Warning | OIDC providers and `CUSTOM_DOMAIN_CNAME_TARGET` are set, but `FRONTEND_BASE_URL` and `BASE_URL` are not on the same site (same scheme and registrable domain; `PLATFORM_APEX_DOMAINS` if set, else the last two labels). Sign-in on custom domains then fails at the confirm step (with `DEBUG` off) |
+| `common.W008` | Warning | OIDC providers and `CUSTOM_DOMAIN_CNAME_TARGET` are set, but `FRONTEND_BASE_URL` and `BASE_URL` are not on the same site (same scheme and registrable domain; `PLATFORM_APEX_DOMAINS` if set, else the last two labels). Sign-in on custom domains then fails at the confirm step (with `DEBUG` off). Malformed `PLATFORM_APEX_DOMAINS` entries are ignored. The check cannot read `SiteSettings.frontend_base_url`; check it in the admin |
 | `events.W001` | Warning | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` are set but `CUSTOM_DOMAIN_CNAME_TARGET` is empty, so organizers aren't told which CNAME to create |
 | `events.W002` | Warning | `CUSTOM_DOMAIN_CNAME_TARGET` is set but isn't a bare hostname (no scheme, path, port or spaces) |
 

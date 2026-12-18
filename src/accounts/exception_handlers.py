@@ -82,15 +82,19 @@ def handle_oidc_login_error(request: HttpRequest, exc: Exception | t.Type[Except
     login page rather than as a JSON body. Also clears the cookies set by ``/start``.
 
     The login page is the one of the host the sign-in started from, when that host is still an active
-    tenant domain: ``return_host`` on ``/start``, else the ``oidc_return_host`` cookie. Anything else
-    gets the platform login page.
+    tenant domain: ``return_host`` on ``/start``, else the ``oidc_return_host`` cookie when the callback's
+    ``state`` is the one in the state cookie. Anything else gets the platform login page.
     """
     code = t.cast(OIDCLoginError, exc).code
     logger.warning("oidc_login_failed", path=request.path, code=code)
     match = request.resolver_match
+    candidate: str | None = None
     if match is not None and match.url_name == "oidc_start":
         candidate = request.GET.get("return_host")
-    else:
+    elif oidc_service.state_matches_cookie(
+        request.COOKIES.get(oidc_service.OIDC_STATE_COOKIE), request.GET.get("state", "")
+    ):
+        # The cookie belongs to the latest start: use it only for the callback of that same attempt.
         candidate = request.COOKIES.get(oidc_service.OIDC_RETURN_HOST_COOKIE)
     response = HttpResponseRedirect(oidc_service.login_error_url(code, candidate))
     response.delete_cookie(oidc_service.OIDC_STATE_COOKIE, path=oidc_service.OIDC_STATE_COOKIE_PATH)

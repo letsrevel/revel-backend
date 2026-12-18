@@ -9,6 +9,7 @@ No DB access, so the checks run before migrations.
 """
 
 import ipaddress
+import re
 import typing as t
 from urllib.parse import urlsplit
 
@@ -26,6 +27,9 @@ CUSTOM_DOMAIN_URL_TEMPLATE_HTTPS_CHECK_ID = "common.W005"
 UNSUBSCRIBE_KEYS_CHECK_ID = "common.W006"
 SALT_COMMA_CHECK_ID = "common.W007"
 CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID = "common.W008"
+
+# One DNS label (letters, digits, inner hyphens), for validating PLATFORM_APEX_DOMAINS entries.
+_APEX_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 # Hostname used to probe CUSTOM_DOMAIN_URL_TEMPLATE. Distinct so a template that ignores it is obvious.
 _TEMPLATE_PROBE_HOST = "probe-host.example"
@@ -190,13 +194,20 @@ def _registrable_domain(host: str) -> str:
     Returns:
         The configured apex, or the last two labels of ``host``.
     """
+    # Same rule as ``events.utils.hostname.platform_hosts``: malformed entries (a bare suffix such as ``com``,
+    # empty or bad labels) are ignored, so they cannot make two different sites look the same.
     apexes = sorted(
-        (str(apex).strip().lower().rstrip(".") for apex in settings.PLATFORM_APEX_DOMAINS),
+        (
+            apex
+            for entry in settings.PLATFORM_APEX_DOMAINS
+            if (apex := str(entry).strip().lower().rstrip(".")).count(".") >= 1
+            and all(map(_APEX_LABEL_RE.fullmatch, apex.split(".")))
+        ),
         key=len,
         reverse=True,
     )
     for apex in apexes:
-        if apex and (host == apex or host.endswith(f".{apex}")):
+        if host == apex or host.endswith(f".{apex}"):
             return apex
     # ponytail: naive last-two-labels rule, wrong under multi-part public suffixes (a.co.uk gives co.uk).
     # Operators set PLATFORM_APEX_DOMAINS for those. Upgrade path: a public suffix list (e.g. tldextract).
@@ -239,7 +250,8 @@ def check_custom_domain_sso_same_site(app_configs: t.Any, **kwargs: t.Any) -> li
             hint=(
                 "Single sign-on on custom domains needs the platform frontend and the API on the same registrable "
                 "domain and scheme (e.g. https://example.org and https://api.example.org): the confirm step after "
-                "the provider sign-in relies on a SameSite=Lax cookie and answers 401 otherwise."
+                "the provider sign-in relies on a SameSite=Lax cookie and answers 401 otherwise. Also check "
+                "SiteSettings.frontend_base_url in the admin: the confirm page uses it, and this check cannot read it."
             ),
             id=CUSTOM_DOMAIN_SSO_SAME_SITE_CHECK_ID,
         )
