@@ -191,8 +191,10 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
         raise HttpError(400, str(_("Register entries must belong to the same organization.")))
     with transaction.atomic():
         # Subscriptions before members and records (user -> subscription -> member -> record).
-        subs = member_register_subscriptions.lock_record_subscriptions(absorbed.pk, survivor.user_id)
-        member_register_subscriptions.lock_record_subscriptions(survivor.pk)
+        # One pk-ordered statement over both entries, so merge(A, B) and merge(B, A) cannot lock in opposite order.
+        subs = member_register_subscriptions.lock_record_subscriptions(
+            absorbed.pk, survivor.user_id, also_accountless_of=(survivor.pk,)
+        )
         _lock_members(survivor.organization_id, [survivor.user_id])
         locked = _lock_records(survivor.pk, absorbed.pk)
         survivor, absorbed = locked[survivor.pk], locked[absorbed.pk]
@@ -230,6 +232,8 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
                 update_fields=["user", "invite_token", "duplicate_claimant", "linked_via", "linked_at", "updated_at"]
             )
             _transfer_note_to_known_account(absorbed, survivor)
+        # A creator that committed before the record lock is missing from ``subs``: re-read it now.
+        subs = member_register_subscriptions.reread_accountless(subs, absorbed.pk)
         member_register_subscriptions.follow_merge(absorbed, survivor, subs)  # a 400 here rolls the merge back
         logger.info("member_register_merged", survivor_id=str(survivor.pk), absorbed_id=str(absorbed.pk))
         return survivor

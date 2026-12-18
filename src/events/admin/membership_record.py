@@ -50,7 +50,7 @@ class MembershipRecordAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[
             if models.MembershipSubscription.objects.owned_by_record(obj.pk).live().exists():
                 # A live account-less subscription pins the tier and ends with the entry: these edits skip the
                 # service rules that enforce it (#1874).
-                fields.extend(["tier", "valid_until", "ended_reason", "kind", "merged_into"])
+                fields.extend(["organization", "tier", "valid_until", "ended_reason", "kind", "merged_into"])
         return fields
 
     def save_model(self, request: HttpRequest, obj: models.MembershipRecord, form: t.Any, change: bool) -> None:

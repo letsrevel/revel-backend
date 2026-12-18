@@ -11,6 +11,8 @@ is only ever a way *back* from a scheduled cancel, never a way to resurrect a
 terminalized row (that is what revival is for).
 """
 
+from uuid import UUID
+
 import stripe
 import structlog
 from django.db import transaction
@@ -85,7 +87,9 @@ def _assert_membership_allows_renewal(subscription: MembershipSubscription, *, s
 
 
 @transaction.atomic
-def uncancel_subscription(subscription: MembershipSubscription, *, staff: bool = False) -> MembershipSubscription:
+def uncancel_subscription(
+    subscription: MembershipSubscription, *, staff: bool = False, expected_user_id: UUID | None = None
+) -> MembershipSubscription:
     """Clear ``cancel_at_period_end`` so the subscription renews again.
 
     ``staff`` only selects the copy of the suspended-membership 403 (the staff
@@ -106,16 +110,21 @@ def uncancel_subscription(subscription: MembershipSubscription, *, staff: bool =
     locally right away so the caller need not wait for the webhook round-trip.
     An ONLINE row with no Stripe link yet (cancelled while its first checkout
     was still pending) takes the local path, exactly as the cancel side does.
+
+    ``expected_user_id`` (the member-facing caller's id) answers 404 when the locked row no longer belongs to
+    that user, for example after staff unlinked it from the account (#1874).
     """
     # Same lock protocol as cancel/pause/resume: reload under a row lock that is
     # held across the Stripe call, which serializes this mutation against echo
     # webhooks (see docs/engineering-notes.md).
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
-            "plan", "plan__tier", "organization", "record"
-        ),
+            "plan", "plan__tier", "organization"
+        ),  # not "record": the ended-entry guard must read it after the lock
         pk=subscription.pk,
     )
+    if expected_user_id is not None and subscription.user_id != expected_user_id:
+        raise HttpError(404, str(_("Not found.")))
     if subscription.is_terminal:
         raise HttpError(400, str(_("Cannot resume renewal on a cancelled or expired subscription.")))
     if not subscription.cancel_at_period_end:

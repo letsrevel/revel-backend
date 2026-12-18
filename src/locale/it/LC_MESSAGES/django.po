@@ -9865,3 +9865,6 @@ msgstr "Questa voce del registro è terminata; occorre invece aprire un nuovo ab
 
 msgid "The entry's subscription is on another tier than the surviving entry."
 msgstr "L'abbonamento della voce è su un livello diverso da quello della voce superstite."
+
+msgid "The register entry's subscription is on another tier than the approval."
+msgstr "L'abbonamento della voce del registro è su un livello diverso da quello dell'approvazione."

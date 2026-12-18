@@ -42,16 +42,21 @@ def hand_back_on_erasure() -> bool:
 
 
 def lock_record_subscriptions(
-    record_id: UUID, user_id: UUID | None = None, absorbed_ids: t.Sequence[UUID] = ()
+    record_id: UUID,
+    user_id: UUID | None = None,
+    absorbed_ids: t.Sequence[UUID] = (),
+    also_accountless_of: t.Sequence[UUID] = (),
 ) -> list[MembershipSubscription]:
     """Lock, in pk order, the subscriptions that a link, merge, unlink or end of ``record_id`` can touch.
 
     That is every account-less subscription of the entry (live and terminal), and, when ``user_id`` is given,
     the entry-origin rows of that user (``record=record_id``, any status) and the user's live subscriptions
     in the entry's organization. ``absorbed_ids`` adds the rows of ``user_id`` that came from those entries (the
-    entries merged into ``record_id``). Call it right after the user lock and before the member and record locks.
+    entries merged into ``record_id``). ``also_accountless_of`` adds the account-less rows of other entries, so a
+    merge locks both entries in one pk-ordered statement. Call it right after the user lock and before the member and
+    record locks.
     """
-    scope = Q(user__isnull=True, record_id=record_id)
+    scope = Q(user__isnull=True, record_id__in=[record_id, *also_accountless_of])
     if user_id is not None:
         scope |= Q(user_id=user_id, record_id__in=[record_id, *absorbed_ids])
         # A separate plain read (not a subquery), so no register table shows up inside the locking statement.
@@ -63,6 +68,22 @@ def lock_record_subscriptions(
                 status__in=MembershipSubscription.TERMINAL_STATUSES
             )
     return list(MembershipSubscription.objects.select_for_update(of=("self",)).filter(scope).order_by("pk"))
+
+
+def reread_accountless(subs: list[MembershipSubscription], record_id: UUID) -> list[MembershipSubscription]:
+    """Return ``subs`` with the account-less rows of ``record_id`` re-read, after the record lock was taken.
+
+    A creator holds the record lock while it inserts, so after the caller's record lock no new row can appear.
+    A row found now is brand new and no other transaction holds it; lock it here (it comes after the record lock
+    only because it did not exist earlier, as in ``link_record``).
+    """
+    held = {s.pk for s in subs}
+    fresh = list(MembershipSubscription.objects.owned_by_record(record_id).order_by("pk"))
+    new_pks = [s.pk for s in fresh if s.pk not in held]
+    if not new_pks:
+        return subs
+    locked = MembershipSubscription.objects.select_for_update(of=("self",)).filter(pk__in=new_pks).order_by("pk")
+    return [*subs, *locked]
 
 
 def lock_all_record_subscriptions(record_id: UUID) -> list[MembershipSubscription]:
@@ -99,6 +120,19 @@ def raise_if_collides(record: MembershipRecord, user: RevelUser) -> None:
         )
 
 
+def _save_without_member_sync(sub: MembershipSubscription, fields: list[str]) -> None:
+    """Save ``fields`` of ``sub`` (history is recorded) with the member-sync signal switched off.
+
+    Read by ``sync_member_from_subscription``: a moved terminal paid row would cancel the member the link
+    just activated.
+    """
+    sub._skip_member_sync = True  # type: ignore[attr-defined]
+    try:
+        sub.save(update_fields=fields)
+    finally:
+        del sub._skip_member_sync  # type: ignore[attr-defined]
+
+
 def _save_owner(
     sub: MembershipSubscription,
     *,
@@ -116,13 +150,7 @@ def _save_owner(
     if record is not None:
         sub.record = record
         fields.append("record")
-    # Read by ``sync_member_from_subscription``: a moved terminal paid row would cancel the member the link
-    # just activated.
-    sub._skip_member_sync = True  # type: ignore[attr-defined]
-    try:
-        sub.save(update_fields=fields)
-    finally:
-        del sub._skip_member_sync  # type: ignore[attr-defined]
+    _save_without_member_sync(sub, fields)
 
 
 def transfer_to_account(record: MembershipRecord, user: RevelUser, subs: list[MembershipSubscription]) -> int:
@@ -260,7 +288,7 @@ def detach_for_delete(record: MembershipRecord) -> None:
         sub.delete()
     for sub in MembershipSubscription.objects.filter(record=record, user__isnull=False):
         sub.record = None
-        sub.save(update_fields=["record", "updated_at"])
+        _save_without_member_sync(sub, ["record", "updated_at"])
 
 
 def has_account_less_subscription(record_pk: UUID | OuterRef) -> Exists:

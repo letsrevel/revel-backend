@@ -6,6 +6,8 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -247,6 +249,28 @@ class TestLink:
         sub.refresh_from_db()
         assert sub.user_id is None
 
+    def test_applicant_approval_on_another_tier_than_the_subscription_is_refused(
+        self,
+        organization: Organization,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        account: RevelUser,
+    ) -> None:
+        from events.service.organization_service.membership import _link_register_entry_to_applicant
+
+        record = make_record()
+        sub = make_sub(record)
+        other_tier = MembershipTier.objects.create(organization=organization, name="Other Approval Tier")
+        request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
+
+        with pytest.raises(MembershipApprovalRefusedError) as exc:
+            _link_register_entry_to_applicant(record, request, other_tier)
+
+        assert exc.value.code == MembershipApprovalRefusalCode.LINK_UNAVAILABLE
+        sub.refresh_from_db()
+        assert sub.user_id is None
+        assert MembershipRecord.objects.get(pk=record.pk).user_id is None
+
     def test_first_payment_after_link_is_the_normal_flow(
         self,
         organization: Organization,
@@ -345,6 +369,51 @@ class TestMerge:
         assert exc.value.status_code == 400
         sub.refresh_from_db()
         assert sub.record_id == absorbed.pk
+
+    def test_one_locking_statement_covers_both_entries(
+        self,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+    ) -> None:
+        """merge(A, B) and merge(B, A) lock the subscriptions in one pk-ordered statement, never in two."""
+        survivor = make_record(full_name="Survivor", email="s@example.com")
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        make_sub(survivor, status=SubStatus.CANCELLED)
+        make_sub(absorbed, status=SubStatus.CANCELLED)
+
+        with CaptureQueriesContext(connection) as ctx:
+            merge_records(survivor, absorbed)
+
+        sub_locks = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if "FOR UPDATE" in q["sql"] and 'FROM "events_membershipsubscription"' in q["sql"]
+        ]
+        assert len(sub_locks) == 1
+
+    def test_subscription_created_before_the_record_lock_is_seen(
+        self,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+    ) -> None:
+        """A creator that commits between the first read and the record lock is not missed by the merge."""
+        from events.service import member_register_reconciliation as reconciliation
+
+        survivor = make_record(full_name="Survivor", email="s@example.com")
+        absorbed = make_record(full_name="Dup", email="dup@example.com")
+        make_sub(survivor)
+        real_lock = reconciliation._lock_records
+
+        def lock_after_creator(*pks: t.Any) -> t.Any:
+            make_sub(absorbed)  # the creator's insert commits just before the merge gets the record lock
+            return real_lock(*pks)
+
+        with patch.object(reconciliation, "_lock_records", side_effect=lock_after_creator):
+            with pytest.raises(HttpError) as exc:
+                merge_records(survivor, absorbed)
+
+        assert exc.value.status_code == 400  # both entries own a live subscription
+        assert MembershipRecord.objects.get(pk=absorbed.pk).merged_into_id is None
 
     @pytest.mark.parametrize("linked", [True, False])
     def test_survivor_on_another_tier_is_400(
@@ -640,6 +709,28 @@ class TestDelete:
         assert sub.user_id == claimant.pk and sub.record_id is None
         assert MembershipPayment.objects.filter(pk=payment.pk).exists()
 
+    def test_detach_does_not_cancel_a_member_backed_by_another_entry(
+        self,
+        organization: Organization,
+        make_record: RecordFactory,
+        make_sub: t.Callable[..., MembershipSubscription],
+        claimant: RevelUser,
+    ) -> None:
+        """The detach save must not run the member sync: a paid CANCELLED row would cancel the ACTIVE member."""
+        record = make_record(invite_token="tok", valid_from=timezone.now() - 10 * DAY)
+        sub = make_sub(record, status=SubStatus.CANCELLED, cancelled_at=timezone.now())
+        _pay(sub)
+        link_record(record, claimant, token="tok")
+        MembershipRecord.objects.filter(pk=record.pk).update(valid_until=timezone.now(), ended_reason="cancelled")
+        make_record(user=claimant, full_name="Second", email="second@example.com")  # keeps the member ACTIVE
+        assert OrganizationMember.objects.get(organization=organization, user=claimant).status == Status.ACTIVE
+
+        member_register_admin_service.delete_record(MembershipRecord.objects.get(pk=record.pk))
+
+        sub.refresh_from_db()
+        assert sub.record_id is None
+        assert OrganizationMember.objects.get(organization=organization, user=claimant).status == Status.ACTIVE
+
 
 # --------------------------------------------------------------------------------------- erasure
 
@@ -687,7 +778,7 @@ class TestAdminReadonly:
 
         readonly = self._readonly(record)
 
-        assert {"tier", "valid_until", "ended_reason", "kind", "merged_into", "user"} <= set(readonly)
+        assert {"organization", "tier", "valid_until", "ended_reason", "kind", "merged_into", "user"} <= set(readonly)
 
     def test_without_a_live_subscription_the_fields_stay_editable(
         self, make_record: RecordFactory, make_sub: t.Callable[..., MembershipSubscription]
@@ -697,4 +788,4 @@ class TestAdminReadonly:
 
         readonly = self._readonly(record)
 
-        assert not {"tier", "valid_until", "ended_reason", "kind", "merged_into"} & set(readonly)
+        assert not {"organization", "tier", "valid_until", "ended_reason", "kind", "merged_into"} & set(readonly)

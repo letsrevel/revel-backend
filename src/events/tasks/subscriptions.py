@@ -307,13 +307,20 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
         )
         if plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE.value:
             ctx["payment_instructions"] = plan.effective_payment_instructions or ""
-        notification_requested.send(
-            sender=MembershipSubscription,
-            user=sub.user,
-            notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
-            context=ctx,
-        )
-        MembershipSubscription.objects.filter(pk=sub.pk).update(renewal_reminded_for=sub.current_period_end)
+        # The stamp is conditional on the owner: a staff unlink since the snapshot hands the row back to its
+        # register entry, which gets no reminder. A failed send rolls the stamp back.
+        with transaction.atomic():
+            stamped = MembershipSubscription.objects.filter(pk=sub.pk, user_id=sub.user_id).update(
+                renewal_reminded_for=sub.current_period_end
+            )
+            if not stamped:
+                continue
+            notification_requested.send(
+                sender=MembershipSubscription,
+                user=sub.user,
+                notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
+                context=ctx,
+            )
         sent += 1
     logger.info("send_subscription_renewal_reminders_done", sent=sent)
     return SubscriptionReminderCounters(sent=sent)

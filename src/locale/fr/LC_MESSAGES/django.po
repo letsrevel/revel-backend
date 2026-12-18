@@ -9907,3 +9907,6 @@ msgstr "Cette entrée du registre est terminée ; il faut plutôt ouvrir un nouv
 
 msgid "The entry's subscription is on another tier than the surviving entry."
 msgstr "L'abonnement de l'entrée est sur un autre niveau que l'entrée conservée."
+
+msgid "The register entry's subscription is on another tier than the approval."
+msgstr "L'abonnement de l'entrée du registre est sur un autre niveau que l'approbation."

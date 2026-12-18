@@ -1,5 +1,6 @@
 """Guards for account-less subscriptions (#1874): offline only, grants nothing, notifies nobody."""
 
+import contextlib
 import datetime
 import re
 import typing as t
@@ -26,7 +27,7 @@ from events.models import (
 from events.service.subscription import lifecycle as subscription_lifecycle
 from events.service.subscription import notifications, payment_edits
 from events.service.subscription import plans as subscription_plans
-from events.service.subscription.core import record_payment
+from events.service.subscription.core import InitialPayment, record_payment
 from events.tasks import expire_subscriptions_past_grace, send_subscription_renewal_reminders
 from events.tasks.subscriptions import expire_unpaid_offline_subscriptions
 from events.utils.subscription_periods import REMINDER_DAYS
@@ -349,3 +350,135 @@ class TestRefuseAccountless:
         self._assert_refused(lambda: subscription_lifecycle.revive_subscription(accountless))
         self._assert_refused(lambda: subscription_lifecycle.change_plan(accountless, other))
         self._assert_refused(lambda: subscription_lifecycle.staff_change_plan(accountless, other))
+
+
+# ----------------------------------------------------------------------------- races with an unlink (#1874)
+
+
+@contextlib.contextmanager
+def _before_first_row_lock(action: t.Callable[[], None]) -> t.Iterator[None]:
+    """Run ``action`` just before the first ``FOR UPDATE`` statement: another transaction's commit in that gap."""
+    done = False
+
+    def wrapper(execute: t.Any, sql: str, params: t.Any, many: bool, context: t.Any) -> t.Any:
+        nonlocal done
+        if not done and "FOR UPDATE" in sql:
+            done = True
+            action()
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(wrapper):
+        yield
+
+
+@pytest.fixture
+def owned(
+    organization: Organization, plan: MembershipSubscriptionPlan, record: MembershipRecord, django_user_model: t.Any
+) -> t.Callable[..., MembershipSubscription]:
+    """A subscription that moved to an account and keeps the entry as its origin."""
+    holder = django_user_model.objects.create_user(username="holder@example.com", email="holder@example.com")
+
+    def _make(status: str = Status.ACTIVE, **extra: t.Any) -> MembershipSubscription:
+        return MembershipSubscription.objects.create(
+            user=holder, record=record, plan=plan, organization=organization, status=status, **extra
+        )
+
+    return _make
+
+
+def _hand_back(sub: MembershipSubscription) -> None:
+    MembershipSubscription.objects.filter(pk=sub.pk).update(user=None)
+
+
+class TestHandedBackBetweenReadAndLock:
+    def test_membership_loss_cleanup_skips_a_row_handed_back_since_the_id_read(
+        self, organization: Organization, owned: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        sub = owned()
+        assert sub.user is not None
+        with _before_first_row_lock(lambda: _hand_back(sub)):
+            cancelled = subscription_lifecycle.cancel_subscriptions_for_membership_loss(sub.user, organization)
+
+        assert cancelled == 0
+        assert MembershipSubscription.objects.get(pk=sub.pk).status == Status.ACTIVE
+
+    @pytest.mark.parametrize("action", ["pause", "resume", "revive"])
+    def test_pause_resume_revive_refuse_a_row_handed_back_since_the_call_began(
+        self, owned: t.Callable[..., MembershipSubscription], action: str
+    ) -> None:
+        status = {"pause": Status.ACTIVE, "resume": Status.PAUSED, "revive": Status.EXPIRED}[action]
+        sub = owned(status=status, expired_at=timezone.now())
+        stale = MembershipSubscription.objects.get(pk=sub.pk)  # still shows the account
+        assert stale.user is not None
+        holder = stale.user
+        _hand_back(sub)
+        call = getattr(subscription_lifecycle, f"{action}_subscription")
+        kwargs: dict[str, t.Any] = (
+            {"initial_payment": InitialPayment(Decimal("10.00"), "EUR", recorded_by=holder)}
+            if action == "revive"
+            else {}
+        )
+
+        with pytest.raises(HttpError) as exc:
+            call(stale, **kwargs)
+
+        assert exc.value.status_code == 400
+        assert "without an account" in str(exc.value.message)
+        assert MembershipSubscription.objects.get(pk=sub.pk).status == status
+
+    def test_uncancel_reads_the_entry_after_the_lock(self, accountless: MembershipSubscription) -> None:
+        """The locked query must not join the register table: a join keeps the pre-lock snapshot of the entry."""
+        from events.service.subscription import uncancel
+
+        record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        subscription_lifecycle.cancel_subscription(accountless)
+
+        with CaptureQueriesContext(connection) as ctx:
+            uncancel.uncancel_subscription(accountless, staff=True)
+
+        locked = [q["sql"] for q in ctx.captured_queries if "FOR UPDATE" in q["sql"]]
+        assert locked
+        assert all("events_membershiprecord" not in sql for sql in locked)
+
+    def test_uncancel_of_a_row_that_left_the_caller_is_404(
+        self, owned: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        from events.service.subscription import uncancel
+
+        sub = owned(current_period_end=timezone.now() + datetime.timedelta(days=5), cancel_at_period_end=True)
+        stale = MembershipSubscription.objects.get(pk=sub.pk)
+        holder_id = stale.user_id
+        _hand_back(sub)
+
+        with pytest.raises(HttpError) as exc:
+            uncancel.uncancel_subscription(stale, expected_user_id=holder_id)
+
+        assert exc.value.status_code == 404
+        assert MembershipSubscription.objects.get(pk=sub.pk).cancel_at_period_end is True
+
+    def test_uncancel_still_works_for_the_owner(self, owned: t.Callable[..., MembershipSubscription]) -> None:
+        from events.service.subscription import uncancel
+
+        sub = owned(current_period_end=timezone.now() + datetime.timedelta(days=5), cancel_at_period_end=True)
+
+        uncancel.uncancel_subscription(sub, expected_user_id=sub.user_id)
+
+        assert MembershipSubscription.objects.get(pk=sub.pk).cancel_at_period_end is False
+
+    def test_reminder_is_not_sent_for_a_row_handed_back_after_the_snapshot(
+        self, owned: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        end = timezone.now() + datetime.timedelta(days=REMINDER_DAYS)
+        sub = owned(current_period_start=end - datetime.timedelta(days=30), current_period_end=end)
+        real_context = notifications._common_subscription_context
+
+        def hand_back_then_context(row: MembershipSubscription) -> t.Any:
+            _hand_back(sub)  # an unlink commits after the task read its rows
+            return real_context(row)
+
+        with patch.object(notifications, "_common_subscription_context", side_effect=hand_back_then_context):
+            result = send_subscription_renewal_reminders()
+
+        assert result["sent"] == 0
+        assert Notification.objects.count() == 0
+        assert MembershipSubscription.objects.get(pk=sub.pk).renewal_reminded_for is None

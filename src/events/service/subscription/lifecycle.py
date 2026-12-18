@@ -342,9 +342,10 @@ def cancel_subscriptions_for_membership_loss(
         subscription = (
             MembershipSubscription.objects.select_for_update(of=("self",))
             .select_related("plan", "plan__tier", "organization")
-            .get(pk=sub_id)
+            .filter(pk=sub_id, user=user)  # an unlink may have handed the row back since the id read
+            .first()
         )
-        if subscription.is_terminal:
+        if subscription is None or subscription.is_terminal:
             continue
         prior_status = subscription.status
         subscription.status = MembershipSubscription.SubscriptionStatus.CANCELLED
@@ -385,6 +386,7 @@ def pause_subscription(subscription: MembershipSubscription) -> MembershipSubscr
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related("plan"), pk=subscription.pk
     )
+    refuse_accountless(subscription)  # again on the locked row: an unlink may have handed it back
     if subscription.is_terminal:
         raise HttpError(400, str(_("Cannot pause a terminal subscription.")))
     # Guard the reverse of ``cancel_subscription``'s PAUSED refusal: pausing a
@@ -424,6 +426,7 @@ def resume_subscription(subscription: MembershipSubscription) -> MembershipSubsc
         ),
         pk=subscription.pk,
     )
+    refuse_accountless(subscription)  # again on the locked row: an unlink may have handed it back
     if subscription.status != MembershipSubscription.SubscriptionStatus.PAUSED:
         raise HttpError(400, str(_("Only paused subscriptions can be resumed.")))
     if subscription.plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.ONLINE:
@@ -531,6 +534,7 @@ def revive_subscription(
             ),
             pk=subscription.pk,
         )
+        refuse_accountless(subscription)  # again on the locked row: an unlink may have handed it back
         # Same "is this the subscriber themself?" test the checkout-email
         # dispatch below uses — here it decides the voice of every refusal.
         is_subscriber = revived_by is not None and revived_by.pk == subscription.user_id

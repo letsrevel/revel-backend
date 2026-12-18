@@ -9882,3 +9882,6 @@ msgstr "Dieser Registereintrag ist beendet. Eröffnen Sie stattdessen ein neues 
 
 msgid "The entry's subscription is on another tier than the surviving entry."
 msgstr "Das Abonnement des Eintrags gehört zu einer anderen Stufe als der bestehende Eintrag."
+
+msgid "The register entry's subscription is on another tier than the approval."
+msgstr "Das Abonnement des Registereintrags gehört zu einer anderen Stufe als die Genehmigung."

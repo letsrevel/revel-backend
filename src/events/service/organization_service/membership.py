@@ -229,7 +229,9 @@ def _assert_link_fits_application(
 
 
 def _link_register_entry_to_applicant(
-    record: models.MembershipRecord, membership_request: models.OrganizationMembershipRequest
+    record: models.MembershipRecord,
+    membership_request: models.OrganizationMembershipRequest,
+    effective_tier: MembershipTier | None = None,
 ) -> None:
     """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record."""
     applicant = membership_request.user
@@ -278,6 +280,15 @@ def _link_register_entry_to_applicant(
             str(_("The register entry and the applicant each have a live subscription.")),
         )
     subs = member_register_subscriptions.lock_record_subscriptions(locked.pk)  # a row committed since the lock above
+    tier_id = effective_tier.pk if effective_tier is not None else membership_request.tier_id
+    if tier_id is not None and any(
+        s.user_id is None and s.record_id == locked.pk and not s.is_terminal and s.plan.tier_id != tier_id for s in subs
+    ):
+        # The link makes the member ACTIVE on the approval tier; the first payment would reset it to the plan's tier.
+        raise MembershipApprovalRefusedError(
+            MembershipApprovalRefusalCode.LINK_UNAVAILABLE,
+            str(_("The register entry's subscription is on another tier than the approval.")),
+        )
     locked.user = applicant
     locked.invite_token = None
     locked.duplicate_claimant = None
@@ -379,7 +390,7 @@ def approve_membership_request(
     if plan is None:
         _assert_free_grant_allowed(membership_request, force=force)
         if link_record is not None:
-            _link_register_entry_to_applicant(link_record, membership_request)
+            _link_register_entry_to_applicant(link_record, membership_request, effective_tier)
         # Free path: complete now.
         membership_request.status = models.OrganizationMembershipRequest.Status.COMPLETED
         update_fields = ["status", "decided_by"]
