@@ -804,6 +804,13 @@ def check_user_hard_blacklisted(user: RevelUser, organization: Organization) -> 
     return Blacklist.objects.filter(organization=organization).filter(q).exists()
 
 
+def is_email_hard_blacklisted(organization: Organization, email: str | None) -> bool:
+    """Whether ``email`` (case-insensitive) matches a blacklist entry of the organization. Empty email: False."""
+    if not email:
+        return False
+    return Blacklist.objects.filter(organization=organization, email__iexact=email).exists()
+
+
 # Re-exported for back-compat with existing service-layer call sites and tests.
 # Canonical location is ``events.utils.blacklist`` because model managers must
 # not import from ``events.service`` (see CLAUDE.md).

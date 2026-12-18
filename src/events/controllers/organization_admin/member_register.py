@@ -3,6 +3,7 @@
 import typing as t
 from uuid import UUID
 
+from django.conf import settings
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -16,12 +17,14 @@ from ninja_extra.searching import Searching, searching
 from common.api_controller import api_controller
 from common.authentication import I18nJWTAuth
 from common.models import FileExport
-from common.schema import ErrorDetail
+from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import ExportThrottle, UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import IsOrganizationOwner, OrganizationPermission
 from events.service import member_register_admin_service as register_service
 from events.service.export.member_register_export import start_member_register_export
+from events.service.subscription import register as subscription_register
+from events.service.subscription.core import InitialPayment
 from events.utils import get_organization_day_bounds
 
 from .base import OrganizationAdminBaseController
@@ -147,3 +150,47 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
         """Permanently delete a register entry."""
         register_service.delete_record(self._get_record(slug, record_id))
         return 204, None
+
+    @route.post(
+        "/member-register/{record_id}/subscriptions",
+        url_name="create_record_subscription",
+        response={
+            201: schema.SubscriptionSchema,
+            400: ValidationErrorResponse | ErrorDetail,
+            403: ErrorDetail,
+            404: ErrorDetail,
+        },
+        throttle=WriteThrottle(),
+        permissions=[OrganizationPermission("manage_members"), OrganizationPermission("manage_subscriptions")],
+    )
+    def create_record_subscription(
+        self, slug: str, record_id: UUID, payload: schema.RecordSubscriptionCreateSchema
+    ) -> tuple[int, models.MembershipSubscription]:
+        """Open an OFFLINE subscription on a register entry that has no account (#1874).
+
+        The entry stays account-less: no member, application or notice is made. An initial payment activates it.
+        Answers 404 while ``FEATURE_ACCOUNTLESS_SUBSCRIPTIONS`` is off.
+        """
+        if not settings.FEATURE_ACCOUNTLESS_SUBSCRIPTIONS:
+            raise HttpError(404, str(_("Not found.")))
+        organization = self.get_one(slug)
+        record = get_object_or_404(models.MembershipRecord, pk=record_id, organization=organization)
+        plan = get_object_or_404(
+            models.MembershipSubscriptionPlan.objects.select_related("tier", "tier__organization"),
+            pk=payload.plan_id,
+            tier__organization=organization,
+        )
+        if payload.initial_payment_occurred_at is not None and payload.initial_payment_amount is None:
+            raise HttpError(400, str(_("initial_payment_occurred_at requires initial_payment_amount.")))
+        initial: InitialPayment | None = None
+        if payload.initial_payment_amount is not None:
+            # The schema validator guarantees the currency is set with the amount.
+            assert payload.initial_payment_currency is not None  # noqa: S101
+            initial = InitialPayment(
+                amount=payload.initial_payment_amount,
+                currency=payload.initial_payment_currency,
+                recorded_by=self.user(),
+                notes=payload.initial_payment_notes,
+                occurred_at=payload.initial_payment_occurred_at,
+            )
+        return 201, subscription_register.create_record_subscription(record, plan, initial_payment=initial)

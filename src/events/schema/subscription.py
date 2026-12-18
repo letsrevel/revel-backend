@@ -119,17 +119,10 @@ class PublicMembershipTierSchema(ModelSchema):
         return not getattr(obj, "active_plans", [])
 
 
-class SubscriptionCreateSchema(Schema):
-    """Staff create payload for a subscription on an OFFLINE or FREE plan.
-
-    ONLINE plans are refused — the member must subscribe themselves so they can
-    confirm the first payment. The ``initial_payment_*`` fields are for the
-    OFFLINE case only: a FREE plan has nothing to collect, so supplying them
-    with one is refused too.
-    """
+class _PlanWithInitialPaymentSchema(Schema):
+    """A plan and the optional first payment, shared by the staff subscription create payloads."""
 
     plan_id: UUID
-    user_id: UUID
     initial_payment_amount: Decimal | None = Field(None, ge=Decimal("0"))
     initial_payment_currency: Currencies | None = None
     initial_payment_notes: str = ""
@@ -142,11 +135,27 @@ class SubscriptionCreateSchema(Schema):
     )
 
     @model_validator(mode="after")
-    def _validate_initial_payment(self) -> "SubscriptionCreateSchema":
+    def _validate_initial_payment(self) -> "_PlanWithInitialPaymentSchema":
         """Require ``initial_payment_currency`` when ``initial_payment_amount`` is set."""
         if self.initial_payment_amount is not None and not self.initial_payment_currency:
             raise ValueError("initial_payment_currency is required when initial_payment_amount is set.")
         return self
+
+
+class SubscriptionCreateSchema(_PlanWithInitialPaymentSchema):
+    """Staff create payload for a subscription on an OFFLINE or FREE plan.
+
+    ONLINE plans are refused — the member must subscribe themselves so they can
+    confirm the first payment. The ``initial_payment_*`` fields are for the
+    OFFLINE case only: a FREE plan has nothing to collect, so supplying them
+    with one is refused too.
+    """
+
+    user_id: UUID
+
+
+class RecordSubscriptionCreateSchema(_PlanWithInitialPaymentSchema):
+    """Staff create payload for an OFFLINE subscription on a register entry without an account (#1874)."""
 
 
 class CancelSubscriptionSchema(Schema):
