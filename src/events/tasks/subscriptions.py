@@ -283,6 +283,7 @@ def send_subscription_renewal_reminders() -> SubscriptionReminderCounters:
             | models.Q(current_period_end__date__lt=target_date, current_period_end__gt=timezone.now()),
             status=MembershipSubscription.SubscriptionStatus.ACTIVE,
             cancel_at_period_end=False,
+            user__isnull=False,  # an account-less subscription (#1874) is neither notified nor stamped
         )
         # Dedupe per period-end *date*: a sync that nudges current_period_end by seconds
         # (invoice vs Subscription period) must not re-send the same reminder.
@@ -682,6 +683,8 @@ def expire_unpaid_offline_subscriptions() -> int:
             MembershipSubscription.objects.filter(
                 status=MembershipSubscription.SubscriptionStatus.PENDING,
                 plan__payment_method=MembershipSubscriptionPlan.PaymentMethod.OFFLINE,
+                # Entry-origin rows (#1874) are never swept, also after they moved to an account.
+                record__isnull=True,
             )
         )
         # The window ends at ``payment_due_by`` (events.utils.subscription_payment): the later of creation

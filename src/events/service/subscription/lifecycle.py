@@ -36,6 +36,7 @@ from events.models import (
     Organization,
 )
 from events.service import stripe_incidents
+from events.service.subscription.accountless import refuse_accountless
 
 # ``create_subscription`` / ``record_payment`` / ``InitialPayment`` live in
 # :mod:`events.service.subscription.core` (so the Stripe service can use them
@@ -380,6 +381,7 @@ def pause_subscription(subscription: MembershipSubscription) -> MembershipSubscr
     keep generating on the Stripe side while we believe collection is
     halted.
     """
+    refuse_accountless(subscription)
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related("plan"), pk=subscription.pk
     )
@@ -415,6 +417,7 @@ def resume_subscription(subscription: MembershipSubscription) -> MembershipSubsc
     :func:`pause_subscription`: an ONLINE row without a Stripe link is
     refused outright rather than resumed locally.
     """
+    refuse_accountless(subscription)
     subscription = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
             "plan", "plan__tier", "organization"
@@ -472,6 +475,7 @@ def _validate_revivable(subscription: MembershipSubscription, *, member_facing: 
             raise HttpError(400, str(_("You already have an active subscription in this organization.")))
         raise HttpError(400, str(_("This user already has an active subscription in this organization.")))
 
+    assert subscription.user is not None  # noqa: S101  # revive_subscription refuses account-less rows
     ensure_member_not_excluded(subscription.user, org, member_facing=member_facing)
 
 
@@ -519,6 +523,7 @@ def revive_subscription(
         ``enforce_sales_status=False``) or the plan's cap is reached
         (everyone — the revived sub re-occupies a slot)
     """
+    refuse_accountless(subscription)
     with transaction.atomic():
         subscription = get_object_or_404(
             MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
@@ -683,6 +688,7 @@ def change_plan(
     re-gated. ``enforce_eligibility=False`` (staff callers, who can assign any tier
     directly) skips that gate.
     """
+    refuse_accountless(subscription)
     if enforce_eligibility:
         ensure_tier_change_allowed(subscription, new_plan)
     subscription = get_object_or_404(
@@ -756,6 +762,7 @@ def staff_change_plan(
     Raises:
         SubscriptionPlanChangeRefusedError: (409) see :class:`SubscriptionPlanChangeRefusalCode`.
     """
+    refuse_accountless(subscription)
     locked = get_object_or_404(
         MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
             "plan", "plan__tier", "organization", "user"

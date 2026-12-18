@@ -162,4 +162,5 @@ def ensure_tier_change_allowed(subscription: MembershipSubscription, new_plan: M
     """
     if new_plan.tier_id == subscription.plan.tier_id:
         return
+    assert subscription.user is not None  # noqa: S101  # refuse_accountless guards the plan-change entry points
     _ensure_plan_eligibility(subscription.user, new_plan, changing_plan=True)

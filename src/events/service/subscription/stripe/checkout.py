@@ -611,6 +611,7 @@ def create_revival_checkout(subscription: MembershipSubscription) -> str:
         plan = ensure_stripe_price(plan)
         subscription.plan = plan
 
+    assert subscription.user is not None  # noqa: S101  # ONLINE rows always have an account (#1874)
     customer = ensure_customer_profile(subscription.user, org)
 
     # Per-attempt idempotency key. It cannot be anchored on ``expired_at``: an

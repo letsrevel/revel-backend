@@ -61,6 +61,8 @@ def _assert_membership_allows_renewal(subscription: MembershipSubscription, *, s
     the staff endpoint are refused here — with caller-appropriate copy, since
     "contact the organizers" is wrong advice when the reader *is* the organizer.
     """
+    if subscription.user_id is None:
+        return  # account-less (#1874): no member to suspend
     member_status = (
         OrganizationMember.objects.filter(
             organization_id=subscription.organization_id,

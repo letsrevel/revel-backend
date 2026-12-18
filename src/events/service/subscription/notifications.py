@@ -90,6 +90,11 @@ def last_paid_amounts(subscriptions: t.Iterable[MembershipSubscription]) -> dict
     )
 
 
+def _has_recipient(subscription: MembershipSubscription) -> bool:
+    """False for an account-less subscription (#1874): it notifies nobody, never the register entry's email."""
+    return subscription.user_id is not None
+
+
 def _common_subscription_context(subscription: MembershipSubscription) -> dict[str, t.Any]:
     """Base context shared by all subscription notifications.
 
@@ -131,6 +136,9 @@ def dispatch_membership_payment_requested(
     ``application_accepted`` leads the message with "<org> accepted your application." (the organization
     already accepted it; a member-facing join that self-approves its own application is not an acceptance).
     """
+    if not _has_recipient(subscription):
+        return
+
     plan = subscription.plan
     ctx = _common_subscription_context(subscription)
     ctx.update(
@@ -156,8 +164,12 @@ def dispatch_membership_offline_joined(subscription: MembershipSubscription) -> 
 
     Returns the number of staff notified.
     """
+    if not _has_recipient(subscription):
+        return 0
+
     org = subscription.organization
     user = subscription.user
+    assert user is not None  # noqa: S101  # _has_recipient above
     frontend_url = f"{frontend_base_url_for(org)}/org/{org.slug}/admin/members?tab=subscriptions&status=pending"
     return notify_org_staff(
         organization_id=org.id,
@@ -190,6 +202,9 @@ def _dispatch_renewal_succeeded(
     unset, the notification quotes the plan's current list price, which is
     wrong for a grandfathered subscriber — pass them whenever known.
     """
+    if not _has_recipient(subscription):
+        return
+
     plan = subscription.plan
     ctx = _common_subscription_context(subscription)
     ctx.update(
@@ -222,6 +237,9 @@ def _dispatch_payment_failed(
     ``amount_due``); unset falls back to the plan's list price, which a
     grandfathered subscriber does not owe.
     """
+    if not _has_recipient(subscription):
+        return
+
     plan = subscription.plan
     ctx = _common_subscription_context(subscription)
     ctx.update(
@@ -240,6 +258,9 @@ def _dispatch_payment_failed(
 
 def _dispatch_subscription_expired(subscription: MembershipSubscription) -> None:
     """Fire SUBSCRIPTION_EXPIRED with a revival CTA if within window."""
+    if not _has_recipient(subscription):
+        return
+
     org = subscription.organization
     revival_window_end: t.Any = None
     revival_url: str | None = None
@@ -264,6 +285,9 @@ def _dispatch_subscription_expired(subscription: MembershipSubscription) -> None
 
 def dispatch_unpaid_offline_lapsed(subscription: MembershipSubscription) -> None:
     """Fire SUBSCRIPTION_EXPIRED (``lapsed`` branch): a never-paid offline request timed out and was cancelled."""
+    if not _has_recipient(subscription):
+        return
+
     ctx = _common_subscription_context(subscription)
     ctx["expired_at"] = format_organization_datetime(timezone.now(), subscription.organization)
     ctx["lapsed"] = True
@@ -290,6 +314,9 @@ def _dispatch_cancellation_confirmed(
     never-paid OFFLINE row gets the "membership request cancelled" variant. ``rejoinable=False`` (a ban)
     drops the "you can join or apply again" line from that variant.
     """
+    if not _has_recipient(subscription):
+        return
+
     if immediate:
         access_ends_at = timezone.now()
     else:
@@ -321,6 +348,9 @@ def _dispatch_revival_checkout(subscription: MembershipSubscription, *, checkout
     the member's behalf, so the member gets the checkout link to complete the
     renewal themselves.
     """
+    if not _has_recipient(subscription):
+        return
+
     plan = subscription.plan
     ctx = _common_subscription_context(subscription)
     # A calendar plan's checkout charges the prorated stub up to the next boundary, not the full price.
@@ -350,6 +380,9 @@ def _dispatch_price_migration(
     new_price: t.Any,
 ) -> None:
     """Fire SUBSCRIPTION_PRICE_MIGRATION_NOTICE."""
+    if not _has_recipient(subscription):
+        return
+
     plan = subscription.plan
     ctx = _common_subscription_context(subscription)
     ctx.update(

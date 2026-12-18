@@ -367,6 +367,11 @@ def _never_paid_offline_handled(instance: MembershipSubscription) -> bool:
     return is_never_paid_offline(instance)
 
 
+def _skips_member_sync(instance: MembershipSubscription) -> bool:
+    """True for an account-less row (#1874) or one flagged ``_skip_member_sync`` by the register transfer."""
+    return instance.user_id is None or bool(getattr(instance, "_skip_member_sync", False))
+
+
 @receiver(post_save, sender=MembershipSubscription)
 def sync_member_from_subscription(
     sender: type[MembershipSubscription],
@@ -405,8 +410,12 @@ def sync_member_from_subscription(
     - For ONLINE plans in PENDING state — or in PAST_DUE without a paid
       period behind them — returns early so a subscription doesn't grant
       ACTIVE membership before Stripe collects the first invoice.
+    - Does nothing for an account-less subscription (``user_id`` is None, a register-entry OFFLINE row, #1874):
+      it grants nothing and never touches an :class:`OrganizationMember`.
+    - Does nothing when the transient flag ``_skip_member_sync`` is set on the instance. The register
+      transfer sets it while it moves a subscription to an account, so that save cannot clobber the member.
     """
-    target_status = _SUBSCRIPTION_TO_MEMBER_STATUS.get(instance.status)
+    target_status = None if _skips_member_sync(instance) else _SUBSCRIPTION_TO_MEMBER_STATUS.get(instance.status)
     if target_status is None:
         return
 

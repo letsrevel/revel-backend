@@ -1,0 +1,299 @@
+"""Guards for account-less subscriptions (#1874): offline only, grants nothing, notifies nobody."""
+
+import datetime
+import typing as t
+from decimal import Decimal
+from unittest.mock import patch
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from freezegun import freeze_time
+from ninja.errors import HttpError
+
+from accounts.models import RevelUser
+from events.models import (
+    MembershipPayment,
+    MembershipRecord,
+    MembershipSubscription,
+    MembershipSubscriptionPlan,
+    MembershipTier,
+    Organization,
+    OrganizationMember,
+)
+from events.service.subscription import lifecycle as subscription_lifecycle
+from events.service.subscription import notifications, payment_edits
+from events.service.subscription import plans as subscription_plans
+from events.service.subscription.core import record_payment
+from events.tasks import expire_subscriptions_past_grace, send_subscription_renewal_reminders
+from events.tasks.subscriptions import expire_unpaid_offline_subscriptions
+from events.utils.subscription_periods import REMINDER_DAYS
+from notifications.models import Notification
+
+pytestmark = pytest.mark.django_db
+
+Status = MembershipSubscription.SubscriptionStatus
+
+
+@pytest.fixture
+def tier(organization: Organization) -> MembershipTier:
+    return MembershipTier.objects.create(organization=organization, name="Accountless Tier")
+
+
+@pytest.fixture
+def plan(tier: MembershipTier) -> MembershipSubscriptionPlan:
+    return subscription_plans.create_plan(
+        tier, name="Offline monthly", price=Decimal("10.00"), currency="EUR", period_unit="month"
+    )
+
+
+@pytest.fixture
+def record(organization: Organization, tier: MembershipTier) -> MembershipRecord:
+    return MembershipRecord.objects.create(
+        organization=organization,
+        user=None,
+        full_name="Pat Register",
+        email="pat@example.com",
+        tier=tier,
+        tier_name=tier.name,
+        valid_from=timezone.now(),
+        source=MembershipRecord.Source.MANUAL,
+    )
+
+
+@pytest.fixture
+def make_accountless(
+    organization: Organization, plan: MembershipSubscriptionPlan, record: MembershipRecord
+) -> t.Callable[..., MembershipSubscription]:
+    def _make(status: str = Status.PENDING, **extra: t.Any) -> MembershipSubscription:
+        return MembershipSubscription.objects.create(
+            user=None, record=record, plan=plan, organization=organization, status=status, **extra
+        )
+
+    return _make
+
+
+@pytest.fixture
+def accountless(make_accountless: t.Callable[..., MembershipSubscription]) -> MembershipSubscription:
+    return make_accountless()
+
+
+def _member_count() -> int:
+    return OrganizationMember.objects.count()
+
+
+class TestSignal:
+    @pytest.mark.parametrize("status", [Status.ACTIVE, Status.CANCELLED, Status.EXPIRED, Status.PAUSED])
+    def test_save_never_touches_a_member(
+        self,
+        make_accountless: t.Callable[..., MembershipSubscription],
+        organization: Organization,
+        tier: MembershipTier,
+        status: str,
+    ) -> None:
+        # A member of another person must not be reached through ``user_id IS NULL`` lookups.
+        other = RevelUser.objects.create_user(username="other", email="other@example.com", password="x")
+        member = OrganizationMember.objects.create(
+            organization=organization, user=other, tier=tier, status=OrganizationMember.MembershipStatus.ACTIVE
+        )
+        before = _member_count()
+        sub = make_accountless()
+        sub.status = status
+        sub.save()
+        assert _member_count() == before
+        member.refresh_from_db()
+        assert member.status == OrganizationMember.MembershipStatus.ACTIVE
+
+    def test_save_does_not_even_look_up_members(
+        self, make_accountless: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        """No member query runs: ``user_id IS NULL`` would otherwise be a lookup of its own."""
+        sub = make_accountless(status=Status.ACTIVE)
+        with CaptureQueriesContext(connection) as queries:
+            sub.save()
+        assert not [q for q in queries if "events_organizationmember" in q["sql"]]
+
+    def test_skip_flag_skips_the_sync(
+        self, organization: Organization, plan: MembershipSubscriptionPlan, tier: MembershipTier
+    ) -> None:
+        user = RevelUser.objects.create_user(username="flag", email="flag@example.com", password="x")
+        member = OrganizationMember.objects.create(
+            organization=organization, user=user, tier=tier, status=OrganizationMember.MembershipStatus.ACTIVE
+        )
+        sub = MembershipSubscription.objects.create(
+            user=user, plan=plan, organization=organization, status=Status.ACTIVE
+        )
+        now = timezone.now()
+        MembershipPayment.objects.create(
+            subscription=sub,
+            amount=plan.price,
+            currency=plan.currency,
+            status=MembershipPayment.PaymentStatus.SUCCEEDED,
+            period_start=now,
+            period_end=now + datetime.timedelta(days=30),
+        )  # paid, so a terminal status is mirrored onto the member
+        sub.status = Status.CANCELLED
+        sub._skip_member_sync = True  # type: ignore[attr-defined]
+        sub.save()
+        member.refresh_from_db()
+        assert member.status == OrganizationMember.MembershipStatus.ACTIVE
+
+        del sub._skip_member_sync  # type: ignore[attr-defined]
+        sub.save()
+        member.refresh_from_db()
+        assert member.status == OrganizationMember.MembershipStatus.CANCELLED
+
+
+class TestDispatchers:
+    def test_none_notifies_anybody(self, accountless: MembershipSubscription) -> None:
+        with (
+            patch.object(notifications, "notification_requested") as signal,
+            patch.object(notifications, "notify_org_staff") as staff,
+        ):
+            notifications.dispatch_membership_payment_requested(accountless)
+            assert notifications.dispatch_membership_offline_joined(accountless) == 0
+            notifications._dispatch_renewal_succeeded(accountless)
+            notifications._dispatch_payment_failed(accountless, grace_period_end=timezone.now(), is_online=False)
+            notifications._dispatch_subscription_expired(accountless)
+            notifications.dispatch_unpaid_offline_lapsed(accountless)
+            notifications._dispatch_cancellation_confirmed(accountless, immediate=True)
+            notifications._dispatch_revival_checkout(accountless, checkout_url="https://x.test")
+            notifications._dispatch_price_migration(accountless, old_price=1, new_price=2)
+        signal.send.assert_not_called()
+        staff.assert_not_called()
+
+    def test_account_owned_row_still_notifies(
+        self, plan: MembershipSubscriptionPlan, organization: Organization
+    ) -> None:
+        user = RevelUser.objects.create_user(username="own", email="own@example.com", password="x")
+        sub = MembershipSubscription.objects.create(
+            user=user, plan=plan, organization=organization, status=Status.ACTIVE
+        )
+        with patch.object(notifications, "notification_requested") as signal:
+            notifications._dispatch_subscription_expired(sub)
+        signal.send.assert_called_once()
+
+
+class TestPayments:
+    def test_first_payment_activates_without_member_or_notification(self, accountless: MembershipSubscription) -> None:
+        before = _member_count()
+        with patch.object(notifications, "notification_requested") as signal:
+            payment = record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        accountless.refresh_from_db()
+        assert accountless.status == Status.ACTIVE
+        assert accountless.current_period_end is not None
+        assert payment.status == MembershipPayment.PaymentStatus.SUCCEEDED
+        assert _member_count() == before
+        signal.send.assert_not_called()
+        assert Notification.objects.count() == 0
+
+    def test_renewal_payment_sends_no_receipt(self, accountless: MembershipSubscription) -> None:
+        record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        with patch.object(notifications, "notification_requested") as signal:
+            record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        signal.send.assert_not_called()
+
+    def test_void_leaves_members_alone(self, accountless: MembershipSubscription) -> None:
+        payment = record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        before = _member_count()
+        payment_edits.void_payment(payment, recorded_by=None)
+        payment.refresh_from_db()
+        accountless.refresh_from_db()
+        assert payment.status == MembershipPayment.PaymentStatus.VOIDED
+        assert _member_count() == before
+        assert accountless.status == Status.PENDING
+
+    def test_cancel_and_uncancel_work(self, accountless: MembershipSubscription) -> None:
+        record_payment(accountless, amount=Decimal("10.00"), currency="EUR", recorded_by=None)
+        from events.service.subscription import uncancel
+
+        subscription_lifecycle.cancel_subscription(accountless)
+        accountless.refresh_from_db()
+        assert accountless.cancel_at_period_end is True
+        uncancel.uncancel_subscription(accountless, staff=True)
+        accountless.refresh_from_db()
+        assert accountless.cancel_at_period_end is False
+        subscription_lifecycle.cancel_subscription(accountless, immediate=True)
+        accountless.refresh_from_db()
+        assert accountless.status == Status.CANCELLED
+
+
+class TestSweepTasks:
+    def test_unpaid_sweep_skips_entry_origin_rows_and_still_sweeps_users(
+        self,
+        accountless: MembershipSubscription,
+        plan: MembershipSubscriptionPlan,
+        organization: Organization,
+    ) -> None:
+        user = RevelUser.objects.create_user(username="sweep", email="sweep@example.com", password="x")
+        normal = subscription_lifecycle.create_subscription(plan, user)
+        with freeze_time(timezone.now() + datetime.timedelta(days=365)):
+            cancelled = expire_unpaid_offline_subscriptions()
+        accountless.refresh_from_db()
+        normal.refresh_from_db()
+        assert accountless.status == Status.PENDING
+        assert normal.status == Status.CANCELLED
+        assert cancelled == 1
+
+    def test_unpaid_sweep_skips_an_entry_origin_row_moved_to_an_account(
+        self, accountless: MembershipSubscription, organization: Organization
+    ) -> None:
+        user = RevelUser.objects.create_user(username="moved", email="moved@example.com", password="x")
+        accountless.user = user
+        accountless.save()
+        with freeze_time(timezone.now() + datetime.timedelta(days=365)):
+            assert expire_unpaid_offline_subscriptions() == 0
+        accountless.refresh_from_db()
+        assert accountless.status == Status.PENDING
+
+    def test_reminders_skip_accountless_rows_and_do_not_stamp(
+        self, make_accountless: t.Callable[..., MembershipSubscription]
+    ) -> None:
+        end = timezone.now() + datetime.timedelta(days=REMINDER_DAYS)
+        sub = make_accountless(
+            status=Status.ACTIVE, current_period_start=end - datetime.timedelta(days=30), current_period_end=end
+        )
+        with patch.object(notifications, "notification_requested") as signal:
+            result = send_subscription_renewal_reminders()
+        assert result["sent"] == 0
+        signal.send.assert_not_called()
+        sub.refresh_from_db()
+        assert sub.renewal_reminded_for is None
+
+    def test_lapse_and_expiry_move_status_only(self, make_accountless: t.Callable[..., MembershipSubscription]) -> None:
+        end = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.timezone.utc)
+        sub = make_accountless(
+            status=Status.ACTIVE, current_period_start=end - datetime.timedelta(days=30), current_period_end=end
+        )
+        before = _member_count()
+        with freeze_time("2026-05-03 12:00:00"):
+            assert expire_subscriptions_past_grace()["past_due"] == 1
+        sub.refresh_from_db()
+        assert sub.status == Status.PAST_DUE
+        with freeze_time("2026-06-30 12:00:00"):
+            expire_subscriptions_past_grace()
+        sub.refresh_from_db()
+        assert sub.status == Status.EXPIRED
+        assert _member_count() == before
+        assert Notification.objects.count() == 0
+
+
+class TestRefuseAccountless:
+    def _assert_refused(self, call: t.Callable[[], t.Any]) -> None:
+        with pytest.raises(HttpError) as exc:
+            call()
+        assert exc.value.status_code == 400
+        assert "without an account" in str(exc.value.message)
+
+    def test_pause_resume_revive_change_plan(
+        self, accountless: MembershipSubscription, plan: MembershipSubscriptionPlan, tier: MembershipTier
+    ) -> None:
+        other = subscription_plans.create_plan(
+            tier, name="Other", price=Decimal("5.00"), currency="EUR", period_unit="month"
+        )
+        self._assert_refused(lambda: subscription_lifecycle.pause_subscription(accountless))
+        self._assert_refused(lambda: subscription_lifecycle.resume_subscription(accountless))
+        self._assert_refused(lambda: subscription_lifecycle.revive_subscription(accountless))
+        self._assert_refused(lambda: subscription_lifecycle.change_plan(accountless, other))
+        self._assert_refused(lambda: subscription_lifecycle.staff_change_plan(accountless, other))

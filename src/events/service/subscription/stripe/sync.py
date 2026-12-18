@@ -155,6 +155,9 @@ def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivat
     Returns:
         Which of the three cases applied — see :data:`MemberActivation`.
     """
+    user = subscription.user
+    if user is None:
+        return "blocked"  # account-less (#1874): never a member (Stripe rows always have a user; defense in depth)
     existing = OrganizationMember.objects.filter(
         organization=subscription.organization,
         user=subscription.user,
@@ -173,7 +176,7 @@ def _ensure_active_member(subscription: MembershipSubscription) -> MemberActivat
         settle_originating_application(subscription, announce_join=False)
         return "existing"
 
-    if check_user_hard_blacklisted(subscription.user, subscription.organization):
+    if check_user_hard_blacklisted(user, subscription.organization):
         stripe_incidents.record_subscription_paid_while_blacklisted(
             subscription_id=str(subscription.pk),
             organization_id=str(subscription.organization_id),
