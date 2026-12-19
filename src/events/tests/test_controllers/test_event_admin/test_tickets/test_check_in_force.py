@@ -127,9 +127,12 @@ def test_override_log_is_dropped_when_the_request_rolls_back(
 
 
 def test_force_inside_the_window_is_not_logged(
-    organization_owner_client: Client, event: Event, active_online_ticket: Ticket
+    organization_owner_client: Client,
+    event: Event,
+    active_online_ticket: Ticket,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
-    with capture_logs() as logs:
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
         response = _post(organization_owner_client, event, active_online_ticket.pk, {"force": True})
 
     assert response.status_code == 200, response.content
@@ -176,13 +179,16 @@ def test_force_does_not_skip_cancelled_ticket(
 
 
 def test_force_does_not_skip_pending_payment(
-    organization_owner_client: Client, event: Event, active_online_ticket: Ticket
+    organization_owner_client: Client,
+    event: Event,
+    active_online_ticket: Ticket,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     _close_window_in_past(event)
     active_online_ticket.status = Ticket.TicketStatus.PENDING
     active_online_ticket.save()
 
-    with capture_logs() as logs:
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
         response = _post(organization_owner_client, event, active_online_ticket.pk, {"force": True})
 
     assert response.status_code == 400
@@ -193,11 +199,14 @@ def test_force_does_not_skip_pending_payment(
 
 
 def test_force_does_not_skip_price_rules(
-    organization_owner_client: Client, event: Event, active_online_ticket: Ticket
+    organization_owner_client: Client,
+    event: Event,
+    active_online_ticket: Ticket,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     _close_window_in_past(event)
 
-    with capture_logs() as logs:
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
         response = _post(organization_owner_client, event, active_online_ticket.pk, {"force": True, "price_paid": "5"})
 
     assert response.status_code == 400
