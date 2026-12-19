@@ -19,7 +19,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
-- Member register: ending or unlinking a linked entry needs only `manage_members`. `manage_subscriptions` is needed only when staff cancel or move a register subscription directly (#1950).
+- Member register: ending or unlinking a linked entry needs only `manage_members`, unless the unlink hands a live subscription back to the entry, which also needs `manage_subscriptions` (#1950).
 - Member register: the staff permission for register subscriptions is checked on the current state, inside the locked change (#1950).
 - Member register: concurrent links, subscribes and checkouts for one account now answer a retryable 409 instead of an error (#1950).
 - Subscriptions: a lost renewal reminder is queued again by the next daily run (#1950).

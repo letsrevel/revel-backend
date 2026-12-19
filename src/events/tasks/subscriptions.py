@@ -277,9 +277,11 @@ def _redispatch_stranded_reminders() -> int:
     # that period end date). A hand-back, a cancellation or a renewal since the first send drops the reminder.
     # ponytail: the check holds no row lock, so a cancel that commits between it and the enqueue still gets the
     # reminder. Rare (it needs a failed enqueue first) and harmless (one stale email); lock per row if it matters.
-    eligible = {
-        (user_id, str(organization_id))
-        for user_id, organization_id in MembershipSubscription.objects.filter(
+    # The stamp's date, written the way the first send writes context["period_end"], ties each reminder to its own
+    # period: an older reminder is not revived by a later period or by a replacement subscription.
+    eligible: set[tuple[t.Any, str, str]] = {
+        (user_id, str(organization_id), reminded_for.date().isoformat())
+        for user_id, organization_id, reminded_for in MembershipSubscription.objects.filter(
             user_id__in={user_id for _, user_id, _ in stranded},
             status=MembershipSubscription.SubscriptionStatus.ACTIVE,
             cancel_at_period_end=False,
@@ -288,17 +290,25 @@ def _redispatch_stranded_reminders() -> int:
         # Per period-end date, as the first send dedupes: a sync that nudges the end by seconds is the same period.
         .annotate(_reminded_on=TruncDate("renewal_reminded_for"), _ends_on=TruncDate("current_period_end"))
         .filter(_reminded_on=models.F("_ends_on"))
-        .values_list("user_id", "organization_id")
+        .values_list("user_id", "organization_id", "renewal_reminded_for")
     }
     ids = [
         notification_id
         for notification_id, user_id, context in stranded
-        if (user_id, str((context or {}).get("organization_id"))) in eligible
+        if (user_id, str((context or {}).get("organization_id")), str((context or {}).get("period_end"))) in eligible
     ]
+    queued = 0
     for notification_id in ids:
-        dispatch_notification.delay(str(notification_id))
-    logger.info("subscription_renewal_reminders_redispatched", count=len(ids), dropped=len(stranded) - len(ids))
-    return len(ids)
+        # One broker error must not stop the other recoveries or the fresh reminders after them (same per-item
+        # isolation as the first sends). The notification keeps no delivery row, so the next run tries it again.
+        try:
+            dispatch_notification.delay(str(notification_id))
+        except Exception:
+            logger.exception("subscription_renewal_reminder_redispatch_failed", notification_id=str(notification_id))
+            continue
+        queued += 1
+    logger.info("subscription_renewal_reminders_redispatched", count=queued, dropped=len(stranded) - len(ids))
+    return queued
 
 
 @shared_task(name="events.send_subscription_renewal_reminders")

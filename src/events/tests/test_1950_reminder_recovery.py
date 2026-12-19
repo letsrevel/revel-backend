@@ -46,6 +46,13 @@ def subscription(organization: Organization, user: RevelUser) -> MembershipSubsc
     )
 
 
+def _period_end(subscription: MembershipSubscription) -> str:
+    """The reminder's ``period_end``, written as the first send writes it (the date of the stored end)."""
+    stored = MembershipSubscription.objects.get(pk=subscription.pk).current_period_end
+    assert stored is not None
+    return stored.date().isoformat()
+
+
 @pytest.fixture
 def make_notification(user: RevelUser, subscription: MembershipSubscription) -> t.Callable[..., Notification]:
     def _make(
@@ -57,7 +64,7 @@ def make_notification(user: RevelUser, subscription: MembershipSubscription) -> 
         notification = Notification.objects.create(
             notification_type=notification_type,
             user=user,
-            context={"organization_id": str(subscription.organization_id)},
+            context={"organization_id": str(subscription.organization_id), "period_end": _period_end(subscription)},
         )
         # created_at is auto_now_add: backdate with update().
         Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - age)
@@ -134,3 +141,34 @@ def test_reminder_is_redispatched_when_the_period_end_moved_by_seconds(
         current_period_end=subscription.current_period_end + timedelta(seconds=seconds)
     )
     _run().assert_called_once_with(str(n.id))
+
+
+def test_a_failed_redispatch_does_not_stop_the_others(
+    make_notification: t.Callable[..., Notification], django_user_model: t.Type[RevelUser]
+) -> None:
+    """One broker error during recovery is logged; the other stranded reminders are still queued."""
+    first = make_notification(age=timedelta(hours=2))
+    second = make_notification(age=timedelta(hours=1))
+    calls: list[str] = []
+
+    def flaky_delay(notification_id: str) -> None:
+        calls.append(notification_id)
+        if len(calls) == 1:
+            raise ConnectionError("broker down")
+
+    with patch("notifications.tasks.dispatch_notification.delay", side_effect=flaky_delay):
+        send_subscription_renewal_reminders()
+
+    assert sorted(calls) == sorted([str(first.id), str(second.id)])
+
+
+def test_an_older_reminder_is_not_revived_by_a_later_reminded_period(
+    make_notification: t.Callable[..., Notification], subscription: MembershipSubscription
+) -> None:
+    """The period moved and the new period was reminded (stamped): the stranded reminder for the old one stays."""
+    make_notification(age=timedelta(hours=1))
+    new_end = subscription.current_period_end + timedelta(days=7) if subscription.current_period_end else None
+    MembershipSubscription.objects.filter(pk=subscription.pk).update(
+        current_period_end=new_end, renewal_reminded_for=new_end
+    )
+    assert not _run().called
