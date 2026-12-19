@@ -8,6 +8,7 @@ import typing as t
 from datetime import timedelta
 
 import pytest
+from django.db import transaction
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -81,11 +82,15 @@ def test_tier_window_names_the_tier(
 
 
 def test_force_checks_in_outside_the_window_and_logs(
-    organization_owner_client: Client, event: Event, active_online_ticket: Ticket
+    organization_owner_client: Client,
+    event: Event,
+    active_online_ticket: Ticket,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     _close_window_in_past(event)
 
-    with capture_logs() as logs:
+    # The log is an on_commit callback; pytest-django rolls the test transaction back, so run it by hand.
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
         response = _post(organization_owner_client, event, active_online_ticket.pk, {"force": True})
 
     assert response.status_code == 200, response.content
@@ -96,6 +101,29 @@ def test_force_checks_in_outside_the_window_and_logs(
     assert overridden[0]["ticket_id"] == str(active_online_ticket.pk)
     assert overridden[0]["checked_in_by_id"]
     assert overridden[0]["event_id"] == str(event.pk)
+
+
+def test_override_log_is_dropped_when_the_request_rolls_back(
+    event: Event,
+    active_online_ticket: Ticket,
+    organization_owner_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """ATOMIC_REQUESTS: a failure after the service returns rolls the check-in back, so no override is logged."""
+    _close_window_in_past(event)
+
+    class _Boom(Exception):
+        pass
+
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True) as callbacks:
+        with pytest.raises(_Boom), transaction.atomic():
+            check_in_service.check_in_ticket(event, active_online_ticket.pk, organization_owner_user, force=True)
+            raise _Boom
+
+    active_online_ticket.refresh_from_db()
+    assert active_online_ticket.status == Ticket.TicketStatus.ACTIVE
+    assert not callbacks
+    assert not [log for log in logs if log["event"] == "check_in_window_overridden"]
 
 
 def test_force_inside_the_window_is_not_logged(

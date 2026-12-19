@@ -378,8 +378,9 @@ def check_in_ticket(
         if was_pending:  # Checking in an unconfirmed offline ticket confirms the sale (same key as the confirm).
             org_events.emit_tickets_sold([ticket])
 
-    # Logged only once the check-in is committed: a refused scan leaves no record.
-    _log_window_override(window_overridden, event, ticket, checked_in_by)
+    # Logged only once the check-in is committed (the request transaction, not just this block): a refused
+    # scan, or a request that rolls back after this point, leaves no record.
+    transaction.on_commit(lambda: _log_window_override(window_overridden, event, ticket, checked_in_by))
 
     # After the transition, so a PENDING -> CHECKED_IN day-membership grant is already visible. Read by
     # ``CheckInResponseSchema.membership``.
