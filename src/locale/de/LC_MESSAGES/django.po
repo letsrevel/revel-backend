@@ -9894,3 +9894,6 @@ msgstr "Dieses Konto hat in der Zwischenzeit ein aktives Abonnement erhalten; bi
 
 msgid "A complimentary invitation covers one ticket. Check out your own ticket on its own first."
 msgstr "Eine kostenlose Einladung gilt für ein Ticket. Buche zuerst dein eigenes Ticket allein."
+
+msgid "A complimentary ticket has no payment to undo."
+msgstr "Für ein kostenloses Ticket gibt es keine Zahlung, die rückgängig gemacht werden kann."

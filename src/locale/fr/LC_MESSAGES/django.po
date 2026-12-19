@@ -9919,3 +9919,6 @@ msgstr "Ce compte a obtenu un abonnement actif entre-temps ; rechargez la page e
 
 msgid "A complimentary invitation covers one ticket. Check out your own ticket on its own first."
 msgstr "Une invitation gratuite couvre un seul billet. Réservez d'abord votre propre billet seul."
+
+msgid "A complimentary ticket has no payment to undo."
+msgstr "Un billet gratuit n'a aucun paiement à annuler."

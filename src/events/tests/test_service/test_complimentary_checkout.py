@@ -18,11 +18,12 @@ from events.models import (
     Payment,
     PriceCategory,
     Ticket,
+    TicketSaleSource,
     TicketTier,
     VenueSeat,
 )
 from events.schema import TicketPurchaseItem
-from events.service import revenue_aggregation
+from events.service import check_in_service, revenue_aggregation, ticket_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 
 pytestmark = pytest.mark.django_db
@@ -300,3 +301,156 @@ def test_offline_comp_adds_zero_gross_to_revenue(event: Event, buyer: RevelUser,
     section = data.sections[0]
     assert section.sold_count == 1
     assert [row.gross for row in section.transactions] == [Decimal("0.00")]
+
+
+# --- sale_source marker, lifecycle guards and the fresh waiver read (#1961) ---
+
+
+def _percent_code(organization: Organization, value: str) -> DiscountCode:
+    return DiscountCode.objects.create(
+        code="PCT",
+        organization=organization,
+        discount_type=DiscountCode.DiscountType.PERCENTAGE,
+        discount_value=Decimal(value),
+        max_uses=5,
+        is_active=True,
+    )
+
+
+@pytest.mark.parametrize("method", [PM.ONLINE, PM.OFFLINE])
+def test_waived_checkout_stamps_invitation_comp(event: Event, buyer: RevelUser, method: str) -> None:
+    """A waived checkout records INVITATION_COMP, on the online and on the offline path."""
+    tier = _tier(event, method)
+    _invite(event, buyer)
+    result = _buy(event, tier, buyer)
+    _assert_comp(result, tier)
+    assert result[0].sale_source == TicketSaleSource.INVITATION_COMP
+
+
+def test_free_tier_ticket_keeps_checkout_source(event: Event, buyer: RevelUser) -> None:
+    """A waiver is moot on a FREE tier: the ticket keeps CHECKOUT, it is not a comp."""
+    tier = _tier(event, PM.FREE)
+    result = _buy(event, tier, buyer)
+    assert result[0].sale_source == TicketSaleSource.CHECKOUT
+
+
+def test_zeroed_online_cart_keeps_checkout_source(event: Event, buyer: RevelUser, organization: Organization) -> None:
+    """A 100% discount code zeroes an ONLINE cart without a waiver: free checkout, still CHECKOUT."""
+    tier = _tier(event, PM.ONLINE)
+    result = _buy(event, tier, buyer, code=_percent_code(organization, "100.00"))
+    assert isinstance(result, list)
+    assert result[0].status == Ticket.TicketStatus.ACTIVE
+    assert result[0].sale_source == TicketSaleSource.CHECKOUT
+
+
+@pytest.mark.parametrize("change", ["revoke", "delete"])
+def test_waiver_revoked_after_the_pre_lock_read_is_not_a_comp(event: Event, buyer: RevelUser, change: str) -> None:
+    """The waiver is read again at decision time: an organizer who revokes it after the early read wins."""
+    tier = _tier(event, PM.ONLINE)
+    _invite(event, buyer)
+    group = CartGroup(tier=tier, items=[TicketPurchaseItem(guest_name="G")])
+    service = BatchTicketService(event, user=buyer, groups=[group])
+    from accounts.service.account_erasure import lock_account_for_checkout as real_lock
+
+    def lock_then_revoke(user: RevelUser) -> None:
+        real_lock(user)
+        assert service._buyer_invitation is not None  # the cached, pre-lock read still says "waived"
+        qs = EventInvitation.objects.filter(event=event, user=buyer)
+        if change == "revoke":
+            qs.update(waives_purchase=False)
+        else:
+            qs.delete()
+
+    with mock.patch(
+        "events.service.batch_ticket_service.service.lock_account_for_checkout", side_effect=lock_then_revoke
+    ):
+        result = service.create_batch()
+    assert isinstance(result, tuple)
+    tickets, reservation_id = result
+    assert reservation_id
+    assert tickets[0].status == Ticket.TicketStatus.PENDING
+    assert tickets[0].sale_source == TicketSaleSource.CHECKOUT
+
+
+def _comp_ticket(event: Event, user: RevelUser, tier: TicketTier, source: str) -> Ticket:
+    return Ticket.objects.create(
+        event=event,
+        user=user,
+        tier=tier,
+        guest_name="G",
+        status=Ticket.TicketStatus.ACTIVE,
+        price_paid=Decimal("0.00"),
+        sale_source=source,
+    )
+
+
+@pytest.mark.parametrize("source", [TicketSaleSource.INVITATION_COMP, TicketSaleSource.BOX_OFFICE_COMP])
+def test_unconfirm_refuses_a_comp(event: Event, buyer: RevelUser, source: str) -> None:
+    """A comp has no payment to undo: 409, and the ticket stays ACTIVE at 0.00."""
+    tier = _tier(event, PM.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5"))
+    ticket = _comp_ticket(event, buyer, tier, source)
+    with pytest.raises(HttpError) as exc:
+        ticket_service.unconfirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=ticket.pk))
+    assert exc.value.status_code == 409
+    ticket.refresh_from_db()
+    assert ticket.status == Ticket.TicketStatus.ACTIVE
+    assert ticket.price_paid == Decimal("0.00")
+
+
+def test_unconfirm_still_works_on_a_paid_pwyc_ticket(event: Event, buyer: RevelUser) -> None:
+    """A normal confirmed PWYC offline ticket unconfirms: PENDING and the typed price cleared."""
+    tier = _tier(event, PM.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5"))
+    ticket = _comp_ticket(event, buyer, tier, TicketSaleSource.CHECKOUT)
+    Ticket.objects.filter(pk=ticket.pk).update(price_paid=Decimal("12.00"))
+    result = ticket_service.unconfirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=ticket.pk))
+    assert result.status == Ticket.TicketStatus.PENDING
+    ticket.refresh_from_db()
+    assert ticket.price_paid is None
+
+
+def _door_pwyc_ticket(event: Event, user: RevelUser, source: str, price: Decimal | None) -> Ticket:
+    tier = _tier(event, PM.AT_THE_DOOR, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5"))
+    return Ticket.objects.create(
+        event=event,
+        user=user,
+        tier=tier,
+        guest_name="G",
+        status=Ticket.TicketStatus.ACTIVE,
+        price_paid=price,
+        sale_source=source,
+    )
+
+
+def test_check_in_refuses_a_typed_price_on_a_comp(
+    event: Event, buyer: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """A comp's 0.00 is resolved: a price typed at the door is a 400 and the comp keeps 0.00."""
+    ticket = _door_pwyc_ticket(event, buyer, TicketSaleSource.INVITATION_COMP, Decimal("0.00"))
+    with pytest.raises(HttpError) as exc:
+        check_in_service.check_in_ticket(event, ticket.id, organization_owner_user, Decimal("20.00"), force=True)
+    assert exc.value.status_code == 400
+    ticket.refresh_from_db()
+    assert ticket.status == Ticket.TicketStatus.ACTIVE
+    assert ticket.price_paid == Decimal("0.00")
+
+
+def test_check_in_of_a_comp_without_a_price_works(
+    event: Event, buyer: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """A comp checks in without a price and keeps 0.00."""
+    ticket = _door_pwyc_ticket(event, buyer, TicketSaleSource.INVITATION_COMP, Decimal("0.00"))
+    check_in_service.check_in_ticket(event, ticket.id, organization_owner_user, force=True)
+    ticket.refresh_from_db()
+    assert ticket.status == Ticket.TicketStatus.CHECKED_IN
+    assert ticket.price_paid == Decimal("0.00")
+
+
+def test_check_in_records_a_typed_price_on_a_normal_pwyc_ticket(
+    event: Event, buyer: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """The comp exclusion leaves the ordinary PWYC door flow alone."""
+    ticket = _door_pwyc_ticket(event, buyer, TicketSaleSource.CHECKOUT, None)
+    check_in_service.check_in_ticket(event, ticket.id, organization_owner_user, Decimal("20.00"), force=True)
+    ticket.refresh_from_db()
+    assert ticket.status == Ticket.TicketStatus.CHECKED_IN
+    assert ticket.price_paid == Decimal("20.00")

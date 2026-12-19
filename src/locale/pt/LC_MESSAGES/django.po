@@ -9593,3 +9593,6 @@ msgstr "Esta conta obteve uma subscrição ativa entretanto; recarregue a págin
 
 msgid "A complimentary invitation covers one ticket. Check out your own ticket on its own first."
 msgstr "Um convite gratuito cobre um bilhete. Primeiro finalize o seu próprio bilhete sozinho."
+
+msgid "A complimentary ticket has no payment to undo."
+msgstr "Um bilhete gratuito não tem nenhum pagamento a anular."

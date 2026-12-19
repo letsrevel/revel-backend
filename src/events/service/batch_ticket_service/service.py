@@ -13,7 +13,7 @@ from ninja.errors import HttpError
 from accounts.service.account_erasure import lock_account_for_checkout
 from events.compliance import enforcement as compliance
 from events.exceptions import GuestEmailConfirmationRequired
-from events.models import Ticket, TicketTier, VenueSeat
+from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.schema import TicketPurchaseItem
 from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
@@ -258,6 +258,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         billing_info: "BuyerBillingInfoSchema | None",
         *,
         free: bool,
+        comp: bool = False,
     ) -> list[Ticket] | tuple[list[Ticket], UUID]:
         """Run the checkout branch for the cart's payment method.
 
@@ -265,8 +266,9 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             payment_method: The cart's (uniform, locked) payment method.
             resolved: The cart's resolved groups.
             billing_info: Optional buyer billing info, for the online branch.
-            free: The cart takes the free checkout whatever its method: a zeroed ONLINE cart, or a
-                complimentary ticket (#1961).
+            free: The cart takes the free checkout whatever its method: a zeroed ONLINE cart.
+            comp: The cart is a complimentary ticket (#1961): the free checkout, stamped
+                ``TicketSaleSource.INVITATION_COMP``.
 
         Returns:
             What the branch returns: ``(tickets, reservation_id)`` online, otherwise the tickets.
@@ -274,6 +276,8 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         Raises:
             HttpError: 400 for an unknown payment method.
         """
+        if comp:
+            return self._free_checkout(resolved, sale_source=TicketSaleSource.INVITATION_COMP)
         if free:
             return self._free_checkout(resolved)
         match payment_method:
@@ -484,7 +488,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
 
         # A comp takes the free path on every payment method: ACTIVE, every line 0.00, no Payment row, no Stripe.
         result = self._dispatch_checkout(
-            locked_payment_method, resolved, billing_info, free=reroutes_to_free or purchase_waived
+            locked_payment_method, resolved, billing_info, free=reroutes_to_free, comp=purchase_waived
         )
 
         # Cart-level effects, applied once after every group has been written —

@@ -464,8 +464,12 @@ class PurchaseEligibilityMixin(BatchTicketContext):
         # a bigger cart. The payment method is uniform across the (locked) cart.
         if groups[0].tier.payment_method == TicketTier.PaymentMethod.FREE:
             return False
-        invitation = self._buyer_invitation
-        if invitation is None or not invitation.waives_purchase or self.user.guest:
+        if self.user.guest:
+            return False
+        # A fresh read, not the cached ``_buyer_invitation`` loaded before the locks: an organizer who revokes the
+        # waiver meanwhile must win. No row lock: the organizer's invitation update (``tiers.set``) takes KEY SHARE
+        # on the tier rows this checkout holds FOR UPDATE, so locking the invitation here could deadlock.
+        if not EventInvitation.objects.filter(event=self.event, user=self.user, waives_purchase=True).exists():
             return False
         if self.get_user_ticket_count() > 0:
             return False

@@ -33,7 +33,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
-from events.models.ticket import CancellationSource
+from events.models.ticket import COMP_SALE_SOURCES, CancellationSource
 from events.service import (
     discount_code_service,
     small_business_scheme_service,
@@ -324,9 +324,12 @@ def unconfirm_ticket_payment(ticket: Ticket) -> Ticket:
     Raises:
         HttpError 400: If the ticket belongs to a series pass.
         HttpError 409: If the ticket is no longer active (for example, it was checked in or cancelled), or its
-            tier is no longer offline.
+            tier is no longer offline, or it is a complimentary ticket (a box-office or invitation comp, #1961):
+            no payment was taken, so there is none to undo.
     """
     _reject_series_pass_ticket(ticket)
+    if ticket.sale_source in COMP_SALE_SOURCES:  # never changes after creation (editable=False): no lock needed
+        raise HttpError(409, str(_("A complimentary ticket has no payment to undo.")))
     ticket, companions = _lock_with_status(ticket, Ticket.TicketStatus.ACTIVE, (TicketTier.PaymentMethod.OFFLINE,))
     if any(c.status != Ticket.TicketStatus.ACTIVE for c in companions):  # a member is in already (or gone)
         raise HttpError(409, str(_("This ticket has changed. Reload the page and try again.")))

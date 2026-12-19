@@ -400,6 +400,9 @@ Additionally, invitations carry `waives_purchase`. No gate reads it: ticket chec
 
 - The waiver wins over PWYC, discount codes and seat prices. A discount code in the same cart is not consumed.
 - It covers one ticket (one group on a group tier). A first cart with more gets a 400.
+- The controller validates a discount code before the checkout decides the waiver: an invalid code gets its normal 400, and the invitee checks out again without it.
+- The ticket's `sale_source` is `INVITATION_COMP`. Like a box-office comp (`COMP_SALE_SOURCES`), its 0.00 is a resolved price: staff cannot unconfirm it (409) or type a price over it at check-in.
+- The invitation is read again at the decision, so an organizer who revokes the waiver during a checkout wins.
 - It is used while the invitee holds a non-cancelled ticket on the event; a cancelled comp makes it usable again. Later carts are normal paid checkouts.
 - Guests (unconfirmed or confirmed guest checkout) never get a comp.
 - A shareable invitation link that carries `waives_purchase` gives a comp to every registered user who claims it. The link's `max_uses` is the organizer's control.

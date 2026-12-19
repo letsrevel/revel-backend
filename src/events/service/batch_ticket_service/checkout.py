@@ -15,7 +15,7 @@ from uuid import UUID
 
 from django.db.models import F
 
-from events.models import Ticket, TicketTier, VenueSeat
+from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.service.batch_ticket_service.context import CartGroup
 from events.service.batch_ticket_service.tickets import TicketWriterMixin
 from events.service.seating.pricing import ZERO, BatchPricing, TicketPrice
@@ -186,7 +186,9 @@ class CheckoutMixin(TicketWriterMixin):
 
         return tickets
 
-    def _free_checkout(self, resolved: list[ResolvedGroup]) -> list[Ticket]:
+    def _free_checkout(
+        self, resolved: list[ResolvedGroup], sale_source: TicketSaleSource = TicketSaleSource.CHECKOUT
+    ) -> list[Ticket]:
         """Handle free checkout for batch tickets.
 
         Creates ACTIVE tickets immediately.
@@ -207,6 +209,8 @@ class CheckoutMixin(TicketWriterMixin):
         Args:
             resolved: The cart's resolved groups, in cart order (price vectors all
                 zero, or zeroed by a discount).
+            sale_source: How the tickets were issued: ``INVITATION_COMP`` for a complimentary
+                ticket (#1961), else ``CHECKOUT``.
 
         Returns:
             List of created ACTIVE tickets, in cart order.
@@ -223,6 +227,7 @@ class CheckoutMixin(TicketWriterMixin):
                     tier=rg.locked_tier,
                     discount_code=self._dc_for(rg.locked_tier),
                     stamp_price_paid=rg.stamp,
+                    sale_source=sale_source,
                 )
             )
             self._bump_quantity_sold(rg.locked_tier, len(rg.group.items))

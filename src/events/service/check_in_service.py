@@ -24,6 +24,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from events.exceptions import CheckInWindowCode, CheckInWindowError
 from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
+from events.models.ticket import COMP_SALE_SOURCES
 from events.service import day_membership_service, ticket_group
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
@@ -330,6 +331,7 @@ def check_in_ticket(
     # any future undo-check-in must clear only what this predicate owns.
     is_pwyc_offsite = (
         ticket.held_pass_id is None
+        and ticket.sale_source not in COMP_SALE_SOURCES  # a comp's 0.00 is resolved (#1961)
         and price_paid_is_admin_entered(ticket.tier)
         and ticket.tier.payment_method
         in (

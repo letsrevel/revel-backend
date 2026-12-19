@@ -14,6 +14,7 @@ from events.models import (
     OrganizationStaff,
     Payment,
     Ticket,
+    TicketSaleSource,
     TicketTier,
 )
 
@@ -523,6 +524,29 @@ def test_unconfirm_ticket_payment_by_owner(
     # Verify in database
     active_offline_ticket.refresh_from_db()
     assert active_offline_ticket.status == Ticket.TicketStatus.PENDING
+
+
+def test_unconfirm_ticket_payment_refuses_a_comp(
+    organization_owner_client: Client,
+    event: Event,
+    offline_tier: TicketTier,
+    public_user: RevelUser,
+) -> None:
+    """A complimentary ticket has no payment to undo: 409 and the ticket stays ACTIVE (#1961)."""
+    comp = Ticket.objects.create(
+        guest_name="Comp Guest",
+        user=public_user,
+        event=event,
+        tier=offline_tier,
+        status=Ticket.TicketStatus.ACTIVE,
+        price_paid=Decimal("0.00"),
+        sale_source=TicketSaleSource.INVITATION_COMP,
+    )
+    url = reverse("api:unconfirm_ticket_payment", kwargs={"event_id": event.pk, "ticket_id": comp.pk})
+    response = organization_owner_client.post(url)
+    assert response.status_code == 409
+    comp.refresh_from_db()
+    assert comp.status == Ticket.TicketStatus.ACTIVE
 
 
 def test_unconfirm_ticket_payment_clears_price_paid(
