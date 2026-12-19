@@ -425,15 +425,13 @@ def test_confirm_restores_a_legacy_pending_comp_at_zero(event: Event, buyer: Rev
     assert ticket.price_paid == Decimal("0.00")
 
 
-def test_confirm_refuses_a_typed_price_on_a_comp(event: Event, buyer: RevelUser) -> None:
-    """No staff flow types a price over a comp: 400, and the ticket stays PENDING without a price."""
+def test_confirm_ignores_a_typed_price_on_a_comp(event: Event, buyer: RevelUser) -> None:
+    """No staff flow types a price over a comp: a typed price is ignored and the comp confirms at 0.00."""
     ticket = _legacy_pending_comp(event, buyer)
-    with pytest.raises(HttpError) as exc:
-        ticket_service.confirm_ticket_payment(ticket, price_paid=Decimal("20.00"))
-    assert exc.value.status_code == 400
+    result = ticket_service.confirm_ticket_payment(ticket, price_paid=Decimal("20.00"))
+    assert result.status == Ticket.TicketStatus.ACTIVE
     ticket.refresh_from_db()
-    assert ticket.status == Ticket.TicketStatus.PENDING
-    assert ticket.price_paid is None
+    assert ticket.price_paid == Decimal("0.00")
 
 
 def _door_pwyc_ticket(event: Event, user: RevelUser, source: str, price: Decimal | None) -> Ticket:
@@ -449,16 +447,25 @@ def _door_pwyc_ticket(event: Event, user: RevelUser, source: str, price: Decimal
     )
 
 
-def test_check_in_refuses_a_typed_price_on_a_comp(
+def test_check_in_ignores_a_typed_price_on_a_comp(
     event: Event, buyer: RevelUser, organization_owner_user: RevelUser
 ) -> None:
-    """A comp's 0.00 is resolved: a price typed at the door is a 400 and the comp keeps 0.00."""
+    """A comp's 0.00 is resolved: a price typed at the door is ignored, the comp checks in at 0.00."""
     ticket = _door_pwyc_ticket(event, buyer, TicketSaleSource.INVITATION_COMP, Decimal("0.00"))
-    with pytest.raises(HttpError) as exc:
-        check_in_service.check_in_ticket(event, ticket.id, organization_owner_user, Decimal("20.00"), force=True)
-    assert exc.value.status_code == 400
+    check_in_service.check_in_ticket(event, ticket.id, organization_owner_user, Decimal("20.00"), force=True)
     ticket.refresh_from_db()
-    assert ticket.status == Ticket.TicketStatus.ACTIVE
+    assert ticket.status == Ticket.TicketStatus.CHECKED_IN
+    assert ticket.price_paid == Decimal("0.00")
+
+
+def test_check_in_restores_a_legacy_pending_comp_at_zero(
+    event: Event, buyer: RevelUser, organization_owner_user: RevelUser
+) -> None:
+    """A single comp an older release unconfirmed (PENDING, no price, OFFLINE PWYC) checks in at 0.00."""
+    ticket = _legacy_pending_comp(event, buyer)
+    check_in_service.check_in_ticket(event, ticket.id, organization_owner_user, Decimal("20.00"), force=True)
+    ticket.refresh_from_db()
+    assert ticket.status == Ticket.TicketStatus.CHECKED_IN
     assert ticket.price_paid == Decimal("0.00")
 
 

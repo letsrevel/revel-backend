@@ -25,7 +25,7 @@ Release authors: a release that the previous release's code cannot run against n
   - An invitation link with "waives purchase" gives a complimentary ticket to each registered user who claims it; use the link's maximum uses to limit it.
   - Capacity, per-user limits, eligibility and the questionnaire rules stay the same as for a free ticket.
   - The ticket's `sale_source` is the new value `invitation_comp`. The FE must run `pnpm generate:api`.
-  - Check-in does not accept a typed price on a complimentary ticket: its 0.00 stays.
+  - Check-in ignores a price typed for a complimentary ticket: its 0.00 stays.
 - Tickets: an online-tier checkout that a discount code or a pay-what-you-can amount makes free now sends the free-ticket email and the staff new-ticket alert (#1961).
   - Before, it sent neither.
 
@@ -33,7 +33,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Offline payments: "unconfirm payment" refuses a complimentary ticket with a 409, for invitation comps and for box-office comps (#1961).
   - A comp took no payment, so there is no payment to undo. Before, a box-office comp on an offline tier could be moved back to pending.
-  - "Confirm payment" on a comp that an older release moved back to pending takes no price: it restores the comp's 0.00, and a typed price gets a 400.
+  - "Confirm payment" on a comp that an older release moved back to pending restores the comp's 0.00 and ignores a typed price.
 
 ### Deployment
 

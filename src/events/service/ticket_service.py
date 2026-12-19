@@ -266,7 +266,8 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
 
     Raises:
         HttpError 400: If the ticket belongs to a series pass, price_paid is missing
-            for PWYC without existing price, or provided for fixed-price or a complimentary ticket.
+            for PWYC without existing price, or provided for fixed-price. A price given for a complimentary
+            ticket is ignored: it keeps (or gets back) its 0.00.
         HttpError 409: If the ticket is no longer pending, or its tier is no longer offline or at the door.
     """
     _reject_series_pass_ticket(ticket)
@@ -278,14 +279,12 @@ def confirm_ticket_payment(ticket: Ticket, price_paid: Decimal | None = None) ->
 
     # Only an admin-entered price (PWYC) may be supplied or overwritten here; a resolved
     # one belongs to the sale (spec §5.5).
-    # A comp's 0.00 is resolved too (#1961): it takes no price.
+    # A comp's 0.00 is resolved too (#1961). A typed price on a comp is ignored, not refused: the dashboard
+    # asks for a price on every PWYC ticket, and a refusal would leave the comp unconfirmable there.
     is_comp = ticket.sale_source in COMP_SALE_SOURCES
     is_pwyc = price_paid_is_admin_entered(ticket.tier) and not is_comp
 
-    if is_comp and price_paid is not None:
-        raise HttpError(400, str(_("Price paid is not allowed for a complimentary ticket.")))
-
-    if not is_pwyc and price_paid is not None:
+    if not is_pwyc and not is_comp and price_paid is not None:
         raise HttpError(400, str(_("Price paid is not allowed for fixed-price tiers.")))
 
     if is_pwyc and price_paid is None and ticket.price_paid is None:

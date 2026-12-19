@@ -9596,6 +9596,3 @@ msgstr "Um convite gratuito cobre um bilhete. Primeiro finalize o seu próprio b
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Um bilhete gratuito não tem nenhum pagamento a anular."
-
-msgid "Price paid is not allowed for a complimentary ticket."
-msgstr "Não é permitido indicar um preço pago para um bilhete gratuito."
