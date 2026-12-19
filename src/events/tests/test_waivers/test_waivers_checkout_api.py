@@ -1,14 +1,17 @@
 """API tests for the invitation waivers on ticket checkout (``api:multi_tier_checkout``).
 
-Checkout runs the full eligibility check before it builds the cart. So four waivers reach it:
-``waives_questionnaire``, ``waives_membership_required`` and ``waives_apply_deadline``. The tests
-run over the tier payment methods (free, online, offline, at the door) and one seated tier.
+Checkout runs the full eligibility check before it builds the cart. So three waivers reach it:
+``waives_questionnaire``, ``waives_membership_required`` and ``waives_apply_deadline``. The per-kind tests
+run over the tier payment methods (free, online, offline, at the door) and one seated tier, for the first
+two waivers. ``waives_apply_deadline`` has its own end-to-end test: the questionnaire waiver also lifts the
+apply deadline, so the other tests cannot prove the deadline waiver alone.
 Not waived, by design: event capacity, the RSVP deadline (RSVP events only) and the tier-level member rules.
 ``waives_purchase`` has no reader (#1961): one strict xfail test states the intended behaviour.
 Stripe is never called: online checkout only reserves the tickets and returns a ``reservation_id``.
 """
 
 import datetime as dt
+import json
 import typing as t
 from decimal import Decimal
 
@@ -23,6 +26,7 @@ from conftest import RevelUserFactory
 from events.models import (
     Event,
     Organization,
+    OrganizationQuestionnaire,
     Ticket,
     TicketTier,
     Venue,
@@ -31,6 +35,13 @@ from events.models import (
 )
 from events.service.event_manager.enums import ReasonCode
 from events.tests.cart_helpers import to_cart
+from questionnaires.models import (
+    MultipleChoiceOption,
+    MultipleChoiceQuestion,
+    Questionnaire,
+    QuestionnaireSubmission,
+)
+from questionnaires.tasks import evaluate_questionnaire_submission
 
 from .conftest import (
     WaiverScenario,
@@ -44,8 +55,12 @@ pytestmark = pytest.mark.django_db
 TierKind = t.Literal["free", "online", "offline", "at_the_door", "seated"]
 TIER_KINDS: tuple[TierKind, ...] = ("free", "online", "offline", "at_the_door", "seated")
 
-#: Waivers that a ticket checkout honours. ``waives_apply_deadline`` still meets the questionnaire gate.
+#: Waivers that a ticket checkout refuses without (all three).
 CHECKOUT_WAIVERS: tuple[str, ...] = ("waives_questionnaire", "waives_membership_required", "waives_apply_deadline")
+
+#: Waivers whose success path is proven by itself. ``waives_questionnaire`` also lifts the apply deadline,
+#: so ``waives_apply_deadline`` is tested end to end in ``test_checkout_apply_deadline_waiver_end_to_end``.
+CHECKOUT_HONOURED_WAIVERS: tuple[str, ...] = ("waives_questionnaire", "waives_membership_required")
 
 #: What a successful checkout with a tier kind creates.
 EXPECTED_STATUS: dict[str, Ticket.TicketStatus] = {
@@ -143,23 +158,14 @@ def _build(
     return scenario, _configure_tier(scenario.event, kind)
 
 
-def _honoured(waiver: str) -> dict[str, bool]:
-    """Waiver flags for a successful checkout.
-
-    ``waives_apply_deadline`` only lifts the deadline. The user must still pass the questionnaire gate,
-    so the success path also sets ``waives_questionnaire``.
-    """
-    return {waiver: True, "waives_questionnaire": True}
-
-
 @pytest.mark.parametrize("kind", TIER_KINDS)
-@pytest.mark.parametrize("waiver", CHECKOUT_WAIVERS)
+@pytest.mark.parametrize("waiver", CHECKOUT_HONOURED_WAIVERS)
 def test_checkout_honours_waiver_for_each_tier_kind(
     waiver_scenario: WaiverScenarioFactory, organization: Organization, waiver: str, kind: TierKind
 ) -> None:
     """An invitation with the waiver lets the user buy from every kind of tier."""
     scenario, tier = _build(waiver_scenario, organization, waiver, kind)
-    invite(scenario.event, scenario.user, **_honoured(waiver))
+    invite(scenario.event, scenario.user, **{waiver: True})
 
     response = _checkout(scenario.user, scenario.event, tier)
 
@@ -202,6 +208,60 @@ def test_apply_deadline_waiver_alone_still_requires_the_questionnaire(
 
     assert scenario.honoured_reason_code is not None
     _assert_refused(response, scenario.event, scenario.user, scenario.honoured_reason_code)
+
+
+def _questionnaire_with_mcq(event: Event) -> tuple[Questionnaire, dict[str, t.Any]]:
+    """Link a published ADMISSION questionnaire with one mandatory question to ``event``; return it and a payload."""
+    questionnaire = Questionnaire.objects.create(name="Apply", status=Questionnaire.QuestionnaireStatus.PUBLISHED)
+    mcq = MultipleChoiceQuestion.objects.create(questionnaire=questionnaire, question="Q", is_mandatory=True)
+    option = MultipleChoiceOption.objects.create(question=mcq, option="Yes", is_correct=True)
+    org_questionnaire = OrganizationQuestionnaire.objects.create(
+        organization=event.organization,
+        questionnaire=questionnaire,
+        questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
+    )
+    org_questionnaire.events.add(event)
+    payload = {
+        "questionnaire_id": str(questionnaire.pk),
+        "status": "ready",
+        "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],
+        "free_text_answers": [],
+    }
+    return questionnaire, payload
+
+
+@pytest.mark.parametrize("waives", [True, False])
+def test_checkout_apply_deadline_waiver_end_to_end(
+    organization: Organization, revel_user_factory: RevelUserFactory, waives: bool
+) -> None:
+    """Only waives_apply_deadline (no questionnaire waiver) lets a user submit and then buy after the deadline.
+
+    The submission is evaluated by the real task, run synchronously: ``on_commit`` never fires under pytest.
+    Without the waiver the submit and the checkout both refuse (APPLICATION_DEADLINE_PASSED).
+    """
+    event = make_event(organization, "Apply deadline", "ticket", apply_before=timezone.now() - dt.timedelta(hours=1))
+    tier = _configure_tier(event, "free")
+    questionnaire, payload = _questionnaire_with_mcq(event)
+    user = revel_user_factory()
+    invite(event, user, waives_apply_deadline=waives)
+    submit_url = reverse(
+        "api:submit_questionnaire", kwargs={"event_id": event.pk, "questionnaire_id": questionnaire.pk}
+    )
+
+    submit = _client_for(user).post(submit_url, data=json.dumps(payload), content_type="application/json")
+
+    if waives:
+        assert submit.status_code == 200, submit.content
+        submission = QuestionnaireSubmission.objects.get(user=user, questionnaire=questionnaire)
+        evaluate_questionnaire_submission(str(submission.pk))
+        response = _checkout(user, event, tier)
+        _assert_checkout_ok(response, event, user, "free")
+    else:
+        assert submit.status_code == 400
+        assert "deadline has passed" in submit.json()["detail"]
+        assert not QuestionnaireSubmission.objects.filter(user=user).exists()
+        response = _checkout(user, event, tier)
+        _assert_refused(response, event, user, ReasonCode.APPLICATION_DEADLINE_PASSED, invited=True)
 
 
 def test_overrides_max_attendees_does_not_lift_ticket_capacity(
@@ -327,7 +387,7 @@ def test_membership_waiver_refused_for_tier_not_linked_to_invitation(
     assert not Ticket.objects.filter(event=members_only_ticket_event, user=invitee).exists()
 
 
-@pytest.mark.xfail(strict=True, reason="#1961: waives_purchase has no reader yet")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#1961: waives_purchase has no reader yet")
 def test_waives_purchase_gives_a_complimentary_ticket(
     organization: Organization, revel_user_factory: RevelUserFactory
 ) -> None:

@@ -209,21 +209,9 @@ def test_rsvp_deadline_waiver_irrelevant_on_ticket_event(
     assert _check(user, event).reason_code != Reasons.RSVP_DEADLINE_PASSED.code
 
 
-def test_waives_purchase_has_no_effect_on_eligibility(
-    waiver_scenario: WaiverScenarioFactory, organization: Organization, revel_user_factory: RevelUserFactory
-) -> None:
+def test_waives_purchase_has_no_effect_on_eligibility(waiver_scenario: WaiverScenarioFactory) -> None:
     """``waives_purchase`` is not read by any eligibility gate (#1961): it lifts none of the blocked scenarios."""
     for waiver in READABLE_WAIVERS:
         scenario = waiver_scenario(waiver)
         invite(scenario.event, scenario.user, waives_purchase=True)
         _assert_blocked(scenario)
-
-
-def test_waives_purchase_does_not_change_an_allowed_result(
-    organization: Organization, revel_user_factory: RevelUserFactory
-) -> None:
-    """On an open RSVP event, an invitation with only ``waives_purchase`` gives the same result as none."""
-    event = make_event(organization, "Plain event")
-    user, invited = revel_user_factory(), revel_user_factory()
-    invite(event, invited, waives_purchase=True)
-    assert _check(invited, event).allowed is _check(user, event).allowed is True

@@ -407,13 +407,13 @@ The waivers live on `AbstractEventInvitation`, so `EventInvitation` and `Pending
 | `waives_questionnaire` | Yes | Yes | Yes (capacity is then the only obstacle) | n/a | Yes, every tier kind. Not for series passes |
 | `waives_membership_required` | Yes | Yes | Yes | n/a | Yes for the event gate. Tier-level member rules still apply (see below) |
 | `waives_rsvp_deadline` | Yes (non-ticket events) | Yes | n/a | n/a | n/a (the gate skips ticket events) |
-| `waives_apply_deadline` | Yes (the user still has to apply) | Yes | n/a | Yes | Yes |
+| `waives_apply_deadline` | Yes (the user still has to apply) | Yes, once the user has applied | n/a | Yes | Yes, once the user has applied (for example: submits the questionnaire after the deadline, then buys) |
 | `overrides_max_attendees` | Yes | Yes | 409: register directly | n/a | **No**: hard capacity limit |
 | `waives_purchase` | No reader (#1961) | No | No | No | No (`xfail`, #1961) |
 
 `waives_membership_required` grants access to the **event**. It does not open member-only **tiers**: `MEMBERS_ONLY` tier visibility, `purchasable_by=MEMBERS` and `restricted_to_membership_tiers` still need a real membership (by design). To sell a specific tier to invited non-members, link the tier to the invitation and set `restrict_purchase_to_linked_invitations` (with `purchasable_by=INVITED`).
 
-Waivers reach an invitation by three paths: the admin direct-invitation endpoint (`update_or_create`, so the admin can also turn a waiver off), a token claim (`invitation_payload`; a claim turns waivers on, never off), and the pending-invitation copy at registration. `approve_invitation_request` creates an invitation with every waiver off.
+Waivers reach an invitation by three paths: the admin direct-invitation endpoint (`update_or_create`, so the admin can also turn a waiver off), a token claim (`invitation_payload`; a claim turns waivers on, never off), and the pending-invitation copy at registration. `approve_invitation_request` uses `get_or_create`: a new invitation has every waiver off, and an invitation the user already holds keeps its waivers.
 
 Tests: `events/tests/test_waivers/`. `test_waiver_gates.py` covers each gate (honoured, not honoured, another user's or another event's invitation, pending invitation before registration, `_assert_capacity`). `test_waivers_attendance_api.py` covers `my-status`, RSVP, waitlist and questionnaire submit. `test_waivers_checkout_api.py` covers checkout per tier kind, the capacity limit, tier-level member rules and the `waives_purchase` `xfail`. `test_waivers_propagation.py` covers the admin endpoint, the pending copy, token claims and approved requests.
 
