@@ -291,6 +291,7 @@ def _redispatch_stranded_reminders() -> int:
         .annotate(_reminded_on=TruncDate("renewal_reminded_for"), _ends_on=TruncDate("current_period_end"))
         .filter(_reminded_on=models.F("_ends_on"))
         .values_list("user_id", "organization_id", "renewal_reminded_for")
+        if reminded_for is not None  # the date filter already drops NULL stamps; this narrows the type
     }
     ids = [
         notification_id
