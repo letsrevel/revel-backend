@@ -22,6 +22,7 @@ from events.models import (
     Ticket,
     WhitelistRequest,
 )
+from events.service.invitations import is_apply_deadline_passed
 from events.utils.membership_access import is_eligible_status
 from questionnaires.models import QuestionnaireSubmission
 
@@ -199,12 +200,8 @@ class ApplyDeadlineGate(BaseEligibilityGate):
 
     def check(self) -> EventUserEligibility | None:
         """Check if application deadline has passed and user still needs to apply."""
-        # Deadline hasn't passed yet (falls back to event start if apply_before is not set)
-        if timezone.now() <= self.event.effective_apply_deadline:
-            return None
-
-        # Check if user has invitation that waives application deadline
-        if self.handler.invitation and self.handler.invitation.waives_apply_deadline:
+        # Not passed yet (falls back to event start if apply_before is not set), or waived by the invitation
+        if not is_apply_deadline_passed(self.event, self.handler.invitation):
             return None
 
         # Check if user still needs to apply
