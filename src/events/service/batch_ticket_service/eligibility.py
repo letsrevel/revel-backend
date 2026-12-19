@@ -432,6 +432,45 @@ class PurchaseEligibilityMixin(BatchTicketContext):
                     ),
                 )
 
+    def purchase_is_waived(self, groups: "list[CartGroup]") -> bool:
+        """Does the buyer's invitation make this cart a complimentary ticket? (#1961).
+
+        An invitation with ``waives_purchase`` gives the invitee ONE free ticket on any tier it may buy from, on
+        every payment method. The waiver applies when all of these hold:
+
+        - the buyer's invitation to this event has ``waives_purchase``;
+        - the buyer is not a guest (unconfirmed or confirmed guest checkout never gets a comp);
+        - the buyer holds no non-cancelled ticket on the event: the waiver is one-shot while a ticket is held,
+          and a cancelled comp makes it usable again.
+
+        A shareable invitation link that carries ``waives_purchase`` gives a comp to every registered user who
+        claims it; its ``max_uses`` is the organizer's control.
+
+        **Runs under the cart's row locks**, after :meth:`assert_per_user_limits` took the Event row lock, so two
+        carts by the same buyer cannot both read "no ticket held" and both get a comp.
+
+        Args:
+            groups: The cart's groups, bound to the locked tiers.
+
+        Returns:
+            True when the cart is checked out as a complimentary ticket.
+
+        Raises:
+            HttpError: 400 when the waiver applies and the cart is not exactly one ticket (one group of
+                ``people_per_ticket`` items).
+        """
+        invitation = self._buyer_invitation
+        if invitation is None or not invitation.waives_purchase or self.user.guest:
+            return False
+        if self.get_user_ticket_count() > 0:
+            return False
+        if len(groups) != 1 or len(groups[0].items) != groups[0].tier.people_per_ticket:
+            raise HttpError(
+                400,
+                str(_("A complimentary invitation covers one ticket. Check out your own ticket on its own first.")),
+            )
+        return True
+
     def assert_ticket_names(self, groups: "list[CartGroup]") -> None:
         """Enforce the holder-name rules: ``Event.require_ticket_names`` and ``TicketTier.require_guest_names``.
 
