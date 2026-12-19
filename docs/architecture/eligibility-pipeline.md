@@ -406,8 +406,8 @@ The waivers live on `AbstractEventInvitation`, so `EventInvitation` and `Pending
 |---|---|---|---|---|---|
 | `waives_questionnaire` | Yes | Yes | Yes (capacity is then the only obstacle) | n/a | Yes, every tier kind. Not for series passes |
 | `waives_membership_required` | Yes | Yes | Yes | n/a | Yes for the event gate. Tier-level member rules still apply (see below) |
-| `waives_rsvp_deadline` | Yes (non-ticket events) | Yes | n/a | n/a | n/a (the gate skips ticket events) |
-| `waives_apply_deadline` | Yes (the user still has to apply) | Yes, once the user has applied | n/a | Yes | Yes, once the user has applied (for example: submits the questionnaire after the deadline, then buys) |
+| `waives_rsvp_deadline` | Yes (non-ticket events) | Yes | Yes (non-ticket events) | n/a | n/a (the gate skips ticket events) |
+| `waives_apply_deadline` | Yes (the user still has to apply) | Yes, once the user has applied | Yes, once the user has applied | Yes | Yes, once the user has applied (for example: submits the questionnaire after the deadline, then buys) |
 | `overrides_max_attendees` | Yes | Yes | 409: register directly | n/a | **No**: hard capacity limit |
 | `waives_purchase` | No reader (#1961) | No | No | No | No (`xfail`, #1961) |
 

@@ -248,6 +248,7 @@ def test_waitlist_joins_without_override(organization: Organization, revel_user_
     [
         ("waives_questionnaire", ReasonCode.QUESTIONNAIRE_MISSING),
         ("waives_membership_required", ReasonCode.MEMBERS_ONLY),
+        ("waives_rsvp_deadline", ReasonCode.RSVP_DEADLINE_PASSED),
     ],
 )
 @pytest.mark.parametrize("waived", [True, False])
@@ -262,6 +263,8 @@ def test_waitlist_on_full_event_depends_on_gate_waiver(
     fields: dict[str, t.Any] = {}
     if waiver == "waives_membership_required":
         fields = {"event_type": Event.EventType.MEMBERS_ONLY, "visibility": Event.Visibility.MEMBERS_ONLY}
+    elif waiver == "waives_rsvp_deadline":
+        fields = {"rsvp_before": timezone.now() - dt.timedelta(hours=1)}
     event = _full_event_with_waitlist(organization, f"Waitlist {waiver}", **fields)
     if waiver == "waives_questionnaire":
         require_questionnaire(event)
@@ -279,6 +282,28 @@ def test_waitlist_on_full_event_depends_on_gate_waiver(
         assert response.status_code == 400
         assert response.json()["reason_code"] == blocked_code
         assert not EventWaitList.objects.filter(event=event, user=user).exists()
+
+
+@pytest.mark.parametrize("waived", [True, False])
+def test_waitlist_after_apply_deadline_still_needs_the_application(
+    organization: Organization, revel_user_factory: RevelUserFactory, waived: bool
+) -> None:
+    """After the apply deadline, the waiver turns the waitlist refusal from "deadline passed" into "apply first"."""
+    event = _full_event_with_waitlist(
+        organization, f"Waitlist apply {waived}", apply_before=timezone.now() - dt.timedelta(hours=1)
+    )
+    require_questionnaire(event)
+    fill_event(event, revel_user_factory())
+    user = revel_user_factory()
+    invite(event, user, waives_apply_deadline=waived)
+
+    with patch(_ENQUEUE):
+        response = _join_waitlist(user, event)
+
+    assert response.status_code == 400
+    expected = ReasonCode.QUESTIONNAIRE_MISSING if waived else ReasonCode.APPLICATION_DEADLINE_PASSED
+    assert response.json()["reason_code"] == expected
+    assert not EventWaitList.objects.filter(event=event, user=user).exists()
 
 
 # --- Questionnaire submit after the apply deadline, pending invitation ---
