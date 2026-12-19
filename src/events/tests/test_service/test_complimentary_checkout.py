@@ -408,6 +408,34 @@ def test_unconfirm_still_works_on_a_paid_pwyc_ticket(event: Event, buyer: RevelU
     assert ticket.price_paid is None
 
 
+def _legacy_pending_comp(event: Event, user: RevelUser) -> Ticket:
+    """A box-office comp that an older release unconfirmed: PENDING, price cleared on a PWYC tier."""
+    tier = _tier(event, PM.OFFLINE, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5"))
+    ticket = _comp_ticket(event, user, tier, TicketSaleSource.BOX_OFFICE_COMP)
+    Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.PENDING, price_paid=None)
+    return Ticket.objects.select_related("tier").get(pk=ticket.pk)
+
+
+def test_confirm_restores_a_legacy_pending_comp_at_zero(event: Event, buyer: RevelUser) -> None:
+    """Confirming a comp needs no price and restores its 0.00 (#1961)."""
+    ticket = _legacy_pending_comp(event, buyer)
+    result = ticket_service.confirm_ticket_payment(ticket)
+    assert result.status == Ticket.TicketStatus.ACTIVE
+    ticket.refresh_from_db()
+    assert ticket.price_paid == Decimal("0.00")
+
+
+def test_confirm_refuses_a_typed_price_on_a_comp(event: Event, buyer: RevelUser) -> None:
+    """No staff flow types a price over a comp: 400, and the ticket stays PENDING without a price."""
+    ticket = _legacy_pending_comp(event, buyer)
+    with pytest.raises(HttpError) as exc:
+        ticket_service.confirm_ticket_payment(ticket, price_paid=Decimal("20.00"))
+    assert exc.value.status_code == 400
+    ticket.refresh_from_db()
+    assert ticket.status == Ticket.TicketStatus.PENDING
+    assert ticket.price_paid is None
+
+
 def _door_pwyc_ticket(event: Event, user: RevelUser, source: str, price: Decimal | None) -> Ticket:
     tier = _tier(event, PM.AT_THE_DOOR, price_type=TicketTier.PriceType.PWYC, pwyc_min=Decimal("5"))
     return Ticket.objects.create(

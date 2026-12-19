@@ -33,6 +33,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Offline payments: "unconfirm payment" refuses a complimentary ticket with a 409, for invitation comps and for box-office comps (#1961).
   - A comp took no payment, so there is no payment to undo. Before, a box-office comp on an offline tier could be moved back to pending.
+  - "Confirm payment" on a comp that an older release moved back to pending takes no price: it restores the comp's 0.00, and a typed price gets a 400.
+
+### Deployment
+
+- An image rollback to 3.25.0 is unsafe once a complimentary invitation ticket exists (#1961).
+  - Older code does not know `sale_source` = `invitation_comp`, so the staff ticket list, the ticket detail and the seating ticket responses fail.
+  - Before such a rollback, run `UPDATE events_ticket SET sale_source = 'checkout' WHERE sale_source = 'invitation_comp';`.
+- Migration `events/0179_ticket_sale_source_invitation_comp` changes only the field's choices: no SQL change (#1961).
 
 ## [3.25.0] - 2026-12-19
 

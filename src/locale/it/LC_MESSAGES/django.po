@@ -9880,3 +9880,6 @@ msgstr "Un invito omaggio copre un solo biglietto. Prima completa l'acquisto del
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Un biglietto omaggio non ha alcun pagamento da annullare."
+
+msgid "Price paid is not allowed for a complimentary ticket."
+msgstr "Non è consentito indicare un prezzo pagato per un biglietto omaggio."

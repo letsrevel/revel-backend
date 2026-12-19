@@ -9826,3 +9826,6 @@ msgstr "Una invitación gratuita cubre una entrada. Primero compra tu propia ent
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Una entrada gratuita no tiene ningún pago que deshacer."
+
+msgid "Price paid is not allowed for a complimentary ticket."
+msgstr "No se admite un precio pagado para una entrada gratuita."

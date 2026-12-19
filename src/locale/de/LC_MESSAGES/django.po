@@ -9897,3 +9897,6 @@ msgstr "Eine kostenlose Einladung gilt für ein Ticket. Buche zuerst dein eigene
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Für ein kostenloses Ticket gibt es keine Zahlung, die rückgängig gemacht werden kann."
+
+msgid "Price paid is not allowed for a complimentary ticket."
+msgstr "Für ein kostenloses Ticket kann kein bezahlter Preis angegeben werden."
