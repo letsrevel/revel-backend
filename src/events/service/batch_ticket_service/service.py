@@ -251,6 +251,43 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         if self.unconfirmed_guest and (reroutes_to_free or payment_method != TicketTier.PaymentMethod.ONLINE):
             raise GuestEmailConfirmationRequired
 
+    def _dispatch_checkout(
+        self,
+        payment_method: str,
+        resolved: list[ResolvedGroup],
+        billing_info: "BuyerBillingInfoSchema | None",
+        *,
+        free: bool,
+    ) -> list[Ticket] | tuple[list[Ticket], UUID]:
+        """Run the checkout branch for the cart's payment method.
+
+        Args:
+            payment_method: The cart's (uniform, locked) payment method.
+            resolved: The cart's resolved groups.
+            billing_info: Optional buyer billing info, for the online branch.
+            free: The cart takes the free checkout whatever its method: a zeroed ONLINE cart, or a
+                complimentary ticket (#1961).
+
+        Returns:
+            What the branch returns: ``(tickets, reservation_id)`` online, otherwise the tickets.
+
+        Raises:
+            HttpError: 400 for an unknown payment method.
+        """
+        if free:
+            return self._free_checkout(resolved)
+        match payment_method:
+            case TicketTier.PaymentMethod.ONLINE:
+                return self._online_checkout(resolved, billing_info)
+            case TicketTier.PaymentMethod.OFFLINE:
+                return self._offline_checkout(resolved)
+            case TicketTier.PaymentMethod.AT_THE_DOOR:
+                return self._at_the_door_checkout(resolved)
+            case TicketTier.PaymentMethod.FREE:
+                return self._free_checkout(resolved)
+            case _:
+                raise HttpError(400, str(_("Unknown payment method.")))
+
     @transaction.atomic
     def create_batch(
         self,
@@ -445,23 +482,10 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # apply_discount / claim_waitlist_offer_if_any below so an unconfirmed attempt consumes neither.
         self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free)
 
-        result: list[Ticket] | tuple[list[Ticket], UUID]
         # A comp takes the free path on every payment method: ACTIVE, every line 0.00, no Payment row, no Stripe.
-        if reroutes_to_free or purchase_waived:
-            result = self._free_checkout(resolved)
-        else:
-            # Delegate to payment-specific method
-            match locked_payment_method:
-                case TicketTier.PaymentMethod.ONLINE:
-                    result = self._online_checkout(resolved, billing_info)
-                case TicketTier.PaymentMethod.OFFLINE:
-                    result = self._offline_checkout(resolved)
-                case TicketTier.PaymentMethod.AT_THE_DOOR:
-                    result = self._at_the_door_checkout(resolved)
-                case TicketTier.PaymentMethod.FREE:
-                    result = self._free_checkout(resolved)
-                case _:
-                    raise HttpError(400, str(_("Unknown payment method.")))
+        result = self._dispatch_checkout(
+            locked_payment_method, resolved, billing_info, free=reroutes_to_free or purchase_waived
+        )
 
         # Cart-level effects, applied once after every group has been written —
         # regardless of which branch above wrote them.
