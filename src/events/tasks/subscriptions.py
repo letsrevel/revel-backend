@@ -274,7 +274,7 @@ def _redispatch_stranded_reminders() -> int:
         return 0
     # The same rule as the first send: the recipient still holds an ACTIVE subscription in that organization that
     # is not set to end, and it is still in the period that was reminded (renewal_reminded_for is stamped with
-    # that period end). A hand-back, a cancellation or a renewal since the first send drops the reminder.
+    # that period end date). A hand-back, a cancellation or a renewal since the first send drops the reminder.
     # ponytail: the check holds no row lock, so a cancel that commits between it and the enqueue still gets the
     # reminder. Rare (it needs a failed enqueue first) and harmless (one stale email); lock per row if it matters.
     eligible = {
@@ -283,9 +283,12 @@ def _redispatch_stranded_reminders() -> int:
             user_id__in={user_id for _, user_id, _ in stranded},
             status=MembershipSubscription.SubscriptionStatus.ACTIVE,
             cancel_at_period_end=False,
-            renewal_reminded_for=models.F("current_period_end"),
             current_period_end__gt=now,
-        ).values_list("user_id", "organization_id")
+        )
+        # Per period-end date, as the first send dedupes: a sync that nudges the end by seconds is the same period.
+        .annotate(_reminded_on=TruncDate("renewal_reminded_for"), _ends_on=TruncDate("current_period_end"))
+        .filter(_reminded_on=models.F("_ends_on"))
+        .values_list("user_id", "organization_id")
     }
     ids = [
         notification_id

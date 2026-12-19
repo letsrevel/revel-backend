@@ -1,7 +1,7 @@
 """Recovery of renewal reminders whose on_commit enqueue failed (#1950)."""
 
 import typing as t
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -33,7 +33,8 @@ def subscription(organization: Organization, user: RevelUser) -> MembershipSubsc
         currency="EUR",
         period_unit=MembershipSubscriptionPlan.PeriodUnit.MONTH,
     )
-    period_end = timezone.now() + timedelta(days=30)
+    # Local noon: the date-based period checks never cross midnight in a test that nudges the end by seconds.
+    period_end = timezone.make_aware(datetime.combine(timezone.localdate() + timedelta(days=30), time(12, 0)))
     return MembershipSubscription.objects.create(
         user=user,
         plan=plan,
@@ -120,3 +121,14 @@ def test_reminder_is_not_redispatched_when_the_subscription_changed(
     }
     MembershipSubscription.objects.filter(pk=subscription.pk).update(**options[change])
     assert not _run().called
+
+
+def test_reminder_is_redispatched_when_the_period_end_moved_by_seconds(
+    make_notification: t.Callable[..., Notification], subscription: MembershipSubscription
+) -> None:
+    """A sync that nudges the period end by seconds is the same period, as the first send treats it."""
+    n = make_notification(age=timedelta(hours=1))
+    MembershipSubscription.objects.filter(pk=subscription.pk).update(
+        current_period_end=subscription.current_period_end + timedelta(seconds=30)
+    )
+    _run().assert_called_once_with(str(n.id))
