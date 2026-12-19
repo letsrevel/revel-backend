@@ -278,7 +278,10 @@ def _redispatch_stranded_reminders() -> int:
     # ponytail: the check holds no row lock, so a cancel that commits between it and the enqueue still gets the
     # reminder. Rare (it needs a failed enqueue first) and harmless (one stale email); lock per row if it matters.
     # The stamp's date, written the way the first send writes context["period_end"], ties each reminder to its own
-    # period: an older reminder is not revived by a later period or by a replacement subscription.
+    # period: a later reminded period does not revive an older reminder.
+    # ponytail: the key has no subscription id (the context has none), so a replacement subscription in the same
+    # organization whose reminded period ends on the same date would still match. Store the id in the context
+    # if that ever matters.
     eligible: set[tuple[t.Any, str, str]] = {
         (user_id, str(organization_id), reminded_for.date().isoformat())
         for user_id, organization_id, reminded_for in MembershipSubscription.objects.filter(
@@ -298,17 +301,21 @@ def _redispatch_stranded_reminders() -> int:
         for notification_id, user_id, context in stranded
         if (user_id, str((context or {}).get("organization_id")), str((context or {}).get("period_end"))) in eligible
     ]
-    queued = 0
+    queued = failed = 0
     for notification_id in ids:
         # One broker error must not stop the other recoveries or the fresh reminders after them (same per-item
         # isolation as the first sends). The notification keeps no delivery row, so the next run tries it again.
+        # ponytail: broad on purpose, like the first-send loop; a programming error is logged, not raised.
         try:
             dispatch_notification.delay(str(notification_id))
         except Exception:
             logger.exception("subscription_renewal_reminder_redispatch_failed", notification_id=str(notification_id))
+            failed += 1
             continue
         queued += 1
-    logger.info("subscription_renewal_reminders_redispatched", count=queued, dropped=len(stranded) - len(ids))
+    logger.info(
+        "subscription_renewal_reminders_redispatched", count=queued, failed=failed, dropped=len(stranded) - len(ids)
+    )
     return queued
 
 

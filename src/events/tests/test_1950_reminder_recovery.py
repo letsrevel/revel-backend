@@ -11,6 +11,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events.models import MembershipSubscription, MembershipSubscriptionPlan, MembershipTier, Organization
 from events.tasks import send_subscription_renewal_reminders
+from events.tasks import subscriptions as subscription_tasks
 from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationDelivery
 
@@ -143,23 +144,22 @@ def test_reminder_is_redispatched_when_the_period_end_moved_by_seconds(
     _run().assert_called_once_with(str(n.id))
 
 
-def test_a_failed_redispatch_does_not_stop_the_others(
-    make_notification: t.Callable[..., Notification], django_user_model: t.Type[RevelUser]
-) -> None:
-    """One broker error during recovery is logged; the other stranded reminders are still queued."""
+def test_a_failed_redispatch_does_not_stop_the_others(make_notification: t.Callable[..., Notification]) -> None:
+    """One broker error during recovery is logged; the other stranded reminder is still queued."""
     first = make_notification(age=timedelta(hours=2))
     second = make_notification(age=timedelta(hours=1))
     calls: list[str] = []
 
     def flaky_delay(notification_id: str) -> None:
         calls.append(notification_id)
-        if len(calls) == 1:
+        if len(calls) == 1:  # whichever comes first: the query order is not specified
             raise ConnectionError("broker down")
 
     with patch("notifications.tasks.dispatch_notification.delay", side_effect=flaky_delay):
-        send_subscription_renewal_reminders()
+        queued = subscription_tasks._redispatch_stranded_reminders()
 
     assert sorted(calls) == sorted([str(first.id), str(second.id)])
+    assert queued == 1
 
 
 def test_an_older_reminder_is_not_revived_by_a_later_reminded_period(
