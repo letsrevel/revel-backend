@@ -24,7 +24,7 @@ def user(django_user_model: t.Type[RevelUser]) -> RevelUser:
 
 @pytest.fixture
 def subscription(organization: Organization, user: RevelUser) -> MembershipSubscription:
-    """The recipient's ACTIVE subscription. Its period ends well outside the reminder window."""
+    """The recipient's ACTIVE subscription, already reminded for its current period."""
     tier = MembershipTier.objects.create(organization=organization, name="Recov")
     plan = MembershipSubscriptionPlan.objects.create(
         tier=tier,
@@ -33,13 +33,15 @@ def subscription(organization: Organization, user: RevelUser) -> MembershipSubsc
         currency="EUR",
         period_unit=MembershipSubscriptionPlan.PeriodUnit.MONTH,
     )
+    period_end = timezone.now() + timedelta(days=30)
     return MembershipSubscription.objects.create(
         user=user,
         plan=plan,
         organization=organization,
         status=MembershipSubscription.SubscriptionStatus.ACTIVE,
         current_period_start=timezone.now(),
-        current_period_end=timezone.now() + timedelta(days=30),
+        current_period_end=period_end,
+        renewal_reminded_for=period_end,  # the first send stamped this period
     )
 
 
@@ -97,19 +99,24 @@ def test_other_notification_type_is_not_redispatched(make_notification: t.Callab
     assert not _run().called
 
 
-@pytest.mark.parametrize("change", ["owner_changed", "cancel_at_period_end", "cancelled"])
+@pytest.mark.parametrize("change", ["owner_changed", "cancel_at_period_end", "cancelled", "renewed", "period_ended"])
 def test_reminder_is_not_redispatched_when_the_subscription_changed(
     make_notification: t.Callable[..., Notification],
     subscription: MembershipSubscription,
     django_user_model: t.Type[RevelUser],
     change: str,
 ) -> None:
-    """An owner change or a cancellation after the first send drops the stranded reminder, as the first send does."""
+    """An owner change, a cancellation or a new period after the first send drops the stranded reminder."""
     make_notification(age=timedelta(hours=1))
     options: dict[str, dict[str, t.Any]] = {
         "owner_changed": {"user": django_user_model.objects.create_user(username="other", email="o@example.com")},
         "cancel_at_period_end": {"cancel_at_period_end": True},
         "cancelled": {"status": MembershipSubscription.SubscriptionStatus.CANCELLED},
+        "renewed": {"current_period_end": timezone.now() + timedelta(days=60)},
+        "period_ended": {
+            "current_period_end": timezone.now() - timedelta(hours=1),
+            "renewal_reminded_for": timezone.now() - timedelta(hours=1),
+        },
     }
     MembershipSubscription.objects.filter(pk=subscription.pk).update(**options[change])
     assert not _run().called

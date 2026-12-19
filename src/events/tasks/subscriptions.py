@@ -248,7 +248,7 @@ def _redispatch_stranded_reminders() -> int:
     (broker error), the notification has no ``NotificationDelivery`` row and nothing retries it.
     ``dispatch_notification`` creates the delivery rows with ``get_or_create``, so queuing it again is safe.
     A reminder is queued again only while its recipient still holds an ACTIVE subscription in that organization
-    with ``cancel_at_period_end=False``.
+    with ``cancel_at_period_end=False``, in the period that was reminded.
 
     # ponytail: scoped to this notification type because other code may create notifications that are not
     # meant to be dispatched. A generic outbox is the upgrade path. A user with every channel off gets no
@@ -262,29 +262,39 @@ def _redispatch_stranded_reminders() -> int:
     from notifications.tasks import dispatch_notification
 
     now = timezone.now()
-    stranded = Notification.objects.filter(
-        notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
-        created_at__gte=now - _STRANDED_REMINDER_MAX_AGE,
-        created_at__lte=now - _STRANDED_REMINDER_MIN_AGE,
-        deliveries__isnull=True,
-    ).values_list("id", "user_id", "context")
-    # The same rule as the first send: the recipient must still hold an ACTIVE subscription in that organization
-    # that is not set to end. A hand-back or a cancellation since the first send drops the reminder.
+    stranded = list(
+        Notification.objects.filter(
+            notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
+            created_at__gte=now - _STRANDED_REMINDER_MAX_AGE,
+            created_at__lte=now - _STRANDED_REMINDER_MIN_AGE,
+            deliveries__isnull=True,
+        ).values_list("id", "user_id", "context")
+    )
+    if not stranded:
+        return 0
+    # The same rule as the first send: the recipient still holds an ACTIVE subscription in that organization that
+    # is not set to end, and it is still in the period that was reminded (renewal_reminded_for is stamped with
+    # that period end). A hand-back, a cancellation or a renewal since the first send drops the reminder.
+    # ponytail: the check holds no row lock, so a cancel that commits between it and the enqueue still gets the
+    # reminder. Rare (it needs a failed enqueue first) and harmless (one stale email); lock per row if it matters.
+    eligible = {
+        (user_id, str(organization_id))
+        for user_id, organization_id in MembershipSubscription.objects.filter(
+            user_id__in={user_id for _, user_id, _ in stranded},
+            status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+            cancel_at_period_end=False,
+            renewal_reminded_for=models.F("current_period_end"),
+            current_period_end__gt=now,
+        ).values_list("user_id", "organization_id")
+    }
     ids = [
         notification_id
         for notification_id, user_id, context in stranded
-        if (organization_id := (context or {}).get("organization_id"))
-        and MembershipSubscription.objects.filter(
-            user_id=user_id,
-            organization_id=str(organization_id),
-            status=MembershipSubscription.SubscriptionStatus.ACTIVE,
-            cancel_at_period_end=False,
-        ).exists()
+        if (user_id, str((context or {}).get("organization_id"))) in eligible
     ]
     for notification_id in ids:
         dispatch_notification.delay(str(notification_id))
-    if ids:
-        logger.info("subscription_renewal_reminders_redispatched", count=len(ids))
+    logger.info("subscription_renewal_reminders_redispatched", count=len(ids), dropped=len(stranded) - len(ids))
     return len(ids)
 
 
