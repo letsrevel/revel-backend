@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-19
+
 ### Added
 
 - Member register: staff can open an offline-plan subscription on a register entry without an account and record its payments (#1874).
@@ -30,6 +32,9 @@ Release authors: a release that the previous release's code cannot run against n
 - Leave `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` off for this release (#1874).
   - An image rollback to a release before this one is unsafe once a subscription without an account exists.
   - Older code fails on such rows in staff lists, the revenue report and a beat task.
+- Migration `events/0178_subscription_accountless_record` makes `user_id` nullable, adds the `record` foreign key and a CHECK constraint, and validates the `user_id` foreign key and the CHECK again under a lock on `events_membershipsubscription`. It is quick at the current table size; deploy outside peak hours (#1874).
+- Frontend: run `pnpm generate:api`. Subscription and payment responses now have a nullable `user_id` and a new `record_id`; `GET /api/version` shows the flag as `features.accountless_subscriptions` (#1874).
+- Turn `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` on only with this release deployed (it includes the #1950 hardening) (#1950).
 
 ## [3.23.0] - 2026-12-18
 
