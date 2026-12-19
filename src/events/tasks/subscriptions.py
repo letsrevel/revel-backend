@@ -273,9 +273,10 @@ def _redispatch_stranded_reminders() -> int:
     ids = [
         notification_id
         for notification_id, user_id, context in stranded
-        if MembershipSubscription.objects.filter(
+        if (organization_id := (context or {}).get("organization_id"))
+        and MembershipSubscription.objects.filter(
             user_id=user_id,
-            organization_id=(context or {}).get("organization_id"),
+            organization_id=str(organization_id),
             status=MembershipSubscription.SubscriptionStatus.ACTIVE,
             cancel_at_period_end=False,
         ).exists()

@@ -106,10 +106,10 @@ def test_reminder_is_not_redispatched_when_the_subscription_changed(
 ) -> None:
     """An owner change or a cancellation after the first send drops the stranded reminder, as the first send does."""
     make_notification(age=timedelta(hours=1))
-    updates: dict[str, t.Any] = {
+    options: dict[str, dict[str, t.Any]] = {
         "owner_changed": {"user": django_user_model.objects.create_user(username="other", email="o@example.com")},
         "cancel_at_period_end": {"cancel_at_period_end": True},
         "cancelled": {"status": MembershipSubscription.SubscriptionStatus.CANCELLED},
-    }[change]
-    MembershipSubscription.objects.filter(pk=subscription.pk).update(**updates)
+    }
+    MembershipSubscription.objects.filter(pk=subscription.pk).update(**options[change])
     assert not _run().called
