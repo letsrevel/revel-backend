@@ -228,7 +228,7 @@ class CheckoutMixin(TicketWriterMixin):
             self._bump_quantity_sold(rg.locked_tier, len(rg.group.items))
 
         # Trigger side effects that bulk_create doesn't handle — once for the whole cart
-        self.trigger_bulk_create_side_effects(tickets)
+        self.trigger_bulk_create_side_effects(tickets, free=True)
         org_events.emit_tickets_sold(tickets, "free")
 
         return tickets

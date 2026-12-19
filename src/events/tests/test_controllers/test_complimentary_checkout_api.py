@@ -55,7 +55,7 @@ def _post(client: Client, event: Event, tier: TicketTier, n: int = 1, **payload:
 def test_waived_invitee_checkout_is_free_and_active(
     invitee_client: Client, member_user: RevelUser, event: Event, method: str
 ) -> None:
-    """The endpoint returns a comp ticket: requires_payment False, ACTIVE, 0.00, no Payment, no Stripe."""
+    """The endpoint returns a comp ticket: requires_payment False, ACTIVE, 0.00 (NULL on FREE), no Payment."""
     tier = _tier(event, method)
     EventInvitation.objects.create(event=event, user=member_user, waives_purchase=True)
     with mock.patch("stripe.checkout.Session.create") as create:
@@ -67,7 +67,8 @@ def test_waived_invitee_checkout_is_free_and_active(
     assert len(body["tickets"]) == 1
     ticket = Ticket.objects.get(event=event, user=member_user)
     assert ticket.status == Ticket.TicketStatus.ACTIVE
-    assert ticket.price_paid == Decimal("0.00")
+    # A FREE tier takes the normal free path (price_paid NULL); every other method records 0.00.
+    assert ticket.price_paid == (None if method == PM.FREE else Decimal("0.00"))
     assert not Payment.objects.filter(ticket=ticket).exists()
 
 

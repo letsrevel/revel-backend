@@ -78,13 +78,14 @@ def _assert_comp(tickets: t.Any, tier: TicketTier, n: int = 1) -> None:
     assert len(tickets) == n
     for tk in tickets:
         assert tk.status == Ticket.TicketStatus.ACTIVE
-        assert tk.price_paid == Decimal("0.00")
+        # A FREE tier takes the normal free path (price_paid stays NULL); every other method records 0.00.
+        assert tk.price_paid == (None if tier.payment_method == PM.FREE else Decimal("0.00"))
     assert not Payment.objects.filter(ticket__in=tickets).exists()
 
 
 @pytest.mark.parametrize("method", ALL_METHODS)
 def test_waived_invitee_gets_free_active_ticket(event: Event, buyer: RevelUser, method: str) -> None:
-    """One complimentary ACTIVE ticket at 0.00 on every payment method, no Payment row, no Stripe call."""
+    """One ACTIVE ticket on every payment method (0.00 comp; NULL on FREE), no Payment row, no Stripe call."""
     tier = _tier(event, method)
     _invite(event, buyer)
     with mock.patch("stripe.checkout.Session.create") as create:
@@ -177,7 +178,7 @@ def test_multi_ticket_cart_is_rejected(event: Event, buyer: RevelUser, n: int) -
 
 def test_two_group_cart_is_rejected(event: Event, buyer: RevelUser) -> None:
     """Two tiers in one cart is not one ticket."""
-    t1, t2 = _tier(event, PM.OFFLINE, name="A"), _tier(event, PM.FREE, name="B")
+    t1, t2 = _tier(event, PM.OFFLINE, name="A"), _tier(event, PM.OFFLINE, name="B")
     _invite(event, buyer)
     groups = [
         CartGroup(tier=t1, items=[TicketPurchaseItem(guest_name="a")]),
@@ -187,6 +188,16 @@ def test_two_group_cart_is_rejected(event: Event, buyer: RevelUser) -> None:
         BatchTicketService(event, user=buyer, groups=groups).create_batch()
     assert exc.value.status_code == 400
     assert not Ticket.objects.filter(event=event).exists()
+
+
+def test_waived_invitee_free_tier_multi_ticket_cart_is_allowed(event: Event, buyer: RevelUser) -> None:
+    """A waiver is moot on a FREE tier (#1961): two tickets are fine, both ACTIVE with price_paid NULL."""
+    tier = _tier(event, PM.FREE)
+    _invite(event, buyer)
+    result = _buy(event, tier, buyer, n=2)
+    _assert_comp(result, tier, n=2)
+    tier.refresh_from_db()
+    assert tier.quantity_sold == 2
 
 
 def test_second_checkout_takes_normal_path(event: Event, buyer: RevelUser) -> None:

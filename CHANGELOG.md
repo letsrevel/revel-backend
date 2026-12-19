@@ -12,14 +12,16 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - Invitations: "waives purchase" works again. The invitee gets one complimentary ticket through the normal checkout (#1961).
-  - It works on every tier the invitee may buy from, on every payment method: free, online, offline and at the door, seated or not.
+  - It works on every paid tier the invitee may buy from: online, offline and at the door, seated or not. A free tier stays a normal free checkout.
   - The ticket is active at once, with a price of 0.00. There is no payment, no Stripe checkout and no invoice.
+  - The invitee gets the free-ticket email, and staff get the new-ticket alert.
   - The waiver wins over pay-what-you-can, discount codes and seat prices. A discount code in the same checkout is not used up.
   - The waiver covers one ticket. A first checkout with more than one ticket gets a 400. Check out the own ticket first, then buy more at the normal price.
   - The waiver is used while the invitee holds a ticket for the event. If that ticket is cancelled, the waiver works again.
   - Guest checkout never gets a complimentary ticket.
   - An invitation link with "waives purchase" gives a complimentary ticket to each registered user who claims it. Use the link's maximum uses to limit it.
   - Capacity, per-user limits, eligibility and the questionnaire rules stay the same as for a free ticket.
+- Tickets: an online-tier checkout that a discount code or a pay-what-you-can amount makes free now sends the free-ticket email and the staff new-ticket alert. Before, it sent neither.
 
 ## [3.25.0] - 2026-12-19
 

@@ -246,7 +246,7 @@ def _send_ticket_created_notifications(ticket: Ticket) -> None:
     )
 
 
-def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
+def send_batch_ticket_created_notifications(tickets: list[Ticket], *, free: bool = False) -> None:
     """Send notifications for a batch of newly created tickets.
 
     Optimized version of _send_ticket_created_notifications for bulk_create scenarios.
@@ -258,6 +258,10 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
             tier-derived value is read from ``ticket.tier`` inside the loop — only
             the genuinely cart-wide data (SiteSettings, staff, event, and the
             payment method, which ``validate_cart_shape`` keeps uniform) is hoisted)
+        free: The tickets came from the free checkout whatever the tier's payment method: a
+            complimentary ticket (#1961) or a zeroed ONLINE cart. They get the free-ticket
+            notification, not the online (none: no Payment ever confirms them), offline or
+            at-the-door one.
     """
     # Local import: ``events.service.batch_ticket_service.tickets`` imports this module
     # at module level, so the events service layer is only reachable from inside the
@@ -268,7 +272,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
         return
 
     first_ticket = tickets[0]
-    action = _get_ticket_action_for_payment_method(first_ticket.tier.payment_method)
+    action = "free_ticket_created" if free else _get_ticket_action_for_payment_method(first_ticket.tier.payment_method)
     if not action:
         return  # Online payment - handled by payment service
 

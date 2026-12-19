@@ -438,6 +438,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
         An invitation with ``waives_purchase`` gives the invitee ONE free ticket on any tier it may buy from, on
         every payment method. The waiver applies when all of these hold:
 
+        - the cart is not on a FREE tier (it costs nothing already);
         - the buyer's invitation to this event has ``waives_purchase``;
         - the buyer is not a guest (unconfirmed or confirmed guest checkout never gets a comp);
         - the buyer holds no non-cancelled ticket on the event: the waiver is one-shot while a ticket is held,
@@ -459,6 +460,10 @@ class PurchaseEligibilityMixin(BatchTicketContext):
             HttpError: 400 when the waiver applies and the cart is not exactly one ticket (one group of
                 ``people_per_ticket`` items).
         """
+        # A FREE cart costs nothing already: the waiver gives nothing, so it neither applies nor refuses
+        # a bigger cart. The payment method is uniform across the (locked) cart.
+        if groups[0].tier.payment_method == TicketTier.PaymentMethod.FREE:
+            return False
         invitation = self._buyer_invitation
         if invitation is None or not invitation.waives_purchase or self.user.guest:
             return False

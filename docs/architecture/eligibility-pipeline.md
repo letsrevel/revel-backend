@@ -396,7 +396,7 @@ The gates decide whether a user may reach the event; which **ticket tiers** they
     | AvailabilityGate | `overrides_max_attendees` | Invited user can join a full event |
     | TicketSalesGate | None | Cannot be waived |
 
-Additionally, invitations carry `waives_purchase`. No gate reads it: ticket checkout does (#1961). `BatchTicketService.purchase_is_waived` (in `batch_ticket_service/eligibility.py`) decides it under the checkout's row locks. An invitee with this waiver gets **one complimentary ticket**: the free checkout on the same tier, on every payment method, ACTIVE at once, `price_paid` 0.00, no `Payment` row, no Stripe checkout, no invoice.
+Additionally, invitations carry `waives_purchase`. No gate reads it: ticket checkout does (#1961). `BatchTicketService.purchase_is_waived` (in `batch_ticket_service/eligibility.py`) decides it under the checkout's row locks. An invitee with this waiver gets **one complimentary ticket**: the free checkout on the same tier, on every paid payment method (ONLINE, OFFLINE, AT_THE_DOOR), ACTIVE at once, `price_paid` 0.00, no `Payment` row, no Stripe checkout, no invoice. The holder gets the free-ticket notification and staff the new-ticket alert. A FREE tier costs nothing already: the waiver does not apply there, and the cart is a normal free checkout (any quantity the limits allow).
 
 - The waiver wins over PWYC, discount codes and seat prices. A discount code in the same cart is not consumed.
 - It covers one ticket (one group on a group tier). A first cart with more gets a 400.
@@ -416,7 +416,7 @@ The waivers live on `AbstractEventInvitation`, so `EventInvitation` and `Pending
 | `waives_rsvp_deadline` | Yes (non-ticket events) | Yes | Yes (non-ticket events) | n/a | n/a (the gate skips ticket events) |
 | `waives_apply_deadline` | Yes (the user still has to apply) | Yes, once the user has applied | Yes, once the user has applied | Yes | Yes, once the user has applied (for example: submits the questionnaire after the deadline, then buys) |
 | `overrides_max_attendees` | Yes | Yes | 409: register directly | n/a | **No**: hard capacity limit |
-| `waives_purchase` | No (no gate reads it) | No | No | No | **Yes**: one complimentary ticket, every tier kind (#1961) |
+| `waives_purchase` | No (no gate reads it) | No | No | No | **Yes**: one complimentary ticket on every paid tier kind; a FREE tier is a normal free checkout (#1961) |
 
 `waives_membership_required` grants access to the **event**. It does not open member-only **tiers**: `MEMBERS_ONLY` tier visibility, `purchasable_by=MEMBERS` and `restricted_to_membership_tiers` still need a real membership (by design). To sell a specific tier to invited non-members, link the tier to the invitation and set `restrict_purchase_to_linked_invitations` (with `purchasable_by=INVITED`).
 
