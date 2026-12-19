@@ -37,6 +37,7 @@ from events.models import (
     Organization,
 )
 from events.service import stripe_incidents
+from events.service.member_register_subscriptions import lock_register_transfer
 from events.service.subscription.accountless import refuse_accountless
 
 # ``create_subscription`` / ``record_payment`` / ``InitialPayment`` live in
@@ -535,6 +536,10 @@ def revive_subscription(
     """
     refuse_accountless(subscription)
     with transaction.atomic():
+        # Before the row lock and the "no other live subscription" check: a register transfer for the same
+        # (organization, account) must not slip in between and trip the one-live-subscription index (#1950).
+        assert subscription.user_id is not None  # noqa: S101  # refuse_accountless above
+        lock_register_transfer(subscription.organization_id, subscription.user_id)
         subscription = get_object_or_404(
             MembershipSubscription.objects.select_for_update(of=("self",)).select_related(
                 "plan", "plan__tier", "organization", "user"

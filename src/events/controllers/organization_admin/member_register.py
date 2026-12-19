@@ -128,16 +128,16 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
     ) -> models.MembershipRecord:
         """Edit a register entry. Linked live memberships are edited through member management.
 
-        Setting ``valid_until`` ends the entry, which cancels its live subscription: that also needs
-        ``manage_subscriptions``.
+        Setting ``valid_until`` on an entry without an account ends it, which cancels its live subscription:
+        that also needs ``manage_subscriptions``.
         """
         record = self._get_record(slug, record_id)
         data = payload.model_dump(exclude_unset=True)
         if not data:
             return record
-        if data.get("valid_until") is not None:
-            self.require_subscription_authority(self.get_one(slug), record.pk)
-        return register_service.update_record(record, data)
+        return register_service.update_record(
+            record, data, can_manage_subscriptions=self.has_org_permission(self.get_one(slug), "manage_subscriptions")
+        )
 
     @route.post(
         "/member-register/{record_id}/end",
@@ -155,12 +155,16 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
     ) -> models.MembershipRecord:
         """End a register entry. For a linked live membership this cancels the member.
 
-        An entry that owns a live account-less subscription also needs ``manage_subscriptions``: ending
-        cancels that subscription.
+        An entry without an account that owns a live subscription also needs ``manage_subscriptions``: ending
+        cancels that subscription. Ending a linked entry needs ``manage_members`` alone.
         """
         record = self._get_record(slug, record_id)
-        self.require_subscription_authority(self.get_one(slug), record.pk)
-        return register_service.end_record(record, reason=payload.reason, valid_until=payload.valid_until)
+        return register_service.end_record(
+            record,
+            reason=payload.reason,
+            valid_until=payload.valid_until,
+            can_manage_subscriptions=self.has_org_permission(self.get_one(slug), "manage_subscriptions"),
+        )
 
     @route.delete(
         "/member-register/{record_id}",

@@ -232,12 +232,18 @@ def _link_register_entry_to_applicant(
     record: models.MembershipRecord,
     membership_request: models.OrganizationMembershipRequest,
     effective_tier: MembershipTier | None = None,
+    *,
+    can_manage_subscriptions: bool = False,
 ) -> None:
-    """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record."""
+    """Link ``record`` to the applicant; the access row written next makes the mirror see an open linked record.
+
+    Moving a live account-less subscription to the applicant needs ``can_manage_subscriptions`` (403 otherwise).
+    """
     applicant = membership_request.user
     # User -> subscriptions -> member -> record (#1874): the account first, as ``link_record`` does, so a subscribe
     # for the applicant (it holds this row while it inserts) is serialized with the transfer below.
     RevelUser.objects.select_for_update(no_key=True).filter(pk=applicant.pk).first()
+    member_register_subscriptions.lock_register_transfer(record.organization_id, applicant.pk)
     first_subs = member_register_subscriptions.lock_record_subscriptions(record.pk, applicant.pk)
     list(
         OrganizationMember.objects.select_for_update(of=("self",)).filter(
@@ -288,6 +294,9 @@ def _link_register_entry_to_applicant(
             MembershipApprovalRefusalCode.LINK_UNAVAILABLE,
             str(_("This register entry changed while it was being updated; reload it and try again.")),
         )
+    member_register_subscriptions.require_authority(
+        member_register_subscriptions.accountless_rows_of(first_subs, locked.pk), can_manage_subscriptions
+    )
     subs = first_subs
     tier_id = effective_tier.pk if effective_tier is not None else membership_request.tier_id
     if tier_id is not None and any(
@@ -353,6 +362,7 @@ def approve_membership_request(
     tier: MembershipTier | None = None,
     force: bool = False,
     link_record: models.MembershipRecord | None = None,
+    can_manage_subscriptions: bool = False,
 ) -> None:
     """Approve a membership application.
 
@@ -382,6 +392,8 @@ def approve_membership_request(
             refusals — see :func:`_assert_free_grant_allowed`.
         link_record: An unlinked open STANDARD register entry of the organization to link to the
             applicant instead of opening a new one (free path only).
+        can_manage_subscriptions: Whether staff hold ``manage_subscriptions``. Linking an entry that has a live
+            account-less subscription moves it to the applicant, which needs it (403 otherwise).
     """
     effective_tier = tier or membership_request.tier
     if effective_tier is None:
@@ -399,7 +411,9 @@ def approve_membership_request(
     if plan is None:
         _assert_free_grant_allowed(membership_request, force=force)
         if link_record is not None:
-            _link_register_entry_to_applicant(link_record, membership_request, effective_tier)
+            _link_register_entry_to_applicant(
+                link_record, membership_request, effective_tier, can_manage_subscriptions=can_manage_subscriptions
+            )
         # Free path: complete now.
         membership_request.status = models.OrganizationMembershipRequest.Status.COMPLETED
         update_fields = ["status", "decided_by"]

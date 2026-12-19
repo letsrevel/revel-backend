@@ -5,21 +5,50 @@ An OFFLINE subscription that staff open on an unlinked open STANDARD register en
 into a linked entry), the subscription moves to that account. ``record`` stays set (the origin pointer), so
 an unlink, or the erasure of the account, can hand the subscription back to the entry.
 
-Lock order everywhere: user -> subscription -> member -> record. Never lock "the subscriptions of a user"
-with ``user_id=None``: that value matches every account-less row of every entry.
+Lock order everywhere: user (where a path takes it) -> advisory (lock_register_transfer) -> subscription ->
+member -> record.
+Never lock "the subscriptions of a user" with ``user_id=None``: that value matches every account-less row of
+every entry.
 """
 
 import typing as t
 from datetime import datetime
 from uuid import UUID
 
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from events.exceptions import SubscriptionAuthorityRequiredError, SubscriptionTransferCollisionError
 from events.models import MembershipPayment, MembershipRecord, MembershipSubscription
+
+_REGISTER_TRANSFER_LOCK_CLASS = 7_314_004
+
+
+def lock_register_transfer(organization_id: UUID, user_id: UUID) -> None:
+    """Take the transaction-scoped advisory lock for one (organization, account) pair (#1950).
+
+    It serializes a create and a transfer of a live subscription for the same (organization, account), so the
+    one-live-subscription unique index is never the arbiter. The lock itself never locks the account row.
+    A link, merge or approval that waits for it already holds the account row (NO KEY UPDATE). So while an
+    ONLINE checkout holds the advisory lock across its Stripe calls, such a waiter holds that one account row
+    for as long. The blast radius is one account.
+    Order position: after the account row lock (where a path takes one), before subscription locks. A hash
+    collision only serializes two unrelated pairs.
+
+    Raises:
+        RuntimeError: Called outside a transaction. A transaction-scoped lock would be released at once.
+    """
+    if not connection.in_atomic_block:
+        raise RuntimeError("lock_register_transfer must run inside a transaction.")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
+            [_REGISTER_TRANSFER_LOCK_CLASS, f"{organization_id}:{user_id}"],
+        )
 
 
 def held_member_after_link() -> bool | None:
@@ -41,13 +70,22 @@ def hand_back_on_erasure() -> bool:
     return True
 
 
-def touches_live_register_subscription(*record_ids: UUID) -> bool:
-    """Whether a live (non-terminal) subscription of any owner has one of the entries as its origin.
+def require_authority(rows: t.Iterable[MembershipSubscription], can_manage_subscriptions: bool) -> None:
+    """Refuse (403) a transition that cancels or moves a LIVE subscription when the requester lacks the right.
 
-    It covers the account-less rows and the rows that moved to an account. Staff actions that cancel or
-    move such a row need ``manage_subscriptions``. Over-inclusive on purpose: the safe direction.
+    ``rows`` are exactly the rows the transition is about to cancel or move, read under the locks. A terminal row
+    needs no right. Call it before any write.
+
+    Raises:
+        SubscriptionAuthorityRequiredError: A row is live and ``can_manage_subscriptions`` is False.
     """
-    return MembershipSubscription.objects.live().filter(record_id__in=record_ids).exists()
+    if not can_manage_subscriptions and any(not s.is_terminal for s in rows):
+        raise SubscriptionAuthorityRequiredError
+
+
+def accountless_rows_of(subs: t.Iterable[MembershipSubscription], record_id: UUID) -> list[MembershipSubscription]:
+    """The account-less rows of ``record_id`` among the locked ``subs`` (what a link or merge moves)."""
+    return [s for s in subs if s.user_id is None and s.record_id == record_id]
 
 
 def lock_record_subscriptions(
@@ -109,11 +147,20 @@ def reread_accountless(subs: list[MembershipSubscription], record_id: UUID) -> l
     return subs
 
 
-def lock_all_record_subscriptions(record_id: UUID) -> list[MembershipSubscription]:
-    """Lock every subscription whose origin is ``record_id`` (account-less or moved), in pk order."""
-    return list(
-        MembershipSubscription.objects.select_for_update(of=("self",)).filter(record_id=record_id).order_by("pk")
-    )
+def lock_all_record_subscriptions(
+    record_id: UUID, user_id: UUID | None = None, organization_id: UUID | None = None
+) -> list[MembershipSubscription]:
+    """Lock, in one pk-ordered statement, every subscription whose origin is ``record_id`` (any owner or status).
+
+    With ``user_id`` and ``organization_id`` it also locks that user's live subscriptions in the organization, so a
+    caller that goes on to lock the member (``_live_access_row``) need not lock them again.
+    """
+    scope = Q(record_id=record_id)
+    if user_id is not None and organization_id is not None:
+        scope |= Q(user_id=user_id, organization_id=organization_id) & ~Q(
+            status__in=MembershipSubscription.TERMINAL_STATUSES
+        )
+    return list(MembershipSubscription.objects.select_for_update(of=("self",)).filter(scope).order_by("pk"))
 
 
 def accountless_live(record_id: UUID) -> MembershipSubscription | None:
@@ -193,43 +240,55 @@ def _save_owner(
 def transfer_to_account(record: MembershipRecord, user: RevelUser, subs: list[MembershipSubscription]) -> int:
     """Move the account-less subscriptions of ``record`` found in the locked ``subs`` to ``user``.
 
-    ``record`` stays set on each row (origin). Returns how many moved. The caller already refused a collision.
+    ``record`` stays set on each row (origin). Returns how many moved. The caller already refused a collision;
+    a live subscription that still got in raises :class:`SubscriptionTransferCollisionError` (#1950), which the
+    callers' atomic blocks roll back in full.
     """
     moved = [s for s in subs if s.user_id is None and s.record_id == record.pk]
     for sub in moved:
-        _save_owner(sub, user=user, held_member=held_member_after_link())
+        try:
+            with transaction.atomic():
+                _save_owner(sub, user=user, held_member=held_member_after_link())
+        except (IntegrityError, ValidationError) as exc:
+            raise SubscriptionTransferCollisionError(str(exc)) from exc
     return len(moved)
 
 
-def hand_back_to_record(record: MembershipRecord, user_id: UUID) -> int:
+def hand_back_to_record(record: MembershipRecord, user_id: UUID, *, can_manage_subscriptions: bool = False) -> int:
     """Give every subscription of ``user_id`` that originates from ``record`` back to the entry (``user=None``).
 
     Live and terminal rows. Call it with the rows locked (see :func:`lock_record_subscriptions`) and before a
     member cancel, so the cancel does not see them. At most one live row can exist, because a link that would
-    give an entry two live subscriptions is refused; if that ever fails, the call answers 409.
+    give an entry two live subscriptions is refused; if that ever fails, the call answers 409. A live row needs
+    ``can_manage_subscriptions`` (403 otherwise, before any write).
     """
     owned = list(MembershipSubscription.objects.filter(record=record, user_id=user_id).order_by("pk"))
     live = [s for s in owned if not s.is_terminal]
     if len(live) > 1 or (live and MembershipSubscription.objects.owned_by_record(record.pk).live().exists()):
         raise HttpError(409, str(_("This register entry would own two live subscriptions; cancel one first.")))
+    require_authority(owned, can_manage_subscriptions)
     for sub in owned:
         _save_owner(sub, user=None, held_member=sub.held_member)
     return len(owned)
 
 
-def hand_back_absorbed_to_survivor(survivor: MembershipRecord, user_id: UUID) -> int:
+def hand_back_absorbed_to_survivor(
+    survivor: MembershipRecord, user_id: UUID, *, can_manage_subscriptions: bool = False
+) -> int:
     """Unlink of a linked survivor: the subscriptions that merges moved to its account go to the survivor itself.
 
     Rows of ``user_id`` whose origin is an entry merged into ``survivor`` become account-less and are re-pointed
     to ``survivor`` (``record=survivor``), as a merge into an account-less survivor does. Call it after the
     survivor lost its account and after :func:`hand_back_to_record`, with the rows locked (see
-    :func:`lock_record_subscriptions`). Answers 409 when the survivor would own two live subscriptions.
+    :func:`lock_record_subscriptions`). Answers 409 when the survivor would own two live subscriptions. A live row
+    needs ``can_manage_subscriptions`` (403 otherwise, before any write).
     """
     absorbed_ids = list(MembershipRecord.objects.filter(merged_into=survivor).values_list("pk", flat=True))
     owned = list(MembershipSubscription.objects.filter(record_id__in=absorbed_ids, user_id=user_id).order_by("pk"))
     live = [s for s in owned if not s.is_terminal]
     if len(live) > 1 or (live and accountless_live(survivor.pk) is not None):
         raise HttpError(409, str(_("This register entry would own two live subscriptions; cancel one first.")))
+    require_authority(owned, can_manage_subscriptions)
     for sub in owned:
         _save_owner(sub, user=None, held_member=sub.held_member, record=survivor)
     return len(owned)
@@ -296,13 +355,17 @@ def follow_merge(absorbed: MembershipRecord, survivor: MembershipRecord, subs: l
         transfer_to_account(absorbed, survivor.user, subs)
 
 
-def cancel_entry_subscription(record: MembershipRecord, end: datetime, now: datetime) -> None:
-    """Cancel the live account-less subscription of an entry that ends at ``end`` (now: at once; later: scheduled)."""
+def live_accountless_of(subs: t.Iterable[MembershipSubscription], record_id: UUID) -> MembershipSubscription | None:
+    """The live account-less row of ``record_id`` among the locked ``subs``: the row an authority check covered."""
+    return next((s for s in accountless_rows_of(subs, record_id) if not s.is_terminal), None)
+
+
+def cancel_entry_subscription(live: MembershipSubscription | None, end: datetime, now: datetime) -> None:
+    """Cancel ``live``, the row the authority check covered, when an entry ends at ``end`` (now: at once)."""
     from events.service.subscription.lifecycle import cancel_subscription  # lazy: lifecycle is a big module
 
-    sub = accountless_live(record.pk)
-    if sub is not None:
-        cancel_subscription(sub, immediate=end <= now)
+    if live is not None:
+        cancel_subscription(live, immediate=end <= now)
 
 
 def refuse_tier_edit_with_live_subscription(record: MembershipRecord) -> None:

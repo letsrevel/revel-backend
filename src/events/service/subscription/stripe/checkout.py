@@ -28,6 +28,7 @@ from events.models import (
     MembershipSubscriptionPlan,
     Organization,
 )
+from events.service import member_register_subscriptions
 from events.service.subscription import core, sales
 from events.service.subscription.stripe.base import (
     ensure_stripe_price as ensure_stripe_price,
@@ -258,10 +259,9 @@ def start_online_subscription(
     org = plan.tier.organization
     require_stripe_connected(org)
 
-    # Lock order user -> subscription: when it is needed at all, the account row comes before the PENDING-row lock in
-    # ``_maybe_resume_pending_checkout``. It is skipped while the organization has no live account-less subscription,
-    # so with the feature unused no account lock is held across the Stripe calls below (see the helper).
-    core.lock_account_for_register_transfer(user, org.pk)
+    # Lock order user -> advisory -> subscription: the advisory lock comes before the PENDING-row lock taken in
+    # ``_maybe_resume_pending_checkout``, and serializes this create against a register transfer (#1950).
+    member_register_subscriptions.lock_register_transfer(org.pk, user.pk)
 
     # Abandoned-checkout recovery: a PENDING row from an abandoned redirect
     # would otherwise trip create_subscription's duplicate-active check and

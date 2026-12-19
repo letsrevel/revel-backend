@@ -322,6 +322,22 @@ def test_hard_blacklisted_email_is_refused(
     assert not MembershipSubscription.objects.exists()
 
 
+def test_blacklist_entry_with_only_the_same_name_does_not_refuse(
+    owner_client: Client, organization: Organization, record: MembershipRecord, plan: MembershipSubscriptionPlan
+) -> None:
+    """Names are fuzzy hints for staff, not identifiers: a name-only blacklist entry does not refuse (#1950).
+
+    The entry has only an email and a full name, so the email is the whole identifier set. This pins existing
+    behaviour.
+    """
+    Blacklist.objects.create(
+        organization=organization, first_name="Pat", last_name="Register", created_by=organization.owner
+    )
+    response = _post(owner_client, organization, record, plan)
+    assert response.status_code == 201, response.content
+    assert MembershipSubscription.objects.filter(record=record).exists()
+
+
 def test_permissions(
     owner_client: Client,
     organization: Organization,

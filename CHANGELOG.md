@@ -17,6 +17,14 @@ Release authors: a release that the previous release's code cannot run against n
   - The create route is off until `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` is set.
   - API: subscription and payment responses now have a nullable `user_id` and a new `record_id`.
 
+### Fixed
+
+- Member register: ending or unlinking a linked entry needs only `manage_members`, unless the unlink hands a live subscription back to the entry, which also needs `manage_subscriptions` (#1950).
+- Member register: the staff permission for register subscriptions is checked on the current state, inside the locked change (#1950).
+- Member register: concurrent links, subscribes and checkouts for one account now answer a retryable 409 instead of an error (#1950).
+- Subscriptions: a lost renewal reminder is queued again by the next daily run (#1950).
+- Member register: a scheduled cancellation stays when a subscription changes owner (#1950).
+
 ### Deployment
 
 - Leave `FEATURE_ACCOUNTLESS_SUBSCRIPTIONS` off for this release (#1874).

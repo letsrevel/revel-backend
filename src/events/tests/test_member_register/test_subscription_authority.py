@@ -1,8 +1,9 @@
-"""Staff actions that cancel or move a live register-origin subscription need ``manage_subscriptions`` (#1874).
+"""Staff actions that directly cancel or move a live register-origin subscription need ``manage_subscriptions`` (#1874).
 
-End, a ``valid_until`` edit, merge, unlink and approve-and-link cancel or move the subscription, so
-``manage_members`` alone is not enough (the standing rule: subscription actions need ``manage_subscriptions``
-in addition to ``manage_members``).
+End or a ``valid_until`` edit of an account-less entry, a merge that moves the absorbed entry's row, an unlink that
+hands a row back and approve-and-link cancel or move the subscription, so ``manage_members`` alone is not enough.
+A live row that stays where it is (the survivor's own) needs no extra right (#1950). The cases that add the
+linked-entry end, the tier-change successor and the membership-loss cascade are in ``test_1950_authority.py``.
 """
 
 import typing as t
@@ -140,18 +141,16 @@ class TestEnd:
 
 
 class TestMerge:
-    @pytest.mark.parametrize("side", ["absorbed", "survivor"])
-    def test_members_only_is_refused_with_a_live_subscription_on_either_side(
+    def test_members_only_is_refused_when_the_absorbed_entry_has_a_live_subscription(
         self,
         members_only: Client,
         organization: Organization,
         plan: MembershipSubscriptionPlan,
         make_record: RecordFactory,
-        side: str,
     ) -> None:
         survivor = make_record()
         absorbed = make_record(full_name="Dup", email="dup@example.com")
-        sub = _attach(organization, plan, absorbed if side == "absorbed" else survivor)
+        sub = _attach(organization, plan, absorbed)
 
         assert _merge(members_only, organization, survivor, absorbed).status_code == 403
 

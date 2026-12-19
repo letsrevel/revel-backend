@@ -9888,3 +9888,6 @@ msgstr "Das Abonnement des Registereintrags gehört zu einer anderen Stufe als d
 
 msgid "This register entry changed while it was being updated; reload it and try again."
 msgstr "Dieser Registereintrag hat sich während der Aktualisierung geändert. Lade ihn neu und versuche es erneut."
+
+msgid "This account got a live subscription in the meantime; reload and try again."
+msgstr "Dieses Konto hat in der Zwischenzeit ein aktives Abonnement erhalten; bitte neu laden und erneut versuchen."

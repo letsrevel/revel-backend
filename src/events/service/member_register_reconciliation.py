@@ -182,6 +182,7 @@ def _lock_survivor_account(survivor: MembershipRecord) -> None:
     """
     if survivor.user_id is not None:
         RevelUser.objects.select_for_update(no_key=True).filter(pk=survivor.user_id).first()
+        member_register_subscriptions.lock_register_transfer(survivor.organization_id, survivor.user_id)
 
 
 def _check_merge_state(survivor: MembershipRecord, absorbed: MembershipRecord, locked_user_id: UUID | None) -> None:
@@ -197,7 +198,9 @@ def _check_merge_state(survivor: MembershipRecord, absorbed: MembershipRecord, l
         raise HttpError(400, str(_("Only an entry without an account can be merged into another entry.")))
 
 
-def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> MembershipRecord:
+def merge_records(
+    survivor: MembershipRecord, absorbed: MembershipRecord, *, can_manage_subscriptions: bool = False
+) -> MembershipRecord:
     """Merge the account-less ``absorbed`` entry into ``survivor`` (same org, distinct, neither merged).
 
     Open STANDARD absorbed: the survivor (open STANDARD too) keeps its tier, snapshot and its own
@@ -208,7 +211,8 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
     Subscriptions (#1874): the absorbed entry's account-less subscriptions follow the link. Into a linked survivor
     they move to its account (origin stays the absorbed entry; both live is a 400). Into an account-less survivor
     they are re-pointed to it (both live is a 400); un-merging cannot restore that. A subscription that
-    appears on the absorbed entry between the first lock and the record lock answers 409 (retry).
+    appears on the absorbed entry between the first lock and the record lock answers 409 (retry). Moving a live
+    one needs ``can_manage_subscriptions`` (403 otherwise, before any write).
     """
     if survivor.pk == absorbed.pk:
         raise HttpError(400, str(_("A register entry cannot be merged into itself.")))
@@ -226,6 +230,11 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
         locked = _lock_records(survivor.pk, absorbed.pk)
         survivor, absorbed = locked[survivor.pk], locked[absorbed.pk]
         _check_merge_state(survivor, absorbed, locked_user_id)
+        # A creator that committed before the record lock is missing from ``subs``: re-read it now.
+        subs = member_register_subscriptions.reread_accountless(subs, absorbed.pk)
+        member_register_subscriptions.require_authority(
+            member_register_subscriptions.accountless_rows_of(subs, absorbed.pk), can_manage_subscriptions
+        )
 
         if _is_open_standard(absorbed):
             if not _is_open_standard(survivor):
@@ -252,8 +261,6 @@ def merge_records(survivor: MembershipRecord, absorbed: MembershipRecord) -> Mem
                 update_fields=["user", "invite_token", "duplicate_claimant", "linked_via", "linked_at", "updated_at"]
             )
             _transfer_note_to_known_account(absorbed, survivor)
-        # A creator that committed before the record lock is missing from ``subs``: re-read it now.
-        subs = member_register_subscriptions.reread_accountless(subs, absorbed.pk)
         member_register_subscriptions.follow_merge(absorbed, survivor, subs)  # a 400 here rolls the merge back
         logger.info("member_register_merged", survivor_id=str(survivor.pk), absorbed_id=str(absorbed.pk))
         return survivor
@@ -298,13 +305,16 @@ def _refuse_if_unlink_is_stale(
         raise member_register_subscriptions.entry_changed_error()
 
 
-def unlink_record(record: MembershipRecord) -> MembershipRecord:
+def unlink_record(record: MembershipRecord, *, can_manage_subscriptions: bool = False) -> MembershipRecord:
     """Reverse a merge or a link.
 
     Merged: the entry is a plain unlinked entry again; the survivor's ``valid_from`` is left alone (merges no longer
     move it), except for legacy merges that recorded ``merge_prior_valid_from``, which restore it. Linked and
     open STANDARD: the entry loses its account and the account's ACTIVE/PAUSED access row is CANCELLED (a reversed
     link takes away the membership it granted). Linked and closed/TEMPORARY: only the account is removed.
+
+    Handing a live subscription back to the entry needs ``can_manage_subscriptions`` (403 otherwise, before any
+    write). A subscription that only the member cancel ends (the membership-loss cascade) needs no extra right.
     """
     with transaction.atomic():
         # Subscription -> member -> record: the cancel below goes through ``update_member``, which takes it too.
@@ -347,7 +357,9 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
             current.save(update_fields=["merged_into", "merge_prior_valid_from", "updated_at"])
             if survivor.user_id is not None:
                 # The merge moved the entry's subscriptions to the survivor's account: they go back (#1874).
-                member_register_subscriptions.hand_back_to_record(current, survivor.user_id)
+                member_register_subscriptions.hand_back_to_record(
+                    current, survivor.user_id, can_manage_subscriptions=can_manage_subscriptions
+                )
             return current
         if current.user_id is None:
             raise HttpError(400, str(_("This register entry is not linked or merged.")))
@@ -359,8 +371,12 @@ def unlink_record(record: MembershipRecord) -> MembershipRecord:
         current.linked_at = None
         current.save(update_fields=["user", "linked_via", "linked_at", "updated_at"])
         # Before the member cancel below: the subscriptions that came from this entry go back to it (#1874).
-        member_register_subscriptions.hand_back_to_record(current, user_id)
-        member_register_subscriptions.hand_back_absorbed_to_survivor(current, user_id)
+        member_register_subscriptions.hand_back_to_record(
+            current, user_id, can_manage_subscriptions=can_manage_subscriptions
+        )
+        member_register_subscriptions.hand_back_absorbed_to_survivor(
+            current, user_id, can_manage_subscriptions=can_manage_subscriptions
+        )
         if was_open_standard:
             member = (
                 visible_memberships()

@@ -128,7 +128,7 @@ def test_merge_answers_409_when_the_survivor_was_linked_after_the_unlocked_read(
 
     with _before_record_lock(link_survivor):
         with pytest.raises(HttpError) as exc:
-            merge_records(stale_survivor, absorbed)
+            merge_records(stale_survivor, absorbed, can_manage_subscriptions=True)
 
     assert exc.value.status_code == 409
     assert MembershipRecord.objects.get(pk=absorbed.pk).merged_into_id is None
@@ -146,7 +146,7 @@ def test_unlink_answers_409_when_the_entry_was_merged_after_the_unlocked_read(
 
     with _before_record_lock(lambda: MembershipRecord.objects.filter(pk=entry.pk).update(merged_into=survivor)):
         with pytest.raises(HttpError) as exc:
-            unlink_record(stale)
+            unlink_record(stale, can_manage_subscriptions=True)
 
     assert exc.value.status_code == 409
 
@@ -160,7 +160,7 @@ def test_unlink_of_a_merged_entry_answers_409_when_its_survivor_was_linked_since
 
     with _before_record_lock(lambda: MembershipRecord.objects.filter(pk=survivor.pk).update(user=account)):
         with pytest.raises(HttpError) as exc:
-            unlink_record(stale)
+            unlink_record(stale, can_manage_subscriptions=True)
 
     assert exc.value.status_code == 409
 
@@ -174,7 +174,7 @@ def test_unlink_of_a_linked_survivor_answers_409_when_another_entry_was_merged_i
 
     with _before_record_lock(lambda: MembershipRecord.objects.filter(pk=late.pk).update(merged_into=survivor)):
         with pytest.raises(HttpError) as exc:
-            unlink_record(stale)
+            unlink_record(stale, can_manage_subscriptions=True)
 
     assert exc.value.status_code == 409
 
@@ -239,7 +239,7 @@ def test_applicant_approval_locks_the_account_before_the_subscriptions(
     request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
 
     with CaptureQueriesContext(connection) as ctx:
-        _link_register_entry_to_applicant(record, request)
+        _link_register_entry_to_applicant(record, request, can_manage_subscriptions=True)
 
     locks = [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
     assert 'FROM "accounts_reveluser"' in locks[0] and "FOR NO KEY UPDATE" in locks[0]

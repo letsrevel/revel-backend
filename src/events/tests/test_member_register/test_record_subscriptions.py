@@ -221,7 +221,7 @@ class TestLink:
         sub = make_sub(record)
         request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
 
-        _link_register_entry_to_applicant(record, request)
+        _link_register_entry_to_applicant(record, request, can_manage_subscriptions=True)
 
         sub.refresh_from_db()
         assert sub.user_id == account.pk and sub.record_id == record.pk
@@ -243,7 +243,7 @@ class TestLink:
         request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
 
         with pytest.raises(MembershipApprovalRefusedError) as exc:
-            _link_register_entry_to_applicant(record, request)
+            _link_register_entry_to_applicant(record, request, can_manage_subscriptions=True)
 
         assert exc.value.code == MembershipApprovalRefusalCode.APPLICANT_HAS_ENTRY
         sub.refresh_from_db()
@@ -264,7 +264,7 @@ class TestLink:
         request = OrganizationMembershipRequest.objects.create(organization=organization, user=account)
 
         with pytest.raises(MembershipApprovalRefusedError) as exc:
-            _link_register_entry_to_applicant(record, request, other_tier)
+            _link_register_entry_to_applicant(record, request, other_tier, can_manage_subscriptions=True)
 
         assert exc.value.code == MembershipApprovalRefusalCode.LINK_UNAVAILABLE
         sub.refresh_from_db()
@@ -315,7 +315,7 @@ class TestMerge:
         absorbed = make_record(full_name="Dup", email="dup@example.com")
         sub = make_sub(absorbed, status=SubStatus.ACTIVE)
 
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         sub.refresh_from_db()
         assert sub.user_id == account.pk and sub.record_id == absorbed.pk
@@ -332,7 +332,7 @@ class TestMerge:
         make_sub(None, user=account)
 
         with pytest.raises(HttpError) as exc:
-            merge_records(survivor, absorbed)
+            merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         assert exc.value.status_code == 400
         sub.refresh_from_db()
@@ -348,7 +348,7 @@ class TestMerge:
         absorbed = make_record(full_name="Dup", email="dup@example.com")
         sub = make_sub(absorbed)
 
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         sub.refresh_from_db()
         assert sub.user_id is None and sub.record_id == survivor.pk
@@ -364,7 +364,7 @@ class TestMerge:
         sub = make_sub(absorbed)
 
         with pytest.raises(HttpError) as exc:
-            merge_records(survivor, absorbed)
+            merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         assert exc.value.status_code == 400
         sub.refresh_from_db()
@@ -382,7 +382,7 @@ class TestMerge:
         make_sub(absorbed, status=SubStatus.CANCELLED)
 
         with CaptureQueriesContext(connection) as ctx:
-            merge_records(survivor, absorbed)
+            merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         sub_locks = [
             q["sql"]
@@ -410,7 +410,7 @@ class TestMerge:
 
         with patch.object(reconciliation, "_lock_records", side_effect=lock_after_creator):
             with pytest.raises(HttpError) as exc:
-                merge_records(survivor, absorbed)
+                merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         assert exc.value.status_code == 409  # the new row was not locked: retry
         assert MembershipRecord.objects.get(pk=absorbed.pk).merged_into_id is None
@@ -426,7 +426,7 @@ class TestMerge:
         make_sub(absorbed, status=SubStatus.ACTIVE)
 
         with CaptureQueriesContext(connection) as ctx:
-            merge_records(survivor, absorbed)
+            merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         locks = [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"] or "FOR UPDATE" in q["sql"]]
         assert 'FROM "accounts_reveluser"' in locks[0] and "FOR NO KEY UPDATE" in locks[0]
@@ -450,7 +450,7 @@ class TestMerge:
         sub = make_sub(absorbed)
 
         with pytest.raises(HttpError) as exc:
-            merge_records(survivor, absorbed)
+            merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         assert exc.value.status_code == 400
         sub.refresh_from_db()
@@ -541,7 +541,7 @@ class TestLateSubscription:
             side_effect=creator_commits_before_record_lock,
         ):
             with pytest.raises(MembershipApprovalRefusedError) as exc:
-                _link_register_entry_to_applicant(record, request)
+                _link_register_entry_to_applicant(record, request, can_manage_subscriptions=True)
 
         assert exc.value.code == MembershipApprovalRefusalCode.LINK_UNAVAILABLE
         first.refresh_from_db()
@@ -562,7 +562,7 @@ class TestOwnerChangeResetsReminderStamp:
         stamp = timezone.now() + 5 * DAY
         sub = make_sub(record, status=SubStatus.ACTIVE, user=account, renewal_reminded_for=stamp)
 
-        member_register_subscriptions.hand_back_to_record(record, account.pk)
+        member_register_subscriptions.hand_back_to_record(record, account.pk, can_manage_subscriptions=True)
         sub.refresh_from_db()
         assert sub.user_id is None and sub.renewal_reminded_for == stamp
 
@@ -583,7 +583,7 @@ class TestOwnerChangeResetsReminderStamp:
         stamp = timezone.now() + 5 * DAY
         sub = make_sub(record, status=SubStatus.ACTIVE, user=account, renewal_reminded_for=stamp)
 
-        member_register_subscriptions.hand_back_to_record(record, account.pk)
+        member_register_subscriptions.hand_back_to_record(record, account.pk, can_manage_subscriptions=True)
         member_register_subscriptions.transfer_to_account(
             MembershipRecord.objects.get(pk=record.pk), account, [MembershipSubscription.objects.get(pk=sub.pk)]
         )
@@ -607,7 +607,7 @@ class TestUnlink:
         link_record(record, claimant, token="tok")
         assert MembershipSubscription.objects.filter(user=claimant).count() == 2
 
-        unlink_record(MembershipRecord.objects.get(pk=record.pk))
+        unlink_record(MembershipRecord.objects.get(pk=record.pk), can_manage_subscriptions=True)
 
         old.refresh_from_db()
         live.refresh_from_db()
@@ -627,7 +627,7 @@ class TestUnlink:
         link_record(record, claimant, token="tok")
         own = make_sub(None, user=claimant, status=SubStatus.ACTIVE)
 
-        unlink_record(MembershipRecord.objects.get(pk=record.pk))
+        unlink_record(MembershipRecord.objects.get(pk=record.pk), can_manage_subscriptions=True)
 
         own.refresh_from_db()
         assert own.user_id == claimant.pk
@@ -636,14 +636,14 @@ class TestUnlink:
     def test_merged_branch_locks_by_record_id(self, make_record: RecordFactory) -> None:
         survivor = make_record(full_name="Survivor", email="s@example.com")
         absorbed = make_record(full_name="Dup", email="dup@example.com")
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
 
         with patch.object(
             member_register_subscriptions,
             "lock_record_subscriptions",
             wraps=member_register_subscriptions.lock_record_subscriptions,
         ) as lock:
-            unlink_record(MembershipRecord.objects.get(pk=absorbed.pk))
+            unlink_record(MembershipRecord.objects.get(pk=absorbed.pk), can_manage_subscriptions=True)
 
         lock.assert_called_once_with(absorbed.pk, None)
 
@@ -660,7 +660,7 @@ class TestUnlink:
         absorbed = make_record(full_name="Dup", email="dup@example.com")
         old = make_sub(absorbed, status=SubStatus.EXPIRED)
         live = make_sub(absorbed)
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
         assert MembershipSubscription.objects.filter(user=account).count() == 2
 
         with patch.object(
@@ -668,7 +668,7 @@ class TestUnlink:
             "lock_record_subscriptions",
             wraps=member_register_subscriptions.lock_record_subscriptions,
         ) as lock:
-            unlink_record(MembershipRecord.objects.get(pk=absorbed.pk))
+            unlink_record(MembershipRecord.objects.get(pk=absorbed.pk), can_manage_subscriptions=True)
 
         lock.assert_called_once_with(absorbed.pk, account.pk)
         for sub in (old, live):
@@ -698,11 +698,11 @@ class TestUnlinkLinkedSurvivor:
         absorbed = make_record(full_name="Dup", email="dup@example.com")
         sub = make_sub(absorbed, status=SubStatus.ACTIVE)
         payment = _pay(sub)
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
         sub.refresh_from_db()
         assert sub.user_id == account.pk and sub.record_id == absorbed.pk
 
-        unlink_record(MembershipRecord.objects.get(pk=survivor.pk))
+        unlink_record(MembershipRecord.objects.get(pk=survivor.pk), can_manage_subscriptions=True)
 
         sub = MembershipSubscription.objects.get(pk=sub.pk)
         assert sub.user_id is None and sub.record_id == survivor.pk
@@ -720,12 +720,12 @@ class TestUnlinkLinkedSurvivor:
     ) -> None:
         absorbed = make_record(full_name="Dup", email="dup@example.com")
         absorbed_sub = make_sub(absorbed, status=SubStatus.ACTIVE)
-        merge_records(survivor, absorbed)
+        merge_records(survivor, absorbed, can_manage_subscriptions=True)
         # Not reachable through the services (a link refuses the collision); forced to prove the guard.
         make_sub(survivor, status=SubStatus.ACTIVE)
 
         with pytest.raises(HttpError) as exc:
-            unlink_record(MembershipRecord.objects.get(pk=survivor.pk))
+            unlink_record(MembershipRecord.objects.get(pk=survivor.pk), can_manage_subscriptions=True)
 
         assert exc.value.status_code == 409
         absorbed_sub.refresh_from_db()
@@ -743,7 +743,7 @@ class TestEndAndEdit:
         sub = make_sub(record, status=SubStatus.ACTIVE, current_period_end=timezone.now() + 10 * DAY)
 
         member_register_admin_service.end_record(
-            record, reason=MembershipRecord.EndedReason.CANCELLED, valid_until=None
+            record, reason=MembershipRecord.EndedReason.CANCELLED, valid_until=None, can_manage_subscriptions=True
         )
 
         sub.refresh_from_db()
@@ -761,7 +761,10 @@ class TestEndAndEdit:
         )
 
         member_register_admin_service.end_record(
-            record, reason=MembershipRecord.EndedReason.CANCELLED, valid_until=timezone.now() + 5 * DAY
+            record,
+            reason=MembershipRecord.EndedReason.CANCELLED,
+            valid_until=timezone.now() + 5 * DAY,
+            can_manage_subscriptions=True,
         )
 
         sub.refresh_from_db()
@@ -773,7 +776,9 @@ class TestEndAndEdit:
         record = make_record(valid_from=timezone.now() - 10 * DAY)
         sub = make_sub(record)
 
-        member_register_admin_service.update_record(record, {"valid_until": timezone.now()})
+        member_register_admin_service.update_record(
+            record, {"valid_until": timezone.now()}, can_manage_subscriptions=True
+        )
 
         sub.refresh_from_db()
         assert sub.status == SubStatus.CANCELLED
