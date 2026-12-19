@@ -128,6 +128,7 @@ def test_reminder_is_redispatched_when_the_period_end_moved_by_seconds(
 ) -> None:
     """A sync that nudges the period end by seconds is the same period, as the first send treats it."""
     n = make_notification(age=timedelta(hours=1))
+    assert subscription.current_period_end is not None
     MembershipSubscription.objects.filter(pk=subscription.pk).update(
         current_period_end=subscription.current_period_end + timedelta(seconds=30)
     )
