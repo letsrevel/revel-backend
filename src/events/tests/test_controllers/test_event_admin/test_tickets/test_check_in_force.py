@@ -94,6 +94,7 @@ def test_force_checks_in_outside_the_window_and_logs(
     overridden = [log for log in logs if log["event"] == "check_in_window_overridden"]
     assert len(overridden) == 1
     assert overridden[0]["ticket_id"] == str(active_online_ticket.pk)
+    assert overridden[0]["checked_in_by_id"]
     assert overridden[0]["event_id"] == str(event.pk)
 
 
@@ -144,6 +145,38 @@ def test_force_does_not_skip_cancelled_ticket(
 
     assert response.status_code == 400
     assert "cancelled" in response.json()["detail"]
+
+
+def test_force_does_not_skip_pending_payment(
+    organization_owner_client: Client, event: Event, active_online_ticket: Ticket
+) -> None:
+    _close_window_in_past(event)
+    active_online_ticket.status = Ticket.TicketStatus.PENDING
+    active_online_ticket.save()
+
+    with capture_logs() as logs:
+        response = _post(organization_owner_client, event, active_online_ticket.pk, {"force": True})
+
+    assert response.status_code == 400
+    assert "code" not in response.json()
+    active_online_ticket.refresh_from_db()
+    assert active_online_ticket.status == Ticket.TicketStatus.PENDING
+    assert not [log for log in logs if log["event"] == "check_in_window_overridden"]
+
+
+def test_force_does_not_skip_price_rules(
+    organization_owner_client: Client, event: Event, active_online_ticket: Ticket
+) -> None:
+    _close_window_in_past(event)
+
+    with capture_logs() as logs:
+        response = _post(organization_owner_client, event, active_online_ticket.pk, {"force": True, "price_paid": "5"})
+
+    assert response.status_code == 400
+    assert "Price paid is not allowed" in response.json()["detail"]
+    active_online_ticket.refresh_from_db()
+    assert active_online_ticket.status == Ticket.TicketStatus.ACTIVE
+    assert not [log for log in logs if log["event"] == "check_in_window_overridden"]
 
 
 def test_force_does_not_skip_already_checked_in(

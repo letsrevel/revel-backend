@@ -78,13 +78,14 @@ def _check_in_closed_message(tier: TicketTier, opens_at: datetime, closes_at: da
     return str(_("Check-in is not currently open for this event."))
 
 
-def _ensure_check_in_open(
-    event: Event, tier: TicketTier, *, force: bool = False, ticket_id: UUID | None = None
-) -> None:
+def _ensure_check_in_open(event: Event, tier: TicketTier, *, force: bool = False) -> bool:
     """Require an OPEN event and ``now`` inside the tier's window (which falls back to the event's).
 
-    ``force`` skips the window check only, never the event status. A forced check-in outside the
-    window is logged as ``check_in_window_overridden``; ``ticket_id`` and the user come with that log line.
+    ``force`` skips the window check only, never the event status.
+
+    Returns:
+        ``True`` when ``force`` let the request past a closed window, so the caller can log the override
+        once the check-in has really happened.
 
     Raises:
         HttpError: The event is not OPEN.
@@ -95,17 +96,9 @@ def _ensure_check_in_open(
     opens_at, closes_at = tier.effective_check_in_window()
     now = timezone.now()
     if opens_at <= now <= closes_at:
-        return
+        return False
     if force:
-        logger.info(
-            "check_in_window_overridden",
-            event_id=str(event.pk),
-            ticket_id=str(ticket_id) if ticket_id else None,
-            now=now.isoformat(),
-            opens_at=opens_at.isoformat(),
-            closes_at=closes_at.isoformat(),
-        )
-        return
+        return True
     has_tier_window = tier.check_in_opens_offset is not None or tier.check_in_closes_offset is not None
     raise CheckInWindowError(
         CheckInWindowCode.NOT_OPEN if now < opens_at else CheckInWindowCode.CLOSED,
@@ -113,6 +106,25 @@ def _ensure_check_in_open(
         opens_at,
         closes_at,
         tier.name if has_tier_window else None,
+    )
+
+
+def _log_window_override(overridden: bool, event: Event, ticket: Ticket, checked_in_by: RevelUser) -> None:
+    """Audit a forced check-in outside the window (#1959): who, which ticket, when, and the window it missed.
+
+    Does nothing when ``overridden`` is false (the scan was inside the window).
+    """
+    if not overridden:
+        return
+    opens_at, closes_at = ticket.tier.effective_check_in_window()
+    logger.info(
+        "check_in_window_overridden",
+        event_id=str(event.pk),
+        ticket_id=str(ticket.pk),
+        checked_in_by_id=str(checked_in_by.pk),
+        now=ticket.checked_in_at.isoformat() if ticket.checked_in_at else None,
+        opens_at=opens_at.isoformat(),
+        closes_at=closes_at.isoformat(),
     )
 
 
@@ -309,7 +321,7 @@ def check_in_ticket(
 
     _ensure_status_allows_check_in(ticket)
 
-    _ensure_check_in_open(event, ticket.tier, force=force, ticket_id=ticket.pk)
+    window_overridden = _ensure_check_in_open(event, ticket.tier, force=force)
 
     # May door staff type a price onto this ticket? Same authority as confirm/unconfirm
     # (spec §5.5), narrowed twice: pass tickets never carry a per-ticket price (the pass
@@ -365,6 +377,9 @@ def check_in_ticket(
         _check_in_companions(companions, checked_in_by, now)
         if was_pending:  # Checking in an unconfirmed offline ticket confirms the sale (same key as the confirm).
             org_events.emit_tickets_sold([ticket])
+
+    # Logged only once the check-in is committed: a refused scan leaves no record.
+    _log_window_override(window_overridden, event, ticket, checked_in_by)
 
     # After the transition, so a PENDING -> CHECKED_IN day-membership grant is already visible. Read by
     # ``CheckInResponseSchema.membership``.
