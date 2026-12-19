@@ -362,8 +362,7 @@ class EventPublicAttendanceController(EventPublicBaseController):
         else:
             # Admission questionnaires: check application deadline (falls back to event start if not set).
             # An invitation can waive it (#1958).
-            invitation = models.EventInvitation.objects.filter(event=event, user=self.user()).first()
-            if invitation_service.is_apply_deadline_passed(event, invitation):
+            if invitation_service.is_apply_deadline_passed_for_user(event, self.user()):
                 raise HttpError(400, str(_("The application deadline has passed.")))
 
         questionnaire_service = self.get_questionnaire_service(questionnaire_id)

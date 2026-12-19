@@ -19,6 +19,12 @@ def is_apply_deadline_passed(event: Event, invitation: EventInvitation | None) -
     return not (invitation is not None and invitation.waives_apply_deadline)
 
 
+def is_apply_deadline_passed_for_user(event: Event, user: RevelUser) -> bool:
+    """Like `is_apply_deadline_passed`, loading the user's invitation for the event."""
+    invitation = EventInvitation.objects.filter(event=event, user=user).first()
+    return is_apply_deadline_passed(event, invitation)
+
+
 def create_invitation_request(event: Event, user: RevelUser, message: str | None = None) -> EventInvitationRequest:
     """Create an invitation request.
 
