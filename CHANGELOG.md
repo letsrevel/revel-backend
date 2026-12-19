@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Member register: the subscription summary on a register entry now has the subscription `id`, so staff can open the subscription of an entry without an account (#1956).
+
 ## [3.24.0] - 2026-12-19
 
 ### Added

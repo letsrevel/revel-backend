@@ -159,10 +159,21 @@ def test_register_list_shows_the_summary_on_the_unlinked_entry_only(
     assert response.status_code == 200, response.content
     rows = {r["full_name"]: r for r in response.json()["results"]}
     summary = rows["Zelda Register"]["subscription"]
+    assert summary["id"] == str(subscription.pk)
     assert summary["plan_name"] == "Offline Gold"
     assert summary["status"] == MembershipSubscription.SubscriptionStatus.ACTIVE
     assert rows["Zelda Register"]["member_status"] is None
     assert rows["Other Person"]["subscription"] is None
+
+
+def test_register_detail_summary_has_the_subscription_id(
+    owner_client: Client, organization: Organization, record: MembershipRecord, subscription: MembershipSubscription
+) -> None:
+    """The detail route has no list annotation; its fallback path also returns the subscription id."""
+    url = reverse("api:get_member_register_record", kwargs={"slug": organization.slug, "record_id": record.pk})
+    response = owner_client.get(url)
+    assert response.status_code == 200, response.content
+    assert response.json()["subscription"]["id"] == str(subscription.pk)
 
 
 def test_register_summary_ignores_a_terminal_accountless_subscription(
