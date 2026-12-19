@@ -13,7 +13,7 @@ from ninja.errors import HttpError
 from accounts.service.account_erasure import lock_account_for_checkout
 from events.compliance import enforcement as compliance
 from events.exceptions import GuestEmailConfirmationRequired
-from events.models import Ticket, TicketTier, VenueSeat
+from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.schema import TicketPurchaseItem
 from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
@@ -138,7 +138,11 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         assert_uniform_cart(locked_tiers)
 
     def _price_cart(
-        self, locked_tiers: list[TicketTier], seats_per_group: list[list[VenueSeat | None]]
+        self,
+        locked_tiers: list[TicketTier],
+        seats_per_group: list[list[VenueSeat | None]],
+        *,
+        is_comp: bool = False,
     ) -> list[ResolvedGroup]:
         """Price every ticket in every group, and decide per group whether it stamps.
 
@@ -155,6 +159,8 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         Args:
             locked_tiers: Each group's locked tier, in cart order.
             seats_per_group: Each group's resolved seats, in cart order.
+            is_comp: The cart is a complimentary ticket (#1961). Every group stamps its ``price_paid``, so the
+                free checkout records 0.00 instead of a NULL that ``tier.price`` would reconstruct as revenue.
 
         Returns:
             One :class:`ResolvedGroup` per group, in cart order — the group with its
@@ -183,7 +189,10 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
                         locked_tier, seats, pwyc_amount=group.pwyc_amount, discount_code=group_code
                     ),
                     stamp=should_stamp_price_paid(
-                        locked_tier, pwyc_amount=group.pwyc_amount, has_discount=group_code is not None
+                        locked_tier,
+                        pwyc_amount=group.pwyc_amount,
+                        has_discount=group_code is not None,
+                        is_comp=is_comp,
                     ),
                 )
             )
@@ -242,6 +251,47 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         if self.unconfirmed_guest and (reroutes_to_free or payment_method != TicketTier.PaymentMethod.ONLINE):
             raise GuestEmailConfirmationRequired
 
+    def _dispatch_checkout(
+        self,
+        payment_method: str,
+        resolved: list[ResolvedGroup],
+        billing_info: "BuyerBillingInfoSchema | None",
+        *,
+        free: bool,
+        comp: bool = False,
+    ) -> list[Ticket] | tuple[list[Ticket], UUID]:
+        """Run the checkout branch for the cart's payment method.
+
+        Args:
+            payment_method: The cart's (uniform, locked) payment method.
+            resolved: The cart's resolved groups.
+            billing_info: Optional buyer billing info, for the online branch.
+            free: The cart takes the free checkout whatever its method: a zeroed ONLINE cart.
+            comp: The cart is a complimentary ticket (#1961): the free checkout, stamped
+                ``TicketSaleSource.INVITATION_COMP``.
+
+        Returns:
+            What the branch returns: ``(tickets, reservation_id)`` online, otherwise the tickets.
+
+        Raises:
+            HttpError: 400 for an unknown payment method.
+        """
+        if comp:
+            return self._free_checkout(resolved, sale_source=TicketSaleSource.INVITATION_COMP)
+        if free:
+            return self._free_checkout(resolved)
+        match payment_method:
+            case TicketTier.PaymentMethod.ONLINE:
+                return self._online_checkout(resolved, billing_info)
+            case TicketTier.PaymentMethod.OFFLINE:
+                return self._offline_checkout(resolved)
+            case TicketTier.PaymentMethod.AT_THE_DOOR:
+                return self._at_the_door_checkout(resolved)
+            case TicketTier.PaymentMethod.FREE:
+                return self._free_checkout(resolved)
+            case _:
+                raise HttpError(400, str(_("Unknown payment method.")))
+
     @transaction.atomic
     def create_batch(
         self,
@@ -255,6 +305,8 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         For online payment tiers, reserves the batch (PENDING tickets + PENDING
         Payment rows) and returns the tickets with a reservation_id.
         For free/offline/at-the-door tiers, returns the created tickets.
+        A buyer whose invitation waives purchase gets one complimentary ticket on any
+        payment method: the free checkout, at 0.00 (see ``purchase_is_waived``, #1961).
 
         Args:
             items: List of ticket purchase items with guest_name and optional seat_id.
@@ -364,6 +416,13 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         self.assert_ticket_names(locked_groups)
         self.assert_per_user_limits(locked_groups)
 
+        # Complimentary ticket (#1961): decided under the locks above, before pricing. The waiver wins over every
+        # price input, so the discount code is dropped for this request: nothing is discounted, no minimum is
+        # checked, and apply_discount below never consumes a use.
+        purchase_waived = self.purchase_is_waived(locked_groups)
+        if purchase_waived:
+            self.discount_code = None
+
         # Dispatch off the LOCKED rows, as the single-tier engine always did — the
         # pre-lock read above only decides whether VIES is worth a round-trip.
         locked_payment_method = locked_tiers[0].payment_method
@@ -384,14 +443,14 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # lock over the cart's USER_CHOICE seats — see seats.py).
         seats_per_group = self.resolve_cart_seats(self.groups)
 
-        resolved = self._price_cart(locked_tiers, seats_per_group)
+        resolved = self._price_cart(locked_tiers, seats_per_group, is_comp=purchase_waived)
 
         # Country gate on what the buyer would actually pay (EU layer 1, #1057): catches
-        # paid tiers that predate the tier-level gate, on every payment method.
+        # paid tiers that predate the tier-level gate, on every payment method. A comp pays nothing.
         compliance.assert_sale_allowed(
             self.event.organization,
             locked_payment_method,
-            (line.unit_price for rg in resolved for line in rg.pricing.lines),
+            (ZERO if purchase_waived else line.unit_price for rg in resolved for line in rg.pricing.lines),
             [self.event],
         )
 
@@ -427,22 +486,10 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # apply_discount / claim_waitlist_offer_if_any below so an unconfirmed attempt consumes neither.
         self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free)
 
-        result: list[Ticket] | tuple[list[Ticket], UUID]
-        if reroutes_to_free:
-            result = self._free_checkout(resolved)
-        else:
-            # Delegate to payment-specific method
-            match locked_payment_method:
-                case TicketTier.PaymentMethod.ONLINE:
-                    result = self._online_checkout(resolved, billing_info)
-                case TicketTier.PaymentMethod.OFFLINE:
-                    result = self._offline_checkout(resolved)
-                case TicketTier.PaymentMethod.AT_THE_DOOR:
-                    result = self._at_the_door_checkout(resolved)
-                case TicketTier.PaymentMethod.FREE:
-                    result = self._free_checkout(resolved)
-                case _:
-                    raise HttpError(400, str(_("Unknown payment method.")))
+        # A comp takes the free path on every payment method: ACTIVE, every line 0.00, no Payment row, no Stripe.
+        result = self._dispatch_checkout(
+            locked_payment_method, resolved, billing_info, free=reroutes_to_free, comp=purchase_waived
+        )
 
         # Cart-level effects, applied once after every group has been written —
         # regardless of which branch above wrote them.

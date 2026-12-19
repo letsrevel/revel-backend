@@ -24,6 +24,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from events.exceptions import CheckInWindowCode, CheckInWindowError
 from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
+from events.models.ticket import COMP_SALE_SOURCES
 from events.service import day_membership_service, ticket_group
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
@@ -263,6 +264,21 @@ def _check_in_companions(companions: list[Ticket], checked_in_by: RevelUser, now
         day_membership_service.on_ticket_status_change(companion, previous_status)
 
 
+def _price_to_record(
+    ticket: Ticket, price_paid: Decimal | None, *, is_pwyc_offsite: bool, is_comp: bool
+) -> Decimal | None:
+    """The ``price_paid`` a check-in writes, or None to leave it as it is.
+
+    A PWYC offsite ticket takes the price door staff typed. A comp keeps its 0.00 (#1961): a typed price is
+    ignored, and a comp an older release unconfirmed (PENDING, price cleared) gets its 0.00 back.
+    """
+    if is_pwyc_offsite and price_paid is not None:
+        return price_paid
+    if is_comp and ticket.price_paid is None:
+        return Decimal("0.00")
+    return None
+
+
 def check_in_ticket(
     event: Event,
     ticket_id: UUID,
@@ -328,8 +344,12 @@ def check_in_ticket(
     # itself was paid), and online tickets are settled by Payment.amount. Narrowing is
     # allowed; widening is not — a resolved price_paid must never be typed over here, and
     # any future undo-check-in must clear only what this predicate owns.
+    # A comp's 0.00 is resolved (#1961): a typed price is ignored, not refused, because the door UI asks for a
+    # price on every PWYC ticket and a refusal would block the comp's check-in.
+    is_comp = ticket.sale_source in COMP_SALE_SOURCES
     is_pwyc_offsite = (
         ticket.held_pass_id is None
+        and not is_comp
         and price_paid_is_admin_entered(ticket.tier)
         and ticket.tier.payment_method
         in (
@@ -338,7 +358,7 @@ def check_in_ticket(
         )
     )
 
-    if not is_pwyc_offsite and price_paid is not None:
+    if not is_pwyc_offsite and not is_comp and price_paid is not None:
         raise HttpError(400, str(_("Price paid is not allowed for this ticket.")))
 
     if is_pwyc_offsite and price_paid is None and ticket.price_paid is None:
@@ -365,8 +385,10 @@ def check_in_ticket(
                 if companion.status == Ticket.TicketStatus.PENDING:
                     companion.status = Ticket.TicketStatus.ACTIVE
             was_pending = False  # the confirm announced the sale
-        elif is_pwyc_offsite and price_paid is not None:
-            ticket.price_paid = price_paid
+        elif (
+            recorded := _price_to_record(ticket, price_paid, is_pwyc_offsite=is_pwyc_offsite, is_comp=is_comp)
+        ) is not None:
+            ticket.price_paid = recorded
             update_fields.append("price_paid")
 
         now = timezone.now()

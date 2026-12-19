@@ -246,7 +246,7 @@ def _send_ticket_created_notifications(ticket: Ticket) -> None:
     )
 
 
-def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
+def send_batch_ticket_created_notifications(tickets: list[Ticket], *, free: bool = False) -> None:
     """Send notifications for a batch of newly created tickets.
 
     Optimized version of _send_ticket_created_notifications for bulk_create scenarios.
@@ -258,6 +258,10 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
             tier-derived value is read from ``ticket.tier`` inside the loop — only
             the genuinely cart-wide data (SiteSettings, staff, event, and the
             payment method, which ``validate_cart_shape`` keeps uniform) is hoisted)
+        free: The tickets came from the free checkout whatever the tier's payment method: a
+            complimentary ticket (#1961) or a zeroed ONLINE cart. They get the free-ticket
+            notification, not the online (none: no Payment ever confirms them), offline or
+            at-the-door one.
     """
     # Local import: ``events.service.batch_ticket_service.tickets`` imports this module
     # at module level, so the events service layer is only reachable from inside the
@@ -268,7 +272,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
         return
 
     first_ticket = tickets[0]
-    action = _get_ticket_action_for_payment_method(first_ticket.tier.payment_method)
+    action = "free_ticket_created" if free else _get_ticket_action_for_payment_method(first_ticket.tier.payment_method)
     if not action:
         return  # Online payment - handled by payment service
 
@@ -307,8 +311,10 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket]) -> None:
         # a discounted unit or a price-category seat all diverge from ``tier.price``,
         # and the buyer's email must not quote a number they did not pay. Spec §5.5's
         # read-side rule, via the same helper the refund ceiling and wallet passes use.
-        # Online carts never reach here (``action`` is None for them), so the
-        # ``Payment``-row carve-out that helper documents cannot apply.
+        # A paid online cart returns above (``action`` is None). The online-tier tickets that
+        # reach here come from the free checkout (``free=True``: a zeroed cart or a comp), and
+        # ``_free_checkout`` stamps their ``price_paid`` (0.00), so the ``Payment``-row
+        # carve-out that helper documents cannot apply.
         ticket_price = recorded_or_resolved_price(ticket.tier, ticket.seat, ticket.price_paid)
         shared_context = {
             **base_context,

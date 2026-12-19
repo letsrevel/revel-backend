@@ -149,7 +149,7 @@ def test_failing_visibility_dispatch_after_bulk_create_does_not_skip_the_other_s
             service.trigger_bulk_create_side_effects([ticket])
             waitlist_service.enqueue_waitlist_processing(ticket.event_id)
 
-    notify.assert_called_once_with([ticket])
+    notify.assert_called_once_with([ticket], free=False)
     remove.assert_called_once_with(ticket.event_id, ticket.user_id)
     waitlist_task.delay.assert_called_once_with(str(ticket.event_id))
     assert [c.args[0] for c in log.error.call_args_list] == ["visibility_flags_dispatch_failed"]

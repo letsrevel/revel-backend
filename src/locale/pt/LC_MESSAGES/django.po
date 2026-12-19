@@ -9590,3 +9590,9 @@ msgstr "Esta entrada do registo mudou durante a atualização. Volte a carregá-
 
 msgid "This account got a live subscription in the meantime; reload and try again."
 msgstr "Esta conta obteve uma subscrição ativa entretanto; recarregue a página e tente novamente."
+
+msgid "A complimentary invitation covers one ticket. Check out your own ticket on its own first."
+msgstr "Um convite gratuito cobre um bilhete. Primeiro finalize o seu próprio bilhete sozinho."
+
+msgid "A complimentary ticket has no payment to undo."
+msgstr "Um bilhete gratuito não tem nenhum pagamento a anular."

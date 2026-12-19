@@ -9874,3 +9874,9 @@ msgstr "Questa voce del registro è cambiata durante l'aggiornamento. Ricaricala
 
 msgid "This account got a live subscription in the meantime; reload and try again."
 msgstr "Questo account ha ottenuto un abbonamento attivo nel frattempo; ricarica e riprova."
+
+msgid "A complimentary invitation covers one ticket. Check out your own ticket on its own first."
+msgstr "Un invito omaggio copre un solo biglietto. Prima completa l'acquisto del tuo biglietto da solo."
+
+msgid "A complimentary ticket has no payment to undo."
+msgstr "Un biglietto omaggio non ha alcun pagamento da annullare."

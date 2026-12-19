@@ -9820,3 +9820,9 @@ msgstr "Esta entrada del registro cambió mientras se actualizaba. Vuelve a carg
 
 msgid "This account got a live subscription in the meantime; reload and try again."
 msgstr "Esta cuenta obtuvo una suscripción activa mientras tanto; recarga la página e inténtalo de nuevo."
+
+msgid "A complimentary invitation covers one ticket. Check out your own ticket on its own first."
+msgstr "Una invitación gratuita cubre una entrada. Primero compra tu propia entrada por separado."
+
+msgid "A complimentary ticket has no payment to undo."
+msgstr "Una entrada gratuita no tiene ningún pago que deshacer."

@@ -174,7 +174,7 @@ class TicketWriterMixin(BatchTicketContext):
 
         enqueue_waitlist_processing(self.event.id)
 
-    def trigger_bulk_create_side_effects(self, tickets: list[Ticket]) -> None:
+    def trigger_bulk_create_side_effects(self, tickets: list[Ticket], *, free: bool = False) -> None:
         """Trigger side effects that post_save signals would normally handle.
 
         Django's bulk_create does NOT trigger post_save signals, so we must
@@ -188,6 +188,7 @@ class TicketWriterMixin(BatchTicketContext):
 
         Args:
             tickets: List of tickets created via bulk_create.
+            free: The tickets came from the free checkout; see ``send_batch_ticket_created_notifications``.
         """
         event_id, user_id = self.event.id, self.user.id
         ids = {"event_id": str(event_id), "user_id": str(user_id)}
@@ -197,7 +198,9 @@ class TicketWriterMixin(BatchTicketContext):
         )
         # Send notifications for all tickets in batch (fetches shared data once)
         on_commit_independent(
-            lambda: send_batch_ticket_created_notifications(tickets), "batch_ticket_notifications_failed", **ids
+            lambda: send_batch_ticket_created_notifications(tickets, free=free),
+            "batch_ticket_notifications_failed",
+            **ids,
         )
         # Remove user from waitlist (once per batch)
         on_commit_independent(

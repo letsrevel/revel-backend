@@ -6,7 +6,8 @@ run over the tier payment methods (free, online, offline, at the door) and one s
 two waivers. ``waives_apply_deadline`` has its own end-to-end test: the questionnaire waiver also lifts the
 apply deadline, so the other tests cannot prove the deadline waiver alone.
 Not waived, by design: event capacity, the RSVP deadline (RSVP events only) and the tier-level member rules.
-``waives_purchase`` has no reader (#1961): one strict xfail test states the intended behaviour.
+``waives_purchase`` gives a complimentary ticket (#1961): one end-to-end test here; the full matrix is in
+``test_complimentary_checkout*.py``.
 Stripe is never called: online checkout only reserves the tickets and returns a ``reservation_id``.
 """
 
@@ -387,11 +388,10 @@ def test_membership_waiver_refused_for_tier_not_linked_to_invitation(
     assert not Ticket.objects.filter(event=members_only_ticket_event, user=invitee).exists()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#1961: waives_purchase has no reader yet")
 def test_waives_purchase_gives_a_complimentary_ticket(
     organization: Organization, revel_user_factory: RevelUserFactory
 ) -> None:
-    """Intended: an invitee with waives_purchase gets an ACTIVE ticket on an online paid tier, with no payment."""
+    """An invitee with waives_purchase gets an ACTIVE ticket on an online paid tier, with no payment (#1961)."""
     _connect_stripe(organization)
     event = make_event(organization, "Comp event", "ticket")
     tier = _configure_tier(event, "online")

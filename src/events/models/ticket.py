@@ -61,6 +61,12 @@ class TicketSaleSource(models.TextChoices):
     BOX_OFFICE_SALE = "box_office_sale", "Box office sale"
     BOX_OFFICE_COMP = "box_office_comp", "Box office comp"
     SERIES_PASS = "series_pass", "Series pass"
+    INVITATION_COMP = "invitation_comp", "Invitation comp"
+
+
+#: Sale sources of a complimentary ticket: no payment was taken, so there is no payment to undo, and its 0.00
+#: ``price_paid`` is a resolved fact that no staff flow may type over or clear (#1961).
+COMP_SALE_SOURCES = (TicketSaleSource.BOX_OFFICE_COMP, TicketSaleSource.INVITATION_COMP)
 
 
 class CancellationBlockReason(models.TextChoices):
