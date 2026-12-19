@@ -40,6 +40,7 @@ def scan_member_code(
     price_paid: Decimal | None = None,
     *,
     include_note: bool = False,
+    force: bool = False,
 ) -> MemberScanResult:
     """Resolve a ``member:<uuid>`` scan against an event.
 
@@ -71,7 +72,7 @@ def scan_member_code(
     )
     if len(tickets) == 1:
         checked_in = check_in_ticket(
-            event, tickets[0].id, checked_in_by, price_paid=price_paid, include_note=include_note
+            event, tickets[0].id, checked_in_by, price_paid=price_paid, include_note=include_note, force=force
         )
         return MemberScanResult(
             member=member,

@@ -13,6 +13,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
+- Check-in: a scan or check-in outside the check-in window now answers 400 with a `code` (`check_in_not_open` or `check_in_closed`), the window times `opens_at` and `closes_at`, and `tier_name` when the tier has its own window. Send `force=true` in the request body to check in anyway (#1959).
+  - `force` covers the window only. Event status, ticket status and price rules still apply.
+  - It needs the same permission as a normal check-in (`check_in_attendees`). Each forced check-in is logged as `check_in_window_overridden`.
+  - The `detail` text is unchanged. The FE must run `pnpm generate:api`.
 - Member register: the subscription summary on a register entry now has the subscription `id`, so staff can open the subscription of an entry without an account (#1956).
 
 ### Fixed
