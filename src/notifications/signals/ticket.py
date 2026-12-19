@@ -311,8 +311,10 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket], *, free: bool
         # a discounted unit or a price-category seat all diverge from ``tier.price``,
         # and the buyer's email must not quote a number they did not pay. Spec §5.5's
         # read-side rule, via the same helper the refund ceiling and wallet passes use.
-        # Online carts never reach here (``action`` is None for them), so the
-        # ``Payment``-row carve-out that helper documents cannot apply.
+        # A paid online cart returns above (``action`` is None). The online-tier tickets that
+        # reach here come from the free checkout (``free=True``: a zeroed cart or a comp), and
+        # ``_free_checkout`` stamps their ``price_paid`` (0.00), so the ``Payment``-row
+        # carve-out that helper documents cannot apply.
         ticket_price = recorded_or_resolved_price(ticket.tier, ticket.seat, ticket.price_paid)
         shared_context = {
             **base_context,
