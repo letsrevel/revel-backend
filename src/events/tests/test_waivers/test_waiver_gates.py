@@ -1,7 +1,8 @@
 """Unit tests for the invitation waivers, through the eligibility service and the event manager.
 
-Each waiver lifts exactly one rule. The tests run over the five waivers that have a reader. The blocked
-scenarios come from ``conftest.waiver_scenario``. ``waives_purchase`` has no reader (#1961): one test pins it.
+Each waiver lifts exactly one rule. The tests run over the five waivers that a gate reads. The blocked
+scenarios come from ``conftest.waiver_scenario``. ``waives_purchase`` is read by checkout only
+(#1961): one test pins that no gate reads it.
 """
 
 import datetime as dt
@@ -210,7 +211,7 @@ def test_rsvp_deadline_waiver_irrelevant_on_ticket_event(
 
 
 def test_waives_purchase_has_no_effect_on_eligibility(waiver_scenario: WaiverScenarioFactory) -> None:
-    """``waives_purchase`` is not read by any eligibility gate (#1961): it lifts none of the blocked scenarios."""
+    """``waives_purchase`` is read by checkout, not by any gate (#1961): it lifts none of the blocked scenarios."""
     for waiver in READABLE_WAIVERS:
         scenario = waiver_scenario(waiver)
         invite(scenario.event, scenario.user, waives_purchase=True)

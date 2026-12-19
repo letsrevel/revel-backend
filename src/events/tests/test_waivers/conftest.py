@@ -25,7 +25,8 @@ overrides_max_attendees         EVENT_IS_FULL                    allowed
 ``waives_apply_deadline`` only removes the *deadline*. The user still has to apply. The scenario user has
 not submitted the required questionnaire, so with the waiver the questionnaire gate blocks next
 (``QUESTIONNAIRE_MISSING``, next step ``COMPLETE_QUESTIONNAIRE``). That is the honoured outcome
-(``WaiverScenario.honoured_reason_code``). ``waives_purchase`` has no reader (#1961), so it has no scenario.
+(``WaiverScenario.honoured_reason_code``). ``waives_purchase`` is read by checkout, not by a gate (#1961),
+so it has no scenario.
 
 Every event is OPEN, public, in the future, with its default tier on sale. The user has a verified email.
 ``requires_full_profile`` stays off, so the profile gate does not interfere.
@@ -53,7 +54,7 @@ from events.models import (
 from events.service.event_manager.enums import ReasonCode
 from questionnaires.models import Questionnaire
 
-#: The five waivers that have a reader in the eligibility code.
+#: The five waivers that an eligibility gate reads (waives_purchase is read by checkout, #1961).
 READABLE_WAIVERS: tuple[str, ...] = (
     "waives_questionnaire",
     "waives_membership_required",

@@ -396,7 +396,14 @@ The gates decide whether a user may reach the event; which **ticket tiers** they
     | AvailabilityGate | `overrides_max_attendees` | Invited user can join a full event |
     | TicketSalesGate | None | Cannot be waived |
 
-Additionally, invitations carry `waives_purchase`. No code reads it at the moment: `EligibilityService.waives_purchase()` has no callers, so the flag has no effect on eligibility or checkout (#1961, decision pending). A test that pins the intended complimentary checkout is marked `xfail(strict=True)` until that decision.
+Additionally, invitations carry `waives_purchase`. No gate reads it: ticket checkout does (#1961). `BatchTicketService.purchase_is_waived` (in `batch_ticket_service/eligibility.py`) decides it under the checkout's row locks. An invitee with this waiver gets **one complimentary ticket**: the free checkout on the same tier, on every payment method, ACTIVE at once, `price_paid` 0.00, no `Payment` row, no Stripe checkout, no invoice.
+
+- The waiver wins over PWYC, discount codes and seat prices. A discount code in the same cart is not consumed.
+- It covers one ticket (one group on a group tier). A first cart with more gets a 400.
+- It is used while the invitee holds a non-cancelled ticket on the event; a cancelled comp makes it usable again. Later carts are normal paid checkouts.
+- Guests (unconfirmed or confirmed guest checkout) never get a comp.
+- A shareable invitation link that carries `waives_purchase` gives a comp to every registered user who claims it. The link's `max_uses` is the organizer's control.
+- Everything else is the same as a free checkout of that tier: eligibility gates, tier access and sale window, capacity, per-user limits, seats.
 
 ### Where each waiver applies
 
@@ -409,13 +416,13 @@ The waivers live on `AbstractEventInvitation`, so `EventInvitation` and `Pending
 | `waives_rsvp_deadline` | Yes (non-ticket events) | Yes | Yes (non-ticket events) | n/a | n/a (the gate skips ticket events) |
 | `waives_apply_deadline` | Yes (the user still has to apply) | Yes, once the user has applied | Yes, once the user has applied | Yes | Yes, once the user has applied (for example: submits the questionnaire after the deadline, then buys) |
 | `overrides_max_attendees` | Yes | Yes | 409: register directly | n/a | **No**: hard capacity limit |
-| `waives_purchase` | No reader (#1961) | No | No | No | No (`xfail`, #1961) |
+| `waives_purchase` | No (no gate reads it) | No | No | No | **Yes**: one complimentary ticket, every tier kind (#1961) |
 
 `waives_membership_required` grants access to the **event**. It does not open member-only **tiers**: `MEMBERS_ONLY` tier visibility, `purchasable_by=MEMBERS` and `restricted_to_membership_tiers` still need a real membership (by design). To sell a specific tier to invited non-members, link the tier to the invitation and set `restrict_purchase_to_linked_invitations` (with `purchasable_by=INVITED`).
 
 Waivers reach an invitation by three paths: the admin direct-invitation endpoint (`update_or_create`, so the admin can also turn a waiver off), a token claim (`invitation_payload`; a claim turns waivers on, never off), and the pending-invitation copy at registration. `approve_invitation_request` uses `get_or_create`: a new invitation has every waiver off, and an invitation the user already holds keeps its waivers.
 
-Tests: `events/tests/test_waivers/`. `test_waiver_gates.py` covers each gate (honoured, not honoured, another user's or another event's invitation, pending invitation before registration, `_assert_capacity`). `test_waivers_attendance_api.py` covers `my-status`, RSVP, waitlist and questionnaire submit. `test_waivers_checkout_api.py` covers checkout per tier kind, the capacity limit, tier-level member rules and the `waives_purchase` `xfail`. `test_waivers_propagation.py` covers the admin endpoint, the pending copy, token claims and approved requests.
+Tests: `events/tests/test_waivers/`. `test_waiver_gates.py` covers each gate (honoured, not honoured, another user's or another event's invitation, pending invitation before registration, `_assert_capacity`). `test_waivers_attendance_api.py` covers `my-status`, RSVP, waitlist and questionnaire submit. `test_waivers_checkout_api.py` covers checkout per tier kind, the capacity limit, tier-level member rules and one `waives_purchase` end-to-end test (the full matrix is in `test_service/test_complimentary_checkout.py` and `test_controllers/test_complimentary_checkout_api.py`). `test_waivers_propagation.py` covers the admin endpoint, the pending copy, token claims and approved requests.
 
 ---
 
