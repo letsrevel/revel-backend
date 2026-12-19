@@ -24,6 +24,7 @@ from events.service import (
     feedback_service,
     ticket_service,
 )
+from events.service import invitations as invitation_service
 from events.service.event_manager import (
     EligibilityService,
     EventManager,
@@ -359,8 +360,10 @@ class EventPublicAttendanceController(EventPublicBaseController):
             # Feedback questionnaires: validate event ended + user attended
             feedback_service.validate_feedback_questionnaire_access(self.user(), event, org_questionnaire)
         else:
-            # Admission questionnaires: check application deadline (falls back to event start if not set)
-            if timezone.now() > event.effective_apply_deadline:
+            # Admission questionnaires: check application deadline (falls back to event start if not set).
+            # An invitation can waive it (#1958).
+            invitation = models.EventInvitation.objects.filter(event=event, user=self.user()).first()
+            if invitation_service.is_apply_deadline_passed(event, invitation):
                 raise HttpError(400, str(_("The application deadline has passed.")))
 
         questionnaire_service = self.get_questionnaire_service(questionnaire_id)

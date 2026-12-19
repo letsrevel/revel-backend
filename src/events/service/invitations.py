@@ -9,6 +9,16 @@ from accounts.models import RevelUser
 from events.models import Event, EventInvitation, EventInvitationRequest, TicketTier
 
 
+def is_apply_deadline_passed(event: Event, invitation: EventInvitation | None) -> bool:
+    """Return True if the application deadline has passed and the invitation does not waive it.
+
+    The eligibility gate and the questionnaire submit endpoint both use this, so they cannot drift (#1958).
+    """
+    if timezone.now() <= event.effective_apply_deadline:
+        return False
+    return not (invitation is not None and invitation.waives_apply_deadline)
+
+
 def create_invitation_request(event: Event, user: RevelUser, message: str | None = None) -> EventInvitationRequest:
     """Create an invitation request.
 

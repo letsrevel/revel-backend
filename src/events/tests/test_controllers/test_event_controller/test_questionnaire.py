@@ -1,6 +1,7 @@
 """Tests for /events/{event_id}/questionnaire/{questionnaire_id} endpoints."""
 
 import json
+import typing as t
 import uuid
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -10,11 +11,14 @@ from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import RevelUser
 from events.models import (
     Event,
+    EventInvitation,
     EventQuestionnaireSubmission,
     OrganizationQuestionnaire,
 )
+from events.service import tokens as token_service
 from questionnaires.models import (
     Questionnaire,
     QuestionnaireSubmission,
@@ -219,6 +223,70 @@ def test_submit_questionnaire_fails_after_deadline(
     assert response.status_code == 400
     assert "deadline has passed" in response.json()["detail"]
     assert QuestionnaireSubmission.objects.count() == 0
+
+
+def _post_ready_submission(client: Client, event: Event, questionnaire: Questionnaire) -> t.Any:
+    mcq = questionnaire.multiplechoicequestion_questions.first()
+    option = mcq.options.first()  # type: ignore[union-attr]
+    url = reverse(
+        "api:submit_questionnaire",
+        kwargs={"event_id": event.pk, "questionnaire_id": questionnaire.pk},
+    )
+    payload = {
+        "questionnaire_id": str(questionnaire.pk),
+        "status": "ready",
+        "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
+        "free_text_answers": [],
+    }
+    return client.post(url, data=json.dumps(payload), content_type="application/json")
+
+
+@pytest.mark.parametrize("waives", [True, False])
+def test_submit_questionnaire_after_deadline_depends_on_invitation_waiver(
+    nonmember_client: Client,
+    nonmember_user: RevelUser,
+    public_event: Event,
+    event_questionnaire: Questionnaire,
+    waives: bool,
+) -> None:
+    """An invitation that waives the apply deadline lets the user submit after it; otherwise 400 (#1958)."""
+    public_event.apply_before = timezone.now() - timedelta(hours=1)
+    public_event.save()
+    EventInvitation.objects.create(event=public_event, user=nonmember_user, waives_apply_deadline=waives)
+
+    response = _post_ready_submission(nonmember_client, public_event, event_questionnaire)
+
+    if waives:
+        assert response.status_code == 200
+        assert QuestionnaireSubmission.objects.count() == 1
+    else:
+        assert response.status_code == 400
+        assert "deadline has passed" in response.json()["detail"]
+        assert QuestionnaireSubmission.objects.count() == 0
+
+
+def test_submit_questionnaire_after_deadline_with_token_claimed_waiver(
+    nonmember_client: Client,
+    nonmember_user: RevelUser,
+    public_event: Event,
+    organization_owner_user: RevelUser,
+    event_questionnaire: Questionnaire,
+) -> None:
+    """An invitation claimed from a token that carries the waiver also allows a late submit (#1958)."""
+    public_event.apply_before = timezone.now() - timedelta(hours=1)
+    public_event.save()
+    token = token_service.create_event_token(
+        event=public_event,
+        issuer=organization_owner_user,
+        grants_invitation=True,
+        invitation_payload={"waives_apply_deadline": True},
+    )
+    assert token_service.claim_invitation(nonmember_user, str(token.pk)) is not None
+
+    response = _post_ready_submission(nonmember_client, public_event, event_questionnaire)
+
+    assert response.status_code == 200
+    assert QuestionnaireSubmission.objects.count() == 1
 
 
 @patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
