@@ -127,6 +127,8 @@ class TestAccessState:
         assert rows["row0"]["member_status"] == "active" and rows["row0"]["subscription"] is None
         assert rows["row1"]["member_status"] == "paused"
         assert rows["row1"]["subscription"]["status"] == "active"
+        live_id = MembershipSubscription.objects.get(user__email=rows["row1"]["email"], status="active").pk
+        assert rows["row1"]["subscription"]["id"] == str(live_id)
         assert rows["row1"]["subscription"]["plan_name"] == "Monthly Gold"
         assert rows["row1"]["subscription"]["cancel_at_period_end"] is True
         assert rows["row1"]["subscription"]["current_period_end"] is not None

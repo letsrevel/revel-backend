@@ -159,6 +159,7 @@ def test_register_list_shows_the_summary_on_the_unlinked_entry_only(
     assert response.status_code == 200, response.content
     rows = {r["full_name"]: r for r in response.json()["results"]}
     summary = rows["Zelda Register"]["subscription"]
+    assert summary["id"] == str(subscription.pk)
     assert summary["plan_name"] == "Offline Gold"
     assert summary["status"] == MembershipSubscription.SubscriptionStatus.ACTIVE
     assert rows["Zelda Register"]["member_status"] is None

@@ -130,6 +130,7 @@ class MembershipRecordQuerySet(models.QuerySet["MembershipRecord"]):
 
         return self.annotate(
             access_member_status=models.Subquery(member.values("status")[:1]),
+            access_sub_id=pick("id"),
             access_sub_status=pick("status"),
             access_sub_plan_name=pick("plan__name"),
             access_sub_period_end=pick("current_period_end"),

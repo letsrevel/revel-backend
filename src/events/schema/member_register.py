@@ -37,6 +37,7 @@ def _clean_full_name(value: str | None) -> str | None:
 class RegisterSubscriptionSummarySchema(Schema):
     """The linked account's live subscription, as shown on a register row."""
 
+    id: UUID
     status: MembershipSubscription.SubscriptionStatus
     plan_name: str
     current_period_end: AwareDatetime | None = None
@@ -116,6 +117,7 @@ class MembershipRecordSchema(ModelSchema):
             if annotated.access_sub_status is None:
                 return None
             return RegisterSubscriptionSummarySchema(
+                id=annotated.access_sub_id,
                 status=MembershipSubscription.SubscriptionStatus(annotated.access_sub_status),
                 plan_name=annotated.access_sub_plan_name,
                 current_period_end=annotated.access_sub_period_end,
@@ -135,6 +137,7 @@ class MembershipRecordSchema(ModelSchema):
         if sub is None:
             return None
         return RegisterSubscriptionSummarySchema(
+            id=sub.pk,
             status=MembershipSubscription.SubscriptionStatus(sub.status),
             plan_name=sub.plan.name,
             current_period_end=sub.current_period_end,
