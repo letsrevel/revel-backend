@@ -5,8 +5,9 @@ An OFFLINE subscription that staff open on an unlinked open STANDARD register en
 into a linked entry), the subscription moves to that account. ``record`` stays set (the origin pointer), so
 an unlink, or the erasure of the account, can hand the subscription back to the entry.
 
-Lock order everywhere: user -> subscription -> member -> record. Never lock "the subscriptions of a user"
-with ``user_id=None``: that value matches every account-less row of every entry.
+Lock order everywhere: user -> advisory (lock_register_transfer) -> subscription -> member -> record.
+Never lock "the subscriptions of a user" with ``user_id=None``: that value matches every account-less row of
+every entry.
 """
 
 import typing as t

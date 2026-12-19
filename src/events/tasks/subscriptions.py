@@ -247,6 +247,8 @@ def _redispatch_stranded_reminders() -> int:
     The notification and the period stamp commit together. If the ``on_commit`` enqueue then fails
     (broker error), the notification has no ``NotificationDelivery`` row and nothing retries it.
     ``dispatch_notification`` creates the delivery rows with ``get_or_create``, so queuing it again is safe.
+    A reminder is queued again only while its recipient still holds an ACTIVE subscription in that organization
+    with ``cancel_at_period_end=False``.
 
     # ponytail: scoped to this notification type because other code may create notifications that are not
     # meant to be dispatched. A generic outbox is the upgrade path. A user with every channel off gets no
@@ -260,14 +262,24 @@ def _redispatch_stranded_reminders() -> int:
     from notifications.tasks import dispatch_notification
 
     now = timezone.now()
-    ids = list(
-        Notification.objects.filter(
-            notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
-            created_at__gte=now - _STRANDED_REMINDER_MAX_AGE,
-            created_at__lte=now - _STRANDED_REMINDER_MIN_AGE,
-            deliveries__isnull=True,
-        ).values_list("id", flat=True)
-    )
+    stranded = Notification.objects.filter(
+        notification_type=NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
+        created_at__gte=now - _STRANDED_REMINDER_MAX_AGE,
+        created_at__lte=now - _STRANDED_REMINDER_MIN_AGE,
+        deliveries__isnull=True,
+    ).values_list("id", "user_id", "context")
+    # The same rule as the first send: the recipient must still hold an ACTIVE subscription in that organization
+    # that is not set to end. A hand-back or a cancellation since the first send drops the reminder.
+    ids = [
+        notification_id
+        for notification_id, user_id, context in stranded
+        if MembershipSubscription.objects.filter(
+            user_id=user_id,
+            organization_id=(context or {}).get("organization_id"),
+            status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+            cancel_at_period_end=False,
+        ).exists()
+    ]
     for notification_id in ids:
         dispatch_notification.delay(str(notification_id))
     if ids:

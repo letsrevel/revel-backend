@@ -2,12 +2,14 @@
 
 import typing as t
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from events.models import MembershipSubscription, MembershipSubscriptionPlan, MembershipTier, Organization
 from events.tasks import send_subscription_renewal_reminders
 from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationDelivery
@@ -21,14 +23,39 @@ def user(django_user_model: t.Type[RevelUser]) -> RevelUser:
 
 
 @pytest.fixture
-def make_notification(user: RevelUser) -> t.Callable[..., Notification]:
+def subscription(organization: Organization, user: RevelUser) -> MembershipSubscription:
+    """The recipient's ACTIVE subscription. Its period ends well outside the reminder window."""
+    tier = MembershipTier.objects.create(organization=organization, name="Recov")
+    plan = MembershipSubscriptionPlan.objects.create(
+        tier=tier,
+        name="Monthly",
+        price=Decimal("10"),
+        currency="EUR",
+        period_unit=MembershipSubscriptionPlan.PeriodUnit.MONTH,
+    )
+    return MembershipSubscription.objects.create(
+        user=user,
+        plan=plan,
+        organization=organization,
+        status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+        current_period_start=timezone.now(),
+        current_period_end=timezone.now() + timedelta(days=30),
+    )
+
+
+@pytest.fixture
+def make_notification(user: RevelUser, subscription: MembershipSubscription) -> t.Callable[..., Notification]:
     def _make(
         *,
         age: timedelta,
         notification_type: NotificationType = NotificationType.SUBSCRIPTION_RENEWAL_REMINDER,
         with_delivery: bool = False,
     ) -> Notification:
-        notification = Notification.objects.create(notification_type=notification_type, user=user, context={"k": "v"})
+        notification = Notification.objects.create(
+            notification_type=notification_type,
+            user=user,
+            context={"organization_id": str(subscription.organization_id)},
+        )
         # created_at is auto_now_add: backdate with update().
         Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - age)
         if with_delivery:
@@ -67,4 +94,22 @@ def test_old_reminder_is_not_redispatched(make_notification: t.Callable[..., Not
 
 def test_other_notification_type_is_not_redispatched(make_notification: t.Callable[..., Notification]) -> None:
     make_notification(age=timedelta(hours=1), notification_type=NotificationType.SUBSCRIPTION_EXPIRED)
+    assert not _run().called
+
+
+@pytest.mark.parametrize("change", ["owner_changed", "cancel_at_period_end", "cancelled"])
+def test_reminder_is_not_redispatched_when_the_subscription_changed(
+    make_notification: t.Callable[..., Notification],
+    subscription: MembershipSubscription,
+    django_user_model: t.Type[RevelUser],
+    change: str,
+) -> None:
+    """An owner change or a cancellation after the first send drops the stranded reminder, as the first send does."""
+    make_notification(age=timedelta(hours=1))
+    updates: dict[str, t.Any] = {
+        "owner_changed": {"user": django_user_model.objects.create_user(username="other", email="o@example.com")},
+        "cancel_at_period_end": {"cancel_at_period_end": True},
+        "cancelled": {"status": MembershipSubscription.SubscriptionStatus.CANCELLED},
+    }[change]
+    MembershipSubscription.objects.filter(pk=subscription.pk).update(**updates)
     assert not _run().called

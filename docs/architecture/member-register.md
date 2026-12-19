@@ -112,6 +112,8 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   Lapse and expiry still move the status, so metrics stay true. The unpaid-offline sweep and the renewal
   reminders skip these rows. If queuing a renewal reminder fails after the commit, the next daily run queues it
   again. It picks up reminder notifications that are 15 minutes to 48 hours old and have no delivery record.
+  It queues one again only while the recipient still holds an ACTIVE subscription in that organization that is
+  not set to end, so an owner change or a cancellation since then drops the reminder.
 - **Link.** Every path that links an entry (invite claim, verified-email auto-link at claim time, application
   approval, merge into a linked entry) moves the entry's subscriptions to the account, with their payments
   (same rows, so nothing is counted twice). The link makes the member ACTIVE from the open entry, also when the
@@ -150,8 +152,9 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   subscription appears between the first lock and the entry lock, the answer is 409 (retry). The 403 body is the
   standard permission-denied body.
 - **Concurrency (#1950).** A transaction-scoped advisory lock on (organization, account)
-  (`member_register_subscriptions.lock_register_transfer`) is always taken by: create, ONLINE checkout start,
-  `/subscribe`, link and claim, approval link, and merge into a linked entry. A live subscription that still
+  (`member_register_subscriptions.lock_register_transfer`) is always taken by: create for an account, ONLINE checkout
+  start, `/subscribe`, link and claim, approval link, merge into a linked entry, and revival. A subscription for an
+  account-less entry needs no advisory lock, because the entry has no account. A live subscription that still
   collides at the transfer answers 409 (retry), never 500.
 - **Known limit.** When the mirror closes an entry and opens a successor (tier change), the subscription keeps
   pointing at the closed predecessor; an unlink of the successor does not move it back (#1952).
