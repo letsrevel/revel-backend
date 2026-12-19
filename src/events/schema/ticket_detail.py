@@ -12,6 +12,7 @@ from common.schema import StrippedString
 from common.signing import get_file_url
 from events import models
 from events.compliance.enforcement import ticket_fields
+from events.exceptions import CheckInWindowCode
 from events.models import (
     DiscountCode,
     MembershipRecordEndedReason,
@@ -398,6 +399,30 @@ class ConfirmPaymentSchema(Schema):
     """
 
     price_paid: Decimal | None = Field(None, gt=0)
+
+
+class CheckInPayloadSchema(ConfirmPaymentSchema):
+    """Optional payload for the check-in route.
+
+    ``force`` retries a check-in that was refused for being outside the check-in window.
+    It covers the window only: event status, ticket status and payment rules still apply.
+    """
+
+    force: bool = False
+
+
+class CheckInWindowErrorSchema(Schema):
+    """400 body when a check-in is outside the check-in window.
+
+    ``tier_name`` is set only when the tier has its own window. ``detail`` is translated and must
+    never be matched on; renaming a ``code`` value is a breaking change.
+    """
+
+    detail: str
+    code: CheckInWindowCode
+    opens_at: AwareDatetime
+    closes_at: AwareDatetime
+    tier_name: str | None = None
 
 
 class MemberScanTicketSummarySchema(Schema):

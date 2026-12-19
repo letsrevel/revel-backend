@@ -41,9 +41,9 @@ def _check_in(client: Client, event: Event, ticket: Ticket) -> t.Any:
 def _change_during_request(ticket: Ticket, **fields: t.Any) -> t.Any:
     """Patch a step between the unlocked read and the write so that another writer commits ``fields`` there."""
 
-    def change_then_continue(event: Event, tier: TicketTier) -> None:
+    def change_then_continue(event: Event, tier: TicketTier, **kwargs: t.Any) -> None:
         Ticket.objects.filter(pk=ticket.pk).update(**fields)
-        _ensure_check_in_open(event, tier)
+        _ensure_check_in_open(event, tier, **kwargs)
 
     return patch.object(check_in_service, "_ensure_check_in_open", side_effect=change_then_continue)
 
@@ -98,9 +98,9 @@ def test_check_in_refuses_an_online_ticket_moved_back_to_pending_during_the_requ
 def test_check_in_answers_404_for_a_ticket_deleted_during_the_request(
     organization_owner_client: Client, open_event: Event, pending_offline_ticket: Ticket
 ) -> None:
-    def delete_then_continue(event: Event, tier: TicketTier) -> None:
+    def delete_then_continue(event: Event, tier: TicketTier, **kwargs: t.Any) -> None:
         Ticket.objects.filter(pk=pending_offline_ticket.pk).delete()
-        _ensure_check_in_open(event, tier)
+        _ensure_check_in_open(event, tier, **kwargs)
 
     with patch.object(check_in_service, "_ensure_check_in_open", side_effect=delete_then_continue):
         response = _check_in(organization_owner_client, open_event, pending_offline_ticket)

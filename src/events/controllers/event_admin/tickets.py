@@ -525,7 +525,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         url_name="check_in_ticket",
         response={
             200: schema.CheckInResponseSchema | schema.MemberScanResponseSchema,
-            400: ValidationErrorResponse | ErrorDetail,
+            400: schema.CheckInWindowErrorSchema | ValidationErrorResponse | ErrorDetail,
         },
         permissions=[RequireScope("org:read"), EventPermission("check_in_attendees")],
     )
@@ -533,15 +533,19 @@ class EventAdminTicketsController(EventAdminBaseController):
         self,
         event_id: UUID,
         code: t.Annotated[str, Path(..., min_length=36, max_length=43, pattern=CHECK_IN_CODE_PATTERN)],
-        payload: t.Annotated[schema.ConfirmPaymentSchema | None, Body(None)] = None,
+        payload: t.Annotated[schema.CheckInPayloadSchema | None, Body(None)] = None,
     ) -> models.Ticket | schema.MemberScanResponseSchema:
         """Check in a scanned code: ticket UUID, series pass, or membership card.
 
         Membership cards are report-only unless the member holds exactly one
         non-cancelled ticket for this event, in which case it is checked in.
+
+        Outside the check-in window the answer is a 400 with a ``code`` and the window times.
+        Send ``force=true`` to check in anyway; it covers the window only.
         """
         event = self.get_one(event_id)
         price_paid = payload.price_paid if payload else None
+        force = payload.force if payload else False
         # String-prefix dispatch: no branch pays queries for another namespace's
         # lookup — the bare-UUID ticket path (the common case) stays query-free
         # until its own fetch inside check_in_ticket.
@@ -549,14 +553,14 @@ class EventAdminTicketsController(EventAdminBaseController):
         include_note = not controller_uses_app_token(self)
         if code.startswith(models.OrganizationMember.QR_PREFIX):
             result = member_scan_service.scan_member_code(
-                event, code, self.user(), price_paid=price_paid, include_note=include_note
+                event, code, self.user(), price_paid=price_paid, include_note=include_note, force=force
             )
             if result.checked_in is not None:
                 return result.checked_in
             return schema.MemberScanResponseSchema.from_result(result)
         ticket_id = check_in_service.resolve_check_in_ticket_id(event, code)
         return check_in_service.check_in_ticket(
-            event, ticket_id, self.user(), price_paid=price_paid, include_note=include_note
+            event, ticket_id, self.user(), price_paid=price_paid, include_note=include_note, force=force
         )
 
     @route.get(

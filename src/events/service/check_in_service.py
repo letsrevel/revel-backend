@@ -12,6 +12,7 @@ from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import structlog
 from django.db import transaction
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.http import Http404
@@ -21,6 +22,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from events.exceptions import CheckInWindowCode, CheckInWindowError
 from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
 from events.service import day_membership_service, ticket_group
 from events.service.holder_visibility import annotate_holder_known
@@ -45,6 +47,9 @@ def _format_in_event_tz(dt: datetime, event: Event) -> str:
         tz = timezone.get_current_timezone()
     local = dt.astimezone(tz)
     return f"{formats.date_format(local, 'DATETIME_FORMAT', use_l10n=True)} {local.tzname() or ''}".rstrip()
+
+
+logger = structlog.get_logger(__name__)
 
 
 def _check_in_closed_message(tier: TicketTier, opens_at: datetime, closes_at: datetime) -> str:
@@ -73,13 +78,54 @@ def _check_in_closed_message(tier: TicketTier, opens_at: datetime, closes_at: da
     return str(_("Check-in is not currently open for this event."))
 
 
-def _ensure_check_in_open(event: Event, tier: TicketTier) -> None:
-    """Require an OPEN event and ``now`` inside the tier's window (which falls back to the event's)."""
+def _ensure_check_in_open(event: Event, tier: TicketTier, *, force: bool = False) -> bool:
+    """Require an OPEN event and ``now`` inside the tier's window (which falls back to the event's).
+
+    ``force`` skips the window check only, never the event status.
+
+    Returns:
+        ``True`` when ``force`` let the request past a closed window, so the caller can log the override
+        once the check-in has really happened.
+
+    Raises:
+        HttpError: The event is not OPEN.
+        CheckInWindowError: ``now`` is outside the window and ``force`` is not set.
+    """
     if event.status != Event.EventStatus.OPEN:
         raise HttpError(400, str(_("Check-in is not currently open for this event.")))
     opens_at, closes_at = tier.effective_check_in_window()
-    if not opens_at <= timezone.now() <= closes_at:
-        raise HttpError(400, _check_in_closed_message(tier, opens_at, closes_at))
+    now = timezone.now()
+    if opens_at <= now <= closes_at:
+        return False
+    if force:
+        return True
+    has_tier_window = tier.check_in_opens_offset is not None or tier.check_in_closes_offset is not None
+    raise CheckInWindowError(
+        CheckInWindowCode.NOT_OPEN if now < opens_at else CheckInWindowCode.CLOSED,
+        _check_in_closed_message(tier, opens_at, closes_at),
+        opens_at,
+        closes_at,
+        tier.name if has_tier_window else None,
+    )
+
+
+def _log_window_override(overridden: bool, event: Event, ticket: Ticket, checked_in_by: RevelUser) -> None:
+    """Audit a forced check-in outside the window (#1959): who, which ticket, when, and the window it missed.
+
+    Does nothing when ``overridden`` is false (the scan was inside the window).
+    """
+    if not overridden:
+        return
+    opens_at, closes_at = ticket.tier.effective_check_in_window()
+    logger.info(
+        "check_in_window_overridden",
+        event_id=str(event.pk),
+        ticket_id=str(ticket.pk),
+        checked_in_by_id=str(checked_in_by.pk),
+        now=ticket.checked_in_at.isoformat() if ticket.checked_in_at else None,
+        opens_at=opens_at.isoformat(),
+        closes_at=closes_at.isoformat(),
+    )
 
 
 def resolve_check_in_ticket_id(event: Event, code: str) -> UUID:
@@ -224,6 +270,7 @@ def check_in_ticket(
     price_paid: Decimal | None = None,
     *,
     include_note: bool = False,
+    force: bool = False,
 ) -> Ticket:
     """Check in an attendee by scanning their ticket.
 
@@ -238,6 +285,8 @@ def check_in_ticket(
         include_note: Annotate the ticket with the organization's private note about the
             attendee (``private_note``). Off by default; callers must pass ``False`` for
             OAuth app tokens, which never read private notes.
+        force: Check in outside the check-in window. Covers the window only: event status,
+            ticket status and the price rules still apply. The override is logged.
 
     Note:
         price_paid is intentionally not validated against the tier's pwyc_min/pwyc_max
@@ -272,7 +321,7 @@ def check_in_ticket(
 
     _ensure_status_allows_check_in(ticket)
 
-    _ensure_check_in_open(event, ticket.tier)
+    window_overridden = _ensure_check_in_open(event, ticket.tier, force=force)
 
     # May door staff type a price onto this ticket? Same authority as confirm/unconfirm
     # (spec §5.5), narrowed twice: pass tickets never carry a per-ticket price (the pass
@@ -328,6 +377,10 @@ def check_in_ticket(
         _check_in_companions(companions, checked_in_by, now)
         if was_pending:  # Checking in an unconfirmed offline ticket confirms the sale (same key as the confirm).
             org_events.emit_tickets_sold([ticket])
+
+    # Logged only once the check-in is committed (the request transaction, not just this block): a refused
+    # scan, or a request that rolls back after this point, leaves no record.
+    transaction.on_commit(lambda: _log_window_override(window_overridden, event, ticket, checked_in_by))
 
     # After the transition, so a PENDING -> CHECKED_IN day-membership grant is already visible. Read by
     # ``CheckInResponseSchema.membership``.

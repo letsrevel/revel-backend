@@ -26,6 +26,7 @@ from common.exception_handlers import (
 from events.exceptions import (
     AlreadyMemberError,
     BillingInfoRequiredError,
+    CheckInWindowError,
     CloudflareAPIError,
     CountryComplianceError,
     CustomDomainConflictError,
@@ -72,6 +73,7 @@ from events.exceptions import (
 )
 from events.schema import (
     AlreadyMemberErrorSchema,
+    CheckInWindowErrorSchema,
     GuestActionErrorSchema,
     InvitationRequiredErrorSchema,
     MembershipApprovalRefusedSchema,
@@ -175,6 +177,31 @@ def handle_guest_action_error(request: HttpRequest, exc: Exception | t.Type[Exce
     return Response(
         status=400,
         data=GuestActionErrorSchema(detail=str(error.message), code=error.code).model_dump(mode="json"),
+    )
+
+
+def handle_check_in_window_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a check-in refused for the window with a ``code`` and the window times.
+
+    The door app offers "Check in anyway" (a retry with ``force=true``) off the ``code``.
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``CheckInWindowError``.
+
+    Returns:
+        Response: A 400 response shaped like ``CheckInWindowErrorSchema``.
+    """
+    error = t.cast(CheckInWindowError, exc)
+    return Response(
+        status=400,
+        data=CheckInWindowErrorSchema(
+            detail=error.message,
+            code=error.code,
+            opens_at=error.opens_at,
+            closes_at=error.closes_at,
+            tier_name=error.tier_name,
+        ).model_dump(mode="json"),
     )
 
 
@@ -363,6 +390,7 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # MRO covers GuestAccountExistsError and GuestCartTooLargeError.
     GuestActionError: handle_guest_action_error,
     UserIsIneligibleError: handle_user_is_ineligible_error,
+    CheckInWindowError: handle_check_in_window_error,
     MembershipApprovalRefusedError: handle_membership_approval_refused_error,
     MembershipApplicationIneligibleError: handle_membership_application_ineligible_error,
     MembershipPaymentEditRefusedError: handle_membership_payment_edit_refused_error,

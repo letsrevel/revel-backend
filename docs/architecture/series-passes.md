@@ -133,6 +133,8 @@ Activation happens in the `checkout.session.completed` webhook: an idempotent co
 
 Malformed codes are rejected by a path-regex (`CHECK_IN_CODE_PATTERN`) before touching the ORM, and the response shape is identical for both code forms — scanners don't need to know which QR they read. For PENDING pass tickets, the *pass's* payment method (not the tier's) decides whether check-in is allowed.
 
+Outside the check-in window the route answers 400 with a `code` (`check_in_not_open` or `check_in_closed`), `opens_at`, `closes_at` and, for a tier window, `tier_name`. A repeat request with `force: true` in the body checks in anyway and logs `check_in_window_overridden`. `force` covers the window only: event status, ticket status and price rules still apply. The same rule holds for group tickets. It holds for `member:` codes only when the member has exactly one non-cancelled ticket for the event. With zero or several tickets, a member scan returns the member report and `force` has no effect.
+
 ---
 
 ## Extending coverage

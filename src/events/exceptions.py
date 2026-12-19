@@ -1,5 +1,6 @@
 import enum
 import typing as t
+from datetime import datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
@@ -429,3 +430,37 @@ class SubscriptionAuthorityRequiredError(Exception):
 
     Raised by the service on the locked rows. Mapped to HTTP 403 with the body of a route-level denial.
     """
+
+
+class CheckInWindowCode(str, enum.Enum):
+    """Stable discriminators for a check-in refused because ``now`` is outside the window (400).
+
+    The frontend branches on these to offer "Check in anyway" (a retry with ``force=true``).
+    Renaming a value is a breaking change; rewording the message is always safe.
+    """
+
+    NOT_OPEN = "check_in_not_open"
+    CLOSED = "check_in_closed"
+
+
+class CheckInWindowError(Exception):
+    """Raised when a check-in is outside the tier's window and ``force`` is not set (400).
+
+    Rendered as :class:`events.schema.CheckInWindowErrorSchema`.
+    """
+
+    def __init__(
+        self,
+        code: CheckInWindowCode,
+        message: str,
+        opens_at: datetime,
+        closes_at: datetime,
+        tier_name: str | None = None,
+    ) -> None:
+        """Store the ``code``, the translated ``message``, the window and the tier name (set for a tier window)."""
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.opens_at = opens_at
+        self.closes_at = closes_at
+        self.tier_name = tier_name
