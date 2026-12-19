@@ -37,9 +37,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Deployment
 
-- An image rollback to 3.25.0 is unsafe once a complimentary invitation ticket exists (#1961).
-  - Older code does not know `sale_source` = `invitation_comp`, so the staff ticket list, the ticket detail and the seating ticket responses fail.
-  - Before such a rollback, run `UPDATE events_ticket SET sale_source = 'checkout' WHERE sale_source = 'invitation_comp';`.
+- **Restore-only:** older code cannot read `sale_source` = `invitation_comp`, so its staff ticket list, ticket detail and seating ticket responses fail once a complimentary invitation ticket exists (#1961).
+  - An operator who must roll back by image can first run `UPDATE events_ticket SET sale_source = 'checkout' WHERE sale_source = 'invitation_comp';`. It maps the value to one the older code knows.
 - Migration `events/0179_ticket_sale_source_invitation_comp` changes only the field's choices: no SQL change (#1961).
 
 ## [3.25.0] - 2026-12-19
