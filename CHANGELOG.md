@@ -9,6 +9,15 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- A ticket's tier must belong to the ticket's event, enforced by a database constraint (#1967).
+
+### Deployment
+
+- Before `migrate`, this must print 0: `Ticket.objects.exclude(tier__event_id=F("event_id")).count()`. The migration is safe to re-run if it stops.
+- If the index build was interrupted, `DROP INDEX CONCURRENTLY IF EXISTS unique_tickettier_id_event;` then re-run `migrate`.
+
 ## [3.26.0] - 2026-12-20
 
 ### Added

@@ -424,7 +424,8 @@ class TestLateFailureOfASucceededRefund:
             start=first_event.start,
             status="open",
         )
-        Ticket.objects.filter(pk__in=[p.ticket_id for p in payments[2:]]).update(event=second_event)
+        second_tier = TicketTier.objects.create(event=second_event, name="Second Tier")
+        Ticket.objects.filter(pk__in=[p.ticket_id for p in payments[2:]]).update(event=second_event, tier=second_tier)
         refund = _refund("re_batch", 16000, "succeeded", intent="pi_batch")
         _deliver(_charge_refunded([refund], "evt_s1", intent="pi_batch"), django_capture_on_commit_callbacks)
 
