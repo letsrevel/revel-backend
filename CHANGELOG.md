@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.27.0] - 2026-12-20
+
 ### Fixed
 
 - A ticket's tier must belong to the ticket's event, enforced by a database constraint (#1967).
