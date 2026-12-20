@@ -47,7 +47,7 @@ from events.exceptions import EventHasTicketsError, MembershipTierInUseError, Or
 from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service
 from events.service.org_visibility import check_org_lowering
 from events.service.organization_service import contact as contact_service
-from events.service.organization_service import membership as membership_service
+from events.service.organization_service import membership_tier_delete as membership_service
 from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
 from events.service.sold_ticket_guard import ORGANIZATION_HAS_TICKETS_MESSAGE, sold_tickets
 from events.service.tenant_service import invalidate_tenant_cache

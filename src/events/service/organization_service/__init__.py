@@ -37,7 +37,6 @@ from events.service.organization_service.membership import (
     approve_membership_request,
     create_membership_request,
     create_membership_tier,
-    delete_membership_tier,
     lock_live_subscriptions,
     reject_membership_request,
     remove_member,
@@ -47,6 +46,10 @@ from events.service.organization_service.membership import (
     update_membership_tier,
     update_staff_permissions,
     validate_membership_questionnaire,
+)
+from events.service.organization_service.membership_tier_delete import (
+    delete_membership_tier,
+    lock_membership_tiers_for_bulk_delete,
 )
 from events.service.organization_service.tokens import (
     GRANT_INVARIANT_MESSAGE,
@@ -88,6 +91,7 @@ __all__ = [
     "get_organization_token",
     "has_relationship",
     "invite_member",
+    "lock_membership_tiers_for_bulk_delete",
     "list_organization_tokens",
     "list_pending_invitations",
     "lock_live_subscriptions",
