@@ -8,6 +8,10 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
+    # Not atomic: ADD ... NOT VALID takes its locks briefly and commits, so the long VALIDATE scan
+    # runs on its own and does not block ticket writes (old web/celery keep inserting during a rollout).
+    atomic = False
+
     dependencies = [
         ("events", "0179_ticket_sale_source_invitation_comp"),
     ]

@@ -869,7 +869,13 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
     def clean(self) -> None:
         """Validate and auto-fill venue/sector/seat consistency."""
         super().clean()
-        if self.tier_id and self.event_id and self.tier.event_id != self.event_id:
+        # Only a loaded tier is compared (no extra query on every save); the DB constraint covers the rest (#1967).
+        if (
+            self.tier_id
+            and self.event_id
+            and self._state.fields_cache.get("tier")
+            and self.tier.event_id != self.event_id
+        ):
             raise DjangoValidationError({"tier": _("Tier must belong to the covered event.")})
         sector = self._validate_seat()
         self._validate_sector(sector)
