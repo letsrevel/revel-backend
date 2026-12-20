@@ -638,7 +638,11 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
 
     class Meta:
         ordering = ["event", "display_order", "name"]
-        constraints = [models.UniqueConstraint(fields=["event", "name"], name="unique_event_name")]
+        constraints = [
+            models.UniqueConstraint(fields=["event", "name"], name="unique_event_name"),
+            # Target of the composite FK ticket(tier_id, event_id) -> tier(id, event_id) (#1967, raw SQL migration).
+            models.UniqueConstraint(fields=["id", "event"], name="unique_tickettier_id_event"),
+        ]
         indexes = [
             models.Index(fields=["event", "display_order"]),
         ]
@@ -865,6 +869,8 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
     def clean(self) -> None:
         """Validate and auto-fill venue/sector/seat consistency."""
         super().clean()
+        if self.tier_id and self.event_id and self.tier.event_id != self.event_id:
+            raise DjangoValidationError({"tier": _("Tier must belong to the covered event.")})
         sector = self._validate_seat()
         self._validate_sector(sector)
 

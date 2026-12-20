@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- A ticket's tier must belong to the ticket's event (DB constraint, #1967). Pre-flight before `migrate`, must print 0: `Ticket.objects.exclude(tier__event_id=F("event_id")).count()`.
+
 ## [3.26.0] - 2026-12-20
 
 ### Added
