@@ -2,9 +2,12 @@ from django.db import migrations, models
 
 # Composite FK (tier_id, event_id) -> tickettier (id, event_id): the database rejects a ticket whose
 # tier belongs to another event (#1967). Django 5.2 has no composite FK, so it is raw SQL.
-# NOT VALID first (short lock), VALIDATE in a separate step. All steps are idempotent (re-runnable). Deferred so a multi-row write may
+# NOT VALID first (short lock), VALIDATE in a separate step. Deferred so a multi-row write may
 # pass through an intermediate state. Default NO ACTION: cascade deletes are unaffected.
 # Pre-flight (must be 0): Ticket.objects.exclude(tier__event_id=F("event_id")).count()
+# Every step is safe to re-run, with one exception: if the CONCURRENTLY index build was interrupted, it
+# leaves an INVALID index that IF NOT EXISTS skips. Then run
+# DROP INDEX CONCURRENTLY IF EXISTS unique_tickettier_id_event; and run migrate again.
 
 
 class Migration(migrations.Migration):
