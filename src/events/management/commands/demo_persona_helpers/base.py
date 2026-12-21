@@ -6,9 +6,8 @@ these helpers only need to create. Each persona module calls them in this order:
 ``seed_owner`` -> ``seed_organization`` -> venues / series -> ``seed_event`` ->
 ``seed_tier`` -> ``seed_ticket`` -> ``attach_artwork``.
 
-Memberships, RSVPs, potluck items and questionnaires come from
-``demo_video_helpers.base`` (``upsert_membership``, ``upsert_rsvp``,
-``upsert_potluck_item``, ``upsert_questionnaire`` and friends): import them from there.
+Memberships and potluck items come from ``demo_video_helpers.base`` (``upsert_membership``,
+``upsert_potluck_item``): import them from there.
 """
 
 import datetime as dt
@@ -29,15 +28,23 @@ from events.tasks.attendees import dispatch_attendee_rebuild
 from events.utils.tier_pricing import effective_category_price, parse_price_map
 from geo.models import City
 from notifications.enums import DeliveryChannel
+from questionnaires import models as questionnaires_models
 
 from ..bootstrap_helpers.cover_art import _attach_cover
 from ..bootstrap_helpers.logos import attach_logo
 from ..bootstrap_helpers.venues import _build_grid_seats
 from ..demo_video_helpers.base import (
     DEMO_PASSWORD,
+    EvaluationStatus,
     drop_default_ticket_tier,
+    upsert_choice_question,
     upsert_event,
+    upsert_free_text_question,
     upsert_organization,
+    upsert_questionnaire,
+    upsert_rsvp,
+    upsert_section,
+    upsert_submission,
     upsert_ticket_tier,
 )
 
@@ -307,6 +314,89 @@ def seed_ticket(
     return ticket
 
 
+def sell(tier: events_models.TicketTier, users: t.Iterable[RevelUser]) -> None:
+    """One ticket on ``tier`` for each user."""
+    for user in users:
+        seed_ticket(tier, user)
+
+
+def seed_rsvps(event: events_models.Event, users: t.Iterable[RevelUser]) -> None:
+    """One YES RSVP to ``event`` for each user."""
+    for user in users:
+        upsert_rsvp(event, user)
+
+
+def session(
+    title: str, offset: int, minutes: int, location: str, description: str | None = None, *, required: bool = False
+) -> dict[str, t.Any]:
+    """One ``Event.schedule`` entry, ``offset`` minutes after the event start."""
+    return {
+        "title": title,
+        "description": description,
+        "offset_minutes": offset,
+        "duration_minutes": minutes,
+        "location": location,
+        "is_required": required,
+    }
+
+
+class Form(t.NamedTuple):
+    """An admission questionnaire with its choice questions and free-text questions."""
+
+    questionnaire: questionnaires_models.Questionnaire
+    choices: list[tuple[questionnaires_models.MultipleChoiceQuestion, list[questionnaires_models.MultipleChoiceOption]]]
+    texts: list[questionnaires_models.FreeTextQuestion]
+
+
+def seed_form(
+    organization: events_models.Organization,
+    *,
+    name: str,
+    description: str,
+    events: list[events_models.Event],
+    section: str,
+    choices: t.Sequence[tuple[str, list[str]]],
+    texts: t.Sequence[str],
+) -> Form:
+    """A published, manually reviewed questionnaire gating ``events``: choice questions first, then free text."""
+    questionnaire = upsert_questionnaire(organization=organization, name=name, description=description, events=events)
+    part = upsert_section(questionnaire, section)
+    return Form(
+        questionnaire,
+        [
+            upsert_choice_question(part, question, options, order=order)
+            for order, (question, options) in enumerate(choices, 1)
+        ],
+        [upsert_free_text_question(part, question, order=order) for order, question in enumerate(texts, 1)],
+    )
+
+
+def apply(
+    form: Form,
+    event: events_models.Event,
+    user: RevelUser,
+    *,
+    picks: t.Sequence[int],
+    answers: t.Sequence[str],
+    verdict: str,
+    days_ago: int,
+    comments: str = "",
+) -> None:
+    """Submit ``form`` for ``user``. ``picks`` are option indices, one per choice question."""
+    scores: dict[str, Decimal] = {EvaluationStatus.APPROVED: Decimal("85"), EvaluationStatus.REJECTED: Decimal("30")}
+    upsert_submission(
+        user=user,
+        event=event,
+        questionnaire=form.questionnaire,
+        free_text=dict(zip(form.texts, answers, strict=True)),
+        choices={question: options[pick] for (question, options), pick in zip(form.choices, picks, strict=True)},
+        submitted_days_ago=days_ago,
+        status=verdict,
+        score=scores.get(verdict),
+        comments=comments,
+    )
+
+
 def seed_seated_venue(
     organization: events_models.Organization,
     *,
@@ -369,19 +459,25 @@ __all__ = [
     "TUESDAY",
     "VIENNA_TZ",
     "WEDNESDAY",
+    "Form",
     "Persona",
     "SeatedVenue",
+    "apply",
     "attach_artwork",
     "guests",
     "linz",
     "owner_email",
     "seed_event",
+    "seed_form",
     "seed_organization",
     "seed_owner",
+    "seed_rsvps",
     "seed_seated_venue",
     "seed_series",
     "seed_ticket",
     "seed_tier",
+    "sell",
+    "session",
     "weekday_ahead",
     "weekday_back",
 ]

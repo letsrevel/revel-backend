@@ -29,6 +29,8 @@ from .base import (
     seed_series,
     seed_ticket,
     seed_tier,
+    sell,
+    session,
     weekday_ahead,
     weekday_back,
 )
@@ -126,24 +128,6 @@ def seed_theatre() -> None:
 CONFERENCE_SLUG = "vienna-open-source-days"
 COMEDY_SLUG = "lachkeller"
 VENUE_SLUG = "werk-halle"
-
-
-def _sell(tier: events_models.TicketTier, people: t.Sequence[RevelUser]) -> None:
-    """One ticket per person on ``tier``."""
-    for person in people:
-        seed_ticket(tier, person)
-
-
-def _session(offset: int, minutes: int, title: str, room: str, description: str | None = None) -> dict[str, t.Any]:
-    """One ``Event.schedule`` entry, ``offset`` minutes after the event start."""
-    return {
-        "title": title,
-        "description": description,
-        "offset_minutes": offset,
-        "duration_minutes": minutes,
-        "location": room,
-        "is_required": False,
-    }
 
 
 def _conference_day(
@@ -244,12 +228,12 @@ def seed_conference() -> None:
         start=first_day,
         prices=("45.00", "65.00", "20.00"),
         schedule=[
-            _session(0, 60, "Registration and coffee", "Foyer"),
-            _session(60, 180, "Your first pull request, without the panic", "Room Ada", "With Nadia Feretti."),
-            _session(60, 180, "Packaging that other people can install", "Room Grace", "With Oskar Lindqvist."),
-            _session(240, 60, "Lunch", "Foyer"),
-            _session(300, 180, "Profiling before guessing", "Room Ada", "With Priya Raman."),
-            _session(300, 180, "Writing documentation people finish reading", "Room Grace", "With Benedikt Auer."),
+            session("Registration and coffee", 0, 60, "Foyer"),
+            session("Your first pull request, without the panic", 60, 180, "Room Ada", "With Nadia Feretti."),
+            session("Packaging that other people can install", 60, 180, "Room Grace", "With Oskar Lindqvist."),
+            session("Lunch", 240, 60, "Foyer"),
+            session("Profiling before guessing", 300, 180, "Room Ada", "With Priya Raman."),
+            session("Writing documentation people finish reading", 300, 180, "Room Grace", "With Benedikt Auer."),
         ],
     )
     talks = _conference_day(
@@ -261,13 +245,13 @@ def seed_conference() -> None:
         start=first_day + dt.timedelta(days=1),
         prices=("55.00", "75.00", "25.00"),
         schedule=[
-            _session(0, 60, "Doors and coffee", "Foyer"),
-            _session(60, 60, "Keynote: the maintainer is a person", "Main Hall", "With Dr. Ilse Varga."),
-            _session(135, 45, "Reproducible builds in a small team", "Main Hall", "With Tarek Mansour."),
-            _session(135, 45, "Accessibility is not a plugin", "Room Ada", "With Johanna Kirchner."),
-            _session(300, 45, "Who pays for the boring parts?", "Main Hall", "With Lucia Benetti."),
-            _session(360, 45, "Threat modelling for volunteers", "Room Ada", "With Kwame Asante."),
-            _session(450, 60, "Lightning talks", "Main Hall", "Five minutes each. The gong is real."),
+            session("Doors and coffee", 0, 60, "Foyer"),
+            session("Keynote: the maintainer is a person", 60, 60, "Main Hall", "With Dr. Ilse Varga."),
+            session("Reproducible builds in a small team", 135, 45, "Main Hall", "With Tarek Mansour."),
+            session("Accessibility is not a plugin", 135, 45, "Room Ada", "With Johanna Kirchner."),
+            session("Who pays for the boring parts?", 300, 45, "Main Hall", "With Lucia Benetti."),
+            session("Threat modelling for volunteers", 360, 45, "Room Ada", "With Kwame Asante."),
+            session("Lightning talks", 450, 60, "Main Hall", "Five minutes each. The gong is real."),
         ],
     )
     community = _conference_day(
@@ -279,11 +263,11 @@ def seed_conference() -> None:
         start=first_day + dt.timedelta(days=2),
         prices=("15.00", "25.00", "5.00"),
         schedule=[
-            _session(0, 45, "Pitch your session", "Main Hall", "Hosted by Marek Sobotka."),
-            _session(60, 180, "Contribution sprints", "Room Ada", "Maintainers bring issues, you bring curiosity."),
-            _session(60, 180, "Open tables", "Room Grace"),
-            _session(300, 90, "Running a project without burning out", "Main Hall", "Circle with Theresa Moser."),
-            _session(420, 60, "Show and tell, then tidy up", "Main Hall"),
+            session("Pitch your session", 0, 45, "Main Hall", "Hosted by Marek Sobotka."),
+            session("Contribution sprints", 60, 180, "Room Ada", "Maintainers bring issues, you bring curiosity."),
+            session("Open tables", 60, 180, "Room Grace"),
+            session("Running a project without burning out", 300, 90, "Main Hall", "Circle with Theresa Moser."),
+            session("Show and tell, then tidy up", 420, 60, "Main Hall"),
         ],
     )
     days = (workshops, talks, community)
@@ -304,10 +288,10 @@ def seed_conference() -> None:
         )
     people = guests()
     _hold_passes(series_pass, people[:3])
-    _sell(workshops["Early bird"], people[3:6])
-    _sell(talks["Early bird"], people[3:9])
-    _sell(talks["Student"], people[9:11])
-    _sell(community["Regular"], people[6:10])
+    sell(workshops["Early bird"], people[3:6])
+    sell(talks["Early bird"], people[3:9])
+    sell(talks["Student"], people[9:11])
+    sell(community["Regular"], people[6:10])
 
     last_edition = seed_event(
         key,
@@ -320,7 +304,7 @@ def seed_conference() -> None:
         event_series=series,
         tags=("tech",),
     )
-    _sell(seed_tier(last_edition, "Regular", "65.00", total_quantity=150), people[:8])
+    sell(seed_tier(last_edition, "Regular", "65.00", total_quantity=150), people[:8])
 
     attach_artwork(org, "tech_workshop.jpg", "tech_talk_may.jpg", "sold_out_workshop.jpg", "spring_potluck.jpg")
 
@@ -399,8 +383,8 @@ def seed_comedy() -> None:
     nights = events_models.Event.objects.filter(event_series=series, is_template=False).order_by("start")
     for night, sold in zip(nights, (people[:9], people[5:10], people[2:5])):
         regular = night.ticket_tiers.get(name="Cellar seat")
-        _sell(regular, sold[:-2])
-        _sell(night.ticket_tiers.get(name="Student seat"), sold[-2:])
+        sell(regular, sold[:-2])
+        sell(night.ticket_tiers.get(name="Student seat"), sold[-2:])
 
     past = (("open-mic", "Open mic", 1, people[:7]), ("new-material", "New material night", 2, people[4:12]))
     for slug, label, weeks, sold in past:
@@ -415,7 +399,7 @@ def seed_comedy() -> None:
             event_series=series,
             max_attendees=70,
         )
-        _sell(_comedy_tiers(event)[0], sold)
+        sell(_comedy_tiers(event)[0], sold)
 
     attach_artwork(org, "art_opening.jpg", "summer_festival.jpg")
 
@@ -508,8 +492,8 @@ def seed_venue() -> None:
         6,
         venue=floor,
     )
-    _sell(seed_tier(club, "Early entry", "12.00", total_quantity=100, display_order=0), people[:5])
-    _sell(seed_tier(club, "Regular", "18.00", total_quantity=300, display_order=1), people[5:9])
+    sell(seed_tier(club, "Early entry", "12.00", total_quantity=100, display_order=0), people[:5])
+    sell(seed_tier(club, "Regular", "18.00", total_quantity=300, display_order=1), people[5:9])
 
     markets = (
         ("design-market", "Hafen design market", weekday_ahead(SUNDAY, weeks=3, hour=11), people[2:12]),
@@ -524,7 +508,7 @@ def seed_venue() -> None:
             6,
             venue=floor,
         )
-        _sell(seed_tier(market, "Free entry", total_quantity=400), visitors)
+        sell(seed_tier(market, "Free entry", total_quantity=400), visitors)
 
     attach_artwork(
         org, "art_opening.jpg", "seated_concert.jpg", "summer_festival.jpg", "art_opening.jpg", "seated_concert.jpg"
