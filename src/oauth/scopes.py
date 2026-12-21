@@ -46,6 +46,14 @@ SCOPES: dict[str, Scope] = dict(
         _s("email", _("See your email address"), "identity"),
         _s("offline_access", _("Stay connected"), "identity"),
         _s("me:read", _("See your profile, tickets, RSVPs, memberships, invoices and payments"), "me"),
+        # An attendee write scope (#1911). Its routes (the potluck ``attendee-*`` twins) apply the
+        # attendee rules with no owner/staff shortcut, so it never grants organizer powers. "Add" is in
+        # the label because a new item notifies the event's audience.
+        _s(
+            "me:potluck",
+            _("See and add potluck items, and claim or release items for yourself, at events you attend or organize"),
+            "me",
+        ),
         # ``view_organization_details`` is keyed by no permission class and no route: only
         # ``organization_service.build_admin_detail`` reads it (to hide the financial identity from
         # staff without it), so the mapping exists to satisfy the "every key mapped or explicitly unscoped" contract.

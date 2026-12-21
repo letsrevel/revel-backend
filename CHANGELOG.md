@@ -12,6 +12,14 @@ Release authors: a release that the previous release's code cannot run against n
 ### Added
 
 - The 403 for a register transition that needs the manage-subscriptions right carries `code: "subscription_authority_required"` next to `detail` (#1970).
+- OAuth scope `me:potluck`: an app or MCP assistant can add a potluck item and claim it, claim an item, or release an item it holds, for its own user at events the user attends or organizes (#1911).
+  - New routes `GET|POST /api/events/{event_id}/potluck/attendee-items` and `POST .../{item_id}/attendee-claim|attendee-unclaim`. They apply the attendee rules with no organizer shortcut.
+  - New MCP tools `list_attendee_potluck_items`, `add_and_claim_potluck_item`, `claim_potluck_item` and `unclaim_potluck_item`. The writes ask for confirmation first.
+  - A dynamically registered connector whose scope list was never changed gains the scope; its user approves it on the next connect. Manual apps and narrowed connectors keep their list.
+
+### Changed
+
+- A potluck item created while the potluck is closed no longer sends a notification. The item is still created (#1908).
 
 ### Fixed
 
@@ -23,6 +31,15 @@ Release authors: a release that the previous release's code cannot run against n
 - Deleting a membership tier no longer opens a poll that only that tier limited. That side of the poll (voting or results) becomes staff-only, and the Django admin names the affected polls (#1838).
 - The Django admin lists a membership tier with applications or subscriptions as protected before the delete runs. The bulk delete and the delete view log and count only the tiers they really deleted (#1840).
 - A membership tier delete leaves no open member register record at the deleted tier, also when a member joins that tier during the delete. A conflicting change at that moment gives a 409 that the client can retry (#1841).
+- Two people who claim the same potluck item at the same time can no longer both get it: one claim wins, the other gets "already claimed" (#1829).
+  - Claiming an item someone else holds now answers 400, not 500.
+  - A claim re-checks the claimer's ticket or RSVP under a lock. A claim at the same moment as an RSVP change to no is refused with 403, or released right after it with the usual notice.
+- A database lock timeout answers a retryable 409 with `code: "concurrent_change"`, like a deadlock, instead of 500 (#1911).
+- An automatic release of potluck claims (RSVP changed to no, ticket cancelled) now notifies like a manual release. A cancelled or deleted event sends no release notices (#1828).
+
+### Deployment
+
+- After the rollout, when no old container serves requests, run `python manage.py backfill_dcr_me_potluck` once. It gives `me:potluck` to connectors that old containers registered during the deploy. It is safe to run again (#1911).
 
 ## [3.27.0] - 2026-12-20
 

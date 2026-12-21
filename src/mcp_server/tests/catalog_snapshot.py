@@ -4,6 +4,7 @@ A rename or a new tool changes this file on purpose: the change is visible in re
 """
 
 SNAPSHOT: dict[str, tuple[str, ...]] = {
+    "add_and_claim_potluck_item": ("confirm", "event_id", "item_type", "name", "note", "quantity"),
     "add_event_series_tags": ("series_id", "tags"),
     "add_event_tags": ("event_id", "tags"),
     "add_organization_tags": ("slug", "tags"),
@@ -13,6 +14,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "block_seats": ("confirm", "event_id", "release_seat_ids", "set"),
     "cancel_event": ("cancellation_reason", "confirm", "event_id"),
     "cancel_series_occurrence": ("confirm", "occurrence_date", "series_id", "slug"),
+    "claim_potluck_item": ("confirm", "event_id", "item_id"),
     "clear_event_series_tags": ("confirm", "series_id"),
     "clear_event_tags": ("confirm", "event_id"),
     "clear_organization_tags": ("confirm", "slug"),
@@ -359,6 +361,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "get_venue_sector": ("sector_id", "slug", "venue_id"),
     "get_waitlist_settings": ("event_id",),
     "list_announcements": ("event_id", "has_event", "page", "page_size", "search", "slug", "status"),
+    "list_attendee_potluck_items": ("event_id",),
     "list_cities": ("country", "page", "page_size", "search"),
     "list_countries": (),
     "list_discount_codes": ("discount_type", "is_active", "page", "page_size", "search", "slug"),
@@ -495,6 +498,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "set_questionnaire_status": ("confirm", "org_questionnaire_id", "status"),
     "unassign_questionnaire_from_event": ("confirm", "event_id", "org_questionnaire_id"),
     "unassign_questionnaire_from_series": ("confirm", "org_questionnaire_id", "series_id"),
+    "unclaim_potluck_item": ("confirm", "event_id", "item_id"),
     "unpublish_event": ("confirm", "event_id"),
     "unschedule_announcement": ("announcement_id", "slug"),
     "update_announcement": (

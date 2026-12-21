@@ -9893,3 +9893,12 @@ msgstr "Eine kostenlose Einladung gilt für ein Ticket. Buche zuerst dein eigene
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Für ein kostenloses Ticket gibt es keine Zahlung, die rückgängig gemacht werden kann."
+
+msgid "This item is already claimed."
+msgstr "Dieser Artikel ist bereits vergeben."
+
+msgid "See and add potluck items, and claim or release items for yourself, at events you attend or organize"
+msgstr "Potluck-Beiträge sehen und hinzufügen und für dich selbst übernehmen oder freigeben, bei Events, an denen du teilnimmst oder die du organisierst"
+
+msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
+msgstr "Du brauchst ein gültiges Ticket oder eine Zusage (RSVP JA) für dieses Event, um Potluck-Beiträge zu übernehmen."

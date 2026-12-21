@@ -67,6 +67,17 @@ def test_a_deadlock_rolls_the_request_transaction_back(rf: RequestFactory) -> No
 
 
 @pytest.mark.django_db
+def test_a_lock_timeout_is_a_retryable_409_too(rf: RequestFactory) -> None:
+    """55P03 (``lock_timeout`` or ``NOWAIT``) is as retryable as a deadlock (#1911)."""
+    with transaction.atomic():
+        response = handle_operational_error(rf.post("/anything"), _operational_error(psycopg.errors.LockNotAvailable()))
+        assert transaction.get_rollback() is True
+
+    assert response.status_code == 409
+    assert json.loads(response.content)["code"] == "concurrent_change"
+
+
+@pytest.mark.django_db
 def test_another_database_error_is_a_500_that_rolls_back(rf: RequestFactory) -> None:
     """It falls through to the general handler, which also saves nothing of the request (#1627)."""
     with transaction.atomic():

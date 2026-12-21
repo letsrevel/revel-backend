@@ -9,7 +9,7 @@ from django.dispatch import receiver
 
 from accounts.models import RevelUser
 from common.models import SiteSettings
-from events.models import PotluckItem
+from events.models import Event, PotluckItem
 from notifications.enums import NotificationType
 from notifications.service.eligibility import get_eligible_users_for_event_notification, is_org_staff
 from notifications.signals import notification_requested
@@ -80,6 +80,10 @@ def handle_potluck_item_save(sender: type[PotluckItem], instance: PotluckItem, c
     event = instance.event
 
     if created:
+        if not event.potluck_open:
+            # A closed potluck takes new items silently (owner decision 2026-12-21, #1908).
+            logger.info("potluck_item_created_silently", potluck_item_id=str(instance.id), event_id=str(event.id))
+            return
         # Atomic create+claim: item was created with an assignee already set
         if instance.assignee:
             action = "created_and_claimed"
@@ -107,6 +111,16 @@ def handle_potluck_item_save(sender: type[PotluckItem], instance: PotluckItem, c
         logger.info("potluck_item_updated", potluck_item_id=str(instance.id), event_id=str(event.id), action=action)
 
     def send_notifications() -> None:
+        # The item went away before commit (an event-delete cascade, #1828): nothing to announce.
+        if not PotluckItem.objects.filter(pk=instance.pk).exists():
+            return
+        # A cancelled event's own notice covers its potluck: an automatic release of every claim must not send
+        # items x audience UNCLAIMED notices (#1828).
+        if (
+            notification_type == NotificationType.POTLUCK_ITEM_UNCLAIMED
+            and Event.objects.filter(pk=event.pk, status=Event.EventStatus.CANCELLED).exists()
+        ):
+            return
         eligible_users = get_eligible_users_for_event_notification(event, notification_type)
 
         for user in eligible_users:
@@ -128,6 +142,9 @@ def handle_potluck_item_delete(sender: type[PotluckItem], instance: PotluckItem,
     event = instance.event
 
     def send_notifications() -> None:
+        # An event delete cascades to its items: the event is gone at commit, so no per-item notice goes out.
+        if not Event.objects.filter(pk=instance.event_id).exists():
+            return
         eligible_users = get_eligible_users_for_event_notification(event, NotificationType.POTLUCK_ITEM_DELETED)
 
         for user in eligible_users:

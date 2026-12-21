@@ -9876,3 +9876,12 @@ msgstr "Un invito omaggio copre un solo biglietto. Prima completa l'acquisto del
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Un biglietto omaggio non ha alcun pagamento da annullare."
+
+msgid "This item is already claimed."
+msgstr "Questo articolo è già stato preso."
+
+msgid "See and add potluck items, and claim or release items for yourself, at events you attend or organize"
+msgstr "Vedere e aggiungere articoli al potluck, e prenotare o liberare articoli per te, negli eventi a cui partecipi o che organizzi"
+
+msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
+msgstr "Ti serve un biglietto valido o un RSVP affermativo per questo evento per prenotare articoli del potluck."
