@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.28.1] - 2026-12-21
+
 ### Fixed
 
 - MCP: `/mcp` supports protocol revision `2025-11-25`, and `initialize` no longer answers 400 when the `MCP-Protocol-Version` header names a revision the server lacks: it negotiates the version in the request body instead. Other requests with an unsupported header still get 400, and the refused value is now logged. Revision `2026-07-28` (no `initialize`) is not supported. (#1893)
