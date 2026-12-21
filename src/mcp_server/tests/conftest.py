@@ -21,7 +21,8 @@ if t.TYPE_CHECKING:
 
 ISSUER = "http://testserver"
 ALL_SCOPES = (
-    "org:read org:events org:tickets org:questionnaires org:announcements org:potluck org:members org:settings me:read"
+    "org:read org:events org:tickets org:questionnaires org:announcements org:potluck org:members org:settings "
+    "me:read me:potluck"
 )
 
 

@@ -438,3 +438,75 @@ def test_the_profile_edit_works_for_a_session_owner_and_refuses_non_staff(
     assert denied.status_code in {403, 404}, denied.content
     organization.refresh_from_db()
     assert organization.description == "By session"
+
+
+# --- ``me:potluck``: the attendee twins (#1911) ----------------------------------------------------------------------
+
+OTHER_SCOPES = "org:read org:potluck me:read"
+
+
+@pytest.fixture
+def potluck_attendee(oauth_event: t.Any, revel_user_factory: t.Any) -> RevelUser:
+    """A verified attendee (YES RSVP) of an open event with an open potluck; not staff, not the app owner."""
+    from events.models import Event, EventRSVP
+
+    Event.objects.filter(pk=oauth_event.pk).update(
+        status=Event.EventStatus.OPEN,
+        visibility=Event.Visibility.PUBLIC,
+        event_type=Event.EventType.PUBLIC,
+        potluck_open=True,
+        start=timezone.now() + dt.timedelta(days=3),
+    )
+    attendee = revel_user_factory()
+    EventRSVP.objects.create(event_id=oauth_event.pk, user=attendee, status=EventRSVP.RsvpStatus.YES)
+    return t.cast(RevelUser, attendee)
+
+
+def _twin_cases(event: t.Any, item: t.Any) -> dict[str, Case]:
+    base = f"/api/events/{event.id}/potluck"
+    return {
+        "list": Case("GET", f"{base}/attendee-items", None, 200),
+        "create": Case("POST", f"{base}/attendee-items", {"name": "Cheese", "item_type": "food", "claim": True}, 200),
+        "claim": Case("POST", f"{base}/{item.id}/attendee-claim", None, 200),
+        "unclaim": Case("POST", f"{base}/{item.id}/attendee-unclaim", None, 200),
+    }
+
+
+@pytest.mark.parametrize("name", ["list", "create", "claim", "unclaim"])
+def test_me_potluck_twin_needs_the_scope(
+    name: str, oauth_event: t.Any, oauth_potluck: t.Any, potluck_attendee: RevelUser, oauth_app: OAuthApplication
+) -> None:
+    """Each twin works for an entitled attendee with ``me:potluck`` and is refused with other scopes."""
+    from events.models import PotluckItem
+
+    PotluckItem.objects.filter(pk=oauth_potluck.pk).update(assignee=potluck_attendee)  # so unclaim has a holder
+    case = _twin_cases(oauth_event, oauth_potluck)[name]
+
+    denied = _request(potluck_attendee, oauth_app, OTHER_SCOPES, case)
+    assert denied.status_code == 403, (name, denied.status_code, denied.content)
+    assert "insufficient_scope" in denied["WWW-Authenticate"], (name, denied["WWW-Authenticate"])
+    assert PotluckItem.objects.get(pk=oauth_potluck.pk).assignee_id == (potluck_attendee.pk), (
+        "a refused call must change nothing"
+    )
+
+    granted = _request(potluck_attendee, oauth_app, "me:potluck", case)
+    assert granted.status_code == case.expected, (name, granted.status_code, granted.content)
+
+
+def test_me_potluck_is_not_a_route_of_the_org_table(cases: dict[str, Case]) -> None:
+    """``me:`` scopes are outside the ``org:`` route table on purpose."""
+    assert "me:potluck" not in cases
+
+
+@pytest.mark.parametrize("scope", ["org:potluck", "me:read"])
+def test_session_only_potluck_routes_refuse_app_tokens(
+    scope: str, oauth_event: t.Any, oauth_potluck: t.Any, potluck_attendee: RevelUser, oauth_app: OAuthApplication
+) -> None:
+    """The session create and claim routes take no app token, whichever scope it holds."""
+    base = f"/api/events/{oauth_event.id}/potluck"
+    for case in (
+        Case("POST", f"{base}/", {"name": "Cheese", "item_type": "food"}, 200),
+        Case("POST", f"{base}/{oauth_potluck.id}/claim", None, 200),
+    ):
+        response = _request(potluck_attendee, oauth_app, f"{scope} me:potluck", case)
+        assert response.status_code in (401, 403), (case.path, response.status_code, response.content)

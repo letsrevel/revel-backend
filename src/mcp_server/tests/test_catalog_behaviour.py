@@ -23,6 +23,7 @@ from events.models import (
     MembershipTier,
     Organization,
     OrganizationMember,
+    PotluckItem,
     TicketTier,
     VenueSeat,
 )
@@ -106,6 +107,7 @@ READ_ARGS: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "preview_event_cancellation_refunds": lambda w: {"event_id": w.open_event},
     "get_waitlist_settings": lambda w: {"event_id": w.event},
     "list_potluck_items": lambda w: {"event_id": w.open_event},
+    "list_attendee_potluck_items": lambda w: {"event_id": w.open_event},
     "list_my_calendar": lambda w: {},
     "get_event_revenue": lambda w: {"event_id": w.open_event},
     "get_event_ticket_attribution": lambda w: {"event_id": w.open_event},
@@ -231,12 +233,27 @@ def _off_sale_seats(w: World) -> dict[str, t.Any]:
     return _seat_args(w, seats=[{"label": "Z2", "is_active": True}])
 
 
+def _open_potluck_item_args(w: World) -> dict[str, t.Any]:
+    Event.objects.filter(pk=w.open_event).update(potluck_open=True)
+    return {"event_id": w.open_event, "name": "Cheese", "item_type": "food"}
+
+
+def _free_potluck_item(w: World) -> str:
+    item = PotluckItem.objects.create(
+        event_id=w.open_event, name="Bread", item_type=PotluckItem.ItemTypes.FOOD, created_by=w.org.owner
+    )
+    return str(item.id)
+
+
 CONFIRM_CASES: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "block_seats": _blocked_seat,
     "create_venue_seats": lambda w: _seat_args(w, seats=[{"label": "N1"}]),
     "update_venue_seats": _off_sale_seats,
     "update_venue_seat": _off_sale_seat,
     "create_potluck_item": lambda w: {"event_id": w.open_event, "name": "Cheese", "item_type": "food"},
+    "add_and_claim_potluck_item": _open_potluck_item_args,
+    "claim_potluck_item": lambda w: {"event_id": w.open_event, "item_id": _free_potluck_item(w)},
+    "unclaim_potluck_item": lambda w: {"event_id": w.open_event, "item_id": w.potluck_item},
     "update_event": lambda w: {"event_id": w.event, "name": "Renamed"},
     "publish_event": lambda w: {"event_id": w.event},
     "unpublish_event": lambda w: {"event_id": w.open_event},
