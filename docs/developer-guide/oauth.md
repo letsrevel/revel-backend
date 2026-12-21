@@ -92,7 +92,7 @@ The table is the contract; the wording is what the user reads before approving.
 | `email` | See your email address |
 | `offline_access` | Stay connected |
 | `me:read` | See your profile, tickets, RSVPs, memberships, invoices and payments |
-| `me:potluck` | Add potluck items and claim or release items for yourself at events you attend |
+| `me:potluck` | See and add potluck items, and claim or release items for yourself, at events you attend or organize |
 | `org:read` | See your organizations, events and settings |
 | `org:settings` | Edit your organization's profile, branding, tags, venues, seating layouts and resources |
 | `org:events` | Create, edit and delete events and event series, send invitations, and see attendee lists |
@@ -109,7 +109,7 @@ Six things to know:
 - **`me:potluck` is the only attendee *write* scope.** It gates the potluck twin routes
   `GET|POST /events/{event_id}/potluck/attendee-items` and
   `POST /events/{event_id}/potluck/{item_id}/attendee-claim|attendee-unclaim` (#1911). They apply the attendee
-  rules with no organizer shortcut: an attending ticket or a YES RSVP, and an open potluck to add an item. A claim is
+  rules with no organizer shortcut: an attending ticket or a YES RSVP (owner and staff count as entitled, as in the app), and an open potluck to add an item, for organizers too. A claim is
   always for the token's own user. Apart from that, RSVPing, buying a ticket, editing a guest name or starting a
   subscription cannot be done with an app token at all — those routes stay first-party only (see
   [What app tokens cannot reach](#what-app-tokens-cannot-reach)). An earlier draft advertised a

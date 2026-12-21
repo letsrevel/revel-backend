@@ -9880,5 +9880,5 @@ msgstr "Un biglietto omaggio non ha alcun pagamento da annullare."
 msgid "This item is already claimed."
 msgstr "Questo articolo è già stato preso."
 
-msgid "Add potluck items and claim or release items for yourself at events you attend"
-msgstr "Aggiungere articoli al potluck e prenotare o liberare articoli per te negli eventi a cui partecipi"
+msgid "See and add potluck items, and claim or release items for yourself, at events you attend or organize"
+msgstr "Vedere e aggiungere articoli al potluck, e prenotare o liberare articoli per te, negli eventi a cui partecipi o che organizzi"

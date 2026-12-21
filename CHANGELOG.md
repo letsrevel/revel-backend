@@ -12,7 +12,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Added
 
 - The 403 for a register transition that needs the manage-subscriptions right carries `code: "subscription_authority_required"` next to `detail` (#1970).
-- OAuth scope `me:potluck`: an app or MCP assistant can add a potluck item and claim it, claim an item, or release an item it holds, for its own user at events the user attends (#1911).
+- OAuth scope `me:potluck`: an app or MCP assistant can add a potluck item and claim it, claim an item, or release an item it holds, for its own user at events the user attends or organizes (#1911).
   - New routes `GET|POST /api/events/{event_id}/potluck/attendee-items` and `POST .../{item_id}/attendee-claim|attendee-unclaim`. They apply the attendee rules with no organizer shortcut.
   - New MCP tools `list_attendee_potluck_items`, `add_and_claim_potluck_item`, `claim_potluck_item` and `unclaim_potluck_item`. The writes ask for confirmation first.
   - Existing connectors get the scope after they reconnect.

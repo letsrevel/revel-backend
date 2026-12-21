@@ -9596,5 +9596,5 @@ msgstr "Um bilhete gratuito não tem nenhum pagamento a anular."
 msgid "This item is already claimed."
 msgstr "Este item já foi reservado."
 
-msgid "Add potluck items and claim or release items for yourself at events you attend"
-msgstr "Adicionar itens ao potluck e reservar ou liberar itens para você nos eventos em que participa"
+msgid "See and add potluck items, and claim or release items for yourself, at events you attend or organize"
+msgstr "Ver e adicionar itens ao potluck, e reservar ou liberar itens para você, nos eventos em que participa ou que organiza"

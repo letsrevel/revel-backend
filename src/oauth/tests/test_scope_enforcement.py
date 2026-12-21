@@ -504,11 +504,12 @@ def test_me_potluck_is_not_a_route_of_the_org_table(cases: dict[str, Case]) -> N
 def test_session_only_potluck_routes_refuse_app_tokens(
     scope: str, oauth_event: t.Any, oauth_potluck: t.Any, potluck_attendee: RevelUser, oauth_app: OAuthApplication
 ) -> None:
-    """The session create and claim routes take no app token, whichever scope it holds."""
+    """The session create, claim and unclaim routes take no app token, whichever scope it holds."""
     base = f"/api/events/{oauth_event.id}/potluck"
     for case in (
         Case("POST", f"{base}/", {"name": "Cheese", "item_type": "food"}, 200),
         Case("POST", f"{base}/{oauth_potluck.id}/claim", None, 200),
+        Case("POST", f"{base}/{oauth_potluck.id}/unclaim", None, 200),
     ):
         response = _request(potluck_attendee, oauth_app, f"{scope} me:potluck", case)
         assert response.status_code in (401, 403), (case.path, response.status_code, response.content)

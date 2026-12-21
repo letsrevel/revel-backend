@@ -9826,5 +9826,5 @@ msgstr "Una entrada gratuita no tiene ningún pago que deshacer."
 msgid "This item is already claimed."
 msgstr "Este artículo ya está reservado."
 
-msgid "Add potluck items and claim or release items for yourself at events you attend"
-msgstr "Añadir artículos al potluck y reservar o liberar artículos para ti en los eventos a los que asistes"
+msgid "See and add potluck items, and claim or release items for yourself, at events you attend or organize"
+msgstr "Ver y añadir artículos al potluck, y reservar o liberar artículos para ti, en los eventos a los que asistes o que organizas"

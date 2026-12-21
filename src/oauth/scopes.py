@@ -51,7 +51,7 @@ SCOPES: dict[str, Scope] = dict(
         # the label because a new item notifies the event's audience.
         _s(
             "me:potluck",
-            _("Add potluck items and claim or release items for yourself at events you attend"),
+            _("See and add potluck items, and claim or release items for yourself, at events you attend or organize"),
             "me",
         ),
         # ``view_organization_details`` is keyed by no permission class and no route: only

@@ -14,7 +14,9 @@ DROP_NOTE = frozenset({"note"})
 ITEM = "`item_id` is the potluck item id from list_potluck_items."
 ATTENDEE_ITEM = "`item_id` is the potluck item id from list_attendee_potluck_items."
 #: An attendee tool works for an event the user attends; ``list_my_events`` lists those too.
-ATTENDEE_EVENT = "`event_id` is from list_my_events. Needs your attending ticket or YES RSVP."
+ATTENDEE_EVENT = (
+    "`event_id` is from list_my_events. Needs your attending ticket or YES RSVP, or that you organize the event."
+)
 
 POTLUCK_TOOLS: tuple[Tool, ...] = (
     read(
@@ -57,7 +59,7 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
     write(
         "add_and_claim_potluck_item",
         "Add a potluck item and claim it",
-        f"Add an item to the potluck list of an event you attend and claim it for yourself, the connected user. "
+        f"Add an item to the potluck list of an event and claim it for yourself, the connected user. "
         f"The potluck must be open. {ATTENDEE_EVENT}",
         "create_potluck_item_as_attendee",
         "POST",

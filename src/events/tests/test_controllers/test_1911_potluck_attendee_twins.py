@@ -245,3 +245,31 @@ class TestSessionClaimAlreadyClaimed:
         response = _post(nonmember_client, _item_url("claim_potluck_item", event, item))
         assert response.status_code == 400, response.content
         assert response.json() == {"detail": ALREADY_CLAIMED}
+
+
+class TestOrganizerAndVisibility:
+    def test_the_owner_claims_on_the_twin_without_a_ticket_or_rsvp(
+        self, organization_owner_client: Client, event: Event
+    ) -> None:
+        """App parity: owner and staff count as entitled (``user_may_hold_potluck_claims``), as the label says."""
+        item = PotluckItem.objects.create(event=event, name="Bread", item_type="food")
+        owner_id = event.organization.owner_id
+        assert not Ticket.objects.filter(event=event, user_id=owner_id).exists()
+        assert not EventRSVP.objects.filter(event=event, user_id=owner_id).exists()
+
+        response = _post(organization_owner_client, _item_url("claim_potluck_item_as_attendee", event, item))
+
+        assert response.status_code == 200, response.content
+        item.refresh_from_db()
+        assert item.assignee_id == owner_id
+
+    def test_a_twin_claim_on_an_event_the_user_cannot_see_is_404(self, nonmember_client: Client, event: Event) -> None:
+        """The event lookup runs first, so an invisible event answers 404, not 403, and the item stays free."""
+        Event.objects.filter(pk=event.pk).update(status=Event.EventStatus.DRAFT)
+        item = PotluckItem.objects.create(event=event, name="Hidden dish", item_type="food")
+
+        response = _post(nonmember_client, _item_url("claim_potluck_item_as_attendee", event, item))
+
+        assert response.status_code == 404, response.content
+        item.refresh_from_db()
+        assert item.assignee_id is None
