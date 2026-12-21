@@ -13,7 +13,7 @@ from mcp_server.tests.conftest import McpClient
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("version", ["2025-06-18", "2025-03-26", "2024-11-05"])
+@pytest.mark.parametrize("version", ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
 def test_initialize_echoes_supported_version(mcp: McpClient, version: str) -> None:
     result = mcp.rpc("initialize", {"protocolVersion": version})["result"]
     assert result["protocolVersion"] == version
@@ -27,7 +27,7 @@ def test_initialize_echoes_supported_version(mcp: McpClient, version: str) -> No
 @pytest.mark.parametrize("version", ["1999-01-01", None, 7, [], {}])
 def test_initialize_falls_back_to_latest(mcp: McpClient, version: t.Any) -> None:
     params = {} if version is None else {"protocolVersion": version}
-    assert mcp.rpc("initialize", params)["result"]["protocolVersion"] == "2025-06-18"
+    assert mcp.rpc("initialize", params)["result"]["protocolVersion"] == "2025-11-25"
 
 
 def test_ping(mcp: McpClient) -> None:
@@ -155,7 +155,41 @@ def test_unsupported_protocol_header_is_400(mcp: McpClient) -> None:
     assert response.json()["error"]["code"] == -32600
 
 
-@pytest.mark.parametrize("extra", [{}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-06-18"}])
+def test_unsupported_protocol_header_is_logged_bounded(mcp: McpClient) -> None:
+    with structlog.testing.capture_logs() as logs:
+        mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, HTTP_MCP_PROTOCOL_VERSION="x" * 500)
+    refused = [log for log in logs if log["event"] == "mcp_protocol_version_refused"]
+    assert len(refused) == 1
+    assert refused[0]["version"] == "x" * 64
+    assert refused[0]["method"] == "ping"
+    assert refused[0]["log_level"] == "warning"
+
+
+@pytest.mark.parametrize("header", ["1999-01-01", "2026-07-28", "garbage"])
+@pytest.mark.parametrize(
+    ("asked", "expected"),
+    [("2026-07-28", "2025-11-25"), ("2025-03-26", "2025-03-26"), ("2024-11-05", "2024-11-05")],
+)
+def test_initialize_negotiates_despite_an_unsupported_protocol_header(
+    mcp: McpClient, header: str, asked: str, expected: str
+) -> None:
+    """The header cannot refuse `initialize`: the body version is negotiated (echoed if supported, else latest)."""
+    message = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": asked}}
+    response = mcp.raw(message, HTTP_MCP_PROTOCOL_VERSION=header)
+    assert response.status_code == 200
+    assert response.json()["result"]["protocolVersion"] == expected
+
+
+def test_invalid_tool_arguments_are_a_tool_result_not_a_protocol_error(mcp: McpClient) -> None:
+    """MCP 2025-11-25 (SEP-1303): input validation errors are tool execution errors, so the model can correct itself."""
+    body = mcp.rpc("tools/call", {"name": "list_my_events", "arguments": {"no_such_argument": 1}})
+    assert "error" not in body
+    assert body["result"]["isError"] is True
+
+
+@pytest.mark.parametrize(
+    "extra", [{}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-11-25"}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-06-18"}]
+)
 def test_supported_or_missing_protocol_header_is_ok(mcp: McpClient, extra: dict[str, str]) -> None:
     assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, **extra).status_code == 200
 

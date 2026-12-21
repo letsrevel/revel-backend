@@ -20,8 +20,9 @@ from oauth.utils import oauth_provider_enabled
 
 logger = structlog.get_logger(__name__)
 
-LATEST_PROTOCOL = "2025-06-18"
-SUPPORTED_PROTOCOLS = frozenset({"2025-06-18", "2025-03-26", "2024-11-05"})
+LATEST_PROTOCOL = "2025-11-25"
+SUPPORTED_PROTOCOLS = frozenset({"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"})
+_LOGGED_VERSION_CHARS = 64
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 _RETRY_AFTER_FALLBACK_SECONDS = 60
 #: The connector icon (``serverInfo.icons``, MCP 2025-11-25). Static files with fixed names under ``mcp_server/static``:
@@ -190,11 +191,20 @@ def mcp_view(request: HttpRequest) -> HttpResponse:
     principal = auth.authenticate(request)
     if not isinstance(principal, OAuthPrincipal):
         return principal
-    version = request.headers.get("MCP-Protocol-Version")
-    if version is not None and version not in SUPPORTED_PROTOCOLS:
-        return JsonResponse(_error(None, INVALID_REQUEST, "Unsupported MCP-Protocol-Version"), status=400)
     try:
         message = json.loads(request.body)
     except ValueError, RecursionError:
         return JsonResponse(_error(None, PARSE_ERROR, "Parse error"))
+    version = request.headers.get("MCP-Protocol-Version")
+    # `initialize` negotiates the version in its body (answered with our latest if unsupported), so the header
+    # cannot refuse it. Any other request with an unsupported header gets the 400 the spec requires.
+    is_initialize = isinstance(message, dict) and message.get("method") == "initialize"
+    if version is not None and version not in SUPPORTED_PROTOCOLS and not is_initialize:
+        method = message.get("method") if isinstance(message, dict) else None
+        logger.warning(
+            "mcp_protocol_version_refused",
+            version=version[:_LOGGED_VERSION_CHARS],
+            method=method[:_LOGGED_VERSION_CHARS] if isinstance(method, str) else None,
+        )
+        return JsonResponse(_error(None, INVALID_REQUEST, "Unsupported MCP-Protocol-Version"), status=400)
     return _handle(request, message, principal)
