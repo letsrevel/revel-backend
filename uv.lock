@@ -4613,7 +4613,7 @@ wheels = [
 
 [[package]]
 name = "revel"
-version = "3.28.1"
+version = "3.29.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiogram" },

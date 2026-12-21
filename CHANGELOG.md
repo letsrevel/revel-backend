@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.29.0] - 2026-12-22
+
 ### Added
 
 - Demo: one realistic organization for each of nine kinds of organizer (LARP, tantra studio, sex-positive community, queer collective, cultural association, theatre, conference, comedy club, event hall) (#1980).
