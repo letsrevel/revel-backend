@@ -1,0 +1,140 @@
+"""A copy of a ticket tier paused by a membership tier delete stays paused (#1837)."""
+
+import typing as t
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+import pytest
+from django.utils import timezone
+
+from events.models import Event, EventSeries, MembershipTier, Organization, TicketTier
+from events.schema import TicketTierUpdateSchema
+from events.service import organization_service, recurrence_service, ticket_service
+from events.service.duplication import duplicate_event
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def membership_tier(organization: Organization) -> MembershipTier:
+    """A membership tier that restricts one ticket tier."""
+    return MembershipTier.objects.create(organization=organization, name="Gold 1837")
+
+
+@pytest.fixture
+def source_event(organization: Organization) -> Event:
+    """A draft event with a ticketed tier."""
+    start = timezone.now() + timedelta(days=10)
+    return Event.objects.create(
+        organization=organization,
+        name="Source 1837",
+        start=start,
+        end=start + timedelta(hours=2),
+        status=Event.EventStatus.DRAFT,
+        visibility=Event.Visibility.PUBLIC,
+        event_type=Event.EventType.PUBLIC,
+        requires_ticket=True,
+    )
+
+
+@pytest.fixture
+def members_tier(source_event: Event, membership_tier: MembershipTier) -> TicketTier:
+    """A free ticket tier restricted only to ``membership_tier``."""
+    tier = TicketTier.objects.get(event=source_event, name="General Admission")
+    tier.purchasable_by = TicketTier.PurchasableBy.MEMBERS
+    tier.save(update_fields=["purchasable_by"])
+    tier.restricted_to_membership_tiers.set([membership_tier])
+    return tier
+
+
+def _copy_tier(event: Event) -> TicketTier:
+    return TicketTier.objects.get(event=event)
+
+
+def _duplicate(event: Event, name: str) -> Event:
+    return duplicate_event(event, name, event.start + timedelta(days=7))
+
+
+def test_copy_of_a_tier_paused_by_a_tier_delete_stays_paused(
+    source_event: Event, members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """The copy keeps the pause and the marker, and so does a copy of the copy."""
+    organization_service.delete_membership_tier(membership_tier)
+    members_tier.refresh_from_db()
+    assert members_tier.sales_paused is True
+    assert members_tier.paused_by_tier_delete is True
+
+    copy = _duplicate(source_event, "Copy 1")
+    copy_tier = _copy_tier(copy)
+    assert copy_tier.sales_paused is True
+    assert copy_tier.paused_by_tier_delete is True
+
+    copy_of_copy = _duplicate(copy, "Copy 2")
+    second = _copy_tier(copy_of_copy)
+    assert second.sales_paused is True
+    assert second.paused_by_tier_delete is True
+
+
+@patch("notifications.service.notification_helpers.notify_series_events_generated")
+def test_series_occurrence_keeps_the_pause_from_a_tier_delete(
+    mock_notify: t.Any,
+    active_series_with_tier: EventSeries,
+    organization: Organization,
+) -> None:
+    """A recurring occurrence, even auto-published, starts paused when the template tier was paused by a delete."""
+    membership_tier = MembershipTier.objects.create(organization=organization, name="Series Gold 1837")
+    template = t.cast(Event, active_series_with_tier.template_event)
+    tier = TicketTier.objects.get(event=template)
+    tier.purchasable_by = TicketTier.PurchasableBy.MEMBERS
+    tier.save(update_fields=["purchasable_by"])
+    tier.restricted_to_membership_tiers.set([membership_tier])
+
+    organization_service.delete_membership_tier(membership_tier)
+
+    dt = timezone.make_aware(datetime(2026, 4, 13, 10, 0))
+    event = recurrence_service.materialize_occurrence(active_series_with_tier, dt, index=1, publish=True)
+
+    copy_tier = _copy_tier(event)
+    assert copy_tier.sales_paused is True
+    assert copy_tier.paused_by_tier_delete is True
+
+
+def test_organizer_pause_does_not_carry_to_the_copy(source_event: Event) -> None:
+    """A plain organizer pause still resets on the copy."""
+    tier = TicketTier.objects.get(event=source_event)
+    tier.sales_paused = True
+    tier.save(update_fields=["sales_paused"])
+
+    copy_tier = _copy_tier(_duplicate(source_event, "Copy"))
+
+    assert copy_tier.sales_paused is False
+    assert copy_tier.paused_by_tier_delete is False
+
+
+def test_organizer_paused_tier_gets_the_marker_when_its_restriction_goes(
+    members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """A tier the organizer already paused also lost its only restriction, so it is marked."""
+    members_tier.sales_paused = True
+    members_tier.save(update_fields=["sales_paused"])
+
+    organization_service.delete_membership_tier(membership_tier)
+
+    members_tier.refresh_from_db()
+    assert members_tier.sales_paused is True
+    assert members_tier.paused_by_tier_delete is True
+
+
+def test_resuming_clears_the_marker_so_a_copy_is_not_paused(
+    source_event: Event, members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """Once the organizer resumes the tier, the pause is theirs: the marker goes and a copy starts on sale."""
+    organization_service.delete_membership_tier(membership_tier)
+    members_tier.refresh_from_db()
+
+    ticket_service.update_ticket_tier(members_tier, TicketTierUpdateSchema(sales_paused=False))  # type: ignore[call-arg]
+
+    members_tier.refresh_from_db()
+    assert members_tier.sales_paused is False
+    assert members_tier.paused_by_tier_delete is False
+    assert _copy_tier(_duplicate(source_event, "Copy")).sales_paused is False

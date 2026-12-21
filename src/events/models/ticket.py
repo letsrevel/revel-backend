@@ -178,6 +178,11 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         db_index=True,
         help_text="Organizer kill switch: hides the tier from checkout until resumed. Independent of the sales window.",
     )
+    paused_by_tier_delete = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Set when a membership tier delete paused this tier (#1837). A copy keeps the pause.",
+    )
     check_in_opens_offset = models.DurationField(
         null=True,
         blank=True,

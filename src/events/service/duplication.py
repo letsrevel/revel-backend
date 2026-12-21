@@ -238,9 +238,13 @@ def _duplicate_ticket_tiers(
         copy_kwargs["quantity_sold"] = 0
         copy_kwargs["sales_start_at"] = shift_date(tier.sales_start_at)
         copy_kwargs["sales_end_at"] = shift_date(tier.sales_end_at)
-        # A pause answers the source event's sales situation; the copy starts fresh, like quantity_sold.
-        # Except an ONLINE price below the minimum: it must not go on sale until it is raised (#1649).
-        copy_kwargs["sales_paused"] = is_below_online_minimum(tier.price, tier.payment_method)
+        # An organizer pause answers the source event's sales situation; the copy starts fresh, like quantity_sold.
+        # A pause from a membership tier delete stays on the copy: its restriction is gone, so it would sell to
+        # every member until the organizer fixes it (#1837). An ONLINE price below the minimum also stays paused
+        # until it is raised (#1649).
+        keep = tier.sales_paused and tier.paused_by_tier_delete
+        copy_kwargs["sales_paused"] = keep or is_below_online_minimum(tier.price, tier.payment_method)
+        copy_kwargs["paused_by_tier_delete"] = keep
         # A FREE tier never charges, so the copy gets price 0 even when the source kept a legacy price (#1602).
         if tier.payment_method == TicketTier.PaymentMethod.FREE:
             copy_kwargs["price"] = Decimal("0.00")
