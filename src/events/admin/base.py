@@ -512,7 +512,8 @@ class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore
     # ``ticket_tier_deletion_service.delete_ticket_tier`` (#1499).
     can_delete = False
     # quantity_sold: only the ticket services change the count (#1594). The deadline hours follow the minutes (#1768).
-    readonly_fields = ["quantity_sold", "cancellation_deadline_hours"]
+    # paused_by_tier_delete: only a membership tier delete sets it (#1837), as in the standalone admin.
+    readonly_fields = ["quantity_sold", "cancellation_deadline_hours", "paused_by_tier_delete"]
     # raw_id: plain <select>s here enumerate every venue/sector/membership-tier in the DB
     # and fire one __str__ query per <option>, per row + empty form (#880).
     raw_id_fields = [

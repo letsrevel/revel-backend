@@ -50,7 +50,7 @@ class TicketTierAdmin(
     # Only the ticket services change the count, with F() updates. An editable field would write back the count
     # shown when the page opened, over the sales made since (#1594).
     # ``cancellation_deadline_hours`` is deprecated: ``save_model`` derives it from the minutes field.
-    readonly_fields = ["quantity_sold", "cancellation_deadline_hours"]
+    readonly_fields = ["quantity_sold", "cancellation_deadline_hours", "paused_by_tier_delete"]
 
     list_display = [
         "__str__",

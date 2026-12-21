@@ -178,6 +178,11 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         db_index=True,
         help_text="Organizer kill switch: hides the tier from checkout until resumed. Independent of the sales window.",
     )
+    paused_by_tier_delete = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Set when a membership tier delete paused this tier (#1837). A copy keeps the pause.",
+    )
     check_in_opens_offset = models.DurationField(
         null=True,
         blank=True,
@@ -545,6 +550,23 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
                     )
                 }
             )
+
+    def save(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Clear ``paused_by_tier_delete`` on every resume, from any path: the pause is the organizer's then (#1837).
+
+        Only a save that writes ``sales_paused`` decides. A deferred ``sales_paused`` is not written, so it is not read
+        here either (reading it would load it and make the save write it, #1572).
+        """
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = kwargs["update_fields"] = list(update_fields)
+        deferred = self.get_deferred_fields()
+        writes_pause = "sales_paused" in update_fields if update_fields is not None else "sales_paused" not in deferred
+        if writes_pause and not self.sales_paused:  # also when the cached marker is stale: always write False
+            self.paused_by_tier_delete = False
+            if update_fields is not None and "paused_by_tier_delete" not in update_fields:
+                update_fields.append("paused_by_tier_delete")
+        super().save(*args, **kwargs)
 
     def clean(self) -> None:
         """Validate the tier's rules.
