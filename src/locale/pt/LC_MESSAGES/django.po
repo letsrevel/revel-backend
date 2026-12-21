@@ -9592,3 +9592,9 @@ msgstr "Um convite gratuito cobre um bilhete. Primeiro finalize o seu próprio b
 
 msgid "A complimentary ticket has no payment to undo."
 msgstr "Um bilhete gratuito não tem nenhum pagamento a anular."
+
+msgid "This item is already claimed."
+msgstr "Este item já foi reservado."
+
+msgid "Add potluck items and claim or release items for yourself at events you attend"
+msgstr "Adicionar itens ao potluck e reservar ou liberar itens para você nos eventos em que participa"
