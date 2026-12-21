@@ -167,6 +167,10 @@ class EventHasRSVPsError(Exception):
     """Raised when deleting an upcoming event would remove YES or MAYBE RSVPs (#1817)."""
 
 
+class PotluckClaimNotEntitledError(Exception):
+    """Raised when a claim's re-check under lock finds the user no longer entitled (#1829 review)."""
+
+
 class PotluckItemAlreadyClaimedError(Exception):
     """Raised when a user claims a potluck item that another user holds (#1829)."""
 

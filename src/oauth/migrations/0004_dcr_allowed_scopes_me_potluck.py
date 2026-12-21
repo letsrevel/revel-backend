@@ -40,9 +40,13 @@ POST_CHANGE_SCOPES: frozenset[str] = PRE_CHANGE_SCOPES | {NEW_SCOPE}
 
 
 def _retarget(apps: Apps, source: frozenset[str], target: frozenset[str]) -> None:
-    """Set ``allowed_scopes`` to ``target`` on DCR apps whose list is exactly ``source``."""
+    """Set ``allowed_scopes`` to ``target`` on DCR apps whose list is exactly ``source``.
+
+    The read locks the rows until the transaction ends, so an admin edit cannot slip in between the check and the
+    write. ``backfill_dcr_me_potluck`` re-runs the forward step after the rollout.
+    """
     application = apps.get_model("oauth", "OAuthApplication")
-    rows: t.Iterable[tuple[t.Any, list[str] | None]] = application.objects.filter(
+    rows: t.Iterable[tuple[t.Any, list[str] | None]] = application.objects.select_for_update().filter(
         registration_source="dcr"
     ).values_list("pk", "allowed_scopes")
     ids = [pk for pk, scopes in rows if set(scopes or ()) == source]

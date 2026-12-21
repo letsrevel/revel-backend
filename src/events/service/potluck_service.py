@@ -4,12 +4,12 @@ import typing as t
 from uuid import UUID
 
 import structlog
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 
 from accounts.models import RevelUser
-from events.exceptions import PotluckItemAlreadyClaimedError
+from events.exceptions import PotluckClaimNotEntitledError, PotluckItemAlreadyClaimedError
 from events.models import Event, EventRSVP, PotluckItem, Ticket
 
 logger = structlog.get_logger(__name__)
@@ -33,16 +33,51 @@ def create_potluck_item(
     Returns:
         The created PotluckItem instance
     """
-    return PotluckItem.objects.create(event=event, created_by=created_by, assignee=assignee, **kwargs)
+    with transaction.atomic():
+        if assignee is not None:
+            _assert_still_entitled(event.id, assignee.id)
+        return PotluckItem.objects.create(event=event, created_by=created_by, assignee=assignee, **kwargs)
+
+
+def _hold_entitlement_rows(event_id: UUID, user_id: UUID) -> None:
+    """Lock the user's ticket rows, then RSVP rows, for the event ``FOR SHARE`` until the transaction ends.
+
+    An RSVP or ticket UPDATE takes a row lock that conflicts with ``FOR SHARE``, so a concurrent RSVP YES→NO or
+    ticket cancel either waits for this claim to commit (and its release then frees the claim, with the notice) or
+    commits first (and the re-check below refuses). Two claims by the same user share the lock and do not queue.
+    Order: Ticket, then EventRSVP, then the item, as in the event delete and the release signals
+    (docs/engineering-notes.md, "Lock order"). The ORM has no ``FOR SHARE``, hence the raw query; the table names come
+    from the models, never from input.
+    """
+    with connection.cursor() as cursor:
+        for model in (Ticket, EventRSVP):
+            table = connection.ops.quote_name(model._meta.db_table)
+            cursor.execute(
+                f"SELECT 1 FROM {table} WHERE event_id = %s AND user_id = %s ORDER BY id FOR SHARE",  # noqa: S608
+                [event_id, user_id],
+            )
+
+
+def _assert_still_entitled(event_id: UUID, user_id: UUID) -> None:
+    """Re-check entitlement under the entitlement-row locks, before any item lock (#1829 review).
+
+    The permission checked it earlier without locks. Not covered: losing owner/staff status at the same moment
+    (no row to lock); see by-design.md.
+
+    Raises:
+        PotluckClaimNotEntitledError: The user no longer holds an attending ticket, a YES RSVP or an organizer role.
+    """
+    _hold_entitlement_rows(event_id, user_id)
+    if not user_may_hold_potluck_claims(event_id, user_id):
+        raise PotluckClaimNotEntitledError
 
 
 def claim_potluck_item(potluck_item: PotluckItem, user: RevelUser) -> PotluckItem:
     """Claim a potluck item for ``user``.
 
-    The item row is locked first, so of two concurrent claims exactly one wins and the other
-    sees the winner's assignee (#1829). Only the item is locked: the entitlement check runs
-    before, as plain reads, so this never takes an item lock and then a ticket or RSVP lock
-    (the release signals take them in the opposite order).
+    Lock order: the user's ticket and RSVP rows ``FOR SHARE`` with an entitlement re-check, then the item row
+    (``FOR UPDATE``). The release signals take the same order, so there is no deadlock. Of two concurrent claims
+    exactly one wins and the other sees the winner's assignee (#1829).
 
     Args:
         potluck_item: The item to claim
@@ -52,9 +87,11 @@ def claim_potluck_item(potluck_item: PotluckItem, user: RevelUser) -> PotluckIte
         The updated PotluckItem instance
 
     Raises:
+        PotluckClaimNotEntitledError: If the user lost entitlement before the lock
         PotluckItemAlreadyClaimedError: If another user holds the item
     """
     with transaction.atomic():
+        _assert_still_entitled(potluck_item.event_id, user.id)
         # 404, not a 500, when the item was deleted after the caller looked it up.
         locked = get_object_or_404(PotluckItem.objects.select_for_update(), pk=potluck_item.pk)
         if locked.assignee_id is not None and locked.assignee_id != user.id:

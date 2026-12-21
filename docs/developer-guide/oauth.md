@@ -108,9 +108,10 @@ Six things to know:
 
 - **`me:potluck` is the only attendee *write* scope.** It gates the potluck twin routes
   `GET|POST /events/{event_id}/potluck/attendee-items` and
-  `POST /events/{event_id}/potluck/{item_id}/attendee-claim|attendee-unclaim` (#1911). They apply the attendee
-  rules with no organizer shortcut: an attending ticket or a YES RSVP (owner and staff count as entitled, as in the app), and an open potluck to add an item, for organizers too. A claim is
-  always for the token's own user. Apart from that, RSVPing, buying a ticket, editing a guest name or starting a
+  `POST /events/{event_id}/potluck/{item_id}/attendee-claim|attendee-unclaim` (#1911). Each has its own rule:
+  the list needs only that you can see the event. The writes need an attending ticket or a YES RSVP, or that you
+  own or staff the organization (as in the app); a release also accepts a ticket of any status. Adding an item
+  needs an open potluck, for organizers too; a claim does not. A claim is always for the token's own user. Apart from that, RSVPing, buying a ticket, editing a guest name or starting a
   subscription cannot be done with an app token at all — those routes stay first-party only (see
   [What app tokens cannot reach](#what-app-tokens-cannot-reach)). An earlier draft advertised a
   `me:rsvp` scope that enforced nothing; it is gone rather than left on the consent screen

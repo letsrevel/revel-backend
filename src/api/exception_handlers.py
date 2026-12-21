@@ -88,11 +88,14 @@ def handle_general_exception(request: HttpRequest, exc: Exception | t.Type[Excep
 
 
 DEADLOCK_SQLSTATE = "40P01"
+#: A lock wait that hit ``lock_timeout`` (or ``NOWAIT``): as retryable as a deadlock (#1911).
+LOCK_NOT_AVAILABLE_SQLSTATE = "55P03"
+RETRYABLE_SQLSTATES = frozenset({DEADLOCK_SQLSTATE, LOCK_NOT_AVAILABLE_SQLSTATE})
 DEADLOCK_CODE = "concurrent_change"
 
 
 def handle_operational_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
-    """Answer a Postgres deadlock with a retryable 409; any other database error stays a logged 500.
+    """Answer a Postgres deadlock or lock timeout with a retryable 409; any other database error stays a logged 500.
 
     Postgres stops one transaction of a deadlock. Ninja handles the error inside the view, so the request
     transaction (``ATOMIC_REQUESTS``) would still commit: the writes before an inner savepoint, and the request's
@@ -105,7 +108,7 @@ def handle_operational_error(request: HttpRequest, exc: Exception | t.Type[Excep
     """
     cause = getattr(exc, "__cause__", None)
     # psycopg3 exposes the SQLSTATE as ``sqlstate``; psycopg2 called it ``pgcode``.
-    if DEADLOCK_SQLSTATE not in {getattr(cause, "sqlstate", None), getattr(cause, "pgcode", None)}:
+    if not RETRYABLE_SQLSTATES & {getattr(cause, "sqlstate", None), getattr(cause, "pgcode", None)}:
         return handle_general_exception(request, exc)
     _roll_back_the_request()
     logger.warning("deadlock_retryable", method=request.method, path=request.path)

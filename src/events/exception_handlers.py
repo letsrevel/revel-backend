@@ -56,6 +56,7 @@ from events.exceptions import (
     OrgVisibilityTooLowError,
     OwnershipTransferErrorCode,
     PendingMembershipRequestExistsError,
+    PotluckClaimNotEntitledError,
     PotluckItemAlreadyClaimedError,
     RefundInsufficientBalanceError,
     RevenueReportCadenceOwnerOnlyError,
@@ -492,6 +493,10 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     EventHasRSVPsError: make_simple_handler(409),
     # Another user holds the potluck item → 400. Static, so the holder is never named (#1829).
     PotluckItemAlreadyClaimedError: make_static_handler(400, _("This item is already claimed.")),
+    # The claim's re-check under lock found no attending ticket, YES RSVP or organizer role → 403.
+    PotluckClaimNotEntitledError: make_static_handler(
+        403, _("You need an attending ticket or a YES RSVP for this event to claim potluck items.")
+    ),
     # Books-vs-charge invariant breach (#739): a bug on our side, and one we must never
     # paper over — 500, with a generic message so the amounts stay in the logs only.
     SessionTotalMismatchError: make_static_handler(500, _("Payment processing failed. Please try again later.")),

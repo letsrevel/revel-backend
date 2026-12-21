@@ -116,3 +116,21 @@ def test_forward_then_backward_round_trips() -> None:
     add_me_potluck(apps, None)
     remove_me_potluck(apps, None)
     assert _scopes(app) == PRE
+
+
+def test_the_backfill_command_catches_rows_registered_by_old_containers(revel_user_factory: t.Any) -> None:
+    """An old container seeds the old list after 0004 ran: the command fixes only that row, and re-runs are no-ops."""
+    from django.core.management import call_command
+
+    late = _app("Late DCR", PRE, source="dcr")
+    narrowed = _app("Narrowed DCR", ["openid", "org:read"], source="dcr")
+    manual = _app("Manual", PRE, source="manual", owner=revel_user_factory())
+
+    call_command("backfill_dcr_me_potluck")
+
+    assert _scopes(late) == POST
+    assert _scopes(narrowed) == ["openid", "org:read"]
+    assert _scopes(manual) == PRE
+
+    call_command("backfill_dcr_me_potluck")
+    assert _scopes(late) == POST

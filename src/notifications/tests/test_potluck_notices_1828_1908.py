@@ -155,6 +155,7 @@ def test_creating_an_item_on_a_closed_potluck_sends_nothing(
     send: MagicMock,
     django_capture_on_commit_callbacks: t.Any,
 ) -> None:
+    EventRSVP.objects.create(event=public_event, user=nonmember_user, status=EventRSVP.RsvpStatus.YES)
     assert public_event.potluck_open is False
     with django_capture_on_commit_callbacks(execute=True):
         potluck_service.create_potluck_item(
@@ -180,6 +181,7 @@ def test_creating_an_item_on_an_open_potluck_still_notifies(
     send: MagicMock,
     django_capture_on_commit_callbacks: t.Any,
 ) -> None:
+    EventRSVP.objects.create(event=public_event, user=nonmember_user, status=EventRSVP.RsvpStatus.YES)
     Event.objects.filter(pk=public_event.pk).update(potluck_open=True)
     public_event.refresh_from_db()
     with django_capture_on_commit_callbacks(execute=True):

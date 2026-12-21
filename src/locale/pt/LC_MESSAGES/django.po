@@ -9598,3 +9598,6 @@ msgstr "Este item já foi reservado."
 
 msgid "See and add potluck items, and claim or release items for yourself, at events you attend or organize"
 msgstr "Ver e adicionar itens ao potluck, e reservar ou liberar itens para você, nos eventos em que participa ou que organiza"
+
+msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
+msgstr "Você precisa de um ingresso válido ou de um RSVP positivo para este evento para reservar itens do potluck."
