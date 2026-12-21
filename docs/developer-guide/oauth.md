@@ -92,6 +92,7 @@ The table is the contract; the wording is what the user reads before approving.
 | `email` | See your email address |
 | `offline_access` | Stay connected |
 | `me:read` | See your profile, tickets, RSVPs, memberships, invoices and payments |
+| `me:potluck` | Add potluck items and claim or release items for yourself at events you attend |
 | `org:read` | See your organizations, events and settings |
 | `org:settings` | Edit your organization's profile, branding, tags, venues, seating layouts and resources |
 | `org:events` | Create, edit and delete events and event series, send invitations, and see attendee lists |
@@ -105,9 +106,12 @@ The table is the contract; the wording is what the user reads before approving.
 
 Six things to know:
 
-- **There is no attendee *write* scope.** `me:read` is the only `me:` scope beyond the OIDC
-  four, so RSVPing, buying a ticket, editing a guest name or starting a subscription cannot be
-  done with an app token at all — those routes stay first-party only (see
+- **`me:potluck` is the only attendee *write* scope.** It gates the potluck twin routes
+  `GET|POST /events/{event_id}/potluck/attendee-items` and
+  `POST /events/{event_id}/potluck/{item_id}/attendee-claim|attendee-unclaim` (#1911). They apply the attendee
+  rules with no organizer shortcut: an attending ticket or a YES RSVP, and an open potluck to add an item. A claim is
+  always for the token's own user. Apart from that, RSVPing, buying a ticket, editing a guest name or starting a
+  subscription cannot be done with an app token at all — those routes stay first-party only (see
   [What app tokens cannot reach](#what-app-tokens-cannot-reach)). An earlier draft advertised a
   `me:rsvp` scope that enforced nothing; it is gone rather than left on the consent screen
   promising a capability no app received.
@@ -232,7 +236,7 @@ both directions (`src/oauth/tests/test_scope_docs.py`).
 | `POST /me/organizations/{slug}/apply`, `POST /me/applications/{application_id}/cancel` | Attendee write |
 | `POST /me/organizations/{slug}/membership-questionnaire/{questionnaire_id}/submit` | Attendee write |
 | `POST /me/organizations/{org_id}/subscribe`, `POST /me/organizations/{org_id}/subscription/cancel`, `POST /me/organizations/{org_id}/subscription/uncancel`, `POST /me/organizations/{org_id}/subscription/change-plan`, `POST /me/organizations/{org_id}/subscription/revive`, `POST /me/organizations/{org_id}/billing-portal` | Starting, changing or paying for a subscription; `me:read` only reads |
-| `POST /events/{event_id}/potluck/`, `POST /events/{event_id}/potluck/{item_id}/claim`, `POST /events/{event_id}/potluck/{item_id}/unclaim` | Attendee write (`org:potluck` covers *managing* the list, not bringing a dish) |
+| `POST /events/{event_id}/potluck/`, `POST /events/{event_id}/potluck/{item_id}/claim`, `POST /events/{event_id}/potluck/{item_id}/unclaim` | Organizer staff skip the attendee rules here; app tokens use the `me:potluck` `attendee-*` twins (#1911) |
 
 !!! note "Why invitation links are first-party only"
 

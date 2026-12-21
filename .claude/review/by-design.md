@@ -247,6 +247,11 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 ## MCP potluck items: names are event content (#1762)
 - behaviour: `list_potluck_items` and `update_potluck_item` return an item's `name`, `item_type` and `quantity`, even for items an attendee created. They drop the attendee-written `note` and never return the creator or the assignee: the list and update tools return only the `is_assigned` (anyone holds it) and `is_owned` (the caller holds it) booleans; update returns them correctly since #1808.
 - boundary: a potluck tool that returns `note`, a creator or assignee id/name, or any claim history is a valid finding.
+
+## Potluck: attendee app-token twins and quiet closed creates (#1911, #1908, #1828)
+- behaviour: the `me:potluck` scope reaches only the `attendee-*` twin routes. `AttendeePotluckPermission` has no owner/staff shortcut on `potluck_open`; entitlement is `user_may_hold_potluck_claims` (which counts owner/staff as entitled, as in the app). The session routes keep `PotluckItemPermission`, which lets staff create on a closed potluck. A claim ignores `potluck_open`, in the app and in MCP.
+- behaviour: an item created while `potluck_open` is false sends no notification (owner decision 2026-12-21, #1908); claims and unclaims on a closed potluck still notify. An automatic claim release notifies like a manual unclaim, except when the event is cancelled or the item is deleted in the same transaction (event-delete cascade).
+- boundary: a `me:potluck` route that lets staff skip the attendee rules, a claim for another user, or a release storm on event cancel/delete is a valid finding.
 - reference: #1762; owner decision via lead 2026-12-09.
 
 ## org:settings scope and update_contact_email

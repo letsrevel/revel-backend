@@ -32,7 +32,8 @@ permissions you approve when you connect it.
 4. Approve the permissions (called *scopes*) that you want to give the assistant. The assistant can use a tool
    only if you gave it the scope that the tool needs. The scopes that matter for organizers are
    `org:read`, `org:settings`, `org:events`, `org:tickets`, `org:members`, `org:announcements`,
-   `org:potluck` and `org:questionnaires`.
+   `org:potluck` and `org:questionnaires`. To bring a dish to an event you attend, approve `me:potluck`.
+   If you connected before this scope existed, remove the connection and connect again to get it.
 
 To remove access, open *Settings → Connected apps* in Revel and remove the app. This deletes its tokens
 immediately.
@@ -56,7 +57,7 @@ The server offers more than 120 tools. Most tools are in these areas:
 | Public information | Read what any visitor sees without signing in: an event by its slugs, the public calendar, ticket tiers, seating charts and free seats, public event series and passes, an organization's public profile, membership tiers, plans and resources, and the cities and countries list. |
 | Finance totals | Read event revenue, ticket sales by source (campaign tags) and membership subscription metrics. These are counts and sums only. |
 | Announcements | Write announcement drafts and check how many people they would reach. Send, schedule or unschedule them. |
-| Potluck | List the potluck items of an event. Add an item (previewed first; eligible people get a notification; it starts unclaimed), change an item (no notification is sent) or delete one (eligible people at the event get a notification, unless they turned notifications off). |
+| Potluck | List the potluck items of an event. Add an item (previewed first; eligible people get a notification while the potluck is open; it starts unclaimed), change an item (no notification is sent) or delete one (eligible people at the event get a notification, unless they turned notifications off). As an attendee (`me:potluck`, with an attending ticket or a YES RSVP): list the items, add an item and claim it for yourself (the potluck must be open), claim an item, or release an item you hold. Each of these writes is previewed first and notifies eligible people. A claim is always for you, never for another person, and it works while the potluck is closed, as in the app. |
 | Deletes | Delete an event or an event series (refused when it has a sold, checked-in or cancelled ticket), a ticket tier, series pass, discount code, announcement, venue (with sectors, seats and price categories), membership tier or plan, resource, questionnaire or a part of one, or a potluck item. Clear tags, remove logos and cover images, and unassign a questionnaire from an event or series. Each delete is previewed first. |
 
 Setup order for a new event: create the event (it starts as a draft), add ticket tiers, add questionnaires, and
