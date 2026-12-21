@@ -172,7 +172,9 @@ def test_a_save_that_does_not_write_the_pause_keeps_the_marker(
     members_tier.refresh_from_db()
 
     members_tier.name = "Renamed"
+    members_tier.sales_paused = False  # changed in memory only: this save does not write it
     members_tier.save(update_fields=["name"])
+    assert members_tier.paused_by_tier_delete is True
 
     members_tier.refresh_from_db()
     assert members_tier.sales_paused is True
