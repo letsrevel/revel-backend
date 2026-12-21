@@ -6,26 +6,35 @@ Lives in its own module because ``test_members.py`` (tier CRUD) and
 """
 
 import re
+import threading
+import typing as t
 from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.contrib import admin
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.db import connection, transaction
+from django.test import RequestFactory
 from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import RevelUser
+from events.admin.organization import MembershipTierAdmin
+from events.exceptions import MembershipTierInUseError
 from events.models import (
     Event,
+    MembershipRecord,
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
+    OrganizationMember,
     OrganizationMembershipRequest,
     TicketTier,
 )
 from events.models.mixins import ResourceVisibility
-from events.service import organization_service
+from events.service import member_register_service, organization_service
 from events.service.subscription import lifecycle as subscription_lifecycle
 from events.service.subscription import plans as subscription_plans
 
@@ -309,3 +318,163 @@ def test_delete_does_not_pause_a_ticket_tier_unlinked_during_the_delete(
     moved.refresh_from_db()
     assert moved.sales_paused is False
     assert list(moved.restricted_to_membership_tiers.all()) == [other]
+
+
+# --- A member that reaches the tier after the first register pass (#1841) ---
+
+
+def _open_standard(organization: Organization, user: RevelUser) -> list[MembershipRecord]:
+    return list(
+        MembershipRecord.objects.open()
+        .unmerged()
+        .filter(organization=organization, user=user, kind=MembershipRecord.Kind.STANDARD)
+    )
+
+
+def test_a_member_moved_to_the_tier_after_the_first_pass_is_re_pointed(
+    organization: Organization, tier: MembershipTier, revel_user_factory: t.Any
+) -> None:
+    """The second register pass, under the tier lock, catches a member that joined the tier after the first pass."""
+    user = revel_user_factory()
+    member = OrganizationMember.objects.create(organization=organization, user=user)
+    original = member_register_service.reopen_for_tier_deletion
+    calls: list[bool] = []
+
+    def move_late(t_: MembershipTier, *, nowait: bool = False) -> int:
+        count = original(t_, nowait=nowait)
+        if not calls:  # first pass only: the member reaches the tier after the pass ran
+            late = OrganizationMember.objects.get(pk=member.pk)
+            late.tier = t_
+            late.save()
+        calls.append(nowait)
+        return count
+
+    with patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=move_late):
+        organization_service.delete_membership_tier(tier)
+
+    assert calls == [False, True]  # the second pass ran, with NOWAIT
+    member.refresh_from_db()
+    assert member.tier is None
+    records = _open_standard(organization, user)
+    assert len(records) == 1
+    assert records[0].tier is None
+    assert records[0].tier_name == ""
+    assert not MembershipRecord.objects.open().filter(tier_name=tier.name).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_busy_member_row_after_the_tier_lock_gives_409(
+    organization: Organization, tier: MembershipTier, revel_user_factory: t.Any
+) -> None:
+    """A second thread moves a member to the tier after the first pass and keeps that row locked: 409, no hang.
+
+    ``transaction=True`` is required: the other thread has its own connection and must commit its member change and
+    hold a real row lock, which the rollback-wrapped default test transaction (one connection) cannot do.
+    """
+    user = revel_user_factory()
+    member = OrganizationMember.objects.create(organization=organization, user=user)
+    original = member_register_service.reopen_for_tier_deletion
+    first_pass_done = threading.Event()
+    row_locked = threading.Event()
+    release = threading.Event()
+    errors: list[BaseException] = []
+    calls: list[bool] = []
+
+    def other_thread() -> None:
+        try:
+            assert first_pass_done.wait(timeout=20)
+            late = OrganizationMember.objects.get(pk=member.pk)
+            late.tier = tier
+            late.save()  # commits: the member now sits at the tier
+            with transaction.atomic():
+                OrganizationMember.objects.select_for_update().get(pk=member.pk)
+                row_locked.set()
+                release.wait(timeout=30)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion below
+            errors.append(exc)
+        finally:
+            row_locked.set()  # never leave the main thread waiting
+            connection.close()
+
+    thread = threading.Thread(target=other_thread, daemon=True)
+
+    def pause_after_first_pass(t_: MembershipTier, *, nowait: bool = False) -> int:
+        first = not calls
+        calls.append(nowait)  # recorded before the call: the second call raises
+        count = original(t_, nowait=nowait)
+        if first:
+            first_pass_done.set()
+            assert row_locked.wait(timeout=20), "other thread never locked the member row"
+        return count
+
+    thread.start()
+    try:
+        with (
+            patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=pause_after_first_pass),
+            pytest.raises(MembershipTierInUseError),
+        ):
+            organization_service.delete_membership_tier(tier)
+    finally:
+        release.set()
+        thread.join(timeout=30)
+
+    assert not thread.is_alive()
+    assert errors == []
+    assert calls == [False, True]
+    assert MembershipTier.objects.filter(pk=tier.pk).exists()
+    member.refresh_from_db()
+    assert member.tier_id == tier.pk
+
+
+def test_admin_bulk_delete_never_waits_for_a_lock_after_the_first_tier_row(
+    superuser: RevelUser, organization: Organization, event: Event, revel_user_factory: t.Any
+) -> None:
+    """Each delete in the loop holds the earlier tier rows, so every lock after the first tier lock is NOWAIT."""
+    from polls.models import Poll
+    from questionnaires.models import Questionnaire
+
+    tiers = [MembershipTier.objects.create(organization=organization, name=n) for n in ("Gold", "Silver")]
+    users = []
+    ticket_tiers = []
+    polls = []
+    for tier_ in tiers:
+        user = revel_user_factory()
+        users.append(user)
+        OrganizationMember.objects.create(organization=organization, user=user, tier=tier_)
+        ticket_tiers.append(_ticket_tier(event, f"{tier_.name} only", tier_))
+        poll = Poll.objects.create(
+            questionnaire=Questionnaire.objects.create(name=f"{tier_.name} poll"),
+            organization=organization,
+            vote_visibility=ResourceVisibility.MEMBERS_ONLY,
+        )
+        poll.vote_membership_tiers.set([tier_])
+        polls.append(poll)
+    names = [tier_.name for tier_ in tiers]
+    request: t.Any = RequestFactory().post("/")
+    request.user = superuser
+    request.session = {}
+    request._messages = FallbackStorage(request)
+    model_admin = MembershipTierAdmin(MembershipTier, admin.site)
+    selection = model_admin.get_queryset(request).filter(pk__in=[tier_.pk for tier_ in tiers]).order_by("pk")
+
+    with CaptureQueriesContext(connection) as ctx:
+        model_admin.delete_queryset(request, selection)
+
+    assert not MembershipTier.objects.filter(pk__in=[tier_.pk for tier_ in tiers]).exists()
+    assert not MembershipRecord.objects.open().filter(tier_name__in=names).exists()
+    for user in users:
+        assert len(_open_standard(organization, user)) == 1
+        assert _open_standard(organization, user)[0].tier is None
+    for ticket_tier in ticket_tiers:
+        ticket_tier.refresh_from_db()
+        assert ticket_tier.sales_paused is True
+    for poll in polls:
+        poll.refresh_from_db()
+        assert poll.vote_visibility == ResourceVisibility.STAFF_ONLY
+    sqls = [q["sql"] for q in ctx.captured_queries]
+    first_tier_lock = next(
+        i for i, sql in enumerate(sqls) if sql.startswith('SELECT "events_membershiptier"') and "FOR UPDATE" in sql
+    )
+    later_locks = [sql for sql in sqls[first_tier_lock:] if re.search(r"FOR (NO KEY )?UPDATE", sql)]
+    assert len(later_locks) > 4
+    assert all("NOWAIT" in sql for sql in later_locks), [s_ for s_ in later_locks if "NOWAIT" not in s_]
