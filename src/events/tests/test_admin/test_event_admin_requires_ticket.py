@@ -107,3 +107,12 @@ def test_ticket_tier_formset_allows_group_tier_when_waitlist_closed(superuser: R
     formset = _tier_formset(superuser, requires_ticket=True, size=2, waitlist_open=False)
 
     assert formset.is_valid(), formset.errors
+
+
+def test_ticket_tier_inline_cannot_set_paused_by_tier_delete(superuser: RevelUser) -> None:
+    """Only a membership tier delete sets the marker (#1837). A posted value must not reach the tier."""
+    formset = _tier_formset(superuser, requires_ticket=True)
+    formset.data = {**formset.data, f"{formset.prefix}-0-paused_by_tier_delete": "on"}
+
+    assert formset.is_valid(), formset.errors
+    assert formset.forms[0].instance.paused_by_tier_delete is False
