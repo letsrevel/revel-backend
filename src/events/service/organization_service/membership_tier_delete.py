@@ -63,9 +63,10 @@ def lock_membership_tiers_for_bulk_delete(tiers: QuerySet[MembershipTier]) -> No
     For the admin bulk delete. Each ``delete_membership_tier`` run holds its tier row ``FOR UPDATE`` until the end
     of the transaction, so the later runs of the loop must not wait for a lock (see ``delete_membership_tier``).
     This takes, for the whole selection and in the order of ``delete_membership_tier``: the linked ticket tiers
-    (``FOR NO KEY UPDATE``), the linked rows of each participant (polls), the members, then every record at the
-    tiers, each in pk order. The loop then runs each delete with ``nowait=True``: it locks again only rows that it
-    already holds, and a row linked or locked by someone else after this gives the 409 retry.
+    (``FOR NO KEY UPDATE``), the linked rows of each participant (polls), the ticket tiers that grant the tiers and
+    the tiers' tokens, the members, then every record at the tiers, each in pk order. The loop then runs each
+    delete with ``nowait=True``: it locks again only rows that it already holds, and a row linked or locked by
+    someone else after this gives the 409 retry.
 
     Args:
         tiers: The membership tiers that the loop deletes. Call it inside the transaction that also runs the
@@ -80,6 +81,7 @@ def lock_membership_tiers_for_bulk_delete(tiers: QuerySet[MembershipTier]) -> No
     )
     for participant in _PARTICIPANTS:
         participant.lock(tier_pks, nowait=False)
+    _lock_cascade_rows(tier_pks, nowait=False)
     list(
         OrganizationMember.objects.select_for_update(of=("self",))
         .filter(tier__in=tier_pks)
@@ -102,9 +104,25 @@ class TierDeleteResult:
     narrowed: list[NarrowedRow]
 
 
-def _is_lock_not_available(exc: OperationalError) -> bool:
-    """True for a NOWAIT lock that another transaction holds (SQLSTATE 55P03)."""
-    return getattr(exc.__cause__, "sqlstate", None) == "55P03"
+def _is_lock_conflict(exc: OperationalError) -> bool:
+    """True for a NOWAIT lock that another transaction holds (55P03) or a deadlock Postgres broke (40P01)."""
+    return getattr(exc.__cause__, "sqlstate", None) in ("55P03", "40P01")
+
+
+def _lock_cascade_rows(tier_pks: QuerySet[MembershipTier, t.Any], *, nowait: bool) -> None:
+    """Lock the rows the cascade writes besides the links: granting ticket tiers, then tokens (pk order each)."""
+    list(
+        TicketTier.objects.select_for_update(no_key=True, nowait=nowait, of=("self",))
+        .filter(grants_membership_tier__in=tier_pks)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    list(
+        models.OrganizationToken.objects.select_for_update(nowait=nowait)
+        .filter(membership_tier__in=tier_pks)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
 
 
 def delete_membership_tier(tier: MembershipTier, *, nowait: bool = False) -> TierDeleteResult:
@@ -135,7 +153,8 @@ def delete_membership_tier(tier: MembershipTier, *, nowait: bool = False) -> Tie
 
     1. ``TicketTier`` rows linked to the tier (``FOR NO KEY UPDATE``, by pk). This is the
        mode ``update_ticket_tier`` uses.
-    2. The participants' rows (``Poll``, ``FOR NO KEY UPDATE``, by pk).
+    2. The participants' rows (``Poll``, ``FOR NO KEY UPDATE``, by pk), then the other rows the cascade writes:
+       the ticket tiers that grant this tier (``FOR NO KEY UPDATE``) and its tokens (``FOR UPDATE``), ``NOWAIT``.
     3. Member and record rows, in ``reopen_for_tier_deletion``.
     4. The ``MembershipTier`` row (``FOR UPDATE``). Link writers hold the ticket tier, poll
        and member locks, then take ``KEY SHARE`` on the membership tier at commit. This
@@ -175,6 +194,10 @@ def delete_membership_tier(tier: MembershipTier, *, nowait: bool = False) -> Tie
             )
             tier_pks = MembershipTier.objects.filter(pk=tier.pk).values("pk")
             participant_locks = [(p, p.lock(tier_pks, nowait=nowait)) for p in _PARTICIPANTS]
+            # The cascade also updates the ticket tiers that grant this tier and deletes its tokens. Their writers
+            # (a free checkout, a token claim) hold that row and need the tier row at commit: lock them now, without
+            # waiting, so the delete never waits for them while it holds the tier row.
+            _lock_cascade_rows(tier_pks, nowait=True)
             # SET_NULL on OrganizationMember.tier is a bulk UPDATE with no signals, so re-point
             # the register ourselves; a ProtectedError below rolls this back.
             member_register_service.reopen_for_tier_deletion(tier, nowait=nowait)
@@ -210,7 +233,7 @@ def delete_membership_tier(tier: MembershipTier, *, nowait: bool = False) -> Tie
             raise MembershipTierInUseError(str(TIER_HAS_APPLICATIONS_MESSAGE)) from exc
         raise MembershipTierInUseError(str(TIER_HAS_SUBSCRIPTIONS_MESSAGE)) from exc
     except OperationalError as exc:
-        if not _is_lock_not_available(exc):
+        if not _is_lock_conflict(exc):
             raise
         raise MembershipTierInUseError(str(TIER_CHANGED_DURING_DELETE_MESSAGE)) from exc
     paused = list(TicketTier.objects.filter(pk__in=sole_pks).select_related("event").order_by("event__name", "name"))

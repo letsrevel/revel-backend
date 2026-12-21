@@ -343,6 +343,9 @@ Lock order, in one transaction:
 
 1. The linked `TicketTier` rows (`FOR NO KEY UPDATE`, pk order).
 2. The participants' rows: the linked `Poll` rows (`FOR NO KEY UPDATE`, pk order).
+   Then the other rows the cascade writes, `NOWAIT`: the ticket tiers that grant the tier (`FOR NO KEY UPDATE`;
+   a free checkout holds one and inserts a record at the tier) and the tier's tokens (`FOR UPDATE`; a claim holds one
+   and inserts a member at the tier). A deadlock Postgres breaks (40P01) also gives the 409 retry.
 3. The register reopen: the `OrganizationMember` rows at the tier, then every `MembershipRecord` at the tier (open
    or closed: the `SET_NULL` cascade updates them all), pk order.
 4. The `MembershipTier` row (`FOR UPDATE`).
