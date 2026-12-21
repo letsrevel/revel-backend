@@ -14,7 +14,7 @@ from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, Validatio
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, QuerySet, Subquery
 from django.db.models.functions import Coalesce
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -679,15 +679,28 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
     # Deleting a tier SET_NULLs members with a signal-less bulk UPDATE, so the register must be
     # re-pointed by the service; the stock admin delete would bypass it (#1318).
     def delete_model(self, request: HttpRequest, obj: models.MembershipTier) -> None:
-        self._delete_tier(request, obj, nowait=False)
+        # The log entry is written in the savepoint of the delete, so a refused tier has none (#1840).
+        with transaction.atomic():
+            super().log_deletions(request, [obj])
+            if not self._delete_tier(request, obj, nowait=False):
+                transaction.set_rollback(True)
+                request._membership_tier_delete_refused = True  # type: ignore[attr-defined]
+
+    def log_deletions(self, request: HttpRequest, queryset: t.Any) -> list[t.Any]:
+        """Do not log before the delete: ``delete_model`` and ``delete_tiers`` log each deleted tier (#1840)."""
+        return []
+
+    def response_delete(self, request: HttpRequest, obj_display: str, obj_id: t.Any) -> HttpResponse:
+        """After a refused delete, go back to the tier without Django's "deleted successfully" message."""
+        if getattr(request, "_membership_tier_delete_refused", False):
+            return HttpResponseRedirect(reverse("admin:events_membershiptier_change", args=[obj_id]))
+        return t.cast(HttpResponse, super().response_delete(request, obj_display, obj_id))
 
     def _delete_tier(self, request: HttpRequest, obj: models.MembershipTier, *, nowait: bool) -> bool:
         """Delete one tier through the service and tell what it paused or narrowed. False when it was refused."""
         try:
             result = membership_service.delete_membership_tier(obj, nowait=nowait)
         except MembershipTierInUseError as exc:
-            # ponytail: in the single delete view, a refusal that only appears after get_deleted_objects (a
-            # subscription created meanwhile) still gets Django's log entry and message; the bulk action does not.
             self.message_user(request, str(exc), messages.ERROR)
             return False
         if result.paused_ticket_tiers:
@@ -715,7 +728,7 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
         deleted = 0
         for tier in list(queryset):
             with transaction.atomic():
-                self.log_deletions(request, [tier])
+                super().log_deletions(request, [tier])
                 if not self._delete_tier(request, tier, nowait=True):
                     transaction.set_rollback(True)  # drops the log entry with the refused delete
                     continue

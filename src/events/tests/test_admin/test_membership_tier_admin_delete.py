@@ -320,3 +320,36 @@ def test_bulk_delete_logs_and_counts_only_the_tiers_the_service_deleted(
     assert any("busy" in m for m in messages_)
     assert any("Successfully deleted 1 " in m for m in messages_)
     assert not any("Successfully deleted 2" in m for m in messages_)
+
+
+def test_delete_view_does_not_log_or_report_a_tier_the_service_refuses(
+    admin_client: Client, organization: Organization
+) -> None:
+    """A refusal that appears after the delete page (e.g. a subscription made meanwhile): no log, no success (#1840)."""
+    from unittest.mock import patch
+
+    from events.exceptions import MembershipTierInUseError
+    from events.service.organization_service import membership_tier_delete
+
+    tier = MembershipTier.objects.create(organization=organization, name="Raced")
+    with patch.object(
+        membership_tier_delete, "delete_membership_tier", side_effect=MembershipTierInUseError("refused meanwhile")
+    ):
+        response = admin_client.post(
+            reverse("admin:events_membershiptier_delete", args=[tier.pk]), {"post": "yes"}, follow=True
+        )
+
+    assert MembershipTier.objects.filter(pk=tier.pk).exists()
+    assert _deletion_logs() == 0
+    messages_ = _messages(response)
+    assert any("refused meanwhile" in m for m in messages_)
+    assert not any("deleted successfully" in m for m in messages_)
+
+
+def test_delete_view_logs_a_deleted_tier(admin_client: Client, organization: Organization) -> None:
+    tier = MembershipTier.objects.create(organization=organization, name="Plain")
+
+    admin_client.post(reverse("admin:events_membershiptier_delete", args=[tier.pk]), {"post": "yes"})
+
+    assert not MembershipTier.objects.filter(pk=tier.pk).exists()
+    assert _deletion_logs() == 1

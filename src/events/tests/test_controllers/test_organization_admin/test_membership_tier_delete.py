@@ -253,19 +253,21 @@ def test_delete_lock_order_ticket_tier_before_membership_tier(
     ticket, polls_, tier_row = lock_of("events_tickettier"), lock_of("polls_poll"), lock_of("events_membershiptier")
     members, records = lock_of("events_organizationmember"), lock_of("events_membershiprecord")
     plans, tokens = lock_of("events_membershipsubscriptionplan"), lock_of("events_organizationtoken")
-    # Ticket tiers twice: the restricted ones, then the ones that grant the tier (the cascade sets their FK to NULL).
-    assert len(ticket) == 2
-    assert len(polls_) == len(tier_row) == len(plans) == len(tokens) == 1
+    # Ticket tiers: the restricted ones, then the ones that grant the tier (the cascade sets their FK to NULL), and
+    # those again after the tier lock with the tokens: one committed in between cannot escape.
+    assert len(ticket) == 3
+    assert len(tokens) == 2
+    assert len(polls_) == len(tier_row) == len(plans) == 1
     # Each pass locks the records twice: the ids of the tier's records, then the open records that it closes.
     assert len(members) == 2
     assert len(records) == 4
     assert ticket[0] < polls_[0] < ticket[1] < tokens[0] < members[0] < records[0] < records[1] < tier_row[0]
-    assert tier_row[0] < members[1] < records[2] < records[3] < plans[0]
+    assert tier_row[0] < ticket[2] < tokens[1] < members[1] < records[2] < records[3] < plans[0]
     assert all("FOR NO KEY UPDATE" in locks[i] for i in (*ticket, *polls_))
     for i in (*ticket, *polls_, *tokens, *members, *records, *plans):
         assert re.search(r"ORDER BY (1|\S+\.\"id\") ASC FOR", locks[i]), locks[i]
     # The cascade rows (granting ticket tiers, tokens) and everything from the tier row lock on never wait.
-    for i in (ticket[1], tokens[0], members[1], records[2], records[3], plans[0]):
+    for i in (ticket[1], ticket[2], *tokens, members[1], records[2], records[3], plans[0]):
         assert "NOWAIT" in locks[i], locks[i]
     for i in (ticket[0], polls_[0], members[0], records[0], records[1], tier_row[0]):
         assert "NOWAIT" not in locks[i], locks[i]
@@ -582,3 +584,22 @@ def test_a_lock_conflict_or_a_broken_deadlock_gives_409(tier: MembershipTier, sq
     ):
         organization_service.delete_membership_tier(tier)
     assert MembershipTier.objects.filter(pk=tier.pk).exists()
+
+
+def test_a_tier_deleted_meanwhile_gives_409_not_a_silent_success(tier: MembershipTier) -> None:
+    """The tier row lock finds no row: the run did not delete it, so it must not report a delete (#1840)."""
+    from events.exceptions import MembershipTierInUseError
+    from events.service import member_register_service
+
+    original = member_register_service.reopen_for_tier_deletion
+
+    def delete_meanwhile(t_: MembershipTier, *, nowait: bool = False) -> int:
+        count = original(t_, nowait=nowait)
+        MembershipTier.objects.filter(pk=t_.pk).delete()  # another delete commits first
+        return count
+
+    with (
+        patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=delete_meanwhile),
+        pytest.raises(MembershipTierInUseError),
+    ):
+        organization_service.delete_membership_tier(tier)

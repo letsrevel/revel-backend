@@ -562,11 +562,10 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
             update_fields = kwargs["update_fields"] = list(update_fields)
         deferred = self.get_deferred_fields()
         writes_pause = "sales_paused" in update_fields if update_fields is not None else "sales_paused" not in deferred
-        if writes_pause and not self.sales_paused:
-            if "paused_by_tier_delete" in deferred or self.paused_by_tier_delete:
-                self.paused_by_tier_delete = False
-                if update_fields is not None and "paused_by_tier_delete" not in update_fields:
-                    update_fields.append("paused_by_tier_delete")
+        if writes_pause and not self.sales_paused:  # also when the cached marker is stale: always write False
+            self.paused_by_tier_delete = False
+            if update_fields is not None and "paused_by_tier_delete" not in update_fields:
+                update_fields.append("paused_by_tier_delete")
         super().save(*args, **kwargs)
 
     def clean(self) -> None:

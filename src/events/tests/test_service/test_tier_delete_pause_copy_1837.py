@@ -262,3 +262,18 @@ def test_save_of_a_deferred_instance_does_not_write_a_stale_pause(
     assert fresh.name == "Renamed deferred"
     assert fresh.sales_paused is False
     assert fresh.paused_by_tier_delete is False
+
+
+def test_a_resume_from_a_stale_instance_clears_the_stored_marker(
+    members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """The instance was loaded before the delete (marker False in memory, True in the database)."""
+    stale = TicketTier.objects.get(pk=members_tier.pk)
+    organization_service.delete_membership_tier(membership_tier)
+
+    stale.sales_paused = False
+    stale.save(update_fields=["sales_paused"])
+
+    stale.refresh_from_db()
+    assert stale.sales_paused is False
+    assert stale.paused_by_tier_delete is False

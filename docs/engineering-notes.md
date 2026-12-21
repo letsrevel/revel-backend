@@ -349,7 +349,9 @@ Lock order, in one transaction:
 3. The register reopen: the `OrganizationMember` rows at the tier, then every `MembershipRecord` at the tier (open
    or closed: the `SET_NULL` cascade updates them all), pk order.
 4. The `MembershipTier` row (`FOR UPDATE`).
-5. `NOWAIT` only: the members and records again (#1841), then the tier's subscription plans.
+5. `NOWAIT` only: the granting ticket tiers and tokens again (one committed after their first lock cannot
+   escape), the members and records again (#1841), then the tier's subscription plans. A tier deleted meanwhile
+   gives the 409.
 
 The tier row comes after 1 to 3 because a writer that links the tier holds a `TicketTier`, `Poll` or
 `OrganizationMember` lock and takes `KEY SHARE` on the tier row at commit (deferred foreign keys). Event and
@@ -375,7 +377,8 @@ or subscriptions as protected (`refused_membership_tiers`, #1840), so Django ref
 The bulk action is the admin's own `_delete_selected_tiers`: Django's `delete_selected` logs and counts the whole
 selection before the deletes, so a tier refused later (NOWAIT, or a subscription made meanwhile) would still be
 logged. `delete_tiers` writes each log entry in the savepoint of its delete and counts only the deleted tiers. The
-single delete view keeps Django's flow, so a subscription made between its page and its POST is still logged.
+single delete view does the same in `delete_model` (`log_deletions` is a no-op), and `response_delete` skips
+Django's success message after a refusal.
 Known gap: an organization delete at the same moment as a tier delete of the same organization can still deadlock
 (Postgres detects it; superuser-only path).
 

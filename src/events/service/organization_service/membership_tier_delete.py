@@ -159,7 +159,8 @@ def delete_membership_tier(tier: MembershipTier, *, nowait: bool = False) -> Tie
     4. The ``MembershipTier`` row (``FOR UPDATE``). Link writers hold the ticket tier, poll
        and member locks, then take ``KEY SHARE`` on the membership tier at commit. This
        order cannot deadlock with them.
-    5. With ``NOWAIT`` only: the members and records again (#1841), then the tier's plans.
+    5. With ``NOWAIT`` only: the granting ticket tiers and tokens again, the members and records again
+       (#1841), then the tier's plans.
 
     After the tier lock, no new link to the tier can commit, so the second register pass
     finds every member and record that reached the tier after the first one. From the tier
@@ -201,7 +202,10 @@ def delete_membership_tier(tier: MembershipTier, *, nowait: bool = False) -> Tie
             # SET_NULL on OrganizationMember.tier is a bulk UPDATE with no signals, so re-point
             # the register ourselves; a ProtectedError below rolls this back.
             member_register_service.reopen_for_tier_deletion(tier, nowait=nowait)
-            MembershipTier.objects.select_for_update(nowait=nowait).filter(pk=tier.pk).first()
+            if MembershipTier.objects.select_for_update(nowait=nowait).filter(pk=tier.pk).first() is None:
+                raise MembershipTierInUseError(str(TIER_CHANGED_DURING_DELETE_MESSAGE))  # deleted meanwhile
+            # A token or granting ticket tier committed after the lock above; none can link the tier from now on.
+            _lock_cascade_rows(tier_pks, nowait=True)
             # Members and records that reached the tier after the first pass (#1841). NOWAIT: holding the tier
             # row, a wait could close a cycle with a writer that holds such a row and needs the tier at commit.
             member_register_service.reopen_for_tier_deletion(tier, nowait=True)

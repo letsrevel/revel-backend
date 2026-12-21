@@ -172,7 +172,9 @@ def test_admin_tier_delete_routes_through_register(organization: Organization, t
     _join(organization, users[0], tier)
     model_admin = admin.site._registry[MembershipTier]
 
-    model_admin.delete_model(RequestFactory().post("/"), tier)
+    request = RequestFactory().post("/")
+    request.user = users[0]  # the admin always has a user; delete_model logs the delete as that user (#1840)
+    model_admin.delete_model(request, tier)
 
     old, new = MembershipRecord.objects.filter(user=users[0]).order_by("valid_from", "created_at")
     assert old.ended_reason == Reason.TIER_CHANGED
