@@ -7,7 +7,7 @@ exercised by the ``reset_demo_data`` Celery task.
 
 import typing as t
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from django.core.management import call_command
@@ -34,6 +34,8 @@ from notifications.models import EmailSuppression
 from questionnaires.models import Questionnaire
 
 pytestmark = pytest.mark.django_db
+
+RESEED_CALLS = [call("bootstrap_events"), call("bootstrap_demo_personas")]
 
 
 @pytest.fixture
@@ -108,8 +110,8 @@ class TestResetEventsCommand:
 
         with patch("events.management.commands.reset_events.call_command") as mocked_call:
             call_command("reset_events", "--no-input")
-            # bootstrap_events should be invoked exactly once at the end.
-            mocked_call.assert_called_once_with("bootstrap_events")
+            # Both seeds should be invoked exactly once at the end, in this order.
+            assert mocked_call.call_args_list == RESEED_CALLS
 
         assert not Organization.objects.filter(pk=demo_organization.pk).exists()
         assert not MembershipSubscription.objects.filter(pk=subscription.pk).exists()
@@ -167,7 +169,7 @@ class TestResetEventsCommand:
 
         with patch("events.management.commands.reset_events.call_command") as mocked_call:
             call_command("reset_events", "--no-input")
-            mocked_call.assert_called_once_with("bootstrap_events")
+            assert mocked_call.call_args_list == RESEED_CALLS
 
         assert not Organization.objects.filter(pk=demo_organization.pk).exists()
         assert not OrganizationMembershipRequest.objects.filter(pk=application.pk).exists()
@@ -220,7 +222,7 @@ class TestResetEventsCommand:
 
         with patch("events.management.commands.reset_events.call_command") as mocked_call:
             call_command("reset_events", "--no-input")
-            mocked_call.assert_called_once_with("bootstrap_events")
+            assert mocked_call.call_args_list == RESEED_CALLS
 
         assert not Organization.objects.filter(pk=demo_organization.pk).exists()
         assert not HeldSeriesPass.objects.filter(pk=held_pass.pk).exists()
