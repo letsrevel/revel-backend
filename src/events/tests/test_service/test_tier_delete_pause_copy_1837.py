@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from events.models import Event, EventSeries, MembershipTier, Organization, TicketTier
@@ -229,3 +231,34 @@ def test_a_tier_delete_committed_during_the_copy_never_gives_an_open_unrestricte
     assert not MembershipTier.objects.filter(name=membership_tier.name).exists()
     for copy in TicketTier.objects.filter(event__name="Copy"):  # a written copy must not sell to every member
         assert copy.sales_paused or copy.restricted_to_membership_tiers.exists()
+
+
+def test_save_accepts_an_iterator_of_update_fields(members_tier: TicketTier) -> None:
+    members_tier.name = "Renamed 1837"
+
+    members_tier.save(update_fields=iter(["name"]))
+
+    assert TicketTier.objects.get(pk=members_tier.pk).name == "Renamed 1837"
+
+
+def test_save_of_a_deferred_instance_does_not_write_a_stale_pause(
+    members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """A save that does not write ``sales_paused`` must not read it: a read would load it and write it back (#1572)."""
+    organization_service.delete_membership_tier(membership_tier)
+    loaded = TicketTier.objects.only("id", "name", "event_id").get(pk=members_tier.pk)
+    # The organizer resumes the sales after the instance was loaded.
+    TicketTier.objects.filter(pk=members_tier.pk).update(sales_paused=False, paused_by_tier_delete=False)
+
+    loaded.name = "Renamed deferred"
+    with CaptureQueriesContext(connection) as ctx:
+        loaded.save()
+
+    # The save neither loads the pause fields nor writes them: a read between load and save could be stale.
+    assert not any("sales_paused" in q["sql"] for q in ctx.captured_queries), [q["sql"] for q in ctx.captured_queries]
+    assert {"sales_paused", "paused_by_tier_delete"} <= loaded.get_deferred_fields()
+
+    fresh = TicketTier.objects.get(pk=members_tier.pk)
+    assert fresh.name == "Renamed deferred"
+    assert fresh.sales_paused is False
+    assert fresh.paused_by_tier_delete is False

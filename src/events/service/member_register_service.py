@@ -259,10 +259,12 @@ def reopen_for_tier_deletion(tier: MembershipTier, *, nowait: bool = False) -> i
             .order_by("pk")
             .values_list("pk", flat=True)
         )
+        # Locked again here: a record created after the lock above must not be closed unlocked, over a concurrent end.
         records = list(
             MembershipRecord.objects.open()
             .unmerged()
             .filter(tier=tier, kind=MembershipRecord.Kind.STANDARD)
+            .select_for_update(nowait=nowait)
             .order_by("pk")
         )
         now = timezone.now()

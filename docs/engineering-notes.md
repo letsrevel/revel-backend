@@ -359,7 +359,8 @@ locked for the same reason: a checkout holds a plan row and needs the tier row a
 delete reads the ticket tier and poll links again; a link that committed after the first read gives the 409 retry.
 The copy paths must not pair an old state with an emptied tier set: `duplicate_event` reads each tier's pause
 flags and its membership tier ids in one statement (`ArrayAgg`), and `duplicate_poll` reads the template poll under
-its row lock (`FOR NO KEY UPDATE`), which the delete takes before it narrows the poll. A copy that links a tier
+its row lock (`FOR NO KEY UPDATE`), which the delete takes before it narrows the poll. It locks the poll's event
+first, in the order of an event delete (Event, then its polls). A copy that links a tier
 deleted meanwhile fails its foreign key at commit and writes nothing.
 The cascade's `SET_NULL` is a predicate `UPDATE ... WHERE tier_id IN (...)`, so it does not overwrite a member that
 a writer moved away meanwhile; keep it that way (never evaluate `tier.members` into the collector).
@@ -368,6 +369,10 @@ The admin bulk delete runs one delete per tier in one transaction, so each run h
 first locks, for the whole selection, steps 1 to 3 (`lock_membership_tiers_for_bulk_delete`), then runs each delete
 with `nowait=True`: every lock after the first tier row is `NOWAIT`. The admin also lists a tier with applications
 or subscriptions as protected (`refused_membership_tiers`, #1840), so Django refuses it before it logs the delete.
+The bulk action is the admin's own `_delete_selected_tiers`: Django's `delete_selected` logs and counts the whole
+selection before the deletes, so a tier refused later (NOWAIT, or a subscription made meanwhile) would still be
+logged. `delete_tiers` writes each log entry in the savepoint of its delete and counts only the deleted tiers. The
+single delete view keeps Django's flow, so a subscription made between its page and its POST is still logged.
 Known gap: an organization delete at the same moment as a tier delete of the same organization can still deadlock
 (Postgres detects it; superuser-only path).
 

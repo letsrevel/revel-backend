@@ -552,13 +552,21 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
             )
 
     def save(self, *args: t.Any, **kwargs: t.Any) -> None:
-        """Clear ``paused_by_tier_delete`` on every resume, from any path: the pause is the organizer's then (#1837)."""
+        """Clear ``paused_by_tier_delete`` on every resume, from any path: the pause is the organizer's then (#1837).
+
+        Only a save that writes ``sales_paused`` decides. A deferred ``sales_paused`` is not written, so it is not read
+        here either (reading it would load it and make the save write it, #1572).
+        """
         update_fields = kwargs.get("update_fields")
-        writes_pause = update_fields is None or "sales_paused" in update_fields
-        if self.paused_by_tier_delete and not self.sales_paused and writes_pause:
-            self.paused_by_tier_delete = False
-            if update_fields is not None:
-                kwargs["update_fields"] = [*update_fields, "paused_by_tier_delete"]
+        if update_fields is not None:
+            update_fields = kwargs["update_fields"] = list(update_fields)
+        deferred = self.get_deferred_fields()
+        writes_pause = "sales_paused" in update_fields if update_fields is not None else "sales_paused" not in deferred
+        if writes_pause and not self.sales_paused:
+            if "paused_by_tier_delete" in deferred or self.paused_by_tier_delete:
+                self.paused_by_tier_delete = False
+                if update_fields is not None and "paused_by_tier_delete" not in update_fields:
+                    update_fields.append("paused_by_tier_delete")
         super().save(*args, **kwargs)
 
     def clean(self) -> None:

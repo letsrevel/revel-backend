@@ -4,6 +4,7 @@ import html
 import re
 import typing as t
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.contrib import admin
@@ -18,6 +19,7 @@ from django.urls import reverse
 
 from accounts.models import RevelUser
 from events.admin.organization import MembershipTierAdmin
+from events.exceptions import MembershipTierInUseError
 from events.models import (
     Event,
     MembershipRecord,
@@ -29,6 +31,7 @@ from events.models import (
     OrganizationMembershipRequest,
     TicketTier,
 )
+from events.service.organization_service import membership_tier_delete
 from events.service.organization_service.membership_tier_delete import (
     TIER_HAS_APPLICATIONS_MESSAGE,
     TIER_HAS_SUBSCRIPTIONS_MESSAGE,
@@ -291,3 +294,29 @@ def test_refused_membership_tiers_names_each_refusal(
         "Both": applications,
     }
     assert refused_membership_tiers(MembershipTier.objects.none()) == {}
+
+
+def test_bulk_delete_logs_and_counts_only_the_tiers_the_service_deleted(
+    admin_client: Client, organization: Organization
+) -> None:
+    """A tier refused after the protected check (a race) gets no log entry and is not counted as deleted (#1840)."""
+    kept = MembershipTier.objects.create(organization=organization, name="Busy")
+    gone = MembershipTier.objects.create(organization=organization, name="Gone")
+    original = membership_tier_delete.delete_membership_tier
+
+    def refuse_busy(tier: MembershipTier, **kwargs: t.Any) -> t.Any:
+        if tier.pk == kept.pk:
+            raise MembershipTierInUseError("busy")
+        return original(tier, **kwargs)
+
+    with patch.object(membership_tier_delete, "delete_membership_tier", side_effect=refuse_busy):
+        response = _bulk_delete(admin_client, kept, gone)
+
+    assert MembershipTier.objects.filter(pk=kept.pk).exists()
+    assert not MembershipTier.objects.filter(pk=gone.pk).exists()
+    logs = LogEntry.objects.filter(action_flag=DELETION)
+    assert [log.object_id for log in logs] == [str(gone.pk)]
+    messages_ = _messages(response)
+    assert any("busy" in m for m in messages_)
+    assert any("Successfully deleted 1 " in m for m in messages_)
+    assert not any("Successfully deleted 2" in m for m in messages_)

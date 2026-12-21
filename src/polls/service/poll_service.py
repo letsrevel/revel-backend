@@ -289,6 +289,9 @@ def duplicate_poll(
     # Read the template under its row lock, with its tier sets after the lock: a membership tier delete takes this
     # lock before it narrows the poll and drops the tier, so the copy never pairs an old visibility with an emptied
     # tier set, which would open it to every member (#1838).
+    # The event first, as an event delete locks it before the event's polls: the copy needs it at commit too.
+    if template.event_id is not None:
+        list(Event.objects.select_for_update(no_key=True).filter(pk=template.event_id).values_list("pk", flat=True))
     template = get_object_or_404(
         Poll.objects.select_for_update(no_key=True, of=("self",)).select_related("questionnaire"), pk=template.pk
     )

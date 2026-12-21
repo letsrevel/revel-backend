@@ -255,3 +255,34 @@ def test_duplicating_a_stale_template_after_a_tier_delete_does_not_open_the_copy
 
     assert copy.vote_visibility == ResourceVisibility.STAFF_ONLY
     assert list(copy.vote_membership_tiers.all()) == []
+
+
+def _duplicate_locks(poll: Poll) -> list[str]:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from polls.service import poll_service
+
+    with CaptureQueriesContext(connection) as ctx:
+        poll_service.duplicate_poll(poll, "Copy")
+    return [q["sql"] for q in ctx.captured_queries if "FOR NO KEY UPDATE" in q["sql"]]
+
+
+def test_duplicating_an_event_poll_locks_the_event_before_the_poll(organization: Organization, event: t.Any) -> None:
+    """An event delete locks the event before its polls: the copy takes the same order."""
+    poll = _poll(organization, "Event poll")
+    poll.event = event
+    poll.save(update_fields=["event"])
+
+    locks = _duplicate_locks(poll)
+
+    event_lock = next(i for i, sql in enumerate(locks) if 'FROM "events_event"' in sql)
+    poll_lock = next(i for i, sql in enumerate(locks) if 'FROM "polls_poll"' in sql)
+    assert event_lock < poll_lock
+
+
+def test_duplicating_an_organization_poll_takes_no_event_lock(organization: Organization) -> None:
+    locks = _duplicate_locks(_poll(organization, "Org poll"))
+
+    assert any('FROM "polls_poll"' in sql for sql in locks)
+    assert not any('FROM "events_event"' in sql for sql in locks)

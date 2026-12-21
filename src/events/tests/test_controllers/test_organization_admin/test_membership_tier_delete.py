@@ -253,15 +253,18 @@ def test_delete_lock_order_ticket_tier_before_membership_tier(
     members, records = lock_of("events_organizationmember"), lock_of("events_membershiprecord")
     plans = lock_of("events_membershipsubscriptionplan")
     assert len(ticket) == len(polls_) == len(tier_row) == len(plans) == 1
-    assert len(members) == len(records) == 2
-    assert ticket[0] < polls_[0] < members[0] < records[0] < tier_row[0] < members[1] < records[1] < plans[0]
+    # Each pass locks the records twice: the ids of the tier's records, then the open records that it closes.
+    assert len(members) == 2
+    assert len(records) == 4
+    assert ticket[0] < polls_[0] < members[0] < records[0] < records[1] < tier_row[0] < members[1]
+    assert members[1] < records[2] < records[3] < plans[0]
     assert "FOR NO KEY UPDATE" in locks[ticket[0]] and "FOR NO KEY UPDATE" in locks[polls_[0]]
     for i in (*ticket, *polls_, *members, *records, *plans):
         assert re.search(r"ORDER BY (1|\S+\.\"id\") ASC FOR", locks[i]), locks[i]
     # From the tier row lock on, the delete never waits.
-    for i in (members[1], records[1], plans[0]):
+    for i in (members[1], records[2], records[3], plans[0]):
         assert "NOWAIT" in locks[i], locks[i]
-    for i in (ticket[0], polls_[0], members[0], records[0], tier_row[0]):
+    for i in (ticket[0], polls_[0], members[0], records[0], records[1], tier_row[0]):
         assert "NOWAIT" not in locks[i], locks[i]
 
 
@@ -478,3 +481,32 @@ def test_admin_bulk_delete_never_waits_for_a_lock_after_the_first_tier_row(
     later_locks = [sql for sql in sqls[first_tier_lock:] if re.search(r"FOR (NO KEY )?UPDATE", sql)]
     assert len(later_locks) > 4
     assert all("NOWAIT" in sql for sql in later_locks), [s_ for s_ in later_locks if "NOWAIT" not in s_]
+
+
+@pytest.mark.parametrize("nowait", [False, True])
+def test_the_open_record_query_of_the_delete_locks_the_rows(
+    organization: Organization, revel_user_factory: t.Any, nowait: bool
+) -> None:
+    """The records read to be closed are locked (NOWAIT in the bulk pass), so a concurrent end cannot be overwritten."""
+    tier_ = MembershipTier.objects.create(organization=organization, name="Locked")
+    OrganizationMember.objects.create(organization=organization, user=revel_user_factory(), tier=tier_)
+
+    with CaptureQueriesContext(connection) as ctx:
+        organization_service.delete_membership_tier(tier_, nowait=nowait)
+
+    open_reads = [
+        q["sql"]
+        for q in ctx.captured_queries
+        if q["sql"].startswith('SELECT "events_membershiprecord".')
+        and "valid_until" in q["sql"]
+        and "IS NULL" in q["sql"]
+    ]
+    assert open_reads
+    # The open-record query is the one that selects the whole row, not an id list.
+    row_reads = [sql for sql in open_reads if '"events_membershiprecord"."kind"' in sql.split(" FROM ")[0]]
+    assert row_reads
+    for sql in row_reads:
+        assert "FOR UPDATE" in sql, sql
+    # The second pass runs after the tier row lock and never waits; the first waits only when the caller allows it.
+    assert "NOWAIT" in row_reads[-1], row_reads[-1]
+    assert ("NOWAIT" in row_reads[0]) is nowait, row_reads[0]

@@ -8,6 +8,8 @@ from datetime import datetime
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
+from django.contrib.admin.actions import delete_selected
+from django.contrib.admin.utils import model_ngettext
 from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, QuerySet, Subquery
@@ -679,14 +681,15 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
     def delete_model(self, request: HttpRequest, obj: models.MembershipTier) -> None:
         self._delete_tier(request, obj, nowait=False)
 
-    def _delete_tier(self, request: HttpRequest, obj: models.MembershipTier, *, nowait: bool) -> None:
+    def _delete_tier(self, request: HttpRequest, obj: models.MembershipTier, *, nowait: bool) -> bool:
+        """Delete one tier through the service and tell what it paused or narrowed. False when it was refused."""
         try:
             result = membership_service.delete_membership_tier(obj, nowait=nowait)
         except MembershipTierInUseError as exc:
-            # ponytail: a refusal that only appears after get_deleted_objects (a subscription created meanwhile)
-            # still gets Django's log entry and "deleted" count; fixing that needs a replacement delete action (#1840).
+            # ponytail: in the single delete view, a refusal that only appears after get_deleted_objects (a
+            # subscription created meanwhile) still gets Django's log entry and message; the bulk action does not.
             self.message_user(request, str(exc), messages.ERROR)
-            return
+            return False
         if result.paused_ticket_tiers:
             # The ticket tiers that were restricted only to this tier are paused, not opened to everyone (#1823).
             names = ", ".join(f"{tier.event.name}: {tier.name}" for tier in result.paused_ticket_tiers)
@@ -699,13 +702,58 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
             self.message_user(
                 request, f"Polls limited only to {obj.name} are staff-only now: {names}", messages.WARNING
             )
+        return True
+
+    def delete_tiers(self, request: HttpRequest, queryset: QuerySet[models.MembershipTier]) -> int:
+        """Delete the selection in one transaction; log each tier only when it is deleted. Returns the count.
+
+        All deletes run in one transaction: the rows of the whole selection are locked first (#1823). Each run then
+        holds the earlier tier rows, so it never waits for a lock (#1841) and a busy row refuses that tier. The log
+        entry is written in the same savepoint as the delete, so a refused tier has none (#1840).
+        """
+        membership_service.lock_membership_tiers_for_bulk_delete(queryset)
+        deleted = 0
+        for tier in list(queryset):
+            with transaction.atomic():
+                self.log_deletions(request, [tier])
+                if not self._delete_tier(request, tier, nowait=True):
+                    transaction.set_rollback(True)  # drops the log entry with the refused delete
+                    continue
+            deleted += 1
+        return deleted
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.MembershipTier]) -> None:
-        # All deletes run in one transaction: lock the rows of the whole selection first (#1823). Each run then holds
-        # the earlier tier rows, so it must never wait for a lock (#1841).
-        membership_service.lock_membership_tiers_for_bulk_delete(queryset)
-        for tier in queryset:
-            self._delete_tier(request, tier, nowait=True)
+        self.delete_tiers(request, queryset)
+
+    def get_actions(self, request: HttpRequest) -> dict[str, t.Any]:
+        """Replace the stock bulk delete: it logs and counts the whole selection, also the tiers the service refuses."""
+        actions: dict[str, t.Any] = super().get_actions(request)
+        if "delete_selected" in actions:
+            _func, name, description = actions["delete_selected"]
+            actions["delete_selected"] = (_delete_selected_tiers, name, description)
+        return actions
+
+
+def _delete_selected_tiers(
+    modeladmin: MembershipTierAdmin, request: HttpRequest, queryset: QuerySet[models.MembershipTier]
+) -> HttpResponse | None:
+    """Django's ``delete_selected``, except that the confirmed delete logs and counts only the deleted tiers (#1840).
+
+    The confirmation page, the protected list (``get_deleted_objects``) and the permission check stay Django's.
+    """
+    if not request.POST.get("post"):
+        return t.cast(HttpResponse | None, delete_selected(modeladmin, request, queryset))
+    _objects, _counts, perms_needed, protected = modeladmin.get_deleted_objects(queryset, request)
+    if perms_needed or protected:
+        return t.cast(HttpResponse | None, delete_selected(modeladmin, request, queryset))
+    deleted = modeladmin.delete_tiers(request, queryset)
+    if deleted:
+        modeladmin.message_user(
+            request,
+            f"Successfully deleted {deleted} {model_ngettext(modeladmin.opts, deleted)}.",
+            messages.SUCCESS,
+        )
+    return None
 
 
 @admin.register(models.OrganizationStaff)
