@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.28.0] - 2026-12-21
+
 ### Added
 
 - The 403 for a register transition that needs the manage-subscriptions right carries `code: "subscription_authority_required"` next to `detail` (#1970).
