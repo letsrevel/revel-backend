@@ -139,7 +139,7 @@ def test_huge_token_duration_is_rejected(schema_name: str) -> None:
     """A duration that overflows the expiry date maths is a 422, not an OverflowError 500."""
     from events.schema import EventTokenCreateSchema, OrganizationTokenCreateSchema
 
-    schema_cls = {
+    schema_cls: t.Any = {
         "EventTokenCreateSchema": EventTokenCreateSchema,
         "OrganizationTokenCreateSchema": OrganizationTokenCreateSchema,
     }[schema_name]
