@@ -479,15 +479,17 @@ def test_me_potluck_twin_needs_the_scope(
     """Each twin works for an entitled attendee with ``me:potluck`` and is refused with other scopes."""
     from events.models import PotluckItem
 
-    PotluckItem.objects.filter(pk=oauth_potluck.pk).update(assignee=potluck_attendee)  # so unclaim has a holder
+    # The claim twin starts from a free item, the unclaim twin from a held one.
+    holder = potluck_attendee if name == "unclaim" else None
+    PotluckItem.objects.filter(pk=oauth_potluck.pk).update(assignee=holder)
     case = _twin_cases(oauth_event, oauth_potluck)[name]
 
     denied = _request(potluck_attendee, oauth_app, OTHER_SCOPES, case)
     assert denied.status_code == 403, (name, denied.status_code, denied.content)
     assert "insufficient_scope" in denied["WWW-Authenticate"], (name, denied["WWW-Authenticate"])
-    assert PotluckItem.objects.get(pk=oauth_potluck.pk).assignee_id == (potluck_attendee.pk), (
-        "a refused call must change nothing"
-    )
+    # A refused call changes nothing.
+    assert PotluckItem.objects.get(pk=oauth_potluck.pk).assignee_id == (holder.pk if holder else None)
+    assert not PotluckItem.objects.filter(event=oauth_event, name="Cheese").exists()
 
     granted = _request(potluck_attendee, oauth_app, "me:potluck", case)
     assert granted.status_code == case.expected, (name, granted.status_code, granted.content)

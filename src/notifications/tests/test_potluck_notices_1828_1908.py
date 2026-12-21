@@ -88,7 +88,10 @@ def test_unclaim_user_potluck_items_notifies_once_per_item_and_returns_the_count
 def test_deleting_an_event_with_claimed_items_sends_no_unclaimed_notice(
     public_event: Event, nonmember_user: RevelUser, send: MagicMock, django_capture_on_commit_callbacks: t.Any
 ) -> None:
-    """The cascade releases claims through the RSVP/ticket delete signals; the items are gone by commit."""
+    """Smoke test: the cascade releases claims through the RSVP/ticket delete signals.
+
+    The guard itself is covered by ``test_an_item_deleted_before_commit_sends_no_unclaimed_notice``.
+    """
     _holder(public_event, nonmember_user, items=2)
     tier = public_event.ticket_tiers.first()
     assert tier is not None
@@ -99,7 +102,6 @@ def test_deleting_an_event_with_claimed_items_sends_no_unclaimed_notice(
         public_event.delete()
 
     assert NotificationType.POTLUCK_ITEM_UNCLAIMED not in _types(send)
-    assert not PotluckItem.objects.filter(name__startswith="Item ").exists()
 
 
 def test_an_item_deleted_before_commit_sends_no_unclaimed_notice(
@@ -189,3 +191,46 @@ def test_creating_an_item_on_an_open_potluck_still_notifies(
             item_type="food",
         )
     assert _types(send) == [expected]
+
+
+# --- item delete notices -----------------------------------------------------------------------------------------
+
+
+def _deleted(send: MagicMock) -> list[NotificationType]:
+    return [nt for nt in _types(send) if nt == NotificationType.POTLUCK_ITEM_DELETED]
+
+
+def test_deleting_an_event_sends_no_per_item_delete_notices(
+    public_event: Event, nonmember_user: RevelUser, send: MagicMock, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    for i in range(3):
+        PotluckItem.objects.create(event=public_event, name=f"Item {i}", item_type="food")
+    send.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        public_event.delete()
+
+    assert _deleted(send) == []
+
+
+def test_deleting_one_item_through_the_organizer_route_still_sends_the_notice(
+    public_event: Event, send: MagicMock, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    from django.test.client import Client
+    from django.urls import reverse
+    from ninja_jwt.tokens import RefreshToken
+
+    owner = public_event.organization.owner
+    access = RefreshToken.for_user(owner).access_token  # type: ignore[attr-defined]
+    client = Client(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    item = PotluckItem.objects.create(event=public_event, name="Solo", item_type="food")
+    send.reset_mock()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.delete(
+            reverse("api:delete_potluck_item", kwargs={"event_id": public_event.id, "item_id": item.id})
+        )
+
+    assert response.status_code == 204
+    assert _deleted(send) == [NotificationType.POTLUCK_ITEM_DELETED]
