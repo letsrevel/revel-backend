@@ -194,3 +194,15 @@ def test_reset_events_reseeds_the_personas() -> None:
 
     assert _counts() == first
     assert not old_ids & set(Organization.objects.values_list("pk", flat=True))
+
+
+@pytest.mark.parametrize("demo", [True, False])
+def test_bootstrap_runs_the_personas_only_in_demo_mode(settings: t.Any, demo: bool) -> None:
+    settings.DEMO_MODE = demo
+
+    with patch("common.management.commands.bootstrap.call_command") as mocked_call:
+        call_command("bootstrap", stdout=StringIO())
+
+    called = [call.args[0] for call in mocked_call.call_args_list]
+    assert "bootstrap_events" in called
+    assert ("bootstrap_demo_personas" in called) is demo
