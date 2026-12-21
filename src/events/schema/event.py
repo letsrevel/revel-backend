@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_v
 
 from accounts.models import RevelUser
 from common.schema import (
+    OffsetBoundedDatetime,
     OneToOneFiftyString,
     OneToSixtyFourString,
     ProfilePictureSchemaMixin,
@@ -54,19 +55,21 @@ class EventEditSchema(CityEditMixin):
     max_attendees: int = 0
     max_tickets_per_user: int | None = Field(None, description="Max tickets per user (null = unlimited)")
     waitlist_open: bool = False
-    start: AwareDatetime | None = None
-    end: AwareDatetime | None = None
+    start: OffsetBoundedDatetime | None = None
+    end: OffsetBoundedDatetime | None = None
     is_open_ended: bool = False
-    rsvp_before: AwareDatetime | None = Field(None, description="RSVP deadline for events that do not require tickets")
-    check_in_starts_at: AwareDatetime | None = Field(None, description="When check-in opens for this event")
-    check_in_ends_at: AwareDatetime | None = Field(None, description="When check-in closes for this event")
+    rsvp_before: OffsetBoundedDatetime | None = Field(
+        None, description="RSVP deadline for events that do not require tickets"
+    )
+    check_in_starts_at: OffsetBoundedDatetime | None = Field(None, description="When check-in opens for this event")
+    check_in_ends_at: OffsetBoundedDatetime | None = Field(None, description="When check-in closes for this event")
     requires_full_profile: bool = False
     event_series_id: UUID | None = None
     venue_id: UUID | None = None
     potluck_open: bool = False
     accept_invitation_requests: bool = False
     accept_rsvp_notes: bool = False
-    apply_before: AwareDatetime | None = Field(
+    apply_before: OffsetBoundedDatetime | None = Field(
         None, description="Deadline for submitting invitation requests or questionnaires"
     )
     can_attend_without_login: bool = False
@@ -95,7 +98,7 @@ class EventEditSchema(CityEditMixin):
 
 class EventCreateSchema(EventEditSchema):
     name: OneToOneFiftyString
-    start: AwareDatetime
+    start: OffsetBoundedDatetime
     requires_ticket: bool = False
     # Status is settable only at create time; the generic edit PUT must not
     # change status — transitions go through the ``manage_event``-gated
@@ -135,7 +138,7 @@ class EventDuplicateSchema(Schema):
     """Schema for duplicating an event."""
 
     name: OneToOneFiftyString
-    start: AwareDatetime
+    start: OffsetBoundedDatetime
 
 
 # Slug must be lowercase alphanumeric with hyphens, 1-255 chars

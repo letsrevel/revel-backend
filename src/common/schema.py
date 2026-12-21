@@ -38,7 +38,8 @@ def _check_utc_offset(v: datetime.datetime) -> datetime.datetime:
     return v
 
 
-# AwareDatetime for query params: pydantic accepts offsets that Postgres rejects, which is a 500 (#1927).
+# AwareDatetime for client-supplied values (query params and bodies): pydantic accepts offsets
+# that Postgres rejects, which is a 500 (#1927).
 OffsetBoundedDatetime = t.Annotated[AwareDatetime, AfterValidator(_check_utc_offset)]
 VatExemptionReason = t.Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 

@@ -425,10 +425,15 @@ class SubscriptionTransferCollisionError(Exception):
     """A register transfer would give the account a second live subscription (#1950). Mapped to HTTP 409."""
 
 
+SUBSCRIPTION_AUTHORITY_REQUIRED_CODE = "subscription_authority_required"
+"""Stable ``code`` of the 403 for :class:`SubscriptionAuthorityRequiredError`. Renaming it is a breaking change."""
+
+
 class SubscriptionAuthorityRequiredError(Exception):
     """A live register subscription would be cancelled or moved and the right to do so is missing (#1950).
 
-    Raised by the service on the locked rows. Mapped to HTTP 403 with the body of a route-level denial.
+    Raised by the service on the locked rows. Mapped to HTTP 403 with the ``detail`` of a route-level denial
+    plus ``code`` = :data:`SUBSCRIPTION_AUTHORITY_REQUIRED_CODE`, so the frontend can tell it from other 403s (#1970).
     """
 
 

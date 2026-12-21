@@ -9,7 +9,13 @@ from django.db.models import Q
 from ninja import ModelSchema, Schema
 from pydantic import UUID4, AwareDatetime, Field, model_validator
 
-from common.schema import OneToOneFiftyString, StrippedString, VatExemptionReason, viewer_from_context
+from common.schema import (
+    OffsetBoundedDatetime,
+    OneToOneFiftyString,
+    StrippedString,
+    VatExemptionReason,
+    viewer_from_context,
+)
 from events import models
 from events.compliance.enforcement import attendee_invoicing_active
 from events.models import TicketTier
@@ -356,8 +362,8 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
     vat_exemption_reason: VatExemptionReason = ""
 
     currency: Currencies = Field(default="EUR", max_length=3)
-    sales_start_at: AwareDatetime | None = None
-    sales_end_at: AwareDatetime | None = None
+    sales_start_at: OffsetBoundedDatetime | None = None
+    sales_end_at: OffsetBoundedDatetime | None = None
     sales_paused: bool = False
     check_in_opens_offset: timedelta | None = Field(
         default=None,
@@ -448,8 +454,8 @@ class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
     vat_rate: Decimal | None = Field(None, ge=0, le=100, description="VAT rate override. Null = use org default.")
     vat_exemption_reason: VatExemptionReason = ""
     currency: Currencies | None = None
-    sales_start_at: AwareDatetime | None = None
-    sales_end_at: AwareDatetime | None = None
+    sales_start_at: OffsetBoundedDatetime | None = None
+    sales_end_at: OffsetBoundedDatetime | None = None
     sales_paused: bool | None = None
     check_in_opens_offset: timedelta | None = Field(
         default=None,

@@ -58,6 +58,21 @@ def online_cancellable_tier(
 class TestCancellationPreview:
     """GET /events/tickets/{id}/cancellation-preview."""
 
+    def test_stored_huge_bracket_does_not_break_the_preview(
+        self,
+        online_cancellable_tier: TicketTier,
+        ticket_factory: t.Callable[..., Ticket],
+        payment_factory: t.Callable[..., Payment],
+    ) -> None:
+        """A policy stored before the write bound (#1949) still previews; the window date is clamped."""
+        huge = {"tiers": [{"minutes_before_event": 10**15, "refund_percentage": "100"}], "flat_fee": "0"}
+        ticket = ticket_factory(tier=online_cancellable_tier, refund_policy_snapshot=huge)
+        payment_factory(ticket, amount=Decimal("40.00"))
+        url = reverse("api:ticket_cancellation_preview", kwargs={"ticket_id": str(ticket.id)})
+        resp = _authed(ticket.user).get(url)
+        assert resp.status_code == 200, resp.content
+        assert len(resp.json()["windows"]) == 1
+
     def test_returns_windows_and_live_quote(
         self,
         online_cancellable_tier: TicketTier,

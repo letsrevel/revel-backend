@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_valid
 
 from accounts.schema import MemberUserSchema
 from common.authentication import request_uses_app_token
+from common.schema import OffsetBoundedDatetime
 from events.exceptions import MembershipPaymentEditRefusalCode
 from events.models import (
     MembershipPayment,
@@ -146,7 +147,7 @@ class _PlanWithInitialPaymentSchema(Schema):
     initial_payment_amount: Decimal | None = Field(None, ge=Decimal("0"))
     initial_payment_currency: Currencies | None = None
     initial_payment_notes: str = ""
-    initial_payment_occurred_at: AwareDatetime | None = Field(
+    initial_payment_occurred_at: OffsetBoundedDatetime | None = Field(
         None,
         description=(
             "Backdate the initial payment (e.g. a member who paid in person last month). Anchors the first "
@@ -196,7 +197,7 @@ class PaymentRecordSchema(Schema):
     currency: Currencies
     status: MembershipPaymentStatus = MembershipPayment.PaymentStatus.SUCCEEDED
     notes: str = ""
-    occurred_at: AwareDatetime | None = Field(
+    occurred_at: OffsetBoundedDatetime | None = Field(
         None,
         description=(
             "Override the payment date for backfills. Anchors period_start/period_end math; "
@@ -225,7 +226,7 @@ class MembershipPaymentUpdateSchema(Schema):
     status: MembershipPaymentStatus | None = Field(
         None, description="Only pending, succeeded or failed may be set (refunds/voids have their own routes)."
     )
-    occurred_at: AwareDatetime | None = None
+    occurred_at: OffsetBoundedDatetime | None = None
     notes: str | None = None
 
     @field_validator("status")

@@ -20,7 +20,12 @@ from events.models.ticket import CancellationBlockReason, CancellationSource
 from events.service import discount_code_service, ticket_group
 from events.service.offline_payment_state import record_offline_payment_kept
 from events.service.waitlist_service import enqueue_waitlist_processing
-from events.utils.refund_policy import RefundPolicy, effective_cancellation_deadline_minutes, validate_refund_policy
+from events.utils.refund_policy import (
+    MAX_CANCELLATION_DEADLINE_MINUTES,
+    RefundPolicy,
+    effective_cancellation_deadline_minutes,
+    validate_refund_policy,
+)
 from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
@@ -186,7 +191,8 @@ def _refund_for_tier(gross: Decimal, tier_pct: Decimal, flat_fee: Decimal) -> De
 
 def _compute_refund(policy: RefundPolicy, minutes_remaining: Decimal, gross: Decimal) -> Decimal:
     for tier in policy.tiers:
-        if minutes_remaining >= tier.minutes_before_event:
+        # Same clamp as the preview windows, so both agree for a stored bracket past the write bound (#1949).
+        if minutes_remaining >= min(tier.minutes_before_event, MAX_CANCELLATION_DEADLINE_MINUTES):
             return _refund_for_tier(gross, tier.refund_percentage, policy.flat_fee)
     return _ZERO
 
@@ -269,7 +275,9 @@ def _derive_windows(
             RefundWindowDto(
                 refund_percentage=tier.refund_percentage,
                 refund_amount=amount,
-                effective_until=event_start - timedelta(minutes=tier.minutes_before_event),
+                # Clamp: a stored bracket from before the write bound must not overflow the date maths (#1949).
+                effective_until=event_start
+                - timedelta(minutes=min(tier.minutes_before_event, MAX_CANCELLATION_DEADLINE_MINUTES)),
             )
         )
     return windows

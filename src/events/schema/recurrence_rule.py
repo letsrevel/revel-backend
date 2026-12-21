@@ -5,6 +5,7 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import AwareDatetime, Field, model_validator
 
+from common.schema import OffsetBoundedDatetime
 from events.models.recurrence_rule import RecurrenceRule
 from events.utils import recurrence_validators
 
@@ -19,8 +20,8 @@ class RecurrenceRuleCreateSchema(Schema):
     day_of_month: int | None = None
     nth_weekday: int | None = None
     weekday: int | None = None
-    dtstart: AwareDatetime
-    until: AwareDatetime | None = None
+    dtstart: OffsetBoundedDatetime
+    until: OffsetBoundedDatetime | None = None
     count: int | None = Field(default=None, ge=1)
     timezone: str = Field(
         default="UTC",
@@ -75,7 +76,7 @@ class RecurrenceRuleUpdateSchema(Schema):
     day_of_month: int | None = None
     nth_weekday: int | None = None
     weekday: int | None = None
-    until: AwareDatetime | None = None
+    until: OffsetBoundedDatetime | None = None
     count: int | None = Field(default=None, ge=1)
     timezone: str | None = None
 

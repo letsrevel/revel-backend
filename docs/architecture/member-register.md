@@ -150,8 +150,8 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
   cancelled only because the account lost its membership needs `manage_members` only. That covers remove, ban,
   blacklist, status `cancelled`, GDPR erasure, and ending or unlinking a linked entry whose rows do not move. The
   service makes the check inside the locked transition, against the rows that it cancels or moves. If a
-  subscription appears between the first lock and the entry lock, the answer is 409 (retry). The 403 body is the
-  standard permission-denied body.
+  subscription appears between the first lock and the entry lock, the answer is 409 (retry). The 403 `detail` is the
+  standard permission-denied text. The body also carries `code: "subscription_authority_required"` (#1970).
 - **Concurrency (#1950).** A transaction-scoped advisory lock on (organization, account)
   (`member_register_subscriptions.lock_register_transfer`) is always taken by: create for an account, ONLINE checkout
   start, `/subscribe`, link and claim, approval link, merge into a linked entry, and revival. A subscription for an

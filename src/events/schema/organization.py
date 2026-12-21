@@ -13,6 +13,7 @@ from common.models import SiteSettings
 from common.schema import (
     BillingInfoSchemaMixin,
     EmailSchema,
+    OffsetBoundedDatetime,
     OneToOneFiftyString,
     StrippedString,
     VatExemptionReason,
@@ -817,7 +818,9 @@ class OrganizationTokenBaseSchema(Schema):
 
 
 class OrganizationTokenCreateSchema(OrganizationTokenBaseSchema):
-    duration: int = 24 * 60
+    duration: int = Field(
+        default=24 * 60, ge=0, le=10 * 365 * 24 * 60, description="Minutes until expiry (max 10 years); 0 = never."
+    )
 
     @model_validator(mode="after")
     def validate_token_grants(self) -> "OrganizationTokenCreateSchema":
@@ -835,7 +838,7 @@ class OrganizationTokenCreateSchema(OrganizationTokenBaseSchema):
 
 
 class OrganizationTokenUpdateSchema(OrganizationTokenBaseSchema):
-    expires_at: AwareDatetime | None = None
+    expires_at: OffsetBoundedDatetime | None = None
 
     @model_validator(mode="after")
     def validate_token_grants(self) -> "OrganizationTokenUpdateSchema":

@@ -24,6 +24,7 @@ from common.exception_handlers import (
     register_handlers,
 )
 from events.exceptions import (
+    SUBSCRIPTION_AUTHORITY_REQUIRED_CODE,
     AlreadyMemberError,
     BillingInfoRequiredError,
     CheckInWindowError,
@@ -264,6 +265,25 @@ def handle_subscription_plan_change_refused_error(request: HttpRequest, exc: Exc
     )
 
 
+def handle_subscription_authority_required_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render the 403 for a register transition that needs the manage-subscriptions right.
+
+    The ``detail`` equals a route-level permission denial. The added ``code`` lets the frontend tell
+    this 403 from others (for example a banned applicant). Routes keep documenting 403 as ``ErrorDetail``.
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``SubscriptionAuthorityRequiredError`` (unused).
+
+    Returns:
+        Response: A 403 response with ``detail`` and ``code``.
+    """
+    return Response(
+        status=403,
+        data={"detail": str(NinjaPermissionDenied.default_detail), "code": SUBSCRIPTION_AUTHORITY_REQUIRED_CODE},
+    )
+
+
 def handle_already_member_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
     """Render an already-a-member refusal with a machine-readable ``code``.
 
@@ -402,8 +422,8 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # Checkout already paid, activation webhooks in flight → 409 with a stable
     # ``code`` the frontend keys on (the translated ``detail`` is unmatchable).
     SubscriptionActivationPendingError: handle_subscription_activation_pending_error,
-    # Same body as a route-level permission denial (ninja_extra's ``PermissionDenied``).
-    SubscriptionAuthorityRequiredError: make_static_handler(403, NinjaPermissionDenied.default_detail),
+    # Same ``detail`` as a route-level permission denial, plus a stable ``code`` (#1970).
+    SubscriptionAuthorityRequiredError: handle_subscription_authority_required_error,
     SubscriptionTransferCollisionError: make_static_handler(
         409, _("This account got a live subscription in the meantime; reload and try again.")
     ),

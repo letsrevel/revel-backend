@@ -9,7 +9,7 @@ from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, ConfigDict, Field
 
 from accounts.schema import MemberUserSchema
-from common.schema import OneToOneFiftyString, StrippedString
+from common.schema import OffsetBoundedDatetime, OneToOneFiftyString, StrippedString
 from events.compliance import PaymentChannelCapability
 from events.models import Event, HeldSeriesPass, SeriesPass
 from events.models.ticket import TicketTier
@@ -249,8 +249,8 @@ class SeriesPassCreateSchema(Schema):
     payment_method: TicketTier.PaymentMethod = TicketTier.PaymentMethod.ONLINE
     purchasable_by: TicketTier.PurchasableBy = TicketTier.PurchasableBy.PUBLIC
     visibility: SeriesPass.Visibility = SeriesPass.Visibility.PUBLIC
-    sales_start_at: AwareDatetime | None = None
-    sales_end_at: AwareDatetime | None = None
+    sales_start_at: OffsetBoundedDatetime | None = None
+    sales_end_at: OffsetBoundedDatetime | None = None
     total_quantity: int | None = None
     tier_links: list[SeriesPassTierLinkInputSchema] = Field(default_factory=list)
 
@@ -274,8 +274,8 @@ class SeriesPassUpdateSchema(Schema):
     payment_method: TicketTier.PaymentMethod | None = None
     purchasable_by: TicketTier.PurchasableBy | None = None
     visibility: SeriesPass.Visibility | None = None
-    sales_start_at: AwareDatetime | None = None
-    sales_end_at: AwareDatetime | None = None
+    sales_start_at: OffsetBoundedDatetime | None = None
+    sales_end_at: OffsetBoundedDatetime | None = None
     total_quantity: int | None = None
 
 

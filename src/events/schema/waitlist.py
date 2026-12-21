@@ -7,6 +7,7 @@ from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, Field
 
 from accounts.schema import MinimalRevelUserSchema
+from common.schema import OffsetBoundedDatetime
 from events.models import WaitlistOffer
 
 
@@ -29,7 +30,7 @@ class WaitlistSettingsUpdateSchema(Schema):
         description="How long an offer stays valid. ISO 8601 duration string (PT24H = 24 hours, P2D = 2 days).",
     )
     waitlist_batch_size: int | None = None
-    waitlist_cutoff_date: AwareDatetime | None = None
+    waitlist_cutoff_date: OffsetBoundedDatetime | None = None
     waitlist_lottery_mode: bool | None = None
 
 
@@ -60,7 +61,7 @@ class WaitlistOfferReactivateSchema(Schema):
     ``now + event.waitlist_time_window``.
     """
 
-    expires_at: AwareDatetime | None = None
+    expires_at: OffsetBoundedDatetime | None = None
 
 
 class WaitlistOfferCreateSchema(Schema):
@@ -70,4 +71,4 @@ class WaitlistOfferCreateSchema(Schema):
     """
 
     waitlist_entry_id: UUID
-    expires_at: AwareDatetime | None = None
+    expires_at: OffsetBoundedDatetime | None = None

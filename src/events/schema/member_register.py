@@ -8,6 +8,7 @@ from django.utils import timezone
 from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, EmailStr, Field, field_validator
 
+from common.schema import OffsetBoundedDatetime
 from events.models import (
     MembershipRecord,
     MembershipRecordEndedReason,
@@ -182,8 +183,8 @@ class MembershipRecordCreateSchema(Schema):
     full_name: str = Field(..., min_length=1, max_length=_FULL_NAME_MAX)
     email: EmailStr | None = None
     tier_id: UUID
-    valid_from: AwareDatetime
-    valid_until: AwareDatetime | None = None
+    valid_from: OffsetBoundedDatetime
+    valid_until: OffsetBoundedDatetime | None = None
 
     @field_validator("full_name")
     @classmethod
@@ -197,8 +198,8 @@ class MembershipRecordUpdateSchema(Schema):
     full_name: str | None = Field(default=None, max_length=_FULL_NAME_MAX)
     email: EmailStr | None = None
     tier_id: UUID | None = None
-    valid_from: AwareDatetime | None = None
-    valid_until: AwareDatetime | None = None
+    valid_from: OffsetBoundedDatetime | None = None
+    valid_until: OffsetBoundedDatetime | None = None
 
     @field_validator("full_name", "tier_id", "valid_from")
     @classmethod
@@ -217,7 +218,7 @@ class MembershipRecordEndSchema(Schema):
     """End a register entry."""
 
     reason: MembershipRecordEndedReason
-    valid_until: AwareDatetime | None = None
+    valid_until: OffsetBoundedDatetime | None = None
 
     @field_validator("reason")
     @classmethod

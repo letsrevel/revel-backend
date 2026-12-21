@@ -7,7 +7,7 @@ from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, EmailStr, Field, StringConstraints
 
 from accounts.schema import MinimalRevelUserSchema
-from common.schema import OneToOneFiftyString
+from common.schema import OffsetBoundedDatetime, OneToOneFiftyString
 from events import models
 
 from .event import EventInListSchema
@@ -201,8 +201,10 @@ class EventTokenBaseSchema(Schema):
 
 
 class EventTokenCreateSchema(EventTokenBaseSchema):
-    duration: int = 24 * 60
+    duration: int = Field(
+        default=24 * 60, ge=0, le=10 * 365 * 24 * 60, description="Minutes until expiry (max 10 years); 0 = never."
+    )
 
 
 class EventTokenUpdateSchema(EventTokenBaseSchema):
-    expires_at: AwareDatetime | None = None
+    expires_at: OffsetBoundedDatetime | None = None

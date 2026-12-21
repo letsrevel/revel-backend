@@ -7,6 +7,7 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import AwareDatetime, Field, model_validator
 
+from common.schema import OffsetBoundedDatetime
 from events.models.mixins import ResourceVisibility
 from polls.models import Poll
 from questionnaires import schema as questionnaires_schema
@@ -39,7 +40,7 @@ class PollCreateSchema(questionnaires_schema.QuestionnaireCreateSchema):
     staff_anonymous: bool = True
     public_anonymous: bool = True
     allow_vote_changes: bool = False
-    closes_at: AwareDatetime | None = None
+    closes_at: OffsetBoundedDatetime | None = None
 
 
 class PollUpdateSchema(Schema):
@@ -66,7 +67,7 @@ class PollUpdateSchema(Schema):
     vote_membership_tier_ids: list[UUID] | None = None
     result_membership_tier_ids: list[UUID] | None = None
     allow_vote_changes: bool | None = None
-    closes_at: AwareDatetime | None = None
+    closes_at: OffsetBoundedDatetime | None = None
     event_id: UUID | None = None
 
     @model_validator(mode="after")
@@ -113,7 +114,7 @@ class PollDuplicateSchema(Schema):
 class PollReopenSchema(Schema):
     """Reopen a closed poll, optionally setting or clearing the ``closes_at`` deadline."""
 
-    closes_at: AwareDatetime | None = None
+    closes_at: OffsetBoundedDatetime | None = None
     clear_closes_at: bool = False
 
     @model_validator(mode="after")

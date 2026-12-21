@@ -116,6 +116,23 @@ class RefundPolicyInput(RefundPolicy):
                 )
         return self
 
+    @model_validator(mode="after")
+    def _validate_bounded_brackets(self) -> t.Self:
+        """Refuse a bracket further out than ``MAX_CANCELLATION_DEADLINE_MINUTES`` (#1949).
+
+        A huge value would overflow the date maths of the cancellation preview. The hours mirror is
+        ``minutes // 60``, so one check on minutes covers a legacy hours-only value too.
+
+        Raises:
+            ValueError: if a bracket is more than ten years before the event.
+        """
+        if any(tier.minutes_before_event > MAX_CANCELLATION_DEADLINE_MINUTES for tier in self.tiers):
+            raise ValueError(
+                f"minutes_before_event must be at most {MAX_CANCELLATION_DEADLINE_MINUTES} "
+                f"({MAX_CANCELLATION_DEADLINE_MINUTES // 60} hours)"
+            )
+        return self
+
 
 def effective_cancellation_deadline_minutes(minutes: int | None, hours: int | None) -> int | None:
     """Return the self-cancellation deadline in minutes.
