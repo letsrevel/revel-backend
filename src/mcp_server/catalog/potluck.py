@@ -49,8 +49,8 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
     read(
         "list_attendee_potluck_items",
         "List potluck items (attendee)",
-        f"List the potluck items of an event you attend. It says if an item is taken and if you hold it, never who "
-        f"else holds it. {ATTENDEE_EVENT}",
+        "List the potluck items of an event you can see. It says if an item is taken and if you hold it, never who "
+        "else holds it. `event_id` is from list_my_events.",
         "list_potluck_items_as_attendee",
         drop=DROP_NOTE,
     ),

@@ -142,6 +142,9 @@ def handle_potluck_item_delete(sender: type[PotluckItem], instance: PotluckItem,
     event = instance.event
 
     def send_notifications() -> None:
+        # An event delete cascades to its items: the event is gone at commit, so no per-item notice goes out.
+        if not Event.objects.filter(pk=instance.event_id).exists():
+            return
         eligible_users = get_eligible_users_for_event_notification(event, NotificationType.POTLUCK_ITEM_DELETED)
 
         for user in eligible_users:

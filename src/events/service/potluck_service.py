@@ -55,7 +55,8 @@ def claim_potluck_item(potluck_item: PotluckItem, user: RevelUser) -> PotluckIte
         PotluckItemAlreadyClaimedError: If another user holds the item
     """
     with transaction.atomic():
-        locked = PotluckItem.objects.select_for_update().get(pk=potluck_item.pk)
+        # 404, not a 500, when the item was deleted after the caller looked it up.
+        locked = get_object_or_404(PotluckItem.objects.select_for_update(), pk=potluck_item.pk)
         if locked.assignee_id is not None and locked.assignee_id != user.id:
             raise PotluckItemAlreadyClaimedError
         locked.assignee = user
