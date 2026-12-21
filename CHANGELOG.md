@@ -11,7 +11,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- Demo: one realistic organization for each of nine kinds of organizer (LARP, tantra studio, sex-positive community, queer collective, cultural association, theatre, conference, comedy club, event hall). The new command `bootstrap_demo_personas` creates them, only with `DEMO_MODE` on. `bootstrap` and `reset_events` run it too (#1980).
+- Demo: one realistic organization for each of nine kinds of organizer (LARP, tantra studio, sex-positive community, queer collective, cultural association, theatre, conference, comedy club, event hall) (#1980).
+  - The new command `bootstrap_demo_personas` creates them, only with `DEMO_MODE` on.
+  - `bootstrap` and `reset_events` run it too.
 
 ## [3.28.1] - 2026-12-21
 

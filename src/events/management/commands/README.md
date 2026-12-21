@@ -368,7 +368,7 @@ All users have the password: `password123`
 
 `bootstrap_demo_personas` seeds one organization for each kind of organizer that sales talks to. The code is in `demo_persona_helpers/`.
 
-All accounts have the password `password123`.
+New accounts get the password `password123`. An account that already exists keeps its own password.
 
 | Key and tag | Owner account | Organization | Slug | Shows |
 |---|---|---|---|---|
@@ -670,10 +670,7 @@ This deletes all organizations and all users except `@letsrevel.io` ones, then r
 **Requirements:** Only works when `DEMO_MODE=True` in settings.
 
 ### Option 2: Manual Cleanup
-To remove the `bootstrap_events` and persona data manually:
-- Delete all events from the two main organizations and the persona organizations
-- Delete these organizations
-- Delete all users with @example.com emails
+Not recommended. Recurring series, series passes and memberships protect their related rows, so a delete by hand fails. Use `reset_events`, which removes the rows in the correct order.
 
 ### Option 3: Fresh Database
 Simply reset your database and run migrations again.

@@ -40,12 +40,12 @@ from ..demo_video_helpers.base import (
     upsert_choice_question,
     upsert_event,
     upsert_free_text_question,
-    upsert_organization,
     upsert_questionnaire,
     upsert_rsvp,
     upsert_section,
     upsert_submission,
     upsert_ticket_tier,
+    vienna,
 )
 
 VIENNA_TZ = ZoneInfo("Europe/Vienna")
@@ -163,17 +163,19 @@ def seed_organization(
 
     ``city`` defaults to Vienna.
     """
-    organization = upsert_organization(
+    # Create, not upsert: an organization that someone else made with this slug must never change hands.
+    organization = events_models.Organization.objects.create(
         name=name,
         slug=slug,
         owner=owner,
         description=description,
+        visibility=events_models.Organization.Visibility.PUBLIC,
+        city=city or vienna(),
         address=address,
+        accept_membership_requests=True,
         contact_email=contact_email or f"hello@{slug}.example.com",
+        contact_email_verified=True,
     )
-    if city:
-        organization.city = city
-        organization.save(update_fields=["city"])
     organization.add_tags(key, *tags)
     return organization
 

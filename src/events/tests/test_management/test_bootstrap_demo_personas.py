@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -163,6 +164,18 @@ def test_leaves_existing_rows_alone() -> None:
     assert not org.members.exists()
     guest.notification_preferences.refresh_from_db()
     assert guest.notification_preferences.enabled_channels == channels
+
+
+def test_never_takes_over_an_organization_with_a_persona_slug() -> None:
+    """The write itself refuses: an organization can appear after the command's own existence check."""
+    owner = RevelUser.objects.create_user(username="other@example.com", email="other@example.com", password="pass")
+    org = Organization.objects.create(name="Someone Else", slug=PERSONAS[0].org_slug, owner=owner)
+
+    with pytest.raises(ValidationError):
+        PERSONAS[0].seed()
+
+    org.refresh_from_db()
+    assert (org.owner, org.name) == (owner, "Someone Else")
 
 
 def test_users_tiers_and_counters_are_consistent() -> None:
