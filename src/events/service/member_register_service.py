@@ -227,14 +227,19 @@ def mirror_member(member: OrganizationMember) -> None:
             close_standard_record(locked.organization_id, locked.user_id, reason=reason)
 
 
-def reopen_for_tier_deletion(tier: MembershipTier) -> int:
+def reopen_for_tier_deletion(tier: MembershipTier, *, nowait: bool = False) -> int:
     """Close-and-reopen every open STANDARD record at ``tier`` without a tier.
 
-    Deleting a tier SET_NULLs ``OrganizationMember.tier`` with a bulk UPDATE (no signals), so
-    the mirror never sees it. Call inside the same ``transaction.atomic()`` as ``tier.delete()``.
+    Deleting a tier SET_NULLs ``OrganizationMember.tier`` and ``MembershipRecord.tier`` with bulk UPDATEs (no
+    signals), so the mirror never sees it. Call inside the same ``transaction.atomic()`` as ``tier.delete()``.
+
+    It locks the members at the tier, then every record at the tier (pk order): the cascade updates closed
+    records too, so it must not wait for them later. Only the open, unmerged STANDARD records are reopened.
 
     Args:
         tier: The tier about to be deleted.
+        nowait: Fail with a lock-not-available ``OperationalError`` instead of waiting for a lock. The delete
+            runs it again after it locks the tier row, and then it must never wait (#1841).
 
     Returns:
         The number of records re-opened.
@@ -242,12 +247,22 @@ def reopen_for_tier_deletion(tier: MembershipTier) -> int:
     count = 0
     with transaction.atomic():
         # Lock the affected member rows first: same member -> record order as mirror_member.
-        list(OrganizationMember.objects.select_for_update(of=("self",)).filter(tier=tier).order_by("pk"))
+        list(
+            OrganizationMember.objects.select_for_update(nowait=nowait, of=("self",))
+            .filter(tier=tier)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        list(
+            MembershipRecord.objects.select_for_update(nowait=nowait)
+            .filter(tier=tier)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
         records = list(
             MembershipRecord.objects.open()
             .unmerged()
             .filter(tier=tier, kind=MembershipRecord.Kind.STANDARD)
-            .select_for_update()
             .order_by("pk")
         )
         now = timezone.now()

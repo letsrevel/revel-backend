@@ -1,19 +1,39 @@
 """The Django admin names the ticket tiers that a membership tier delete pauses (#1823)."""
 
+import html
 import re
 import typing as t
+from decimal import Decimal
 
 import pytest
 from django.contrib import admin
+from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.db import connection
 from django.test import RequestFactory
+from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from accounts.models import RevelUser
 from events.admin.organization import MembershipTierAdmin
-from events.models import Event, MembershipRecord, MembershipTier, Organization, OrganizationMember, TicketTier
+from events.models import (
+    Event,
+    MembershipRecord,
+    MembershipSubscription,
+    MembershipSubscriptionPlan,
+    MembershipTier,
+    Organization,
+    OrganizationMember,
+    OrganizationMembershipRequest,
+    TicketTier,
+)
+from events.service.organization_service.membership_tier_delete import (
+    TIER_HAS_APPLICATIONS_MESSAGE,
+    TIER_HAS_SUBSCRIPTIONS_MESSAGE,
+    refused_membership_tiers,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -110,3 +130,164 @@ def test_admin_bulk_delete_locks_every_linked_ticket_tier_before_the_first_tier_
     gold_tt.refresh_from_db()
     silver_tt.refresh_from_db()
     assert gold_tt.sales_paused and silver_tt.sales_paused
+
+
+# --- The delete page and the bulk action refuse a tier that the service refuses (#1840) ---
+
+
+@pytest.fixture(autouse=True)
+def plain_static_storage(settings: t.Any) -> None:
+    """Admin pages render static URLs; the hashed manifest storage has no manifest in tests."""
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+
+
+@pytest.fixture
+def admin_client(superuser: RevelUser) -> Client:
+    client = Client()
+    client.force_login(superuser)
+    return client
+
+
+def _plan(tier: MembershipTier, name: str = "Monthly") -> MembershipSubscriptionPlan:
+    return MembershipSubscriptionPlan.objects.create(
+        tier=tier,
+        name=name,
+        price=Decimal("10.00"),
+        currency="EUR",
+        period_unit=MembershipSubscriptionPlan.PeriodUnit.MONTH,
+        period_count=1,
+    )
+
+
+def _application(
+    organization: Organization,
+    user: RevelUser,
+    tier: MembershipTier | None = None,
+    plan: MembershipSubscriptionPlan | None = None,
+) -> OrganizationMembershipRequest:
+    return OrganizationMembershipRequest.objects.create(organization=organization, user=user, tier=tier, plan=plan)
+
+
+def _subscription(
+    organization: Organization,
+    user: RevelUser,
+    plan: MembershipSubscriptionPlan,
+    pending_plan: MembershipSubscriptionPlan | None = None,
+) -> MembershipSubscription:
+    return MembershipSubscription.objects.create(
+        user=user, organization=organization, plan=plan, pending_plan=pending_plan
+    )
+
+
+def _bulk_delete(client: Client, *tiers: MembershipTier) -> t.Any:
+    return client.post(
+        reverse("admin:events_membershiptier_changelist"),
+        {"action": "delete_selected", "_selected_action": [str(tier.pk) for tier in tiers], "post": "yes"},
+        follow=True,
+    )
+
+
+def _deletion_logs() -> int:
+    return LogEntry.objects.filter(action_flag=DELETION).count()
+
+
+def _messages(response: t.Any) -> list[str]:
+    return [str(m) for m in response.context["messages"]]
+
+
+def test_bulk_delete_with_a_tier_that_has_applications_refuses_the_whole_selection(
+    admin_client: Client, organization: Organization, member_user: RevelUser
+) -> None:
+    free = MembershipTier.objects.create(organization=organization, name="Free")
+    applied = MembershipTier.objects.create(organization=organization, name="Applied")
+    _application(organization, member_user, tier=applied)
+
+    response = _bulk_delete(admin_client, free, applied)
+
+    page = html.unescape(response.content.decode())
+    assert str(TIER_HAS_APPLICATIONS_MESSAGE) in page
+    assert str(applied) in page
+    assert MembershipTier.objects.filter(pk__in=[free.pk, applied.pk]).count() == 2
+    assert _deletion_logs() == 0
+    assert not any("Successfully deleted" in m for m in _messages(response))
+
+
+def test_bulk_delete_with_a_tier_that_has_subscriptions_refuses_the_whole_selection(
+    admin_client: Client, organization: Organization, member_user: RevelUser
+) -> None:
+    free = MembershipTier.objects.create(organization=organization, name="Free")
+    paid = MembershipTier.objects.create(organization=organization, name="Paid")
+    _subscription(organization, member_user, _plan(paid))
+
+    response = _bulk_delete(admin_client, free, paid)
+
+    page = html.unescape(response.content.decode())
+    assert str(TIER_HAS_SUBSCRIPTIONS_MESSAGE) in page
+    assert str(paid) in page
+    assert MembershipTier.objects.filter(pk__in=[free.pk, paid.pk]).count() == 2
+    assert _deletion_logs() == 0
+    assert not any("Successfully deleted" in m for m in _messages(response))
+
+
+def test_bulk_delete_of_deletable_tiers_deletes_logs_and_reports_them(
+    admin_client: Client, organization: Organization
+) -> None:
+    first = MembershipTier.objects.create(organization=organization, name="First")
+    second = MembershipTier.objects.create(organization=organization, name="Second")
+
+    response = _bulk_delete(admin_client, first, second)
+
+    assert not MembershipTier.objects.filter(pk__in=[first.pk, second.pk]).exists()
+    assert _deletion_logs() == 2
+    assert any("Successfully deleted 2" in m for m in _messages(response))
+
+
+def test_delete_view_lists_a_refused_tier_as_protected(
+    admin_client: Client, organization: Organization, member_user: RevelUser
+) -> None:
+    applied = MembershipTier.objects.create(organization=organization, name="Applied")
+    _application(organization, member_user, tier=applied)
+
+    response = admin_client.post(reverse("admin:events_membershiptier_delete", args=[applied.pk]), {"post": "yes"})
+
+    assert response.status_code == 200
+    assert str(TIER_HAS_APPLICATIONS_MESSAGE) in html.unescape(response.content.decode())
+    assert MembershipTier.objects.filter(pk=applied.pk).exists()
+    assert _deletion_logs() == 0
+
+
+def test_refused_membership_tiers_names_each_refusal(
+    organization: Organization, member_user: RevelUser, revel_user_factory: t.Any
+) -> None:
+    clean = MembershipTier.objects.create(organization=organization, name="Clean")
+    applied = MembershipTier.objects.create(organization=organization, name="Applied")
+    plan_applied = MembershipTier.objects.create(organization=organization, name="Plan applied")
+    subscribed = MembershipTier.objects.create(organization=organization, name="Subscribed")
+    pending = MembershipTier.objects.create(organization=organization, name="Pending")
+    both = MembershipTier.objects.create(organization=organization, name="Both")
+    _application(organization, member_user, tier=applied)
+    _application(organization, member_user, plan=_plan(plan_applied))
+    _subscription(organization, revel_user_factory(), _plan(subscribed))
+    _subscription(organization, revel_user_factory(), _plan(clean, "Other"), pending_plan=_plan(pending))
+    _application(organization, member_user, tier=both)
+    _subscription(organization, revel_user_factory(), _plan(both))
+
+    tiers = list(MembershipTier.objects.filter(organization=organization))
+    with CaptureQueriesContext(connection) as ctx:
+        refused = refused_membership_tiers(tiers)
+
+    assert len(ctx.captured_queries) == 2
+    applications, subscriptions = str(TIER_HAS_APPLICATIONS_MESSAGE), str(TIER_HAS_SUBSCRIPTIONS_MESSAGE)
+    # The pending plan sits on the "clean" tier's subscription: that tier is refused too (its plan is subscribed).
+    assert {tier.name: message for tier, message in refused.items()} == {
+        "Applied": applications,
+        "Plan applied": applications,
+        "Subscribed": subscriptions,
+        "Pending": subscriptions,
+        "Clean": subscriptions,
+        "Both": applications,
+    }
+    assert refused_membership_tiers(MembershipTier.objects.none()) == {}

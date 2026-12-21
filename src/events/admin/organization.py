@@ -666,26 +666,46 @@ class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[mi
     def member_count(self, obj: models.MembershipTier) -> int:
         return t.cast(int, getattr(obj, "_member_count", 0))
 
+    def get_deleted_objects(
+        self, objs: t.Sequence[models.MembershipTier] | QuerySet[models.MembershipTier], request: HttpRequest
+    ) -> tuple[list[t.Any], dict[str, int], set[str], list[str]]:
+        """List a tier that the service refuses as protected: the delete page and the bulk action refuse it (#1840)."""
+        deleted, counts, perms_needed, protected = super().get_deleted_objects(objs, request)
+        refused = membership_service.refused_membership_tiers(list(objs))
+        return deleted, counts, perms_needed, [*protected, *(f"{tier}: {message}" for tier, message in refused.items())]
+
     # Deleting a tier SET_NULLs members with a signal-less bulk UPDATE, so the register must be
     # re-pointed by the service; the stock admin delete would bypass it (#1318).
     def delete_model(self, request: HttpRequest, obj: models.MembershipTier) -> None:
+        self._delete_tier(request, obj, nowait=False)
+
+    def _delete_tier(self, request: HttpRequest, obj: models.MembershipTier, *, nowait: bool) -> None:
         try:
-            paused = membership_service.delete_membership_tier(obj)
+            result = membership_service.delete_membership_tier(obj, nowait=nowait)
         except MembershipTierInUseError as exc:
+            # ponytail: a refusal that only appears after get_deleted_objects (a subscription created meanwhile)
+            # still gets Django's log entry and "deleted" count; fixing that needs a replacement delete action (#1840).
             self.message_user(request, str(exc), messages.ERROR)
             return
-        if paused:
+        if result.paused_ticket_tiers:
             # The ticket tiers that were restricted only to this tier are paused, not opened to everyone (#1823).
-            names = ", ".join(f"{tier.event.name}: {tier.name}" for tier in paused)
+            names = ", ".join(f"{tier.event.name}: {tier.name}" for tier in result.paused_ticket_tiers)
             self.message_user(
                 request, f"Sales paused for ticket tiers restricted only to {obj.name}: {names}", messages.WARNING
             )
+        if result.narrowed:
+            # Polls limited only to this tier are staff-only now, not open to every member (#1838).
+            names = ", ".join(f"{row.name} ({row.detail})" for row in result.narrowed)
+            self.message_user(
+                request, f"Polls limited only to {obj.name} are staff-only now: {names}", messages.WARNING
+            )
 
     def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.MembershipTier]) -> None:
-        # All deletes run in one transaction: lock the rows of the whole selection first (#1823).
+        # All deletes run in one transaction: lock the rows of the whole selection first (#1823). Each run then holds
+        # the earlier tier rows, so it must never wait for a lock (#1841).
         membership_service.lock_membership_tiers_for_bulk_delete(queryset)
         for tier in queryset:
-            self.delete_model(request, tier)
+            self._delete_tier(request, tier, nowait=True)
 
 
 @admin.register(models.OrganizationStaff)

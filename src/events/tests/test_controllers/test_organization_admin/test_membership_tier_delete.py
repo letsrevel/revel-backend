@@ -24,6 +24,7 @@ from events.models import (
     OrganizationMembershipRequest,
     TicketTier,
 )
+from events.models.mixins import ResourceVisibility
 from events.service import organization_service
 from events.service.subscription import lifecycle as subscription_lifecycle
 from events.service.subscription import plans as subscription_plans
@@ -192,7 +193,7 @@ def test_delete_service_returns_sole_restricted_tiers(
     _ticket_tier(event, "Shared", tier, other)
     _ticket_tier(event, "Open")
 
-    result = organization_service.delete_membership_tier(tier)
+    result = organization_service.delete_membership_tier(tier).paused_ticket_tiers
 
     assert {tt.pk for tt in result} == {sole.pk, already_paused.pk}
     assert all(tt.sales_paused for tt in result)
@@ -220,29 +221,39 @@ def test_delete_blocked_by_protected_row_does_not_pause_ticket_tier(
 def test_delete_lock_order_ticket_tier_before_membership_tier(
     organization: Organization, tier: MembershipTier, event: Event
 ) -> None:
-    """The ticket tier rows lock first, the membership tier row last (#1823)."""
+    """Lock order: ticket tiers, polls, members, records, the tier row; then NOWAIT members, records, plans (#1841)."""
+    from polls.models import Poll
+    from questionnaires.models import Questionnaire
+
     _ticket_tier(event, "Members only", tier)
+    questionnaire = Questionnaire.objects.create(name="Poll Q")
+    poll = Poll.objects.create(
+        questionnaire=questionnaire, organization=organization, vote_visibility=ResourceVisibility.MEMBERS_ONLY
+    )
+    poll.vote_membership_tiers.set([tier])
 
     with CaptureQueriesContext(connection) as ctx:
         organization_service.delete_membership_tier(tier)
 
-    sqls = [q["sql"] for q in ctx.captured_queries]
+    locks = [q["sql"] for q in ctx.captured_queries if re.search(r"FOR (NO KEY )?UPDATE", q["sql"])]
 
-    def first(*needles: str) -> int:
-        return next(i for i, sql in enumerate(sqls) if all(n in sql for n in needles))
+    def lock_of(table: str) -> list[int]:
+        return [i for i, sql in enumerate(locks) if re.search(rf'^SELECT .* FROM "{table}"', sql)]
 
-    ticket_lock = first("FOR NO KEY UPDATE", '"events_tickettier"')
-    tier_lock = first("FOR UPDATE", '"events_membershiptier"')
-    assert ticket_lock < tier_lock
-    reopen_tables: set[str] = set()
-    for i, sql in enumerate(sqls):
-        # Reopen queries (member and record locks) all run before the tier row lock, in pk order.
-        for table in ('"events_organizationmember"', '"events_membershiprecord"'):
-            if "FOR UPDATE" in sql and f"FROM {table}" in sql:
-                assert ticket_lock < i < tier_lock
-                assert re.search(r'ORDER BY "\w+"\."id" ASC FOR UPDATE', sql), sql
-                reopen_tables.add(table)
-    assert reopen_tables == {'"events_organizationmember"', '"events_membershiprecord"'}
+    ticket, polls_, tier_row = lock_of("events_tickettier"), lock_of("polls_poll"), lock_of("events_membershiptier")
+    members, records = lock_of("events_organizationmember"), lock_of("events_membershiprecord")
+    plans = lock_of("events_membershipsubscriptionplan")
+    assert len(ticket) == len(polls_) == len(tier_row) == len(plans) == 1
+    assert len(members) == len(records) == 2
+    assert ticket[0] < polls_[0] < members[0] < records[0] < tier_row[0] < members[1] < records[1] < plans[0]
+    assert "FOR NO KEY UPDATE" in locks[ticket[0]] and "FOR NO KEY UPDATE" in locks[polls_[0]]
+    for i in (*ticket, *polls_, *members, *records, *plans):
+        assert re.search(r"ORDER BY (1|\S+\.\"id\") ASC FOR", locks[i]), locks[i]
+    # From the tier row lock on, the delete never waits.
+    for i in (members[1], records[1], plans[0]):
+        assert "NOWAIT" in locks[i], locks[i]
+    for i in (ticket[0], polls_[0], members[0], records[0], tier_row[0]):
+        assert "NOWAIT" not in locks[i], locks[i]
 
 
 def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
@@ -256,9 +267,10 @@ def test_delete_refuses_when_a_ticket_tier_is_linked_during_the_delete(
     original = member_register_service.reopen_for_tier_deletion
     late: list[TicketTier] = []
 
-    def link_late(t_: MembershipTier) -> int:
-        late.append(_ticket_tier(event, "Linked late", t_))
-        return original(t_)
+    def link_late(t_: MembershipTier, *, nowait: bool = False) -> int:
+        if not late:  # The first register pass only: the link appears between the first read and the tier lock.
+            late.append(_ticket_tier(event, "Linked late", t_))
+        return original(t_, nowait=nowait)
 
     with (
         patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=link_late),
@@ -284,14 +296,14 @@ def test_delete_does_not_pause_a_ticket_tier_unlinked_during_the_delete(
     moved = _ticket_tier(event, "Moved", tier)
     original = member_register_service.reopen_for_tier_deletion
 
-    def move_link(t_: MembershipTier) -> int:
+    def move_link(t_: MembershipTier, *, nowait: bool = False) -> int:
         # An organizer edit that held the ticket tier before the delete's first read, and replaced the restriction,
         # commits while the delete waits for that row.
         moved.restricted_to_membership_tiers.set([other])
-        return original(t_)
+        return original(t_, nowait=nowait)
 
     with patch.object(member_register_service, "reopen_for_tier_deletion", side_effect=move_link):
-        paused = organization_service.delete_membership_tier(tier)
+        paused = organization_service.delete_membership_tier(tier).paused_ticket_tiers
 
     assert paused == []
     moved.refresh_from_db()
