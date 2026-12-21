@@ -288,6 +288,7 @@ class RootPermission(BasePermission):
 | `CanDuplicateEvent()` | `"create_event"` | `Event` | Checks `create_event` via the event's organization |
 | `ManagePotluckPermission()` | `"manage_potluck"` | `PotluckItem` | Item creator, org owner, or staff with `manage_potluck` |
 | `PotluckItemPermission(action)` | Configurable | `Event` | Owner, staff, or attendee (with special `potluck_open` check) |
+| `AttendeePotluckPermission(action)` | Configurable | `Event` | Attendee rules only, for the `me:potluck` `attendee-*` routes: an attending ticket or YES RSVP (owner/staff count as entitled), and create needs `potluck_open` for everyone (#1911) |
 | `CanPurchaseTicket()` | `"can_purchase"` | `TicketTier` | Checks pause, sale window + `purchasable_by` eligibility |
 
 ### Common Permission Check Pattern
