@@ -166,12 +166,18 @@ def test_unsupported_protocol_header_is_logged_bounded(mcp: McpClient) -> None:
 
 
 @pytest.mark.parametrize("header", ["1999-01-01", "2026-07-28", "garbage"])
-def test_initialize_negotiates_despite_an_unsupported_protocol_header(mcp: McpClient, header: str) -> None:
-    """The header cannot refuse `initialize`: the version is negotiated in the body (MCP lifecycle)."""
-    message = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}}
+@pytest.mark.parametrize(
+    ("asked", "expected"),
+    [("2026-07-28", "2025-11-25"), ("2025-03-26", "2025-03-26"), ("2024-11-05", "2024-11-05")],
+)
+def test_initialize_negotiates_despite_an_unsupported_protocol_header(
+    mcp: McpClient, header: str, asked: str, expected: str
+) -> None:
+    """The header cannot refuse `initialize`: the body version is negotiated (echoed if supported, else latest)."""
+    message = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": asked}}
     response = mcp.raw(message, HTTP_MCP_PROTOCOL_VERSION=header)
     assert response.status_code == 200
-    assert response.json()["result"]["protocolVersion"] == "2025-11-25"
+    assert response.json()["result"]["protocolVersion"] == expected
 
 
 def test_invalid_tool_arguments_are_a_tool_result_not_a_protocol_error(mcp: McpClient) -> None:
