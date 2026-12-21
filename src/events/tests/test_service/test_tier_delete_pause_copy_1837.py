@@ -177,3 +177,53 @@ def test_a_save_that_does_not_write_the_pause_keeps_the_marker(
     members_tier.refresh_from_db()
     assert members_tier.sales_paused is True
     assert members_tier.paused_by_tier_delete is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_tier_delete_committed_during_the_copy_never_gives_an_open_unrestricted_copy(
+    source_event: Event, members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """The copy reads the pause state and the restriction set in one statement (#1837, review finding).
+
+    ``transaction=True``: the delete must commit on its own connection in the middle of the copy, as in production.
+    It commits right before the first separate query on the restriction table (the default manager's prefetch).
+    Before the fix the copy took ``sales_paused=False`` from the tier query and the emptied set from that later
+    query, and committed a tier on sale to every member. Now both come from the tier query: the copy links the
+    deleted tier and its foreign key fails at commit, so nothing is written.
+    """
+    import threading
+
+    from django.db import IntegrityError, connection
+
+    errors: list[BaseException] = []
+    fired: list[bool] = []
+
+    def delete_in_another_connection() -> None:
+        try:
+            organization_service.delete_membership_tier(membership_tier)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion below
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    def commit_delete_first(execute: t.Any, sql: str, params: t.Any, many: bool, context: t.Any) -> t.Any:
+        separate_read = "restricted_to_membership_tiers" in sql and "ARRAY_AGG" not in sql.upper()
+        if not fired and sql.lstrip().upper().startswith("SELECT") and separate_read:
+            fired.append(True)
+            thread = threading.Thread(target=delete_in_another_connection)
+            thread.start()
+            thread.join(timeout=30)
+            assert not thread.is_alive(), "the delete hung"
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(commit_delete_first):
+        try:
+            _duplicate(source_event, "Copy")
+        except IntegrityError:
+            pass  # the copy linked the deleted tier and its commit failed: nothing written
+
+    assert fired, "the delete never ran inside the copy"
+    assert errors == []
+    assert not MembershipTier.objects.filter(name=membership_tier.name).exists()
+    for copy in TicketTier.objects.filter(event__name="Copy"):  # a written copy must not sell to every member
+        assert copy.sales_paused or copy.restricted_to_membership_tiers.exists()

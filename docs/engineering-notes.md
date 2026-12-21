@@ -357,6 +357,10 @@ never waits for a lock: a busy row (55P03) gives the 409 retry. A waiting second
 with a member reactivation at the tier that holds the member row and needs the tier row at commit. The plans are
 locked for the same reason: a checkout holds a plan row and needs the tier row at commit. After the tier lock the
 delete reads the ticket tier and poll links again; a link that committed after the first read gives the 409 retry.
+The copy paths must not pair an old state with an emptied tier set: `duplicate_event` reads each tier's pause
+flags and its membership tier ids in one statement (`ArrayAgg`), and `duplicate_poll` reads the template poll under
+its row lock (`FOR NO KEY UPDATE`), which the delete takes before it narrows the poll. A copy that links a tier
+deleted meanwhile fails its foreign key at commit and writes nothing.
 The cascade's `SET_NULL` is a predicate `UPDATE ... WHERE tier_id IN (...)`, so it does not overwrite a member that
 a writer moved away meanwhile; keep it that way (never evaluate `tier.members` into the collector).
 

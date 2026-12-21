@@ -4,6 +4,7 @@ import typing as t
 from datetime import datetime
 from decimal import Decimal
 
+from django.contrib.postgres.aggregates import ArrayAgg
 from django.db import transaction
 from django.http import Http404
 from django.utils.translation import gettext_lazy as _
@@ -178,7 +179,19 @@ def duplicate_event(
     # The copy links the venue of the event and the venue and sector of each tier. A delete of one of them at the
     # same moment would fail the copy at commit (500). Lock them now, after the Event lock and before the writes
     # (lock order Event -> VenueSector -> Venue); a row that is gone answers 409 (#1858).
-    tiers = list(template_event.ticket_tiers.all()) if template_event.requires_ticket else []
+    # One statement for the tier rows and their membership tier sets, so both come from one snapshot: a membership
+    # tier delete that commits during the copy cannot pair a pre-delete pause state with a post-delete empty
+    # restriction set (#1837). A copy that links a tier deleted meanwhile fails its foreign key at commit.
+    tiers = (
+        list(
+            template_event.ticket_tiers.annotate(
+                restricted_ids=ArrayAgg("restricted_to_membership_tiers", distinct=True, default=[]),
+                excluded_ids=ArrayAgg("excluded_membership_tiers", distinct=True, default=[]),
+            )
+        )
+        if template_event.requires_ticket
+        else []
+    )
     if not venue_service.lock_venue_links(
         template_event.organization_id,
         venue_ids=[template_event.venue_id, *(tier.venue_id for tier in tiers)],
@@ -213,7 +226,7 @@ def duplicate_event(
 
 
 def _duplicate_ticket_tiers(
-    tiers: list[TicketTier],
+    tiers: t.Sequence[TicketTier],
     new_event: Event,
     shift_date: t.Callable[[datetime | None], datetime | None],
 ) -> None:
@@ -250,8 +263,9 @@ def _duplicate_ticket_tiers(
             copy_kwargs["price"] = Decimal("0.00")
 
         new_tier = TicketTier.objects.create(**copy_kwargs)
-        new_tier.restricted_to_membership_tiers.set(tier.restricted_to_membership_tiers.all())
-        new_tier.excluded_membership_tiers.set(tier.excluded_membership_tiers.all())
+        # The ids come from the same snapshot as the tier row (see duplicate_event).
+        new_tier.restricted_to_membership_tiers.set([pk for pk in getattr(tier, "restricted_ids") if pk is not None])
+        new_tier.excluded_membership_tiers.set([pk for pk in getattr(tier, "excluded_ids") if pk is not None])
 
 
 def _duplicate_potluck_items(template_event: Event, new_event: Event) -> None:

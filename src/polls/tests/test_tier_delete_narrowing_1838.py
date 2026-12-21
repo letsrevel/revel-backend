@@ -236,3 +236,22 @@ def test_admin_bulk_delete_narrows_the_poll_of_each_tier(superuser: RevelUser, o
     assert silver_poll.result_visibility == ResourceVisibility.STAFF_ONLY
     assert not MembershipTier.objects.filter(pk__in=[gold.pk, silver.pk]).exists()
     assert len(list(get_messages(request))) == 2
+
+
+def test_duplicating_a_stale_template_after_a_tier_delete_does_not_open_the_copy(organization: Organization) -> None:
+    """``duplicate_poll`` reads the template again under its lock (#1838, review finding).
+
+    The caller loaded the template before the tier delete committed; its tier sets are read later. Before the fix the
+    copy took MEMBERS_ONLY from the stale row and the emptied set from the later read: open to every member.
+    """
+    from polls.service import poll_service
+
+    tier = _tier(organization, "Gold")
+    template = _poll(organization, "Template", vote=(MEMBERS, [tier]))
+    stale = Poll.objects.get(pk=template.pk)  # loaded before the delete, no prefetch
+
+    organization_service.delete_membership_tier(tier)
+    copy = poll_service.duplicate_poll(stale, "Copy")
+
+    assert copy.vote_visibility == ResourceVisibility.STAFF_ONLY
+    assert list(copy.vote_membership_tiers.all()) == []

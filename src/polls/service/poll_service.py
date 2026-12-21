@@ -286,6 +286,12 @@ def duplicate_poll(
             PUBLIC or UNLISTED (would violate the
             ``poll_public_results_must_be_anonymous`` CheckConstraint).
     """
+    # Read the template under its row lock, with its tier sets after the lock: a membership tier delete takes this
+    # lock before it narrows the poll and drops the tier, so the copy never pairs an old visibility with an emptied
+    # tier set, which would open it to every member (#1838).
+    template = get_object_or_404(
+        Poll.objects.select_for_update(no_key=True, of=("self",)).select_related("questionnaire"), pk=template.pk
+    )
     resolved_public_anonymous = public_anonymous if public_anonymous is not None else template.public_anonymous
     resolved_staff_anonymous = staff_anonymous if staff_anonymous is not None else template.staff_anonymous
 
