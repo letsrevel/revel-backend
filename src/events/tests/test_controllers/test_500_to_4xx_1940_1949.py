@@ -134,8 +134,15 @@ def test_refund_amount_clamps_a_stored_bracket_like_the_preview() -> None:
     ) == Decimal("0")
 
 
-@pytest.mark.parametrize("schema_name", ["EventTokenCreateSchema", "OrganizationTokenCreateSchema"])
-def test_huge_token_duration_is_rejected(schema_name: str) -> None:
+@pytest.mark.parametrize(
+    ("schema_name", "grant_fields"),
+    [
+        ("EventTokenCreateSchema", {}),
+        # Valid grants, so only the duration can make the payload fail.
+        ("OrganizationTokenCreateSchema", {"grants_membership": False, "grants_staff_status": True}),
+    ],
+)
+def test_huge_token_duration_is_rejected(schema_name: str, grant_fields: dict[str, bool]) -> None:
     """A duration that overflows the expiry date maths is a 422, not an OverflowError 500."""
     from events.schema import EventTokenCreateSchema, OrganizationTokenCreateSchema
 
@@ -143,6 +150,7 @@ def test_huge_token_duration_is_rejected(schema_name: str) -> None:
         "EventTokenCreateSchema": EventTokenCreateSchema,
         "OrganizationTokenCreateSchema": OrganizationTokenCreateSchema,
     }[schema_name]
-    with pytest.raises(ValidationError):
-        schema_cls.model_validate({"duration": 10**13})
-    assert schema_cls.model_fields["duration"].default == 24 * 60
+    assert schema_cls.model_validate({**grant_fields, "duration": 60}).duration == 60
+    with pytest.raises(ValidationError) as exc_info:
+        schema_cls.model_validate({**grant_fields, "duration": 10**13})
+    assert [e["loc"] for e in exc_info.value.errors()] == [("duration",)]
