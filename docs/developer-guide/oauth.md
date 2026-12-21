@@ -343,7 +343,7 @@ any other `Origin` (a request without an `Origin` header passes). If a hosted cl
 
 How the MCP server behaves ([ADR-0022](../adr/0022-mcp-endpoint.md)):
 
-- Stateless JSON-RPC 2.0, protocol `2025-06-18` (`2025-03-26` and `2024-11-05` are also accepted), plain JSON responses: one message per
+- Stateless JSON-RPC 2.0, protocol `2025-11-25` (`2025-06-18`, `2025-03-26` and `2024-11-05` are also accepted; `2026-07-28`, which drops `initialize`, is not), plain JSON responses: one message per
   request (no batching, no SSE, `Mcp-Session-Id` ignored). `GET` gets `405`.
 - Only app tokens. A session JWT or an impersonation JWT gets `401`.
 - Each tool runs one REST route in process, with that route's scopes and permissions. A tool
