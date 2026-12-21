@@ -104,11 +104,11 @@ APP_TOKEN_CONTROLLERS: frozenset[str] = frozenset(
     }
 )
 
-# A floor, not an exact count, but a TIGHT one: 256 routes are switched today, and the smallest
+# A floor, not an exact count, but a TIGHT one: 269 routes are switched today (2026-12-21, #1911), and the smallest
 # switched controller has a single route, so slack here is slack in which a whole surface could
 # vanish silently (M4). It exists so the parametrized guards below can never assert nothing
 # (R-15); it is meant to be edited deliberately when routes are added or removed.
-MINIMUM_SCOPED_ROUTES = 250
+MINIMUM_SCOPED_ROUTES = 269
 
 # The ``RootPermission.action`` both owner-only permission classes bind. It is not a
 # ``PermissionKey``, so no scope maps to it and none ever should — "owner of the organization"
@@ -117,9 +117,9 @@ OWNER_ACTION = "is_owner"
 
 # HTTP methods that change state. A read scope must never be the sole gate on one of these: a
 # consent screen that says "See your profile, tickets, RSVPs, memberships, invoices and
-# payments" must not also buy the right to start a Stripe subscription (R-99). The registry has no attendee write scope
-# (``me:rsvp`` was dropped in v1 for gating nothing — R-125), so an attendee write that needs
-# one stays session-only until FOLLOWUPS #5's ``me:write`` lands.
+# payments" must not also buy the right to start a Stripe subscription (R-99). The only attendee write scope is
+# ``me:potluck`` (#1911), which gates the potluck ``attendee-*`` twins; any other attendee write
+# stays session-only until a scope of its own lands (``me:rsvp`` was dropped in v1 for gating nothing — R-125).
 UNSAFE_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Scopes whose NAME promises only reading. Derived from the ``:read`` naming convention rather

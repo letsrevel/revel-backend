@@ -277,6 +277,22 @@ class PotluckItemPermission(RootPermission):
         return user_may_hold_potluck_claims(obj.id, user.id, any_ticket=self.action == "unclaim_potluck_item")
 
 
+class AttendeePotluckPermission(RootPermission):
+    """The attendee potluck rules for app tokens (``me:potluck``, #1911), with no owner/staff shortcut.
+
+    Unlike ``PotluckItemPermission``, organization staff do not skip the ``potluck_open`` check on
+    create: an attendee scope must not buy staff powers. Entitlement is the shared
+    ``user_may_hold_potluck_claims`` (an attending ticket, a YES RSVP, or owner/staff).
+    """
+
+    def has_object_permission(self, request: HttpRequest, controller: ControllerBase, obj: models.Event) -> bool:
+        """Allow the action under the attendee rules."""
+        user = t.cast(RevelUser, request.user)
+        if self.action == "create_potluck_item" and not obj.potluck_open:
+            return False
+        return user_may_hold_potluck_claims(obj.id, user.id, any_ticket=self.action == "unclaim_potluck_item")
+
+
 class CanPurchaseTicket(RootPermission):
     def __init__(self) -> None:
         """Override init."""

@@ -64,8 +64,9 @@ EVENT_TOOLS: tuple[Tool, ...] = (
     read(
         "list_my_events",
         "List my events",
-        "List upcoming events of the organizations you own or staff, drafts included. Filter by `organization` "
-        "(an organization id from list_my_organizations), `search` or `include_past`. Read `id` for other tools.",
+        "List your upcoming events: those of the organizations you own or staff (drafts included) and those you "
+        "attend or are invited to. Filter by `organization` (an organization id from list_my_organizations), "
+        "`search` or `include_past`. Read `id` for other tools.",
         "dashboard_events",
     ),
     read(

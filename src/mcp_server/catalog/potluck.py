@@ -1,4 +1,8 @@
-"""Potluck tools. The list has no person fields; an edit is silent."""
+"""Potluck tools. The list has no person fields; an edit is silent.
+
+The attendee tools (``me:potluck``, #1911) act for the connected user only: no tool takes an assignee, so nobody can
+claim for another person.
+"""
 
 from mcp_server.catalog.base import EVENT, always, read, write
 from mcp_server.tool import Tool
@@ -8,6 +12,9 @@ from mcp_server.tool import Tool
 #: (owner decision via lead, 2026-12-09).
 DROP_NOTE = frozenset({"note"})
 ITEM = "`item_id` is the potluck item id from list_potluck_items."
+ATTENDEE_ITEM = "`item_id` is the potluck item id from list_attendee_potluck_items."
+#: An attendee tool works for an event the user attends; ``list_my_events`` lists those too.
+ATTENDEE_EVENT = "`event_id` is from list_my_events. Needs your attending ticket or YES RSVP."
 
 POTLUCK_TOOLS: tuple[Tool, ...] = (
     read(
@@ -20,12 +27,14 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
     write(
         "create_potluck_item",
         "Add a potluck item",
-        f"Add an item to the potluck list of an event. The item starts unclaimed: you cannot claim it. {EVENT}",
+        f"Add an item to the potluck list of an event as an organizer. The item starts unclaimed. To add an item and "
+        f"claim it for yourself, use add_and_claim_potluck_item. {EVENT}",
         "create_potluck_item_as_organizer",
         "POST",
         drop=DROP_NOTE,
         confirm=always(
-            "Adds a potluck item. Eligible people at the event get a notification, unless they turned it off."
+            "Adds a potluck item. If the potluck is open, eligible people at the event get a notification, unless they "
+            "turned it off."
         ),
     ),
     write(
@@ -36,5 +45,50 @@ POTLUCK_TOOLS: tuple[Tool, ...] = (
         "PUT",
         hidden=frozenset({"claim"}),
         drop=DROP_NOTE,
+    ),
+    read(
+        "list_attendee_potluck_items",
+        "List potluck items (attendee)",
+        f"List the potluck items of an event you attend. It says if an item is taken and if you hold it, never who "
+        f"else holds it. {ATTENDEE_EVENT}",
+        "list_potluck_items_as_attendee",
+        drop=DROP_NOTE,
+    ),
+    write(
+        "add_and_claim_potluck_item",
+        "Add a potluck item and claim it",
+        f"Add an item to the potluck list of an event you attend and claim it for yourself, the connected user. "
+        f"The potluck must be open. {ATTENDEE_EVENT}",
+        "create_potluck_item_as_attendee",
+        "POST",
+        fixed={"claim": True},
+        drop=DROP_NOTE,
+        confirm=always(
+            "Adds a potluck item that you will bring. Eligible people at the event get a notification, unless they "
+            "turned it off."
+        ),
+    ),
+    write(
+        "claim_potluck_item",
+        "Claim a potluck item",
+        f"Claim a potluck item for yourself, the connected user, so you bring it. It fails if someone else holds "
+        f"it. As in the app, you can claim while the potluck is closed. {ATTENDEE_EVENT} {ATTENDEE_ITEM}",
+        "claim_potluck_item_as_attendee",
+        "POST",
+        drop=DROP_NOTE,
+        confirm=always(
+            "Claims the item for you. Eligible people at the event get a notification, unless they turned it off."
+        ),
+    ),
+    write(
+        "unclaim_potluck_item",
+        "Release a potluck item",
+        f"Release a potluck item that you hold, so someone else can bring it. {ATTENDEE_EVENT} {ATTENDEE_ITEM}",
+        "unclaim_potluck_item_as_attendee",
+        "POST",
+        drop=DROP_NOTE,
+        confirm=always(
+            "Releases the item. Eligible people at the event get a notification, unless they turned it off."
+        ),
     ),
 )

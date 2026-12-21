@@ -167,6 +167,10 @@ class EventHasRSVPsError(Exception):
     """Raised when deleting an upcoming event would remove YES or MAYBE RSVPs (#1817)."""
 
 
+class PotluckItemAlreadyClaimedError(Exception):
+    """Raised when a user claims a potluck item that another user holds (#1829)."""
+
+
 class MembershipTierInUseError(Exception):
     """Raised when deleting a MembershipTier would drop protected membership applications or subscriptions."""
 

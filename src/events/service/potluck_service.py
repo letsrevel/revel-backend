@@ -4,9 +4,12 @@ import typing as t
 from uuid import UUID
 
 import structlog
+from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 
 from accounts.models import RevelUser
+from events.exceptions import PotluckItemAlreadyClaimedError
 from events.models import Event, EventRSVP, PotluckItem, Ticket
 
 logger = structlog.get_logger(__name__)
@@ -34,7 +37,12 @@ def create_potluck_item(
 
 
 def claim_potluck_item(potluck_item: PotluckItem, user: RevelUser) -> PotluckItem:
-    """Claim a potluck item.
+    """Claim a potluck item for ``user``.
+
+    The item row is locked first, so of two concurrent claims exactly one wins and the other
+    sees the winner's assignee (#1829). Only the item is locked: the entitlement check runs
+    before, as plain reads, so this never takes an item lock and then a ticket or RSVP lock
+    (the release signals take them in the opposite order).
 
     Args:
         potluck_item: The item to claim
@@ -44,28 +52,36 @@ def claim_potluck_item(potluck_item: PotluckItem, user: RevelUser) -> PotluckIte
         The updated PotluckItem instance
 
     Raises:
-        ValueError: If the item is already claimed by someone else
+        PotluckItemAlreadyClaimedError: If another user holds the item
     """
-    if potluck_item.assignee and potluck_item.assignee != user:
-        raise ValueError("This item is already claimed by another user")
+    with transaction.atomic():
+        locked = PotluckItem.objects.select_for_update().get(pk=potluck_item.pk)
+        if locked.assignee_id is not None and locked.assignee_id != user.id:
+            raise PotluckItemAlreadyClaimedError
+        locked.assignee = user
+        locked.save(update_fields=["assignee"])
+    return locked
 
-    potluck_item.assignee = user
-    potluck_item.save(update_fields=["assignee"])
-    return potluck_item
 
-
-def unclaim_potluck_item(potluck_item: PotluckItem) -> PotluckItem:
+def unclaim_potluck_item(potluck_item: PotluckItem, user: RevelUser | None = None) -> PotluckItem:
     """Unclaim a potluck item.
 
     Args:
         potluck_item: The item to unclaim
+        user: When given, the item is released only if ``user`` still holds it under the row
+            lock; otherwise ``Http404``, like the holder filter in the controller.
 
     Returns:
         The updated PotluckItem instance
     """
-    potluck_item.assignee = None
-    potluck_item.save(update_fields=["assignee"])
-    return potluck_item
+    with transaction.atomic():
+        items = PotluckItem.objects.select_for_update()
+        if user is not None:
+            items = items.filter(assignee=user)
+        locked = get_object_or_404(items, pk=potluck_item.pk)
+        locked.assignee = None
+        locked.save(update_fields=["assignee"])
+    return locked
 
 
 def unclaim_user_potluck_items(event_id: UUID, user_id: UUID) -> int:
@@ -81,7 +97,16 @@ def unclaim_user_potluck_items(event_id: UUID, user_id: UUID) -> int:
     Returns:
         Number of items that were unclaimed
     """
-    unclaimed_count = PotluckItem.objects.filter(event_id=event_id, assignee_id=user_id).update(assignee=None)
+    # One save per row, not a bulk ``update()``, so the post_save signal sends POTLUCK_ITEM_UNCLAIMED like a
+    # manual unclaim (#1828). A user holds a handful of items at one event, so the loop stays small. Locked in
+    # pk order; only the rows this user still holds under the lock are written.
+    unclaimed_count = 0
+    with transaction.atomic():
+        locked = PotluckItem.objects.select_for_update().filter(event_id=event_id, assignee_id=user_id).order_by("pk")
+        for item in locked:
+            item.assignee = None
+            item.save(update_fields=["assignee"])
+            unclaimed_count += 1
 
     if unclaimed_count > 0:
         logger.info(

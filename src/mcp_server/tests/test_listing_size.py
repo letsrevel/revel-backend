@@ -9,8 +9,8 @@ from django.test.utils import override_settings
 
 from mcp_server import tools
 
-#: Compact JSON bytes of ``tools/list`` with every tool visible (198,885 on 2026-12-13, #1882; 3% headroom).
-MAX_LIST_BYTES = 204_800
+#: Compact JSON bytes of ``tools/list`` with every tool visible (207,587 on 2026-12-21, #1911; 3% headroom).
+MAX_LIST_BYTES = 213_800
 
 
 def _titles(node: t.Any, in_names: bool = False) -> list[str]:

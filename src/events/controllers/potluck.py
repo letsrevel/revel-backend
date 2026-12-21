@@ -13,7 +13,7 @@ from events.models import Event, PotluckItem
 from events.service import potluck_service, update_db_instance
 from oauth.permissions import RequireScope
 
-from .permissions import EventPermission, ManagePotluckPermission, PotluckItemPermission
+from .permissions import AttendeePotluckPermission, EventPermission, ManagePotluckPermission, PotluckItemPermission
 
 
 @api_controller(
@@ -31,11 +31,8 @@ class PotluckController(UserAwareController):
         url_name="list_potluck_items",
         response=list[schema.PotluckItemRetrieveSchema],
         throttle=UserDefaultThrottle(),
-        # Deliberately inherits the controller's ``RequireScope("org:potluck")``, whose label is
-        # "Manage potluck items" — so an app token needs a *manage* scope to perform what is, for
-        # an attendee, a read. That is more restrictive than the label implies, not less, and the
-        # alternative (``me:read``) would put a second scope on one small controller for one
-        # route. Revisit if attendee-side potluck ever grows beyond this list (M5).
+        # Inherits the controller's organizer scopes. An attendee app token lists through the
+        # ``me:potluck`` twin ``/attendee-items`` below (#1911).
     )
     def list_potluck_items(self, event_id: UUID) -> QuerySet[PotluckItem]:
         """View all potluck items for this event.
@@ -51,8 +48,9 @@ class PotluckController(UserAwareController):
         "/",
         url_name="create_potluck_item",
         response=schema.PotluckItemRetrieveSchema,
-        # Session-only: ``create_potluck_item`` is not a ``PermissionKey``, so no scope can gate
-        # this write and leaving it on ``ScopedJWTAuth`` would make it scope-free (R-50/R-89).
+        # Session-only: ``PotluckItemPermission`` lets owner/staff skip the attendee rules, so this
+        # route must not take an attendee app token (R-50/R-89). App tokens use the ``me:potluck``
+        # twin ``POST /attendee-items`` (#1911).
         auth=I18nJWTAuth(),
         permissions=[PotluckItemPermission("create_potluck_item")],
     )
@@ -83,11 +81,46 @@ class PotluckController(UserAwareController):
         """Add a potluck item as an organizer.
 
         Requires the permission to manage potluck items. The item starts unclaimed. Eligible
-        attendees get a notification.
+        attendees get a notification while the potluck is open (#1908).
         """
         # ``get_object_or_exception`` runs the object permission (``get_event`` would skip it).
         event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
         item = potluck_service.create_potluck_item(event, created_by=self.user(), **payload.model_dump())
+        return self._with_flags(PotluckItem.objects.filter(pk=item.pk)).get()
+
+    # Attendee twins (``me:potluck``, #1911; see the section note further down). Declared before
+    # ``/{item_id}``, or Django would read "attendee-items" as an item id.
+    @route.get(
+        "/attendee-items",
+        url_name="list_potluck_items_as_attendee",
+        response=list[schema.PotluckItemRetrieveSchema],
+        throttle=UserDefaultThrottle(),
+        permissions=[RequireScope("me:potluck")],
+    )
+    def list_potluck_items_as_attendee(self, event_id: UUID) -> QuerySet[PotluckItem]:
+        """List the potluck items of an event you can see.
+
+        Same items and flags as the main list: ``is_assigned`` says the item is taken, ``is_owned``
+        that you hold it.
+        """
+        event = self.get_object_or_exception(self.get_event_queryset(include_past=True), pk=event_id)
+        return self._with_flags(PotluckItem.objects.filter(event=event)).distinct()
+
+    @route.post(
+        "/attendee-items",
+        url_name="create_potluck_item_as_attendee",
+        response=schema.PotluckItemRetrieveSchema,
+        permissions=[RequireScope("me:potluck"), AttendeePotluckPermission("create_potluck_item")],
+    )
+    def create_potluck_item_as_attendee(self, event_id: UUID, payload: schema.PotluckItemCreateSchema) -> PotluckItem:
+        """Add a potluck item as an attendee; set claim=true to claim it for yourself.
+
+        Needs an attending ticket or a YES RSVP, and an open potluck.
+        """
+        event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
+        data = payload.model_dump(exclude={"claim"})
+        assignee = self.user() if payload.claim else None
+        item = potluck_service.create_potluck_item(event, created_by=self.user(), assignee=assignee, **data)
         return self._with_flags(PotluckItem.objects.filter(pk=item.pk)).get()
 
     @route.put(
@@ -129,7 +162,7 @@ class PotluckController(UserAwareController):
         "/{item_id}/claim",
         url_name="claim_potluck_item",
         response=schema.PotluckItemRetrieveSchema,
-        # Session-only for the same reason as ``create`` above.
+        # Session-only for the same reason as ``create`` above; the app-token twin is below (#1911).
         auth=I18nJWTAuth(),
         permissions=[PotluckItemPermission("claim_potluck_item")],
     )
@@ -148,7 +181,7 @@ class PotluckController(UserAwareController):
         "/{item_id}/unclaim",
         url_name="unclaim_potluck_item",
         response=schema.PotluckItemRetrieveSchema,
-        # Session-only for the same reason as ``create`` above.
+        # Session-only for the same reason as ``create`` above; the app-token twin is below (#1911).
         auth=I18nJWTAuth(),
         permissions=[PotluckItemPermission("unclaim_potluck_item")],
     )
@@ -160,7 +193,41 @@ class PotluckController(UserAwareController):
         """
         event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
         potluck_item = get_object_or_404(PotluckItem, id=item_id, event=event, assignee=self.user())
-        potluck_service.unclaim_potluck_item(potluck_item)
+        potluck_service.unclaim_potluck_item(potluck_item, self.user())
+        return self._with_flags(PotluckItem.objects.filter(pk=potluck_item.pk)).get()
+
+    # --- Attendee twins for app tokens (``me:potluck``, #1911) ---------------------------------
+    # The session-only routes above stay as they are. These twins carry ``RequireScope`` themselves
+    # (a route-level permission list replaces the controller's) and ``AttendeePotluckPermission``,
+    # which has no owner/staff shortcut, so an attendee scope never buys organizer powers.
+
+    @route.post(
+        "/{item_id}/attendee-claim",
+        url_name="claim_potluck_item_as_attendee",
+        response=schema.PotluckItemRetrieveSchema,
+        permissions=[RequireScope("me:potluck"), AttendeePotluckPermission("claim_potluck_item")],
+    )
+    def claim_potluck_item_as_attendee(self, event_id: UUID, item_id: UUID) -> PotluckItem:
+        """Claim a potluck item for yourself. Returns 400 if someone else holds it.
+
+        Like the app, a claim does not depend on ``potluck_open``.
+        """
+        event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
+        potluck_item = get_object_or_404(PotluckItem, id=item_id, event=event)
+        potluck_service.claim_potluck_item(potluck_item, self.user())
+        return self._with_flags(PotluckItem.objects.filter(pk=potluck_item.pk)).get()
+
+    @route.post(
+        "/{item_id}/attendee-unclaim",
+        url_name="unclaim_potluck_item_as_attendee",
+        response=schema.PotluckItemRetrieveSchema,
+        permissions=[RequireScope("me:potluck"), AttendeePotluckPermission("unclaim_potluck_item")],
+    )
+    def unclaim_potluck_item_as_attendee(self, event_id: UUID, item_id: UUID) -> PotluckItem:
+        """Release a potluck item you hold. Returns 404 if you do not hold it."""
+        event = self.get_object_or_exception(self.get_event_queryset(), pk=event_id)
+        potluck_item = get_object_or_404(PotluckItem, id=item_id, event=event, assignee=self.user())
+        potluck_service.unclaim_potluck_item(potluck_item, self.user())
         return self._with_flags(PotluckItem.objects.filter(pk=potluck_item.pk)).get()
 
     def _with_flags(self, items: QuerySet[PotluckItem]) -> QuerySet[PotluckItem]:
