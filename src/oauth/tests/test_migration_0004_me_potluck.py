@@ -134,3 +134,64 @@ def test_the_backfill_command_catches_rows_registered_by_old_containers(revel_us
 
     call_command("backfill_dcr_me_potluck")
     assert _scopes(late) == POST
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_concurrent_admin_withdrawal_survives_the_retarget() -> None:
+    """Two connections: the admin narrows the list while the retarget sits between its read and its write.
+
+    ``transaction=True`` because the two threads need real, separately committed transactions. The retarget's
+    write is paused after its read. With the row lock the admin's UPDATE waits and lands last, so the
+    withdrawal stays. Without it the admin commits first and the retarget overwrites the list with the full set.
+    """
+    import threading
+
+    from django.db import connection, transaction
+    from django.db.models.query import QuerySet
+
+    app = _app("Untouched DCR", PRE, source="dcr")
+    narrowed = ["openid", "org:read"]
+    read_done, release_write = threading.Event(), threading.Event()
+    real_update = QuerySet.update
+
+    def paused_update(self: QuerySet[t.Any], **kwargs: t.Any) -> int:
+        if threading.current_thread().name == "retarget":
+            read_done.set()
+            release_write.wait(timeout=10)
+        return real_update(self, **kwargs)
+
+    errors: list[BaseException] = []
+
+    def retarget() -> None:
+        try:
+            with transaction.atomic():
+                add_me_potluck(apps, None)
+        except BaseException as exc:  # surfaced below
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    def withdraw() -> None:
+        try:
+            OAuthApplication.objects.filter(pk=app.pk).update(allowed_scopes=narrowed)
+        except BaseException as exc:  # surfaced below
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(QuerySet, "update", paused_update)
+        first = threading.Thread(target=retarget, name="retarget")
+        first.start()
+        assert read_done.wait(timeout=10), "the retarget never reached its write"
+        second = threading.Thread(target=withdraw, name="admin")
+        second.start()
+        second.join(timeout=0.5)
+        admin_waited = second.is_alive()
+        release_write.set()
+        first.join(timeout=10)
+        second.join(timeout=10)
+
+    assert not errors, errors
+    assert admin_waited, "the admin's UPDATE did not wait for the retarget's row lock"
+    assert _scopes(app) == narrowed

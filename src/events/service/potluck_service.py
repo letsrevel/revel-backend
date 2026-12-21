@@ -53,7 +53,7 @@ def _hold_entitlement_rows(event_id: UUID, user_id: UUID) -> None:
         for model in (Ticket, EventRSVP):
             table = connection.ops.quote_name(model._meta.db_table)
             cursor.execute(
-                f"SELECT 1 FROM {table} WHERE event_id = %s AND user_id = %s ORDER BY id FOR SHARE",  # noqa: S608
+                f"SELECT 1 FROM {table} WHERE event_id = %s AND user_id = %s ORDER BY id FOR SHARE",  # noqa: S608  # nosec B608 - table name from model _meta, values are parameters
                 [event_id, user_id],
             )
 
