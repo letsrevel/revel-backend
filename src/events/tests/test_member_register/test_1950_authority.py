@@ -205,7 +205,34 @@ class TestAccountlessEntry:
         )
 
         assert refused.status_code == route_level.status_code == 403
-        assert refused.json() == route_level.json()
+        assert refused.json()["detail"] == route_level.json()["detail"]
+
+    def test_403_carries_a_stable_code_that_other_403s_do_not(
+        self,
+        members_only: Client,
+        organization: Organization,
+        plan: MembershipSubscriptionPlan,
+        make_record: RecordFactory,
+        organization_staff_user: RevelUser,
+    ) -> None:
+        """The frontend tells the missing-authority 403 from a plain permission denial by ``code`` (#1970)."""
+        record = make_record()
+        _sub(organization, plan, record)
+
+        refused = _end(members_only, organization, record)
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "subscription_authority_required"
+
+        OrganizationStaff.objects.filter(user=organization_staff_user).update(
+            permissions={"default": {"manage_members": True}}
+        )
+        route_level = members_only.post(
+            _url("create_record_subscription", organization, record_id=record.pk),
+            data={"plan_id": str(plan.pk)},
+            content_type="application/json",
+        )
+        assert route_level.status_code == 403
+        assert "code" not in route_level.json()
 
 
 class TestLinkedEntryEnd:

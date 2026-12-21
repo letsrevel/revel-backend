@@ -7,7 +7,7 @@ from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, EmailStr, Field, StringConstraints
 
 from accounts.schema import MinimalRevelUserSchema
-from common.schema import OneToOneFiftyString
+from common.schema import OffsetBoundedDatetime, OneToOneFiftyString
 from events import models
 
 from .event import EventInListSchema
@@ -205,4 +205,4 @@ class EventTokenCreateSchema(EventTokenBaseSchema):
 
 
 class EventTokenUpdateSchema(EventTokenBaseSchema):
-    expires_at: AwareDatetime | None = None
+    expires_at: OffsetBoundedDatetime | None = None

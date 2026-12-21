@@ -9,6 +9,15 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The 403 for a register transition that needs the manage-subscriptions right carries `code: "subscription_authority_required"` next to `detail` (#1970).
+
+### Fixed
+
+- A body datetime with a UTC offset of 16 hours or more (for example `+23:00`) answers 422 instead of 500 on every write route (#1940).
+- A refund bracket more than ten years before the event answers 422 on write. A stored bracket that large no longer breaks the cancellation preview (#1949).
+
 ## [3.27.0] - 2026-12-20
 
 ### Fixed

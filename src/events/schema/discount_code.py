@@ -7,6 +7,7 @@ from uuid import UUID
 from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, Field, model_validator
 
+from common.schema import OffsetBoundedDatetime
 from events.models.discount_code import DiscountCode
 from events.schema.ticket import Currencies
 
@@ -94,8 +95,8 @@ class DiscountCodeCreateSchema(_DiscountCodeValidatorMixin, Schema):
     discount_type: DiscountCode.DiscountType
     discount_value: Decimal = Field(..., ge=0)
     currency: Currencies | None = None
-    valid_from: AwareDatetime | None = None
-    valid_until: AwareDatetime | None = None
+    valid_from: OffsetBoundedDatetime | None = None
+    valid_until: OffsetBoundedDatetime | None = None
     max_uses: int | None = Field(None, ge=1)
     max_uses_per_user: int = Field(1, ge=1)
     min_purchase_amount: Decimal = Field(Decimal("0"), ge=0)
@@ -111,8 +112,8 @@ class DiscountCodeUpdateSchema(_DiscountCodeValidatorMixin, Schema):
     discount_type: DiscountCode.DiscountType | None = None
     discount_value: Decimal | None = Field(None, ge=0)
     currency: Currencies | None = None
-    valid_from: AwareDatetime | None = None
-    valid_until: AwareDatetime | None = None
+    valid_from: OffsetBoundedDatetime | None = None
+    valid_until: OffsetBoundedDatetime | None = None
     max_uses: int | None = Field(None, ge=1)
     max_uses_per_user: int | None = Field(None, ge=1)
     min_purchase_amount: Decimal | None = Field(None, ge=0)

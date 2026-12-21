@@ -5,7 +5,7 @@ from uuid import UUID
 from ninja import Schema
 from pydantic import AwareDatetime, ConfigDict, Field, field_validator
 
-from common.schema import OneToOneFiftyString, StrippedString
+from common.schema import OffsetBoundedDatetime, OneToOneFiftyString, StrippedString
 from events.models import Event
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 
@@ -122,13 +122,13 @@ class TemplateEditSchema(Schema):
 class CancelOccurrenceSchema(Schema):
     """Schema for cancelling a single occurrence."""
 
-    occurrence_date: AwareDatetime
+    occurrence_date: OffsetBoundedDatetime
 
 
 class GenerateSeriesEventsSchema(Schema):
     """Schema for manual event generation."""
 
-    until: AwareDatetime | None = None
+    until: OffsetBoundedDatetime | None = None
     org_visibility: TargetOrgVisibility = Field(default=None, description=ORG_VISIBILITY_DESCRIPTION)
 
 

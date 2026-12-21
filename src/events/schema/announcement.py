@@ -6,7 +6,7 @@ from uuid import UUID
 from ninja import ModelSchema, Schema
 from pydantic import UUID4, AwareDatetime, Field, model_validator
 
-from common.schema import OneToOneFiftyString, StrippedString
+from common.schema import OffsetBoundedDatetime, OneToOneFiftyString, StrippedString
 from events.models import Announcement
 
 
@@ -119,7 +119,7 @@ class AnnouncementUpdateSchema(Schema):
 class AnnouncementScheduleSchema(Schema):
     """Schema for scheduling a draft announcement (absolute or relative)."""
 
-    scheduled_at: AwareDatetime | None = None
+    scheduled_at: OffsetBoundedDatetime | None = None
     schedule_anchor: Announcement.ScheduleAnchor | None = None
     schedule_offset_minutes: int | None = Field(
         default=None,
