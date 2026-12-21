@@ -13,7 +13,7 @@ Runs the `bootstrap` management command from `common/management/commands/bootstr
 1. **`migrate`**: applies all pending database migrations
 2. **`bootstrap_events`**: creates the main demo dataset (users, organizations, events, questionnaires, etc.)
 3. **`bootstrap_demo_personas`**: creates one organization per sales persona (only when `DEMO_MODE=True`)
-4. **`bootstrap_test_events`**: creates a third organization with events designed to test every eligibility gate
+4. **`bootstrap_test_events`**: creates the Eligibility Test Organization with events designed to test every eligibility gate
 5. **`generate_test_jwts`**: prints JWT access/refresh tokens for the superuser to stdout
 
 ```bash

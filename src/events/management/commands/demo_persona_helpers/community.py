@@ -28,7 +28,6 @@ from .base import (
     seed_organization,
     seed_owner,
     seed_rsvps,
-    seed_ticket,
     seed_tier,
     sell,
     weekday_ahead,
@@ -430,8 +429,7 @@ def seed_queer() -> None:
         requires_ticket=False,
         tags=("community",),
     )
-    for guest in people[:7]:
-        upsert_rsvp(evening, guest)
+    seed_rsvps(evening, people[:7])
     upsert_rsvp(evening, people[7], events_models.EventRSVP.RsvpStatus.MAYBE)
 
     potluck = seed_event(
@@ -449,8 +447,7 @@ def seed_queer() -> None:
         potluck_open=True,
         tags=("food",),
     )
-    for guest in people[2:10]:
-        upsert_rsvp(potluck, guest)
+    seed_rsvps(potluck, people[2:10])
     items = events_models.PotluckItem.ItemTypes
     for name, item_type, quantity, note, assignee in (
         ("Lentil and pumpkin stew", items.MAIN_COURSE, "one big pot", "Mild, chilli on the side.", people[2]),
@@ -478,10 +475,8 @@ def seed_queer() -> None:
     )
     early = seed_tier(party, "Early Bird", "14", total_quantity=60, display_order=0)
     regular = seed_tier(party, "Regular", "20", total_quantity=200, display_order=1)
-    for guest in people[:5]:
-        seed_ticket(early, guest)
-    for guest in people[5:9]:
-        seed_ticket(regular, guest)
+    sell(early, people[:5])
+    sell(regular, people[5:9])
 
     museum = seed_event(
         key,
@@ -495,8 +490,7 @@ def seed_queer() -> None:
         tags=("arts",),
     )
     free = seed_tier(museum, "Free spot")
-    for guest in people[3:12]:
-        seed_ticket(free, guest)
+    sell(free, people[3:12])
 
     second_past = seed_event(
         key,
@@ -509,8 +503,7 @@ def seed_queer() -> None:
         requires_ticket=False,
         tags=("film",),
     )
-    for guest in people[:8]:
-        upsert_rsvp(second_past, guest)
+    seed_rsvps(second_past, people[:8])
 
     attach_artwork(org, "summer_festival.jpg", "spring_potluck.jpg", "networking_event.jpg", "art_opening.jpg")
 

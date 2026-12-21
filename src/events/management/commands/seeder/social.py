@@ -61,11 +61,12 @@ class SocialSeeder(BaseSeeder):
 
         if tags_to_create:
             created = self.batch_create(Tag, tags_to_create, desc="Creating tags")
-            self.state.tags = list(Tag.objects.all())
             self.log(f"  Created {len(created)} tags")
-        else:
-            self.state.tags = list(Tag.objects.all())
-            self.log(f"  Using existing {len(self.state.tags)} tags")
+
+        # Only the seeder's own tags: a demo persona's tag must not land on random events (#1980).
+        own_names = {name.lower() for name in TAG_NAMES}
+        self.state.tags = [tag for tag in Tag.objects.all() if tag.name.lower() in own_names]
+        self.log(f"  Using {len(self.state.tags)} tags")
 
     def _create_tag_assignments(self) -> None:
         """Assign tags to events and organizations."""

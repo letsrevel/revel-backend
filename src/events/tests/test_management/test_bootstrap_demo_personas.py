@@ -1,6 +1,7 @@
 """Tests for the ``bootstrap_demo_personas`` management command."""
 
 import typing as t
+from decimal import Decimal
 from io import StringIO
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ from events.models import (
     EventSeries,
     Organization,
     OrganizationMember,
+    SeriesPass,
     Ticket,
     TicketTier,
 )
@@ -66,6 +68,21 @@ def _tag_names(instance: Organization | Event | EventSeries) -> set[str]:
         content_type=ContentType.objects.get_for_model(instance), object_id=instance.pk
     )
     return set(assignments.values_list("tag__name", flat=True))
+
+
+def test_persona_keys_match_the_frontend_contract() -> None:
+    """The frontend demo links use these exact keys, so they are spelled out here."""
+    assert sorted(persona.key for persona in PERSONAS) == [
+        "comedy",
+        "conference",
+        "larp",
+        "queer",
+        "sexpositive",
+        "tantra",
+        "theatre",
+        "venue",
+        "verein",
+    ]
 
 
 def test_refuses_to_run_outside_demo_mode(settings: t.Any) -> None:
@@ -130,8 +147,13 @@ def test_leaves_existing_rows_alone() -> None:
         username="alice.owner@example.com", email="alice.owner@example.com", password="pass"
     )
     org = Organization.objects.create(name="Legacy Org", slug="legacy-org", owner=owner)
+    # An account at an address that the seed uses: it is reused as it is.
+    guest = RevelUser.objects.create_user(
+        username="anna.guest@example.com", email="anna.guest@example.com", password="pass", first_name="Existing"
+    )
+    channels = list(guest.notification_preferences.enabled_channels)
     org_row = Organization.objects.filter(pk=org.pk).values()
-    user_row = RevelUser.objects.filter(pk=owner.pk).values()
+    user_row = RevelUser.objects.filter(pk__in=[owner.pk, guest.pk]).order_by("pk").values()
     before = (list(org_row), list(user_row))
 
     _run()
@@ -139,6 +161,8 @@ def test_leaves_existing_rows_alone() -> None:
     assert (list(org_row.all()), list(user_row.all())) == before
     assert not org.events.exists()
     assert not org.members.exists()
+    guest.notification_preferences.refresh_from_db()
+    assert guest.notification_preferences.enabled_channels == channels
 
 
 def test_users_tiers_and_counters_are_consistent() -> None:
@@ -150,10 +174,22 @@ def test_users_tiers_and_counters_are_consistent() -> None:
     assert created.exists()
     assert all(user.email.endswith("@example.com") for user in created)
     assert not TicketTier.objects.filter(payment_method=TicketTier.PaymentMethod.ONLINE).exists()
+    assert not SeriesPass.objects.filter(payment_method=TicketTier.PaymentMethod.ONLINE).exists()
     assert not TicketTier.objects.filter(sales_paused=True).exists()
     assert Ticket.objects.exists()
     for tier in TicketTier.objects.all():
         assert tier.quantity_sold == tier.tickets.filter(status__in=Ticket.ATTENDING_STATUSES).count(), tier
+
+
+def test_seated_tickets_and_passes_carry_their_price_and_count() -> None:
+    _run()
+
+    front_seat = Ticket.objects.filter(event__organization__slug="theater-am-guertel", seat__row_label="A").first()
+    rear_seat = Ticket.objects.filter(event__organization__slug="theater-am-guertel", seat__row_label="H").first()
+    assert front_seat and front_seat.price_paid == Decimal("28.00")
+    assert rear_seat and rear_seat.price_paid == Decimal("16.00")
+    series_pass = SeriesPass.objects.get()
+    assert series_pass.quantity_sold == series_pass.held_passes.count() > 0
 
 
 def test_sends_no_email(django_capture_on_commit_callbacks: t.Any) -> None:
@@ -165,6 +201,10 @@ def test_sends_no_email(django_capture_on_commit_callbacks: t.Any) -> None:
     by_email = Notification.objects.filter(deliveries__channel=DeliveryChannel.EMAIL)
     assert set(by_email.values_list("notification_type", flat=True)) == set()
     assert not Ticket.objects.filter(status__in=Ticket.ATTENDING_STATUSES, ticket_number__isnull=True).exists()
+    for event in Event.objects.filter(is_template=False):
+        attending = event.tickets.filter(status__in=Ticket.ATTENDING_STATUSES).count()
+        going = event.rsvps.filter(status=EventRSVP.RsvpStatus.YES).count()
+        assert event.attendee_count == attending + going > 0, event
 
 
 def test_attaches_real_artwork() -> None:

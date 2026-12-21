@@ -665,14 +665,14 @@ Relationships
 ```bash
 python manage.py reset_events
 ```
-This will automatically delete all organizations and @example.com users, then re-bootstrap fresh data.
+This deletes all organizations and all users except `@letsrevel.io` ones, then re-runs `bootstrap_events` and `bootstrap_demo_personas`.
 
 **Requirements:** Only works when `DEMO_MODE=True` in settings.
 
 ### Option 2: Manual Cleanup
-To remove all bootstrap data manually:
-- Delete all events from both organizations
-- Delete both organizations
+To remove the `bootstrap_events` and persona data manually:
+- Delete all events from the two main organizations and the persona organizations
+- Delete these organizations
 - Delete all users with @example.com emails
 
 ### Option 3: Fresh Database
