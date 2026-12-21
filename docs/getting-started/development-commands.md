@@ -86,7 +86,7 @@ These are the commands you will use most often during day-to-day development.
 |---------|-------------|
 | `make migrations` | Create new Django migration files for model changes |
 | `make migrate` | Apply all pending migrations |
-| `make bootstrap` | Full database initialization: runs `migrate`, creates admin user, loads sample events and test data, generates test JWTs |
+| `make bootstrap` | Full database initialization: runs `migrate`, creates admin user, loads sample events, the demo personas (only in `DEMO_MODE`) and test data, generates test JWTs |
 | `make seed` | Populate the database with large-scale faker-generated data (useful for load testing) |
 | `make reset-events` | Reset event data to bootstrap defaults (requires `DEMO_MODE=True`) |
 

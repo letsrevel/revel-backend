@@ -15,9 +15,11 @@ from django.contrib.gis.geos import Point
 from django.core.management import call_command
 
 from accounts.models import RevelUser
+from common.models import Tag
 from events.management.commands.seeder.config import SeederConfig
 from events.management.commands.seeder.interactions import InteractionSeeder
 from events.management.commands.seeder.questionnaires import QuestionnaireSeeder
+from events.management.commands.seeder.social import SocialSeeder
 from events.management.commands.seeder.state import SeederState
 from events.management.commands.seeder.tickets import TicketSeeder
 from events.models import Blacklist, Organization, Payment, Ticket, TicketTier, WhitelistRequest
@@ -117,3 +119,17 @@ def test_whitelist_requests_are_scoped_to_the_run_s_organizations() -> None:
     InteractionSeeder(config=SeederConfig(seed=1234), state=state, stdout=io.StringIO())._create_whitelist_requests()
 
     assert not WhitelistRequest.objects.exists()
+
+
+def test_social_seeder_ignores_foreign_tags() -> None:
+    """A tag that another seed owns (a demo persona's) is never put on the random rows (#1980)."""
+    Tag.objects.create(name="larp")
+    Tag.objects.create(name="music")  # the bootstrap spelling of the seeder's own "Music"
+    state = _state([])
+    seeder = SocialSeeder(config=SeederConfig(seed=1234), state=state, stdout=io.StringIO())
+
+    seeder._create_tags()
+
+    names = {tag.name for tag in state.tags}
+    assert "larp" not in names
+    assert {"music", "Tech"} <= names

@@ -16,12 +16,19 @@ python manage.py bootstrap_events
 python manage.py reset_events
 ```
 
-**⚠️ Warning:** This command **deletes ALL organizations and users with @example.com emails**, then runs `bootstrap_events` again. Only works when `DEMO_MODE=True`.
+**⚠️ Warning:** This command **deletes ALL organizations and all users except `@letsrevel.io` ones**, then runs `bootstrap_events` and `bootstrap_demo_personas` again. Only works when `DEMO_MODE=True`.
 
 Use `--no-input` flag to skip confirmation (useful for periodic tasks):
 ```bash
 python manage.py reset_events --no-input
 ```
+
+### Demo Personas (Demo Mode Only)
+```bash
+python manage.py bootstrap_demo_personas
+```
+
+Creates one realistic organization per sales persona. See [Demo Personas](#demo-personas). `bootstrap` (in `DEMO_MODE`) and `reset_events` run it too.
 
 ## Overview
 
@@ -357,6 +364,33 @@ All users have the password: `password123`
 
 ---
 
+## Demo Personas
+
+`bootstrap_demo_personas` seeds one organization for each kind of organizer that sales talks to. The code is in `demo_persona_helpers/`.
+
+New accounts get the password `password123`. An account that already exists keeps its own password.
+
+| Key and tag | Owner account | Organization | Slug | Shows |
+|---|---|---|---|---|
+| `larp` | `larp.owner@example.com` | Nebelreich LARP e.V. | `nebelreich-larp` | Membership plan, multi-day event with schedule, sign-up questionnaire |
+| `tantra` | `tantra.owner@example.com` | Stiller Lotus | `stiller-lotus` | Screening questionnaire, approval, code of conduct |
+| `sexpositive` | `sexpositive.owner@example.com` | Velvet Circle | `velvet-circle` | Screening questionnaire, approval, code of conduct |
+| `queer` | `queer.owner@example.com` | Kollektiv Regenbogen | `kollektiv-regenbogen` | Free RSVP, potluck, paid party |
+| `verein` | `verein.owner@example.com` | Kulturverein Ottakring | `kulturverein-ottakring` | Membership tiers, members-only event |
+| `theatre` | `theatre.owner@example.com` | Theater am Gürtel | `theater-am-guertel` | Seat map, price categories |
+| `conference` | `conference.owner@example.com` | Vienna Open Source Days | `vienna-open-source-days` | Event series, series pass, schedule |
+| `comedy` | `comedy.owner@example.com` | Lachkeller | `lachkeller` | Recurring weekly series |
+| `venue` | `venue.owner@example.com` | Werk Halle (Linz) | `werk-halle` | Seat map, price categories, mixed programme |
+
+- **Contract with the frontend:** the owner address is `<key>.owner@example.com`. The organization, its series and its events have a tag with exactly the name `<key>`. The `conference` tag is not exclusive: it is also on two events of Tech Innovators Network, and `make seed` puts it on random events.
+- Each persona has 2-4 upcoming and 1-2 past events. The dates are relative to the day of the seed.
+- The command skips a persona when its organization slug exists. To get fresh dates, run `reset_events`.
+- Twelve shared guests (`<first name>.guest@example.com`) hold the tickets, RSVPs and memberships.
+- Paid tiers use bank transfer, because these organizations have no Stripe account.
+- The seed sends no email. The accounts get their notifications in the app only, except for the mandatory types.
+
+---
+
 ## Tags Taxonomy
 
 ### Category Tags
@@ -631,15 +665,12 @@ Relationships
 ```bash
 python manage.py reset_events
 ```
-This will automatically delete all organizations and @example.com users, then re-bootstrap fresh data.
+This deletes all organizations and all users except `@letsrevel.io` ones, then re-runs `bootstrap_events` and `bootstrap_demo_personas`.
 
 **Requirements:** Only works when `DEMO_MODE=True` in settings.
 
 ### Option 2: Manual Cleanup
-To remove all bootstrap data manually:
-- Delete all events from both organizations
-- Delete both organizations
-- Delete all users with @example.com emails
+Not recommended. Recurring series, series passes and memberships protect their related rows, so a delete by hand fails. Use `reset_events`, which removes the rows in the correct order.
 
 ### Option 3: Fresh Database
 Simply reset your database and run migrations again.

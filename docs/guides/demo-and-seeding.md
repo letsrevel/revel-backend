@@ -12,8 +12,9 @@ Runs the `bootstrap` management command from `common/management/commands/bootstr
 
 1. **`migrate`**: applies all pending database migrations
 2. **`bootstrap_events`**: creates the main demo dataset (users, organizations, events, questionnaires, etc.)
-3. **`bootstrap_test_events`**: creates a third organization with events designed to test every eligibility gate
-4. **`generate_test_jwts`**: prints JWT access/refresh tokens for the superuser to stdout
+3. **`bootstrap_demo_personas`**: creates one organization per sales persona (only when `DEMO_MODE=True`)
+4. **`bootstrap_test_events`**: creates the Eligibility Test Organization with events designed to test every eligibility gate
+5. **`generate_test_jwts`**: prints JWT access/refresh tokens for the superuser to stdout
 
 ```bash
 make bootstrap
@@ -63,30 +64,38 @@ uv run python src/manage.py bootstrap_perf_tests --reset
 
 Runs `bootstrap_demo_video`, which seeds the five pre-arranged scenarios used to record the product demo videos and prints a presenter's cheat sheet (organizations, events, credentials). It is idempotent and additive: it creates only its own organizations and `@demovideo.example.com` accounts, so it can run before or after the other bootstrap commands, and re-running rolls the event dates forward. Like `reset_events`, it requires `DEMO_MODE=True`, and `reset_events` wipes its data too, so re-run it after a reseed.
 
+### `bootstrap_demo_personas`
+
+Creates one realistic organization for each kind of organizer that sales talks to: `larp`, `tantra`, `sexpositive`, `queer`, `verein`, `theatre`, `conference`, `comedy` and `venue`. The owner account is `<key>.owner@example.com`, and the organization, its series and its events carry the tag `<key>`. It requires `DEMO_MODE=True`, never touches the main dataset, and skips a persona whose organization already exists. The full table is in `src/events/management/commands/README.md`.
+
+```bash
+uv run python src/manage.py bootstrap_demo_personas
+```
+
 ### `make e2e-seed`
 
 The canonical reseed for frontend E2E runs. It must run in exactly this order:
 
 1. Bring up PgBouncer and recreate the Keycloak container (a reused container keeps stale realm users).
 2. `migrate --no-input`, so a checkout that moved to a new release has the new schema.
-3. `reset_events --no-input`, which already re-runs `bootstrap_events` (a following `make bootstrap` would fail on duplicates).
+3. `reset_events --no-input`, which already re-runs `bootstrap_events` and `bootstrap_demo_personas` (a following `make bootstrap` would fail on duplicates).
 4. `make seed`, which must come before the next step because the seeder's payment and quantity sweeps are global and would mutate the test fixtures.
 5. `make bootstrap-tests`.
 6. `VACUUM ANALYZE`, because the reseed churns millions of rows and the planner otherwise picks slow plans.
 
 ### `make reset-events`
 
-Runs the `reset_events` command, which deletes all organizations and all non-`@letsrevel.io` users, then re-runs `bootstrap_events` to recreate fresh demo data.
+Runs the `reset_events` command, which deletes all organizations and all non-`@letsrevel.io` users, then re-runs `bootstrap_events` and `bootstrap_demo_personas` to recreate fresh demo data.
 
 ```bash
 make reset-events
 ```
 
 !!! danger "Destructive Operation"
-    `reset_events` **deletes all organizations, all questionnaires, and all users** whose email does not end with `@letsrevel.io`. It then re-runs `bootstrap_events` from scratch. This command is **only available when `DEMO_MODE=True`** in settings. It supports `--no-input` to skip the confirmation prompt (used by periodic tasks in demo environments).
+    `reset_events` **deletes all organizations, all questionnaires, and all users** whose email does not end with `@letsrevel.io`. It then re-runs `bootstrap_events` and `bootstrap_demo_personas` from scratch. This command is **only available when `DEMO_MODE=True`** in settings. It supports `--no-input` to skip the confirmation prompt (used by periodic tasks in demo environments).
 
 !!! warning "Does not recreate test events"
-    `reset_events` only re-runs `bootstrap_events`, **not** `bootstrap_test_events`. After a reset, the Eligibility Test Organization and its test events will be missing. Run `make bootstrap` if you need them recreated.
+    `reset_events` re-runs `bootstrap_events` and `bootstrap_demo_personas`, **not** `bootstrap_test_events`. After a reset, the Eligibility Test Organization and its test events will be missing. Run `make bootstrap` if you need them recreated.
 
 ---
 

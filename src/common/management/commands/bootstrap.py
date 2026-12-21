@@ -3,6 +3,7 @@
 import typing as t
 
 from decouple import config
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
@@ -33,5 +34,7 @@ class Command(BaseCommand):
 
         # Invoke the generate_example_data command
         call_command("bootstrap_events")
+        if settings.DEMO_MODE:
+            call_command("bootstrap_demo_personas")
         call_command("bootstrap_test_events")
         call_command("generate_test_jwts")

@@ -29,13 +29,13 @@ from questionnaires.models import Questionnaire
 
 
 class Command(BaseCommand):
-    """Reset demo data by deleting all organizations and all users except @letsrevel.io, then re-bootstrapping.
+    """Reset demo data by deleting all organizations and all users except @letsrevel.io, then re-seeding.
 
     This command is only available when settings.DEMO_MODE is True to prevent accidental
     data deletion in production environments.
     """
 
-    help = "Delete all organizations and all users except @letsrevel.io, then run bootstrap_events (DEMO_MODE only)"
+    help = "Delete all organizations and all users except @letsrevel.io, then re-seed the demo data (DEMO_MODE only)"
 
     def add_arguments(self, parser: t.Any) -> None:
         """Add command arguments.
@@ -71,7 +71,7 @@ class Command(BaseCommand):
             confirmation = input(
                 self.style.WARNING(
                     "This will DELETE all organizations and all users whose email does not end in @letsrevel.io, "
-                    "then re-run bootstrap_events.\n"
+                    "then re-run bootstrap_events and bootstrap_demo_personas.\n"
                     "Are you sure you want to continue? (yes/no): "
                 )
             )
@@ -161,6 +161,8 @@ class Command(BaseCommand):
         # Re-bootstrap (outside transaction to allow bootstrap's own transaction handling)
         self.stdout.write(self.style.MIGRATE_HEADING("Running bootstrap_events..."))
         call_command("bootstrap_events")
+        self.stdout.write(self.style.MIGRATE_HEADING("Running bootstrap_demo_personas..."))
+        call_command("bootstrap_demo_personas")
 
         self.stdout.write(
             self.style.SUCCESS(
