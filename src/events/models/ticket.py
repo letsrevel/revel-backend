@@ -551,6 +551,16 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
                 }
             )
 
+    def save(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Clear ``paused_by_tier_delete`` on every resume, from any path: the pause is the organizer's then (#1837)."""
+        update_fields = kwargs.get("update_fields")
+        writes_pause = update_fields is None or "sales_paused" in update_fields
+        if self.paused_by_tier_delete and not self.sales_paused and writes_pause:
+            self.paused_by_tier_delete = False
+            if update_fields is not None:
+                kwargs["update_fields"] = [*update_fields, "paused_by_tier_delete"]
+        super().save(*args, **kwargs)
+
     def clean(self) -> None:
         """Validate the tier's rules.
 

@@ -607,12 +607,9 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
         tier.assert_covers_series_passes(field="restricted_to_membership_tiers_ids")
 
     if payload_dict:
-        # Resuming makes the pause the organizer's, so a copy no longer inherits it (#1837).
-        tier.paused_by_tier_delete = tier.paused_by_tier_delete and not resuming
-        update_fields = [*payload_dict.keys(), "updated_at", "paused_by_tier_delete"]
         # save() will call full_clean() automatically via TimeStampedModel
         # updated_at too: the #1772 data fix uses it as its cutoff, and an edit is a change.
-        tier.save(update_fields=update_fields)
+        tier.save(update_fields=[*payload_dict.keys(), "updated_at"])
     elif links_changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()

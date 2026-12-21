@@ -334,8 +334,8 @@ destinations of an earlier organization. That is safe: no path holds such a row 
 
 **Membership tier delete (#1823, #1837, #1838, #1841).** `delete_membership_tier` must never open a row to every
 member. A ticket tier restricted only to the deleted tier gets `sales_paused=True` and `paused_by_tier_delete=True`;
-an event duplicate or a series occurrence keeps that pause on the copy (an organizer pause still resets; resuming
-through `update_ticket_tier` clears the marker). A poll side (vote or results) that is MEMBERS_ONLY and limited only
+an event duplicate or a series occurrence keeps that pause on the copy (an organizer pause still resets; any save
+that resumes the tier clears the marker, in `TicketTier.save`). A poll side (vote or results) that is MEMBERS_ONLY and limited only
 to the deleted tier becomes STAFF_ONLY. `events` never imports `polls`: polls registers a participant
 (`register_tier_delete_participant`, from `PollsConfig.ready`) with a `lock` and a `narrow` step.
 

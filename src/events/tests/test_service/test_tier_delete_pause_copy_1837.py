@@ -138,3 +138,42 @@ def test_resuming_clears_the_marker_so_a_copy_is_not_paused(
     assert members_tier.sales_paused is False
     assert members_tier.paused_by_tier_delete is False
     assert _copy_tier(_duplicate(source_event, "Copy")).sales_paused is False
+
+
+@pytest.mark.parametrize("update_fields", [["sales_paused"], None], ids=["partial-save", "full-save"])
+def test_a_resume_from_any_path_clears_the_marker(
+    source_event: Event,
+    members_tier: TicketTier,
+    membership_tier: MembershipTier,
+    update_fields: list[str] | None,
+) -> None:
+    """A resume outside the API (the Django admin saves the edited fields) clears the marker too.
+
+    Otherwise a later organizer pause would keep the copy paused, against "an organizer pause starts fresh".
+    """
+    organization_service.delete_membership_tier(membership_tier)
+    members_tier.refresh_from_db()
+
+    members_tier.sales_paused = False
+    members_tier.save(update_fields=update_fields)
+    ticket_service.update_ticket_tier(members_tier, TicketTierUpdateSchema(sales_paused=True))  # type: ignore[call-arg]
+
+    members_tier.refresh_from_db()
+    assert members_tier.sales_paused is True
+    assert members_tier.paused_by_tier_delete is False
+    assert _copy_tier(_duplicate(source_event, "Copy")).sales_paused is False
+
+
+def test_a_save_that_does_not_write_the_pause_keeps_the_marker(
+    members_tier: TicketTier, membership_tier: MembershipTier
+) -> None:
+    """Only a save that writes ``sales_paused`` decides about the marker; an unrelated partial save leaves it."""
+    organization_service.delete_membership_tier(membership_tier)
+    members_tier.refresh_from_db()
+
+    members_tier.name = "Renamed"
+    members_tier.save(update_fields=["name"])
+
+    members_tier.refresh_from_db()
+    assert members_tier.sales_paused is True
+    assert members_tier.paused_by_tier_delete is True
