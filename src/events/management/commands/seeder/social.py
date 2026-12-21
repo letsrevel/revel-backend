@@ -63,7 +63,8 @@ class SocialSeeder(BaseSeeder):
             created = self.batch_create(Tag, tags_to_create, desc="Creating tags")
             self.log(f"  Created {len(created)} tags")
 
-        # Only the seeder's own tags: a demo persona's tag must not land on random events (#1980).
+        # Only the seeder's own tags, so that a demo persona's tag does not land on random events (#1980).
+        # The one shared name is "Conference": the seeder, the main dataset and a persona all use it.
         own_names = {name.lower() for name in TAG_NAMES}
         self.state.tags = [tag for tag in Tag.objects.all() if tag.name.lower() in own_names]
         self.log(f"  Using {len(self.state.tags)} tags")

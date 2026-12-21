@@ -382,7 +382,7 @@ All accounts have the password `password123`.
 | `comedy` | `comedy.owner@example.com` | Lachkeller | `lachkeller` | Recurring weekly series |
 | `venue` | `venue.owner@example.com` | Werk Halle (Linz) | `werk-halle` | Seat map, price categories, mixed programme |
 
-- **Contract with the frontend:** the owner address is `<key>.owner@example.com`. The organization, its series and its events have a tag with exactly the name `<key>`. The `conference` tag is also on two events of Tech Innovators Network.
+- **Contract with the frontend:** the owner address is `<key>.owner@example.com`. The organization, its series and its events have a tag with exactly the name `<key>`. The `conference` tag is not exclusive: it is also on two events of Tech Innovators Network, and `make seed` puts it on random events.
 - Each persona has 2-4 upcoming and 1-2 past events. The dates are relative to the day of the seed.
 - The command skips a persona when its organization slug exists. To get fresh dates, run `reset_events`.
 - Twelve shared guests (`<first name>.guest@example.com`) hold the tickets, RSVPs and memberships.
