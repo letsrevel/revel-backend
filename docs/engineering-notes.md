@@ -332,18 +332,40 @@ organization delete path. Its bulk delete takes the chain locks of the whole sel
 Then each delete in the loop takes the Ticket, DiscountCode and Poll locks of its organization, also after the
 destinations of an earlier organization. That is safe: no path holds such a row and then locks a destination.
 
-**Membership tier delete (#1823).** `delete_membership_tier` pauses each ticket tier that is restricted only to the
-deleted tier. Lock order: the linked `TicketTier` rows (`FOR NO KEY UPDATE`, pk order), then the register reopen
-(`OrganizationMember`, then `MembershipRecord`), then the `MembershipTier` row (`FOR UPDATE`) last. The tier row
-comes last because a writer that links it holds a `TicketTier` or `OrganizationMember` lock and takes `KEY SHARE` on
-the tier row at commit (deferred foreign keys). After the tier lock the delete reads the links again. A link that
-committed between the first read and the tier lock is not locked: the delete then answers 409 and asks for a retry.
-It never locks a `TicketTier` while it holds the tier row. The admin bulk delete runs one delete per tier in one
-transaction, so it first locks, for the whole selection, the linked ticket tiers, then the members, then their open
-records, each in pk order (`lock_membership_tiers_for_bulk_delete`). These locks do not serialize member joins or
-tier changes that happen during a tier delete, single or bulk. That was already so before #1823: the outcome is a
-deadlock that Postgres detects, a foreign-key error when the writer commits, or a member whose tier the cascade sets
-to NULL without a register close and reopen. It is accepted here; the register gap is #1841.
+**Membership tier delete (#1823, #1837, #1838, #1841).** `delete_membership_tier` must never open a row to every
+member. A ticket tier restricted only to the deleted tier gets `sales_paused=True` and `paused_by_tier_delete=True`;
+an event duplicate or a series occurrence keeps that pause on the copy (an organizer pause still resets; resuming
+through `update_ticket_tier` clears the marker). A poll side (vote or results) that is MEMBERS_ONLY and limited only
+to the deleted tier becomes STAFF_ONLY. `events` never imports `polls`: polls registers a participant
+(`register_tier_delete_participant`, from `PollsConfig.ready`) with a `lock` and a `narrow` step.
+
+Lock order, in one transaction:
+
+1. The linked `TicketTier` rows (`FOR NO KEY UPDATE`, pk order).
+2. The participants' rows: the linked `Poll` rows (`FOR NO KEY UPDATE`, pk order).
+3. The register reopen: the `OrganizationMember` rows at the tier, then every `MembershipRecord` at the tier (open
+   or closed: the `SET_NULL` cascade updates them all), pk order.
+4. The `MembershipTier` row (`FOR UPDATE`).
+5. `NOWAIT` only: the members and records again (#1841), then the tier's subscription plans.
+
+The tier row comes after 1 to 3 because a writer that links the tier holds a `TicketTier`, `Poll` or
+`OrganizationMember` lock and takes `KEY SHARE` on the tier row at commit (deferred foreign keys). Event and
+organization deletes take `Poll` after their ticket tiers and before members, and no path locks a `Poll` and then a
+ticket tier, member or record. Once the tier row is locked, no new link to it can commit, so the second register
+pass finds every member and record that reached the tier after the first one. From the tier lock on, the delete
+never waits for a lock: a busy row (55P03) gives the 409 retry. A waiting second pass would deadlock, for example
+with a member reactivation at the tier that holds the member row and needs the tier row at commit. The plans are
+locked for the same reason: a checkout holds a plan row and needs the tier row at commit. After the tier lock the
+delete reads the ticket tier and poll links again; a link that committed after the first read gives the 409 retry.
+The cascade's `SET_NULL` is a predicate `UPDATE ... WHERE tier_id IN (...)`, so it does not overwrite a member that
+a writer moved away meanwhile; keep it that way (never evaluate `tier.members` into the collector).
+
+The admin bulk delete runs one delete per tier in one transaction, so each run holds the earlier tier rows. It
+first locks, for the whole selection, steps 1 to 3 (`lock_membership_tiers_for_bulk_delete`), then runs each delete
+with `nowait=True`: every lock after the first tier row is `NOWAIT`. The admin also lists a tier with applications
+or subscriptions as protected (`refused_membership_tiers`, #1840), so Django refuses it before it logs the delete.
+Known gap: an organization delete at the same moment as a tier delete of the same organization can still deadlock
+(Postgres detects it; superuser-only path).
 
 **Series pass coverage (#1618).** A new tier link and a change that breaks the coverage rule take a lock on the
 same row, `FOR NO KEY UPDATE`, so the second one waits and then reads the committed state of the first:

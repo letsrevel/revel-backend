@@ -220,7 +220,8 @@ DELETE_TOOLS: tuple[Tool, ...] = (
         confirm=always(
             "Deletes the tier and its plans for good. Members on the tier stay members and lose the tier. Refused "
             "while a membership application or a subscription uses it. "
-            "Ticket tiers restricted only to this tier are paused."
+            "Ticket tiers restricted only to this tier are paused, also on copies. Polls limited only to this tier "
+            "become staff-only."
         ),
         preview=ORG_MEMBERSHIP_TIERS,
     ),

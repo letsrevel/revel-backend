@@ -19,6 +19,10 @@ Release authors: a release that the previous release's code cannot run against n
 - A refund bracket more than ten years before the event answers 422 on write. A stored bracket that large no longer breaks the cancellation preview (#1949).
 - A stored bracket that large pays out as the ten-year bracket, the same as the preview shows (#1949).
 - An event or organization token `duration` over ten years answers 422 instead of 500 (#1949).
+- A ticket tier that a membership tier delete paused now stays paused on event copies and new series occurrences. An organizer's own pause still resets on a copy (#1837). Tiers paused by such a delete before this release cannot be told apart: check copies of them by hand.
+- Deleting a membership tier no longer opens a poll that only that tier limited. That side of the poll (voting or results) becomes staff-only, and the Django admin names the affected polls (#1838).
+- The Django admin no longer reports or logs a refused membership tier as deleted. A tier with applications or subscriptions is listed as protected before the delete runs (#1840).
+- A membership tier delete leaves no open member register record at the deleted tier, also when a member joins that tier during the delete. A conflicting change at that moment gives a 409 that the client can retry (#1841).
 
 ## [3.27.0] - 2026-12-20
 
