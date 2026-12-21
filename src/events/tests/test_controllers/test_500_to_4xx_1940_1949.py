@@ -2,13 +2,18 @@
 
 import json
 import typing as t
+import uuid
+from decimal import Decimal
 
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from pydantic import ValidationError
 
 from events.models import Event, TicketTier
-from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES
+from events.schema import subscription as subscription_schema
+from events.service import cancellation_service
+from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, RefundPolicy, RefundPolicyTier
 
 pytestmark = pytest.mark.django_db
 
@@ -97,3 +102,47 @@ def test_huge_refund_bracket_is_422_on_tier_update(organization_owner_client: Cl
         {"name": "GA", "refund_policy": _policy(minutes_before_event=10**15)},
     )
     assert response.status_code == 422, response.content
+
+
+@pytest.mark.parametrize(
+    ("schema_cls", "payload"),
+    [
+        (
+            subscription_schema.SubscriptionCreateSchema,
+            {"plan_id": str(uuid.uuid4()), "initial_payment_occurred_at": FAR_OFFSET},
+        ),
+        (
+            subscription_schema.PaymentRecordSchema,
+            {"amount": "1.00", "currency": "EUR", "occurred_at": FAR_OFFSET},
+        ),
+    ],
+)
+def test_far_offset_in_subscription_payment_dates_is_rejected(schema_cls: t.Any, payload: dict[str, str]) -> None:
+    """The payment-date request fields use the offset-bounded type, like the other write fields."""
+    with pytest.raises(ValidationError, match="UTC offset"):
+        schema_cls.model_validate(payload)
+
+
+def test_refund_amount_clamps_a_stored_bracket_like_the_preview() -> None:
+    """A stored bracket past the write bound pays out as the 10-year bracket, the same as the preview shows (#1949)."""
+    policy = RefundPolicy(tiers=[RefundPolicyTier(minutes_before_event=10**9, refund_percentage=Decimal("100"))])
+    far_future = Decimal(MAX_CANCELLATION_DEADLINE_MINUTES + 1)
+    assert cancellation_service._compute_refund(policy, far_future, Decimal("10")) == Decimal("10.00")
+    # Closer than the clamp: the bracket does not apply.
+    assert cancellation_service._compute_refund(
+        policy, Decimal(MAX_CANCELLATION_DEADLINE_MINUTES - 1), Decimal("10")
+    ) == Decimal("0")
+
+
+@pytest.mark.parametrize("schema_name", ["EventTokenCreateSchema", "OrganizationTokenCreateSchema"])
+def test_huge_token_duration_is_rejected(schema_name: str) -> None:
+    """A duration that overflows the expiry date maths is a 422, not an OverflowError 500."""
+    from events.schema import EventTokenCreateSchema, OrganizationTokenCreateSchema
+
+    schema_cls = {
+        "EventTokenCreateSchema": EventTokenCreateSchema,
+        "OrganizationTokenCreateSchema": OrganizationTokenCreateSchema,
+    }[schema_name]
+    with pytest.raises(ValidationError):
+        schema_cls.model_validate({"duration": 10**13})
+    assert schema_cls.model_fields["duration"].default == 24 * 60

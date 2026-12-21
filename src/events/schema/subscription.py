@@ -147,7 +147,7 @@ class _PlanWithInitialPaymentSchema(Schema):
     initial_payment_amount: Decimal | None = Field(None, ge=Decimal("0"))
     initial_payment_currency: Currencies | None = None
     initial_payment_notes: str = ""
-    initial_payment_occurred_at: AwareDatetime | None = Field(
+    initial_payment_occurred_at: OffsetBoundedDatetime | None = Field(
         None,
         description=(
             "Backdate the initial payment (e.g. a member who paid in person last month). Anchors the first "
@@ -197,7 +197,7 @@ class PaymentRecordSchema(Schema):
     currency: Currencies
     status: MembershipPaymentStatus = MembershipPayment.PaymentStatus.SUCCEEDED
     notes: str = ""
-    occurred_at: AwareDatetime | None = Field(
+    occurred_at: OffsetBoundedDatetime | None = Field(
         None,
         description=(
             "Override the payment date for backfills. Anchors period_start/period_end math; "

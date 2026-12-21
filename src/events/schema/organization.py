@@ -818,7 +818,9 @@ class OrganizationTokenBaseSchema(Schema):
 
 
 class OrganizationTokenCreateSchema(OrganizationTokenBaseSchema):
-    duration: int = 24 * 60
+    duration: int = Field(
+        24 * 60, ge=0, le=10 * 365 * 24 * 60, description="Minutes until expiry (max 10 years); 0 = never."
+    )
 
     @model_validator(mode="after")
     def validate_token_grants(self) -> "OrganizationTokenCreateSchema":

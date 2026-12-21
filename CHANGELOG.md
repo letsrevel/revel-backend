@@ -17,6 +17,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 - A body datetime with a UTC offset of 16 hours or more (for example `+23:00`) answers 422 instead of 500 on every write route (#1940).
 - A refund bracket more than ten years before the event answers 422 on write. A stored bracket that large no longer breaks the cancellation preview (#1949).
+- A stored bracket that large pays out as the ten-year bracket, the same as the preview shows (#1949).
+- An event or organization token `duration` over ten years answers 422 instead of 500 (#1949).
 
 ## [3.27.0] - 2026-12-20
 

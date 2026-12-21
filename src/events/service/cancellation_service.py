@@ -191,7 +191,8 @@ def _refund_for_tier(gross: Decimal, tier_pct: Decimal, flat_fee: Decimal) -> De
 
 def _compute_refund(policy: RefundPolicy, minutes_remaining: Decimal, gross: Decimal) -> Decimal:
     for tier in policy.tiers:
-        if minutes_remaining >= tier.minutes_before_event:
+        # Same clamp as the preview windows, so both agree for a stored bracket past the write bound (#1949).
+        if minutes_remaining >= min(tier.minutes_before_event, MAX_CANCELLATION_DEADLINE_MINUTES):
             return _refund_for_tier(gross, tier.refund_percentage, policy.flat_fee)
     return _ZERO
 
