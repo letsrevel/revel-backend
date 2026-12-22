@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- Demo: visitors can pay by card (Stripe test mode) for tickets of the event hall persona (#1989). `reset_events --venue-card-payments` moves the connected test account there from Revel Events Collective; the scheduled demo reset passes the flag.
+
 ## [3.30.0] - 2026-12-22
 
 ### Added

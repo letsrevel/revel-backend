@@ -27,6 +27,8 @@ from events.models import (
 from notifications.models import EmailSuppression
 from questionnaires.models import Questionnaire
 
+from .demo_persona_helpers.card_payments import move_test_stripe_account
+
 
 class Command(BaseCommand):
     """Reset demo data by deleting all organizations and all users except @letsrevel.io, then re-seeding.
@@ -47,6 +49,11 @@ class Command(BaseCommand):
             "--no-input",
             action="store_true",
             help="Skip confirmation prompt (useful for periodic tasks)",
+        )
+        parser.add_argument(
+            "--venue-card-payments",
+            action="store_true",
+            help="Move the Stripe test account to the venue persona, for card payments on the public demo",
         )
 
     def handle(self, *args: t.Any, **options: t.Any) -> None:
@@ -163,6 +170,9 @@ class Command(BaseCommand):
         call_command("bootstrap_events")
         self.stdout.write(self.style.MIGRATE_HEADING("Running bootstrap_demo_personas..."))
         call_command("bootstrap_demo_personas")
+        # Opt-in, after both seeds. Without the flag Alpha keeps the account, which E2E runs and films need.
+        if options["venue_card_payments"]:
+            move_test_stripe_account()
 
         self.stdout.write(
             self.style.SUCCESS(
