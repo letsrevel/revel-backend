@@ -29,6 +29,8 @@ After the two seeds, the flag moves the Stripe test account (`CONNECTED_TEST_STR
 - Revel Events Collective loses the account. Its `ONLINE` tiers, passes and plans become `OFFLINE`.
 - If `CONNECTED_TEST_STRIPE_ID` is not set, nothing changes.
 - The scheduled task `events.reset_demo_data` passes the flag.
+- Limit: the seeded card sales have no PaymentIntent. The owner can cancel such a ticket, but a refund of it returns an error.
+- Limit: Revel Events Collective no longer sells by card, so its revenue report counts its seeded sales as bank transfers, dated on the day of the reset.
 - Do not use the flag for E2E runs or films. They sell by card as Revel Events Collective. Without the flag, the account stays there.
 
 Use `--no-input` flag to skip confirmation (useful for periodic tasks):

@@ -6,6 +6,8 @@ Stripe, which E2E runs and films need.
 Every write is a ``QuerySet.update`` or a ``bulk_create``, so no signal fires: no Stripe call, no email, no webhook.
 """
 
+from decimal import Decimal
+
 import structlog
 from django.conf import settings
 from django.db import transaction
@@ -21,6 +23,7 @@ ALPHA_SLUG = "revel-events-collective"
 #: Fictional. No VAT ID on purpose: VIES validation must not see this organization.
 _VENUE_BILLING = {
     "vat_country_code": "AT",
+    "vat_rate": Decimal("20.00"),
     "billing_name": "Werk Halle Veranstaltungs GmbH (Demo)",
     "billing_address": "Industriezeile 89\n4020 Linz, Austria",
     "billing_address_line1": "Industriezeile 89",
@@ -93,7 +96,8 @@ def _join(organization: events_models.Organization, account: str) -> None:
 def _record_card_sales(organization: events_models.Organization) -> None:
     """One SUCCEEDED ``Payment`` per sold ticket on an ONLINE tier, or the owner's revenue page shows nothing.
 
-    No PaymentIntent, so no refund can reach Stripe. No platform fee, so no fee invoice comes from these rows.
+    No PaymentIntent, so no refund can reach Stripe (a refund request is refused). No platform fee, so no fee
+    invoice comes from these rows.
     A pass ticket carries its share of the pass price in ``price_paid``, so the pass is counted once.
     """
     statuses = events_models.Ticket.TicketStatus

@@ -24,8 +24,10 @@ from events.management.commands.demo_persona_helpers.card_payments import (
 from events.management.commands.demo_persona_helpers.stages import VENUE_SLUG
 from events.models import (
     Event,
+    EventSeries,
     HeldSeriesPass,
     MembershipSubscriptionPlan,
+    MembershipTier,
     Organization,
     Payment,
     PlatformFeeInvoice,
@@ -34,7 +36,6 @@ from events.models import (
     TicketTier,
 )
 from events.service import revenue_aggregation
-from events.service.attendee_invoice_service import generate_attendee_invoice
 from events.service.invoice_service import generate_invoices_for_period
 from events.service.ticket_service import check_online_payment_prerequisites
 from events.tasks import reset_demo_data
@@ -76,7 +77,29 @@ def alpha(django_user_model: type[RevelUser]) -> Organization:
         organization=organization, name="Alpha night", slug="alpha-night", start=timezone.now() + dt.timedelta(days=7)
     )
     TicketTier.objects.create(event=event, name="Card", price=Decimal("20"), payment_method=ONLINE)
+    series = EventSeries.objects.create(organization=organization, name="Alpha series", slug="alpha-series")
+    SeriesPass.objects.create(
+        event_series=series, name="Alpha pass", price=Decimal("30"), pro_rata_discount=Decimal("0")
+    )
+    tier = MembershipTier.objects.create(organization=organization, name="Alpha members")
+    MembershipSubscriptionPlan.objects.create(
+        tier=tier,
+        name="Alpha monthly",
+        price=Decimal("10"),
+        currency="EUR",
+        payment_method=MembershipSubscriptionPlan.PaymentMethod.ONLINE,
+    )
     return organization
+
+
+@pytest.fixture
+def bystander(alpha: Organization) -> TicketTier:
+    """An ONLINE tier of a third organization."""
+    organization = Organization.objects.create(name="Bystander", slug="bystander", owner=alpha.owner)
+    event = Event.objects.create(
+        organization=organization, name="Other night", slug="other-night", start=timezone.now() + dt.timedelta(days=7)
+    )
+    return TicketTier.objects.create(event=event, name="Card", price=Decimal("20"), payment_method=ONLINE)
 
 
 @pytest.fixture
@@ -98,11 +121,13 @@ def _owner_client(organization: Organization) -> Client:
 def test_moves_the_account_and_the_payment_methods(
     alpha: Organization,
     venue: Organization,
+    bystander: TicketTier,
     no_stripe: MagicMock,
     django_capture_on_commit_callbacks: t.Any,
     mailoutbox: list[t.Any],
 ) -> None:
-    plans_before = list(MembershipSubscriptionPlan.objects.values_list("payment_method", flat=True))
+    venue_plans = MembershipSubscriptionPlan.objects.filter(tier__organization=venue)
+    plans_before = list(venue_plans.values_list("payment_method", flat=True))
 
     with django_capture_on_commit_callbacks(execute=True):
         move_test_stripe_account()
@@ -110,7 +135,13 @@ def test_moves_the_account_and_the_payment_methods(
     alpha.refresh_from_db()
     venue.refresh_from_db()
     assert alpha.stripe_account_id is None
-    assert not alpha.is_stripe_connected
+    assert not alpha.stripe_charges_enabled
+    assert not alpha.stripe_details_submitted
+    assert SeriesPass.objects.get(event_series__organization=alpha).payment_method == OFFLINE
+    alpha_plan = MembershipSubscriptionPlan.objects.get(tier__organization=alpha)
+    assert alpha_plan.payment_method == MembershipSubscriptionPlan.PaymentMethod.OFFLINE
+    bystander.refresh_from_db()
+    assert bystander.payment_method == ONLINE
     alpha_tier = TicketTier.objects.get(event__organization=alpha, name="Card")
     assert alpha_tier.payment_method == OFFLINE
     assert alpha_tier.manual_payment_instructions
@@ -118,11 +149,12 @@ def test_moves_the_account_and_the_payment_methods(
     assert venue.stripe_account_id == ACCOUNT
     check_online_payment_prerequisites(venue)  # raises if a new tier or checkout would be refused
     assert venue.vat_id == ""
+    assert venue.vat_rate == Decimal("20")
     assert venue.invoicing_mode == Organization.InvoicingMode.NONE
     methods = {(method, price > 0) for _, method, price in _venue_tiers(venue)}
     assert methods == {(ONLINE, True), (TicketTier.PaymentMethod.FREE, False)}
     assert SeriesPass.objects.get(event_series__organization=venue).payment_method == ONLINE
-    assert list(MembershipSubscriptionPlan.objects.values_list("payment_method", flat=True)) == plans_before
+    assert plans_before and list(venue_plans.values_list("payment_method", flat=True)) == plans_before
     no_stripe.assert_not_called()
     assert not mailoutbox
 
@@ -162,8 +194,8 @@ def test_seeded_sales_make_no_invoice(alpha: Organization, venue: Organization) 
     generate_invoices_for_period(today.replace(day=1), today)
 
     assert not PlatformFeeInvoice.objects.filter(organization=venue).exists()
-    session_id = Payment.objects.filter(ticket__event__organization=venue).values_list("stripe_session_id", flat=True)
-    assert generate_attendee_invoice(session_id[0]) is None
+    # No buyer billing snapshot: no attendee invoice, also if the organizer turns invoicing on later.
+    assert not Payment.objects.filter(ticket__event__organization=venue, buyer_billing_snapshot__isnull=False).exists()
 
 
 def test_the_owner_can_cancel_a_seeded_card_ticket(
@@ -188,6 +220,31 @@ def test_the_owner_can_cancel_a_seeded_card_ticket(
     assert response.status_code == 200, response.content
     ticket.refresh_from_db()
     assert ticket.status == Ticket.TicketStatus.CANCELLED
+    no_stripe.assert_not_called()
+
+
+def test_a_refund_of_a_seeded_card_ticket_is_refused(
+    alpha: Organization, venue: Organization, no_stripe: MagicMock
+) -> None:
+    """A known demo limit: the seeded sale has no PaymentIntent, so there is no charge to refund."""
+    move_test_stripe_account()
+    ticket = Ticket.objects.filter(
+        event__organization=venue,
+        event__start__gt=timezone.now(),
+        tier__payment_method=ONLINE,
+        held_pass__isnull=True,
+    ).first()
+    assert ticket is not None
+
+    response = _owner_client(venue).post(
+        reverse("api:cancel_ticket", kwargs={"event_id": ticket.event_id, "ticket_id": ticket.pk}),
+        data={"refund_amount": "1.00"},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 409, response.content
+    ticket.refresh_from_db()
+    assert ticket.status != Ticket.TicketStatus.CANCELLED
     no_stripe.assert_not_called()
 
 
