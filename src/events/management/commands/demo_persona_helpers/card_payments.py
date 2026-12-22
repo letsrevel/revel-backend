@@ -96,7 +96,7 @@ def _join(organization: events_models.Organization, account: str) -> None:
 def _record_card_sales(organization: events_models.Organization) -> None:
     """One SUCCEEDED ``Payment`` per sold ticket on an ONLINE tier, or the owner's revenue page shows nothing.
 
-    No PaymentIntent, so no refund can reach Stripe (a refund request is refused). No platform fee, so no fee
+    No PaymentIntent, so no refund can reach Stripe. No platform fee, so no fee
     invoice comes from these rows.
     A pass ticket carries its share of the pass price in ``price_paid``, so the pass is counted once.
     """

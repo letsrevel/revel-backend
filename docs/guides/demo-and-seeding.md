@@ -101,7 +101,7 @@ The seeded Werk Halle sales get payments without a PaymentIntent and without a p
 
 The demo then has two limits:
 
-- A refund of a seeded Werk Halle card sale returns an error, because the payment has no PaymentIntent. Cancellation without a refund works.
+- The seeded Werk Halle card sales have no PaymentIntent, so none of them can be refunded. A refund request for a single ticket returns an error. Cancellation of that ticket without a refund works. A cancellation of an event or of a series pass succeeds, but refunds nothing.
 - The revenue report of Revel Events Collective counts its seeded card sales as bank transfers, dated on the day of the reset.
 
 !!! danger "Destructive Operation"
