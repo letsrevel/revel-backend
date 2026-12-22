@@ -7,7 +7,8 @@ these helpers only need to create. Each persona module calls them in this order:
 ``seed_tier`` -> ``seed_ticket`` -> ``attach_artwork``.
 
 Memberships and potluck items come from ``demo_video_helpers.base`` (``upsert_membership``,
-``upsert_potluck_item``): import them from there.
+``upsert_potluck_item``): import them from there. Paid memberships, polls, announcements
+and membership requests come from ``.features``.
 """
 
 import datetime as dt

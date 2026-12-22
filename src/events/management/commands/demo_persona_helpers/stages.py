@@ -600,7 +600,9 @@ def seed_venue() -> None:
         org,
         "Paul",
         "Wimmer",
-        events_models.PermissionMap(create_event=True, create_event_series=True, edit_event_series=True),
+        events_models.PermissionMap(
+            create_event=True, create_event_series=True, edit_event_series=True, manage_subscriptions=False
+        ),
     )
 
     def hall_event(

@@ -429,6 +429,7 @@ def test_venue_staff_logs_in_with_limited_permissions(client: Client) -> None:
     assert org.has_org_permission(staff.pk, "check_in_attendees")
     assert not org.has_org_permission(staff.pk, "edit_organization")
     assert not org.has_org_permission(staff.pk, "manage_members")
+    assert not org.has_org_permission(staff.pk, "manage_subscriptions")
 
 
 def test_venue_keeps_its_accessible_seats_free() -> None:
@@ -478,6 +479,7 @@ def test_community_poll_announcement_and_join_requests(key: str, votes: int, mem
         assert outsider and poll_eligibility.can_see_results(outsider, poll)
     else:
         assert not poll_eligibility.can_vote(fresh, poll)
+        assert not poll_eligibility.can_see_poll(fresh, poll)
         member = RevelUser.objects.get(pk=next(iter(voters & member_ids)))
         assert poll_eligibility.can_vote(member, poll)
 
