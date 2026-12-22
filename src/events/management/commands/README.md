@@ -388,7 +388,7 @@ New accounts get the password `password123`. An account that already exists keep
 - The command skips a persona when its organization slug exists. To get fresh dates, run `reset_events`.
 - Twelve shared guests (`<first name>.guest@example.com`) hold the tickets, RSVPs and memberships.
 - Paid tiers use bank transfer, because these organizations have no Stripe account.
-- The seed sends no email. The accounts get their notifications in the app only, except for the mandatory types.
+- The seed sends no email and emits no webhook events. The accounts get their notifications in the app only, except for the mandatory types.
 
 ---
 
