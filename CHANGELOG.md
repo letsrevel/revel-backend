@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.30.0] - 2026-12-22
+
 ### Added
 
 - Demo: the persona organizations show more features (#1984).
