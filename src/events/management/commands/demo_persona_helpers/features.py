@@ -12,7 +12,6 @@ from accounts.models import RevelUser
 from events import models as events_models
 from events.schema import AnnouncementCreateSchema
 from events.service import announcement_service, organization_service
-from events.suppression import suppress_outbound_events
 from polls.models import Poll
 from polls.schema import McAnswerInput, PollCreateSchema, PollVoteSchema
 from polls.service import poll_service
@@ -150,6 +149,5 @@ def announce(organization: events_models.Organization, *, title: str, body: str)
 
 def request_membership(organization: events_models.Organization, requests: t.Sequence[tuple[RevelUser, str]]) -> None:
     """One pending membership request for each ``(user, message)``."""
-    with suppress_outbound_events():
-        for user, message in requests:
-            organization_service.create_membership_request(organization, user, message)
+    for user, message in requests:
+        organization_service.create_membership_request(organization, user, message)

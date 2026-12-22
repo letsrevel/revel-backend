@@ -13,6 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from events import models as events_models
+from events.suppression import suppress_outbound_events
 
 from .demo_persona_helpers import PERSONAS, owner_email
 from .demo_video_helpers import DEMO_PASSWORD
@@ -41,7 +42,8 @@ class Command(BaseCommand):
             if events_models.Organization.objects.filter(slug=persona.org_slug).exists():
                 state = "skipped, exists"
             else:
-                with transaction.atomic():
+                # Outside the transaction, so that events emitted by its commit callbacks are suppressed too.
+                with suppress_outbound_events(), transaction.atomic():
                     persona.seed()
                 state = "seeded"
             self.stdout.write(f"  {owner_email(persona.key):<32} /org/{persona.org_slug} ({state})")

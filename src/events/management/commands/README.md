@@ -374,16 +374,17 @@ New accounts get the password `password123`. An account that already exists keep
 |---|---|---|---|---|
 | `larp` | `larp.owner@example.com` | Nebelreich LARP e.V. | `nebelreich-larp` | Membership plan, multi-day event with schedule, sign-up questionnaire |
 | `tantra` | `tantra.owner@example.com` | Stiller Lotus | `stiller-lotus` | Screening questionnaire, approval, code of conduct |
-| `sexpositive` | `sexpositive.owner@example.com` | Velvet Circle | `velvet-circle` | Screening questionnaire, approval, code of conduct |
-| `queer` | `queer.owner@example.com` | Kollektiv Regenbogen | `kollektiv-regenbogen` | Free RSVP, potluck, paid party |
-| `verein` | `verein.owner@example.com` | Kulturverein Ottakring | `kulturverein-ottakring` | Membership tiers, members-only event |
+| `sexpositive` | `sexpositive.owner@example.com` | Velvet Circle | `velvet-circle` | Screening questionnaire with an optional file upload, approval, code of conduct, invitation link, blacklist entry |
+| `queer` | `queer.owner@example.com` | Kollektiv Regenbogen | `kollektiv-regenbogen` | Free RSVP, potluck, paid party, public poll, announcement, pending membership requests |
+| `verein` | `verein.owner@example.com` | Kulturverein Ottakring | `kulturverein-ottakring` | Membership tiers, members-only event, members' poll, announcement, pending membership requests |
 | `theatre` | `theatre.owner@example.com` | Theater am Gürtel | `theater-am-guertel` | Seat map, price categories |
 | `conference` | `conference.owner@example.com` | Vienna Open Source Days | `vienna-open-source-days` | Event series, series pass, schedule |
 | `comedy` | `comedy.owner@example.com` | Lachkeller | `lachkeller` | Recurring weekly series |
-| `venue` | `venue.owner@example.com` | Werk Halle (Linz) | `werk-halle` | Seat map, price categories, mixed programme |
+| `venue` | `venue.owner@example.com` | Werk Halle (Linz) | `werk-halle` | Seat map with accessible seats, price categories, membership with a member price, club night series with a series pass and a discount code (`HAFEN20`), sold-out night with a waitlist, staff member |
 
 - **Contract with the frontend:** the owner address is `<key>.owner@example.com`. The organization, its series and its events have a tag with exactly the name `<key>`. The `conference` tag is not exclusive: it is also on two events of Tech Innovators Network, and `make seed` puts it on random events.
-- Each persona has 2-4 upcoming and 1-2 past events. The dates are relative to the day of the seed.
+- Each persona has 2-4 upcoming and 1-2 past events. `venue` has 6 upcoming events. The dates are relative to the day of the seed.
+- `venue.staff@example.com` (Paul Wimmer) is a staff member of Werk Halle. This account can manage events, tickets and check-in, but not the organization settings or the members.
 - The command skips a persona when its organization slug exists. To get fresh dates, run `reset_events`.
 - Twelve shared guests (`<first name>.guest@example.com`) hold the tickets, RSVPs and memberships.
 - Paid tiers use bank transfer, because these organizations have no Stripe account.
