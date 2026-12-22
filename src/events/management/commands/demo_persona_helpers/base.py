@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from events import models as events_models
+from events.service import organization_service
 from events.service.ticket_number_service import assign_ticket_numbers
 from events.tasks.attendees import dispatch_attendee_rebuild
 from events.utils.tier_pricing import effective_category_price, parse_price_map
@@ -128,6 +129,18 @@ def seed_owner(key: str, first_name: str, last_name: str) -> RevelUser:
 def guests() -> list[RevelUser]:
     """The 12 guests that all personas share, always in the same order."""
     return [_user(f"{first.lower()}.guest@example.com", first, last) for first, last in _GUESTS]
+
+
+def seed_staff(
+    key: str,
+    organization: events_models.Organization,
+    first_name: str,
+    last_name: str,
+    permissions: events_models.PermissionMap,
+) -> None:
+    """Add the account ``<key>.staff@example.com`` to the organization's staff."""
+    user = _user(f"{key}.staff@example.com", first_name, last_name)
+    organization_service.add_staff(organization, user, events_models.PermissionsSchema(default=permissions))
 
 
 def linz() -> City:
@@ -278,11 +291,13 @@ def seed_ticket(
     *,
     seat: events_models.VenueSeat | None = None,
     status: events_models.Ticket.TicketStatus | None = None,
+    guest_name: str | None = None,
 ) -> events_models.Ticket:
     """Issue one ticket to ``user`` and count it on ``tier.quantity_sold``.
 
     ``status`` defaults to CHECKED_IN for a past event (checked in by the owner at the start
-    time) and ACTIVE otherwise. A seat on a category-priced tier stamps ``price_paid``.
+    time) and ACTIVE otherwise. ``guest_name`` defaults to the user's display name.
+    A seat on a category-priced tier stamps ``price_paid``.
     """
     event = tier.event
     statuses = events_models.Ticket.TicketStatus
@@ -297,7 +312,7 @@ def seed_ticket(
         event=event,
         tier=tier,
         user=user,
-        guest_name=user.get_display_name(),
+        guest_name=guest_name or user.get_display_name(),
         status=status,
         seat=seat,
         price_paid=price_paid,
@@ -406,13 +421,14 @@ def seed_seated_venue(
     zones: t.Sequence[tuple[str, str, str]],
     seats_per_row: int,
     aisles: t.Sequence[int] = (),
+    accessible: t.Collection[str] = (),
     sector_name: str = "Stalls",
 ) -> SeatedVenue:
     """Create a venue with one seated sector at the organization's address.
 
     ``zones`` are ``(category name, hex colour, row letters)``, front to back, for example
     ``("Front", "#dc2626", "AB")``. Seat labels are row letter plus number (``"A1"``).
-    ``aisles`` are the seat numbers after which a gap is drawn.
+    ``aisles`` are the seat numbers after which a gap is drawn. ``accessible`` are seat labels.
     """
     rows = [row for _, _, letters in zones for row in letters]
     capacity = len(rows) * seats_per_row
@@ -434,6 +450,7 @@ def seed_seated_venue(
             rows,
             seats_per_row,
             list(aisles),
+            accessible=set(accessible),
             category_by_row={row: categories[zone] for zone, _, letters in zones for row in letters},
         )
     )
@@ -476,6 +493,7 @@ __all__ = [
     "seed_rsvps",
     "seed_seated_venue",
     "seed_series",
+    "seed_staff",
     "seed_ticket",
     "seed_tier",
     "sell",

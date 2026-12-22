@@ -10,7 +10,8 @@ from django.db.models import F
 
 from accounts.models import RevelUser
 from events import models as events_models
-from events.service import recurrence_service, series_pass_holder_service
+from events.schema import DiscountCodeCreateSchema
+from events.service import discount_code_service, recurrence_service, series_pass_holder_service
 
 from ..demo_video_helpers.base import drop_default_ticket_tier
 from .base import (
@@ -27,6 +28,7 @@ from .base import (
     seed_owner,
     seed_seated_venue,
     seed_series,
+    seed_staff,
     seed_ticket,
     seed_tier,
     sell,
@@ -34,6 +36,7 @@ from .base import (
     weekday_ahead,
     weekday_back,
 )
+from .features import annual_members, member_tier, membership_tiers
 
 THEATRE_SLUG = "theater-am-guertel"
 
@@ -194,6 +197,32 @@ def _hold_passes(series_pass: events_models.SeriesPass, holders: t.Sequence[Reve
     series_pass_holder_service.rebuild_attendee_visibility(link.event_id for link in links)
 
 
+def _seed_pass(
+    series: events_models.EventSeries,
+    tiers: t.Sequence[events_models.TicketTier],
+    *,
+    name: str,
+    description: str,
+    price: str,
+    pro_rata_discount: str,
+    total_quantity: int,
+) -> events_models.SeriesPass:
+    """An OFFLINE EUR pass on ``series`` that holds one ticket on each of ``tiers``."""
+    series_pass = events_models.SeriesPass.objects.create(
+        event_series=series,
+        name=name,
+        description=description,
+        price=Decimal(price),
+        pro_rata_discount=Decimal(pro_rata_discount),
+        currency="EUR",
+        payment_method=events_models.TicketTier.PaymentMethod.OFFLINE,
+        total_quantity=total_quantity,
+    )
+    for tier in tiers:
+        events_models.SeriesPassTierLink.objects.create(series_pass=series_pass, event=tier.event, tier=tier)
+    return series_pass
+
+
 def seed_conference() -> None:
     """Vienna Open Source Days: three days in one series, a pass for all of them and last edition's main day."""
     key = "conference"
@@ -272,20 +301,15 @@ def seed_conference() -> None:
     )
     days = (workshops, talks, community)
 
-    series_pass = events_models.SeriesPass.objects.create(
-        event_series=series,
+    series_pass = _seed_pass(
+        series,
+        [tiers["Regular"] for tiers in days],
         name="All three days",
         description="A regular ticket for the workshop day, the conference day and community day, for less than the three separately.",
-        price=Decimal("135.00"),
-        pro_rata_discount=Decimal("40.00"),
-        currency="EUR",
-        payment_method=events_models.TicketTier.PaymentMethod.OFFLINE,
+        price="135.00",
+        pro_rata_discount="40.00",
         total_quantity=80,
     )
-    for tiers in days:
-        events_models.SeriesPassTierLink.objects.create(
-            series_pass=series_pass, event=tiers["Regular"].event, tier=tiers["Regular"]
-        )
     people = guests()
     _hold_passes(series_pass, people[:3])
     sell(workshops["Early bird"], people[3:6])
@@ -404,8 +428,136 @@ def seed_comedy() -> None:
     attach_artwork(org, "art_opening.jpg", "summer_festival.jpg")
 
 
+def _seed_nachtschicht(
+    org: events_models.Organization,
+    floor: events_models.Venue,
+    member: events_models.MembershipTier,
+    people: t.Sequence[RevelUser],
+) -> None:
+    """Three club nights in one series, with a member price, a pass for all three and a discount code."""
+    series = seed_series(
+        "venue",
+        org,
+        name="Nachtschicht",
+        slug="nachtschicht",
+        description="Our club night, every four weeks on a Friday. One hall, local DJs and a crane that has seen worse.",
+        tags=("music",),
+    )
+    ending = "Standing only. Ages 18 and over.\n\nComing for the first time? The code **HAFEN20** takes 20 % off any ticket of this series."
+    nights = (
+        (
+            "nachtschicht",
+            "Nachtschicht: Club night",
+            "Four local DJs, one very large room and a sound system that was not borrowed from a school.",
+            1,
+        ),
+        (
+            "nachtschicht-maschinenraum",
+            "Nachtschicht: Maschinenraum",
+            "House and techno from ten at night until four, when the machines here used to think about starting. Two DJs, long sets, no requests.",
+            5,
+        ),
+        (
+            "nachtschicht-letzte-schicht",
+            "Nachtschicht: Letzte Schicht",
+            "The last night before the hall closes for repairs. The roof has been patient long enough, and on Monday the people with ladders arrive.",
+            9,
+        ),
+    )
+    events: list[events_models.Event] = []
+    tiers: list[tuple[events_models.TicketTier, events_models.TicketTier, events_models.TicketTier]] = []
+    for slug, name, description, weeks in nights:
+        event = seed_event(
+            "venue",
+            org,
+            slug=slug,
+            name=name,
+            description=f"{description}\n\n{ending}",
+            start=weekday_ahead(FRIDAY, weeks=weeks, hour=22),
+            duration=dt.timedelta(hours=6),
+            venue=floor,
+            event_series=series,
+            tags=("music",),
+        )
+        events.append(event)
+        tiers.append(
+            (
+                seed_tier(event, "Early entry", "12.00", total_quantity=100, display_order=0),
+                seed_tier(event, "Regular", "18.00", total_quantity=300, display_order=1),
+                member_tier(event, "Hallenfreunde", "10.00", [member], total_quantity=50, display_order=2),
+            )
+        )
+
+    (early1, regular1, friends1), (early2, _, friends2), (early3, _, _) = tiers
+    sell(friends1, people[:3])
+    sell(early1, people[3:6])
+    sell(regular1, people[6:9])
+    sell(friends2, people[:2])
+    sell(early2, people[4:7])
+    sell(early3, people[5:7])
+
+    series_pass = _seed_pass(
+        series,
+        [regular for _, regular, _ in tiers],
+        name="All three nights",
+        description="A regular ticket for each of the three nights, for less than the three separately. The crane stays on for all of them.",
+        price="45.00",
+        pro_rata_discount="15.00",
+        total_quantity=60,
+    )
+    _hold_passes(series_pass, people[9:11])
+
+    discount_code_service.create_discount_code(
+        org,
+        DiscountCodeCreateSchema(
+            code="HAFEN20",
+            discount_type=events_models.DiscountCode.DiscountType.PERCENTAGE,
+            discount_value=Decimal("20"),
+            min_purchase_amount=Decimal("0"),
+            series_ids=[series.id],
+            valid_until=events[-1].end,
+            max_uses=50,
+            max_uses_per_user=2,
+        ),
+    )
+
+
+def _seed_sold_out_night(org: events_models.Organization, people: t.Sequence[RevelUser]) -> None:
+    """A small listening session with every place sold and a waitlist."""
+    room = events_models.Venue.objects.create(
+        organization=org, name="Kesselraum", city=org.city, address=org.address, capacity=16
+    )
+    session_event = seed_event(
+        "venue",
+        org,
+        slug="kesselraum-session",
+        name="Kesselraum: Listening session",
+        description=(
+            "Sixteen chairs in the old boiler room, one turntable and one record played from start to end.\n\n"
+            "Sold out. Join the waitlist: when a place is free, the next person gets 24 hours to take it."
+        ),
+        start=weekday_ahead(THURSDAY, weeks=2, hour=20),
+        duration=dt.timedelta(hours=3),
+        venue=room,
+        max_attendees=16,
+        max_tickets_per_user=2,
+        waitlist_open=True,
+        waitlist_time_window=dt.timedelta(hours=24),
+    )
+    chair = seed_tier(session_event, "Chair", "15.00", total_quantity=16)
+    for holder in people[:8]:
+        seed_ticket(chair, holder)
+        seed_ticket(chair, holder, guest_name=f"Guest of {holder.get_display_name()}")
+    for waiting in people[8:12]:
+        events_models.EventWaitList.objects.create(event=session_event, user=waiting)
+
+
 def seed_venue() -> None:
-    """Werk Halle: an industrial hall in Linz with a seated concert, a standing night, a market and two past events."""
+    """Werk Halle: an industrial hall in Linz.
+
+    Seated concerts with accessible seats, a club night series (member price, series pass, discount code),
+    a sold-out session with a waitlist, two markets, a membership and a staff account.
+    """
     key = "venue"
     owner = seed_owner(key, "Verena", "Mayrhofer")
     org = seed_organization(
@@ -427,6 +579,7 @@ def seed_venue() -> None:
         zones=(("Front", "#dc2626", "AB"), ("Middle", "#f59e0b", "CDE"), ("Rear", "#7c3aed", "FGH")),
         seats_per_row=12,
         aisles=(6,),
+        accessible=("A1", "A2", "A11", "A12"),
     )
     floor = events_models.Venue.objects.create(
         organization=org, name="Große Halle", city=org.city, address=org.address, capacity=450
@@ -434,6 +587,21 @@ def seed_venue() -> None:
     prices = {"Front": "36.00", "Middle": "28.00", "Rear": "19.00"}
     category_prices = {str(house.categories[zone].id): price for zone, price in prices.items()}
     people = guests()
+    (member,) = membership_tiers(
+        org,
+        (
+            "Hallenfreunde",
+            "Friends of the hall: a reduced price on every Nachtschicht and an invitation to the summer clean-up, which is more fun than it sounds.",
+        ),
+    )
+    annual_members(member, "48", people[:4])
+    seed_staff(
+        key,
+        org,
+        "Paul",
+        "Wimmer",
+        events_models.PermissionMap(create_event=True, create_event_series=True, edit_event_series=True),
+    )
 
     def hall_event(
         slug: str, name: str, description: str, start: dt.datetime, hours: int, **extra: t.Any
@@ -453,7 +621,7 @@ def seed_venue() -> None:
         (
             "quartett-stahlblau",
             "Quartett Stahlblau: Strings under the crane",
-            weekday_ahead(SATURDAY, weeks=5, hour=19, minute=30),
+            weekday_ahead(SATURDAY, weeks=6, hour=19, minute=30),
             ("A5", "A6", "A7", "B3", "C8", "C9", "E1", "F11", "G4"),
         ),
         (
@@ -484,16 +652,8 @@ def seed_venue() -> None:
         for guest, seat in zip(people, sold):
             seed_ticket(tier, guest, seat=house.seats[seat])
 
-    club = hall_event(
-        "nachtschicht",
-        "Nachtschicht: Club night",
-        "Four local DJs, one very large room and a sound system that was not borrowed from a school.\n\nStanding only. Ages 18 and over.",
-        weekday_ahead(FRIDAY, weeks=1, hour=22),
-        6,
-        venue=floor,
-    )
-    sell(seed_tier(club, "Early entry", "12.00", total_quantity=100, display_order=0), people[:5])
-    sell(seed_tier(club, "Regular", "18.00", total_quantity=300, display_order=1), people[5:9])
+    _seed_nachtschicht(org, floor, member, people)
+    _seed_sold_out_night(org, people)
 
     markets = (
         ("design-market", "Hafen design market", weekday_ahead(SUNDAY, weeks=3, hour=11), people[2:12]),
@@ -511,7 +671,15 @@ def seed_venue() -> None:
         sell(seed_tier(market, "Free entry", total_quantity=400), visitors)
 
     attach_artwork(
-        org, "art_opening.jpg", "seated_concert.jpg", "summer_festival.jpg", "art_opening.jpg", "seated_concert.jpg"
+        org,
+        "art_opening.jpg",
+        "seated_concert.jpg",
+        "summer_festival.jpg",
+        "sold_out_workshop.jpg",
+        "art_opening.jpg",
+        "networking_event.jpg",
+        "seated_concert.jpg",
+        "tech_workshop.jpg",
     )
 
 
