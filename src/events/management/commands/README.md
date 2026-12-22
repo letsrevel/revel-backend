@@ -18,6 +18,19 @@ python manage.py reset_events
 
 **⚠️ Warning:** This command **deletes ALL organizations and all users except `@letsrevel.io` ones**, then runs `bootstrap_events` and `bootstrap_demo_personas` again. Only works when `DEMO_MODE=True`.
 
+Use `--venue-card-payments` on the public demo, so that visitors can pay for Werk Halle tickets by card:
+```bash
+python manage.py reset_events --no-input --venue-card-payments
+```
+
+After the two seeds, the flag moves the Stripe test account (`CONNECTED_TEST_STRIPE_ID`) from Revel Events Collective to Werk Halle:
+
+- Werk Halle gets the account and fictional billing information. Its paid tiers and its series pass become `ONLINE`. The seeded sales get a `SUCCEEDED` payment with no PaymentIntent and no platform fee.
+- Revel Events Collective loses the account. Its `ONLINE` tiers, passes and plans become `OFFLINE`.
+- If `CONNECTED_TEST_STRIPE_ID` is not set, nothing changes.
+- The scheduled task `events.reset_demo_data` passes the flag.
+- Do not use the flag for E2E runs or films. They sell by card as Revel Events Collective. Without the flag, the account stays there.
+
 Use `--no-input` flag to skip confirmation (useful for periodic tasks):
 ```bash
 python manage.py reset_events --no-input
@@ -387,7 +400,7 @@ New accounts get the password `password123`. An account that already exists keep
 - `venue.staff@example.com` (Paul Wimmer) is a staff member of Werk Halle. This account can manage events, tickets and check-in, but not the organization settings or the members.
 - The command skips a persona when its organization slug exists. To get fresh dates, run `reset_events`.
 - Twelve shared guests (`<first name>.guest@example.com`) hold the tickets, RSVPs and memberships.
-- Paid tiers use bank transfer, because these organizations have no Stripe account.
+- Paid tiers use bank transfer, because these organizations have no Stripe account. `reset_events --venue-card-payments` moves the test account to Werk Halle, which then sells by card (see [Reset Events](#reset-events-demo-mode-only)).
 - The seed sends no email and emits no webhook events. The accounts get their notifications in the app only, except for the mandatory types.
 
 ---

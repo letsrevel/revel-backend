@@ -91,6 +91,14 @@ Runs the `reset_events` command, which deletes all organizations and all non-`@l
 make reset-events
 ```
 
+On the public demo, add `--venue-card-payments`. It moves the Stripe test account (`CONNECTED_TEST_STRIPE_ID`) from Revel Events Collective to Werk Halle, so visitors can pay by card:
+
+```bash
+uv run python src/manage.py reset_events --venue-card-payments
+```
+
+The seeded Werk Halle sales get payments without a PaymentIntent and without a platform fee. Revel Events Collective then sells by bank transfer. The scheduled task `events.reset_demo_data` passes the flag. `make reset-events` and `make e2e-seed` do not.
+
 !!! danger "Destructive Operation"
     `reset_events` **deletes all organizations, all questionnaires, and all users** whose email does not end with `@letsrevel.io`. It then re-runs `bootstrap_events` and `bootstrap_demo_personas` from scratch. This command is **only available when `DEMO_MODE=True`** in settings. It supports `--no-input` to skip the confirmation prompt (used by periodic tasks in demo environments).
 

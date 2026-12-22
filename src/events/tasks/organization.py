@@ -28,14 +28,15 @@ class ResetDemoDataResult(t.TypedDict):
 def reset_demo_data() -> ResetDemoDataResult:
     """Reset demo data by deleting organizations and all users except @letsrevel.io, then re-bootstrapping.
 
-    This task invokes the reset_events management command with --no-input flag.
+    This task invokes the reset_events management command with --no-input, and with --venue-card-payments so that
+    visitors of the public demo can pay by card.
     Only runs when DEMO_MODE is enabled.
 
     Returns:
         Dictionary with status information.
     """
     logger.info("Starting demo data reset task...")
-    call_command("reset_events", "--no-input")
+    call_command("reset_events", "--no-input", "--venue-card-payments")
     logger.info("Demo data reset completed successfully")
     return {"status": "success", "message": "Demo data has been reset"}
 
