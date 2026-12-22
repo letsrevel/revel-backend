@@ -76,14 +76,15 @@ licensecheck:
 # `ensurepip`, so CI fails with exit 127. --disable-pip skips the venv bootstrap
 # (safe because --no-deps means pip-audit doesn't need pip to resolve anything).
 #
-# No --ignore-vuln entries currently: CVE-2026-49452 (weasyprint) is fixed in
-# 69.0, and CVE-2025-69872 (diskcache) dropped out of the graph when instructor
-# stopped pulling diskcache. Re-add a documented ignore only if a vuln with no
-# viable fix reappears.
+# Suppressed advisories. Add one only when no viable fix exists, and remove it when a
+# fixed version does:
+# - GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (pillow <= 13.0.0, no fixed release on
+#   2026-12-22, #1983): a crash in ImageMath integer division. Neither our code nor
+#   an installed package uses ImageMath.
 .PHONY: audit
 audit:
 	@uv export --quiet --locked --format requirements-txt --no-emit-project --no-hashes --group dev -o .audit-reqs.txt
-	@trap 'rm -f .audit-reqs.txt' EXIT; uv run pip-audit --strict --no-deps --disable-pip -r .audit-reqs.txt
+	@trap 'rm -f .audit-reqs.txt' EXIT; uv run pip-audit --strict --no-deps --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r .audit-reqs.txt
 
 .PHONY: deps-check
 deps-check: licensecheck audit
