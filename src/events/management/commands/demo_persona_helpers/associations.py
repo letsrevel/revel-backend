@@ -3,19 +3,10 @@
 """Association personas: larp, verein. Both live from paid memberships."""
 
 import datetime as dt
-import typing as t
-from decimal import Decimal
 
-from django.utils import timezone
-
-from accounts.models import RevelUser
 from events import models as events_models
 
-from ..demo_video_helpers.base import (
-    DEFAULT_MEMBERSHIP_TIER_NAME,
-    EvaluationStatus,
-    upsert_membership,
-)
+from ..demo_video_helpers.base import EvaluationStatus
 from .base import (
     FRIDAY,
     SATURDAY,
@@ -37,77 +28,10 @@ from .base import (
     weekday_ahead,
     weekday_back,
 )
+from .features import announce, annual_members, member_tier, membership_tiers, open_poll, request_membership
 
 LARP_SLUG = "nebelreich-larp"
 VEREIN_SLUG = "kulturverein-ottakring"
-
-#: Deliberately fake: the ``00`` check digits make this IBAN invalid.
-MEMBERSHIP_PAYMENT_INSTRUCTIONS = "Please pay your yearly fee by bank transfer to **AT00 0000 0000 0000 0000** (demo account, not real) and use your name as the reference."
-
-
-def _membership_tiers(
-    organization: events_models.Organization, *tiers: tuple[str, str]
-) -> list[events_models.MembershipTier]:
-    """Replace the unused default membership tier with ``(name, description)`` tiers."""
-    organization.tiers.filter(name=DEFAULT_MEMBERSHIP_TIER_NAME).delete()
-    return [
-        events_models.MembershipTier.objects.create(
-            organization=organization, name=name, description=description, display_order=order
-        )
-        for order, (name, description) in enumerate(tiers)
-    ]
-
-
-def _annual_members(tier: events_models.MembershipTier, price: str, users: t.Sequence[RevelUser]) -> None:
-    """An OFFLINE yearly plan on ``tier``, with a paid, ACTIVE subscription for each user.
-
-    Writes rows directly: the subscription services send mandatory payment emails.
-    """
-    plan = events_models.MembershipSubscriptionPlan.objects.create(
-        tier=tier,
-        name="Annual",
-        price=Decimal(price),
-        currency="EUR",
-        period_unit=events_models.MembershipSubscriptionPlan.PeriodUnit.YEAR,
-        payment_method=events_models.MembershipSubscriptionPlan.PaymentMethod.OFFLINE,
-        payment_instructions=MEMBERSHIP_PAYMENT_INSTRUCTIONS,
-    )
-    organization = tier.organization
-    for index, user in enumerate(users):
-        upsert_membership(organization, user, tier)
-        start = timezone.now() - dt.timedelta(days=30 + 17 * index)
-        end = start + dt.timedelta(days=365)
-        subscription = events_models.MembershipSubscription.objects.create(
-            user=user,
-            plan=plan,
-            organization=organization,
-            status=events_models.MembershipSubscription.SubscriptionStatus.ACTIVE,
-            current_period_start=start,
-            current_period_end=end,
-        )
-        events_models.MembershipPayment.objects.create(
-            subscription=subscription,
-            amount=plan.price,
-            currency=plan.currency,
-            status=events_models.MembershipPayment.PaymentStatus.SUCCEEDED,
-            period_start=start,
-            period_end=end,
-            occurred_at=start,
-            recorded_by=organization.owner,
-        )
-
-
-def _member_tier(
-    event: events_models.Event,
-    name: str,
-    price: str,
-    membership_tiers: t.Sequence[events_models.MembershipTier],
-    **extra: t.Any,
-) -> events_models.TicketTier:
-    """A ticket tier that only members of ``membership_tiers`` can buy."""
-    tier = seed_tier(event, name, price, purchasable_by=events_models.TicketTier.PurchasableBy.MEMBERS, **extra)
-    tier.restricted_to_membership_tiers.set(membership_tiers)
-    return tier
 
 
 def seed_larp() -> None:
@@ -127,7 +51,7 @@ def seed_larp() -> None:
         tags=("larp", "games"),
     )
     people = guests()
-    (member_tier,) = _membership_tiers(
+    (full_member,) = membership_tiers(
         org,
         (
             "Vereinsmitglied",
@@ -135,7 +59,7 @@ def seed_larp() -> None:
         ),
     )
     members = people[:5]
-    _annual_members(member_tier, "36", members)
+    annual_members(full_member, "36", members)
 
     tavern = seed_event(
         key,
@@ -199,7 +123,7 @@ def seed_larp() -> None:
     )
     player = seed_tier(game, "Player", "95", total_quantity=36, display_order=0)
     crew = seed_tier(game, "NPC Crew", "35", total_quantity=14, display_order=1)
-    member = _member_tier(game, "Member Price", "75", [member_tier], total_quantity=10, display_order=2)
+    member = member_tier(game, "Member Price", "75", [full_member], total_quantity=10, display_order=2)
 
     form = seed_form(
         org,
@@ -332,15 +256,15 @@ def seed_verein() -> None:
         tags=("culture", "neighbourhood"),
     )
     people = guests()
-    regular, supporting, youth = _membership_tiers(
+    regular, supporting, youth = membership_tiers(
         org,
         ("Ordentliches Mitglied", "Full member with a vote at the general assembly and reduced prices."),
         ("Fördermitglied", "Supporting member: a higher fee that funds the free formats."),
         ("Jugend", "For members up to 26, at a small fee."),
     )
-    _annual_members(regular, "40", people[:4])
-    _annual_members(supporting, "120", people[4:6])
-    _annual_members(youth, "15", people[6:8])
+    annual_members(regular, "40", people[:4])
+    annual_members(supporting, "120", people[4:6])
+    annual_members(youth, "15", people[6:8])
 
     assembly = seed_event(
         key,
@@ -381,7 +305,7 @@ def seed_verein() -> None:
         tags=("music",),
     )
     public = seed_tier(concert, "Regular", "18", total_quantity=60, display_order=0)
-    reduced = _member_tier(
+    reduced = member_tier(
         concert, "Member Price", "12", [regular, supporting, youth], total_quantity=30, display_order=1
     )
     sell(reduced, (people[0], people[1], people[4], people[6]))
@@ -400,6 +324,30 @@ def seed_verein() -> None:
         tags=("literature",),
     )
     seed_rsvps(reading, people[:10])
+
+    open_poll(
+        org,
+        name="The next programme",
+        description="The board drafts the next programme. Tell us where to start.",
+        question="What should the next programme focus on?",
+        options=("More readings", "Courtyard concerts", "A repair café", "An open studio weekend"),
+        votes=[(people[index], pick) for index, pick in enumerate((0, 2, 0, 1, 0, 3, 2))],
+        visibility=events_models.ResourceVisibility.MEMBERS_ONLY,
+        closes_at=weekday_ahead(SUNDAY, weeks=4, hour=20),
+    )
+    announce(
+        org,
+        title="General assembly: motions and agenda",
+        body="Please send your motions to the board until one week before the general assembly. The agenda is on the event page.",
+    )
+    request_membership(
+        org,
+        (
+            (people[8], "I moved in around the corner and would like to help with the concerts."),
+            (people[9], "I came to the reading and want to hear more of them."),
+            (people[10], "I make prints and would love to show them in the courtyard."),
+        ),
+    )
 
     exhibition = seed_event(
         key,

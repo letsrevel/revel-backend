@@ -9,6 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Demo: the persona organizations show more features (#1984).
+  - Event hall: a membership with a member price, a club night series with a series pass and a discount code, a sold-out night with a waitlist, accessible seats and a staff account.
+  - Queer collective and cultural association: a poll with votes, a sent announcement and pending membership requests.
+  - Sex-positive community: an invitation link, a blacklist entry and a file-upload question in the application form.
+
 ## [3.29.0] - 2026-12-22
 
 ### Added

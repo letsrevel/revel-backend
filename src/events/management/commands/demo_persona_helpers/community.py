@@ -4,7 +4,14 @@
 
 import datetime as dt
 
+from django.utils import timezone
+
 from events import models as events_models
+from events.schema import InvitationBaseSchema
+from events.service import blacklist_service
+from events.service.tokens import create_event_token
+from questionnaires.schema import FileUploadQuestionCreateSchema
+from questionnaires.service import QuestionnaireService
 
 from ..demo_video_helpers.base import (
     EvaluationStatus,
@@ -33,6 +40,7 @@ from .base import (
     weekday_ahead,
     weekday_back,
 )
+from .features import announce, open_poll, request_membership
 
 TANTRA_SLUG = "stiller-lotus"
 SEXPOSITIVE_SLUG = "velvet-circle"
@@ -195,7 +203,10 @@ def seed_tantra() -> None:
 
 
 def seed_sexpositive() -> None:
-    """Velvet Circle: a screened play party at a hidden address, open evenings, a consent workshop."""
+    """Velvet Circle: a screened play party at a hidden address, open evenings, a consent workshop.
+
+    Also a friends' invitation link, a blacklist entry and an optional file question on the party form.
+    """
     key = "sexpositive"
     owner = seed_owner(key, "Nico", "Berger")
     org = seed_organization(
@@ -359,6 +370,37 @@ def seed_sexpositive() -> None:
             if verdict == EvaluationStatus.REJECTED
             else "",
         )
+    QuestionnaireService(form.questionnaire.id).create_fu_question(
+        FileUploadQuestionCreateSchema(
+            question="Does someone from our community recommend you? You can add their short note here.",
+            hint="Optional. A PDF or a picture, one file.",
+            allowed_mime_types=["application/pdf", "image/jpeg", "image/png"],
+            is_mandatory=False,
+            max_files=1,
+            order=5,
+        ),
+        section=form.texts[0].section,
+    )
+    create_event_token(
+        event=party,
+        issuer=owner,
+        name="Friends of the house",
+        grants_invitation=True,
+        max_uses=10,
+        duration=party.start - timezone.now(),
+        invitation_payload=InvitationBaseSchema(
+            waives_questionnaire=True,
+            custom_message="You have been with us before, so there is no form this time. The house rules stay the same.",
+        ).model_dump(),
+    )
+    blacklist_service.add_to_blacklist(
+        org,
+        owner,
+        email="kasimir.niemand@example.com",
+        first_name="Kasimir",
+        last_name="Niemand",
+        reason="Took photos on the dance floor and did not delete them when asked. (Invented person, for the demo.)",
+    )
     sell(solo, (people[0], people[2], people[5], people[6]))
     sell(supporter, (people[9],))
 
@@ -396,7 +438,10 @@ def seed_sexpositive() -> None:
 
 
 def seed_queer() -> None:
-    """Kollektiv Regenbogen: a free community evening, a potluck, a ticketed party and two past events."""
+    """Kollektiv Regenbogen: a free community evening, a potluck, a ticketed party and two past events.
+
+    Also a public poll, an announcement to members and pending membership requests.
+    """
     key = "queer"
     owner = seed_owner(key, "Toni", "Aigner")
     org = seed_organization(
@@ -504,6 +549,33 @@ def seed_queer() -> None:
         tags=("film",),
     )
     seed_rsvps(second_past, people[:8])
+
+    open_poll(
+        org,
+        name="Regenbogenball: Pick the theme",
+        description="The ball needs a theme and we would rather not decide alone.",
+        question="Which theme should the ball have?",
+        options=("Disco under water", "Night at the museum", "Glitter and denim", "No theme, just come"),
+        votes=[(people[index], pick) for index, pick in enumerate((1, 0, 1, 2, 1, 1, 3, 0, 1))],
+        visibility=events_models.ResourceVisibility.PUBLIC,
+        closes_at=weekday_ahead(SUNDAY, weeks=3, hour=20),
+    )
+    announce(
+        org,
+        title="The Regenbogenball needs you",
+        body=(
+            "We are looking for volunteers for the door, the cloakroom and the awareness team. "
+            "A short shift is enough, and we show you everything first. Write to us if you would like to help."
+        ),
+    )
+    request_membership(
+        org,
+        (
+            (people[6], "I have been coming to the community evenings and would like to join properly."),
+            (people[7], "I am new in Vienna and looking for people. Count me in."),
+            (people[8], "I can bake and carry chairs. Can I be a member?"),
+        ),
+    )
 
     attach_artwork(org, "summer_festival.jpg", "spring_potluck.jpg", "networking_event.jpg", "art_opening.jpg")
 
