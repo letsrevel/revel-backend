@@ -4,6 +4,7 @@ import contextlib
 import json
 import typing as t
 import uuid
+from datetime import timedelta
 from urllib.parse import urlencode
 
 import pytest
@@ -108,7 +109,7 @@ READ_ARGS: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "get_waitlist_settings": lambda w: {"event_id": w.event},
     "list_potluck_items": lambda w: {"event_id": w.open_event},
     "list_attendee_potluck_items": lambda w: {"event_id": w.open_event},
-    "list_my_calendar": lambda w: {},
+    "list_my_calendar": lambda w: {"year": 2030, "month": 1},
     "get_event_revenue": lambda w: {"event_id": w.open_event},
     "get_event_ticket_attribution": lambda w: {"event_id": w.open_event},
     "get_organization_ticket_attribution": lambda w: {"slug": w.org.slug},
@@ -177,6 +178,25 @@ def test_read_tools_match_rest_minus_drop(world: World, verified_user: RevelUser
     assert {"contact_email", "telegram_url", "created_by_name"} <= dropped_seen, sorted(dropped_seen)
     read_drops = frozenset().union(*(tl.drop for tl in tools.TOOLS if not tl.write))
     assert dropped_seen <= COMMON_DROP | read_drops
+
+
+def test_my_calendar_without_arguments_matches_rest_for_the_current_month(
+    world: World, verified_user: RevelUser, oauth_app: OAuthApplication
+) -> None:
+    """The parity case pins a month, so the no-argument default needs its own case."""
+    tool = next(tl for tl in tools.TOOLS if tl.name == "list_my_calendar")
+    unbound = make_token(verified_user, oauth_app, ALL_SCOPES, resource=[])
+    # Frozen: both calls read the same month, and the event starts in it on any date.
+    with freeze_time(timezone.now()):
+        now = timezone.now()
+        Event.objects.filter(pk=world.open_event).update(start=now, end=now + timedelta(hours=1))
+        rest = _rest_get(tool, {}, unbound)
+        result = ok(world.mcp, tool.name, {})
+    assert rest.status_code == 200
+    assert str(world.open_event) in json.dumps(result)
+    assert result == tools._with_version(
+        tools._wrap(tools.drop_keys(rest.json(), tool.drop, tool.keep)), rest.headers.get("ETag")
+    )
 
 
 def test_write_results_drop_person_fields_too(world: World) -> None:
