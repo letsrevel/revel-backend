@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
+from events.tasks import build_attendee_visibility_flags
 from events.tests.test_admin.test_event_admin_lock_order_1618 import _change_post_data
 from events.tests.test_controllers.test_event_admin.test_tickets.test_check_in_tier_window import _vienna
 from events.utils import format_event_datetime
@@ -358,6 +359,18 @@ def test_old_tier_with_an_empty_window_can_be_edited(
     assert response.status_code == 200, response.content
 
 
+def test_shorter_event_that_empties_a_tier_window_is_refused(
+    organization_owner_client: Client, future_event: Event
+) -> None:
+    """Without a check-in end time the tier closes with the event, so the event end is the field to correct."""
+    future_event.ticket_tiers.update(check_in_opens_offset=2 * HOUR)
+
+    response = _put(organization_owner_client, future_event, {"end": future_event.start + HOUR})
+
+    assert response.status_code == 400, response.content
+    assert "General" in " ".join(response.json()["errors"]["end"])
+
+
 def test_lead_is_never_shorter_on_a_clock_change_night(future_event: Event) -> None:
     """Vienna enters CEST on 2027-03-28: 60 minutes before 03:30 is 01:30, as for a tier without offsets."""
     future_event.city = _vienna()
@@ -442,6 +455,27 @@ def test_old_row_can_change_status(
     assert old_event.status == to_status
 
 
+@pytest.mark.parametrize("action", ["rename", "publish", "cancel", "task"])
+def test_old_row_without_tiers_can_be_saved(organization_owner_client: Client, old_event: Event, action: str) -> None:
+    """The save creates the default tier again, which has the same empty window."""
+    status = Event.EventStatus.DRAFT if action == "publish" else Event.EventStatus.OPEN
+    _update(old_event, status=status)
+    Organization.objects.filter(pk=old_event.organization_id).update(visibility=Organization.Visibility.PUBLIC)
+    old_event.ticket_tiers.all().delete()
+
+    if action == "task":
+        build_attendee_visibility_flags(str(old_event.pk))
+    elif action == "rename":
+        assert _put(organization_owner_client, old_event, {"name": "Renamed"}).status_code == 200
+    else:
+        target = Event.EventStatus.OPEN if action == "publish" else Event.EventStatus.CANCELLED
+        url = reverse("api:update_event_status", kwargs={"event_id": old_event.pk, "status": target})
+        response = organization_owner_client.post(url, content_type="application/json")
+        assert response.status_code == 200, response.content
+
+    assert old_event.ticket_tiers.count() == 1
+
+
 @pytest.mark.parametrize("force,status", [(False, 400), (True, 200)])
 def test_old_row_check_in_needs_force(
     organization_owner_client: Client, event: Event, active_online_ticket: Ticket, force: bool, status: int
@@ -513,21 +547,32 @@ def test_admin_shows_a_form_error_for_an_empty_window(
 
 
 @pytest.mark.usefixtures("no_manifest_storage")
-def test_admin_add_form_without_a_start_shows_a_form_error(client: Client, superuser: RevelUser) -> None:
+@pytest.mark.parametrize("missing", ["start", "end"])
+def test_admin_add_event_without_a_time_shows_a_form_error(client: Client, superuser: RevelUser, missing: str) -> None:
     client.force_login(superuser)
     url = reverse("admin:events_event_add")
-    form_page = client.get(url)
-    data = {
-        f"{formset.formset.prefix}-{name}": "0"
-        for formset in form_page.context["inline_admin_formsets"]
-        for name in ("TOTAL_FORMS", "INITIAL_FORMS")
-    }
-    data |= {"check_in_ends_at_0": "2030-01-01", "check_in_ends_at_1": "10:00:00", "check_in_lead_minutes": "60"}
+    prefixes = [formset.formset.prefix for formset in client.get(url).context["inline_admin_formsets"]]
+    data = {f"{prefix}-{name}": "0" for prefix in prefixes for name in ("TOTAL_FORMS", "INITIAL_FORMS")}
+    data |= {"ticket_tiers-TOTAL_FORMS": "1", "ticket_tiers-0-name": "Regular", "check_in_lead_minutes": "60"}
+    if missing == "start":
+        data |= {"check_in_ends_at_0": "2030-01-01", "check_in_ends_at_1": "10:00:00"}
+    else:
+        data |= {"start_0": "2030-01-01", "start_1": "10:00:00"}
 
     response = client.post(url, data)
 
     assert response.status_code == 200
-    assert "start" in response.context["adminform"].form.errors
+    assert missing in response.context["adminform"].form.errors
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_add_tier_without_an_event_shows_a_form_error(client: Client, superuser: RevelUser) -> None:
+    client.force_login(superuser)
+
+    response = client.post(reverse("admin:events_tickettier_add"), {"name": "Regular"})
+
+    assert response.status_code == 200
+    assert "event" in response.context["adminform"].form.errors
 
 
 @pytest.fixture

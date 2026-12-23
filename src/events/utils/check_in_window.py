@@ -22,7 +22,7 @@ if t.TYPE_CHECKING:
 DEFAULT_CHECK_IN_LEAD_MINUTES = 60
 MAX_CHECK_IN_LEAD_MINUTES = 24 * 60
 
-_WINDOW_FIELDS = frozenset({"start", "check_in_starts_at", "check_in_ends_at", "check_in_lead_minutes"})
+_WINDOW_FIELDS = frozenset({"start", "end", "check_in_starts_at", "check_in_ends_at", "check_in_lead_minutes"})
 
 
 def assert_event_change_keeps_check_in_open(event: "Event", *, exclude: t.Collection[str]) -> None:
@@ -37,7 +37,7 @@ def assert_event_change_keeps_check_in_open(event: "Event", *, exclude: t.Collec
         exclude: the fields that this save does not write.
 
     Raises:
-        DjangoValidationError: keyed on ``check_in_ends_at`` or ``check_in_lead_minutes``.
+        DjangoValidationError: keyed on ``check_in_ends_at``, ``check_in_lead_minutes`` or ``end``.
     """
     # The admin validates the other fields also when the start is missing.
     if event.start is None or event.check_in_starts_at is not None or not _WINDOW_FIELDS - set(exclude):
@@ -72,14 +72,17 @@ def assert_tier_has_time_to_check_in(tier: "TicketTier") -> None:
     Raises:
         DjangoValidationError: keyed on ``check_in_closes_offset``.
     """
-    # The admin validates the tier rows also when the start of the event is missing.
-    if is_check_in_window_rules_suppressed() or tier.event.start is None:
+    # The admin also validates a tier whose form has no event, or whose event has no start or end yet.
+    event = getattr(tier, "event", None)
+    if event is None or event.start is None or (event.end is None and event.check_in_ends_at is None):
+        return
+    if is_check_in_window_rules_suppressed():
         return
     opens_at, closes_at = tier.effective_check_in_window()
     if closes_at > opens_at:
         return
     offsets = (tier.check_in_opens_offset, tier.check_in_closes_offset)
-    if offsets == (None, None) and not _is_empty(tier.event):
+    if offsets == (None, None) and not _is_empty(event):
         return
     if not tier._state.adding:
         stored = type(tier)._base_manager.filter(pk=tier.pk)
@@ -90,9 +93,7 @@ def assert_tier_has_time_to_check_in(tier: "TicketTier") -> None:
 
 def _assert_tiers_stay_open(event: "Event") -> None:
     """Check the tiers that take one side of their window from the event."""
-    one_side = Q(check_in_opens_offset__isnull=True, check_in_closes_offset__isnull=False)
-    if event.check_in_ends_at is not None:
-        one_side |= Q(check_in_opens_offset__isnull=False, check_in_closes_offset__isnull=True)
+    one_side = Q(check_in_opens_offset__isnull=True) ^ Q(check_in_closes_offset__isnull=True)
     # The related manager sets ``tier.event`` to this instance, so the resolver sees the new values.
     for tier in event.ticket_tiers.filter(one_side):
         opens_at, closes_at = tier.effective_check_in_window()
@@ -105,7 +106,10 @@ def _assert_tiers_stay_open(event: "Event") -> None:
             if stored_closes_at <= stored_opens_at:
                 continue  # it was empty before this edit
             tier.event = event
-        field = "check_in_ends_at" if tier.check_in_closes_offset is None else "check_in_lead_minutes"
+        if tier.check_in_closes_offset is not None:
+            field = "check_in_lead_minutes"
+        else:
+            field = "end" if event.check_in_ends_at is None else "check_in_ends_at"
         raise _tier_error(field, tier, opens_at, closes_at)
 
 

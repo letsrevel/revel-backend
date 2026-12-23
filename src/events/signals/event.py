@@ -33,14 +33,16 @@ _MISSING: t.Final = object()
 @receiver(post_save, sender=Event)
 def handle_event_save(sender: type[Event], instance: Event, created: bool, **kwargs: t.Any) -> None:
     """Handle event creation and updates."""
-    from events.suppression import is_default_tier_creation_suppressed
+    from events.suppression import is_default_tier_creation_suppressed, suppress_check_in_window_rules
 
     if is_default_tier_creation_suppressed():
         return
 
     # Create the default ticket tier if needed. Sales start paused: the organizer opens them (#1766).
     if instance.requires_ticket and not TicketTier.objects.filter(event=instance).exists():
-        TicketTier.objects.create(event=instance, name=DEFAULT_TICKET_TIER_NAME, sales_paused=True)
+        # The tier takes the event window as it is: an old empty one must not fail the save of the event (#1996).
+        with suppress_check_in_window_rules():
+            TicketTier.objects.create(event=instance, name=DEFAULT_TICKET_TIER_NAME, sales_paused=True)
 
 
 @receiver(pre_delete, sender=Event)

@@ -74,7 +74,7 @@ def suppress_check_in_window_rules() -> t.Iterator[None]:
 
     Two explicit times of an event are still compared.
     Used by `duplicate_event()`: a copy keeps the window of its source, and an old empty window must not stop the
-    generation of a series (#1996).
+    generation of a series (#1996). Also used for the default tier, which takes the event window as it is.
     """
     token = _suppress_check_in_window_rules.set(True)
     try:

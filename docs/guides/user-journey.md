@@ -402,8 +402,9 @@ Check-in opens at the first of these times that is set:
 3. The event start minus the lead time (`check_in_lead_minutes`, 60 by default, 0 to 1440).
 
 It closes at the closing time of the tier, then of the event, then at the event end. Outside these times, staff can
-still check a person in with "check in anyway" (`force`). When the opening comes from the lead time, an edit that leaves
-no time between the opening and the closing is refused.
+still check a person in with "check in anyway" (`force`). An edit of the event or of a ticket tier that leaves no time
+between the opening and the closing is refused. One case is not checked: an event edit does not check the tiers when
+the event has its own opening time (`check_in_starts_at`).
 
 ### Organizer Refunds & Event Cancellation
 
