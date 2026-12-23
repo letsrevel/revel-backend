@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.gis.db import models
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import MaxValueValidator
 from django.db.models import BooleanField, Exists, OuterRef, Prefetch, Q, Value
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -14,6 +15,11 @@ from pydantic import ValidationError as PydanticValidationError
 from accounts.models import RevelUser
 from common.fields import MarkdownField
 from common.models import TagAssignment, TaggableMixin, TimeStampedModel
+from events.utils.check_in_window import (
+    DEFAULT_CHECK_IN_LEAD_MINUTES,
+    MAX_CHECK_IN_LEAD_MINUTES,
+    assert_event_change_keeps_check_in_open,
+)
 from events.utils.faq import clean_faq
 from events.utils.membership_access import visible_memberships
 from events.utils.schedule import validate_schedule
@@ -370,6 +376,12 @@ class Event(
     check_in_ends_at = models.DateTimeField(
         null=True, blank=True, db_index=True, help_text="When check-in closes for this event"
     )
+    check_in_lead_minutes = models.PositiveSmallIntegerField(
+        default=DEFAULT_CHECK_IN_LEAD_MINUTES,
+        db_default=DEFAULT_CHECK_IN_LEAD_MINUTES,
+        validators=[MaxValueValidator(MAX_CHECK_IN_LEAD_MINUTES)],
+        help_text="Minutes before the start when check-in opens. Used only when check_in_starts_at is empty.",
+    )
     requires_ticket = models.BooleanField(default=True)  # If False, managed via RSVPs
     requires_full_profile = models.BooleanField(
         default=False, help_text="Whether this event requires full profile information (profile pic, name, pronouns)"
@@ -476,6 +488,10 @@ class Event(
                 condition=models.Q(is_template=False) | models.Q(status="draft"),
                 name="template_events_must_be_draft",
             ),
+            models.CheckConstraint(
+                condition=models.Q(check_in_lead_minutes__lte=MAX_CHECK_IN_LEAD_MINUTES),
+                name="event_check_in_lead_max",
+            ),
         ]
         indexes = [
             models.Index(fields=["visibility", "status"], name="idx_visibility_status"),
@@ -497,6 +513,11 @@ class Event(
 
     def __str__(self) -> str:
         return f"{self.name} ({self.organization.name})"
+
+    @property
+    def check_in_opens_at(self) -> datetime:
+        """The event-wide opening time: the explicit one, else the lead time before the start."""
+        return self.check_in_starts_at or self.start - timedelta(minutes=self.check_in_lead_minutes)
 
     @property
     def effective_capacity(self) -> int:
@@ -783,6 +804,7 @@ class Event(
         from .series_pass import assert_event_change_keeps_coverage  # series_pass imports this module
 
         assert_event_change_keeps_coverage(self, exclude=exclude or ())
+        assert_event_change_keeps_check_in_open(self, exclude=exclude or ())
 
     def clean(self) -> None:
         """Enforce same ownership of organization and validate time windows."""

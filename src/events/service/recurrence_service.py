@@ -52,6 +52,7 @@ PROPAGATABLE_FIELDS = frozenset(
         "requires_full_profile",
         "potluck_open",
         "accept_rsvp_notes",
+        "check_in_lead_minutes",
         "accept_invitation_requests",
         "can_attend_without_login",
         "require_ticket_names",

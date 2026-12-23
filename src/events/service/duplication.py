@@ -14,6 +14,7 @@ from events.models import Event, PotluckItem, TicketTier
 from events.models.mixins import IMAGE_PATH_FIELDS
 from events.service import venue_service
 from events.suppression import suppress_default_tier_creation
+from events.utils.check_in_window import closes_before_lead_opening
 from events.utils.tier_pricing import is_below_online_minimum
 
 # Fields that are NOT copied from the template. These fall into three groups:
@@ -202,6 +203,11 @@ def duplicate_event(
     # Apply shifted date fields.
     for field_name in _SHIFTED_DATE_FIELDS:
         copy_kwargs[field_name] = shift_date(getattr(template_event, field_name))
+
+    # An old event can have a closing time before check-in opens. The copy is a new row, which refuses that (#1996),
+    # and a series would then stop generating. So the copy drops that closing time and closes check-in at its end.
+    if closes_before_lead_opening(template_event):
+        copy_kwargs["check_in_ends_at"] = None
 
     # Apply explicit overrides.
     status = status_override if status_override is not None else Event.EventStatus.DRAFT

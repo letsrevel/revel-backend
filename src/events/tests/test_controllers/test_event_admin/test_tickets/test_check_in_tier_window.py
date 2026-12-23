@@ -1,7 +1,7 @@
 """Tests for per-tier check-in windows (#994).
 
 A tier's window is two optional offsets from the event start; each falls back
-independently to the event's check-in window, then to the event start/end.
+independently to the event's check-in window, then to the lead time before the start and to the event end.
 """
 
 import json
@@ -110,14 +110,14 @@ def test_only_opens_offset_set_closes_falls_back_to_event(
     assert response.json()["detail"].startswith("Check-in for General has closed.")
 
 
-def test_only_closes_offset_set_opens_falls_back_to_event_start(
+def test_only_closes_offset_set_opens_falls_back_to_lead_time(
     organization_owner_client: Client, event: Event, event_ticket_tier: TicketTier, active_online_ticket: Ticket
 ) -> None:
-    """No event check-in window → opens at event.start (the fixture's "now"), closes at the tier offset."""
+    """No event check-in window → opens 1 hour before event.start (the default lead time), closes at the tier offset."""
     _set_offsets(event_ticket_tier, None, timedelta(hours=1))
 
     opens_at, closes_at = event_ticket_tier.effective_check_in_window()
-    assert opens_at == event.start
+    assert opens_at == event.start - timedelta(hours=1)
     assert closes_at == event.start + timedelta(hours=1)
     assert _check_in(organization_owner_client, event, active_online_ticket).status_code == 200
 

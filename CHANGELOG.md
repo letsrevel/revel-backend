@@ -9,6 +9,17 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Events: `check_in_lead_minutes` sets how long before the event start check-in opens, from 0 to 1440 minutes (24 hours). The default is 60. (#1996)
+  - A ticket tier's own opening time wins, then the event's `check_in_starts_at`, then the lead time.
+  - The opening follows the event when its start moves. Duplicated events and the events of a recurring series copy the value, and a series template edit can apply it to future events.
+
+### Changed
+
+- Events: check-in now opens 1 hour before the start for every event without an opening time, existing events included. Before, it opened at the start. (#1996)
+- Events: a create or edit that makes check-in end at or before the opening that comes from the lead time is now refused (400). This includes a start that moves past the check-in end time, and a lead time that leaves a ticket tier without any time to check in. Edits that do not change the check-in window still work on older events. (#1996)
+
 ## [3.31.0] - 2026-12-22
 
 ### Changed

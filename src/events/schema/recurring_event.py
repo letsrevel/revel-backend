@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, ConfigDict, Field, field_validator
 from common.schema import OffsetBoundedDatetime, OneToOneFiftyString, StrippedString
 from events.models import Event
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
+from events.utils.check_in_window import MAX_CHECK_IN_LEAD_MINUTES
 
 from .event import EventCreateSchema, EventVisibilitySettingsSchema, MinimalEventSchema
 from .org_visibility import ORG_VISIBILITY_DESCRIPTION, TargetOrgVisibility
@@ -112,6 +113,13 @@ class TemplateEditSchema(Schema):
     potluck_open: bool | None = None
     accept_invitation_requests: bool | None = None
     accept_rsvp_notes: bool | None = None
+    check_in_lead_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_CHECK_IN_LEAD_MINUTES,
+        description="Minutes before the event start when check-in opens (60 = 1 hour). Used only when the event "
+        "has no `check_in_starts_at`.",
+    )
     can_attend_without_login: bool | None = None
     require_ticket_names: bool | None = None
     is_open_ended: bool | None = None

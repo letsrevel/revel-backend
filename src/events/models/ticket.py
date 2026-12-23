@@ -352,11 +352,11 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         """Resolve when check-in opens and closes for this tier.
 
         Each tier offset falls back independently to the event's check-in window, which in
-        turn falls back to the event's start/end. Offsets are added in the event's local
-        time, so "+1 day" from Saturday 10:00 is Sunday 10:00 even across a DST change.
+        turn falls back to ``check_in_lead_minutes`` before the start, and to the end. Offsets
+        are added in the event's local time, so "+1 day" from Saturday 10:00 is Sunday 10:00 even across a DST change.
         """
         event = self.event
-        opens_at = event.check_in_starts_at or event.start
+        opens_at = event.check_in_opens_at
         closes_at = event.check_in_ends_at or event.end
         if self.check_in_opens_offset is None and self.check_in_closes_offset is None:
             return opens_at, closes_at  # hot path in tier lists: no city lookup
