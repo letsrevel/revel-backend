@@ -11,10 +11,12 @@ from contextvars import ContextVar
 from uuid import UUID
 
 __all__ = [
+    "is_check_in_window_rules_suppressed",
     "is_default_tier_creation_suppressed",
     "is_event_notifications_suppressed",
     "is_membership_granted_suppressed",
     "is_outbound_events_suppressed",
+    "suppress_check_in_window_rules",
     "suppress_default_tier_creation",
     "suppress_event_notifications",
     "suppress_event_notifications_to",
@@ -22,6 +24,8 @@ __all__ = [
     "suppress_outbound_events",
     "user_with_event_notifications_suppressed",
 ]
+
+_suppress_check_in_window_rules: ContextVar[bool] = ContextVar("_suppress_check_in_window_rules", default=False)
 
 _suppress_default_tier_creation: ContextVar[bool] = ContextVar("_suppress_default_tier_creation", default=False)
 
@@ -32,6 +36,11 @@ _suppress_membership_granted: ContextVar[bool] = ContextVar("_suppress_membershi
 _suppress_outbound_events: ContextVar[bool] = ContextVar("_suppress_outbound_events", default=False)
 
 _suppress_event_notifications_to: ContextVar[UUID | None] = ContextVar("_suppress_event_notifications_to", default=None)
+
+
+def is_check_in_window_rules_suppressed() -> bool:
+    """Return whether the rules against an empty check-in window are suppressed in this context."""
+    return _suppress_check_in_window_rules.get()
 
 
 def is_default_tier_creation_suppressed() -> bool:
@@ -57,6 +66,20 @@ def user_with_event_notifications_suppressed() -> UUID | None:
 def is_outbound_events_suppressed() -> bool:
     """Return whether outbound webhook events are suppressed in this context."""
     return _suppress_outbound_events.get()
+
+
+@contextmanager
+def suppress_check_in_window_rules() -> t.Iterator[None]:
+    """Accept an empty check-in window on events and tiers saved in this context.
+
+    Used by `duplicate_event()`: a copy keeps the window of its source, and an old empty window must not stop the
+    generation of a series (#1996).
+    """
+    token = _suppress_check_in_window_rules.set(True)
+    try:
+        yield
+    finally:
+        _suppress_check_in_window_rules.reset(token)
 
 
 @contextmanager

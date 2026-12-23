@@ -5,12 +5,13 @@ import typing as t
 from datetime import timedelta
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.test.client import Client
 from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from events.models import Event, EventSeries, Organization
+from events.models import Event, EventSeries, Organization, TicketTier
 from events.service import recurrence_service
 from events.service.duplication import duplicate_event
 from events.tests.test_controllers.test_organization_admin._recurring_events_helpers import (
@@ -34,18 +35,39 @@ def _update(event: Event, **values: t.Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "before_start,copied",
-    [(2 * HOUR, None), (HOUR, None), (timedelta(minutes=30), timedelta(minutes=30))],
-    ids=["old-empty", "old-equal", "ordinary"],
+    "before_start", [2 * HOUR, HOUR, timedelta(minutes=30)], ids=["old-empty", "old-equal", "ordinary"]
 )
-def test_duplicate_copies_lead_and_closing(event: Event, before_start: timedelta, copied: timedelta | None) -> None:
+def test_duplicate_copies_the_window_unchanged(event: Event, before_start: timedelta) -> None:
+    """Also an old empty window: a tier with its own opening can still use that closing time."""
+    TicketTier.objects.create(event=event, name="Early", check_in_opens_offset=-3 * HOUR)
     _update(event, check_in_lead_minutes=60, check_in_ends_at=event.start - before_start)
     new_start = event.start + timedelta(days=7)
 
     copy = duplicate_event(event, new_name="Next week", new_start=new_start)
 
     assert copy.check_in_lead_minutes == 60
-    assert copy.check_in_ends_at == (new_start - copied if copied else None)
+    assert copy.check_in_ends_at == new_start - before_start
+    assert copy.ticket_tiers.get(name="Early").effective_check_in_window() == (
+        new_start - 3 * HOUR,
+        new_start - before_start,
+    )
+
+
+def test_duplicate_copies_a_tier_with_an_old_empty_window(event: Event) -> None:
+    tier = TicketTier.objects.create(event=event, name="Early")
+    TicketTier.objects.filter(pk=tier.pk).update(check_in_closes_offset=-2 * HOUR)
+
+    copy = duplicate_event(event, new_name="Next week", new_start=event.start + timedelta(days=7))
+
+    assert copy.ticket_tiers.get(name="Early").check_in_closes_offset == -2 * HOUR
+
+
+def test_validation_is_back_after_a_copy(event: Event) -> None:
+    duplicate_event(event, new_name="Next week", new_start=event.start + timedelta(days=7))
+
+    event.check_in_ends_at = event.start - 2 * HOUR
+    with pytest.raises(ValidationError):
+        event.save()
 
 
 def test_duplicate_copies_a_custom_lead(event: Event) -> None:
@@ -70,7 +92,9 @@ def test_generated_occurrences_get_the_template_lead(organization: Organization,
 
     assert created
     assert {e.check_in_lead_minutes for e in created} == {135}
-    assert {e.check_in_ends_at for e in created} == {None}
+    assert {e.check_in_ends_at and e.start - e.check_in_ends_at for e in created} == {
+        4 * HOUR if old_empty_window else None
+    }
 
 
 def _series_with_occurrences(organization: Organization) -> tuple[EventSeries, list[Event]]:
@@ -141,3 +165,15 @@ def test_template_edit_that_empties_an_occurrence_writes_nothing(
     template_lead, leads = _leads(series, events)
     assert template_lead == 60
     assert set(leads) == {60}
+
+
+def test_template_edit_ignores_an_occurrence_that_was_already_empty(
+    organization_owner_client: Client, organization: Organization
+) -> None:
+    series, events = _series_with_occurrences(organization)
+    _update(events[0], check_in_ends_at=events[0].start - 2 * HOUR)
+
+    response = _patch_template(organization_owner_client, series, 90, "all_future")
+
+    assert response.status_code == 200, response.content
+    assert set(_leads(series, events)[1]) == {90}

@@ -2,7 +2,8 @@
 
 import json
 import typing as t
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -14,6 +15,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events.models import Event, Organization, Ticket, TicketTier
 from events.tests.test_admin.test_event_admin_lock_order_1618 import _change_post_data
+from events.tests.test_controllers.test_event_admin.test_tickets.test_check_in_tier_window import _vienna
 from events.utils import format_event_datetime
 
 pytestmark = pytest.mark.django_db
@@ -245,6 +247,56 @@ def test_edit_that_empties_a_tier_window_is_refused(
     assert "Early birds" in " ".join(response.json()["errors"]["check_in_lead_minutes"])
 
 
+def test_edit_that_keeps_a_tier_window_is_accepted(organization_owner_client: Client, future_event: Event) -> None:
+    _closes_only_tier(future_event, -timedelta(minutes=30))
+
+    response = _put(organization_owner_client, future_event, {"check_in_lead_minutes": 45})
+
+    assert response.status_code == 200, response.content
+    assert response.json()["check_in_lead_minutes"] == 45
+
+
+def test_clearing_the_opening_before_an_early_closing_is_refused(
+    organization_owner_client: Client, future_event: Event
+) -> None:
+    future_event.check_in_starts_at = future_event.start - 3 * HOUR
+    future_event.check_in_ends_at = future_event.start - 2 * HOUR
+    future_event.save()
+
+    response = _put(organization_owner_client, future_event, {"check_in_starts_at": None})
+
+    assert response.status_code == 400, response.content
+    assert "check_in_ends_at" in response.json()["errors"]
+
+
+@pytest.mark.parametrize("other_tier,status", [(False, 200), (True, 400)])
+def test_early_closing_when_tiers_have_their_own_opening(
+    organization_owner_client: Client, future_event: Event, other_tier: bool, status: int
+) -> None:
+    """The lead-time opening applies to no tier, so it refuses nothing; one tier without its own opening is enough."""
+    future_event.ticket_tiers.update(check_in_opens_offset=-3 * HOUR)
+    if other_tier:
+        TicketTier.objects.create(event=future_event, name="Regular")
+
+    response = _put(organization_owner_client, future_event, {"check_in_ends_at": future_event.start - 2 * HOUR})
+
+    assert response.status_code == status, response.content
+
+
+def test_lead_and_tier_closing_use_the_same_clock(future_event: Event) -> None:
+    """Vienna leaves CEST on 2027-10-31 at 03:00: a window that is open every other week is open on that night too."""
+    vienna = ZoneInfo("Europe/Vienna")
+    future_event.city = _vienna()
+    future_event.start = datetime(2027, 10, 31, 3, 0, tzinfo=vienna)
+    future_event.end = future_event.start + 4 * HOUR
+    future_event.save()
+    future_event.refresh_from_db()
+
+    opens_at, closes_at = _closes_only_tier(future_event, -timedelta(minutes=15)).effective_check_in_window()
+
+    assert opens_at.astimezone(UTC) < closes_at.astimezone(UTC)
+
+
 # --- Old rows with an empty window ---
 
 
@@ -305,9 +357,31 @@ def test_old_row_can_change_status(
 
 @pytest.mark.parametrize("force,status", [(False, 400), (True, 200)])
 def test_old_row_check_in_needs_force(
-    organization_owner_client: Client, old_event: Event, active_online_ticket: Ticket, force: bool, status: int
+    organization_owner_client: Client, event: Event, active_online_ticket: Ticket, force: bool, status: int
 ) -> None:
-    response = _check_in(organization_owner_client, old_event, active_online_ticket, force=force)
+    """Now is after the lead-time opening, so only the early closing keeps the door shut."""
+    start = timezone.now() + timedelta(minutes=30)
+    _update(event, start=start, end=start + HOUR, check_in_ends_at=start - 2 * HOUR)
+
+    response = _check_in(organization_owner_client, event, active_online_ticket, force=force)
+
+    assert response.status_code == status, response.content
+    if not force:
+        assert response.json()["code"] == "check_in_closed"
+
+
+@pytest.mark.parametrize(
+    "payload_key,status", [("lead", 200), ("closing", 400)], ids=["lead-still-empty", "new-empty-closing"]
+)
+def test_old_row_refuses_only_a_new_closing(
+    organization_owner_client: Client, old_event: Event, payload_key: str, status: int
+) -> None:
+    payloads: dict[str, dict[str, t.Any]] = {
+        "lead": {"check_in_lead_minutes": 90},
+        "closing": {"check_in_ends_at": old_event.start - 5 * HOUR},
+    }
+
+    response = _put(organization_owner_client, old_event, payloads[payload_key])
 
     assert response.status_code == status, response.content
 
@@ -349,6 +423,24 @@ def test_admin_shows_a_form_error_for_an_empty_window(
     assert "check_in_ends_at" in response.context["adminform"].form.errors
     future_event.refresh_from_db()
     assert future_event.check_in_ends_at is None
+
+
+@pytest.mark.usefixtures("no_manifest_storage")
+def test_admin_add_form_without_a_start_shows_a_form_error(client: Client, superuser: RevelUser) -> None:
+    client.force_login(superuser)
+    url = reverse("admin:events_event_add")
+    form_page = client.get(url)
+    data = {
+        f"{formset.formset.prefix}-{name}": "0"
+        for formset in form_page.context["inline_admin_formsets"]
+        for name in ("TOTAL_FORMS", "INITIAL_FORMS")
+    }
+    data |= {"check_in_ends_at_0": "2030-01-01", "check_in_ends_at_1": "10:00:00", "check_in_lead_minutes": "60"}
+
+    response = client.post(url, data)
+
+    assert response.status_code == 200
+    assert "start" in response.context["adminform"].form.errors
 
 
 @pytest.fixture

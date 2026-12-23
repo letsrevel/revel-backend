@@ -13,8 +13,7 @@ from ninja.errors import HttpError
 from events.models import Event, PotluckItem, TicketTier
 from events.models.mixins import IMAGE_PATH_FIELDS
 from events.service import venue_service
-from events.suppression import suppress_default_tier_creation
-from events.utils.check_in_window import closes_before_lead_opening
+from events.suppression import suppress_check_in_window_rules, suppress_default_tier_creation
 from events.utils.tier_pricing import is_below_online_minimum
 
 # Fields that are NOT copied from the template. These fall into three groups:
@@ -204,11 +203,6 @@ def duplicate_event(
     for field_name in _SHIFTED_DATE_FIELDS:
         copy_kwargs[field_name] = shift_date(getattr(template_event, field_name))
 
-    # An old event can have a closing time before check-in opens. The copy is a new row, which refuses that (#1996),
-    # and a series would then stop generating. So the copy drops that closing time and closes check-in at its end.
-    if closes_before_lead_opening(template_event):
-        copy_kwargs["check_in_ends_at"] = None
-
     # Apply explicit overrides.
     status = status_override if status_override is not None else Event.EventStatus.DRAFT
     copy_kwargs["name"] = new_name
@@ -221,10 +215,12 @@ def duplicate_event(
     copy_kwargs["is_modified"] = False
 
     # Suppress auto-creation of default ticket tier (we copy tiers from template)
-    with suppress_default_tier_creation():
-        new_event = Event.objects.create(**copy_kwargs)
+    # The copy keeps the source's check-in window, also an old empty one (#1996)
+    with suppress_check_in_window_rules():
+        with suppress_default_tier_creation():
+            new_event = Event.objects.create(**copy_kwargs)
 
-    _duplicate_ticket_tiers(tiers, new_event, shift_date)
+        _duplicate_ticket_tiers(tiers, new_event, shift_date)
     _duplicate_potluck_items(template_event, new_event)
     _link_m2m_relations(template_event, new_event)
 
