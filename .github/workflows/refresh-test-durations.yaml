@@ -25,7 +25,7 @@ permissions:
   packages: read
 
 # Serialize runs: a manual dispatch overlapping the weekly cron would race on
-# the shared branch push and PR creation. Let the newest run win.
+# the shared branch ref update and PR creation. Let the newest run win.
 concurrency:
   group: refresh-test-durations
   cancel-in-progress: true
@@ -109,7 +109,7 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          # Least privilege: only what checkout + branch push + PR creation need.
+          # Least privilege: only what the API commit, the ref update and PR creation need.
           permission-contents: write
           permission-pull-requests: write
 
@@ -137,6 +137,8 @@ jobs:
             echo "::error::Uploaded blob $blob does not match .test_durations."
             exit 1
           fi
+          # The content is uploaded; a clean tree stops `gh pr create` warning about it.
+          git restore .test_durations
           tree=$(gh api "$REPO/git/trees" \
             -f base_tree="$(git rev-parse 'HEAD^{tree}')" \
             -f 'tree[][path]=.test_durations' \
