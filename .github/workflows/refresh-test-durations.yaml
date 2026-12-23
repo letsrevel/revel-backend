@@ -5,13 +5,13 @@ name: Refresh test durations
 # missing from the file are distributed by count), so this is a hygiene sweep,
 # not a correctness gate — failures just mean the refresh waits a week.
 #
-# The branch is pushed and the PR opened with the revel-release-bot App token,
-# not GITHUB_TOKEN: events created by GITHUB_TOKEN don't fire `pull_request`
-# workflows, so the required status checks would never run and the PR could
-# not be merged. Checkout persists the App token so `git push` uses it too —
-# otherwise weekly force-pushes to an already-open PR would not re-trigger CI.
-# PR-branch commits are unsigned; main's required_signatures rule is satisfied
-# by the squash commit GitHub signs at merge time.
+# The commit is created through the git data API with the revel-release-bot App
+# token, not `git commit` + `git push`:
+# - GitHub signs an app-made API commit (when no author/committer is sent). A
+#   pushed bot commit is unsigned, and main requires signatures; that is the
+#   likely reason approved, green refresh PRs still showed as BLOCKED.
+# - Events created by GITHUB_TOKEN don't fire `pull_request` workflows, so the
+#   required status checks would never run. The App token's ref update does.
 
 on:
   schedule:
@@ -25,7 +25,7 @@ permissions:
   packages: read
 
 # Serialize runs: a manual dispatch overlapping the weekly cron would race on
-# the shared branch push and PR creation. Let the newest run win.
+# the shared branch ref update and PR creation. Let the newest run win.
 concurrency:
   group: refresh-test-durations
   cancel-in-progress: true
@@ -81,20 +81,11 @@ jobs:
           --health-timeout 3s
           --health-retries 5
     steps:
-      - name: Mint GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          # Least privilege: only what checkout + branch push + PR creation need.
-          permission-contents: write
-          permission-pull-requests: write
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          token: ${{ steps.app-token.outputs.token }}
+          # Read-only is enough here; the write token is minted after the tests.
+          persist-credentials: false
 
       - name: Setup backend environment
         uses: ./.github/actions/setup-backend
@@ -112,7 +103,17 @@ jobs:
             --clean-durations \
             src
 
-      # Idempotent: force-pushes the same branch each week and only opens a PR
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Least privilege: only what the API commit, the ref update and PR creation need.
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Idempotent: force-updates the same branch each week and only opens a PR
       # if none is already open for it. Skips entirely when the durations file
       # is unchanged (e.g. a manual refresh was merged the same week).
       - name: Open PR with refreshed durations
@@ -128,12 +129,43 @@ jobs:
             exit 0
           fi
           BRANCH=chore/refresh-test-durations
-          git config user.name "revel-release-bot[bot]"
-          git config user.email "297894374+revel-release-bot[bot]@users.noreply.github.com"
-          git checkout -B "$BRANCH"
-          git add .test_durations
-          git commit -m "chore(ci): refresh .test_durations"
-          git push --force origin "$BRANCH"
+          REPO="repos/$GITHUB_REPOSITORY"
+          MESSAGE="chore(ci): refresh .test_durations"
+          # `-F content=@file` reads the file itself: it is too large for an argument.
+          blob=$(gh api "$REPO/git/blobs" -F content=@.test_durations -f encoding=utf-8 --jq .sha)
+          if [ "$blob" != "$(git hash-object .test_durations)" ]; then
+            echo "::error::Uploaded blob $blob does not match .test_durations."
+            exit 1
+          fi
+          # The content is uploaded; a clean tree stops `gh pr create` warning about it.
+          git restore .test_durations
+          tree=$(gh api "$REPO/git/trees" \
+            -f base_tree="$(git rev-parse 'HEAD^{tree}')" \
+            -f 'tree[][path]=.test_durations' \
+            -f 'tree[][mode]=100644' \
+            -f 'tree[][type]=blob' \
+            -f "tree[][sha]=$blob" \
+            --jq .sha)
+          # No author/committer: GitHub only signs the commit when they are omitted.
+          read -r commit verified < <(gh api "$REPO/git/commits" \
+            -f message="$MESSAGE" \
+            -f tree="$tree" \
+            -f "parents[]=$(git rev-parse HEAD)" \
+            --jq '"\(.sha) \(.verification.verified)"')
+          if [ "$verified" != "true" ]; then
+            echo "::error::Commit $commit is not verified; leaving $BRANCH untouched."
+            exit 1
+          fi
+          # Move the ref straight to the new commit. Resetting it to main first
+          # would close an open PR (head equal to base).
+          if lookup=$(gh api "$REPO/git/ref/heads/$BRANCH" 2>&1); then
+            gh api -X PATCH "$REPO/git/refs/heads/$BRANCH" -f sha="$commit" -F force=true --silent
+          elif [[ "$lookup" == *"(HTTP 404)"* ]]; then
+            gh api "$REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$commit" --silent
+          else
+            echo "$lookup" >&2
+            exit 1
+          fi
           if [ "$(gh pr list --head "$BRANCH" --state open --json number --jq length)" = "0" ]; then
             gh pr create --head "$BRANCH" --base main \
               --title "chore(ci): weekly .test_durations refresh" \
