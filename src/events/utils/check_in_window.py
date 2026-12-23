@@ -1,20 +1,23 @@
 """Write-time rules for the event's check-in window (#1996).
 
 Without an explicit opening time, check-in opens ``check_in_lead_minutes`` before the event start.
-``TicketTier.effective_check_in_window`` resolves the window; this module only refuses an edit that leaves it empty.
+``TicketTier.effective_check_in_window`` resolves the window; this module only refuses an edit of an
+event or a tier that leaves it empty.
 It is pure utility: it touches models only, never services, so it is safe to import from ``events.models``.
 """
 
 import typing as t
+from datetime import datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from events.suppression import is_check_in_window_rules_suppressed
 from events.utils import format_event_datetime
 
 if t.TYPE_CHECKING:
-    from events.models import Event
+    from events.models import Event, TicketTier
 
 DEFAULT_CHECK_IN_LEAD_MINUTES = 60
 MAX_CHECK_IN_LEAD_MINUTES = 24 * 60
@@ -59,10 +62,39 @@ def assert_event_change_keeps_check_in_open(event: "Event", *, exclude: t.Collec
         _assert_tiers_stay_open(event)
 
 
+def assert_tier_has_time_to_check_in(tier: "TicketTier") -> None:
+    """Refuse a new tier, or a change of its offsets, that leaves it without any time to check in.
+
+    A tier without offsets takes the event window. Only an early closing time of the event can make that one empty:
+    ``Event`` accepts it when each of its tiers has an offset. A window that was already empty does not block other
+    edits of the tier.
+
+    Raises:
+        DjangoValidationError: keyed on ``check_in_closes_offset``.
+    """
+    # The admin validates the tier rows also when the start of the event is missing.
+    if is_check_in_window_rules_suppressed() or tier.event.start is None:
+        return
+    opens_at, closes_at = tier.effective_check_in_window()
+    if closes_at > opens_at:
+        return
+    offsets = (tier.check_in_opens_offset, tier.check_in_closes_offset)
+    if offsets == (None, None) and not _is_empty(tier.event):
+        return
+    if not tier._state.adding:
+        stored = type(tier)._base_manager.filter(pk=tier.pk)
+        if stored.values_list("check_in_opens_offset", "check_in_closes_offset").first() == offsets:
+            return
+    raise _tier_error("check_in_closes_offset", tier, opens_at, closes_at)
+
+
 def _assert_tiers_stay_open(event: "Event") -> None:
-    """Check the tiers that close at their own time but open with the event."""
+    """Check the tiers that take one side of their window from the event."""
+    one_side = Q(check_in_opens_offset__isnull=True, check_in_closes_offset__isnull=False)
+    if event.check_in_ends_at is not None:
+        one_side |= Q(check_in_opens_offset__isnull=False, check_in_closes_offset__isnull=True)
     # The related manager sets ``tier.event`` to this instance, so the resolver sees the new values.
-    for tier in event.ticket_tiers.filter(check_in_opens_offset__isnull=True, check_in_closes_offset__isnull=False):
+    for tier in event.ticket_tiers.filter(one_side):
         opens_at, closes_at = tier.effective_check_in_window()
         if closes_at > opens_at:
             continue
@@ -72,20 +104,26 @@ def _assert_tiers_stay_open(event: "Event") -> None:
             stored_opens_at, stored_closes_at = tier.effective_check_in_window()
             if stored_closes_at <= stored_opens_at:
                 continue  # it was empty before this edit
-        raise DjangoValidationError(
-            {
-                "check_in_lead_minutes": str(
-                    _(
-                        "Check-in for {tier} ends at {ends_at}, but it opens at {opens_at}. "
-                        "Open check-in earlier, or set a later check-in end time for this ticket tier."
-                    )
-                ).format(
-                    tier=tier.name,
-                    ends_at=format_event_datetime(closes_at, event),
-                    opens_at=format_event_datetime(opens_at, event),
+            tier.event = event
+        field = "check_in_ends_at" if tier.check_in_closes_offset is None else "check_in_lead_minutes"
+        raise _tier_error(field, tier, opens_at, closes_at)
+
+
+def _tier_error(field: str, tier: "TicketTier", opens_at: datetime, closes_at: datetime) -> DjangoValidationError:
+    return DjangoValidationError(
+        {
+            field: str(
+                _(
+                    "Check-in for {tier} ends at {ends_at}, but it opens at {opens_at}. "
+                    "Open check-in earlier, or set a later check-in end time for this ticket tier."
                 )
-            }
-        )
+            ).format(
+                tier=tier.name,
+                ends_at=format_event_datetime(closes_at, tier.event),
+                opens_at=format_event_datetime(opens_at, tier.event),
+            )
+        }
+    )
 
 
 def _is_empty(event: "Event") -> bool:
@@ -99,7 +137,7 @@ def _is_new_or_was_open(event: "Event") -> bool:
 
 
 def _a_tier_uses_the_event_window(event: "Event") -> bool:
-    """False when each tier sets its own opening or closing time, so the event window decides for none of them."""
+    """False when each tier has an offset: no tier takes both sides, and ``_assert_tiers_stay_open`` checks one side."""
     if event._state.adding:
         return True
     tiers = event.ticket_tiers.all()

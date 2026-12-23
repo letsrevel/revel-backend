@@ -70,8 +70,9 @@ def is_outbound_events_suppressed() -> bool:
 
 @contextmanager
 def suppress_check_in_window_rules() -> t.Iterator[None]:
-    """Accept an empty check-in window on events and tiers saved in this context.
+    """Skip the rules against an empty check-in window for a lead-time opening and for tiers saved in this context.
 
+    Two explicit times of an event are still compared.
     Used by `duplicate_event()`: a copy keeps the window of its source, and an old empty window must not stop the
     generation of a series (#1996).
     """

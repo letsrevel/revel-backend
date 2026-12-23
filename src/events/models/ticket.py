@@ -1,5 +1,5 @@
 import typing as t
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
 from django.contrib.gis.db import models
@@ -11,8 +11,8 @@ from django.utils.translation import gettext_lazy as _
 
 from common.fields import MarkdownField, ProtectedFileField
 from common.models import TimeStampedModel
-from events.suppression import is_check_in_window_rules_suppressed
 from events.utils import apple_wallet_configured, get_event_timezone, google_wallet_configured
+from events.utils.check_in_window import assert_tier_has_time_to_check_in
 from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
 from events.utils.ticket_tier_groups import validate_group_tier
@@ -336,18 +336,12 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
 
     def _validate_check_in_window(self) -> None:
         """Validate that the tier's check-in window is non-empty once fallbacks are resolved."""
-        if self.check_in_opens_offset is None and self.check_in_closes_offset is None:
-            return  # pure event window — Event.clean owns that one
         # Bound before the datetime arithmetic: an absurd offset would raise OverflowError (a 500).
         for field in ("check_in_opens_offset", "check_in_closes_offset"):
             offset = getattr(self, field)
             if offset is not None and abs(offset) > MAX_CHECK_IN_OFFSET:
                 raise DjangoValidationError({field: _("Check-in offset must be within 364 days of the event start.")})
-        opens_at, closes_at = self.effective_check_in_window()
-        if closes_at <= opens_at and not is_check_in_window_rules_suppressed():
-            raise DjangoValidationError(
-                {"check_in_closes_offset": _("Check-in end time must be after check-in start time.")}
-            )
+        assert_tier_has_time_to_check_in(self)
 
     def effective_check_in_window(self) -> tuple[datetime, datetime]:
         """Resolve when check-in opens and closes for this tier.
@@ -369,8 +363,9 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         if self.check_in_opens_offset is not None:
             opens_at = local_start + self.check_in_opens_offset
         elif event.check_in_starts_at is None:
-            # The same clock as the closing offset: a DST change must not put the closing before the opening (#1996).
-            opens_at = local_start - timedelta(minutes=event.check_in_lead_minutes)
+            # A DST change must not put the closing offset (wall-clock) before the lead (elapsed time): the earlier
+            # of the two readings opens (#1996).
+            opens_at = min(opens_at.astimezone(UTC), local_start - timedelta(minutes=event.check_in_lead_minutes))
         if self.check_in_closes_offset is not None:
             closes_at = local_start + self.check_in_closes_offset
         return opens_at, closes_at

@@ -18,7 +18,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Changed
 
 - Events: check-in now opens 1 hour before the start for every event without an opening time, existing events included. Before, it opened at the start. (#1996)
-- Events: a create or edit that makes check-in end at or before the opening that comes from the lead time is now refused (400). This includes a start that moves so late that check-in would open at or after the check-in end time, and a lead time that leaves a ticket tier without any time to check in. An older event whose check-in time was already empty can still be edited, published, cancelled and duplicated. (#1996)
+- Events: a create or edit that makes check-in end at or before the opening that comes from the lead time is now refused (400). This includes a start that moves so late that check-in would open at or after the check-in end time, and an edit of the event or a ticket tier that leaves the tier without any time to check in. An older event whose check-in time was already empty can still be edited, published, cancelled and duplicated. (#1996)
 
 ## [3.31.0] - 2026-12-22
 

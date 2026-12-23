@@ -283,6 +283,93 @@ def test_early_closing_when_tiers_have_their_own_opening(
     assert response.status_code == status, response.content
 
 
+def test_event_without_tiers_uses_its_own_window(organization_owner_client: Client, future_event: Event) -> None:
+    future_event.ticket_tiers.all().delete()
+
+    response = _put(organization_owner_client, future_event, {"check_in_ends_at": future_event.start - 2 * HOUR})
+
+    assert response.status_code == 400, response.content
+    assert "check_in_ends_at" in response.json()["errors"]
+
+
+@pytest.mark.parametrize("opens,status", [(-3 * HOUR, 200), (-2 * HOUR, 400), (-HOUR, 400)])
+def test_early_closing_is_judged_for_a_tier_with_only_an_opening(
+    organization_owner_client: Client, future_event: Event, opens: timedelta, status: int
+) -> None:
+    """The tier has its own opening, but it still closes with the event."""
+    future_event.ticket_tiers.update(check_in_opens_offset=opens)
+
+    response = _put(organization_owner_client, future_event, {"check_in_ends_at": future_event.start - 2 * HOUR})
+
+    assert response.status_code == status, response.content
+    if status == 400:
+        assert "General" in " ".join(response.json()["errors"]["check_in_ends_at"])
+
+
+@pytest.fixture
+def early_closing_event(future_event: Event) -> Event:
+    """Accepted: check-in ends 2 hours before the start, and the only tier opens 3 hours before it."""
+    future_event.ticket_tiers.update(check_in_opens_offset=-3 * HOUR)
+    future_event.check_in_ends_at = future_event.start - 2 * HOUR
+    future_event.save()
+    return future_event
+
+
+def test_tier_without_its_own_opening_is_refused_after_an_early_closing(
+    organization_owner_client: Client, early_closing_event: Event
+) -> None:
+    url = reverse("api:create_ticket_tier", kwargs={"event_id": early_closing_event.pk})
+    body = {"name": "Regular", "price": "0.00", "payment_method": "free"}
+
+    response = organization_owner_client.post(url, data=json.dumps(body), content_type="application/json")
+
+    assert response.status_code == 400, response.content
+    message = " ".join(response.json()["errors"]["check_in_closes_offset"])
+    assert "Regular" in message
+    assert format_event_datetime(early_closing_event.start - HOUR, early_closing_event) in message
+
+
+def test_removing_the_opening_of_a_tier_is_refused_after_an_early_closing(
+    organization_owner_client: Client, early_closing_event: Event
+) -> None:
+    tier = early_closing_event.ticket_tiers.get()
+    url = reverse("api:update_ticket_tier", kwargs={"event_id": early_closing_event.pk, "tier_id": tier.pk})
+
+    response = organization_owner_client.put(
+        url, data=json.dumps({"check_in_opens_offset": None}), content_type="application/json"
+    )
+
+    assert response.status_code == 400, response.content
+    assert "check_in_closes_offset" in response.json()["errors"]
+    tier.refresh_from_db()
+    assert tier.check_in_opens_offset == -3 * HOUR
+
+
+@pytest.mark.parametrize("closes", [None, -2 * HOUR])
+def test_old_tier_with_an_empty_window_can_be_edited(
+    organization_owner_client: Client, old_event: Event, closes: timedelta | None
+) -> None:
+    tier = old_event.ticket_tiers.get()
+    TicketTier.objects.filter(pk=tier.pk).update(check_in_closes_offset=closes)
+    url = reverse("api:update_ticket_tier", kwargs={"event_id": old_event.pk, "tier_id": tier.pk})
+
+    response = organization_owner_client.put(url, data=json.dumps({"name": "New"}), content_type="application/json")
+
+    assert response.status_code == 200, response.content
+
+
+def test_lead_is_never_shorter_on_a_clock_change_night(future_event: Event) -> None:
+    """Vienna enters CEST on 2027-03-28: 60 minutes before 03:30 is 01:30, as for a tier without offsets."""
+    future_event.city = _vienna()
+    future_event.start = datetime(2027, 3, 28, 1, 30, tzinfo=UTC)
+    future_event.end = future_event.start + 4 * HOUR
+    future_event.save()
+
+    opens_at, _ = _closes_only_tier(future_event, HOUR).effective_check_in_window()
+
+    assert opens_at.astimezone(UTC) == datetime(2027, 3, 28, 0, 30, tzinfo=UTC)
+
+
 def test_lead_and_tier_closing_use_the_same_clock(future_event: Event) -> None:
     """Vienna leaves CEST on 2027-10-31 at 03:00: a window that is open every other week is open on that night too."""
     vienna = ZoneInfo("Europe/Vienna")
