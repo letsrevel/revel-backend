@@ -1717,6 +1717,12 @@ msgstr ""
 "La hora de fin del check-in debe ser posterior a la hora de inicio del check-"
 "in."
 
+msgid "Check-in ends at {ends_at}, but it opens at {opens_at}. Set a later check-in end time, or open check-in earlier."
+msgstr "El check-in termina el {ends_at}, pero se abre el {opens_at}. Indica una hora de fin posterior o abre el check-in antes."
+
+msgid "Check-in for {tier} ends at {ends_at}, but it opens at {opens_at}. Open check-in earlier, or set a later check-in end time for this ticket tier."
+msgstr "El check-in para {tier} termina el {ends_at}, pero se abre el {opens_at}. Abre el check-in antes o indica una hora de fin posterior para este tipo de entrada."
+
 msgid "Venue must belong to the same organization as the event."
 msgstr "El lugar debe pertenecer a la misma organización que el evento."
 

@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from common.fields import MarkdownField, ProtectedFileField
 from common.models import TimeStampedModel
 from events.utils import apple_wallet_configured, get_event_timezone, google_wallet_configured
+from events.utils.check_in_window import assert_tier_has_time_to_check_in
 from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
 from events.utils.ticket_tier_groups import validate_group_tier
@@ -335,28 +336,22 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
 
     def _validate_check_in_window(self) -> None:
         """Validate that the tier's check-in window is non-empty once fallbacks are resolved."""
-        if self.check_in_opens_offset is None and self.check_in_closes_offset is None:
-            return  # pure event window — Event.clean owns that one
         # Bound before the datetime arithmetic: an absurd offset would raise OverflowError (a 500).
         for field in ("check_in_opens_offset", "check_in_closes_offset"):
             offset = getattr(self, field)
             if offset is not None and abs(offset) > MAX_CHECK_IN_OFFSET:
                 raise DjangoValidationError({field: _("Check-in offset must be within 364 days of the event start.")})
-        opens_at, closes_at = self.effective_check_in_window()
-        if closes_at <= opens_at:
-            raise DjangoValidationError(
-                {"check_in_closes_offset": _("Check-in end time must be after check-in start time.")}
-            )
+        assert_tier_has_time_to_check_in(self)
 
     def effective_check_in_window(self) -> tuple[datetime, datetime]:
         """Resolve when check-in opens and closes for this tier.
 
         Each tier offset falls back independently to the event's check-in window, which in
-        turn falls back to the event's start/end. Offsets are added in the event's local
-        time, so "+1 day" from Saturday 10:00 is Sunday 10:00 even across a DST change.
+        turn falls back to ``check_in_lead_minutes`` before the start, and to the end. Offsets
+        are added in the event's local time, so "+1 day" from Saturday 10:00 is Sunday 10:00 even across a DST change.
         """
         event = self.event
-        opens_at = event.check_in_starts_at or event.start
+        opens_at = event.check_in_opens_at
         closes_at = event.check_in_ends_at or event.end
         if self.check_in_opens_offset is None and self.check_in_closes_offset is None:
             return opens_at, closes_at  # hot path in tier lists: no city lookup
@@ -369,6 +364,10 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
             opens_at = local_start + self.check_in_opens_offset
         if self.check_in_closes_offset is not None:
             closes_at = local_start + self.check_in_closes_offset
+        if closes_at <= opens_at and self.check_in_opens_offset is None and event.check_in_starts_at is None:
+            # The lead is elapsed time and the closing offset is wall-clock. When a DST change puts the closing before
+            # the opening, the wall-clock reading of the lead opens (#1996).
+            opens_at = min(opens_at, local_start - timedelta(minutes=event.check_in_lead_minutes))
         return opens_at, closes_at
 
     def _validate_pwyc(self) -> None:

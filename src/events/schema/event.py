@@ -21,6 +21,7 @@ from common.schema import (
 from events.compliance import AttendeeInvoicingCapability, PaymentChannelCapability
 from events.compliance.enforcement import event_compliance
 from events.models import Event, ResourceVisibility
+from events.utils.check_in_window import DEFAULT_CHECK_IN_LEAD_MINUTES, MAX_CHECK_IN_LEAD_MINUTES
 from events.utils.faq import FaqEntries, FaqEntry
 from events.utils.schedule import EventScheduleSession
 from events.utils.visibility_settings import EventVisibilitySettings
@@ -61,7 +62,16 @@ class EventEditSchema(CityEditMixin):
     rsvp_before: OffsetBoundedDatetime | None = Field(
         None, description="RSVP deadline for events that do not require tickets"
     )
-    check_in_starts_at: OffsetBoundedDatetime | None = Field(None, description="When check-in opens for this event")
+    check_in_starts_at: OffsetBoundedDatetime | None = Field(
+        None, description="When check-in opens for this event. Null = `check_in_lead_minutes` before the start."
+    )
+    check_in_lead_minutes: int = Field(
+        DEFAULT_CHECK_IN_LEAD_MINUTES,
+        ge=0,
+        le=MAX_CHECK_IN_LEAD_MINUTES,
+        description="Minutes before the event start when check-in opens (60 = 1 hour). Used only when "
+        "`check_in_starts_at` is null.",
+    )
     check_in_ends_at: OffsetBoundedDatetime | None = Field(None, description="When check-in closes for this event")
     requires_full_profile: bool = False
     event_series_id: UUID | None = None
@@ -344,6 +354,7 @@ class EventDetailSchema(EventBaseSchema):
     location_maps_url: str | None = None
     location_maps_embed: str | None = None
     check_in_starts_at: AwareDatetime | None = None
+    check_in_lead_minutes: int
     check_in_ends_at: AwareDatetime | None = None
     schedule: list[EventScheduleSessionSchema] = []
     faq: list[FaqEntrySchema] = []

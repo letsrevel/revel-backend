@@ -363,7 +363,7 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
                     "requires_ticket",
                     "visibility_settings",
                     ("rsvp_before", "apply_before"),
-                    ("check_in_starts_at", "check_in_ends_at"),
+                    ("check_in_starts_at", "check_in_lead_minutes", "check_in_ends_at"),
                 )
             },
         ),

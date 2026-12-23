@@ -234,7 +234,7 @@ class TicketTierSchema(ModelSchema):
 
     @staticmethod
     def resolve_effective_check_in_opens_at(obj: t.Any) -> datetime | None:
-        """When check-in opens for this tier, with the tier → event → start fallback applied.
+        """When check-in opens for this tier, with the tier → event → lead time fallback applied.
 
         Like ``resolve_total_available``, ``obj`` may be an already-assembled schema on
         ninja's re-validation pass; it carries no ``event`` and is passed through.
