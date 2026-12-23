@@ -45,15 +45,16 @@ def assert_event_change_keeps_check_in_open(event: "Event", *, exclude: t.Collec
     if is_check_in_window_rules_suppressed():
         return
     if _is_empty(event) and _is_new_or_was_open(event) and _a_tier_uses_the_event_window(event):
+        field = "check_in_lead_minutes" if event.check_in_ends_at is None else "check_in_ends_at"
         raise DjangoValidationError(
             {
-                "check_in_ends_at": str(
+                field: str(
                     _(
                         "Check-in ends at {ends_at}, but it opens at {opens_at}. "
                         "Set a later check-in end time, or open check-in earlier."
                     )
                 ).format(
-                    ends_at=format_event_datetime(event.check_in_ends_at, event),
+                    ends_at=format_event_datetime(event.check_in_ends_at or event.end, event),
                     opens_at=format_event_datetime(event.check_in_opens_at, event),
                 )
             }
@@ -65,9 +66,8 @@ def assert_event_change_keeps_check_in_open(event: "Event", *, exclude: t.Collec
 def assert_tier_has_time_to_check_in(tier: "TicketTier") -> None:
     """Refuse a new tier, or a change of its offsets, that leaves it without any time to check in.
 
-    A tier without offsets takes the event window. Only an early closing time of the event can make that one empty:
-    ``Event`` accepts it when each of its tiers has an offset. A window that was already empty does not block other
-    edits of the tier.
+    A tier without offsets takes the event window, which can be empty: ``Event`` accepts an early closing time when
+    each of its tiers has an offset. A window that was already empty does not block other edits of the tier.
 
     Raises:
         DjangoValidationError: keyed on ``check_in_closes_offset``.
@@ -131,7 +131,14 @@ def _tier_error(field: str, tier: "TicketTier", opens_at: datetime, closes_at: d
 
 
 def _is_empty(event: "Event") -> bool:
-    return event.check_in_ends_at is not None and event.check_in_ends_at <= event.check_in_opens_at
+    """Whether the event window has no time in it.
+
+    Without a closing time the event end closes check-in. ``Event.clean`` refuses an end before the start, so only
+    a lead of 0 with an end equal to the start is empty. An explicit opening after the event end is not judged.
+    """
+    if event.check_in_ends_at is None:
+        return event.check_in_starts_at is None and event.check_in_lead_minutes == 0 and event.end == event.start
+    return event.check_in_ends_at <= event.check_in_opens_at
 
 
 def _is_new_or_was_open(event: "Event") -> bool:

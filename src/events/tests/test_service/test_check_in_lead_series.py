@@ -6,7 +6,9 @@ from datetime import timedelta
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
 
@@ -177,3 +179,19 @@ def test_template_edit_ignores_an_occurrence_that_was_already_empty(
 
     assert response.status_code == 200, response.content
     assert set(_leads(series, events)[1]) == {90}
+
+
+def test_propagation_locks_the_occurrences_before_it_checks_them(organization: Organization) -> None:
+    """A closing time that commits at the same moment must be part of the check."""
+    series, events = _series_with_occurrences(organization)
+
+    with CaptureQueriesContext(connection) as captured:
+        recurrence_service.propagate_template_changes(
+            series, {"check_in_lead_minutes": 90}, scope=recurrence_service.PropagateScope.FUTURE_UNMODIFIED
+        )
+
+    sql = [query["sql"] for query in captured.captured_queries]
+    first_write = next(i for i, q in enumerate(sql) if q.startswith('UPDATE "events_event"'))
+    locks = [q for q in sql[:first_write] if q.startswith("SELECT") and q.endswith("FOR NO KEY UPDATE")]
+    assert len(locks) == 1
+    assert '"events_event"."is_modified"' in locks[0].split(" WHERE ")[1]

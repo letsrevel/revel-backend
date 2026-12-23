@@ -383,6 +383,68 @@ def test_lead_is_never_shorter_on_a_clock_change_night(future_event: Event) -> N
     assert opens_at.astimezone(UTC) == datetime(2027, 3, 28, 0, 30, tzinfo=UTC)
 
 
+def test_lead_is_kept_in_autumn_when_the_tier_window_is_open(future_event: Event) -> None:
+    """Vienna leaves CEST on 2027-10-31 at 03:00: 60 minutes before 03:30 CET is 01:30 UTC, not 00:30 UTC."""
+    future_event.city = _vienna()
+    future_event.start = datetime(2027, 10, 31, 2, 30, tzinfo=UTC)
+    future_event.end = future_event.start + 4 * HOUR
+    future_event.save()
+
+    opens_at, _ = _closes_only_tier(future_event, HOUR).effective_check_in_window()
+
+    assert opens_at.astimezone(UTC) == datetime(2027, 10, 31, 1, 30, tzinfo=UTC)
+
+
+def test_lead_is_elapsed_time_for_a_start_in_local_time() -> None:
+    """The admin form gives a start in the local timezone, not in UTC as the database does."""
+    event = Event(start=datetime(2027, 3, 28, 3, 30, tzinfo=ZoneInfo("Europe/Vienna")))
+
+    assert event.check_in_opens_at.astimezone(UTC) == datetime(2027, 3, 28, 0, 30, tzinfo=UTC)
+
+
+def test_lead_zero_is_refused_when_the_event_ends_at_its_start(
+    organization_owner_client: Client, future_event: Event
+) -> None:
+    """The event end closes check-in, and the lead is the field to correct."""
+    future_event.end = future_event.start
+    future_event.save()  # valid: check-in is open for 1 hour before the start
+
+    response = _put(organization_owner_client, future_event, {"check_in_lead_minutes": 0})
+
+    assert response.status_code == 400, response.content
+    assert "check_in_lead_minutes" in response.json()["errors"]
+
+
+def test_end_before_the_start_names_only_the_end(organization_owner_client: Client, future_event: Event) -> None:
+    response = _put(organization_owner_client, future_event, {"end": future_event.start - 3 * HOUR})
+
+    assert response.status_code == 400, response.content
+    assert list(response.json()["errors"]) == ["end"]
+
+
+def test_open_ended_event_without_an_end_accepts_lead_zero(
+    organization_owner_client: Client, organization: Organization
+) -> None:
+    payload = {"end": None, "is_open_ended": True, "check_in_lead_minutes": 0}
+
+    response = _create(organization_owner_client, organization, payload)
+
+    assert response.status_code == 200, response.content
+    event = Event.objects.get(pk=response.json()["id"])
+    assert _put(organization_owner_client, event, {"check_in_lead_minutes": 0, "end": None}).status_code == 200
+
+
+def test_tier_is_accepted_when_the_event_opens_after_its_end(
+    organization_owner_client: Client, future_event: Event
+) -> None:
+    """Two explicit times are not a matter of the lead time: this stays as it was before #1996."""
+    _update(future_event, check_in_starts_at=future_event.end + HOUR)
+
+    TicketTier.objects.create(event=future_event, name="Regular")
+
+    assert _put(organization_owner_client, future_event, {"name": "Renamed"}).status_code == 200
+
+
 def test_lead_and_tier_closing_use_the_same_clock(future_event: Event) -> None:
     """Vienna leaves CEST on 2027-10-31 at 03:00: a window that is open every other week is open on that night too."""
     vienna = ZoneInfo("Europe/Vienna")

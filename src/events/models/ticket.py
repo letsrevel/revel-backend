@@ -1,5 +1,5 @@
 import typing as t
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.contrib.gis.db import models
@@ -362,12 +362,12 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         local_start = event.start.astimezone(get_event_timezone(event))
         if self.check_in_opens_offset is not None:
             opens_at = local_start + self.check_in_opens_offset
-        elif event.check_in_starts_at is None:
-            # A DST change must not put the closing offset (wall-clock) before the lead (elapsed time): the earlier
-            # of the two readings opens (#1996).
-            opens_at = min(opens_at.astimezone(UTC), local_start - timedelta(minutes=event.check_in_lead_minutes))
         if self.check_in_closes_offset is not None:
             closes_at = local_start + self.check_in_closes_offset
+        if closes_at <= opens_at and self.check_in_opens_offset is None and event.check_in_starts_at is None:
+            # The lead is elapsed time and the closing offset is wall-clock. When a DST change puts the closing before
+            # the opening, the wall-clock reading of the lead opens (#1996).
+            opens_at = min(opens_at, local_start - timedelta(minutes=event.check_in_lead_minutes))
         return opens_at, closes_at
 
     def _validate_pwyc(self) -> None:

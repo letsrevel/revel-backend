@@ -69,6 +69,11 @@ PROPAGATABLE_FIELDS = frozenset(
 _COUPLED_FIELD_GROUPS: tuple[frozenset[str], ...] = (frozenset({"address", "location"}),)
 
 
+# Checked against the other values of the occurrence, so the row is read under its lock: the visibility against the
+# status and end (#1882), the lead time against the check-in closing time (#1996).
+_FIELDS_CHECKED_UNDER_LOCK = frozenset({"visibility", "check_in_lead_minutes"})
+
+
 def materialize_occurrence(series: EventSeries, dt: datetime, index: int, *, publish: bool | None = None) -> Event:
     """Generate a single Event from the series template.
 
@@ -637,18 +642,20 @@ def update_template(
 
 def _lock_and_check_occurrences(
     qs: "db_models.QuerySet[Event]",
-    new_visibility: str,
+    new_visibility: str | None,
     locked_org: Organization | None,
     requested: Organization.Visibility | None,
     can_change_org: bool,
 ) -> "db_models.QuerySet[Event]":
-    """Lock the occurrences a visibility propagates to, then check the org for each (#1882).
+    """Lock the occurrences, then check the org for each when a visibility propagates (#1882).
 
     The lock uses the mode their UPDATE takes anyway, after the org lock. The returned queryset
     is evaluated, so the caller writes the locked instances.
     """
     qs = qs.select_for_update(no_key=True)
     for event in qs:
+        if new_visibility is None:
+            continue
         # Raised at most once: after that, the org meets every requirement and the check is a no-op.
         org_visibility.ensure_org_visibility(
             locked_org,
@@ -725,9 +732,9 @@ def propagate_template_changes(
     )
     if scope == PropagateScope.FUTURE_UNMODIFIED:
         qs = qs.filter(is_modified=False)
-    if "visibility" in safe_changes:
+    if _FIELDS_CHECKED_UNDER_LOCK & safe_changes.keys():
         qs = _lock_and_check_occurrences(
-            qs, safe_changes["visibility"], locked_org, org_visibility_target, can_change_org
+            qs, safe_changes.get("visibility"), locked_org, org_visibility_target, can_change_org
         )
 
     # updated_at too: an occurrence edit is a change, and the #1772 data fix uses updated_at as its cutoff.

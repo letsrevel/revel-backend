@@ -430,6 +430,7 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
   `visibility`, `start` or `end` in the body (tiers → Organization → EventSeries → Event → venue),
   `generate_series_events` for an auto-publishing series and `update_template` that propagates `visibility`
   (Organization → EventSeries → template → occurrences, locked `FOR NO KEY UPDATE` before the check → venues).
+  An `update_template` that propagates `check_in_lead_minutes` locks the occurrences in the same way (#1996).
   The admin's bulk open and close actions lock the organization before their event row. The event admin change
   view locks it after the tiers and before the series and the event; the add form locks it in `clean()`. The form
   refuses instead of raising the organization.

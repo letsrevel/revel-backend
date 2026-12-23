@@ -1,5 +1,5 @@
 import typing as t
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from django.conf import settings
@@ -517,7 +517,8 @@ class Event(
     @property
     def check_in_opens_at(self) -> datetime:
         """The event-wide opening time: the explicit one, else the lead time before the start."""
-        return self.check_in_starts_at or self.start - timedelta(minutes=self.check_in_lead_minutes)
+        # UTC: the lead is elapsed time, also for a start in local time (admin form) on a clock-change night.
+        return self.check_in_starts_at or self.start.astimezone(UTC) - timedelta(minutes=self.check_in_lead_minutes)
 
     @property
     def effective_capacity(self) -> int:
