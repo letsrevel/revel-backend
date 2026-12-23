@@ -108,7 +108,7 @@ READ_ARGS: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "get_waitlist_settings": lambda w: {"event_id": w.event},
     "list_potluck_items": lambda w: {"event_id": w.open_event},
     "list_attendee_potluck_items": lambda w: {"event_id": w.open_event},
-    "list_my_calendar": lambda w: {},
+    "list_my_calendar": lambda w: {"year": 2030, "month": 1},
     "get_event_revenue": lambda w: {"event_id": w.open_event},
     "get_event_ticket_attribution": lambda w: {"event_id": w.open_event},
     "get_organization_ticket_attribution": lambda w: {"slug": w.org.slug},
