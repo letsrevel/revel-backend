@@ -31,6 +31,8 @@ class NotificationType(TextChoices):
     STAFF_TICKET_REFUNDED = "staff_ticket_refunded", _("Ticket refunded to attendee")
     # A card dispute was opened or closed on an organizer payment (evidence deadlines are time-boxed)
     STAFF_PAYMENT_DISPUTED = "staff_payment_disputed", _("Payment disputed")
+    # A payment arrived from a person banned from the organization; the ticket or pass is valid (staff only)
+    STAFF_BANNED_BUYER_PAID = "staff_banned_buyer_paid", _("Payment from a banned person")
 
     # Event notifications
     EVENT_OPEN = "event_open", _("Event open")
@@ -216,6 +218,7 @@ TRANSACTIONAL_TYPES: frozenset[str] = frozenset(
         NotificationType.STAFF_TICKET_CANCELLED,
         NotificationType.STAFF_TICKET_REFUNDED,
         NotificationType.STAFF_PAYMENT_DISPUTED,
+        NotificationType.STAFF_BANNED_BUYER_PAID,
         NotificationType.REFUND_FAILED,
         NotificationType.ORG_CUSTOM_DOMAIN_ACTIVE,
         NotificationType.ORG_CUSTOM_DOMAIN_FAILED,

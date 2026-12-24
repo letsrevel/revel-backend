@@ -17,6 +17,7 @@ HEARTY_PURPLE = "#8C3CDD"
 RAW_CONTEXT: dict[str, t.Any] = {
     "events_count": 1,
     "new_event_count": 1,
+    "ticket_count": 1,
     "organization_name": "Org",
     "organization_slug": "org",
     "organization_logo_url": "https://letsrevel.io/logo.png",
@@ -28,8 +29,8 @@ RAW_CONTEXT: dict[str, t.Any] = {
 @pytest.mark.parametrize("ntype", list(NotificationType))
 def test_email_template_extends_base_and_has_no_legacy_hex(ntype: NotificationType) -> None:
     tpl = f"notifications/email/{ntype.value}.html"
-    # Provide events_count/new_event_count as numbers so blocktranslate count works in
-    # series_events_generated / series_pass_extended. All other context keys default to
+    # Provide events_count/new_event_count/ticket_count as numbers so blocktranslate count works in
+    # series_events_generated / series_pass_extended / staff_banned_buyer_paid. All other context keys default to
     # falsy values which templates handle via {% if %} guards.
     # The context is enriched exactly like the real render path (service/templates/base.py)
     # so the Python-generated fragments injected via |safe are scanned too.

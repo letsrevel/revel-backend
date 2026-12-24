@@ -20,10 +20,12 @@ from notifications.context_schemas import (
     EventRefundSummaryContext,
     RefundFailedContext,
     RefundUnmatchedCandidate,
+    StaffBannedBuyerPaidContext,
     StaffPaymentDisputedContext,
     TicketRefundFailedContext,
 )
 from notifications.enums import NotificationType
+from notifications.service.eligibility import get_staff_for_notification
 from notifications.service.notification_helpers import (
     format_event_datetime,
     get_event_location_for_user,
@@ -441,6 +443,60 @@ def send_payment_disputed(*, dispute: Dispute, outcome: str) -> None:
         "payment_dispute_notifications_sent",
         dispute_id=dispute.stripe_dispute_id,
         outcome=outcome,
+        recipient_count=notified,
+    )
+
+
+def send_banned_buyer_paid(*, payments: list[Payment]) -> None:
+    """Notify org staff that a payment arrived from a person banned from the organization.
+
+    Call after commit. Sends one notification per recipient for the whole list. The buyer
+    is never a recipient.
+
+    Args:
+        payments: The payments of one buyer in one checkout. Empty: nothing is sent.
+    """
+    if not payments:
+        return
+
+    ticket = payments[0].ticket
+    event = ticket.event
+    organization = event.organization
+    event_ids = {payment.ticket.event_id for payment in payments}
+    buyer_email = holder_email(ticket)
+    context: StaffBannedBuyerPaidContext = {
+        "organization_id": str(organization.id),
+        "organization_name": organization.name,
+        "event_id": str(event.id),
+        "event_name": event.name,
+        "ticket_holder_name": staff_holder_name(ticket),
+        "ticket_holder_email": buyer_email,
+        "amount": format_major_amount(sum((p.amount for p in payments), Decimal(0)), payments[0].currency),
+        "currency": payments[0].currency,
+        "ticket_count": len(payments),
+        "resolve_url": (
+            f"{SiteSettings.get_solo().frontend_base_url}"
+            f"/org/{organization.slug}/admin/events/{event.id}/tickets"
+            f"?search={quote(buyer_email)}"
+        ),
+    }
+    if ticket.held_pass is not None:
+        context["series_pass_name"] = ticket.held_pass.series_pass.name
+
+    buyer_ids = {payment.user_id for payment in payments}
+    recipients = get_staff_for_notification(
+        organization.id, NotificationType.STAFF_BANNED_BUYER_PAID, event_ids=event_ids
+    )
+    notified = notify_org_staff(
+        organization_id=organization.id,
+        notification_type=NotificationType.STAFF_BANNED_BUYER_PAID,
+        context=context,
+        sender=send_banned_buyer_paid,
+        recipients=[user for user in recipients if user.pk not in buyer_ids],
+    )
+    logger.info(
+        "banned_buyer_paid_notifications_sent",
+        payment_ids=[str(payment.id) for payment in payments],
         recipient_count=notified,
     )
 

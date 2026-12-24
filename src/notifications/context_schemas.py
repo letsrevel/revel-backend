@@ -174,6 +174,25 @@ class StaffPaymentDisputedContext(BaseNotificationContext):
     event_name: t.NotRequired[str]
 
 
+class StaffBannedBuyerPaidContext(BaseNotificationContext):
+    """Context for STAFF_BANNED_BUYER_PAID notification (to org staff/owners).
+
+    The event is the one of the first payment. ``amount`` and ``ticket_count`` cover every payment.
+    """
+
+    organization_id: str
+    organization_name: str
+    event_id: str
+    event_name: str
+    series_pass_name: t.NotRequired[str]
+    ticket_holder_name: str
+    ticket_holder_email: str
+    amount: str
+    currency: str
+    ticket_count: int
+    resolve_url: str  # Ticket admin of the event, filtered to the buyer
+
+
 class RefundUnmatchedCandidate(t.TypedDict):
     """One ticket an unmatched inbound refund could have applied to."""
 
@@ -873,6 +892,7 @@ NOTIFICATION_CONTEXT_SCHEMAS: dict[NotificationType, type[BaseNotificationContex
     NotificationType.TICKET_CHECKED_IN: TicketCheckedInContext,
     NotificationType.PAYMENT_CONFIRMATION: PaymentConfirmationContext,
     NotificationType.STAFF_PAYMENT_DISPUTED: StaffPaymentDisputedContext,
+    NotificationType.STAFF_BANNED_BUYER_PAID: StaffBannedBuyerPaidContext,
     NotificationType.REFUND_UNMATCHED: RefundUnmatchedContext,
     NotificationType.REFUND_FAILED: RefundFailedContext,
     NotificationType.TICKET_REFUND_FAILED: TicketRefundFailedContext,

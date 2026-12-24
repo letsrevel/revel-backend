@@ -1,0 +1,17 @@
+{% extends "emails/base.html" %}
+{% load i18n %}
+{% block content %}
+<p>{% trans "Hello" %} {{ user.display_name }},</p>
+<p>{% if context.series_pass_name %}{% blocktranslate with amount=context.amount currency=context.currency holder=context.ticket_holder_name organization=context.organization_name pass_name=context.series_pass_name %}A payment of {{ amount }} {{ currency }} for the series pass {{ pass_name }} arrived from {{ holder }}, who is banned from {{ organization }}.{% endblocktranslate %}{% else %}{% blocktranslate with amount=context.amount currency=context.currency holder=context.ticket_holder_name organization=context.organization_name count tickets=context.ticket_count %}A payment of {{ amount }} {{ currency }} for a ticket arrived from {{ holder }}, who is banned from {{ organization }}.{% plural %}A payment of {{ amount }} {{ currency }} for {{ tickets }} tickets arrived from {{ holder }}, who is banned from {{ organization }}.{% endblocktranslate %}{% endif %}</p>
+<p>{% if context.series_pass_name %}{% trans "The series pass is valid. You can keep it, or cancel it and refund the payment." %}{% else %}{% blocktranslate count tickets=context.ticket_count %}The ticket is valid. You can keep it, or cancel it and refund the payment.{% plural %}The tickets are valid. You can keep them, or cancel them and refund the payment.{% endblocktranslate %}{% endif %}</p>
+
+<div class="card">
+    <h3 style="margin-top: 0;">{% trans "Payment Details:" %}</h3>
+    <div class="info-row"><span class="label">{% trans "Holder:" %}</span> {{ context.ticket_holder_name }} ({{ context.ticket_holder_email }})</div>
+    <div class="info-row"><span class="label">{% trans "Event:" %}</span> {{ context.event_name }}</div>
+    {% if context.series_pass_name %}<div class="info-row"><span class="label">{% trans "Series pass:" %}</span> {{ context.series_pass_name }}</div>{% endif %}
+    <div class="info-row"><span class="label">{% trans "Tickets:" %}</span> {{ context.ticket_count }}</div>
+    <div class="info-row"><span class="label">{% trans "Amount:" %}</span> {{ context.amount }} {{ context.currency }}</div>
+</div>
+<p><a href="{{ context.resolve_url }}">{% trans "Open the tickets in Revel" %}</a></p>
+{% endblock %}
