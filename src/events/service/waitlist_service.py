@@ -14,6 +14,7 @@ import typing as t
 import uuid
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -101,11 +102,14 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     waitlist_qs = (
         able_to_attend(EventWaitList.objects.filter(event=event), event)
         .exclude(
-            user__waitlist_offers__event=event,
-            user__waitlist_offers__status__in=[
-                WaitlistOffer.WaitlistOfferStatus.PENDING,
-                WaitlistOffer.WaitlistOfferStatus.REVOKED,
-            ],
+            # One subquery: two conditions across the relation could match two different offers.
+            Exists(
+                WaitlistOffer.objects.filter(
+                    event=event,
+                    user_id=OuterRef("user_id"),
+                    status__in=[WaitlistOffer.WaitlistOfferStatus.PENDING, WaitlistOffer.WaitlistOfferStatus.REVOKED],
+                )
+            )
         )
         .select_related("user")
         .order_by("created_at")

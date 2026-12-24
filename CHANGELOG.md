@@ -38,6 +38,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Refunds: the organizer is told when a refund made in Revel fails after its ticket was removed with the buyer's account.
 - Refunds: a refund made in Revel for a ticket that was removed with the buyer's account is not recorded on another ticket of the same purchase.
   - Neither covers a refund made in the Stripe Dashboard.
+- Waitlist: a person whose offer for an event expired was skipped in later batches while they had an open or revoked offer for another event. They are now selected again.
 
 ### Deployment
 

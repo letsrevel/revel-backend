@@ -243,6 +243,32 @@ def test_exemptions_of_the_gates_apply_to_the_run(
         assert _offered(event) == {organization_owner_user.pk, organization_staff_user.pk, nonmember_user.pk}
 
 
+@pytest.mark.parametrize(
+    ("here", "elsewhere", "selected"),
+    [
+        (OfferStatus.EXPIRED, OfferStatus.PENDING, True),
+        (OfferStatus.EXPIRED, OfferStatus.REVOKED, True),
+        (OfferStatus.PENDING, OfferStatus.EXPIRED, False),
+        (OfferStatus.REVOKED, OfferStatus.EXPIRED, False),
+    ],
+)
+def test_only_the_offers_of_this_event_count(
+    organization: Organization, nonmember_user: RevelUser, here: str, elsewhere: str, selected: bool
+) -> None:
+    event, other = _waitlist_event(organization, max_attendees=5), _waitlist_event(organization)
+    _queue(event, nonmember_user)
+    for offer_event, status in ((event, here), (other, elsewhere)):
+        WaitlistOffer.objects.create(
+            event=offer_event,
+            user=nonmember_user,
+            status=status,
+            expires_at=timezone.now() + timedelta(hours=1),
+            batch_id=offer_event.pk,
+        )
+
+    assert process_waitlist_for_event(event.pk).status == ("ok" if selected else "no_eligible_users")
+
+
 def test_query_count_does_not_grow_with_the_queue(
     organization: Organization, revel_user_factory: RevelUserFactory
 ) -> None:
