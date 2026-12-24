@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError
 from django.test.client import Client
 from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
@@ -667,3 +668,25 @@ def test_a_row_that_cannot_be_saved_leaves_no_file(user: RevelUser, settings: t.
         create()
 
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == [pathlib.Path(first.file.path)]
+
+
+def test_a_failed_cleanup_does_not_hide_the_save_error(
+    user: RevelUser, settings: t.Any, tmp_path: pathlib.Path
+) -> None:
+    """The caller decides by the save error, so an error of the file delete is only logged."""
+    settings.MEDIA_ROOT = str(tmp_path)
+    with (
+        mock.patch.object(QuestionnaireFile, "save", side_effect=IntegrityError("duplicate")),
+        mock.patch("django.core.files.storage.FileSystemStorage.delete", side_effect=OSError("storage down")) as delete,
+        pytest.raises(IntegrityError),
+    ):
+        _create_file_record(
+            user=user,
+            file=SimpleUploadedFile("a.txt", b"same"),  # type: ignore[arg-type]
+            original_filename="a.txt",
+            file_hash="0" * 64,
+            mime_type="text/plain",
+            file_size=4,
+        )
+
+    delete.assert_called_once()

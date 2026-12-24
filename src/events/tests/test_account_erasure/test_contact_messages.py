@@ -2,19 +2,25 @@
 
 import typing as t
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.core.mail import EmailMessage
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import RevelUser
 from common.email_backend import is_erased_address
 from conftest import RevelUserFactory
 from events.models import Event, Organization, OrganizationContactMessage
+from events.service.organization_service.contact import create_contact_message, erase_contact_sender
 from events.tasks import send_organization_contact_message_email
 from events.tests.test_account_erasure.conftest import HOLDER_EMAIL, client_for, delete_through_api, make_ticket
 from notifications.enums import NotificationType
 from notifications.models import Notification
+from notifications.service.templates import registry
+from notifications.tasks import dispatch_notification
 
 
 @pytest.fixture
@@ -93,4 +99,56 @@ def test_the_address_goes_and_the_text_stays(
     (mail,) = mailoutbox
     assert mail.reply_to == []
     assert "Deleted user" in mail.body
+    (html, _mime) = mail.alternatives[0]  # type: ignore[attr-defined]
+    assert "eply directly to this email" not in mail.body + str(html)
     assert str(mail.body).count(address) == 1  # the text of the message only
+
+
+@pytest.mark.django_db
+def test_a_notice_made_after_the_erasure_has_no_address(
+    holder: RevelUser, form_organization: Organization, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The erasure runs between the commit of the message and its after-commit step."""
+    with django_capture_on_commit_callbacks() as callbacks:
+        message = create_contact_message(form_organization, holder, subject="Question", message="Hello")
+    erase_contact_sender(holder)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        for callback in callbacks:
+            callback()
+
+    notice = _notice(message)
+    assert notice.context["sender_email"] == "Deleted user"
+    assert "@" not in notice.title + notice.body
+
+
+@pytest.mark.django_db
+def test_a_dispatch_does_not_write_the_address_back(
+    holder: RevelUser, form_organization: Organization, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The erasure runs after the dispatch has loaded the notification and before it writes the text."""
+    with django_capture_on_commit_callbacks(execute=True):
+        message = create_contact_message(form_organization, holder, subject="Question", message="Hello")
+    notice = _notice(message)
+    real, erased = registry.get_template, []
+
+    def erase_first(notification_type: str) -> t.Any:
+        if not erased:
+            erased.append(True)
+            erase_contact_sender(holder)
+        return real(notification_type)
+
+    with patch.object(registry, "get_template", erase_first), CaptureQueriesContext(connection) as queries:
+        dispatch_notification(str(notice.pk))
+
+    assert erased
+    notice.refresh_from_db()
+    assert "Deleted user" in notice.title
+    assert "@" not in notice.title + notice.body
+    # Two sessions cannot run here, so the locks are pinned: one in the erasure and one in the dispatch.
+    locks = [
+        q["sql"]
+        for q in queries.captured_queries
+        if 'FROM "notifications_notification"' in q["sql"] and "FOR NO KEY UPDATE" in q["sql"]
+    ]
+    assert len(locks) == 2

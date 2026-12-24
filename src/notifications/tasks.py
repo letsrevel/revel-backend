@@ -8,6 +8,7 @@ import structlog
 from celery import group, shared_task
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.db import transaction
 from django.utils import timezone, translation
 
 from common.utils import render_plain_text
@@ -48,11 +49,14 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
         template = get_template(notification.notification_type)
 
         # Activate user's language for rendering
-        with translation.override(user_language):
+        with transaction.atomic(), translation.override(user_language):
+            # The context is read again under the row lock: a sender can be erased from it since the load
+            # (``erase_contact_sender``), and that change must not be overwritten.
+            rows = Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk)
+            notification.context = rows.values_list("context", flat=True).get()
             notification.title = render_title(notification)
             notification.body = template.get_in_app_body(notification)
-
-        notification.save(update_fields=["title", "body", "updated_at"])
+            notification.save(update_fields=["title", "body", "updated_at"])
 
         logger.debug(
             "notification_rendered",

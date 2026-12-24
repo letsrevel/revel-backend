@@ -1247,6 +1247,7 @@ On both paths, before the rows go:
   row goes is deleted by its writer (`complete_export`, `_persist_and_update`).
 - `organization_service.contact.erase_contact_sender` replaces the sender address of the account's contact messages
   with a placeholder, and shows "Deleted user" in the staff notifications about them. The subject and the text stay.
+  Row locks order it with the two writers of these notifications (the contact form step and `dispatch_notification`).
 
 Rules for new code:
 
@@ -1403,7 +1404,7 @@ back data, so a dispatch that other dispatches follow must not stop them.
   in a named function, so a `partial` is safe as its argument.
 - For a loop, register one callback for each item, so one failed item does not stop the others.
 - The Ticket `post_save`/`post_delete` receivers, the RSVP `post_delete` receivers, the membership-removed
-  notice, the bulk-create side effects of
+  notice, the potluck item save notice, the bulk-create side effects of
   `BatchTicketService`, `enqueue_waitlist_processing`, the offer notifications and the offer
   expiry loop use this pattern. Most other `on_commit` sites do not use it yet.
 - Test it: make the first dispatch raise inside

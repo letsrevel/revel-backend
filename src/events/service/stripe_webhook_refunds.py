@@ -26,6 +26,8 @@ from events.models.attendee_invoice import AttendeeInvoiceCreditNote
 from events.service import refund_service
 from events.utils.currency import from_stripe_amount, to_stripe_amount
 from events.utils.erased_holder import holder_email, stripe_payload_to_store
+from notifications.enums import NotificationType
+from notifications.models import Notification
 from notifications.signals.payment import send_refund_failed, send_refund_unmatched, send_ticket_refund_failed
 from notifications.signals.ticket import staff_holder_name
 from webhooks.service import org_events
@@ -264,6 +266,11 @@ class TicketRefundHandlersMixin:
             return
         organization = self._event_organization()
         refund_id = str(refund.get("id") or "")
+        # An earlier delivery can have reported this failure while the ticket still existed.
+        if Notification.objects.filter(
+            notification_type=NotificationType.REFUND_FAILED, context__contains={"refund_id": refund_id}
+        ).exists():
+            return
         failure_reason = str(refund.get("failure_reason") or "")
         logger.error(
             "removed_ticket_refund_failed",

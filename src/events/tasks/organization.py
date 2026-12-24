@@ -126,6 +126,7 @@ def send_organization_contact_message_email(message_id: str) -> None:
             "subject": message.subject,
             "message": message.message,
             "admin_link": admin_link,
+            "can_reply": not deleted_sender,
         },
     )
     html_body = render_to_string(
@@ -136,6 +137,7 @@ def send_organization_contact_message_email(message_id: str) -> None:
             "subject": message.subject,
             "message": message.message,
             "admin_link": admin_link,
+            "can_reply": not deleted_sender,
             "frontend_base_url": frontend_base_url,
         },
     )

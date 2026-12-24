@@ -174,6 +174,21 @@ def test_a_failed_refund_of_a_removed_ticket_tells_the_owner_once(
     assert len(_failures()) == 1
 
 
+def test_a_failure_that_was_reported_before_the_deletion_is_not_reported_again(
+    holder: RevelUser, ended_event_factory: Factory, connected_organization: Organization
+) -> None:
+    ticket = make_ticket(holder, ended_event_factory(-timedelta(days=5)), status=Ticket.TicketStatus.CANCELLED)
+    failed = _settled(_issue_refund(make_payment(ticket)), "failed")
+    _post_webhook("refund.updated", failed, "evt_updated")
+    assert len(_failures()) == 1
+    delete_through_api(holder)
+    assert not Ticket.objects.filter(pk=ticket.pk).exists()
+
+    _post_webhook("refund.failed", failed, "evt_failed")
+
+    assert len(_failures()) == 1
+
+
 def test_a_canceled_refund_of_a_removed_ticket_tells_the_owner(removed_refund: dict[str, t.Any]) -> None:
     _post_webhook("refund.updated", _settled(removed_refund, "canceled"), "evt_canceled")
 

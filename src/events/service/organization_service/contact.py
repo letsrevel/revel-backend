@@ -145,11 +145,16 @@ def erase_contact_sender(user: RevelUser) -> None:
         OrganizationContactMessage.objects.filter(pk=message.pk).update(
             sender_email_snapshot=erased_placeholder_email(message.pk.hex)
         )
-        # ``contains`` uses the GIN index of the context.
-        notifications = Notification.objects.filter(
-            notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED,
-            context__contains={"message_id": str(message.pk)},
-        ).select_related("user")
+        # ``contains`` uses the GIN index of the context. The row lock waits for a dispatch that is writing the text.
+        notifications = (
+            Notification.objects.filter(
+                notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED,
+                context__contains={"message_id": str(message.pk)},
+            )
+            .select_related("user")
+            .order_by("pk")
+            .select_for_update(of=("self",), no_key=True)
+        )
         for notification in notifications:
             _erase_sender_from_notification(notification, address)
 
