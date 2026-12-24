@@ -30,6 +30,7 @@ from events.service import (
 from events.service.blacklist_service import (
     apply_blacklist_consequences,
     check_user_hard_blacklisted,
+    remove_staff_role_on_ban,
 )
 from events.service.member_register_linking import notify_membership_granted
 from events.service.user_preferences_service import trigger_visibility_flags_for_user
@@ -189,13 +190,12 @@ def mirror_member_to_register(sender: type[OrganizationMember], instance: Organi
 
 
 @receiver(post_save, sender=OrganizationMember)
-def revoke_day_memberships_on_ban(
-    sender: type[OrganizationMember], instance: OrganizationMember, **kwargs: t.Any
-) -> None:
-    """A banned person loses their upcoming day memberships (#1320) and their waitlist places."""
+def apply_member_ban(sender: type[OrganizationMember], instance: OrganizationMember, **kwargs: t.Any) -> None:
+    """A banned person loses their staff role, upcoming day memberships (#1320) and waitlist places."""
     if kwargs.get("raw"):
         return
     if instance.status == OrganizationMember.MembershipStatus.BANNED:
+        remove_staff_role_on_ban(instance.user_id, instance.organization)
         day_membership_service.revoke_upcoming_for_ban(instance.organization_id, instance.user_id)
         clear_shut_out_from_waitlists_on_commit(instance.organization)
 

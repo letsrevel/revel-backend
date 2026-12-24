@@ -75,6 +75,15 @@ def ban_existing_member(user: RevelUser, organization: Organization) -> None:
             )
 
 
+def remove_staff_role_on_ban(user_id: UUID, organization: Organization) -> None:
+    """Remove the staff role of a banned or blacklisted person (not the owner). Lifting a ban does not restore it."""
+    if user_id == organization.owner_id:
+        return
+    deleted, _ = OrganizationStaff.objects.filter(organization=organization, user_id=user_id).delete()
+    if deleted:
+        logger.info("blacklisted_user_removed_from_staff", organization_id=str(organization.id), user_id=str(user_id))
+
+
 def apply_blacklist_consequences(user: RevelUser, organization: Organization) -> None:
     """Apply consequences when a user is blacklisted in an organization.
 
@@ -99,18 +108,7 @@ def apply_blacklist_consequences(user: RevelUser, organization: Organization) ->
         )
         return
 
-    # Remove from staff if they are staff
-    staff_deleted, _ = OrganizationStaff.objects.filter(
-        organization=organization,
-        user=user,
-    ).delete()
-
-    if staff_deleted:
-        logger.info(
-            "blacklisted_user_removed_from_staff",
-            organization_id=str(organization.id),
-            user_id=str(user.id),
-        )
+    remove_staff_role_on_ban(user.pk, organization)
 
     # A ban never creates a membership row for a non-member (ADR-0020): enforcement reads the blacklist
     # itself. An existing member is flipped to BANNED, and again on commit to catch a membership created
@@ -261,6 +259,25 @@ def _matches_current_staff(
         .exclude(user_id=organization.owner_id)
         .exists()
     )
+
+
+def refuse_staff_ban_unless_owner(
+    organization: Organization,
+    banned_by: RevelUser | None,
+    *,
+    user: RevelUser | None,
+    email: str | None = None,
+    telegram_username: str | None = None,
+    phone_number: str | None = None,
+) -> None:
+    """Raise 403 when a ban reaches a current staff member and ``banned_by`` is not the organization owner.
+
+    Call it after :func:`lock_organization_for_staff_changes`, so that nobody is made staff meanwhile.
+    """
+    if (banned_by is None or banned_by.pk != organization.owner_id) and _matches_current_staff(
+        organization, user=user, email=email, telegram_username=telegram_username, phone_number=phone_number
+    ):
+        raise HttpError(403, str(_("Only the organization owner can blacklist a staff member.")))
 
 
 def _refuse_duplicate_identifiers(
@@ -520,10 +537,14 @@ def add_to_blacklist(
                 exclude_pk=candidate.pk if candidate else None,
             )
 
-    if created_by.pk != organization.owner_id and _matches_current_staff(
-        organization, user=user, email=email, telegram_username=telegram_username, phone_number=phone_number
-    ):
-        raise HttpError(403, str(_("Only the organization owner can blacklist a staff member.")))
+    refuse_staff_ban_unless_owner(
+        organization,
+        created_by,
+        user=user,
+        email=email,
+        telegram_username=telegram_username,
+        phone_number=phone_number,
+    )
 
     if user and candidate:
         linked = _link_candidate_entry(
