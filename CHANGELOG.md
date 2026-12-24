@@ -27,7 +27,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - Account deletion: uploaded questionnaire files, requested exports, logos of OAuth apps, and the PDF and wallet files of tickets and passes that go with the account are deleted from storage.
-  - Valid tickets and passes keep their files.
+  - Valid tickets and passes keep their files, and a logo that another app uses stays.
 - Account deletion: when the person had an RSVP or a membership, the attendee count, the waitlist and the notice to the organizer are all updated.
 - Refunds: the organizer is told when a refund made in Revel fails after its ticket was removed with the buyer's account.
 - Refunds: a refund made in Revel for a ticket that was removed with the buyer's account is not recorded on another ticket of the same purchase.

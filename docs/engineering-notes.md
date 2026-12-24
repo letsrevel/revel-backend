@@ -1427,7 +1427,8 @@ files from before the delete existed. The daily beat task `common.sweep_unrefere
 - It also lists each `protected/questionnaire_files/<user id>/` folder (files of any type). This group has its own
   counts (task result keys with the prefix `questionnaire_`), its own log line
   (`unreferenced_questionnaire_files_swept`) and its own switch, the kwarg `questionnaire_dry_run`.
-- It reads no other folder: ticket, series pass and export files have no sweep.
+- It reads no other folder. The files of tickets, series passes and requested exports (`FileExport`) have no sweep for
+  unreferenced files. The account data exports have their own: `accounts.sweep_orphan_data_exports`.
 - A file is a candidate when it is older than 7 days and no row names it. The age is the file's modification time
   (its upload): it keeps an upload in progress safe, but it does not protect a backup restore that names a file
   again (the delete after commit does not either). A delete runs under the path locks of the delete after commit,
