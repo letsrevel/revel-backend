@@ -1,0 +1,180 @@
+"""API-level tests: the data export holds the person's own data and nothing about other people.
+
+Each test calls ``POST /account/export-data`` and reads the ZIP that the request produced.
+"""
+
+import json
+import typing as t
+import zipfile
+from datetime import timedelta
+from io import BytesIO
+
+import pytest
+from django.test.client import Client
+from django.urls import reverse
+from django.utils import timezone
+from ninja_jwt.tokens import RefreshToken
+from pytest_django import DjangoCaptureOnCommitCallbacks
+
+from accounts.models import RevelUser, UserDataExport
+from conftest import RevelUserFactory
+from events.models import (
+    Blacklist,
+    Event,
+    Organization,
+    OrganizationOwnershipTransfer,
+    OwnershipTransferStatus,
+    PotluckItem,
+    Ticket,
+    TicketTier,
+    WhitelistRequest,
+)
+
+pytestmark = pytest.mark.django_db
+
+Export = t.Callable[[RevelUser], tuple[dict[str, t.Any], str]]
+
+
+@pytest.fixture
+def export_via_api(django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks) -> Export:
+    """Request an export over HTTP and return (parsed JSON, raw JSON text) from the ZIP."""
+
+    def _export(user: RevelUser) -> tuple[dict[str, t.Any], str]:
+        token = RefreshToken.for_user(user).access_token
+        client = Client(HTTP_AUTHORIZATION=f"Bearer {token}")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(reverse("api:export-data"))
+        assert response.status_code == 200, response.content
+        export = UserDataExport.objects.get(user=user)
+        assert export.status == UserDataExport.UserDataExportStatus.READY
+        with export.file.open("rb") as file, zipfile.ZipFile(BytesIO(file.read())) as zip_file:
+            raw = zip_file.read("revel_user_data.json").decode()
+        return json.loads(raw), raw
+
+    return _export
+
+
+@pytest.fixture
+def subject(revel_user_factory: RevelUserFactory) -> RevelUser:
+    """The person who asks for the export."""
+    return revel_user_factory(
+        username="subject@example.com",
+        email="subject@example.com",
+        first_name="Ada",
+        last_name="Lovelace",
+        preferred_name="Countess Ada",
+    )
+
+
+@pytest.fixture
+def other(revel_user_factory: RevelUserFactory) -> RevelUser:
+    """Another person, with marker values that must stay out of the export."""
+    return revel_user_factory(
+        username="marker-other@example.com",
+        email="marker-other@example.com",
+        first_name="Marker",
+        last_name="Otherperson",
+    )
+
+
+@pytest.fixture
+def event(organization: Organization) -> Event:
+    start = timezone.now() + timedelta(days=7)
+    return Event.objects.create(
+        organization=organization, name="Export Event", slug="export-event", start=start, end=start + timedelta(hours=2)
+    )
+
+
+def test_whitelist_request_leaves_out_the_matched_entries(
+    export_via_api: Export, subject: RevelUser, organization: Organization
+) -> None:
+    entry = Blacklist.objects.create(
+        organization=organization, email="marker-entry@example.com", first_name="Markerfirst", last_name="Markerlast"
+    )
+    request = WhitelistRequest.objects.create(organization=organization, user=subject, message="I am someone else")
+    request.matched_blacklist_entries.add(entry)
+
+    data, raw = export_via_api(subject)
+
+    (row,) = data["whitelist_requests"]
+    assert row["message"] == "I am someone else"
+    assert row["status"] == WhitelistRequest.Status.PENDING
+    assert row["created_at"]
+    assert "matched_blacklist_entries" not in row
+    assert "marker" not in raw.lower()
+
+
+def test_claimed_potluck_item_keeps_the_note_only_for_its_creator(
+    export_via_api: Export, subject: RevelUser, other: RevelUser, event: Event
+) -> None:
+    def item(name: str, created_by: RevelUser | None, note: str) -> None:
+        PotluckItem.objects.create(
+            event=event,
+            name=name,
+            item_type=PotluckItem.ItemTypes.FOOD,
+            note=note,
+            created_by=created_by,
+            assignee=subject,
+        )
+
+    item("Bread", other, "marker-note")
+    item("Salad", None, "marker-orphan-note")
+    item("Soup", subject, "my own note")
+
+    data, raw = export_via_api(subject)
+
+    rows = {row["name"]: row for row in data["potluck_items"]}
+    assert set(rows) == {"Bread", "Salad", "Soup"}
+    assert "note" not in rows["Bread"]
+    assert "note" not in rows["Salad"]
+    assert rows["Soup"]["note"] == "my own note"
+    assert "created_by" not in rows["Soup"]
+    assert "marker-note" not in raw
+    assert "marker-orphan-note" not in raw
+
+
+@pytest.mark.parametrize(
+    ("guest_name", "kept"),
+    [
+        ("Countess Ada", True),
+        ("  ada   LOVELACE ", True),
+        ("subject@example.com", True),
+        ("Marker Otherperson", False),
+        ("Ada", False),
+    ],
+)
+def test_ticket_keeps_the_guest_name_only_when_it_is_the_holder(
+    export_via_api: Export, subject: RevelUser, event: Event, guest_name: str, kept: bool
+) -> None:
+    tier = TicketTier.objects.create(event=event, name="General")
+    ticket = Ticket.objects.create(event=event, user=subject, tier=tier, guest_name=guest_name)
+
+    data, _ = export_via_api(subject)
+
+    (row,) = data["tickets"]
+    assert row["id"] == str(ticket.id)
+    assert row.get("guest_name") == (ticket.guest_name if kept else None)
+    assert ("guest_name" in row) is kept
+
+
+def test_given_ownership_transfer_leaves_out_the_other_address(
+    export_via_api: Export, subject: RevelUser, other: RevelUser, organization: Organization
+) -> None:
+    transfer = OrganizationOwnershipTransfer.objects.create(
+        organization=organization,
+        status=OwnershipTransferStatus.COMPLETED,
+        from_user=subject,
+        from_user_email=subject.email,
+        to_user=other,
+        recipient_email=other.email,
+        previous_owner_role=OrganizationOwnershipTransfer.PreviousOwnerRole.LEAVE,
+    )
+
+    data, raw = export_via_api(subject)
+
+    (row,) = data["ownership_transfers_given"]
+    assert row["id"] == str(transfer.id)
+    assert row["from_user_email"] == subject.email
+    assert "recipient_email" not in row
+    assert other.email not in raw
+    assert str(other.id) not in raw

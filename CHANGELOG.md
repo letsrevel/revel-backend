@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- The personal data export now holds only your own details in four places:
+  - A whitelist request shows its message, status and dates, without the matched entries.
+  - A potluck item you claimed shows its note only when you created the item.
+  - A ticket shows the guest name only when it is your own name.
+  - An ownership transfer you gave no longer shows the recipient address.
+
 ## [3.32.1] - 2026-12-24
 
 ### Fixed

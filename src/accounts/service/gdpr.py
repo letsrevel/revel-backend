@@ -202,6 +202,37 @@ def _serialize_owned_organizations(user: RevelUser) -> list[dict[str, t.Any]]:
     return [_dump(org, exclude=("members", "staff_members")) for org in user.owned_organizations.all()]
 
 
+def _normalized_name(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
+    """Tickets the user holds; ``guest_name`` stays only when it is one of the user's own names.
+
+    A buyer types a name for each ticket, so it can be the name of another person.
+    """
+    names = (user.preferred_name, user.get_full_name(), user.get_display_name(), user.username)
+    own_names = {_normalized_name(name) for name in names}
+    rows = []
+    for ticket in user.tickets.all():
+        row = _dump(ticket)
+        if _normalized_name(ticket.guest_name) not in own_names:
+            del row["guest_name"]
+        rows.append(row)
+    return rows
+
+
+def _serialize_claimed_potluck_items(user: RevelUser) -> list[dict[str, t.Any]]:
+    """Potluck items the user claimed; the note stays only when the user created the item."""
+    rows = []
+    for item in user.potluck_items.all():
+        row = _dump(item, exclude=("created_by",))
+        if item.created_by_id != user.id:
+            del row["note"]
+        rows.append(row)
+    return rows
+
+
 def _serialize_waitlisted_events(user: RevelUser) -> list[dict[str, t.Any]]:
     """Events the user is waitlisted for, reduced to identity fields."""
     return [
@@ -473,9 +504,9 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "referral_applications": ExportRule(include=True, exclude_fields=("decided_by", "user")),
     # Ownership transfers (#1668): the user's own side only; the administrator, the ender and the audit
     # reason are staff data.
-    # Each side also leaves out the other party's account; the giving side keeps the recipient address it typed.
+    # Each side also leaves out the other party's account and address.
     "ownership_transfers_given": ExportRule(
-        include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason", "to_user")
+        include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason", "to_user", "recipient_email")
     ),
     "ownership_transfers_received": ExportRule(
         include=True,
@@ -513,7 +544,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     # --- common ---
     "file_exports": ExportRule(include=False, reason="internal operational record"),
     # --- events: data-subject rows ---
-    "tickets": ExportRule(include=True),
+    "tickets": ExportRule(include=True, serializer=_serialize_tickets),
     "payments": ExportRule(include=True),
     "rsvps": ExportRule(include=True),
     "invitations": ExportRule(include=True),
@@ -529,7 +560,8 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "waitlist_offers": ExportRule(include=True),
     # ``decided_by`` is the deciding staff member's id — third-party data on the
     # requester's own row (``UserRequestMixin``), so it is stripped here too.
-    "whitelist_requests": ExportRule(include=True, exclude_fields=("decided_by",)),
+    # The matched blacklist entries are records about other identifiers, so they stay out.
+    "whitelist_requests": ExportRule(include=True, exclude_fields=("decided_by", "matched_blacklist_entries")),
     "eventinvitationrequest_set": ExportRule(include=True, exclude_fields=("decided_by",)),
     "organizationmembershiprequest_set": ExportRule(include=True, exclude_fields=("decided_by",)),
     "held_series_passes": ExportRule(include=True),
@@ -544,7 +576,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "skipped_fiscal_documents": ExportRule(include=True, exclude_fields=("resolved_by", "payments", "refunds")),
     "sent_contact_messages": ExportRule(include=True),
     "general_preferences": ExportRule(include=True),
-    "potluck_items": ExportRule(include=True, exclude_fields=("created_by",)),
+    "potluck_items": ExportRule(include=True, serializer=_serialize_claimed_potluck_items),
     "potluckitem_set": ExportRule(include=True, exclude_fields=("assignee",)),
     # --- events: reduced shapes ---
     "owned_organizations": ExportRule(include=True, serializer=_serialize_owned_organizations),
