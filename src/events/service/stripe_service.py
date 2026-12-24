@@ -34,6 +34,7 @@ from events.service.pending_checkout import (
 )
 from events.service.pending_checkout import (
     _live_reservation_payments,
+    assert_reservation_payable,
     claim_reservation_hold,
     expire_stripe_sessions_best_effort,
     stamp_session_or_expire,
@@ -50,7 +51,6 @@ from events.service.pending_checkout import (
 from events.service.pending_checkout import (
     resume_pending_checkout as resume_pending_checkout,
 )
-from events.service.reservation_release import assert_reservation_payable
 from events.service.seating.pricing import TicketPrice
 
 # Re-exported: callers and patches use stripe_service.<name> (#1473).
@@ -72,6 +72,7 @@ from events.service.vat_service import (
 )
 from events.utils.currency import to_stripe_amount
 from events.utils.small_business import is_small_business
+from events.utils.tier_pricing import ONLINE_MINIMUM
 
 if t.TYPE_CHECKING:
     from events.schema.ticket import BuyerBillingInfoSchema
@@ -842,6 +843,8 @@ def create_series_pass_session(*, reservation_id: UUID) -> str:
     # The live rows, not ``price_paid``: a released ticket is not charged, and the webhook compares with the rows.
     total = sum((p.amount for p in payments), Decimal("0"))
     assert_reservation_payable(payments)
+    if total < ONLINE_MINIMUM:  # only after a release: the quote is never below the minimum
+        raise HttpError(400, str(_("This pass cannot be purchased online.")))
 
     total_fee_gross = sum((p.platform_fee for p in payments), Decimal("0"))
     application_fee_amount = to_stripe_amount(total_fee_gross, series_pass.currency)

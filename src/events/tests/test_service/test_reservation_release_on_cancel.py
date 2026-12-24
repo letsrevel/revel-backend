@@ -24,6 +24,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.tasks import cleanup_expired_payments, release_unpaid_reservation
 from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import (
     FakeStripe,
@@ -262,6 +263,34 @@ def test_cancelling_a_series_occurrence_releases_the_pending_ticket(
     assert _sold(tier) == 0
 
 
+def test_a_repeated_occurrence_cancel_releases_what_the_first_run_left(
+    stripe_api: FakeStripe, org: Organization, buyer: RevelUser
+) -> None:
+    start = (timezone.now() + timedelta(days=7)).replace(microsecond=0)
+    rule = RecurrenceRule.objects.create(frequency=RecurrenceRule.Frequency.DAILY, interval=1, dtstart=start)
+    series = EventSeries.objects.create(organization=org, name="Daily", slug="daily", recurrence_rule=rule)
+    occurrence = make_event(org, event_series=series, start=start, end=start + timedelta(hours=2))
+    _reserved(buyer, make_tier(occurrence))
+
+    def cancel(*, run_on_commit: bool) -> None:
+        with TestCase.captureOnCommitCallbacks(execute=run_on_commit):
+            response = post_json(
+                client_for(org.owner),
+                "cancel_series_occurrence",
+                {"occurrence_date": start.isoformat()},
+                slug=org.slug,
+                series_id=series.pk,
+            )
+        assert response.status_code == 200, response.content
+
+    cancel(run_on_commit=False)
+    assert Ticket.objects.get(user=buyer).status == Ticket.TicketStatus.PENDING
+
+    cancel(run_on_commit=True)
+
+    _assert_released(buyer, occurrence)
+
+
 def _reserved_pass(buyer: RevelUser, series_pass: SeriesPass) -> str:
     response = reserve_pass(buyer, series_pass)
     assert response.status_code == 200, response.content
@@ -423,6 +452,7 @@ def test_release_work_releases_nothing_after_the_event_is_opened_again(
     assert reopened.status_code == 200, reopened.content
 
     run_held_back(held_back)
+    release_unpaid_reservation(str(Ticket.objects.get(user=buyer).pk))  # a job that was already queued
 
     assert Ticket.objects.get(user=buyer).status == Ticket.TicketStatus.PENDING
     assert Payment.objects.get(reservation_id=reservation_id).status == Payment.PaymentStatus.PENDING
@@ -444,3 +474,53 @@ def test_unpaid_pass_with_an_attended_event_stays_open_when_the_other_events_are
     assert HeldSeriesPass.objects.get(user=buyer).status == HeldSeriesPass.HeldSeriesPassStatus.PENDING
     series_pass.refresh_from_db()
     assert series_pass.quantity_sold == 1
+
+
+def test_unpaid_pass_ends_when_the_attended_event_is_cancelled_last(
+    org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = make_series_pass(event_series, TicketTier.PaymentMethod.OFFLINE)
+    assert reserve_pass(buyer, series_pass).status_code == 200
+    Ticket.objects.filter(user=buyer, event=events[0]).update(status=Ticket.TicketStatus.CHECKED_IN)
+    for covered in events[1:]:
+        _cancel(covered)
+
+    _cancel(events[0], refund_tickets=True)
+
+    _assert_pass_ended(buyer, series_pass)
+
+
+def test_payment_of_a_pass_whose_other_places_expired_is_refunded_in_full(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = make_series_pass(event_series)
+    session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
+    created = stripe_api.create.call_args.kwargs
+    _cancel(events[0])
+    Payment.objects.filter(user=buyer).update(expires_at=timezone.now() - timedelta(minutes=1))
+    assert cleanup_expired_payments() == 2
+    assert Payment.objects.get(user=buyer).status == Payment.PaymentStatus.FAILED
+
+    fields = {key: created[key] for key in ("metadata", "success_url")}
+    assert pay(session_id, 3000, session_fields=fields).status_code == 200
+
+    stripe_api.refund.assert_called_once()
+    refund = stripe_api.refund.call_args.kwargs
+    assert refund["payment_intent"] == f"pi_{session_id}"
+    assert "amount" not in refund  # the whole charge
+    assert not Ticket.objects.filter(user=buyer).exclude(status=Ticket.TicketStatus.CANCELLED).exists()
+
+
+def test_pass_that_costs_less_than_the_online_minimum_after_a_release_is_refused(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = make_series_pass(event_series)
+    SeriesPass.objects.filter(pk=series_pass.pk).update(price=Decimal("1.50"))
+    reservation_id = _reserved_pass(buyer, series_pass)
+    for covered in events[1:]:
+        _cancel(covered)
+
+    response = pass_session_step(buyer, reservation_id)
+
+    assert response.status_code == 400, response.content
+    stripe_api.create.assert_not_called()

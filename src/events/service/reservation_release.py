@@ -1,17 +1,16 @@
-"""Release of unpaid reservations, and the check that a reservation may still be paid.
+"""Release of the unpaid reservations of a cancelled event.
 
 Lock order (docs/engineering-notes.md, "Lock order"): Payment -> HeldSeriesPass -> SeriesPass -> TicketTier -> Ticket
 -> DiscountCode, each in pk order. No function here calls Stripe while it holds a lock.
 """
 
 import typing as t
+from decimal import Decimal
 from uuid import UUID
 
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
-from django.utils.translation import gettext_lazy as _
-from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.models import (
@@ -28,7 +27,7 @@ from events.service import day_membership_service, discount_code_service, refund
 from events.service.offline_payment_state import record_offline_payment_kept
 from events.service.pending_checkout import expire_stripe_sessions_best_effort
 from events.service.series_pass_cancellation_service import _claim_and_release_pending_pass
-from events.utils.visibility import is_shut_out
+from events.utils.currency import to_stripe_amount
 
 
 @transaction.atomic
@@ -69,7 +68,7 @@ def cancel_ticket_of_cancelled_event(
         return
     ending_pass = (
         _lock_ending_pass(held_pass, ticket_id)
-        if held_pass is not None and status == Ticket.TicketStatus.PENDING
+        if held_pass is not None and held_pass.status == HeldSeriesPass.HeldSeriesPassStatus.PENDING
         else None
     )
 
@@ -81,7 +80,7 @@ def cancel_ticket_of_cancelled_event(
         return
     if pending_only and ticket.status != Ticket.TicketStatus.PENDING:
         return
-    if ending_pass is not None and ticket.status == Ticket.TicketStatus.PENDING:
+    if ending_pass is not None:
         _claim_and_release_pending_pass(ending_pass)
     open_session_id = ""
     if payment is not None and payment.status == Payment.PaymentStatus.PENDING:
@@ -177,25 +176,21 @@ def queue_release_of_unpaid_reservations(event_id: UUID) -> None:
     transaction.on_commit(dispatch_reservation_release, robust=True)
 
 
-def assert_reservation_payable(payments: list[Payment]) -> None:
-    """Refuse the payment step of a reservation for a cancelled event or a shut-out buyer.
+def only_released_rows_are_left(payments: list[Payment], amount_total: int | None) -> bool:
+    """Whether a paid session charged more than its rows, and every row left is a released one.
 
-    Reads the event status and the buyer's standing now. ``payments`` are the live rows of one buyer.
-
-    Raises:
-        HttpError: 404, the same answer as for a reservation that is gone.
+    The expiry sweep and a buyer's cancel delete only PENDING rows, so the FAILED row of a released ticket can be the
+    only one left of a session that charged for more tickets. Nothing can be confirmed then: the whole charge is
+    refunded, as for a session with no rows.
     """
-    if not payments:
-        return
-    events = list(
-        Event.objects.select_related("organization").filter(
-            pk__in=Ticket.objects.filter(pk__in=[p.ticket_id for p in payments]).values("event_id")
-        )
+    if not amount_total or any(p.status != Payment.PaymentStatus.FAILED for p in payments):
+        return False
+    recorded = to_stripe_amount(sum((p.amount for p in payments), Decimal("0")), payments[0].currency)
+    return int(amount_total) > recorded and not (
+        Ticket.objects.filter(pk__in=[p.ticket_id for p in payments])
+        .exclude(status=Ticket.TicketStatus.CANCELLED)
+        .exists()
     )
-    if any(event.status == Event.EventStatus.CANCELLED for event in events) or (
-        events and is_shut_out(payments[0].user, events[0].organization)
-    ):
-        raise HttpError(404, str(_("No pending reservation found.")))
 
 
 def lock_for_completed_session(session_id: str, payments: list[Payment]) -> set[UUID]:

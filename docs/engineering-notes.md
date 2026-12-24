@@ -641,6 +641,9 @@ queues it again, so a lost run can be repeated. The job does nothing when the ev
   batch run one after the other and the second one sees what the first one released.
 - The ticket becomes `CANCELLED` and its place and discount use go back. A `PENDING` payment becomes `FAILED`. The row
   stays, so a payment that still arrives is a late payment (below) and is refunded.
+- The expiry sweep and a buyer's cancel delete only `PENDING` rows. When only released (`FAILED`) rows are left and the
+  session charged more than they record, the whole charge is refunded as for a session with no rows
+  (`only_released_rows_are_left`).
 - A `PENDING` pass ends when all its tickets are `CANCELLED`. It ends after the ticket lock, because a check-in locks
   only the tier and the ticket.
 - The Stripe session is expired after commit (best effort) when none of its rows can be paid any more. A session of a
@@ -652,7 +655,7 @@ queues it again, so a lost run can be repeated. The job does nothing when the ev
   set of tiers cannot change. A pass with no ticket left to confirm is cancelled and not activated.
 
 **The check before the payment link.** `create_batch_session` and `create_series_pass_session` lock the `Payment` rows
-in pk order (`claim_reservation_hold`), then call `reservation_release.assert_reservation_payable`: 404 when an event of
+in pk order (`claim_reservation_hold`), then call `assert_reservation_payable`: 404 when an event of
 the reservation is cancelled, or when the buyer is banned (`is_shut_out`). `resume_pending_checkout` does the same check.
 A new blacklist entry or a member set to `BANNED` queues `events.expire_checkouts_of_banned_buyers`. That job locks the
 pending `Payment` rows of these buyers without a filter on the session id, so it waits for a session step in flight. It

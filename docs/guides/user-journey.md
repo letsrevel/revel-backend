@@ -430,8 +430,8 @@ webhook confirms Stripe's side and never touches ticket status or capacity. See
 #### Cancelling an Entire Event without Refunds
 
 Paid tickets stay as they are. Unpaid reservations, online and offline, are cancelled, and their places and discount
-uses go back. A buyer who has not paid gets no payment link, and a payment that still arrives is refunded. If the event
-is opened again, these buyers must book again.
+uses go back. A buyer who has not paid gets no payment link, and an online payment that still arrives is refunded. The
+organizer returns an offline payment that still arrives. If the event is opened again, these buyers must book again.
 
 #### Cancelling an Entire Event with Refunds
 

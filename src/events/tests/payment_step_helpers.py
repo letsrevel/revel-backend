@@ -91,11 +91,11 @@ def make_person(name: str) -> RevelUser:
     )
 
 
-def make_stripe_ready(organization: Organization) -> None:
+def make_stripe_ready(organization: Organization, account_id: str = "acct_test") -> None:
     """Make the organization public and able to take online payments."""
     Organization.objects.filter(pk=organization.pk).update(
         visibility=Organization.Visibility.PUBLIC,
-        stripe_account_id="acct_test",
+        stripe_account_id=account_id,
         stripe_charges_enabled=True,
         stripe_details_submitted=True,
     )
@@ -208,11 +208,16 @@ def resume(buyer: RevelUser, payment_id: t.Any) -> Response:
 
 
 def pay(
-    session_id: str, amount_minor_units: int, *, event_id: str | None = None, run_on_commit: bool = True
+    session_id: str,
+    amount_minor_units: int,
+    *,
+    event_id: str | None = None,
+    run_on_commit: bool = True,
+    session_fields: dict[str, t.Any] | None = None,
 ) -> Response:
     """Deliver ``checkout.session.completed`` to the webhook; only the signature check is faked.
 
-    A second call with the same ``event_id`` is a redelivery.
+    A second call with the same ``event_id`` is a redelivery. ``session_fields`` adds fields to the session.
     """
     event = stripe.Event.construct_from(
         {
@@ -228,6 +233,7 @@ def pay(
                     "amount_total": amount_minor_units,
                     "currency": "eur",
                     "metadata": {},
+                    **(session_fields or {}),
                 }
             },
         },

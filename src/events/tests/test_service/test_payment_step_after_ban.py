@@ -122,7 +122,7 @@ def _ban(org: Organization, user: RevelUser) -> None:
     assert response.status_code == 201, response.content
 
 
-@pytest.mark.parametrize("kind", ["account", "guest"])
+@pytest.mark.parametrize("kind", ["account", "guest", "series-pass"])
 def test_banned_buyer_gets_no_payment_link_at_the_session_step(
     stripe_api: FakeStripe, org: Organization, event_series: EventSeries, kind: str
 ) -> None:
@@ -146,6 +146,37 @@ def test_ban_expires_the_open_session(
     _ban(org, purchase.buyer)
 
     assert stripe_api.expired_session_ids() == [session_id]
+
+
+def test_ban_leaves_the_sessions_of_other_buyers_and_organizations_open(
+    stripe_api: FakeStripe, org: Organization, tier: TicketTier
+) -> None:
+    banned = _account_purchase(tier)
+    session_id = banned.open_session()
+    _account_purchase(tier, "hugo").open_session()
+    other_org = Organization.objects.create(name="Other", slug="other", owner=make_person("ines"))
+    make_stripe_ready(other_org, "acct_other")
+    elsewhere = reserve(banned.buyer, make_tier(make_event(other_org)))
+    assert elsewhere.status_code == 200, elsewhere.content
+    assert session_step(banned.buyer, elsewhere.json()["reservation_id"]).status_code == 200
+
+    _ban(org, banned.buyer)
+
+    assert stripe_api.expired_session_ids() == [session_id]
+
+
+@pytest.mark.parametrize("kind", ["account", "guest", "series-pass"])
+def test_payment_from_a_buyer_who_is_not_banned_sends_no_alert(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, kind: str
+) -> None:
+    purchase = _purchase(kind, org, event_series)
+    session_id = purchase.open_session()
+    _ban(org, make_person("jana"))
+
+    assert pay(session_id, purchase.total_minor_units).status_code == 200
+
+    assert {ticket.status for ticket in Ticket.objects.filter(user=purchase.buyer)} == {Ticket.TicketStatus.ACTIVE}
+    assert not Notification.objects.filter(notification_type=_ALERT).exists()
 
 
 @pytest.mark.parametrize("kind", ["account", "series-pass"])

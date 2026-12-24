@@ -23,9 +23,10 @@ from stripe.checkout import Session
 
 from accounts.models import RevelUser
 from common.service.stripe_config import configure_stripe
-from events.models import DiscountCode, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
+from events.models import DiscountCode, Event, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.service import discount_code_service
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.visibility import is_shut_out
 
 logger = structlog.get_logger(__name__)
 
@@ -129,6 +130,27 @@ def claim_reservation_hold(reservation_id: UUID) -> None:
     Payment.objects.filter(pk__in=claimed).update(
         expires_at=Greatest(F("expires_at"), timezone.now() + _IN_FLIGHT_CLAIM_GRACE)
     )
+
+
+def assert_reservation_payable(payments: list[Payment]) -> None:
+    """Refuse the payment step of a reservation for a cancelled event or a shut-out buyer.
+
+    Reads the event status and the buyer's standing now. ``payments`` are the live rows of one buyer.
+
+    Raises:
+        HttpError: 404, the same answer as for a reservation that is gone.
+    """
+    if not payments:
+        return
+    events = list(
+        Event.objects.select_related("organization").filter(
+            pk__in=Ticket.objects.filter(pk__in=[p.ticket_id for p in payments]).values("event_id")
+        )
+    )
+    if any(event.status == Event.EventStatus.CANCELLED for event in events) or (
+        events and is_shut_out(payments[0].user, events[0].organization)
+    ):
+        raise HttpError(404, str(_("No pending reservation found.")))
 
 
 def stamp_session_or_expire(
@@ -488,9 +510,6 @@ def resume_pending_checkout(
     if payment.has_expired():
         _cleanup_expired_batch(payment)
         raise HttpError(404, str(_("Checkout session has expired. Please start a new purchase.")))
-
-    # Imported here to avoid a cycle (reservation_release imports this module).
-    from events.service.reservation_release import assert_reservation_payable
 
     # Before any link: the event must not be cancelled and the buyer must not be shut out.
     assert_reservation_payable(

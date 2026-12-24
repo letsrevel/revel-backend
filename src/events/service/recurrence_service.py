@@ -478,13 +478,15 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
     if materialized and materialized.status != Event.EventStatus.CANCELLED:
         materialized.status = Event.EventStatus.CANCELLED
         materialized.save(update_fields=["status"])
-        queue_release_of_unpaid_reservations(materialized.id)
         logger.info(
             "occurrence_cancelled",
             series_id=str(locked_series.id),
             event_id=str(materialized.id),
             occurrence_date=normalized,
         )
+    if materialized:
+        # Also for an occurrence that is already cancelled: a repeated call releases what a lost run left.
+        queue_release_of_unpaid_reservations(materialized.id)
 
 
 # Fields on the RecurrenceRule whose change should invalidate the rolling-window

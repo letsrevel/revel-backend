@@ -712,8 +712,9 @@ key instead of replaying the error response Stripe caches per key for ~24 hours.
 ### Event Cancelled Without Refunds
 
 Paid tickets do not change. Unpaid (`PENDING`) reservations are released by a background job, offline ones too: the
-ticket is cancelled, and its place and discount use go back. There is no new payment link. A payment that still arrives
-is refunded in full, as a [late payment](../engineering-notes.md). When the event is opened again, the released
+ticket is cancelled, and its place and discount use go back. There is no new payment link. An online payment that
+still arrives is refunded in full, as a [late payment](../engineering-notes.md). Revel does not see an offline payment,
+such as a bank transfer: the organizer returns that money. When the event is opened again, the released
 reservations do not come back.
 
 ### Bulk Event-Cancellation Sweep

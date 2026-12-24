@@ -414,6 +414,10 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             self._report_missing_payments(session, session_id)
             return
 
+        if reservation_release.only_released_rows_are_left(payments, session.get("amount_total")):
+            self._report_missing_payments(session, session_id)
+            return
+
         self._reconcile_session_total(session, payments)
 
         # Always enqueue invoice generation (idempotent downstream).
@@ -513,7 +517,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         logger.warning("stripe_session_async_payment_failed", session_id=event.data.object["id"])
 
     def _report_missing_payments(self, session: t.Any, session_id: str) -> None:
-        """Grade a session that has no Payment rows to confirm (#750), and refund a charged Revel one (#1489).
+        """Grade a session that has no Payment rows left to confirm (#750), and refund a charged Revel one (#1489).
 
         A zero-total session (a free ticket, a fully-discounted cart, a session
         Stripe expired and re-delivered) is benign noise and stays a warning.
