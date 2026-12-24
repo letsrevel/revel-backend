@@ -10,13 +10,12 @@ from datetime import timedelta
 from io import BytesIO
 
 import pytest
-from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
-from ninja_jwt.tokens import RefreshToken
 from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser, UserDataExport
+from common.tests.test_not_impersonated import normal_client
 from conftest import RevelUserFactory
 from events.models import (
     Blacklist,
@@ -40,8 +39,7 @@ def export_via_api(django_capture_on_commit_callbacks: DjangoCaptureOnCommitCall
     """Request an export over HTTP and return (parsed JSON, raw JSON text) from the ZIP."""
 
     def _export(user: RevelUser) -> tuple[dict[str, t.Any], str]:
-        token = RefreshToken.for_user(user).access_token
-        client = Client(HTTP_AUTHORIZATION=f"Bearer {token}")
+        client = normal_client(user)
         with django_capture_on_commit_callbacks(execute=True):
             response = client.post(reverse("api:export-data"))
         assert response.status_code == 200, response.content
