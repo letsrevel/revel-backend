@@ -221,8 +221,9 @@ class SeriesPassAdminController(UserAwareController):
 
         Flips the held pass PENDING -> ACTIVE and its materialized PENDING tickets ->
         ACTIVE, then notifies the holder and org staff/owners (dispatched after commit).
-        400 if the pass isn't paid OFFLINE or the held pass isn't PENDING. Requires
-        'edit_event_series' permission.
+        A ticket of a cancelled event is cancelled, and its share comes off the price.
+        400 if the pass isn't paid OFFLINE, the held pass isn't PENDING or all its events
+        are cancelled. Requires 'edit_event_series' permission.
         """
         series = self.get_one(series_id)
         held_pass = get_object_or_404(

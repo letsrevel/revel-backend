@@ -654,7 +654,9 @@ queues it again, so a lost run can be repeated. The job does nothing when the ev
   pass, every tier that the release and the pass activation need. `add_tier_links` locks the `SeriesPass` first, so the
   set of tiers cannot change. A pass with no ticket left to confirm is cancelled and not activated.
 - The offline confirmation of a pass can also run before the job. `release_cancelled_events_of_pass` releases the
-  tickets of cancelled events first, with the same locks in the same order. An offline pass has no `Payment` rows.
+  tickets of cancelled events first. It locks the `SeriesPass` and the tiers as above; an offline pass has no `Payment`
+  rows. The activation backfill then locks the `Event` rows of later linked events, so here `Ticket` comes before
+  `Event`. This is safe: the pass has no ticket for those events yet, and their tiers are already locked.
 
 **The check before the payment link.** `create_batch_session` and `create_series_pass_session` lock the `Payment` rows
 in pk order (`claim_reservation_hold`), then call `assert_reservation_payable`: 404 when an event of
