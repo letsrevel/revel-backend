@@ -214,7 +214,7 @@ def _persist_and_update(
 
     Note: concurrent requests may both generate and persist files. This is
     a best-effort cache — the worst case is an orphaned file on disk.
-    When the row no longer exists, the new files are deleted again.
+    When the row no longer exists, the new and the old files are deleted.
 
     Args:
         ticket: The ticket to update.
@@ -250,8 +250,8 @@ def _persist_and_update(
             update_fields["file_content_hash"] = content_hash
             if Ticket.objects.filter(pk=ticket.pk).update(**update_fields):
                 ticket.file_content_hash = content_hash
-            else:  # the row is gone, for example with a deleted account: the new files go too
-                old_files = [name for name in (ticket.pdf_file.name, ticket.pkpass_file.name) if name]
+            else:  # the row is gone, for example with a deleted account: the new files go with the old ones
+                old_files += [name for name in (ticket.pdf_file.name, ticket.pkpass_file.name) if name]
                 ticket.pdf_file = ticket.pkpass_file = None
 
         # Phase 2: Clean up old files (best-effort)

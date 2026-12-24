@@ -1,5 +1,6 @@
 """The stored files of the rows that go with an account are deleted after the deletion commits."""
 
+import re
 import time
 import typing as t
 from datetime import timedelta
@@ -10,7 +11,9 @@ import pytest
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import RevelUser
@@ -103,6 +106,27 @@ def test_a_rolled_back_deletion_keeps_the_files(holder: RevelUser, png_bytes: by
 
     assert QuestionnaireFile.objects.filter(uploader=holder).exists()
     assert _stored(names) == [True, True, True]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_rows_are_locked_before_their_files_are_read(holder: RevelUser, png_bytes: bytes) -> None:
+    """A real commit. A writer that still makes a file finishes before the read. The race needs two sessions.
+
+    This test pins the locks. The ticket and pass rows are left out: the capacity release locks them too.
+    """
+    _upload(holder, png_bytes)
+    FileExport.objects.create(requested_by=holder, export_type=FileExport.ExportType.ATTENDEE_LIST)
+
+    with CaptureQueriesContext(connection) as queries:
+        delete_through_api(holder)
+
+    sql = [query["sql"] for query in queries.captured_queries]
+    for table in ("questionnaires_questionnairefile", "common_fileexport"):
+        lock = re.compile(rf'^SELECT .* FROM "{table}" .* ORDER BY .* FOR UPDATE OF "{table}"')
+        locks = [i for i, query in enumerate(sql) if lock.match(query)]
+        deletes = [i for i, query in enumerate(sql) if query.startswith(f'DELETE FROM "{table}"')]
+        assert locks and deletes, table
+        assert locks[0] < deletes[0], table
 
 
 def _with_files(row: Ticket | HeldSeriesPass) -> list[str]:

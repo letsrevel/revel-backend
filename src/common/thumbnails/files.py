@@ -43,7 +43,7 @@ def delete_thumbnails_for_paths(paths: list[str]) -> None:
 
 
 def delete_unreferenced_files(paths: list[str]) -> None:
-    """Delete the files in ``paths`` that no row names in a source or derived image field.
+    """Delete the files in ``paths`` that no row names in a source or derived file field.
 
     Call it after the commit that removed the reference.
 
