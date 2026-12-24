@@ -1,10 +1,16 @@
-"""``is_shut_out``: BANNED membership or hard blacklist, per organization, never the owner."""
+"""``is_shut_out``: BANNED membership or hard blacklist, per organization, never the owner.
+
+``shut_out_user_ids`` is its bulk twin and gives the same answer for the same person.
+"""
+
+import typing as t
 
 import pytest
 
 from accounts.models import RevelUser
 from events.models import Blacklist, Organization, OrganizationMember
-from events.utils.visibility import is_shut_out
+from events.utils.visibility import is_shut_out, shut_out_user_ids
+from telegram.models import TelegramUser
 
 pytestmark = pytest.mark.django_db
 
@@ -52,3 +58,43 @@ def test_a_ban_in_another_organization_does_not_count(
 
     assert is_shut_out(nonmember_user, other) is True
     assert is_shut_out(nonmember_user, organization) is False
+
+
+@pytest.mark.parametrize(
+    ("entry", "status", "expected"),
+    [
+        pytest.param(None, None, False, id="no-member-row"),
+        pytest.param({"email": "person@example.com"}, None, True, id="email-in-another-case"),
+        pytest.param({"phone_number": "+436601234567"}, None, True, id="phone"),
+        pytest.param({"telegram_username": "mixedcase"}, None, True, id="telegram-in-another-case"),
+        pytest.param({"first_name": "Sam", "last_name": "Person"}, None, False, id="name-only-entry"),
+        pytest.param(None, Status.BANNED, True, id="banned"),
+        pytest.param(None, Status.CANCELLED, False, id="cancelled"),
+        pytest.param(None, Status.PAUSED, False, id="paused"),
+    ],
+)
+def test_the_single_and_the_bulk_check_agree(
+    organization: Organization,
+    organization_owner_user: RevelUser,
+    django_user_model: type[RevelUser],
+    entry: dict[str, t.Any] | None,
+    status: OrganizationMember.MembershipStatus | None,
+    expected: bool,
+) -> None:
+    person = django_user_model.objects.create_user(
+        username="person@example.com",
+        email="Person@example.com",
+        password="pass",
+        first_name="Sam",
+        last_name="Person",
+        phone_number="+436601234567",
+    )
+    assert person.email == "Person@example.com"  # An entry is stored in lowercase, so the account has the other case.
+    TelegramUser.objects.create(user=person, telegram_id=1, telegram_username="MixedCase")
+    if entry is not None:
+        Blacklist.objects.create(organization=organization, created_by=organization_owner_user, **entry)
+    if status is not None:
+        OrganizationMember.objects.create(organization=organization, user=person, status=status)
+
+    assert is_shut_out(person, organization) is expected
+    assert shut_out_user_ids(organization, [person.pk]) == ({person.pk} if expected else set())
