@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.32.1] - 2026-12-24
+
 ### Fixed
 
 - Demo mode: the nightly demo data reset now has its own time limits (25 minutes soft, 30 minutes hard), so it can seed every demo persona. (#2001)
