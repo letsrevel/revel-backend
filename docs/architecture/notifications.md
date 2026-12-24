@@ -87,7 +87,7 @@ The following notification types are supported across all channels:
 | `staff_ticket_refunded` | A ticket was refunded to the attendee (org staff and owners) |
 | `staff_payment_disputed` | A card dispute was opened or closed on an organizer payment; evidence deadlines are time-boxed. See [Disputes](billing-and-vat.md#disputes) |
 | `refund_unmatched` | An inbound Stripe refund Revel refused to auto-match to a ticket (staff only) |
-| `refund_failed` | A refund failed or was canceled at Stripe after Revel recorded it (organization owner and staff with `manage_tickets`) |
+| `refund_failed` | A refund failed or was canceled at Stripe after Revel recorded it, also when its ticket is no longer in Revel (organization owner and staff with `manage_tickets`) |
 | `ticket_refund_failed` | The buyer's refund failed after an earlier "ticket refunded" email (buyer only) |
 
 !!! note "`ticket_checked_in` is no longer dispatched (1.64.0)"

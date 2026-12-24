@@ -608,6 +608,14 @@ first and lists the charge's refunds **under** that lock, like the `charge.refun
 that commits meanwhile waits for the lock, so the list is never older than the last committed failure. The cost
 is one Stripe call while one `MembershipPayment` row is locked.
 
+**Refund of a removed ticket.** An account deletion removes a cancelled ticket with its `Payment` and `Refund` rows,
+and Stripe can settle the refund later. A refund that Revel creates names its ticket in the metadata (`ticket_id`,
+`refund_id`, `source`). When that ticket does not exist, the webhook matches the refund to no other `Payment` of the
+intent and changes no row. When the refund failed, it logs the ERROR `removed_ticket_refund_failed` (ids only) and
+sends `REFUND_FAILED` to the owner and the staff with `manage_tickets`, without an event or a buyer. The Stripe
+account of the event gives the organization. A refund made in the Stripe Dashboard, which includes every membership
+refund, has no such metadata: after an account deletion its failure shows only in Stripe.
+
 On the webhook side, `stripe_webhook_refunds`'s `_resolve_refunds` (the `Refund.list` fallback for
 API versions where `charge.refunded` doesn't embed the refunds list) is called **before** any
 `Payment.select_for_update()` — the call site's own comment states why: holding the lock
@@ -1229,8 +1237,20 @@ database error in its `EmailLog` write does not roll back the FAILED or READY st
 middle of it, and the account's checkouts, sign-in and token refresh wait for it. A second run on an erased account with
 holdings does nothing; the superuser admin action "Force full delete" passes `force_full_delete=True`.
 
+On both paths, before the rows go:
+
+- `account_erasure.delete_related_files_after_commit` collects the stored files of the rows that go with the account:
+  questionnaire files (original, thumbnail, preview), the exports that the account requested, and the PDF and Apple
+  Wallet files of its tickets and series passes. Kept tickets and passes keep their files. The delete runs after
+  commit, and `accounts.retry_account_file_delete` retries a failed one.
+- `organization_service.contact.erase_contact_sender` replaces the sender address of the account's contact messages
+  with a placeholder, and shows "Deleted user" in the staff notifications about them. The subject and the text stay.
+
 Rules for new code:
 
+- A new relation to `RevelUser` whose model stores files also needs an entry in `delete_related_files_after_commit`:
+  a cascade does not call the `delete()` of the model.
+- An after-commit step of a `post_delete` receiver must not read `instance.user`: the account row can be gone.
 - A new relation to `RevelUser` fails `events/tests/test_account_erasure/test_relations.py` until you
   record its outcome there. If the erasure must keep its rows, add it to `account_erasure._kept_rows`.
 - Kept models must not be history-tracked: the history purge would drop their history.
@@ -1380,7 +1400,8 @@ back data, so a dispatch that other dispatches follow must not stop them.
   Django logs `__qualname__`, which a `partial` does not have. The helper wraps the callback
   in a named function, so a `partial` is safe as its argument.
 - For a loop, register one callback for each item, so one failed item does not stop the others.
-- The Ticket `post_save`/`post_delete` receivers, the bulk-create side effects of
+- The Ticket `post_save`/`post_delete` receivers, the RSVP `post_delete` receivers, the membership-removed
+  notice, the bulk-create side effects of
   `BatchTicketService`, `enqueue_waitlist_processing`, the offer notifications and the offer
   expiry loop use this pattern. Most other `on_commit` sites do not use it yet.
 - Test it: make the first dispatch raise inside
@@ -1398,14 +1419,18 @@ files from before the delete existed. The daily beat task `common.sweep_unrefere
 
 - It lists `logos/`, `cover-art/` and `oauth-logos/` without recursion (the seed and demo subfolders stay out),
   and each `protected/profile-pictures/<user id>/` folder.
+- It also lists each `protected/questionnaire_files/<user id>/` folder (files of any type). This group has its own
+  counts (task result keys with the prefix `questionnaire_`), its own log line
+  (`unreferenced_questionnaire_files_swept`) and its own switch, the kwarg `questionnaire_dry_run`.
 - A file is a candidate when it is older than 7 days and no row names it. The age is the file's modification time
   (its upload): it keeps an upload in progress safe, but it does not protect a backup restore that names a file
   again (the delete after commit does not either). A delete runs under the path locks of the delete after commit,
   and checks the references again under them.
 - Only image fields count as references. A URL of the file in Markdown, in a stored notification context or in an
   email that was already sent does not keep the file, as for the delete after commit.
-- One run deletes at most 500 files. The log has counts only, because a path can hold a user id.
+- One run deletes at most 500 files of each group. The log has counts only, because a path can hold a user id.
 - The beat row "Sweep unreferenced image files" starts with the kwarg `{"dry_run": true}`: it only counts.
+  Without the kwarg `questionnaire_dry_run`, the questionnaire files are only counted, whatever `dry_run` says.
 
 To turn deletes on:
 
@@ -1416,6 +1441,7 @@ To turn deletes on:
    these folders is in `THUMBNAIL_CONFIGS`, as `test_files_that_users_events_and_apps_name_are_kept` does for the
    current models.
 3. In the Django admin, set the kwargs of the beat row to `{"dry_run": false}`. No deploy is necessary.
+4. For the questionnaire files, do the same checks on their own log line, then add `"questionnaire_dry_run": false`.
 
 ## Organization webhook events: emit in a savepoint, guard with the flag (#1683)
 
