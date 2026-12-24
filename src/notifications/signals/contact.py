@@ -64,21 +64,23 @@ def handle_contact_message_created(
         if address is None:  # deleted before this step
             return
         # Not in one transaction: a failure for one recipient must not lose the notifications of the others.
-        notified = notify_org_staff(
-            organization_id=organization.id,
-            notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED,
-            context={
-                "message_id": str(instance.id),
-                "organization_id": str(organization.id),
-                "organization_name": organization.name,
-                "sender_email": _("Deleted user") if is_erased_address(address) else address,
-                "subject": instance.subject,
-                "message_preview": message_preview,
-                "admin_url": admin_url,
-            },
-            sender=handle_contact_message_created,
-        )
-        _follow_erasure(instance.pk, address)
+        try:
+            notified = notify_org_staff(
+                organization_id=organization.id,
+                notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED,
+                context={
+                    "message_id": str(instance.id),
+                    "organization_id": str(organization.id),
+                    "organization_name": organization.name,
+                    "sender_email": _("Deleted user") if is_erased_address(address) else address,
+                    "subject": instance.subject,
+                    "message_preview": message_preview,
+                    "admin_url": admin_url,
+                },
+                sender=handle_contact_message_created,
+            )
+        finally:  # a failure can leave some notifications made
+            _follow_erasure(instance.pk, address)
 
         logger.info(
             "organization_contact_message_dispatched",

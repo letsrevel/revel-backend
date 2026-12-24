@@ -1,6 +1,7 @@
 """The contact-form messages of a deleted account keep their text and drop the sender's address."""
 
 import typing as t
+from contextlib import nullcontext
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -125,22 +126,33 @@ def test_a_notice_made_after_the_erasure_has_no_address(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("fails_after", [False, True])
 def test_a_notice_made_during_the_erasure_loses_the_address(
-    holder: RevelUser, form_organization: Organization, django_capture_on_commit_callbacks: t.Any
+    holder: RevelUser,
+    form_organization: Organization,
+    django_capture_on_commit_callbacks: t.Any,
+    fails_after: bool,
 ) -> None:
-    """The erasure runs after the step has read the address and before it makes the notifications."""
+    """The erasure runs after the step has read the address and before it makes the notifications.
+
+    A failure for a later recipient does not keep the address in the notifications that were made.
+    """
     real = notify_org_staff
 
     def erase_first(**kwargs: t.Any) -> int:
         erase_contact_sender(holder)
-        return real(**kwargs)
+        notified = real(**kwargs)
+        if fails_after:
+            raise RuntimeError("boom")
+        return notified
 
     text = f"Answer to {HOLDER_EMAIL}"
     with patch.object(contact, "notify_org_staff", erase_first), CaptureQueriesContext(connection) as queries:
-        with django_capture_on_commit_callbacks(execute=True):
-            message = create_contact_message(form_organization, holder, subject="Question", message=text)
+        with pytest.raises(RuntimeError) if fails_after else nullcontext():
+            with django_capture_on_commit_callbacks(execute=True):
+                create_contact_message(form_organization, holder, subject="Question", message=text)
 
-    notice = _notice(message)
+    notice = _notice(OrganizationContactMessage.objects.get())
     assert notice.context["sender_email"] == "Deleted user"
     assert notice.context["message_preview"] == text
     assert HOLDER_EMAIL not in notice.title
