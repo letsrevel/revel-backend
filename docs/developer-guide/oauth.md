@@ -239,6 +239,9 @@ both directions (`src/oauth/tests/test_scope_docs.py`).
 | `POST /me/organizations/{org_id}/subscribe`, `POST /me/organizations/{org_id}/subscription/cancel`, `POST /me/organizations/{org_id}/subscription/uncancel`, `POST /me/organizations/{org_id}/subscription/change-plan`, `POST /me/organizations/{org_id}/subscription/revive`, `POST /me/organizations/{org_id}/billing-portal` | Starting, changing or paying for a subscription; `me:read` only reads |
 | `POST /events/{event_id}/potluck/`, `POST /events/{event_id}/potluck/{item_id}/claim`, `POST /events/{event_id}/potluck/{item_id}/unclaim` | Organizer staff skip the attendee rules here; app tokens use the `me:potluck` `attendee-*` twins (#1911) |
 
+Direct staff changes are first-party only. A ban by the owner, also through an app with `org:members`, ends the
+person's staff role.
+
 !!! note "Why invitation links are first-party only"
 
     Claiming an organization invitation link that has `grants_staff_status` creates a staff

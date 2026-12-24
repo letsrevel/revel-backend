@@ -20,7 +20,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 ## Staff permissions do what they say
 - behaviour: a staff member holding a permission (for example `manage_members` or `invite_to_event`) can perform exactly that action in their organization. The organization owner implicitly passes organization permission checks.
 - boundary: a staff member without the permission, or acting on another organization's objects, is a bug. Staff must not be able to escalate to owner, grant themselves or others more than they hold, or edit owner-only fields. An OAuth app token must never exceed its granted scopes: the scope gate runs before any owner or staff shortcut.
-- reference: `docs/architecture/permissions.md`.
+- behaviour: direct staff changes (`/staff/{user_id}`) are first-party only. A ban by the owner ends the person's staff role, also through an app with `org:members`, on the member page and in the blacklist alike (decision 2026-12-24). For anybody else, a ban of a staff member answers 403.
+- reference: `docs/architecture/permissions.md`, `docs/developer-guide/oauth.md`.
 
 ## Permission class plus manual owner check
 - behaviour: object-level access is often enforced twice (a permission class and an explicit owner or organization check in the service). The duplication is defense in depth, not an inconsistency. A bare model class passed to `get_object_or_exception()` is still authorized by the permission class attached to the controller.
