@@ -30,8 +30,10 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.tasks import reset_demo_data
 from notifications.models import EmailSuppression
 from questionnaires.models import Questionnaire
+from revel.celery import app
 
 pytestmark = pytest.mark.django_db
 
@@ -321,3 +323,13 @@ def test_no_unhandled_protected_edges_into_reset_cascade() -> None:
 
     stale = HANDLED_PROTECTED_EDGES - hazard_edges
     assert not stale, f"HANDLED_PROTECTED_EDGES lists edges that no longer exist — remove them: {sorted(stale)}"
+
+
+def test_reset_demo_data_task_has_its_own_time_limits() -> None:
+    """The nightly demo reset outlasts the global limits but ends before Redis redelivers it (#2001)."""
+    task = app.tasks[reset_demo_data.name]
+    visibility_timeout = app.conf.broker_transport_options.get("visibility_timeout", 3600)
+
+    assert task.soft_time_limit == 25 * 60
+    assert task.time_limit == 30 * 60
+    assert app.conf.task_time_limit < task.soft_time_limit < task.time_limit < visibility_timeout
