@@ -184,7 +184,7 @@ The run also counts the fees of refunded payments, because a refund does not ret
 | `PENDING`, `FAILED`, `VOIDED` | No |
 | `REFUNDED` ticket payment without a Stripe payment intent | No: Stripe never confirmed the payment. Staff can mark such a ticket refunded when its tier changed from online to offline |
 
-A membership payment does not need a payment intent: only a paid Stripe invoice gives it a fee. A ticket payment with a zero fee also counts in the ticket count and the ticket revenue, if another ticket payment of the same organization, currency and period has a fee. The revenue is the amount before refunds. The rule is in `invoice_service._fee_sources`. One SQL statement reads all the sources, so a deletion during the run cannot make a fee count twice.
+A membership payment does not need a payment intent: only a paid Stripe invoice gives it a fee. A ticket payment with a zero fee also counts in the ticket count and the ticket revenue, if another ticket payment of the same organization, currency and period has a fee. The revenue is the amount before refunds. The rule is in `invoice_service._fee_sources`. One SQL statement reads all the sources, so a deletion during the run cannot make a fee count twice. The VAT rate and the reverse-charge flag of the invoice come from the same statement, and only payments with a fee decide them.
 
 ### Fees of Removed Payments
 

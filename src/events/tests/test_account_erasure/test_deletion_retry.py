@@ -9,7 +9,7 @@ roll back.
 
 import dataclasses
 import typing as t
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, call, patch
 
@@ -21,6 +21,7 @@ from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.exceptions import ReferralPayoutInFlightError
 from accounts.models import (
     EmailVerificationReminderTracking,
     Referral,
@@ -32,6 +33,7 @@ from accounts.models import (
 )
 from accounts.service import account_erasure, gdpr
 from accounts.service.account_tokens import create_deletion_token
+from accounts.service.referral_cleanup import cleanup_referral_data
 from accounts.tasks import gdpr as gdpr_tasks
 from accounts.tasks.verification_reminders import delete_old_inactive_accounts
 from common.models import SiteSettings
@@ -84,11 +86,11 @@ def tries() -> t.Iterator[Tries]:
     seen = Tries()
     real = gdpr_tasks._delete_or_erase
 
-    def counted(user_id: str, force_full_delete: bool, mark: datetime | None) -> None:
+    def counted(*args: t.Any) -> None:
         number = gdpr_tasks.delete_user_account.request.retries
         seen.numbers.append(number)
         seen.on_start(number)
-        real(user_id, force_full_delete, mark)
+        real(*args)
 
     with patch.object(gdpr_tasks, "_delete_or_erase", counted):
         yield seen
@@ -333,6 +335,74 @@ def test_an_erasure_in_place_finishes_on_the_second_try(
     assert set(PlatformFeeRecord.objects.values_list("pk", flat=True)) == account.payment_ids
     stripe_cancel.assert_called_once()
     assert not [name for name in account.files if default_storage.exists(name)]
+
+
+def _reactivate(user: RevelUser) -> None:
+    RevelUser.objects.filter(pk=user.pk).update(is_active=True)
+
+
+def _queue_without_mark(user: RevelUser) -> None:
+    """Queue the deletion as an admin delete or a ban does: the account is inactive and has no mark."""
+    RevelUser.objects.filter(pk=user.pk).update(is_active=False, deletion_requested_at=None)
+    gdpr_tasks.delete_user_account.delay(str(user.pk))
+
+
+@pytest.mark.parametrize("error", [OperationalError("deadlock detected"), ReferralPayoutInFlightError("in flight")])
+def test_a_retry_without_a_mark_stops_when_the_account_is_active_again(
+    account: Account, tries: Tries, stripe_cancel: MagicMock, error: Exception
+) -> None:
+    def reactivate_before_the_retry(number: int) -> None:
+        if number == 1:
+            _reactivate(account.user)
+
+    tries.on_start = reactivate_before_the_retry
+
+    with (
+        patch.object(gdpr_tasks, "_cancel_live_subscriptions", side_effect=[error, None]) as cancel,
+        patch.object(gdpr_tasks, "logger") as log,
+    ):
+        _queue_without_mark(account.user)
+
+    assert tries.numbers == [0, 1]
+    assert cancel.call_count == 1  # the retry starts no step
+    log.info.assert_any_call("account_deletion_skipped_reactivated", user_id=str(account.user.pk))
+    log.error.assert_not_called()
+    user = RevelUser.objects.get(pk=account.user.pk)
+    assert user.is_active
+    assert user.erased_at is None
+    assert Payment.objects.exists()
+    assert not PlatformFeeRecord.objects.exists()
+
+
+def test_a_retry_without_a_mark_sees_a_late_reactivation_under_the_row_lock(account: Account, tries: Tries) -> None:
+    """The account becomes active after the last check without a lock, during the referral cleanup."""
+
+    def cleanup(user: RevelUser) -> t.Any:
+        result = cleanup_referral_data(user)
+        if tries.numbers[-1] == 1:
+            _reactivate(user)
+        return result
+
+    with (
+        patch.object(gdpr, "purge_user_history", _fail_once_late([])),
+        patch.object(gdpr_tasks, "cleanup_referral_data", cleanup),
+    ):
+        _queue_without_mark(account.user)
+
+    assert tries.numbers == [0, 1]
+    user = RevelUser.objects.get(pk=account.user.pk)
+    assert user.is_active
+    assert user.erased_at is None
+    assert not PlatformFeeRecord.objects.exists()
+
+
+def test_a_retry_without_a_mark_finishes_when_the_account_stays_inactive(account: Account, tries: Tries) -> None:
+    with patch.object(gdpr, "purge_user_history", _fail_once_late([])):
+        _queue_without_mark(account.user)
+
+    assert tries.numbers == [0, 1]
+    assert not RevelUser.objects.filter(pk=account.user.pk).exists()
+    assert set(PlatformFeeRecord.objects.values_list("pk", flat=True)) == account.payment_ids
 
 
 def test_a_database_error_in_the_sweep_is_final_and_the_next_sweep_deletes_the_account(

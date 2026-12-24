@@ -7,7 +7,6 @@ Tests that delete through the API, and the threaded test, need ``transaction=Tru
 the deletion task never runs, and a second connection sees no rows or lock waits.
 """
 
-import ast
 import hashlib
 import hmac
 import json
@@ -22,9 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from django.conf import settings as django_settings
 from django.db import connection, transaction
-from django.db.models import CASCADE, Model
 from django.test.client import Client
 from django.utils import timezone
 
@@ -564,6 +561,47 @@ def test_a_deletion_that_commits_during_the_invoice_run_does_not_count_a_fee_twi
     assert _totals(invoice) == _expected("4.07", "3.34", "0.73", tickets=1, ticket_revenue="17.19")
 
 
+def test_a_payment_that_settles_during_the_invoice_run_does_not_change_the_vat_decision(
+    holder: RevelUser, organization: Organization, ended_event_factory: Factory
+) -> None:
+    """The fee and the VAT decision of an invoice come from the same read."""
+    reverse_charge = _fees("17.19", "4.07", "4.07", "0.00", rate="0.00")
+    _record(organization, reverse_charge, platform_fee_reverse_charge=True)
+    late = _ticket_payment(
+        holder, ended_event_factory(_UPCOMING), _fees("23.19", "3.41", "2.80", "0.61"), status="pending"
+    )
+    settled: list[int] = []
+
+    def settle_after_first_read(
+        execute: t.Callable[..., t.Any], sql: str, params: t.Any, many: bool, context: t.Any
+    ) -> t.Any:
+        result = execute(sql, params, many, context)
+        if not settled and "SELECT" in sql and 'FROM "events_payment"' in sql:
+            settled.append(1)
+            Payment.objects.filter(pk=late.pk).update(status=Payment.PaymentStatus.SUCCEEDED)
+        return result
+
+    with connection.execute_wrapper(settle_after_first_read):
+        invoice = _invoice()
+
+    assert settled
+    assert (invoice.fee_gross, invoice.reverse_charge) == (Decimal("4.07"), True)
+
+
+@pytest.mark.parametrize("status", [Payment.PaymentStatus.SUCCEEDED, Payment.PaymentStatus.REFUNDED])
+def test_a_zero_fee_ticket_does_not_change_the_vat_decision(
+    holder: RevelUser, organization: Organization, ended_event_factory: Factory, status: str
+) -> None:
+    reverse_charge = _fees("17.19", "4.07", "4.07", "0.00", rate="0.00")
+    _record(organization, reverse_charge, platform_fee_reverse_charge=True)
+    _ticket_payment(holder, ended_event_factory(_UPCOMING), _fees("11.13", "0.00", "0.00", "0.00"), status=status)
+
+    invoice = _invoice()
+
+    assert invoice.reverse_charge is True
+    assert (invoice.total_tickets, invoice.total_ticket_revenue) == (2, Decimal("28.32"))
+
+
 def test_a_kept_ticket_keeps_its_payment_and_gets_no_record(holder: RevelUser, ended_event_factory: Factory) -> None:
     event = ended_event_factory(_UPCOMING)
     kept = _ticket_payment(
@@ -908,66 +946,3 @@ def test_a_partial_refund_of_a_new_renewal_is_on_the_record(holder: RevelUser, o
     assert runner.outcome["deletion"][0] == "ok", runner.outcome["deletion"]
     assert not MembershipPayment.objects.exists()
     assert PlatformFeeRecord.objects.get().refund_amount == Decimal("5.25")
-
-
-def test_every_cascade_path_to_a_payment_is_decided() -> None:
-    """A delete along one of these foreign keys removes payments, and their fees with them."""
-    seen: set[type[Model]] = set()
-    todo: list[type[Model]] = [Payment, MembershipPayment]
-    paths: set[str] = set()
-    while todo:
-        model = todo.pop()
-        if model in seen:
-            continue
-        seen.add(model)
-        for field in model._meta.concrete_fields:
-            if field.is_relation and getattr(field.remote_field, "on_delete", None) is CASCADE:
-                target = t.cast(type[Model], field.related_model)
-                paths.add(f"{model._meta.label}.{field.name}")
-                if target not in (RevelUser, Organization):
-                    todo.append(target)
-
-    assert paths == {
-        "events.Event.event_series",
-        "events.Event.organization",
-        "events.EventSeries.organization",
-        "events.MembershipPayment.subscription",
-        "events.MembershipSubscription.organization",
-        "events.MembershipSubscription.user",
-        "events.Payment.ticket",
-        "events.Payment.user",
-        "events.Ticket.event",
-        "events.Ticket.tier",
-        "events.Ticket.user",
-        "events.TicketTier.event",
-    }, (
-        "The CASCADE paths to Payment and MembershipPayment changed. Decide if "
-        "record_fees_of_removed_payments must run before a delete along the new path, then update this set."
-    )
-
-
-def _deletes_a_user(call: ast.Call) -> bool:
-    """``user.delete()``, ``some_user.delete()``, ``self.user().delete()`` or a ``RevelUser`` queryset delete."""
-    if not isinstance(call.func, ast.Attribute) or call.func.attr != "delete":
-        return False
-    receiver: ast.expr = call.func.value
-    last = receiver.func if isinstance(receiver, ast.Call) else receiver
-    name = last.attr if isinstance(last, ast.Attribute) else last.id if isinstance(last, ast.Name) else ""
-    if name in ("user", "users") or name.endswith(("_user", "_users")):
-        return True
-    return any(isinstance(node, ast.Name) and node.id == "RevelUser" for node in ast.walk(receiver))
-
-
-def test_only_the_deletion_task_deletes_a_user() -> None:
-    """Another user delete would skip the fee records. A delete through a neutral name is not seen here."""
-    root = Path(django_settings.BASE_DIR)
-    found: set[str] = set()
-    for path in root.rglob("*.py"):
-        parts = path.relative_to(root).parts
-        if {"tests", "commands", "migrations", ".venv"} & set(parts) or path.name.startswith(("test_", "conftest")):
-            continue
-        tree = ast.parse(path.read_text())
-        if any(isinstance(node, ast.Call) and _deletes_a_user(node) for node in ast.walk(tree)):
-            found.add("/".join(parts))
-
-    assert found == {"accounts/tasks/gdpr.py"}

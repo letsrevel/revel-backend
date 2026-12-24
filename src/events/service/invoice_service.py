@@ -46,6 +46,8 @@ class CombinedAggregate(t.TypedDict):
     subscription_count: int
     subscription_revenue: Decimal
     subscription_fee_net: Decimal
+    # Fee rows by (reverse charge, VAT rate); zero-fee rows do not count.
+    vat_counts: Counter[tuple[bool, Decimal | None]]
 
 
 def _get_next_invoice_number(year: int) -> str:
@@ -256,7 +258,6 @@ def _create_org_invoice(
     agg: CombinedAggregate,
     period_start: date,
     period_end: date,
-    sources: list[QuerySet[t.Any]],
     site: SiteSettings,
     year: int,
     now: datetime,
@@ -272,9 +273,7 @@ def _create_org_invoice(
     fee_net = agg["fee_net"]
     fee_vat = agg["fee_vat"]
 
-    fee_vat_rate, reverse_charge = _determine_vat_rate_and_reverse_charge(
-        *(rows.filter(fee_org_id=org_id, currency=currency) for rows in sources)
-    )
+    fee_vat_rate, reverse_charge = _determine_vat_rate_and_reverse_charge(agg["vat_counts"])
 
     try:
         with transaction.atomic():
@@ -371,17 +370,24 @@ def generate_invoices_for_period(
 
     sources = _fee_sources(period_start, period_end)
 
-    # One group per source x organization x currency, merged below so an org billed on
+    # One group per source x organization x currency x VAT treatment, merged below so an org billed on
     # several sources gets one invoice per currency.
     groups = list(
         _read_together(
             [
-                rows.values("is_ticket", "fee_org_id", "currency").annotate(
+                rows.values(
+                    "is_ticket",
+                    "fee_org_id",
+                    "currency",
+                    "platform_fee_reverse_charge",
+                    "platform_fee_vat_rate",
+                ).annotate(
                     total_platform_fee=Sum("platform_fee"),
                     total_platform_fee_net=Sum(Coalesce("platform_fee_net", "platform_fee")),
                     total_platform_fee_vat=Sum("platform_fee_vat"),
                     total_amount=Sum("amount"),
                     row_count=Count("id"),
+                    fee_row_count=Count("id", filter=Q(platform_fee__gt=0)),
                 )
                 for rows in sources
             ]
@@ -411,6 +417,7 @@ def generate_invoices_for_period(
                 subscription_count=0,
                 subscription_revenue=Decimal("0.00"),
                 subscription_fee_net=Decimal("0.00"),
+                vat_counts=Counter(),
             ),
         )
 
@@ -424,6 +431,9 @@ def generate_invoices_for_period(
         net = group["total_platform_fee_net"] or Decimal("0.00")
         slot["fee_net"] += net
         slot["fee_vat"] += group["total_platform_fee_vat"] or Decimal("0.00")
+        if group["fee_row_count"]:
+            vat_treatment = (group["platform_fee_reverse_charge"], group["platform_fee_vat_rate"])
+            slot["vat_counts"][vat_treatment] += group["fee_row_count"]
         revenue = group["total_amount"] or Decimal("0.00")
         # Kept per kind as well as summed: the invoice PDF bills tickets and
         # memberships on separate lines, so each line's amount must match its own
@@ -454,7 +464,6 @@ def generate_invoices_for_period(
             agg=combined_agg,
             period_start=period_start,
             period_end=period_end,
-            sources=sources,
             site=site,
             year=year,
             now=now,
@@ -465,12 +474,13 @@ def generate_invoices_for_period(
     return created_invoices
 
 
-def _determine_vat_rate_and_reverse_charge(*sources: QuerySet[t.Any]) -> tuple[Decimal, bool]:
-    """Determine VAT rate and reverse charge from actual fee rows.
+def _determine_vat_rate_and_reverse_charge(
+    vat_counts: Counter[tuple[bool, Decimal | None]],
+) -> tuple[Decimal, bool]:
+    """Determine VAT rate and reverse charge from the fee rows of an invoice.
 
-    For reverse charge, reads the persisted boolean from each row. Ticket payments,
-    membership payments and fee records snapshot the fee VAT under identical field
-    names, so all sources are pooled into a single decision for the invoice.
+    ``vat_counts`` holds the number of rows with a fee for each (reverse charge, VAT rate) that the rows
+    stored. Ticket payments, membership payments and fee records are pooled into a single decision.
     Only marks as reverse charge if ALL payments in the period used it
     (a mix means the org's status changed mid-period — use normal VAT).
 
@@ -485,16 +495,12 @@ def _determine_vat_rate_and_reverse_charge(*sources: QuerySet[t.Any]) -> tuple[D
     total = 0
     rc_count = 0
     rate_counts: Counter[Decimal] = Counter()  # non-RC rows only
-    counts = [
-        rows.values("platform_fee_reverse_charge", "platform_fee_vat_rate").annotate(cnt=Count("id"))
-        for rows in sources
-    ]
-    for row in _read_together(counts):
-        total += row["cnt"]
-        if row["platform_fee_reverse_charge"]:
-            rc_count += row["cnt"]
-        elif row["platform_fee_vat_rate"] is not None:
-            rate_counts[row["platform_fee_vat_rate"]] += row["cnt"]
+    for (is_reverse_charge, rate), count in vat_counts.items():
+        total += count
+        if is_reverse_charge:
+            rc_count += count
+        elif rate is not None:
+            rate_counts[rate] += count
 
     # Only mark as reverse charge if ALL payments used it
     if total > 0 and rc_count == total:

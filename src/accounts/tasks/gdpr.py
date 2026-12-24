@@ -275,7 +275,8 @@ def delete_user_account(
     erases or deletes. When the mark is gone or is another one (the access was given back, an admin
     reactivated the account, the sweep queued a newer run, a ban or an admin delete queued its own run), the
     run logs ``account_deletion_skipped_mark_changed`` and ends: it starts no further step, restores nothing
-    and is not retried. A run without a mark has no such check.
+    and is not retried. The first try of a run without a mark has no such check. A retry of it stops at the same
+    points when the account is active again, and logs ``account_deletion_skipped_reactivated``.
 
     The exact contract: a step does not start after the check before it failed. The row lock is held only
     for the last phase, so the erase or delete can never apply to an account whose state changed. The
@@ -292,7 +293,7 @@ def delete_user_account(
     """
     mark = datetime.fromisoformat(deletion_mark) if deletion_mark else None
     try:
-        _delete_or_erase(user_id, force_full_delete, mark)
+        _delete_or_erase(user_id, force_full_delete, mark, self.request.retries > 0)
     except ReferralPayoutInFlightError:
         # Benign: a Stripe transfer is in flight. Retried with backoff; stale
         # PENDING rows are reclaimed after an hour by process_referral_payouts.
@@ -336,11 +337,13 @@ def account_deletion_dispatch(user_id: str, force_full_delete: bool = False) -> 
     return dispatch_account_erasure
 
 
-def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | None) -> None:  # noqa: C901
+def _delete_or_erase(  # noqa: C901
+    user_id: str, force_full_delete: bool, mark: datetime | None, is_retry: bool
+) -> None:
     """The deletion itself: full delete, or erasure in place when the account keeps holdings.
 
     The account lookup is part of it, so a failed lookup also reaches the final-failure handling. ``mark`` is
-    the mark that the run was queued for: see :func:`_mark_changed`.
+    the mark that the run was queued for, and ``is_retry`` is False on its first try: see :func:`_mark_changed`.
     """
     from events.service.account_deletion_service import (
         kept_holdings,
@@ -352,7 +355,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
     if user is None:  # already deleted, for example by an earlier queued run
         logger.info("account_deletion_skipped_missing", user_id=user_id)
         return
-    if _mark_changed(user, mark):
+    if _mark_changed(user, mark, is_retry):
         return
     if _keeps_erased_row(user, force_full_delete):
         return
@@ -373,13 +376,13 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
     pk = user.pk
     # Each of the two steps below has its own check on a fresh read, immediately before it. No lock is held
     # across them (see the task docstring), so a change after a check does not stop the step that it guards.
-    if _mark_changed_since_read(pk, mark):
+    if _mark_changed_since_read(pk, mark, is_retry):
         return
     # The cancel flips the member to CANCELLED, which would close the register record;
     # the legal log must stay open (user nulled by SET_NULL on delete).
     with suppress_mirror():
         _cancel_live_subscriptions(user)
-    if _mark_changed_since_read(pk, mark):
+    if _mark_changed_since_read(pk, mark, is_retry):
         return
     cleanup_referral_data(user)
     with transaction.atomic():
@@ -391,7 +394,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
             logger.info("account_deletion_skipped_missing", user_id=user_id)
             return
         user = locked
-        if _mark_changed(user, mark):  # a change that committed after the first check, seen under the lock
+        if _mark_changed(user, mark, is_retry):  # a change that committed after the first check, seen under the lock
             return
         if _keeps_erased_row(user, force_full_delete):  # an overlapping run erased it while this one waited
             return
@@ -441,30 +444,37 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
     logger.info("account_deletion_completed", user_id=user_id, erased_in_place=bool(kept))
 
 
-def _mark_changed(user: RevelUser, mark: datetime | None) -> bool:
+def _mark_changed(user: RevelUser, mark: datetime | None, is_retry: bool) -> bool:
     """Whether a run that was queued for ``mark`` must stop: the account is no longer waiting for that run.
 
     A run with a mark continues only while the account is inactive and still has exactly that mark. Each
     change of that state means that this run is no longer wanted: the access was given back after a failure,
     an admin reactivated or deactivated the account, the sweep gave the account a new mark and a new run, or
     a ban or an admin delete cleared the mark and queued its own run. A run without a mark (admin, ban, the
-    unverified sweep, a message from older code) is never stopped here.
+    unverified sweep, a message from older code) is never stopped on its first try. Its retry stops when the
+    account is active: somebody gave the access back between the tries.
     """
-    if mark is None or (not user.is_active and user.deletion_requested_at == mark):
+    if mark is None:
+        # ponytail: a reactivation that is undone before the next try is not seen. An id for each run would show it.
+        if not (is_retry and user.is_active):
+            return False
+        logger.info("account_deletion_skipped_reactivated", user_id=str(user.pk))
+        return True
+    if not user.is_active and user.deletion_requested_at == mark:
         return False
     logger.info("account_deletion_skipped_mark_changed", user_id=str(user.pk))
     return True
 
 
-def _mark_changed_since_read(pk: t.Any, mark: datetime | None) -> bool:
-    """:func:`_mark_changed` on a fresh read of the account. A run without a mark reads nothing."""
-    if mark is None:
+def _mark_changed_since_read(pk: t.Any, mark: datetime | None, is_retry: bool) -> bool:
+    """:func:`_mark_changed` on a fresh read of the account. The first try without a mark reads nothing."""
+    if mark is None and not is_retry:
         return False
     fresh = RevelUser.objects.filter(pk=pk).only("is_active", "deletion_requested_at").first()
     if fresh is None:  # deleted meanwhile by another run
         logger.info("account_deletion_skipped_missing", user_id=str(pk))
         return True
-    return _mark_changed(fresh, mark)
+    return _mark_changed(fresh, mark, is_retry)
 
 
 def _keeps_erased_row(user: RevelUser, force_full_delete: bool) -> bool:

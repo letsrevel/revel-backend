@@ -1204,7 +1204,10 @@ Sign-in and a failed deletion:
   the locks of the payout task, and the cancel must commit on its own), so a change that commits after the
   check of one of these two steps does not stop that step; every later step is skipped (by design, see
   `.claude/review/by-design.md`). So an old run cannot delete an account that got its access back, that an admin
-  reactivated, or that has a newer run. A run without a mark has no fence.
+  reactivated, or that has a newer run. The first try of a run without a mark has no fence. Its retry stops at the same three
+  points when the account is active again, and logs `account_deletion_skipped_reactivated` (INFO, user id only).
+  An admin or an SSO sign-in of a guest can make it active. Known limit: a reactivation that is undone before the
+  next try is not seen.
 - The admin delete, the "Force full delete" action, an admin who changes `is_active`, and a ban clear the
   mark. So an admin run never reactivates, also when a self-service run is pending. Because the fence then
   stops the run of the confirm, each of these decides what happens next:
