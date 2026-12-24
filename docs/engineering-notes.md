@@ -1240,9 +1240,10 @@ holdings does nothing; the superuser admin action "Force full delete" passes `fo
 On both paths, before the rows go:
 
 - `account_erasure.delete_related_files_after_commit` collects the stored files of the rows that go with the account:
-  questionnaire files (original, thumbnail, preview), the exports that the account requested, and the PDF and Apple
-  Wallet files of its tickets and series passes. Kept tickets and passes keep their files. The delete runs after
-  commit, and `accounts.retry_account_file_delete` retries a failed one. A file that is still being made when its
+  questionnaire files (original, thumbnail, preview), the exports that the account requested, the PDF and Apple
+  Wallet files of its tickets and series passes, and the logos of its OAuth apps. Kept tickets and passes keep their files. The delete runs after
+  commit, and `accounts.retry_account_file_delete` retries a failed one. The logos use the reference-checked delete
+  of the image files instead: a failed one is logged, and the daily sweep finds the file. A file that is still being made when its
   row goes is deleted by its writer (`complete_export`, `_persist_and_update`).
 - `organization_service.contact.erase_contact_sender` replaces the sender address of the account's contact messages
   with a placeholder, and shows "Deleted user" in the staff notifications about them. The subject and the text stay.
@@ -1423,6 +1424,7 @@ files from before the delete existed. The daily beat task `common.sweep_unrefere
 - It also lists each `protected/questionnaire_files/<user id>/` folder (files of any type). This group has its own
   counts (task result keys with the prefix `questionnaire_`), its own log line
   (`unreferenced_questionnaire_files_swept`) and its own switch, the kwarg `questionnaire_dry_run`.
+- It reads no other folder: ticket, series pass and export files have no sweep.
 - A file is a candidate when it is older than 7 days and no row names it. The age is the file's modification time
   (its upload): it keeps an upload in progress safe, but it does not protect a backup restore that names a file
   again (the delete after commit does not either). A delete runs under the path locks of the delete after commit,

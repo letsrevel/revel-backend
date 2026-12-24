@@ -304,8 +304,16 @@ def test_a_refund_of_a_removed_ticket_leaves_the_kept_payment_alone(
     settled = _settled(refund, status)
     before = _refund_state(kept)
 
-    _post_webhook(event_type, _charge(settled) if event_type == "charge.refunded" else settled, "evt_ok")
+    with patch("events.service.stripe_webhook_refunds.logger") as log:
+        _post_webhook(event_type, _charge(settled) if event_type == "charge.refunded" else settled, "evt_ok")
 
+    log.info.assert_any_call(
+        "stripe_refund_removed_ticket_skipped",
+        payment_intent_id=settled["payment_intent"],
+        refund_id=settled["id"],
+        ticket_id=settled["metadata"]["ticket_id"],
+        status=status,
+    )
     assert _refund_state(kept) == before
     assert not _failures()
     assert _unmatched() == 0

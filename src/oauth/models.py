@@ -159,7 +159,8 @@ class OAuthApplication(ExifStripMixin, AbstractApplication):  # type: ignore[mis
         """After commit, delete the logo files of this app that no other row names (#1549).
 
         The paths are read under the row lock: a thumbnail task can have written new paths since the load.
-        A cascade from the owner and a queryset delete do not call this; the storage sweep removes those files.
+        A cascade from the owner does not call this: ``delete_related_files_after_commit`` deletes those files. A
+        queryset delete does not call it either; the storage sweep finds those files.
         """
         from django.db import transaction
 

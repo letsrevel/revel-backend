@@ -451,6 +451,13 @@ class TicketRefundHandlersMixin:
         new_refunds: list[tuple[dict[str, t.Any], Refund.RefundStatus]] = []
         for refund in refunds:
             if _names_removed_ticket(refund):
+                logger.info(
+                    "stripe_refund_removed_ticket_skipped",
+                    payment_intent_id=payment_intent_id,
+                    refund_id=str(refund.get("id") or ""),
+                    ticket_id=refund["metadata"]["ticket_id"],
+                    status=refund.get("status"),
+                )
                 continue
             outcome = _stripe_refund_outcome(refund)
             rows = self._existing_refund_rows(refund, candidates)

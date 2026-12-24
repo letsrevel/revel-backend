@@ -1,13 +1,17 @@
 """The after-commit steps of an account deletion run when the account row is gone, each on its own."""
 
+import typing as t
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
-from events.models import Event, EventRSVP, EventWaitList, OrganizationMember
-from events.tests.test_account_erasure.conftest import delete_through_api
+from events.models import Event, EventRSVP, EventWaitList, OrganizationMember, PotluckItem, Ticket
+from events.tests.test_account_erasure.conftest import delete_through_api, make_ticket
 from notifications.enums import NotificationType
 from notifications.models import Notification
 
@@ -104,3 +108,30 @@ def test_one_failing_step_does_not_stop_the_others(
         assert NotificationType.WAITLIST_SPOT_AVAILABLE in _types(waiter)
     if "rsvp" not in broken:
         assert NotificationType.RSVP_CANCELLED in _types(public_event.organization.owner)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("media_root")
+def test_a_failing_potluck_notice_does_not_stop_the_later_steps(
+    holder: RevelUser, waiter: RevelUser, public_event: Event, ended_event_factory: t.Callable[[timedelta], Event]
+) -> None:
+    """A real commit: the account keeps a valid ticket, and a removed ticket releases its potluck claim."""
+    make_ticket(holder, ended_event_factory(-timedelta(days=3)))
+    potluck_event = ended_event_factory(-timedelta(days=5))
+    make_ticket(holder, potluck_event, status=Ticket.TicketStatus.CANCELLED)
+    item = PotluckItem.objects.create(event=potluck_event, name="Chips", item_type="food", assignee=holder)
+    picture = default_storage.save(f"protected/profile-pictures/{holder.pk}/me.png", ContentFile(b"image"))
+    RevelUser.objects.filter(pk=holder.pk).update(profile_picture=picture)
+    _rsvp_on_full_event(public_event, holder, waiter)
+
+    with patch(
+        "notifications.signals.potluck.get_eligible_users_for_event_notification", side_effect=RuntimeError("boom")
+    ) as step:
+        delete_through_api(holder)
+
+    assert step.called
+    item.refresh_from_db()
+    assert item.assignee_id is None
+    assert RevelUser.objects.get(pk=holder.pk).erased_at is not None
+    _assert_rsvp_steps_ran(public_event, waiter)
+    assert not default_storage.exists(picture)

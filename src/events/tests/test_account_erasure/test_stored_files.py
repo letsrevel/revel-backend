@@ -24,6 +24,7 @@ from conftest import RevelUserFactory
 from events.models import Event, HeldSeriesPass, SeriesPass, Ticket, TicketTier
 from events.service import ticket_file_service
 from events.tests.test_account_erasure.conftest import client_for, delete_through_api, make_ticket
+from oauth.models import OAuthApplication
 from questionnaires.models import QuestionnaireFile
 
 pytestmark = pytest.mark.usefixtures("media_root")
@@ -127,6 +128,42 @@ def test_the_rows_are_locked_before_their_files_are_read(holder: RevelUser, png_
         deletes = [i for i, query in enumerate(sql) if query.startswith(f'DELETE FROM "{table}"')]
         assert locks and deletes, table
         assert locks[0] < deletes[0], table
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("keeps_ticket", [False, True])
+def test_app_logos_go_with_the_account_unless_another_row_names_them(
+    holder: RevelUser,
+    revel_user_factory: RevelUserFactory,
+    ended_event_factory: t.Callable[[timedelta], Event],
+    keeps_ticket: bool,
+) -> None:
+    """A real commit: the files are deleted by an after-commit step."""
+    names = [
+        default_storage.save(f"oauth-logos/{name}.png", ContentFile(b"image")) for name in ("a", "a-thumb", "shared")
+    ]
+    _oauth_app(holder, logo=names[0], logo_thumbnail=names[1])
+    _oauth_app(holder, logo=names[2])
+    _oauth_app(revel_user_factory.create_user(email_verified=True), logo=names[2])
+    if keeps_ticket:
+        make_ticket(holder, ended_event_factory(-timedelta(days=3)))
+
+    delete_through_api(holder)
+
+    assert RevelUser.objects.filter(pk=holder.pk).exists() is keeps_ticket
+    assert not OAuthApplication.objects.filter(user_id=holder.pk).exists()
+    assert _stored(names) == [False, False, True]
+
+
+def _oauth_app(owner: RevelUser, **files: str) -> None:
+    app = OAuthApplication.objects.create(
+        user=owner,
+        name="App",
+        client_type=OAuthApplication.CLIENT_CONFIDENTIAL,
+        redirect_uris="https://app.example/cb",
+        registration_source=OAuthApplication.RegistrationSource.MANUAL,
+    )
+    OAuthApplication.objects.filter(pk=app.pk).update(**files)
 
 
 def _with_files(row: Ticket | HeldSeriesPass) -> list[str]:
