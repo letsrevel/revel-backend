@@ -236,8 +236,9 @@ def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
 def _serialize_membership_records(user: RevelUser) -> list[dict[str, t.Any]]:
     """The organization-kept register rows about the user, without the staff actor or internal ids.
 
-    A row from a ticket copies the ticket's guest name, so the same own-name rule applies to it. On every other
-    row, ``full_name`` is the account's own name or text that staff wrote about the user, and it stays.
+    A row from a ticket can hold the ticket's guest name, so ``full_name`` stays on it only when it is one of the
+    user's current names (a former name or a staff correction is left out too). On every other row, ``full_name``
+    is the account's own name or text that staff wrote about the user, and it stays.
     """
     rows = []
     for record in user.membership_records.all():
@@ -248,15 +249,36 @@ def _serialize_membership_records(user: RevelUser) -> list[dict[str, t.Any]]:
     return rows
 
 
+def _without_descriptions(line_items: list[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
+    """Invoice lines without their description, which can carry the guest name of a ticket."""
+    return [{k: v for k, v in line.items() if k != "description"} for line in line_items]
+
+
+def _serialize_attendee_invoices(user: RevelUser) -> list[dict[str, t.Any]]:
+    """The buyer's invoices; one that was never issued has no line descriptions and no PDF link.
+
+    A status that is not named here counts as not issued.
+    """
+    rows = []
+    for invoice in user.attendee_invoices.all():
+        row = _dump(invoice)
+        issued = invoice.status in (invoice.InvoiceStatus.ISSUED, invoice.InvoiceStatus.CANCELLED)
+        if not issued or invoice.issued_at is None:
+            row["line_items"] = _without_descriptions(invoice.line_items)
+            del row["pdf_file"]
+        rows.append(row)
+    return rows
+
+
 def _serialize_skipped_fiscal_documents(user: RevelUser) -> list[dict[str, t.Any]]:
     """The buyer's skipped invoices and credit notes, without the line descriptions.
 
-    A description ends with the guest name of the ticket, and no document with that line was issued to the user.
+    A description can carry the guest name of the ticket, which can be another person's, so it is always left out.
     """
     rows = []
     for document in user.skipped_fiscal_documents.all():
         row = _dump(document, exclude=("resolved_by", "payments", "refunds"))
-        row["line_items"] = [{k: v for k, v in line.items() if k != "description"} for line in document.line_items]
+        row["line_items"] = _without_descriptions(document.line_items)
         rows.append(row)
     return rows
 
@@ -609,7 +631,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     # same footing as the stripe ids on payments/membership_subscriptions.
     "customer_profiles": ExportRule(include=True),
     "seat_holds": ExportRule(include=True),
-    "attendee_invoices": ExportRule(include=True),
+    "attendee_invoices": ExportRule(include=True, serializer=_serialize_attendee_invoices),
     # The buyer's own skipped invoice/credit-note snapshot (#1091). ``resolved_by`` is the
     # organizer who resolved it (third party); the M2M payments/refunds are exported on their own.
     "skipped_fiscal_documents": ExportRule(include=True, serializer=_serialize_skipped_fiscal_documents),

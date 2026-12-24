@@ -16,6 +16,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A potluck item you claimed shows its note only when you created the item.
   - A ticket shows the guest name only when it is your own name.
   - A membership register entry made from a ticket shows the name only when it is your own name.
+  - An invoice that was not issued shows no line descriptions and no PDF link.
   - A skipped invoice or credit note shows its lines without the descriptions.
   - An ownership transfer you gave does not show the recipient address.
 

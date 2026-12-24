@@ -10,6 +10,7 @@ from datetime import timedelta
 from io import BytesIO
 
 import pytest
+from django.core.files.base import ContentFile
 from django.urls import reverse
 from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks
@@ -18,6 +19,7 @@ from accounts.models import RevelUser, UserDataExport
 from common.tests.test_not_impersonated import normal_client
 from conftest import RevelUserFactory
 from events.models import (
+    AttendeeInvoice,
     Blacklist,
     Event,
     MembershipRecord,
@@ -186,8 +188,9 @@ def test_given_ownership_transfer_leaves_out_the_other_address(
         ("Countess Ada", "subject@example.com"),
         ("Jos\u00e9 Lovelace", "Jose\u0301 Lovelace"),
         ("Countess Ada", ""),
+        ("Countess Ada", "ada-l"),
     ],
-    ids=["email-differs-from-username", "decomposed-accent", "blank"],
+    ids=["email-differs-from-username", "decomposed-accent", "blank", "username"],
 )
 def test_ticket_keeps_own_address_accented_name_and_blank_value(
     export_via_api: Export, subject: RevelUser, event: Event, profile_name: str, guest_name: str
@@ -260,3 +263,67 @@ def test_skipped_fiscal_document_lines_leave_out_the_description(
     assert row["id"] == str(document.id)
     assert row["line_items"] == [{"quantity": 1, "unit_price_gross": "12.00"}]
     assert "Marker Otherperson" not in raw
+
+
+def test_register_entry_keeps_an_own_name_cut_to_the_column_width(
+    export_via_api: Export, subject: RevelUser, organization: Organization
+) -> None:
+    subject.preferred_name, subject.first_name, subject.last_name = "", "a" * 150, "b" * 150
+    subject.save()
+    full_name = subject.get_full_name()[:255]
+    MembershipRecord.objects.create(
+        organization=organization,
+        user=subject,
+        full_name=full_name,
+        source=MembershipRecord.Source.TICKET,
+        valid_from=timezone.now(),
+    )
+
+    data, _ = export_via_api(subject)
+
+    (row,) = data["membership_records"]
+    assert row["full_name"] == full_name
+
+
+def test_invoice_shows_line_descriptions_and_pdf_only_once_issued(
+    export_via_api: Export, subject: RevelUser, organization: Organization, event: Event
+) -> None:
+    def invoice(number: str, status: str, issued: bool) -> None:
+        AttendeeInvoice.objects.create(
+            organization=organization,
+            event=event,
+            user=subject,
+            stripe_session_id=f"cs_{number}",
+            invoice_number=number,
+            status=status,
+            issued_at=timezone.now() if issued else None,
+            total_gross="12.00",
+            total_net="10.00",
+            total_vat="2.00",
+            vat_rate="20.00",
+            currency="EUR",
+            seller_name="Seller",
+            buyer_name="Ada",
+            line_items=[{"description": f"Line {number} — Marker Otherperson", "unit_price_gross": "12.00"}],
+            pdf_file=ContentFile(b"%PDF", name=f"{number}.pdf"),
+        )
+
+    invoice("DRAFT-1", AttendeeInvoice.InvoiceStatus.DRAFT, issued=False)
+    invoice("VOID-1", AttendeeInvoice.InvoiceStatus.CANCELLED, issued=False)
+    invoice("INV-1", AttendeeInvoice.InvoiceStatus.ISSUED, issued=True)
+    invoice("INV-2", AttendeeInvoice.InvoiceStatus.CANCELLED, issued=True)
+
+    data, _ = export_via_api(subject)
+
+    rows = {row["invoice_number"]: row for row in data["attendee_invoices"]}
+    for number in ("DRAFT-1", "VOID-1"):
+        assert rows[number]["line_items"] == [{"unit_price_gross": "12.00"}]
+        assert "pdf_file" not in rows[number]
+    for number in ("INV-1", "INV-2"):
+        assert rows[number]["line_items"][0]["description"] == f"Line {number} — Marker Otherperson"
+        assert rows[number]["pdf_file"]
+
+
+def test_every_invoice_status_has_an_export_decision() -> None:
+    """A new status counts as not issued until the export serializer names it."""
+    assert set(AttendeeInvoice.InvoiceStatus) == {"draft", "issued", "cancelled"}
