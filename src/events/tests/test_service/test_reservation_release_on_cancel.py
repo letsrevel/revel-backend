@@ -199,6 +199,27 @@ def test_resume_of_a_cancelled_event_gives_no_link_before_the_release_work_runs(
     assert stripe_api.create.call_count == created_before
 
 
+@pytest.mark.parametrize("cancelled", [1, 2], ids=["one-ticket-left", "no-ticket-left"])
+def test_resume_gives_a_link_only_while_a_ticket_is_left_to_pay(
+    stripe_api: FakeStripe, event: Event, buyer: RevelUser, cancelled: int
+) -> None:
+    Event.objects.filter(pk=event.pk).update(max_tickets_per_user=None)
+    tier = make_tier(event, allow_user_cancellation=True)
+    payload = to_cart(tier, {"tickets": [{"guest_name": "Ada"}, {"guest_name": "Bo"}]})
+    response = post_json(client_for(buyer), "multi_tier_checkout", payload, event_id=event.pk)
+    assert response.status_code == 200, response.content
+    _open_session(buyer, response.json()["reservation_id"])
+    for ticket in Ticket.objects.filter(user=buyer).order_by("pk")[:cancelled]:
+        assert post_json(client_for(buyer), "cancel_my_ticket", ticket_id=ticket.pk).status_code == 200
+    first = Payment.objects.filter(user=buyer).order_by("ticket_id")[0]
+    assert first.status == Payment.PaymentStatus.PENDING
+
+    response = resume(buyer, first.pk)
+
+    assert response.status_code == (200 if cancelled == 1 else 404), response.content
+    assert ("checkout_url" in response.json()) is (cancelled == 1)
+
+
 def test_cancel_leaves_a_paid_ticket_alone(
     stripe_api: FakeStripe, event: Event, tier: TicketTier, buyer: RevelUser
 ) -> None:

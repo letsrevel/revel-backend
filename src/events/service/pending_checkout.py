@@ -487,8 +487,8 @@ def resume_pending_checkout(
         The Stripe checkout URL.
 
     Raises:
-        HttpError: 404 if payment not found, not owned by user, or session expired; also when an event of
-            the batch is cancelled or the buyer is shut out of the organization.
+        HttpError: 404 if payment not found, not owned by user, or session expired; also when no ticket of
+            the batch is left to pay, an event of it is cancelled or the buyer is shut out of the organization.
     """
     # Find the payment and verify ownership
     payment = (
@@ -511,17 +511,18 @@ def resume_pending_checkout(
         _cleanup_expired_batch(payment)
         raise HttpError(404, str(_("Checkout session has expired. Please start a new purchase.")))
 
-    # Before any link: the event must not be cancelled and the buyer must not be shut out.
-    assert_reservation_payable(
-        list(
-            Payment.objects.filter(
-                _batch_filter(payment),
-                user=user,
-                status=Payment.PaymentStatus.PENDING,
-                ticket__status=Ticket.TicketStatus.PENDING,
-            )
+    # Before any link: a ticket must be left to pay, the event must not be cancelled and the buyer must not be shut out.
+    live = list(
+        Payment.objects.filter(
+            _batch_filter(payment),
+            user=user,
+            status=Payment.PaymentStatus.PENDING,
+            ticket__status=Ticket.TicketStatus.PENDING,
         )
     )
+    if not live:
+        raise HttpError(404, str(_("No pending payment found.")))
+    assert_reservation_payable(live)
 
     # Un-sessioned reservation (#632): reserve committed but the /checkout-session
     # step never ran (stripe_session_id==""). Create the Stripe session now — it is
