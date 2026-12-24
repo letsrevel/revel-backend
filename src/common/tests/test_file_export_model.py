@@ -6,10 +6,13 @@ Tests cover:
 - cleanup_expired_file_exports task (deletes files older than 7 days)
 """
 
+import pathlib
+import typing as t
 from datetime import timedelta
 
 import pytest
 from django.core.files.base import ContentFile
+from django.db import DatabaseError
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -111,6 +114,18 @@ class TestStartExport:
 
 class TestCompleteExport:
     """Tests for complete_export helper."""
+
+    def test_a_removed_export_leaves_no_file(
+        self, pending_export: FileExport, settings: t.Any, tmp_path: pathlib.Path
+    ) -> None:
+        """The account of the export can be deleted while the file is made: the row is gone, so the file goes too."""
+        settings.MEDIA_ROOT = str(tmp_path)
+        FileExport.objects.filter(pk=pending_export.pk).delete()
+
+        with pytest.raises(DatabaseError):
+            complete_export(pending_export, b"content", "late.xlsx")
+
+        assert not [path for path in tmp_path.rglob("*") if path.is_file()]
 
     def test_transitions_to_ready_with_file(self, pending_export: FileExport) -> None:
         """complete_export should set status to READY and attach file."""

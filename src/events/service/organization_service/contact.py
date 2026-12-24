@@ -18,7 +18,7 @@ from events import schema, tasks
 from events.models import Organization, OrganizationContactMessage
 from notifications.enums import NotificationType
 from notifications.models import Notification
-from notifications.service.templates.registry import get_template
+from notifications.service.templates.registry import render_title
 from webhooks.service import org_events
 
 
@@ -163,10 +163,7 @@ def _erase_sender_from_notification(notification: Notification, address: str) ->
     with translation.override(notification.user.language):
         name = str(_("Deleted user"))
         notification.context["sender_email"] = name
-        title = notification.title
-        if title:
-            limit = Notification._meta.get_field("title").max_length
-            title = get_template(notification.notification_type).get_in_app_title(notification)[:limit]
+        title = render_title(notification) if notification.title else ""
     body = notification.body
     # The stored body is sanitized markdown, which can hold the address with HTML entities.
     for form in (html.escape(address, quote=False), address):

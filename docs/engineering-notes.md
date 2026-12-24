@@ -609,7 +609,7 @@ that commits meanwhile waits for the lock, so the list is never older than the l
 is one Stripe call while one `MembershipPayment` row is locked.
 
 **Refund of a removed ticket.** An account deletion removes a cancelled ticket with its `Payment` and `Refund` rows,
-and Stripe can settle the refund later. A refund that Revel creates names its ticket in the metadata (`ticket_id`,
+and Stripe can settle the refund later. A refund that Revel creates for a ticket names that ticket in the metadata (`ticket_id`,
 `refund_id`, `source`). When that ticket does not exist, the webhook matches the refund to no other `Payment` of the
 intent and changes no row. When the refund failed, it logs the ERROR `removed_ticket_refund_failed` (ids only) and
 sends `REFUND_FAILED` to the owner and the staff with `manage_tickets`, without an event or a buyer. The Stripe
@@ -1242,7 +1242,8 @@ On both paths, before the rows go:
 - `account_erasure.delete_related_files_after_commit` collects the stored files of the rows that go with the account:
   questionnaire files (original, thumbnail, preview), the exports that the account requested, and the PDF and Apple
   Wallet files of its tickets and series passes. Kept tickets and passes keep their files. The delete runs after
-  commit, and `accounts.retry_account_file_delete` retries a failed one.
+  commit, and `accounts.retry_account_file_delete` retries a failed one. A file that is still being made when its
+  row goes is deleted by its writer (`complete_export`, `_persist_and_update`).
 - `organization_service.contact.erase_contact_sender` replaces the sender address of the account's contact messages
   with a placeholder, and shows "Deleted user" in the staff notifications about them. The subject and the text stay.
 
@@ -1426,7 +1427,7 @@ files from before the delete existed. The daily beat task `common.sweep_unrefere
   (its upload): it keeps an upload in progress safe, but it does not protect a backup restore that names a file
   again (the delete after commit does not either). A delete runs under the path locks of the delete after commit,
   and checks the references again under them.
-- Only image fields count as references. A URL of the file in Markdown, in a stored notification context or in an
+- Only the file fields in `THUMBNAIL_CONFIGS` count as references (`QuestionnaireFile.file` holds files of any type). A URL of the file in Markdown, in a stored notification context or in an
   email that was already sent does not keep the file, as for the delete after commit.
 - One run deletes at most 500 files of each group. The log has counts only, because a path can hold a user id.
 - The beat row "Sweep unreferenced image files" starts with the kwarg `{"dry_run": true}`: it only counts.

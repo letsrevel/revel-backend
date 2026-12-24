@@ -167,6 +167,15 @@ def _safe_uuid_list(value: str) -> list[uuid.UUID]:
         return []
 
 
+def is_refund_failure_delivery(event: stripe.Event) -> bool:
+    """Whether this ``refund.*`` delivery is the one that alerts for a failed refund.
+
+    ``refund.failed`` and ``refund.updated`` both fire for a ``failed`` refund, and only ``refund.updated``
+    for a ``canceled`` one. So each failure alerts once.
+    """
+    return bool(event.data.object.get("status") == ("failed" if event.type == "refund.failed" else "canceled"))
+
+
 def _names_removed_ticket(refund: dict[str, t.Any]) -> bool:
     """Return whether Revel created this refund for a ticket that does not exist any more.
 
@@ -195,7 +204,7 @@ class TicketRefundHandlersMixin:
         def handle_refund_failure(self, event: stripe.Event) -> None:
             """Log the orphaned-checkout refund alert (host handler)."""
 
-        def _event_account(self) -> str: ...
+        def _event_organization(self) -> Organization | None: ...
 
         def _handle_subscription_refund_object(self, event: stripe.Event, payment_intent_id: str) -> None: ...
 
@@ -247,17 +256,13 @@ class TicketRefundHandlersMixin:
     def _report_removed_ticket_failure(self, event: stripe.Event, payment_intent_id: str) -> None:
         """Tell the organizer that the refund of a removed ticket failed.
 
-        The same event and status pairs as :meth:`handle_refund_failure` count, so one failure
-        raises one alert. The Stripe account of the event identifies the organization. There is
-        no ticket, so the alert names no event and no buyer.
+        One failure raises one alert (:func:`is_refund_failure_delivery`). The Stripe account of the
+        event identifies the organization. There is no ticket, so the alert names no event and no buyer.
         """
         refund = event.data.object
-        status = refund.get("status")
-        if status != ("failed" if event.type == "refund.failed" else "canceled"):
+        if not is_refund_failure_delivery(event):
             return
-        organization = Organization.objects.filter(
-            stripe_account_id=self._event_account() or settings.STRIPE_ACCOUNT
-        ).first()
+        organization = self._event_organization()
         refund_id = str(refund.get("id") or "")
         failure_reason = str(refund.get("failure_reason") or "")
         logger.error(
@@ -266,7 +271,7 @@ class TicketRefundHandlersMixin:
             organization_id=str(organization.pk) if organization else None,
             ticket_id=refund["metadata"]["ticket_id"],
             refund_id=refund_id,
-            status=status,
+            status=refund.get("status"),
             failure_reason=failure_reason,
         )
         if organization is None:

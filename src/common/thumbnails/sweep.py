@@ -5,7 +5,7 @@ failed, a queryset delete or a cascade that skips ``delete()``, and files from b
 sweep finds them in the image upload folders and in the questionnaire file folders (files of any type). Each of the
 two groups has its own counts and its own dry-run switch.
 
-A file is a candidate when it is older than :data:`MIN_AGE` and no row names it in a source or derived image field.
+A file is a candidate when it is older than :data:`MIN_AGE` and no row names it in a source or derived file field.
 The age is the file's modification time (its upload), so the grace period keeps an upload in progress safe. It is
 not the time since a row last named the file, so it does not protect a backup restore; the delete after commit
 does not either. Deletes run under the same path locks as the

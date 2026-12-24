@@ -296,10 +296,10 @@ def delete_profile_files_after_commit(user: RevelUser) -> None:
     """
     files = [(name, file.storage, file.name) for name in _PROFILE_FILES if (file := getattr(user, name))]
     if files:
-        transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
+        transaction.on_commit(_account_file_cleanup(str(user.pk), files), robust=True)
 
 
-def _profile_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -> t.Callable[[], None]:
+def _account_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -> t.Callable[[], None]:
     """A named on-commit callback that deletes the files of a deleted or erased account from storage.
 
     ``files`` holds (field label, storage, file name) triples. The label names the field, never a path.
@@ -309,13 +309,13 @@ def _profile_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -
     personal data), the other files are still deleted, and a retrying task deletes the failed ones later.
     """
 
-    def delete_erased_profile_files() -> None:
+    def delete_erased_account_files() -> None:
         failed: list[tuple[str, str]] = []
         for field_name, storage, file_name in files:
             try:
                 storage.delete(file_name)
             except Exception:
-                logger.error("account_erasure_profile_file_delete_failed", user_id=user_id, field=field_name)
+                logger.error("account_erasure_file_delete_failed", user_id=user_id, field=field_name)
                 failed.append((field_name, file_name))
         if failed:
             from accounts.tasks.gdpr import retry_account_file_delete
@@ -323,7 +323,7 @@ def _profile_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -
             # A failed dispatch is logged by the robust on-commit handler; the error log above stays.
             retry_account_file_delete.delay(user_id=user_id, files=failed)
 
-    return delete_erased_profile_files
+    return delete_erased_account_files
 
 
 def delete_data_export_file_after_commit(user: RevelUser) -> None:
@@ -336,7 +336,7 @@ def delete_data_export_file_after_commit(user: RevelUser) -> None:
     export = UserDataExport.objects.filter(user=user).first()
     if export is not None and export.file and export.file.name:
         files = [("data_export", export.file.storage, export.file.name)]
-        transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
+        transaction.on_commit(_account_file_cleanup(str(user.pk), files), robust=True)
 
 
 def delete_related_files_after_commit(user: RevelUser, kept: "KeptHoldings | None") -> None:
@@ -344,7 +344,8 @@ def delete_related_files_after_commit(user: RevelUser, kept: "KeptHoldings | Non
 
     These are the uploaded questionnaire files, the exports that the account requested, and the PDF and
     Apple Wallet files of its tickets and series passes. Kept tickets and passes keep their files. Call it
-    before the deletion removes the rows: a row delete does not delete the files.
+    before the deletion removes the rows: a row delete does not delete the files. The rows are locked, so a
+    writer that is still making a file finishes before the read, or finds no row and deletes its file.
 
     Args:
         user: The account that is deleted or erased, with its row locked.
@@ -372,12 +373,12 @@ def delete_related_files_after_commit(user: RevelUser, kept: "KeptHoldings | Non
     files = [
         (f"{label}.{name}", file.storage, file.name)
         for label, rows, field_names in sources
-        for row in rows.only("pk", *field_names)
+        for row in rows.only("pk", *field_names).order_by("pk").select_for_update(of=("self",))
         for name in field_names
         if (file := getattr(row, name))
     ]
     if files:
-        transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
+        transaction.on_commit(_account_file_cleanup(str(user.pk), files), robust=True)
 
 
 def restore_access_after_failed_deletion(user_id: str, mark: datetime | None) -> bool:

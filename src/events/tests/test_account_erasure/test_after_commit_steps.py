@@ -59,10 +59,12 @@ def test_a_member_account_deletes_without_an_error(holder: RevelUser, public_eve
     OrganizationMember.objects.create(organization=public_event.organization, user=holder)
 
     # The API answers 200 also when the task fails, so the error log of the dispatch is the signal.
-    with patch("accounts.service.account.logger") as log:
+    # A step that fails on its own logs its error in common.utils.
+    with patch("accounts.service.account.logger") as log, patch("common.utils.logger") as step_log:
         delete_through_api(holder)
 
     log.error.assert_not_called()
+    step_log.error.assert_not_called()
     assert not RevelUser.objects.filter(pk=holder.pk).exists()
     assert not Notification.objects.filter(notification_type=NotificationType.MEMBERSHIP_REMOVED).exists()
 

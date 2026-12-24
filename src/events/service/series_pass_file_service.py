@@ -15,10 +15,13 @@ import hashlib
 import structlog
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.core.files.storage import default_storage
 
 from events.models import HeldSeriesPass
-from events.service.ticket_file_service import drop_stale_siblings, get_apple_pass_generator
+from events.service.ticket_file_service import (
+    delete_cached_files,
+    drop_stale_siblings,
+    get_apple_pass_generator,
+)
 from events.utils.pass_branding import get_pass_brand_colors
 
 logger = structlog.get_logger(__name__)
@@ -135,8 +138,8 @@ def _persist_and_update(
     Uses QuerySet.update() to bypass auto_now on updated_at.
 
     Note: concurrent requests may both generate and persist files. This is
-    a best-effort cache — the worst case is an orphaned file on disk,
-    cleaned up by the daily cleanup task.
+    a best-effort cache — the worst case is an orphaned file on disk.
+    When the row no longer exists, the new files are deleted again.
 
     Args:
         held_pass: The series pass to update.
@@ -170,14 +173,13 @@ def _persist_and_update(
             if content_hash != held_pass.file_content_hash:
                 old_files += drop_stale_siblings(held_pass, update_fields, pdf_bytes, pkpass_bytes)
             update_fields["file_content_hash"] = content_hash
-            HeldSeriesPass.objects.filter(pk=held_pass.pk).update(**update_fields)
-            held_pass.file_content_hash = content_hash
+            if HeldSeriesPass.objects.filter(pk=held_pass.pk).update(**update_fields):
+                held_pass.file_content_hash = content_hash
+            else:  # the row is gone, for example with a deleted account: the new files go too
+                old_files = [name for name in (held_pass.pdf_file.name, held_pass.pkpass_file.name) if name]
+                held_pass.pdf_file = held_pass.pkpass_file = None
 
-        # Phase 2: Clean up old files (best-effort, orphans cleaned by daily task)
-        for old_name in old_files:
-            try:
-                default_storage.delete(old_name)
-            except OSError:
-                logger.debug("could_not_delete_old_file", file_name=old_name, exc_info=True)
+        # Phase 2: Clean up old files (best-effort)
+        delete_cached_files(old_files)
     except OSError:
         logger.warning("failed_to_persist_cached_series_pass_files", held_pass_id=str(held_pass.id), exc_info=True)

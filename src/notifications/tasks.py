@@ -43,15 +43,13 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
     # Render title and body from template
     # CRITICAL: Activate recipient's language, not sender's or system default
     try:
-        from notifications.service.templates.registry import get_template
+        from notifications.service.templates.registry import get_template, render_title
 
         template = get_template(notification.notification_type)
 
         # Activate user's language for rendering
         with translation.override(user_language):
-            # A title built from a name (event, organization) can pass the column limit.
-            title_limit = Notification._meta.get_field("title").max_length
-            notification.title = template.get_in_app_title(notification)[:title_limit]
+            notification.title = render_title(notification)
             notification.body = template.get_in_app_body(notification)
 
         notification.save(update_fields=["title", "body", "updated_at"])

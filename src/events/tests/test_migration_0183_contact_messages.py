@@ -66,15 +66,18 @@ def test_a_message_without_an_account_gets_the_placeholder_and_keeps_its_text(
 
 
 def test_a_message_of_an_existing_account_stays(
-    organization: Organization, revel_user_factory: RevelUserFactory
+    organization: Organization, revel_user_factory: RevelUserFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Also when a message without an account, with the same address, changes in the same run."""
     sender = revel_user_factory.create_user(username=ADDRESS, email=ADDRESS, password="pw")
     message, notice = _message(organization, sender)
+    _message(organization, None)
     before = _state(message, notice)
 
     _migration.blank_sender_addresses(apps, None)
 
     assert _state(message, notice) == before
+    assert "Contact messages changed: 1, notifications changed: 1" in capsys.readouterr().out
 
 
 def test_the_name_is_in_the_language_of_the_recipient(organization: Organization) -> None:
