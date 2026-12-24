@@ -471,8 +471,9 @@ class OrganizationController(UserAwareController):
 
         Creates an OrganizationMember record, granting you member status. Members may have
         access to members-only events and resources. Returns the organization on success,
-        or 400 if the token is invalid/expired. A 400 with the eligibility body means the
-        organization requires a complete profile and yours is not complete.
+        or 400 if the token is invalid/expired. A 400 with the eligibility body means you
+        cannot join yet: your name needs verification by the organization, or it requires a complete profile
+        and yours is not complete. `next_step` says what to do.
         """
         if organization := organization_service.claim_invitation(self.user(), token):
             return 200, organization

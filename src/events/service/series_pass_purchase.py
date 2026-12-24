@@ -31,11 +31,11 @@ from events.models import (
     TicketTier,
 )
 from events.service import series_pass_event_checks, series_pass_service
-from events.service.blacklist_service import check_user_hard_blacklisted
 from events.service.event_manager import UserIsIneligibleError
 from events.service.series_pass_questionnaires import check_series_questionnaires
 from events.service.series_pass_service import SeriesPassQuote
 from events.utils.membership_access import is_eligible_member
+from events.utils.visibility import is_shut_out
 from notifications.signals.series_pass import send_series_pass_purchased
 from webhooks.service import org_events
 
@@ -83,7 +83,7 @@ class SeriesPassPurchaseService:
         return self.org.is_owner_or_staff(self.user)
 
     def _assert_purchasable_by_user(self) -> None:
-        if check_user_hard_blacklisted(self.user, self.org):
+        if is_shut_out(self.user, self.org):
             raise HttpError(403, str(_("You cannot purchase from this organization.")))
         if self.series_pass.purchasable_by == TicketTier.PurchasableBy.MEMBERS:
             if self._is_owner_or_staff:

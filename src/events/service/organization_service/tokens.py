@@ -26,9 +26,10 @@ from events.models import (
     OrganizationStaff,
     OrganizationToken,
 )
-from events.service import blacklist_service, member_register_service, permission_snapshot
-from events.service.membership_manager.gates import require_full_profile_to_join
+from events.service import member_register_service, permission_snapshot
+from events.service.membership_manager.gates import require_full_profile_to_join, require_name_check_to_join
 from events.service.organization_service.lifecycle import locked_owner_id
+from events.utils.visibility import is_shut_out
 
 # Canned messages for the organization-token guard exceptions. Co-located with
 # the service that raises them so the per-app exception handlers (and any caller)
@@ -293,12 +294,8 @@ def claim_invitation(user: RevelUser, token: str) -> Organization | None:
     if organization_token.max_uses and organization_token.uses >= organization_token.max_uses:
         return None
 
-    # A hard-blacklisted (banned) user must not be able to claim their way back in.
-    # The membership path is blocked implicitly by colliding with the BANNED member row,
-    # but OrganizationStaff has no status field, so a banned ex-staffer could otherwise
-    # re-claim a grants_staff_status token and regain staff (bypassing BlacklistGate).
-    # Guard both grant paths explicitly, mirroring request_membership.
-    if blacklist_service.check_user_hard_blacklisted(user, organization_token.organization):
+    # A banned or hard-blacklisted user claims nothing, neither membership nor staff status.
+    if is_shut_out(user, organization_token.organization):
         return None
 
     # Staff-status tokens and personal (staff-picked) invitations are never gated.
@@ -307,9 +304,9 @@ def claim_invitation(user: RevelUser, token: str) -> Organization | None:
         organization_token.grants_membership
         and not organization_token.grants_staff_status
         and organization_token.invitee_id is None
-        and organization_token.organization.requires_full_profile
         and not OrganizationMember.objects.filter(organization=organization_token.organization, user=user).exists()
     ):
+        require_name_check_to_join(user, organization_token.organization)
         require_full_profile_to_join(user, organization_token.organization)
 
     # Apply every grant the token carries. A token may grant both staff status and

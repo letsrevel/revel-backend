@@ -22,7 +22,7 @@ from events.models import (
     OrganizationQuestionnaire,
     WhitelistRequest,
 )
-from events.utils.membership_access import is_eligible_status
+from events.utils.membership_access import is_banned_status, is_eligible_status
 from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
 
 from .gates import ELIGIBILITY_GATES, AvailabilityGate, BaseEligibilityGate
@@ -352,8 +352,10 @@ class EligibilityService:
 
         org = self.event.organization
 
-        # Check hard blacklist (FK match or hard identifier match)
-        self.is_hard_blacklisted = check_user_hard_blacklisted(user, org)
+        # A BANNED membership counts like a hard blacklist entry (FK match or hard identifier match)
+        self.is_hard_blacklisted = is_banned_status(
+            self.membership_status_map.get(user.pk)
+        ) or check_user_hard_blacklisted(user, org)
 
         # If hard blacklisted, no need to check fuzzy matches
         if self.is_hard_blacklisted:

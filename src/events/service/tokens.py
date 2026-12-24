@@ -17,6 +17,7 @@ from events.models import Event, EventInvitation, EventToken, TicketTier
 from events.schema import EventTokenUpdateSchema
 from events.service.holder_visibility import is_known_holder_id
 from events.utils import get_invitation_message
+from events.utils.visibility import is_shut_out
 
 
 def foreign_tier_ids(event_id: UUID, tier_ids: t.Iterable[UUID]) -> list[UUID]:
@@ -231,12 +232,13 @@ def claim_invitation(user: RevelUser, token: str, greeting: str | None = None) -
 
     Returns:
         The EventInvitation (new, updated or unchanged), or None if the token is invalid, does not grant
-        invitations, or has reached max uses for a claim that would grant something.
+        invitations, or has reached max uses for a claim that would grant something, or if the user is banned or
+        hard-blacklisted in the organization (no use is spent).
     """
     # Lock the token row (only that row) so concurrent claims cannot exceed max_uses.
     event_token = (
         EventToken.objects.select_for_update(of=("self",))
-        .select_related("event")
+        .select_related("event__organization")
         .prefetch_related("ticket_tiers")
         .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()), pk=token)
         .first()
@@ -244,6 +246,8 @@ def claim_invitation(user: RevelUser, token: str, greeting: str | None = None) -
     if event_token is None:
         return None
     if not event_token.grants_invitation:
+        return None
+    if is_shut_out(user, event_token.event.organization):
         return None
     used_up = bool(event_token.max_uses) and event_token.uses >= event_token.max_uses
     # A waiver is granted only by a literal True, on the create and the merge path alike.
