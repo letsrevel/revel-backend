@@ -193,7 +193,7 @@ def expire_stripe_sessions_best_effort(session_ids: list[str], stripe_account_id
 def is_unfinished_checkout(status: str, expires_at: datetime, session_id: str | None, now: datetime) -> bool:
     """Whether a Payment is an unfinished checkout: PENDING, or FAILED with a Checkout session not yet expired.
 
-    The event-cancel sweep marks a pending checkout FAILED and leaves its session open, and a late payment is
+    The release of a cancelled event marks a pending checkout FAILED. Its session can stay open, and a late payment is
     refunded only while the Payment row exists.
     """
     if status == Payment.PaymentStatus.PENDING:
@@ -204,9 +204,9 @@ def is_unfinished_checkout(status: str, expires_at: datetime, session_id: str | 
 def _lock_unfinished_sessions(tickets: QuerySet[Ticket]) -> dict[str | None, set[str]]:
     """Lock all Payment rows of ``tickets`` (pk order) and return the open sessions of the unfinished ones.
 
-    Unfinished means PENDING, or FAILED with a session that has not expired yet: the event-cancel sweep marks
-    a pending checkout FAILED and leaves its session open (a late payment is then refunded, but only while the
-    row exists). The statuses are read under the lock.
+    Unfinished means PENDING, or FAILED with a session that has not expired yet: the release of a cancelled event
+    marks a pending checkout FAILED, and its session can stay open (a late payment is then refunded, but only while
+    the row exists). The statuses are read under the lock.
     """
     sessions_by_account: dict[str | None, set[str]] = defaultdict(set)
     locked = (

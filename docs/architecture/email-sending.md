@@ -156,7 +156,7 @@ email anyway, so the email delivery is marked failed and the in-app notification
 | `system_announcement` | Terms of service, privacy policy and platform-wide notices |
 
 `TRANSACTIONAL_TYPES` is a wider set: it also holds the opt-out-able `staff_*` alert types, the
-custom-domain owner types and `staff_payment_disputed`. Those skip the digest but are **not**
+custom-domain owner types, `staff_payment_disputed` and `staff_banned_buyer_paid`. Those skip the digest but are **not**
 mandatory. Mandatory types get the preferences-page `List-Unsubscribe` with no one-click header.
 
 !!! danger "`system_announcement` is never promotional"

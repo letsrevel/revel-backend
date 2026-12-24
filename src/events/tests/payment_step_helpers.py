@@ -14,7 +14,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import httpx
 import stripe
 from django.test import TestCase
 from django.test.client import Client
@@ -62,10 +61,8 @@ def _existing_session(session_id: str, **kwargs: t.Any) -> SimpleNamespace:
 
 @contextlib.contextmanager
 def fake_stripe() -> t.Iterator[FakeStripe]:
-    """Replace the Stripe calls of these flows and the outbound webhook request: nothing reaches the network."""
-    delivered = SimpleNamespace(status_code=200, headers=httpx.Headers(), body=b'{"status": 1}')
+    """Replace the Stripe calls of these flows: nothing reaches Stripe."""
     with (
-        patch("webhooks.service.delivery.safe_request", return_value=delivered),
         patch("stripe.checkout.Session.create", side_effect=_new_session) as create,
         patch("stripe.checkout.Session.retrieve", side_effect=_existing_session) as retrieve,
         patch("stripe.checkout.Session.expire") as expire,

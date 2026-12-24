@@ -709,6 +709,13 @@ key instead of replaying the error response Stripe caches per key for ~24 hours.
     design, not a gap. Pro-rata VAT on the *ticket* portion is still credited correctly (see
     [Credit Notes](#credit-notes)).
 
+### Event Cancelled Without Refunds
+
+Paid tickets do not change. Unpaid (`PENDING`) reservations are released by a background job, offline ones too: the
+ticket is cancelled, and its place and discount use go back. There is no new payment link. A payment that still arrives
+is refunded in full, as a [late payment](../engineering-notes.md). When the event is opened again, the released
+reservations do not come back.
+
 ### Bulk Event-Cancellation Sweep
 
 Cancelling an event with `refund_tickets=true` dispatches `events.refund_cancelled_event_tickets`, a

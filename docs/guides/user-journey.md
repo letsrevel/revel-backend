@@ -427,6 +427,12 @@ webhook confirms Stripe's side and never touches ticket status or capacity. See
     `Payment`/`Refund` rows via the `charge.refunded` or `refund.updated` webhook — but it never cancels the ticket or
     reclaims tier capacity. The organizer must cancel separately if that's the intent.
 
+#### Cancelling an Entire Event without Refunds
+
+Paid tickets stay as they are. Unpaid reservations, online and offline, are cancelled, and their places and discount
+uses go back. A buyer who has not paid gets no payment link, and a payment that still arrives is refunded. If the event
+is opened again, these buyers must book again.
+
 #### Cancelling an Entire Event with Refunds
 
 `PATCH /event-admin/{event_id}/update-status` accepts an opt-in `refund_tickets` flag, valid only
