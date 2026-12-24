@@ -1,15 +1,18 @@
-"""A members-only series pass gives a new ticket only to a holder who is an ACTIVE member at that moment."""
+"""New tickets of a members-only series pass: a holder who bought it as a member must be an ACTIVE member."""
 
 import typing as t
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 
 from accounts.models import RevelUser
 from events.models import (
+    Blacklist,
     Event,
     EventSeries,
     HeldSeriesPass,
+    MembershipRecord,
     Organization,
     OrganizationMember,
     OrganizationStaff,
@@ -229,3 +232,74 @@ def test_offline_confirmation_backfills_nothing_for_a_former_member(
     assert held_pass.status == HeldSeriesPass.HeldSeriesPassStatus.ACTIVE
     assert _statuses(held_pass) == [Ticket.TicketStatus.ACTIVE] * 2
     assert not _has_ticket(held_pass, event)
+
+
+@pytest.mark.parametrize("banned", [False, True])
+def test_holder_who_bought_a_public_pass_as_a_non_member_keeps_getting_tickets(
+    organization: Organization,
+    event_series: EventSeries,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+    banned: bool,
+) -> None:
+    organization.visibility = Organization.Visibility.PUBLIC
+    organization.save(update_fields=["visibility"])
+    series_pass = _make_pass(event_series, purchasable_by=TicketTier.PurchasableBy.PUBLIC)
+    held_pass = _buy(series_pass, nonmember_user)
+    response = call(
+        client_for(organization.owner),
+        "PATCH",
+        "update_series_pass",
+        {"purchasable_by": "members"},
+        series_id=event_series.pk,
+        pass_id=series_pass.pk,
+    )
+    assert response.status_code == 200, response.content
+    if banned:
+        Blacklist.objects.create(organization=organization, user=nonmember_user, created_by=organization.owner)
+
+    event = _link_new_event(series_pass, django_capture_on_commit_callbacks)
+
+    assert _has_ticket(held_pass, event) is not banned
+
+
+@pytest.mark.parametrize(
+    ("record", "gets_ticket"),
+    [
+        ("open", False),
+        ("ended after the purchase", False),
+        ("ended before the purchase", True),
+        ("started after the purchase", True),
+        ("day membership", True),
+        ("missing", True),
+    ],
+)
+def test_the_register_decides_whether_the_holder_bought_as_a_member(
+    organization: Organization,
+    event_series: EventSeries,
+    member: OrganizationMember,
+    django_capture_on_commit_callbacks: t.Any,
+    record: str,
+    gets_ticket: bool,
+) -> None:
+    series_pass = _make_pass(event_series)
+    held_pass = _buy(series_pass, member.user)
+    _stop_membership(organization, member.user, "cancelled")
+    bought, day = held_pass.created_at, timedelta(days=1)
+    changes: dict[str, dict[str, t.Any]] = {
+        "open": {"valid_from": bought - day, "valid_until": None},
+        "ended after the purchase": {"valid_from": bought - day, "valid_until": bought + day},
+        "ended before the purchase": {"valid_from": bought - 2 * day, "valid_until": bought - day},
+        "started after the purchase": {"valid_from": bought + day, "valid_until": None},
+        "day membership": {"kind": MembershipRecord.Kind.TEMPORARY, "valid_from": bought - day},
+    }
+    records = MembershipRecord.objects.filter(organization=organization, user=member.user)
+    assert records.count() == 1
+    if record == "missing":
+        records.delete()
+    else:
+        records.update(**changes[record])
+
+    event = _link_new_event(series_pass, django_capture_on_commit_callbacks)
+
+    assert _has_ticket(held_pass, event) is gets_ticket

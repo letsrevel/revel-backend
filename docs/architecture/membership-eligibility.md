@@ -118,7 +118,7 @@ The organization must be visible to the user via `Organization.objects.for_user(
 
 Mirrors the event pipeline's blacklist semantics:
 
-1. **Hard block**: definitively blacklisted (FK or hard identifier match). Blocks with reason `BLACKLISTED`, no `next_step`, no recourse.
+1. **Hard block**: definitively blacklisted (FK or hard identifier match). Blocks with reason `BLACKLISTED`, no `next_step`, no recourse. The event gate also hard-blocks a BANNED member; here `OrgVisibilityGate` blocks that person first.
 2. **Soft block (fuzzy name match)**: routes through the whitelist verification flow:
     - Already **whitelisted** → gate passes.
     - Whitelist request **pending** → blocks with `next_step=WAIT_FOR_WHITELIST_APPROVAL` (recoverable — the application row stays `PENDING`).

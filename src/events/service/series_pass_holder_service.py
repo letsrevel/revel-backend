@@ -15,7 +15,6 @@ from ninja.errors import HttpError
 
 from common.utils import on_commit_independent
 from events.models import (
-    Event,
     EventWaitList,
     HeldSeriesPass,
     SeriesPassTierLink,
@@ -138,22 +137,6 @@ def rebuild_attendee_visibility(event_ids: t.Iterable[UUID | str]) -> None:
         )
 
 
-def _is_refused_holder(held_pass: HeldSeriesPass, event: Event) -> bool:
-    """Whether the holder gets no new ticket: blacklisted, or not a member on a members-only pass (logged).
-
-    Both rules are read at grant time and are organization-wide, so any one covered event answers. They are
-    lock-free, so the caller runs this before the contended tier locks.
-    ponytail: one EligibilityService per call; no cheaper blacklist-only entry point exists yet.
-    """
-    if series_pass_event_checks.is_blocked_by_blacklist(held_pass.user, event):
-        logger.info("series_pass_backfill_skipped_blacklisted_holder", held_pass_id=str(held_pass.id))
-        return True
-    if series_pass_event_checks.lacks_required_membership(held_pass.series_pass, held_pass.user, event):
-        logger.info("series_pass_backfill_skipped_non_member_holder", held_pass_id=str(held_pass.id))
-        return True
-    return False
-
-
 def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     """Grant tickets for covered future events the pass missed while PENDING (CANCELLED and DRAFT events skipped).
 
@@ -194,7 +177,8 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     )
     if not missing_links:
         return []
-    if _is_refused_holder(held_pass, missing_links[0].event):
+    if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, missing_links[0].event):
+        logger.info(f"series_pass_backfill_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
         return []
     # Lock the mapped tiers in pk order (deadlock discipline, mirrors
     # SeriesPassPurchaseService.purchase and the extension task).

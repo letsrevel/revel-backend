@@ -220,7 +220,7 @@ The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free 
 
 ### After a ban
 
-A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. If this step fails, it is logged as `waitlist_shut_out_removal_failed`, and the run still skips the person.
+A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. If this step fails, it is logged as `waitlist_shut_out_removal_failed`, and the run still skips the person. A deleted entry no longer makes the person a known holder of the organization (ADR-0020), and a later account deletion then keeps only the email on the blacklist entry.
 
 ### Key invariants
 
@@ -362,7 +362,7 @@ Templates live under `notifications/templates/notifications/{email,in_app,telegr
 
 Both `create_admin_offer` and `reactivate_admin_offer` (in `waitlist_service.py`) lock the Event row first, recompute `attendee_count + non-cutoff PENDING`, and raise `ValueError("capacity")` if creating/reactivating would breach `effective_capacity`. The controller maps this to **HTTP 409 Conflict** with a hint to revoke an existing pending offer.
 
-Both refuse a person who is BANNED or hard-blacklisted in the organization with **HTTP 400**.
+Both refuse a person who cannot attend ([same filter as the run](#who-is-selected)) with **HTTP 400**.
 
 The unique partial constraint (`unique_pending_waitlist_offer`) is enforced at the database layer. If another writer lands a PENDING offer for the same `(event, user)` between the controller's existence check and the save, the `IntegrityError` is mapped to **HTTP 409 Conflict**.
 

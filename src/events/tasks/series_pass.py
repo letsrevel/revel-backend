@@ -190,16 +190,8 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         pending_links = [link for link in links if link.event_id not in ticketed_event_ids]
         if not pending_links:
             return []
-        # The holder's current blacklist status (the purchase's rule, owners/staff exempt). Org-wide and
-        # lock-free, so it runs before the contended tier locks. ponytail: one EligibilityService per holder.
-        if series_pass_event_checks.is_blocked_by_blacklist(held_pass.user, pending_links[0].event):
-            logger.info("series_pass_extension_skipped_blacklisted_holder", held_pass_id=str(held_pass.id))
-            skipped.extend((held_pass.id, link.event_id) for link in pending_links)
-            return []
-        if series_pass_event_checks.lacks_required_membership(
-            held_pass.series_pass, held_pass.user, pending_links[0].event
-        ):
-            logger.info("series_pass_extension_skipped_non_member_holder", held_pass_id=str(held_pass.id))
+        if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, pending_links[0].event):
+            logger.info(f"series_pass_extension_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
             skipped.extend((held_pass.id, link.event_id) for link in pending_links)
             return []
         grantable = _lock_tiers_and_drop_full(held_pass.id, pending_links, skipped)

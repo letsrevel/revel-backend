@@ -99,7 +99,7 @@ def test_ban_moves_the_place_to_the_next_person(
 
     assert not EventWaitList.objects.filter(user=nonmember_user).exists()
     assert WaitlistOffer.objects.get(user=nonmember_user).status == OfferStatus.EXPIRED
-    process_waitlist_for_event(event.pk)
+    # The commit callbacks of the ban ran the waitlist: nothing else has to start it.
     assert _offered(event) == {public_user.pk}
     response = call(client_for(public_user), "POST", "rsvp_event", event_id=event.pk, answer="yes")
     assert response.status_code == 200, response.content
@@ -314,19 +314,35 @@ def test_spot_available_notice_goes_only_to_people_who_can_attend(
 
 
 @pytest.mark.parametrize("route", ["create", "reactivate"])
-def test_staff_cannot_offer_a_place_to_a_banned_person(
-    organization: Organization, organization_owner_user: RevelUser, nonmember_user: RevelUser, route: str
+@pytest.mark.parametrize(
+    ("event_type", "status", "invited", "detail"),
+    [
+        (Event.EventType.PUBLIC, MemberStatus.BANNED, True, "This person is banned by the organization."),
+        (Event.EventType.MEMBERS_ONLY, MemberStatus.PAUSED, False, "Only members are allowed."),
+        (Event.EventType.PRIVATE, MemberStatus.ACTIVE, False, "Requires invitation."),
+        (Event.EventType.MEMBERS_ONLY, MemberStatus.ACTIVE, False, None),
+        (Event.EventType.MEMBERS_ONLY, MemberStatus.PAUSED, True, None),
+        (Event.EventType.PRIVATE, MemberStatus.CANCELLED, True, None),
+    ],
+)
+def test_staff_can_offer_a_place_only_to_a_person_who_can_attend(
+    organization: Organization,
+    organization_owner_user: RevelUser,
+    nonmember_user: RevelUser,
+    route: str,
+    event_type: str,
+    status: str,
+    invited: bool,
+    detail: str | None,
 ) -> None:
-    event = _waitlist_event(organization)
+    event = _waitlist_event(organization, event_type=event_type)
     entry = EventWaitList.objects.create(event=event, user=nonmember_user)
     offer = WaitlistOffer.objects.create(
-        event=event,
-        user=nonmember_user,
-        status=OfferStatus.EXPIRED,
-        expires_at=timezone.now(),
-        batch_id=event.pk,
+        event=event, user=nonmember_user, status=OfferStatus.EXPIRED, expires_at=timezone.now(), batch_id=event.pk
     )
-    OrganizationMember.objects.create(organization=organization, user=nonmember_user, status=MemberStatus.BANNED)
+    OrganizationMember.objects.create(organization=organization, user=nonmember_user, status=status)
+    if invited:
+        EventInvitation.objects.create(event=event, user=nonmember_user, waives_membership_required=True)
     owner = client_for(organization_owner_user)
 
     if route == "create":
@@ -334,6 +350,10 @@ def test_staff_cannot_offer_a_place_to_a_banned_person(
     else:
         response = call(owner, "POST", "reactivate_waitlist_offer", event_id=event.pk, offer_id=offer.pk)
 
+    if detail is None:
+        assert response.status_code in (200, 201), response.content
+        assert _offered(event) == {nonmember_user.pk}
+        return
     assert response.status_code == 400
-    assert response.json()["detail"] == "This person is banned by the organization."
+    assert response.json()["detail"] == detail
     assert _offered(event) == set()

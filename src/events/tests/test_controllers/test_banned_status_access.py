@@ -9,6 +9,7 @@ from django.urls import reverse
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from conftest import RevelUserFactory
 from events.models import (
     Blacklist,
     EventInvitation,
@@ -28,6 +29,7 @@ from events.models import (
     TicketTier,
     WhitelistRequest,
 )
+from events.service.guest import claim_invitation_link
 from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.tests.access_helpers import (
     call,
@@ -159,7 +161,7 @@ def test_event_link_is_refused_and_keeps_its_use(
 
 
 def test_guest_event_link_is_refused_and_keeps_its_use(
-    organization: Organization, organization_owner_user: RevelUser
+    organization: Organization, organization_owner_user: RevelUser, revel_user_factory: RevelUserFactory
 ) -> None:
     event = make_event(organization, event_type="private", can_attend_without_login=True)
     token = EventToken.objects.create(event=event, issuer=organization_owner_user, grants_invitation=True, max_uses=1)
@@ -175,6 +177,9 @@ def test_guest_event_link_is_refused_and_keeps_its_use(
     )
 
     _assert_blacklisted(response)
+    # The refused request rolls back whatever it wrote, so check the claim step on its own too.
+    guest = revel_user_factory(email="g@example.com", guest=True)
+    claim_invitation_link(guest, event, token)
     token.refresh_from_db()
     assert token.uses == 0
     assert not EventInvitation.objects.exists()

@@ -218,10 +218,21 @@ def _clear_shut_out_from_waitlists(organization: Organization) -> None:
         enqueue_waitlist_processing(event_id)
 
 
-def _refuse_shut_out(event: Event, user_id: uuid.UUID) -> None:
-    """Refuse a staff-made offer for a person who is shut out of the organization."""
+def _refuse_unable_to_attend(event: Event, user_id: uuid.UUID) -> None:
+    """Refuse a staff-made offer for a person who cannot use it: the next run would withdraw it.
+
+    The caller holds the Event row lock. The person is on the waitlist or already has an offer.
+    """
+    from events.service.event_manager.enums import Reasons  # lazy: event_manager imports this module
+
     if shut_out_user_ids(event.organization, [user_id]):
         raise HttpError(400, str(_("This person is banned by the organization.")))
+    entries = EventWaitList.objects.filter(event=event, user_id=user_id)
+    offers = WaitlistOffer.objects.filter(event=event, user_id=user_id)
+    if able_to_attend(entries, event).exists() or able_to_attend(offers, event).exists():
+        return
+    reason = Reasons.REQUIRES_INVITATION if event.event_type == Event.EventType.PRIVATE else Reasons.MEMBERS_ONLY
+    raise HttpError(400, str(_(reason)))
 
 
 def _count_attendees_and_pending(event: Event, *, count_tickets: bool | None = None) -> tuple[int, int]:
@@ -276,10 +287,10 @@ def create_admin_offer(
     offers), and rejects if no room. Raises ``ValueError("capacity")`` if
     the event is already at capacity, or ``IntegrityError`` (propagated from
     the unique constraint) if the user already has a PENDING offer. Raises
-    ``HttpError`` 400 if the user is shut out of the organization.
+    ``HttpError`` 400 if the user cannot attend (``able_to_attend``).
     """
     event = get_object_or_404(Event.objects.select_for_update(), pk=event_id)
-    _refuse_shut_out(event, user_id)
+    _refuse_unable_to_attend(event, user_id)
 
     if event.effective_capacity > 0:
         attendee_count, pending = _count_attendees_and_pending(event)
@@ -311,12 +322,12 @@ def reactivate_admin_offer(
     current status is EXPIRED or REVOKED before invoking this function.
     Raises ``ValueError("capacity")`` when the event has no room, or
     ``IntegrityError`` if another PENDING offer for the same (event, user)
-    lands between the check and save. Raises ``HttpError`` 400 if the user is
-    shut out of the organization.
+    lands between the check and save. Raises ``HttpError`` 400 if the user
+    cannot attend (``able_to_attend``).
     """
     event = get_object_or_404(Event.objects.select_for_update(), pk=event_id)
     offer = get_object_or_404(WaitlistOffer.objects.select_for_update(), pk=offer_id, event_id=event_id)
-    _refuse_shut_out(event, offer.user_id)
+    _refuse_unable_to_attend(event, offer.user_id)
 
     if event.effective_capacity > 0:
         attendee_count, pending = _count_attendees_and_pending(event)

@@ -13,7 +13,7 @@ ticket purchase applies to each of those events:
   (``event_seats_available``), except that the buyer's own pending waitlist offer counts like
   anyone else's (the pass flows never claim it).
 - The backfill and extension also apply the ``MEMBERS`` rule of the pass when they issue a ticket: the
-  holder must be an ACTIVE member at that moment (``lacks_required_membership``).
+  holder who bought it as a member must be an ACTIVE member at that moment (``lacks_required_membership``).
 - Owners and staff are exempt from the blacklist and membership checks in the backfill and extension too.
 
 Lock order for every writer that uses these helpers: pass row, then tiers pk-ordered, then
@@ -25,7 +25,7 @@ from datetime import datetime
 from uuid import UUID
 
 from accounts.models import RevelUser
-from events.models import Event, SeriesPass, TicketTier
+from events.models import Event, HeldSeriesPass, MembershipRecord, TicketTier
 from events.service.batch_ticket_service.capacity import event_seats_available
 from events.service.event_manager import EventUserEligibility, UserIsIneligibleError
 from events.service.event_manager.gates import BlacklistGate, EventStatusGate, FullProfileGate
@@ -69,17 +69,41 @@ def is_blocked_by_blacklist(user: RevelUser, event: Event) -> bool:
     return EligibilityService(user, event).check_gates((BlacklistGate,)) is not None
 
 
-def lacks_required_membership(series_pass: SeriesPass, user: RevelUser, event: Event) -> bool:
-    """Whether ``series_pass`` is for members only and ``user`` is not an ACTIVE member.
+def lacks_required_membership(held_pass: HeldSeriesPass, event: Event) -> bool:
+    """Whether the pass is for members only and its holder bought it as a member but is not an ACTIVE member now.
 
-    The membership is organization-wide, so any one covered event answers for all of them.
-    Owners and staff are exempt, as in the purchase. Other passes run no query.
+    The membership is organization-wide, so any one covered event answers for all of them. Owners and staff are
+    exempt, as in the purchase. The rule of a pass can change after a sale, so it does not apply to a holder for whom
+    the member register shows no standard membership at the time of the purchase. Other passes run no query.
     """
-    if series_pass.purchasable_by != TicketTier.PurchasableBy.MEMBERS:
+    if held_pass.series_pass.purchasable_by != TicketTier.PurchasableBy.MEMBERS:
         return False
-    if is_eligible_member(user, event.organization_id):
+    if is_eligible_member(held_pass.user, event.organization_id):
         return False
-    return not event.organization.is_owner_or_staff(user)
+    if event.organization.is_owner_or_staff(held_pass.user):
+        return False
+    return (
+        MembershipRecord.objects.active_on(held_pass.created_at)
+        .filter(
+            organization_id=event.organization_id,
+            user_id=held_pass.user_id,
+            kind=MembershipRecord.Kind.STANDARD,
+        )
+        .exists()
+    )
+
+
+def refuses_new_tickets(held_pass: HeldSeriesPass, event: Event) -> t.Literal["blacklisted", "non_member"] | None:
+    """Why the holder gets no new ticket now, or None. The one rule of the extension, the sweep and the backfill.
+
+    Organization-wide and lock-free, so callers run it before the contended tier locks, with any covered event.
+    ponytail: one EligibilityService per call; no cheaper blacklist-only entry point exists yet.
+    """
+    if is_blocked_by_blacklist(held_pass.user, event):
+        return "blacklisted"
+    if lacks_required_membership(held_pass, event):
+        return "non_member"
+    return None
 
 
 # A covered event in these statuses gives a holder no ticket (#1494, #1645). A DRAFT event gets the ticket from the

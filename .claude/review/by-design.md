@@ -83,7 +83,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: issue #1453; maintainer decision 2026-12-17.
 
 ## Blacklist entries kept after an account is deleted
-- behaviour: when an account is deleted or erased, its blacklist entries stay as unlinked entries with their identifiers and the identifiers that the account had at that time (phone number and Telegram username only for a known holder of the organization). This keeps the ban only. It applies no new consequences to other accounts that match those identifiers, because enforcement checks them at the gates.
+- behaviour: when an account is deleted or erased, its blacklist entries stay as unlinked entries with their identifiers and the identifiers that the account had at that time (phone number and Telegram username only for a known holder of the organization). This keeps the ban only. It applies no new consequences to other accounts that match those identifiers, because enforcement checks them at the gates. A ban deletes the waitlist entries of the person, so a person whose only own act was a waitlist entry is not a known holder after it (decision 2026-12-24: the phone number and Telegram username are not copied at the ban).
 - boundary: losing an identifier, showing staff a phone number or Telegram username of an account that was not a known holder, or a deletion that fails because of a concurrent entry, is a valid finding.
 - reference: maintainer decision.
 
@@ -145,7 +145,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## Series pass sweep and waitlist offers share the free seats
 - behaviour: the reconcile sweep (`events.reconcile_series_pass_tickets`, every 15 minutes) issues a missing ticket to an ACTIVE pass holder when a seat is free, also when that seat became free after a cancellation and the waitlist has people on it. The sweep and `process_waitlist_for_event` count the same free seats, and the one that runs first gets the seat. There is no fixed priority: a holder can get a freed seat before a waitlist offer exists for it, and a waitlist offer that is created first holds the seat and the sweep then skips the holder.
-- boundary: the sweep checks tier and event capacity under the locks (pending waitlist offers count as taken seats), the holder's blacklist or BANNED status and, for a members pass, the holder's ACTIVE membership (owners and staff exempt), and it never issues a ticket again that the organizer cancelled. A sweep that takes a seat that a pending waitlist offer holds, or that goes over capacity, is a valid finding.
+- boundary: the sweep checks tier and event capacity under the locks (pending waitlist offers count as taken seats), the holder's blacklist or BANNED status and, for a members pass whose holder was a member at the purchase, the holder's ACTIVE membership (owners and staff exempt), and it never issues a ticket again that the organizer cancelled. A sweep that takes a seat that a pending waitlist offer holds, or that goes over capacity, is a valid finding.
 - reference: owner decision 2026-11-26 (#1536, PR #1567).
 
 ## A broken cross-field rule blocks every save of the row
