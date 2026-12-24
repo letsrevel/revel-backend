@@ -27,6 +27,7 @@ import enum
 import io
 import json
 import typing as t
+import unicodedata
 import zipfile
 from uuid import UUID, uuid4
 
@@ -203,7 +204,19 @@ def _serialize_owned_organizations(user: RevelUser) -> list[dict[str, t.Any]]:
 
 
 def _normalized_name(name: str) -> str:
-    return " ".join(name.split()).casefold()
+    return unicodedata.normalize("NFC", " ".join(name.split()).casefold())
+
+
+def _is_other_name(name: str, user: RevelUser) -> bool:
+    """Whether a typed name is filled in and is not one of the user's own names or addresses.
+
+    The match is exact (apart from case, spacing and Unicode form): when in doubt, the name is another person's.
+    """
+    if not name:
+        return False
+    own = (user.preferred_name, user.get_full_name(), user.get_display_name(), user.username, user.email)
+    # Cut to the column width: a register row stores at most 255 characters of an own name.
+    return _normalized_name(name) not in {_normalized_name(value[:255]) for value in own}
 
 
 def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
@@ -211,13 +224,39 @@ def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
 
     A buyer types a name for each ticket, so it can be the name of another person.
     """
-    names = (user.preferred_name, user.get_full_name(), user.get_display_name(), user.username)
-    own_names = {_normalized_name(name) for name in names}
     rows = []
     for ticket in user.tickets.all():
         row = _dump(ticket)
-        if _normalized_name(ticket.guest_name) not in own_names:
+        if _is_other_name(ticket.guest_name, user):
             del row["guest_name"]
+        rows.append(row)
+    return rows
+
+
+def _serialize_membership_records(user: RevelUser) -> list[dict[str, t.Any]]:
+    """The organization-kept register rows about the user, without the staff actor or internal ids.
+
+    A row from a ticket copies the ticket's guest name, so the same own-name rule applies to it. On every other
+    row, ``full_name`` is the account's own name or text that staff wrote about the user, and it stays.
+    """
+    rows = []
+    for record in user.membership_records.all():
+        row = _dump(record, exclude=("created_by", "invite_token", "duplicate_claimant"))
+        if record.source == record.Source.TICKET and _is_other_name(record.full_name, user):
+            del row["full_name"]
+        rows.append(row)
+    return rows
+
+
+def _serialize_skipped_fiscal_documents(user: RevelUser) -> list[dict[str, t.Any]]:
+    """The buyer's skipped invoices and credit notes, without the line descriptions.
+
+    A description ends with the guest name of the ticket, and no document with that line was issued to the user.
+    """
+    rows = []
+    for document in user.skipped_fiscal_documents.all():
+        row = _dump(document, exclude=("resolved_by", "payments", "refunds"))
+        row["line_items"] = [{k: v for k, v in line.items() if k != "description"} for line in document.line_items]
         rows.append(row)
     return rows
 
@@ -554,7 +593,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "organization_follows": ExportRule(include=True),
     "organization_memberships": ExportRule(include=True),
     # The org-kept register rows about the user (#1318); ``created_by`` is the staff actor.
-    "membership_records": ExportRule(include=True, exclude_fields=("created_by", "invite_token", "duplicate_claimant")),
+    "membership_records": ExportRule(include=True, serializer=_serialize_membership_records),
     "organization_staff_memberships": ExportRule(include=True),
     "eventwaitlist_set": ExportRule(include=True),
     "waitlist_offers": ExportRule(include=True),
@@ -573,7 +612,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "attendee_invoices": ExportRule(include=True),
     # The buyer's own skipped invoice/credit-note snapshot (#1091). ``resolved_by`` is the
     # organizer who resolved it (third party); the M2M payments/refunds are exported on their own.
-    "skipped_fiscal_documents": ExportRule(include=True, exclude_fields=("resolved_by", "payments", "refunds")),
+    "skipped_fiscal_documents": ExportRule(include=True, serializer=_serialize_skipped_fiscal_documents),
     "sent_contact_messages": ExportRule(include=True),
     "general_preferences": ExportRule(include=True),
     "potluck_items": ExportRule(include=True, serializer=_serialize_claimed_potluck_items),

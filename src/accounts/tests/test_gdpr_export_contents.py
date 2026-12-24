@@ -20,10 +20,12 @@ from conftest import RevelUserFactory
 from events.models import (
     Blacklist,
     Event,
+    MembershipRecord,
     Organization,
     OrganizationOwnershipTransfer,
     OwnershipTransferStatus,
     PotluckItem,
+    SkippedFiscalDocument,
     Ticket,
     TicketTier,
     WhitelistRequest,
@@ -176,3 +178,85 @@ def test_given_ownership_transfer_leaves_out_the_other_address(
     assert "recipient_email" not in row
     assert other.email not in raw
     assert str(other.id) not in raw
+
+
+@pytest.mark.parametrize(
+    ("profile_name", "guest_name"),
+    [
+        ("Countess Ada", "subject@example.com"),
+        ("Jos\u00e9 Lovelace", "Jose\u0301 Lovelace"),
+        ("Countess Ada", ""),
+    ],
+    ids=["email-differs-from-username", "decomposed-accent", "blank"],
+)
+def test_ticket_keeps_own_address_accented_name_and_blank_value(
+    export_via_api: Export, subject: RevelUser, event: Event, profile_name: str, guest_name: str
+) -> None:
+    subject.username = "ada-l"
+    subject.preferred_name = profile_name
+    subject.save()
+    tier = TicketTier.objects.create(event=event, name="General")
+    Ticket.objects.create(event=event, user=subject, tier=tier, guest_name=guest_name)
+
+    data, _ = export_via_api(subject)
+
+    (row,) = data["tickets"]
+    assert row["guest_name"] == guest_name
+
+
+@pytest.mark.parametrize(
+    ("source", "full_name", "kept"),
+    [
+        (MembershipRecord.Source.TICKET, "Marker Otherperson", False),
+        (MembershipRecord.Source.TICKET, "ada lovelace", True),
+        (MembershipRecord.Source.TICKET, "subject@example.com", True),
+        (MembershipRecord.Source.MANUAL, "Ada King, staff spelling", True),
+    ],
+)
+def test_register_entry_from_a_ticket_keeps_only_an_own_name(
+    export_via_api: Export,
+    subject: RevelUser,
+    organization: Organization,
+    source: MembershipRecord.Source,
+    full_name: str,
+    kept: bool,
+) -> None:
+    record = MembershipRecord.objects.create(
+        organization=organization, user=subject, full_name=full_name, source=source, valid_from=timezone.now()
+    )
+
+    data, raw = export_via_api(subject)
+
+    (row,) = data["membership_records"]
+    assert row["id"] == str(record.id)
+    assert row.get("full_name") == (full_name if kept else None)
+    assert {"created_by", "invite_token", "duplicate_claimant"}.isdisjoint(row)
+    assert "Marker Otherperson" not in raw
+
+
+def test_skipped_fiscal_document_lines_leave_out_the_description(
+    export_via_api: Export, subject: RevelUser, organization: Organization
+) -> None:
+    document = SkippedFiscalDocument.objects.create(
+        kind=SkippedFiscalDocument.Kind.INVOICE,
+        reason_code=SkippedFiscalDocument.ReasonCode.B2B_E_INVOICING,
+        policy_country="BE",
+        reason="Peppol",
+        organization=organization,
+        user=subject,
+        stripe_session_id="cs_skip",
+        currency="EUR",
+        total_gross="12.00",
+        total_net="10.00",
+        total_vat="2.00",
+        line_items=[
+            {"description": "Export Event — General — Marker Otherperson", "quantity": 1, "unit_price_gross": "12.00"}
+        ],
+    )
+
+    data, raw = export_via_api(subject)
+
+    (row,) = data["skipped_fiscal_documents"]
+    assert row["id"] == str(document.id)
+    assert row["line_items"] == [{"quantity": 1, "unit_price_gross": "12.00"}]
+    assert "Marker Otherperson" not in raw
