@@ -18,7 +18,7 @@ from .invitation import (
     EventToken,
     PendingEventInvitation,
 )
-from .invoice import PlatformFeeCreditNote, PlatformFeeInvoice
+from .invoice import PlatformFeeCreditNote, PlatformFeeInvoice, PlatformFeeRecord
 from .membership import (
     MembershipRequestStatus,
     MembershipTier,
@@ -180,6 +180,7 @@ __all__ = [
     "PermissionsSchema",
     "PlatformFeeCreditNote",
     "PlatformFeeInvoice",
+    "PlatformFeeRecord",
     "PotluckItem",
     # Venues
     "PriceCategory",

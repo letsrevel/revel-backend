@@ -462,20 +462,20 @@ class TestSubscriptionPlatformFeeInvoicing:
         assert invoices[0].total_subscription_payments == 1
         assert invoices[0].total_subscription_revenue == Decimal("10.00")
 
-    def test_non_succeeded_membership_payments_excluded(
+    def test_uncollected_membership_payments_excluded(
         self,
         mock_html_cls: MagicMock,
         org: Organization,
         make_subscription: t.Callable[[], MembershipSubscription],
         site_settings: SiteSettings,
     ) -> None:
-        """Refunded / failed / pending membership payments produce no invoice."""
+        """Failed / pending / voided membership payments produce no invoice."""
         mock_html_cls.return_value.write_pdf.return_value = None
         created_at = timezone.make_aware(datetime(2027, 7, 10, 12, 0))
         for status in (
-            MembershipPayment.PaymentStatus.REFUNDED,
             MembershipPayment.PaymentStatus.FAILED,
             MembershipPayment.PaymentStatus.PENDING,
+            MembershipPayment.PaymentStatus.VOIDED,
         ):
             _create_membership_payment(
                 subscription=make_subscription(),
@@ -485,6 +485,33 @@ class TestSubscriptionPlatformFeeInvoicing:
             )
 
         assert generate_invoices_for_period(date(2027, 7, 1), date(2027, 7, 31)) == []
+
+    @pytest.mark.parametrize("status", ["succeeded", "refunded"])
+    def test_membership_payment_without_a_payment_intent_counts(
+        self,
+        mock_html_cls: MagicMock,
+        org: Organization,
+        make_subscription: t.Callable[[], MembershipSubscription],
+        site_settings: SiteSettings,
+        status: str,
+    ) -> None:
+        """A paid Stripe invoice is enough, also after a refund: the payment intent can be unknown."""
+        mock_html_cls.return_value.write_pdf.return_value = None
+        payment = _create_membership_payment(
+            subscription=make_subscription(),
+            created_at=timezone.make_aware(datetime(2027, 7, 10, 12, 0)),
+            amount=Decimal("23.60"),
+            platform_fee=Decimal("2.37"),
+            status=status,
+        )
+        MembershipPayment.objects.filter(pk=payment.pk).update(stripe_invoice_id="in_no_intent")
+        assert payment.stripe_payment_intent_id == ""
+
+        (invoice,) = generate_invoices_for_period(date(2027, 7, 1), date(2027, 7, 31))
+
+        assert invoice.fee_gross == Decimal("2.37")
+        assert invoice.total_subscription_payments == 1
+        assert invoice.total_subscription_revenue == Decimal("23.60")
 
     def test_subscription_payments_outside_period_excluded(
         self,
@@ -729,7 +756,8 @@ class TestPlatformFeeInvoiceLineRows:
         assert invoice.pdf_file
         assert invoice.currency == "USD"
 
-    def test_regenerated_pdf_still_reconciles_after_a_refund(
+    @pytest.mark.parametrize("change", ["refunded", "removed"])
+    def test_regenerated_pdf_still_reconciles_after_a_payment_changes(
         self,
         mock_html_cls: MagicMock,
         org: Organization,
@@ -738,13 +766,13 @@ class TestPlatformFeeInvoiceLineRows:
         buyer: RevelUser,
         make_subscription: t.Callable[[], MembershipSubscription],
         site_settings: SiteSettings,
+        change: str,
     ) -> None:
-        """A post-issuance refund must not desync a regenerated PDF from its own subtotal.
+        """A change after the issue must not desync a regenerated PDF from its own subtotal.
 
-        Refunds flip contributing payments out of SUCCEEDED after the invoice was
-        filed (the platform fee itself is settled by a credit note, not by
-        rewriting the invoice), so the recomputed split is rescaled onto the
-        persisted ``fee_net`` — the rows always add up to the printed subtotal.
+        A refund keeps the split exact, because the fee still counts. When a payment is
+        gone, the split is rescaled onto the persisted ``fee_net``, so the rows always
+        add up to the printed subtotal.
         """
         mock_html_cls.return_value.write_pdf.return_value = None
         created_at = timezone.make_aware(datetime(2028, 5, 10, 12, 0))
@@ -766,8 +794,12 @@ class TestPlatformFeeInvoiceLineRows:
         invoice = generate_invoices_for_period(date(2028, 5, 1), date(2028, 5, 31))[0]
         assert invoice.fee_net == Decimal("2.87")
 
-        # The ticket is refunded after the invoice was issued.
-        Payment.objects.filter(pk=ticket_payment.pk).update(status=Payment.PaymentStatus.REFUNDED)
+        if change == "refunded":
+            Payment.objects.filter(pk=ticket_payment.pk).update(
+                status=Payment.PaymentStatus.REFUNDED, stripe_payment_intent_id="pi_refunded_later"
+            )
+        else:
+            ticket_payment.delete()
 
         # Recovery sweep (#616): the PDF went missing and is rebuilt from the row alone.
         invoice.pdf_file.delete(save=True)
@@ -776,3 +808,5 @@ class TestPlatformFeeInvoiceLineRows:
         rows = _rendered_line_rows(mock_html_cls)
         assert len(rows) == 2
         assert _row_amount(rows[0]) + _row_amount(rows[1]) == invoice.fee_net
+        if change == "refunded":
+            assert [_row_amount(row) for row in rows] == [Decimal("2.05"), Decimal("0.82")]

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import structlog
 from celery import Task, shared_task
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
@@ -201,6 +201,11 @@ def _cancel_live_subscriptions(user: RevelUser) -> None:
             )
 
 
+# A run that the database aborts (a deadlock, a lost connection) is tried again this many times, 1, 2, 4 and 8
+# minutes later. The count is the retry count of the task, so earlier waits for a payout count too.
+DATABASE_ERROR_RETRIES = 4
+
+
 @shared_task(
     bind=True,
     name="accounts.tasks.delete_user_account",
@@ -249,16 +254,20 @@ def delete_user_account(
     removed live row (see :func:`~accounts.service.gdpr.purge_user_history`).
 
     A payout that is mid-transfer defers the whole deletion via Celery retry
-    rather than racing Stripe.
+    rather than racing Stripe. An ``OperationalError`` (for example a deadlock)
+    rolls the last phase back, and the task runs again up to
+    :data:`DATABASE_ERROR_RETRIES` times. The mark stays between two tries, so
+    the account stays inactive. A direct call of the task has no retry.
 
     The self-service confirm deactivated the account and set ``deletion_requested_at`` before it queued this
-    task with that mark (``deletion_mark``). When the task fails for the last time (any exception that it
-    raises, or the payout still in flight after the last retry), it logs ``account_deletion_failed``, and an
-    account that still has exactly that mark becomes active again, so the user is not locked out of an account
-    that still exists. A run without a mark (the admin entry points, the unverified sweep, a message queued by
-    older code) never reactivates. The admin entry points and a ban also clear the mark of the row. See
-    :func:`_after_final_failure`. A run that never reports (a hard kill, a lost message, a failed dispatch)
-    leaves the mark, and :func:`requeue_stale_account_deletions` queues the deletion again.
+    task with that mark (``deletion_mark``). When the task fails for the last time (any other exception that it
+    raises, or the payout or the database error still there after the last retry), it logs
+    ``account_deletion_failed``, and an account that still has exactly that mark becomes active again, so the
+    user is not locked out of an account that still exists. A run without a mark (the admin entry points, the
+    unverified sweep, a message queued by older code) never reactivates. The admin entry points and a ban also
+    clear the mark of the row. See :func:`_after_final_failure`. A run that never reports (a hard kill, a lost
+    message, a failed dispatch) leaves the mark, and :func:`requeue_stale_account_deletions` queues the deletion
+    again.
 
     A run with a mark does its work only while the account is inactive and still has exactly that mark. The
     task reads the account again and checks this at three points: immediately before the subscription cancel,
@@ -291,6 +300,13 @@ def delete_user_account(
         if self.request.retries >= t.cast(int, self.max_retries):
             _after_final_failure(user_id, mark)
         raise
+    except OperationalError as exc:
+        # A direct call (the unverified-account sweep) cannot be retried; the next sweep takes the account again.
+        if self.request.called_directly or self.request.retries >= DATABASE_ERROR_RETRIES:
+            _after_final_failure(user_id, mark)
+            raise
+        logger.warning("account_deletion_retried_after_database_error", user_id=user_id)
+        raise self.retry(exc=exc, countdown=60 * 2**self.request.retries)
     except Exception:
         # Only an exception reaches this. A hard kill (time limit, child OOM) or a lost message leaves the
         # account inactive with its mark: requeue_stale_account_deletions picks it up.
@@ -349,7 +365,7 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         erase_account_keeping_holdings,
         erase_referral_applications,
     )
-    from events.service import member_register_subscriptions
+    from events.service import member_register_subscriptions, platform_fee_record_service
     from events.service.member_register_service import suppress_mirror
     from webhooks.service.erasure import redact_user_payloads
 
@@ -411,6 +427,8 @@ def _delete_or_erase(user_id: str, force_full_delete: bool, mark: datetime | Non
         # Entry-origin subscriptions (and their payments) go back to the register entry before any cascade (#1874).
         # Both paths need it: the erase-in-place path also deletes the rows that cascade from the account.
         member_register_subscriptions.hand_back_for_erased_account(user)
+        # The monthly platform fee invoice still counts the fees of the payments that go with the account.
+        platform_fee_record_service.record_fees_of_removed_payments(user, kept)
         # Read the file names before the cascade removes their rows. Kept holdings keep their files.
         delete_related_files_after_commit(user, kept)
         if kept:

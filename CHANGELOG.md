@@ -23,6 +23,8 @@ Release authors: a release that the previous release's code cannot run against n
   - This also applies to messages of accounts that were deleted earlier.
 - Files: the daily sweep of unreferenced files also counts uploaded questionnaire files.
   - It deletes them only when the kwarg `questionnaire_dry_run` of its beat row is `false`.
+- Platform fee invoices: the monthly invoice counts the fee of a payment that was refunded before the invoice run, because the platform fee is not refunded.
+  - The ticket and membership counts include the payment, and the revenue lines show the amounts before refunds.
 - Events: a member with the status "banned" now gets the same answer as a blacklisted person for tickets, RSVPs, waitlists, series passes and invitation links.
   - They can still open an event they hold a ticket for.
 - Organizations: only the owner can ban a staff member on the member page, as for the blacklist (403 for anybody else).
@@ -47,12 +49,20 @@ Release authors: a release that the previous release's code cannot run against n
 - Refunds: the organizer is told when a refund made in Revel fails after its ticket was removed with the buyer's account.
 - Refunds: a refund made in Revel for a ticket that was removed with the buyer's account is not recorded on another ticket of the same purchase.
   - Neither covers a refund made in the Stripe Dashboard.
+- Platform fee invoices: the monthly invoice counts the fees of payments that an account deletion removes from this release on.
+  - For each of them, Revel keeps a record of the amounts, dates and Stripe ids, without a name or an email address.
+- Account deletion: a run that a temporary database error (for example, a deadlock) stops is tried again, up to 4 times with a growing wait.
+  - The account stays inactive between the tries.
+  - A deletion that an admin or a ban started is not tried again when the account is active again.
 - Waitlist: a person whose offer for an event expired was skipped in later batches while they had an open or revoked offer for another event.
   - They are now selected again.
 
 ### Deployment
 
 - Migration `events/0183_contact_messages_without_account_lose_the_address` changes data only, prints counts, and can run again safely.
+- Migration `events/0184_platform_fee_record` adds a table only.
+- Do not deploy while the monthly platform fee invoice run is running (day 1 of the month, 02:00 UTC).
+  - After a rollback, deploy this release again before the next run.
 
 ## [3.32.1] - 2026-12-24
 

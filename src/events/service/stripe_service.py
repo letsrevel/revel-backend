@@ -372,9 +372,8 @@ def _create_payment_records(
     (price, VAT) comes from ``amounts`` instead.
     """
     # Distribute gross and vat pro-rata by each ticket's price, so a row carries the
-    # share of the fee its own revenue earned (#753). Splitting evenly would misbill
-    # the org after a partial refund: both fee consumers aggregate over SUCCEEDED
-    # rows only, so a refunded row takes its share out of the total with it.
+    # share of the fee its own revenue earned (#753). An even split would put a
+    # wrong fee on each row; an account deletion can later remove one row of the cart.
     # Gross and vat are distributed independently and net is derived as gross - vat,
     # which guarantees non-negative per-ticket VAT (unlike distributing gross + net
     # independently, where remainder pennies could land on different indices).

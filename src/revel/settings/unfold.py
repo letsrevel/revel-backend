@@ -373,6 +373,11 @@ UNFOLD = {
                         "icon": "undo",
                         "link": reverse_lazy("admin:events_platformfeecreditnote_changelist"),
                     },
+                    {
+                        "title": _("Platform Fee Records"),
+                        "icon": "receipt",
+                        "link": reverse_lazy("admin:events_platformfeerecord_changelist"),
+                    },
                 ],
             },
             {

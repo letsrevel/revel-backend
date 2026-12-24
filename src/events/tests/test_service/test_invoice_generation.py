@@ -380,7 +380,7 @@ class TestGenerateInvoicesForPeriod:
         buyer: RevelUser,
         site_settings: SiteSettings,
     ) -> None:
-        """Only succeeded payments are included; failed/pending/refunded are excluded."""
+        """Payments that were not collected are excluded, also a refunded one without a payment intent."""
         mock_html_cls.return_value.write_pdf.return_value = None
         period_start = date(2026, 5, 1)
         period_end = date(2026, 5, 31)
@@ -401,6 +401,42 @@ class TestGenerateInvoicesForPeriod:
 
         invoices = generate_invoices_for_period(period_start, period_end)
         assert invoices == []
+
+    @patch("common.service.invoice_utils.HTML")
+    def test_counts_fully_and_partly_refunded_payments(
+        self,
+        mock_html_cls: MagicMock,
+        org: Organization,
+        gen_event: Event,
+        tier: TicketTier,
+        buyer: RevelUser,
+        site_settings: SiteSettings,
+    ) -> None:
+        """A refund does not return the platform fee: the fee, the count and the full amount stay."""
+        mock_html_cls.return_value.write_pdf.return_value = None
+        created_at = timezone.make_aware(datetime(2026, 5, 15, 12, 0))
+        refunds = [
+            (Payment.PaymentStatus.REFUNDED, "31.10", "3.17", "31.10"),
+            (Payment.PaymentStatus.SUCCEEDED, "17.40", "1.93", "5.00"),
+        ]
+        for i, (status, amount, fee, refunded) in enumerate(refunds):
+            payment = _create_payment(
+                ticket=_create_ticket(gen_event, tier, buyer, suffix=f"_refund{i}"),
+                user=buyer,
+                amount=Decimal(amount),
+                platform_fee=Decimal(fee),
+                status=status,
+                created_at=created_at,
+            )
+            Payment.objects.filter(pk=payment.pk).update(
+                stripe_payment_intent_id=f"pi_refund{i}", refund_amount=Decimal(refunded)
+            )
+
+        (invoice,) = generate_invoices_for_period(date(2026, 5, 1), date(2026, 5, 31))
+
+        assert invoice.fee_gross == Decimal("5.10")
+        assert invoice.total_tickets == 2
+        assert invoice.total_ticket_revenue == Decimal("48.50")
 
     @patch("common.service.invoice_utils.HTML")
     def test_idempotency_second_call_no_duplicate(

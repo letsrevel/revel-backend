@@ -31,6 +31,7 @@ from events.admin.follow import (
 from events.admin.invoice import (
     PlatformFeeCreditNoteAdmin,
     PlatformFeeInvoiceAdmin,
+    PlatformFeeRecordAdmin,
 )
 from events.admin.membership_record import MembershipRecordAdmin
 from events.admin.nudge import OrganizationNudgeAdmin
@@ -128,6 +129,7 @@ __all__ = [
     "AttendeeInvoiceCreditNoteAdmin",
     "PlatformFeeInvoiceAdmin",
     "PlatformFeeCreditNoteAdmin",
+    "PlatformFeeRecordAdmin",
     # Blacklist
     "BlacklistAdmin",
     "WhitelistRequestAdmin",

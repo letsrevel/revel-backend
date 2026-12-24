@@ -1,9 +1,10 @@
 # src/events/admin/invoice.py
-"""Admin classes for PlatformFeeInvoice and PlatformFeeCreditNote models."""
+"""Admin classes for the platform fee invoice, credit note and record models."""
 
 import typing as t
 
 from django.contrib import admin
+from django.http import HttpRequest
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -12,6 +13,7 @@ from unfold.admin import ModelAdmin
 from common.signing import get_file_url
 from events import models
 from events.admin.base import EmailDeliveryAdminMixin, OrganizationLinkMixin
+from events.admin.subscription import NoOwnDeleteMixin
 
 
 @admin.register(models.PlatformFeeInvoice)
@@ -162,3 +164,25 @@ class PlatformFeeCreditNoteAdmin(ModelAdmin):  # type: ignore[misc]
     @admin.display(description="Fee (gross)")
     def fee_display(self, obj: models.PlatformFeeCreditNote) -> str:
         return str(obj.fee_gross)
+
+
+@admin.register(models.PlatformFeeRecord)
+class PlatformFeeRecordAdmin(NoOwnDeleteMixin, ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
+    """Read-only admin for the platform fees of removed payments.
+
+    A record has no name, but it keeps the reference to the payment: treat it as personal data.
+    """
+
+    list_display = ["id", "organization_link", "source", "status", "platform_fee", "currency", "paid_at"]
+    list_select_related = ["organization"]
+    list_filter = ["source", "status", "currency"]
+    search_fields = ["id", "organization__name", "stripe_payment_intent_id"]
+    date_hierarchy = "paid_at"
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        """Only the account deletion writes records."""
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: models.PlatformFeeRecord | None = None) -> bool:
+        """A record is billing data; it is not edited."""
+        return False

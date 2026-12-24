@@ -6547,6 +6547,9 @@ msgstr "Facturas de comisiones de plataforma"
 msgid "Platform Fee Credit Notes"
 msgstr "Facturas rectificativas de comisiones de plataforma"
 
+msgid "Platform Fee Records"
+msgstr "Registros de comisiones de plataforma"
+
 msgid "Integrations"
 msgstr "Integraciones"
 
