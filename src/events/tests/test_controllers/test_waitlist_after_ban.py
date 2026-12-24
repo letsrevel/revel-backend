@@ -22,7 +22,7 @@ from events.models import (
     OrganizationStaff,
     WaitlistOffer,
 )
-from events.service.waitlist_service import process_waitlist_for_event
+from events.service.waitlist_service import _clear_shut_out_from_waitlists, process_waitlist_for_event
 from events.tests.access_helpers import call, client_for, make_event, set_member_status
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -174,6 +174,8 @@ def test_the_run_skips_a_banned_person_when_the_cleanup_did_not_run(
     assert process_waitlist_for_event(event.pk).status == "ok"
 
     assert _offered(event) == {public_user.pk}
+    assert set(EventWaitList.objects.values_list("user_id", flat=True)) == {public_user.pk}
+    assert WaitlistOffer.objects.get(user=nonmember_user).status == OfferStatus.EXPIRED
 
 
 @pytest.mark.parametrize("status", [MemberStatus.CANCELLED, MemberStatus.PAUSED, None])
@@ -201,6 +203,74 @@ def test_an_ended_membership_moves_the_place_to_the_next_member(
     process_waitlist_for_event(event.pk)
 
     assert _offered(event) == {member_user.pk}
+    assert EventWaitList.objects.filter(event=event, user=nonmember_user).exists()
+
+
+def test_a_person_who_joins_again_while_the_cleanup_waits_keeps_the_new_entry(
+    organization: Organization, organization_owner_user: RevelUser, nonmember_user: RevelUser
+) -> None:
+    event = _waitlist_event(organization)
+    _queue(event, nonmember_user)
+    ban = Blacklist.objects.create(
+        organization=organization, email=nonmember_user.email, created_by=organization_owner_user
+    )
+    rejoined: list[EventWaitList] = []
+
+    def lift_ban_before_the_event_lock(
+        execute: t.Callable[..., t.Any], sql: str, params: t.Any, many: bool, context: t.Any
+    ) -> t.Any:
+        if not rejoined and "FOR UPDATE" in sql and 'FROM "events_event"' in sql:
+            rejoined.append(EventWaitList(event=event, user=nonmember_user))
+            ban.delete()
+            EventWaitList.objects.filter(user=nonmember_user).delete()
+            rejoined[0].save()
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(lift_ban_before_the_event_lock):
+        _clear_shut_out_from_waitlists(organization)
+
+    assert rejoined
+    assert list(EventWaitList.objects.filter(user=nonmember_user)) == rejoined
+
+
+def test_an_offer_reactivated_during_a_ban_is_withdrawn(
+    organization: Organization,
+    organization_owner_user: RevelUser,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: Commit,
+) -> None:
+    """The person left the waitlist, so the cleanup of the ban itself finds nothing for them."""
+    event = _waitlist_event(organization)
+    offer = WaitlistOffer.objects.create(
+        event=event, user=nonmember_user, status=OfferStatus.EXPIRED, expires_at=timezone.now(), batch_id=event.pk
+    )
+
+    def ban_before_the_offer_is_saved(
+        execute: t.Callable[..., t.Any], sql: str, params: t.Any, many: bool, context: t.Any
+    ) -> t.Any:
+        if sql.startswith('UPDATE "events_waitlistoffer"') and not Blacklist.objects.exists():
+            # bulk_create runs no signals: this is another request, whose own cleanup is already done.
+            Blacklist.objects.bulk_create(
+                [Blacklist(organization=organization, user=nonmember_user, created_by=organization_owner_user)]
+            )
+        return execute(sql, params, many, context)
+
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        connection.execute_wrapper(ban_before_the_offer_is_saved),
+    ):
+        response = call(
+            client_for(organization_owner_user),
+            "POST",
+            "reactivate_waitlist_offer",
+            event_id=event.pk,
+            offer_id=offer.pk,
+        )
+
+    assert response.status_code == 200, response.content
+    assert Blacklist.objects.exists()
+    offer.refresh_from_db()
+    assert offer.status == OfferStatus.EXPIRED
 
 
 def test_nobody_able_to_attend_leaves_the_place_free_for_everybody(
