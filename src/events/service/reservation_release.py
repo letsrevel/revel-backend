@@ -135,7 +135,38 @@ def _take_ticket_off_unpaid_pass(held_pass: HeldSeriesPass | None, ticket: Ticke
 def _lower_pass_price(held_pass: HeldSeriesPass, amount: Decimal) -> None:
     """Take the share of released tickets off the price of an unpaid pass. The caller holds the pass lock."""
     held_pass.price_paid -= amount
-    held_pass.save(update_fields=["price_paid"])
+    # updated_at is part of the content hash of the pass files, which print the price.
+    held_pass.save(update_fields=["price_paid", "updated_at"])
+
+
+def release_cancelled_events_of_pass(held_pass: HeldSeriesPass) -> None:
+    """Release the PENDING tickets of an unpaid offline pass whose event is CANCELLED, before its confirmation.
+
+    The confirmation can run before the release job. The caller holds the HeldSeriesPass lock in a transaction and
+    reads the pass again after this call: its price can be lower, and it can have ended. The tiers of the release and
+    of the activation backfill are locked in one pk-ordered pass, as in :func:`lock_for_completed_session`.
+    """
+    tickets = list(
+        Ticket.objects.filter(
+            held_pass=held_pass, status=Ticket.TicketStatus.PENDING, event__status=Event.EventStatus.CANCELLED
+        )
+        .order_by("pk")
+        .values_list("pk", "tier_id")
+    )
+    if not tickets:
+        return
+    list(SeriesPass.objects.select_for_update(no_key=True, of=("self",)).filter(pk=held_pass.series_pass_id))
+    linked_tiers = SeriesPassTierLink.objects.filter(series_pass_id=held_pass.series_pass_id).values_list(
+        "tier_id", flat=True
+    )
+    list(
+        TicketTier.objects.select_for_update(of=("self",))
+        .filter(pk__in={*(tier_id for _pk, tier_id in tickets), *linked_tiers})
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    for ticket_id, _tier_id in tickets:
+        cancel_ticket_of_cancelled_event(ticket_id, cancelled_by=None, pending_only=True)
 
 
 def _cancel_locked_tickets(tickets: list[Ticket], cancelled_by: RevelUser | None, payment: Payment | None) -> None:

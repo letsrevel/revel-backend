@@ -40,6 +40,7 @@ from events.service import (
     series_pass_admin_service,
     stripe_service,
 )
+from events.service.series_pass_holder_service import confirm_held_pass_payment
 from events.service.stripe_webhooks import StripeEventHandler
 from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import (
@@ -283,6 +284,39 @@ def test_two_release_jobs_on_the_last_tickets_of_a_pass_end_it_once(
     assert HeldSeriesPass.objects.get().status == HeldSeriesPass.HeldSeriesPassStatus.CANCELLED
     series_pass.refresh_from_db()
     assert series_pass.quantity_sold == 1
+    assert blocked
+
+
+@pytest.mark.parametrize("release_first", [True, False], ids=["release-first", "confirmation-first"])
+def test_a_release_and_an_offline_confirmation_lower_the_pass_price_once(
+    org: Organization, event_series: EventSeries, release_first: bool
+) -> None:
+    """Guards the HeldSeriesPass lock: whichever runs second sees what the first one released."""
+    _series_pass, (cancelled, other) = _pending_pass(event_series, TicketTier.PaymentMethod.OFFLINE)
+    Event.objects.filter(pk=other.event_id).update(status=Event.EventStatus.OPEN)
+    held_pass = HeldSeriesPass.objects.select_related("series_pass", "user").get()
+
+    def confirm() -> None:
+        confirm_held_pass_payment(held_pass)
+
+    jobs = {"release": _release(cancelled), "confirm": confirm}
+    first, second = ("release", "confirm") if release_first else ("confirm", "release")
+    runner = _Runner()
+    pause = _Pause(lambda sql: sql.startswith('UPDATE "events_heldseriespass"'))
+    runner.start(first, jobs[first], pause)
+    assert pause.reached.wait(timeout=10), runner.outcome
+    blocked = _blocks(runner.start(second, jobs[second]))
+    pause.release.set()
+    runner.join()
+
+    runner.assert_ok(first)
+    runner.assert_ok(second)
+    held_pass.refresh_from_db()
+    assert (held_pass.status, held_pass.price_paid) == (HeldSeriesPass.HeldSeriesPassStatus.ACTIVE, Decimal("10.00"))
+    cancelled.refresh_from_db()
+    other.refresh_from_db()
+    assert cancelled.status == Ticket.TicketStatus.CANCELLED
+    assert (other.status, other.price_paid) == (Ticket.TicketStatus.ACTIVE, Decimal("10.00"))
     assert blocked
 
 

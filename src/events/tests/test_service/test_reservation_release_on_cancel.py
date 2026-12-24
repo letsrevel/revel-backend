@@ -24,6 +24,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.service.series_pass_file_service import compute_content_hash
 from events.tasks import cleanup_expired_payments, release_unpaid_reservation
 from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import (
@@ -547,7 +548,7 @@ def _reserved_offline_pass(
     return series_pass, events
 
 
-def _confirm_offline_pass(buyer: RevelUser, series_pass: SeriesPass) -> None:
+def _confirm_offline_pass(buyer: RevelUser, series_pass: SeriesPass, *, status_code: int = 200) -> None:
     held_pass = HeldSeriesPass.objects.get(user=buyer)
     response = post_json(
         client_for(series_pass.event_series.organization.owner),
@@ -555,7 +556,7 @@ def _confirm_offline_pass(buyer: RevelUser, series_pass: SeriesPass) -> None:
         series_id=series_pass.event_series_id,
         held_pass_id=held_pass.pk,
     )
-    assert response.status_code == 200, response.content
+    assert response.status_code == status_code, response.content
 
 
 @pytest.mark.parametrize("refund_tickets", [False, True], ids=["without-refunds", "with-refunds"])
@@ -671,3 +672,50 @@ def test_online_pass_price_is_the_sum_of_the_payments_that_stay(
     if not released_before_payment:
         run_held_back(held_back)
         assert _pass_price(buyer) == Decimal("6.66")
+
+
+@pytest.mark.parametrize("refund_tickets", [False, True], ids=["without-refunds", "with-refunds"])
+def test_offline_confirmation_before_the_release_work_runs_confirms_only_the_other_events(
+    org: Organization, event_series: EventSeries, buyer: RevelUser, refund_tickets: bool
+) -> None:
+    series_pass, events = _reserved_offline_pass(buyer, event_series)
+    held_back = _cancel(events[0], refund_tickets=refund_tickets, run_on_commit=False)
+
+    _confirm_offline_pass(buyer, series_pass)
+
+    for _ in range(2):  # the second time, after the release work
+        assert _pass_price(buyer) == Decimal("20.00")
+        tickets = [Ticket.objects.get(user=buyer, event=covered) for covered in events]
+        assert [ticket.status for ticket in tickets] == [
+            Ticket.TicketStatus.CANCELLED,
+            Ticket.TicketStatus.ACTIVE,
+            Ticket.TicketStatus.ACTIVE,
+        ]
+        assert [ticket.price_paid for ticket in tickets[1:]] == [Decimal("10.00")] * 2
+        assert [_sold(ticket.tier) for ticket in tickets] == [0, 1, 1]
+        run_held_back(held_back)
+
+
+def test_offline_confirmation_is_refused_when_every_event_is_cancelled(
+    org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = _reserved_offline_pass(buyer, event_series)
+    held_back = [callback for covered in events for callback in _cancel(covered, run_on_commit=False)]
+
+    _confirm_offline_pass(buyer, series_pass, status_code=400)
+
+    run_held_back(held_back)
+    _assert_pass_ended(buyer, series_pass)
+
+
+def test_a_lower_pass_price_makes_new_pass_files(
+    org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    _series_pass, events = _reserved_offline_pass(buyer, event_series)
+    held_back = _cancel(events[0], run_on_commit=False)
+    before = compute_content_hash(HeldSeriesPass.objects.get(user=buyer))
+
+    run_held_back(held_back)
+
+    assert _pass_price(buyer) == Decimal("20.00")
+    assert compute_content_hash(HeldSeriesPass.objects.get(user=buyer)) != before
