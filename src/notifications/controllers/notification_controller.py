@@ -3,6 +3,7 @@
 import typing as t
 from uuid import UUID
 
+from django.db import transaction
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -72,4 +73,8 @@ class NotificationController(UserAwareController):
     @route.post("/mark-all-read", throttle=WriteThrottle())
     def mark_all_read(self) -> None:
         """Mark all user's notifications as read."""
-        Notification.objects.filter(user=self.user(), read_at__isnull=True).update(read_at=timezone.now())
+        with transaction.atomic():
+            # Locked in pk order, as the contact sender erasure does, so the two cannot deadlock.
+            unread = Notification.objects.filter(user=self.user(), read_at__isnull=True).order_by("pk")
+            pks = list(unread.select_for_update(no_key=True).values_list("pk", flat=True))
+            Notification.objects.filter(pk__in=pks).update(read_at=timezone.now())

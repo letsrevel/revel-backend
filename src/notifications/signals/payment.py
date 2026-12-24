@@ -310,8 +310,9 @@ def send_refund_failed(
         failure_reason: The Stripe failure reason, or an empty string.
         holder_name: The name staff see for the buyer.
         holder_email: The buyer email.
-        ticket: The ticket of a ticket refund. None for a membership refund.
-        plan_name: The plan name of a membership refund.
+        ticket: The ticket of a ticket refund. None for a membership refund, and for a ticket
+            refund whose ticket does not exist any more.
+        plan_name: The plan name of a membership refund. It marks the refund as a membership refund.
         credit_note_numbers: Credit notes Revel issued for the refund. Revel does not reverse them.
         subscription_cancelled_by_refund: Whether a refund had cancelled the membership subscription.
         event_ids: Every event the refund covers, when it spans several (a series-pass charge).
@@ -323,7 +324,7 @@ def send_refund_failed(
     context: RefundFailedContext = {
         "organization_id": str(organization.id),
         "organization_name": organization.name,
-        "kind": "ticket" if ticket is not None else "membership",
+        "kind": "membership" if plan_name else "ticket",
         "refund_id": refund_id,
         "payment_intent_id": payment_intent_id,
         "refund_amount": f"{refund_amount:.2f}",

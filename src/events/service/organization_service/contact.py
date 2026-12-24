@@ -1,8 +1,11 @@
 """Organization contact concerns: email verification, contact method, and contact messages."""
 
+import html
+
 from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
+from django.db.models import Q
+from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -10,9 +13,13 @@ from accounts.jwt import blacklist as blacklist_token
 from accounts.jwt import check_blacklist, create_token
 from accounts.models import RevelUser
 from accounts.service.account import token_to_payload
+from common.email_backend import erased_placeholder_email, is_erased_address
 from common.keys import signing_key
 from events import schema, tasks
 from events.models import Organization, OrganizationContactMessage
+from notifications.enums import NotificationType
+from notifications.models import Notification
+from notifications.service.templates.registry import render_title
 from webhooks.service import org_events
 
 
@@ -120,6 +127,72 @@ def create_contact_message(
     )
     org_events.emit_contact_message_received(contact_message)
     return contact_message
+
+
+def erase_contact_sender(user: RevelUser) -> None:
+    """Remove the address of ``user`` from the contact messages that the account sent (GDPR Art. 17).
+
+    The message keeps its subject and text. Its sender address becomes the placeholder of the row, and the
+    staff notifications about it show "Deleted user". Call it inside the deletion transaction, before the
+    delete nulls the sender link.
+
+    Args:
+        user: The account that is deleted or erased.
+    """
+    addresses: dict[str, str] = {}
+    messages = OrganizationContactMessage.objects.filter(sender=user).order_by("pk")
+    for message in messages.only("pk", "sender_email_snapshot"):
+        if is_erased_address(message.sender_email_snapshot):
+            continue
+        addresses[str(message.pk)] = message.sender_email_snapshot
+        OrganizationContactMessage.objects.filter(pk=message.pk).update(
+            sender_email_snapshot=erased_placeholder_email(message.pk.hex)
+        )
+    erase_sender_from_notifications(addresses)
+
+
+def erase_sender_from_notifications(addresses: dict[str, str]) -> None:
+    """Show "Deleted user" in the staff notifications that still name the sender. Call it in a transaction.
+
+    The rows are locked in pk order, as "mark all as read" does, so the two cannot deadlock. The lock also
+    waits for a dispatch that is writing the text.
+
+    Args:
+        addresses: The address that each contact message had, by message id.
+    """
+    query = Q()
+    for message_id, address in addresses.items():
+        # ``contains`` uses the GIN index of the context.
+        query |= Q(context__contains={"message_id": message_id, "sender_email": address})
+    if not query:
+        return
+    notifications = (
+        Notification.objects.filter(query, notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED)
+        .select_related("user")
+        .order_by("pk")
+        .select_for_update(of=("self",), no_key=True)
+    )
+    for notification in notifications:
+        _erase_sender_from_notification(notification, addresses[notification.context["message_id"]])
+
+
+def _erase_sender_from_notification(notification: Notification, address: str) -> None:
+    """Show "Deleted user" for the sender in one notification, in the language of its recipient.
+
+    The title is rendered again from the context. In the body only the first occurrence of the address is
+    replaced: the sender comes first, and the message preview after it is the sender's own text.
+    """
+    with translation.override(notification.user.language):
+        name = str(_("Deleted user"))
+        notification.context["sender_email"] = name
+        title = render_title(notification) if notification.title else ""
+    body = notification.body
+    # The stored body is sanitized markdown, which can hold the address with HTML entities.
+    for form in (html.escape(address, quote=False), address):
+        if form in body:
+            body = body.replace(form, name, 1)
+            break
+    Notification.objects.filter(pk=notification.pk).update(context=notification.context, title=title, body=body)
 
 
 def validate_contact_method(organization: Organization, contact_method: Organization.ContactMethod) -> None:

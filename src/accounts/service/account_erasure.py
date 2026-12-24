@@ -134,6 +134,8 @@ def erase_account_keeping_holdings(user: RevelUser, kept: "KeptHoldings") -> Non
     Payment.objects.filter(ticket_id__in=kept.ticket_ids).update(raw_response={})
     blacklist_user_tokens(user)
     detach_blacklist_entries_of_account(user)
+    # Before the cascade: its receivers register after-commit steps too, and the files must not depend on them.
+    delete_profile_files_after_commit(user)
     _detach_relations(user, kept)
     if Ticket.objects.filter(pk__in=kept.ticket_ids).count() != len(kept.ticket_ids) or HeldSeriesPass.objects.filter(
         pk__in=kept.pass_ids
@@ -233,9 +235,11 @@ def _mailboxes_of_other_live_accounts(user: RevelUser, mailboxes: set[str]) -> s
 
 
 def _anonymise(user: RevelUser) -> None:
-    """Clear every personal field of ``user``, make it unable to sign in, and set ``erased_at``."""
+    """Clear every personal field of ``user``, make it unable to sign in, and set ``erased_at``.
+
+    Call :func:`delete_profile_files_after_commit` before it: this clears the file fields.
+    """
     now = timezone.now()
-    delete_profile_files_after_commit(user)
     for name in _PROFILE_FILES:
         setattr(user, name, None)
     user.username = user.email = erased_placeholder_email(user.pk.hex)
@@ -296,24 +300,26 @@ def delete_profile_files_after_commit(user: RevelUser) -> None:
     """
     files = [(name, file.storage, file.name) for name in _PROFILE_FILES if (file := getattr(user, name))]
     if files:
-        transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
+        transaction.on_commit(_account_file_cleanup(str(user.pk), files), robust=True)
 
 
-def _profile_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -> t.Callable[[], None]:
+def _account_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -> t.Callable[[], None]:
     """A named on-commit callback that deletes the files of a deleted or erased account from storage.
 
+    ``files`` holds (field label, storage, file name) triples. The label names the field, never a path.
+
     The delete runs after commit: a rollback restores the file references, but it cannot restore a deleted
-    file. A failed delete is logged with the account id and the field name only (the file name holds the id
-    too), the other files are still deleted, and a retrying task deletes the failed ones later.
+    file. A failed delete is logged with the account id and the field label only (a file name can hold
+    personal data), the other files are still deleted, and a retrying task deletes the failed ones later.
     """
 
-    def delete_erased_profile_files() -> None:
+    def delete_erased_account_files() -> None:
         failed: list[tuple[str, str]] = []
         for field_name, storage, file_name in files:
             try:
                 storage.delete(file_name)
             except Exception:
-                logger.error("account_erasure_profile_file_delete_failed", user_id=user_id, field=field_name)
+                logger.error("account_erasure_file_delete_failed", user_id=user_id, field=field_name)
                 failed.append((field_name, file_name))
         if failed:
             from accounts.tasks.gdpr import retry_account_file_delete
@@ -321,7 +327,7 @@ def _profile_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -
             # A failed dispatch is logged by the robust on-commit handler; the error log above stays.
             retry_account_file_delete.delay(user_id=user_id, files=failed)
 
-    return delete_erased_profile_files
+    return delete_erased_account_files
 
 
 def delete_data_export_file_after_commit(user: RevelUser) -> None:
@@ -334,7 +340,57 @@ def delete_data_export_file_after_commit(user: RevelUser) -> None:
     export = UserDataExport.objects.filter(user=user).first()
     if export is not None and export.file and export.file.name:
         files = [("data_export", export.file.storage, export.file.name)]
-        transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
+        transaction.on_commit(_account_file_cleanup(str(user.pk), files), robust=True)
+
+
+def delete_related_files_after_commit(user: RevelUser, kept: "KeptHoldings | None") -> None:
+    """After commit, delete the stored files of the rows that go with the account.
+
+    These are the uploaded questionnaire files, the exports that the account requested, the PDF and
+    Apple Wallet files of its tickets and series passes, and the logos of its OAuth apps. A logo that another
+    row names stays, as when an app is deleted on its own. Kept tickets and passes keep their files. Call it
+    before the deletion removes the rows: a row delete does not delete the files. The rows are locked, so a
+    writer that is still making a file finishes before the read, or finds no row and deletes its file.
+
+    Args:
+        user: The account that is deleted or erased, with its row locked.
+        kept: The holdings that stay; None when the whole account goes.
+    """
+    from common.models import FileExport
+    from common.thumbnails.files import delete_unreferenced_files_after_commit, stored_image_paths
+    from events.models import HeldSeriesPass, Ticket
+    from oauth.models import OAuthApplication
+    from questionnaires.models import QuestionnaireFile
+
+    tickets = Ticket._base_manager.filter(user=user)
+    passes = HeldSeriesPass._base_manager.filter(user=user)
+    if kept:
+        tickets = tickets.exclude(pk__in=kept.ticket_ids)
+        passes = passes.exclude(pk__in=kept.pass_ids)
+    sources: list[tuple[str, QuerySet[t.Any], tuple[str, ...]]] = [
+        (
+            "questionnaire_file",
+            QuestionnaireFile.objects.filter(uploader=user),
+            ("file", "thumbnail", "preview"),
+        ),
+        ("file_export", FileExport.objects.filter(requested_by=user), ("file",)),
+        ("ticket", tickets, ("pdf_file", "pkpass_file")),
+        ("held_series_pass", passes, ("pdf_file", "pkpass_file")),
+    ]
+    files = [
+        (f"{label}.{name}", file.storage, file.name)
+        for label, rows, field_names in sources
+        for row in rows.only("pk", *field_names).order_by("pk").select_for_update(of=("self",))
+        for name in field_names
+        if (file := getattr(row, name))
+    ]
+    if files:
+        transaction.on_commit(_account_file_cleanup(str(user.pk), files), robust=True)
+
+    logos: list[str] = []
+    for app_pk in OAuthApplication.objects.filter(user=user).order_by("pk").values_list("pk", flat=True):
+        logos += stored_image_paths(OAuthApplication, app_pk, "logo")
+    delete_unreferenced_files_after_commit(logos)
 
 
 def restore_access_after_failed_deletion(user_id: str, mark: datetime | None) -> bool:

@@ -622,7 +622,7 @@ class TestProfileFiles:
             delete_user_account(str(holder_with_files.pk))
 
         log.error.assert_called_once_with(
-            "account_erasure_profile_file_delete_failed", user_id=str(holder_with_files.pk), field="profile_picture"
+            "account_erasure_file_delete_failed", user_id=str(holder_with_files.pk), field="profile_picture"
         )
         assert [storage.exists(name) for name in names] == [True, False, False]
         retry.delay.assert_called_once_with(user_id=str(holder_with_files.pk), files=[("profile_picture", names[0])])

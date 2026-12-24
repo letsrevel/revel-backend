@@ -4,6 +4,8 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from accounts.models import RevelUser
+from accounts.tasks.gdpr import delete_user_account
+from common.email_backend import is_erased_address
 from events.models import Organization, OrganizationContactMessage
 
 
@@ -115,10 +117,8 @@ def test_organization_contact_message_creation(organization: Organization, organ
 
 
 @pytest.mark.django_db
-def test_organization_contact_message_sender_set_null_on_user_delete(
-    organization: Organization, organization_owner_user: RevelUser
-) -> None:
-    """Deleting the sender keeps the contact message but nulls the FK."""
+def test_organization_contact_message_sender_set_null_on_user_delete(organization: Organization) -> None:
+    """An account deletion keeps the contact message and its text, without the sender and the address."""
     other_user = RevelUser.objects.create_user(
         username="contact_sender", email="contact_sender@example.com", password="pass"
     )
@@ -128,7 +128,8 @@ def test_organization_contact_message_sender_set_null_on_user_delete(
         sender_email_snapshot=other_user.email,
         message="Body",
     )
-    other_user.delete()
+    delete_user_account(str(other_user.pk))
     msg.refresh_from_db()
     assert msg.sender_id is None
-    assert msg.sender_email_snapshot == "contact_sender@example.com"
+    assert msg.message == "Body"
+    assert is_erased_address(msg.sender_email_snapshot)

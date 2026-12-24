@@ -3,6 +3,7 @@
 import hashlib
 
 import magic
+import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils.translation import gettext_lazy as _
@@ -15,6 +16,8 @@ from common.utils import strip_exif
 from ..exceptions import DisallowedMimeTypeError, FileSizeExceededError, InvalidFileMimeTypeError
 from ..models import QuestionnaireFile
 from ..schema import ALLOWED_QUESTIONNAIRE_MIME_TYPES, IMAGE_MIME_TYPES
+
+logger = structlog.get_logger(__name__)
 
 # Global maximum file size for questionnaire uploads (10MB)
 # This is a hard limit before any processing - individual questions may have lower limits.
@@ -151,7 +154,7 @@ def _create_file_record(
     mime_type: str,
     file_size: int,
 ) -> QuestionnaireFile:
-    """Create a QuestionnaireFile record atomically."""
+    """Create a QuestionnaireFile record atomically. When the row cannot be saved, its stored file is deleted."""
     questionnaire_file = QuestionnaireFile(
         uploader=user,
         original_filename=original_filename,
@@ -160,5 +163,12 @@ def _create_file_record(
         file_size=file_size,
     )
     questionnaire_file.file.save(original_filename, file, save=False)
-    questionnaire_file.save()
+    try:
+        questionnaire_file.save()
+    except Exception:
+        try:
+            questionnaire_file.file.delete(save=False)
+        except Exception:  # the caller needs the save error, not this one
+            logger.error("questionnaire_file_cleanup_failed", user_id=str(user.pk), exc_info=True)
+        raise
     return questionnaire_file

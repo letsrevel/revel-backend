@@ -9,6 +9,7 @@ from django.dispatch import receiver
 
 from accounts.models import RevelUser
 from common.models import SiteSettings
+from common.utils import on_commit_independent
 from events.models import Event, PotluckItem
 from notifications.enums import NotificationType
 from notifications.service.eligibility import get_eligible_users_for_event_notification, is_org_staff
@@ -132,7 +133,13 @@ def handle_potluck_item_save(sender: type[PotluckItem], instance: PotluckItem, c
                 context=context,
             )
 
-    transaction.on_commit(send_notifications)
+    # Independent: an account deletion releases claims too, and its later after-commit steps must still run.
+    on_commit_independent(
+        send_notifications,
+        "potluck_item_notifications_failed",
+        potluck_item_id=str(instance.pk),
+        event_id=str(event.pk),
+    )
 
 
 @receiver(post_delete, sender=PotluckItem)

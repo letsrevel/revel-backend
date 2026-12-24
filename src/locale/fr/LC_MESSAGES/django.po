@@ -8975,6 +8975,10 @@ msgstr "Le remboursement de %(amount)s %(currency)s pour %(holder)s (adhésion %
 msgid "The refund of %(amount)s %(currency)s for %(holder)s (%(event)s) did not go through at Stripe."
 msgstr "Le remboursement de %(amount)s %(currency)s pour %(holder)s (%(event)s) n'a pas abouti chez Stripe."
 
+#, python-format
+msgid "The refund of %(amount)s %(currency)s for a ticket that is no longer in Revel did not go through at Stripe."
+msgstr "Le remboursement de %(amount)s %(currency)s pour un billet qui n'est plus dans Revel n'a pas abouti chez Stripe."
+
 msgid "Buyer:"
 msgstr "Acheteur :"
 

@@ -8,8 +8,8 @@ From: {{ sender_email }}
 Message:
 {{ message }}
 
-You can reply directly to this email to reach the sender, or view the message in
-your organization admin: {{ admin_link }}
+{% if can_reply %}You can reply directly to this email to reach the sender, or view the message in
+your organization admin: {{ admin_link }}{% else %}You can view the message in your organization admin: {{ admin_link }}{% endif %}
 
 Thank you,
 The Revel Team

@@ -191,6 +191,15 @@ def drop_stale_siblings(
     return dropped
 
 
+def delete_cached_files(names: list[str]) -> None:
+    """Delete cached files from storage. A failed delete is only logged."""
+    for name in names:
+        try:
+            default_storage.delete(name)
+        except OSError:
+            logger.debug("could_not_delete_old_file", file_name=name, exc_info=True)
+
+
 def _persist_and_update(
     ticket: Ticket,
     pdf_bytes: bytes | None = None,
@@ -204,8 +213,8 @@ def _persist_and_update(
     Uses QuerySet.update() to bypass auto_now on updated_at.
 
     Note: concurrent requests may both generate and persist files. This is
-    a best-effort cache — the worst case is an orphaned file on disk,
-    cleaned up by the daily cleanup task.
+    a best-effort cache — the worst case is an orphaned file on disk.
+    When the row no longer exists, the new and the old files are deleted.
 
     Args:
         ticket: The ticket to update.
@@ -239,14 +248,13 @@ def _persist_and_update(
             if content_hash != ticket.file_content_hash:
                 old_files += drop_stale_siblings(ticket, update_fields, pdf_bytes, pkpass_bytes)
             update_fields["file_content_hash"] = content_hash
-            Ticket.objects.filter(pk=ticket.pk).update(**update_fields)
-            ticket.file_content_hash = content_hash
+            if Ticket.objects.filter(pk=ticket.pk).update(**update_fields):
+                ticket.file_content_hash = content_hash
+            else:  # the row is gone, for example with a deleted account: the new files go with the old ones
+                old_files += [name for name in (ticket.pdf_file.name, ticket.pkpass_file.name) if name]
+                ticket.pdf_file = ticket.pkpass_file = None
 
-        # Phase 2: Clean up old files (best-effort, orphans cleaned by daily task)
-        for old_name in old_files:
-            try:
-                default_storage.delete(old_name)
-            except OSError:
-                logger.debug("could_not_delete_old_file", file_name=old_name, exc_info=True)
+        # Phase 2: Clean up old files (best-effort)
+        delete_cached_files(old_files)
     except OSError:
         logger.warning("failed_to_persist_cached_files", ticket_id=str(ticket.id), exc_info=True)

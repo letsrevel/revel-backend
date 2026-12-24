@@ -1,6 +1,6 @@
 {% load i18n %}**{% trans "Refund failed" %}**
 
-{% if context.kind == "membership" %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name plan=context.plan_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} (membership {{ plan }}) did not go through at Stripe.{% endblocktranslate %}{% else %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name event=context.event_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} ({{ event }}) did not go through at Stripe.{% endblocktranslate %}{% endif %}
+{% if context.kind == "membership" %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name plan=context.plan_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} (membership {{ plan }}) did not go through at Stripe.{% endblocktranslate %}{% elif context.event_name %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name event=context.event_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} ({{ event }}) did not go through at Stripe.{% endblocktranslate %}{% else %}{% blocktranslate with amount=context.refund_amount currency=context.currency %}The refund of {{ amount }} {{ currency }} for a ticket that is no longer in Revel did not go through at Stripe.{% endblocktranslate %}{% endif %}
 {% if context.failure_reason %}
 {% trans "Reason:" %} {{ context.failure_reason }}
 {% endif %}

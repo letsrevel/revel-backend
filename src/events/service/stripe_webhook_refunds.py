@@ -21,11 +21,13 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from events.models import MembershipPayment, Payment, Refund, Ticket
+from events.models import MembershipPayment, Organization, Payment, Refund, Ticket
 from events.models.attendee_invoice import AttendeeInvoiceCreditNote
 from events.service import refund_service
 from events.utils.currency import from_stripe_amount, to_stripe_amount
 from events.utils.erased_holder import holder_email, stripe_payload_to_store
+from notifications.enums import NotificationType
+from notifications.models import Notification
 from notifications.signals.payment import send_refund_failed, send_refund_unmatched, send_ticket_refund_failed
 from notifications.signals.ticket import staff_holder_name
 from webhooks.service import org_events
@@ -167,6 +169,31 @@ def _safe_uuid_list(value: str) -> list[uuid.UUID]:
         return []
 
 
+def is_refund_failure_delivery(event: stripe.Event) -> bool:
+    """Whether this ``refund.*`` delivery is the one that alerts for a failed refund.
+
+    ``refund.failed`` and ``refund.updated`` both fire for a ``failed`` refund, and only ``refund.updated``
+    for a ``canceled`` one. So each failure alerts once.
+    """
+    return bool(event.data.object.get("status") == ("failed" if event.type == "refund.failed" else "canceled"))
+
+
+def _names_removed_ticket(refund: dict[str, t.Any]) -> bool:
+    """Return whether Revel created this refund for a ticket that does not exist any more.
+
+    Account deletion removes a cancelled ticket with its Payment and Refund rows, and Stripe can
+    settle the refund later. Such a refund belongs to no other Payment of the same intent.
+    The metadata must have the shape that ``refund_service.issue_refund`` writes.
+    """
+    metadata = refund.get("metadata") or {}
+    ticket_ids = _safe_uuid_list(metadata.get("ticket_id") or "")
+    if not ticket_ids or not _safe_uuid_list(metadata.get("refund_id") or ""):
+        return False
+    if metadata.get("source") not in Refund.Source.values:
+        return False
+    return not Ticket.objects.filter(pk=ticket_ids[0]).exists()
+
+
 class TicketRefundHandlersMixin:
     """Ticket-refund webhook handlers (record-only, #865)."""
 
@@ -178,6 +205,8 @@ class TicketRefundHandlersMixin:
 
         def handle_refund_failure(self, event: stripe.Event) -> None:
             """Log the orphaned-checkout refund alert (host handler)."""
+
+        def _event_organization(self) -> Organization | None: ...
 
         def _handle_subscription_refund_object(self, event: stripe.Event, payment_intent_id: str) -> None: ...
 
@@ -208,17 +237,62 @@ class TicketRefundHandlersMixin:
 
         The event carries the refund itself, so no Stripe call is needed. The unmatched-refund
         notification stays with ``charge.refunded``: an ambiguous refund here is only logged.
+        A refund of a removed ticket changes no row; when it failed, the organizer is told.
         """
+        refund = event.data.object
         # Cheap unlocked probe: an automatic refund of an orphaned session has no Payment row.
-        if not Payment.objects.filter(stripe_payment_intent_id=payment_intent_id).exists():
+        if Payment.objects.filter(stripe_payment_intent_id=payment_intent_id).exists():
+            self._lock_and_process_refunds(
+                refunds=[refund],
+                payment_intent_id=payment_intent_id,
+                raw_response=dict(event),
+                notify_unmatched=False,
+                retry_duplicates=False,
+            )
+        else:
             logger.debug("stripe_refund_event_unknown_intent", payment_intent_id=payment_intent_id)
+        # Asked after the Payment lock, so a ticket removed while this delivery waited counts too.
+        if _names_removed_ticket(refund):
+            self._report_removed_ticket_failure(event, payment_intent_id)
+
+    def _report_removed_ticket_failure(self, event: stripe.Event, payment_intent_id: str) -> None:
+        """Tell the organizer that the refund of a removed ticket failed.
+
+        One failure raises one alert (:func:`is_refund_failure_delivery`). The Stripe account of the
+        event identifies the organization. There is no ticket, so the alert names no event and no buyer.
+        """
+        refund = event.data.object
+        if not is_refund_failure_delivery(event):
             return
-        self._lock_and_process_refunds(
-            refunds=[event.data.object],
+        organization = self._event_organization()
+        refund_id = str(refund.get("id") or "")
+        # An earlier delivery can have reported this failure while the ticket still existed.
+        if Notification.objects.filter(
+            notification_type=NotificationType.REFUND_FAILED, context__contains={"refund_id": refund_id}
+        ).exists():
+            return
+        failure_reason = str(refund.get("failure_reason") or "")
+        logger.error(
+            "removed_ticket_refund_failed",
             payment_intent_id=payment_intent_id,
-            raw_response=dict(event),
-            notify_unmatched=False,
-            retry_duplicates=False,
+            organization_id=str(organization.pk) if organization else None,
+            ticket_id=refund["metadata"]["ticket_id"],
+            refund_id=refund_id,
+            status=refund.get("status"),
+            failure_reason=failure_reason,
+        )
+        if organization is None:
+            return
+        currency = str(refund.get("currency") or "").upper()
+        send_refund_failed(
+            organization=organization,
+            refund_id=refund_id,
+            payment_intent_id=payment_intent_id,
+            refund_amount=from_stripe_amount(int(refund.get("amount") or 0), currency),
+            currency=currency,
+            failure_reason=failure_reason,
+            holder_name="",
+            holder_email="",
         )
 
     def _handle_ticket_refunds(self, event: stripe.Event, payment_intent_id: str) -> None:
@@ -353,7 +427,8 @@ class TicketRefundHandlersMixin:
 
         Record-only: a refund never cancels a ticket or releases tier capacity.
 
-        For each refund, in this order:
+        A refund of a removed ticket (:func:`_names_removed_ticket`) is skipped: it is never matched
+        to another Payment. For each other refund, in this order:
 
         1. A refund that already has Refund rows (by Stripe id or metadata pointer, fan-out
            safe) moves those rows along :func:`_transition_refund_row`.
@@ -382,6 +457,15 @@ class TicketRefundHandlersMixin:
         # a refund that failed in this batch has already reopened its Payment when the next one matches.
         new_refunds: list[tuple[dict[str, t.Any], Refund.RefundStatus]] = []
         for refund in refunds:
+            if _names_removed_ticket(refund):
+                logger.info(
+                    "stripe_refund_removed_ticket_skipped",
+                    payment_intent_id=payment_intent_id,
+                    refund_id=str(refund.get("id") or ""),
+                    ticket_id=refund["metadata"]["ticket_id"],
+                    status=refund.get("status"),
+                )
+                continue
             outcome = _stripe_refund_outcome(refund)
             rows = self._existing_refund_rows(refund, candidates)
             if rows:

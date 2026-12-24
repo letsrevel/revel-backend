@@ -1,4 +1,4 @@
-"""The daily sweep of image files that no row names (#1548)."""
+"""The daily sweep of stored files that no row names (#1548): image files and questionnaire files."""
 
 import os
 import time
@@ -6,6 +6,7 @@ import typing as t
 from unittest.mock import patch
 
 import pytest
+import structlog
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.utils import timezone
@@ -14,6 +15,7 @@ from accounts.models import RevelUser
 from common.thumbnails import sweep
 from events.models import Event, Organization
 from oauth.models import OAuthApplication
+from questionnaires.models import QuestionnaireFile
 
 pytestmark = pytest.mark.django_db
 
@@ -170,3 +172,102 @@ def test_the_beat_row_starts_as_a_dry_run_of_the_registered_task() -> None:
     assert row.task == "common.sweep_unreferenced_image_files"
     assert json.loads(row.kwargs) == {"dry_run": True}
     assert row.enabled
+
+
+QUESTIONNAIRE_SWEPT = ("image", "document")
+QUESTIONNAIRE_KEPT = ("file", "thumbnail", "preview", "fresh", "nested")
+
+
+@pytest.fixture
+def questionnaire_media(media: dict[str, str], user: RevelUser) -> dict[str, str]:
+    """Old unreferenced questionnaire files, and files that the sweep must keep."""
+    folder = f"protected/questionnaire_files/{user.id}"
+    files = {
+        "image": _store(f"{folder}/orphan.png"),
+        "document": _store(f"{folder}/orphan.pdf"),
+        "file": _store(f"{folder}/in-use.pdf"),
+        "thumbnail": _store(f"{folder}/in-use_thumb.jpg"),
+        "preview": _store(f"{folder}/in-use_preview.jpg"),
+        "fresh": _store(f"{folder}/fresh.pdf", old=False),
+        "nested": _store(f"{folder}/nested/deep.pdf"),
+    }
+    row = QuestionnaireFile.objects.create(
+        uploader=user,
+        file=files["file"],
+        original_filename="in-use.pdf",
+        file_hash="a" * 64,
+        mime_type="application/pdf",
+        file_size=5,
+    )
+    QuestionnaireFile.objects.filter(pk=row.pk).update(thumbnail=files["thumbnail"], preview=files["preview"])
+    return files
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"dry_run": True}, {"dry_run": False}])
+def test_the_task_only_counts_questionnaire_files_without_their_switch(
+    questionnaire_media: dict[str, str], kwargs: dict[str, bool]
+) -> None:
+    from common.thumbnails.tasks import sweep_unreferenced_image_files_task
+
+    result = sweep_unreferenced_image_files_task.delay(**kwargs).get()
+
+    assert result["questionnaire_files_listed"] == len(QUESTIONNAIRE_SWEPT) + 4  # "nested" is not listed
+    assert result["questionnaire_files_unreferenced"] == len(QUESTIONNAIRE_SWEPT)
+    assert result["questionnaire_files_deleted"] == 0
+    assert result["files_unreferenced"] == len(SWEPT)
+    assert all(default_storage.exists(path) for path in questionnaire_media.values())
+
+
+def test_the_questionnaire_switch_deletes_only_old_unreferenced_questionnaire_files(
+    media: dict[str, str], questionnaire_media: dict[str, str]
+) -> None:
+    from common.thumbnails.tasks import sweep_unreferenced_image_files_task
+
+    result = sweep_unreferenced_image_files_task.delay(dry_run=True, questionnaire_dry_run=False).get()
+
+    assert result["questionnaire_files_deleted"] == len(QUESTIONNAIRE_SWEPT)
+    assert result["files_deleted"] == 0
+    assert not any(default_storage.exists(questionnaire_media[key]) for key in QUESTIONNAIRE_SWEPT)
+    assert all(default_storage.exists(questionnaire_media[key]) for key in QUESTIONNAIRE_KEPT)
+    assert all(default_storage.exists(path) for path in media.values())
+
+
+def test_each_group_has_its_own_delete_batch(media: dict[str, str], questionnaire_media: dict[str, str]) -> None:
+    from common.thumbnails.tasks import sweep_unreferenced_image_files_task
+
+    with patch.object(sweep, "DELETE_BATCH", 1):
+        result = sweep_unreferenced_image_files_task.delay(dry_run=False, questionnaire_dry_run=False).get()
+
+    assert result["files_deleted"] == 1
+    assert result["questionnaire_files_deleted"] == 1
+
+
+def test_the_questionnaire_inverse_check_counts_only_its_folder(
+    questionnaire_media: dict[str, str], organization: Organization
+) -> None:
+    Organization.objects.filter(pk=organization.pk).update(cover_art="cover-art/gone.png")
+    QuestionnaireFile.objects.update(preview="protected/questionnaire_files/x/gone.jpg")
+
+    assert sweep.sweep_unreferenced_questionnaire_files().named_paths_missing == 1
+    assert sweep.sweep_unreferenced_image_files().named_paths_missing == 1
+
+
+def test_a_missing_questionnaire_folder_gives_zero_counts(settings: t.Any, tmp_path: t.Any) -> None:
+    settings.MEDIA_ROOT = str(tmp_path)
+
+    assert sweep.sweep_unreferenced_questionnaire_files(dry_run=False) == sweep.SweepCounts()
+
+
+def test_the_sweep_logs_counts_and_no_path(questionnaire_media: dict[str, str], user: RevelUser) -> None:
+    from common.thumbnails.tasks import sweep_unreferenced_image_files_task
+
+    with (
+        patch.object(default_storage, "delete", side_effect=PermissionError(str(user.id))),
+        structlog.testing.capture_logs() as logs,
+    ):
+        sweep_unreferenced_image_files_task.delay(questionnaire_dry_run=False).get()
+
+    summary = next(log for log in logs if log["event"] == "unreferenced_questionnaire_files_swept")
+    assert summary["files_failed"] == len(QUESTIONNAIRE_SWEPT)
+    assert str(user.id) not in repr(logs)
+    assert "orphan" not in repr(logs)

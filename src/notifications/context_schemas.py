@@ -212,8 +212,10 @@ class RefundFailedContext(BaseNotificationContext):
 
     Sent when the payment provider failed or canceled a refund after Revel recorded it. The
     buyer did not get the money back. ``kind`` is ``ticket`` or ``membership``. ``event_*`` is set
-    for a ticket, ``plan_name`` for a membership. ``credit_note_numbers`` lists the credit notes
-    Revel issued for the refund; Revel does not reverse them.
+    for a ticket, ``plan_name`` for a membership. For a ticket that does not exist any more there is
+    no ``event_*`` and no ``resolve_url``, and ``holder_name`` and ``holder_email`` are empty.
+    ``credit_note_numbers`` lists the credit notes Revel issued for the refund; Revel does not
+    reverse them.
     """
 
     organization_id: str

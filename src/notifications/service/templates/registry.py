@@ -1,6 +1,7 @@
 """Template registry for notifications."""
 
 from notifications.enums import NotificationType
+from notifications.models import Notification
 from notifications.service.templates.base import NotificationTemplate
 
 
@@ -103,3 +104,9 @@ def is_template_registered(notification_type: NotificationType | str) -> bool:
         True if template is registered
     """
     return _registry.is_registered(notification_type)
+
+
+def render_title(notification: Notification) -> str:
+    """The in-app title in the active language, cut at the column limit (a name in it can be long)."""
+    limit = Notification._meta.get_field("title").max_length
+    return get_template(notification.notification_type).get_in_app_title(notification)[:limit]

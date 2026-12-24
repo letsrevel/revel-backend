@@ -8,6 +8,7 @@ import structlog
 from celery import group, shared_task
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.db import transaction
 from django.utils import timezone, translation
 
 from common.utils import render_plain_text
@@ -43,18 +44,23 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
     # Render title and body from template
     # CRITICAL: Activate recipient's language, not sender's or system default
     try:
-        from notifications.service.templates.registry import get_template
+        from notifications.service.templates.registry import get_template, render_title
 
         template = get_template(notification.notification_type)
 
         # Activate user's language for rendering
-        with translation.override(user_language):
-            # A title built from a name (event, organization) can pass the column limit.
-            title_limit = Notification._meta.get_field("title").max_length
-            notification.title = template.get_in_app_title(notification)[:title_limit]
+        with transaction.atomic(), translation.override(user_language):
+            # The context is read again under the row lock: a sender can be erased from it since the load
+            # (``erase_contact_sender``), and that change must not be overwritten.
+            rows = Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk)
+            context = rows.values_list("context", flat=True).first()
+            if context is None:
+                logger.info("notification_dispatch_skipped_deleted", notification_id=notification_id)
+                return {"notification_id": notification_id, "channels": [], "deliveries_created": 0}
+            notification.context = context
+            notification.title = render_title(notification)
             notification.body = template.get_in_app_body(notification)
-
-        notification.save(update_fields=["title", "body", "updated_at"])
+            notification.save(update_fields=["title", "body", "updated_at"])
 
         logger.debug(
             "notification_rendered",

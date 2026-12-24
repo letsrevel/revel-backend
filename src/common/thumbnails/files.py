@@ -43,7 +43,7 @@ def delete_thumbnails_for_paths(paths: list[str]) -> None:
 
 
 def delete_unreferenced_files(paths: list[str]) -> None:
-    """Delete the files in ``paths`` that no row names in a source or derived image field.
+    """Delete the files in ``paths`` that no row names in a source or derived file field.
 
     Call it after the commit that removed the reference.
 
@@ -65,7 +65,7 @@ def delete_unreferenced_files(paths: list[str]) -> None:
 
 
 def named_paths(paths: list[str]) -> set[str]:
-    """The paths in ``paths`` that a row names in a source or derived image field."""
+    """The paths in ``paths`` that a row names in a source or derived file field."""
     in_use: set[str] = set()
     for config in THUMBNAIL_CONFIGS.values():
         names = [config.source_field, *(spec.field_name for spec in config.specs)]

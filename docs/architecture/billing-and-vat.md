@@ -741,6 +741,10 @@ moves its `Refund` row along a one-way state machine:
 `refund.updated` and `refund.failed` run the same code path as `charge.refunded` (`handle_refund_event`),
 so a pending refund is applied when it succeeds. A FAILED row is final: a stale `succeeded` event does
 not undo it. A failed refund with no `Refund` row changes nothing (`stripe_refund_failed_unknown`).
+A refund that Revel created for a ticket that no longer exists changes no row and matches no other payment; when it
+failed, the log has the ERROR `removed_ticket_refund_failed`, and the organizer gets `REFUND_FAILED` when an
+organization has the Stripe account of the event. A failure that was reported before the ticket went is not reported
+again.
 
 `Payment` totals are recomputed from the rows: `refund_amount` is the sum of the SUCCEEDED rows, and
 `refund_status` is PENDING while a row is PENDING, else SUCCEEDED, else FAILED. When a row fails later,

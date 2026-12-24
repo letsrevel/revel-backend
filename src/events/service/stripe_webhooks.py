@@ -35,7 +35,7 @@ from events.models import (
 from events.service import discount_code_service, refund_service
 from events.service.stripe_incidents import record_paid_session_without_payments, record_session_total_mismatch
 from events.service.stripe_webhook_disputes import DisputeHandlersMixin
-from events.service.stripe_webhook_refunds import TicketRefundHandlersMixin
+from events.service.stripe_webhook_refunds import TicketRefundHandlersMixin, is_refund_failure_delivery
 from events.service.stripe_webhook_subscriptions import SubscriptionWebhookHandlersMixin
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.currency import to_stripe_amount
@@ -566,9 +566,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         staff then refund by hand. Any other refund is left alone.
         """
         refund = event.data.object
-        status = refund.get("status")
-        wanted_status = "failed" if event.type == "refund.failed" else "canceled"
-        if status != wanted_status:
+        if not is_refund_failure_delivery(event):
             return
         session_id = (refund.get("metadata") or {}).get(refund_service.ORPHANED_CHECKOUT_REFUND_METADATA_KEY)
         payment_intent_id = refund.get("payment_intent")
@@ -576,22 +574,23 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             return
         if Payment.objects.filter(stripe_payment_intent_id=payment_intent_id).exists():
             return
-        organization_id = (
-            Organization.objects.filter(stripe_account_id=self._event_account() or settings.STRIPE_ACCOUNT)
-            .values_list("pk", flat=True)
-            .first()
-        )
-        if organization_id is None:
+        organization = self._event_organization()
+        if organization is None:
             return
         logger.error(
             "orphaned_checkout_refund_failed",
             session_id=str(session_id),
             payment_intent_id=str(payment_intent_id),
-            organization_id=str(organization_id),
+            organization_id=str(organization.pk),
             refund_id=refund.get("id"),
-            status=status,
+            status=refund.get("status"),
             failure_reason=refund.get("failure_reason"),
         )
+
+    def _event_organization(self) -> Organization | None:
+        """The organization that owns the Stripe account of the event, or None."""
+        account = self._event_account() or settings.STRIPE_ACCOUNT
+        return Organization.objects.filter(stripe_account_id=account).first()
 
     def _event_account(self) -> str:
         """Return the connected account of the event, or "" for the platform account."""

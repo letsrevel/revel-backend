@@ -8,7 +8,9 @@ from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
+from accounts.models import RevelUser
 from common.models import SiteSettings
+from common.utils import on_commit_independent
 from events.models import (
     Blacklist,
     MembershipPayment,
@@ -104,6 +106,9 @@ def handle_membership_removed(sender: type[OrganizationMember], instance: Organi
         return
 
     def send_removal_notification() -> None:
+        # The notice goes to the member. An account deletion cascades to the membership: nobody to tell.
+        if not RevelUser.objects.filter(pk=instance.user_id).exists():
+            return
         frontend_base_url = SiteSettings.get_solo().frontend_base_url
 
         notification_requested.send(
@@ -125,7 +130,12 @@ def handle_membership_removed(sender: type[OrganizationMember], instance: Organi
             user_id=str(instance.user_id),
         )
 
-    transaction.on_commit(send_removal_notification)
+    on_commit_independent(
+        send_removal_notification,
+        "membership_removed_notification_failed",
+        organization_id=str(instance.organization_id),
+        user_id=str(instance.user_id),
+    )
 
 
 @receiver(post_save, sender=OrganizationMember)

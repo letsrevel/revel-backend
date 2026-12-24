@@ -15,11 +15,18 @@ def start_export(export: FileExport) -> None:
 
 
 def complete_export(export: FileExport, file_bytes: bytes, filename: str) -> None:
-    """Save the generated file and mark the export as READY."""
+    """Save the generated file and mark the export as READY.
+
+    An account deletion can remove the export while its file is made. The save then fails, and the file is deleted.
+    """
     export.file.save(filename, ContentFile(file_bytes), save=False)
     export.status = FileExport.ExportStatus.READY
     export.completed_at = timezone.now()
-    export.save(update_fields=["file", "status", "completed_at", "updated_at"])
+    try:
+        export.save(update_fields=["file", "status", "completed_at", "updated_at"])
+    except Exception:
+        export.file.delete(save=False)
+        raise
 
 
 def fail_export(export: FileExport, error: str) -> None:
