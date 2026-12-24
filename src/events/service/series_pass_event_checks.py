@@ -12,7 +12,9 @@ ticket purchase applies to each of those events:
 - Event capacity uses the counting rules of ``BatchTicketService.assert_event_capacity``
   (``event_seats_available``), except that the buyer's own pending waitlist offer counts like
   anyone else's (the pass flows never claim it).
-- Owners and staff are exempt from the blacklist check in the backfill and extension too.
+- The backfill and extension also apply the ``MEMBERS`` rule of the pass when they issue a ticket: the
+  holder must be an ACTIVE member at that moment (``lacks_required_membership``).
+- Owners and staff are exempt from the blacklist and membership checks in the backfill and extension too.
 
 Lock order for every writer that uses these helpers: pass row, then tiers pk-ordered, then
 events pk-ordered. This is the batch checkout's own order (tier -> event).
@@ -23,11 +25,12 @@ from datetime import datetime
 from uuid import UUID
 
 from accounts.models import RevelUser
-from events.models import Event
+from events.models import Event, SeriesPass, TicketTier
 from events.service.batch_ticket_service.capacity import event_seats_available
 from events.service.event_manager import EventUserEligibility, UserIsIneligibleError
 from events.service.event_manager.gates import BlacklistGate, EventStatusGate, FullProfileGate
 from events.service.event_manager.service import EligibilityService
+from events.utils.membership_access import is_eligible_member
 
 _PURCHASE_GATES = (BlacklistGate, EventStatusGate, FullProfileGate)
 
@@ -64,6 +67,19 @@ def is_blocked_by_blacklist(user: RevelUser, event: Event) -> bool:
     if event.organization.is_owner_or_staff(user):
         return False
     return EligibilityService(user, event).check_gates((BlacklistGate,)) is not None
+
+
+def lacks_required_membership(series_pass: SeriesPass, user: RevelUser, event: Event) -> bool:
+    """Whether ``series_pass`` is for members only and ``user`` is not an ACTIVE member.
+
+    The membership is organization-wide, so any one covered event answers for all of them.
+    Owners and staff are exempt, as in the purchase. Other passes run no query.
+    """
+    if series_pass.purchasable_by != TicketTier.PurchasableBy.MEMBERS:
+        return False
+    if is_eligible_member(user, event.organization_id):
+        return False
+    return not event.organization.is_owner_or_staff(user)
 
 
 # A covered event in these statuses gives a holder no ticket (#1494, #1645). A DRAFT event gets the ticket from the
