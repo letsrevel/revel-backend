@@ -7,15 +7,13 @@ import stripe
 import structlog
 from celery import shared_task
 from django.db import transaction
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 
 from events.exceptions import NothingToRefundError, RefundInsufficientBalanceError, StripeRefundFailed
-from events.models import Event, Payment, Refund, Ticket, TicketTier
+from events.models import Event, Payment, Refund, Ticket
 from events.models.ticket import CancellationSource
-from events.service import day_membership_service, discount_code_service, refund_service, ticket_service
-from events.service.offline_payment_state import record_offline_payment_kept
-from events.tasks.attendees import dispatch_attendee_rebuild
+from events.service import refund_service, reservation_release
 from notifications.signals.payment import send_event_refund_summary
 
 logger = structlog.get_logger(__name__)
@@ -225,6 +223,9 @@ def refund_one_cancelled_event_ticket(ticket_id: str, initiated_by_id: str | Non
     failed, or had nothing to do — a ticket must not survive a cancelled event just
     because Stripe declined the refund.
 
+    The cancellation is ``reservation_release.cancel_ticket_of_cancelled_event``, which also ends a series pass
+    with only CANCELLED tickets left and expires a session with no payable row left.
+
     Ticket-field mutations use a queryset ``.update()`` rather than ``instance.save()``
     so no ``post_save`` signal fires — attendees already get the single EVENT_CANCELLED
     blast (and organizers get Task 9's summary), so a per-ticket TICKET_CANCELLED
@@ -275,54 +276,7 @@ def refund_one_cancelled_event_ticket(ticket_id: str, initiated_by_id: str | Non
                 source=Refund.Source.EVENT_CANCELLATION,
             )
 
-    with transaction.atomic():
-        # Lock order: Payment -> TicketTier -> Ticket (docs/engineering-notes.md).
-        locked_payment = Payment.objects.select_for_update(of=("self",)).filter(ticket_id=ticket_id).first()
-        locked_tickets = ticket_service.lock_tier_then_ticket(
-            Ticket.objects.filter(pk=ticket_id).select_related("tier", "event")
-        )
-        locked_ticket = locked_tickets[0] if locked_tickets else None
-        if locked_ticket is None or locked_ticket.status == Ticket.TicketStatus.CANCELLED:
-            return
-        if locked_payment is not None and locked_payment.status == Payment.PaymentStatus.PENDING:
-            locked_payment.status = Payment.PaymentStatus.FAILED
-            locked_payment.save(update_fields=["status"])
-
-        TicketTier.objects.filter(pk=locked_ticket.tier_id, quantity_sold__gt=0).update(
-            quantity_sold=F("quantity_sold") - 1
-        )
-        record_offline_payment_kept(locked_ticket)
-        previous_status = locked_ticket.status
-        if previous_status == Ticket.TicketStatus.PENDING:
-            # Unfinished checkout: give the code's use back (after the tier lock). A confirmed ticket keeps it.
-            discount_code_service.release_discount_uses([locked_ticket.discount_code_id])
-        Ticket.objects.filter(pk=locked_ticket.pk).update(
-            status=Ticket.TicketStatus.CANCELLED,
-            offline_refund_amount=locked_ticket.offline_refund_amount,
-            cancelled_at=timezone.now(),
-            cancelled_by=initiator,
-            cancellation_source=CancellationSource.EVENT_CANCELLATION,
-            cancellation_reason=locked_ticket.event.cancellation_reason or "",
-            # So the reconcile sweep finds this event when the rebuild below is lost (#1575).
-            updated_at=timezone.now(),
-        )
-        locked_ticket.status = Ticket.TicketStatus.CANCELLED
-        # A checkout that completed between the refund step above and this lock was confirmed as a normal
-        # sale; its ticket is now cancelled, so its money is refunded like any late payment (#1459).
-        refund_service.queue_late_payment_refund_if_captured(locked_payment)
-        # A queued subtask may run after the event started; what counts is whether the event was cancelled
-        # (the refund sweep started, ``tickets_refund_started_at``) before it started.
-        event = locked_ticket.event
-        day_membership_service.on_ticket_status_change(
-            locked_ticket,
-            previous_status,
-            revoke_ignoring_start=(event.tickets_refund_started_at or timezone.now()) < event.start,
-        )
-        # The .update() above fired no post_save signal, so the usual
-        # attendee_count/is_full recompute (events.signals.attendance
-        # .handle_ticket_visibility_and_potluck) never ran — replicate it explicitly,
-        # same per-ticket dispatch cost as the signal, and idempotent either way.
-        dispatch_attendee_rebuild(locked_ticket.event_id)
+    reservation_release.cancel_ticket_of_cancelled_event(ticket_id, cancelled_by=initiator)
 
 
 @shared_task(name="events.send_event_refund_summary")

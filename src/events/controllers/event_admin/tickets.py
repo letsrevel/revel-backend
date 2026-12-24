@@ -18,6 +18,7 @@ from events import filters, models, schema
 from events.controllers.permissions import EventPermission, controller_uses_app_token
 from events.schema.financials import EventFinancialsSchema
 from events.service import (
+    banned_buyers,
     check_in_service,
     member_scan_service,
     refund_service,
@@ -345,7 +346,7 @@ class EventAdminTicketsController(EventAdminBaseController):
     @route.post(
         "/tickets/{ticket_id}/confirm-payment",
         url_name="confirm_ticket_payment",
-        response={200: schema.UserTicketSchema, 400: ErrorDetail, 409: ErrorDetail},
+        response={200: schema.ConfirmedTicketSchema, 400: ErrorDetail, 409: ErrorDetail},
     )
     def confirm_ticket_payment(
         self,
@@ -365,7 +366,8 @@ class EventAdminTicketsController(EventAdminBaseController):
                 models.TicketTier.PaymentMethod.AT_THE_DOOR,
             ],
         )
-        return ticket_service.confirm_ticket_payment(ticket, price_paid=payload.price_paid if payload else None)
+        confirmed = ticket_service.confirm_ticket_payment(ticket, price_paid=payload.price_paid if payload else None)
+        return banned_buyers.with_holder_banned(confirmed, event.organization)
 
     @route.post(
         "/tickets/{ticket_id}/unconfirm-payment",

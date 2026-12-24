@@ -331,6 +331,13 @@ class UserTicketSchema(ModelSchema):
         return _group_members(obj)[1]
 
 
+class ConfirmedTicketSchema(UserTicketSchema):
+    """The staff answer to a payment confirmation. Never used for the attendee's own views."""
+
+    # True when the holder is BANNED from the organization or hard-blacklisted in it.
+    holder_banned: bool
+
+
 class CheckInMembershipSchema(Schema):
     """Membership standing shown to door staff: a standard member, or a day member for this event."""
 

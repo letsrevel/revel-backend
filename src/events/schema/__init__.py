@@ -347,6 +347,7 @@ from .seating import (
 
 # Series pass schemas
 from .series_pass import (
+    ConfirmedHeldSeriesPassSchema,
     HeldSeriesPassAdminSchema,
     HeldSeriesPassCancelSchema,
     HeldSeriesPassSchema,
@@ -466,6 +467,7 @@ from .ticket import (
     TicketTierUpdateSchema,
     TierCategoryPriceSchema,
     TierSeatPricingSchema,
+    ConfirmedTicketSchema,
     UserTicketSchema,
     VATPreviewItemSchema,
     VATPreviewLineItemSchema,
@@ -649,6 +651,7 @@ __all__ = [
     "GuestTicketJWTPayloadSchema",
     "GroupMemberSchema",
     "GuestUserDataSchema",
+    "ConfirmedHeldSeriesPassSchema",
     "HeldSeriesPassAdminSchema",
     "HeldSeriesPassCancelSchema",
     "HeldSeriesPassSchema",
@@ -869,6 +872,7 @@ __all__ = [
     "UserNoteSchema",
     "UserNoteUpsertSchema",
     "UserRSVPSchema",
+    "ConfirmedTicketSchema",
     "UserTicketSchema",
     "VATIdUpdateSchema",
     "VATPreviewItemSchema",

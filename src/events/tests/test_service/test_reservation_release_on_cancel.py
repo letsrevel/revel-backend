@@ -1,8 +1,10 @@
 """Cancelling an event releases its unpaid reservations, with or without refunds."""
 
+import itertools
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 from django.test import TestCase
@@ -18,9 +20,11 @@ from events.models import (
     Payment,
     RecurrenceRule,
     SeriesPass,
+    SeriesPassTierLink,
     Ticket,
     TicketTier,
 )
+from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import (
     FakeStripe,
     cancel_event,
@@ -302,3 +306,141 @@ def test_series_pass_with_every_event_cancelled_is_cancelled(
     series_pass.refresh_from_db()
     assert series_pass.quantity_sold == 0
     assert not HeldSeriesPass.objects.filter(user=buyer, status=HeldSeriesPass.HeldSeriesPassStatus.PENDING).exists()
+
+
+def _number_the_refunds(stripe_api: FakeStripe) -> None:
+    """Give each faked Stripe refund its own id, as Stripe does."""
+    numbers = itertools.count(1)
+    stripe_api.refund.side_effect = lambda **kwargs: MagicMock(id=f"re_{next(numbers)}")
+
+
+def _refunded_minor_units(stripe_api: FakeStripe) -> list[int]:
+    return sorted(c.kwargs["amount"] for c in stripe_api.refund.call_args_list)
+
+
+def _open_pass_session(buyer: RevelUser, reservation_id: str) -> str:
+    response = pass_session_step(buyer, reservation_id)
+    assert response.status_code == 200, response.content
+    return Payment.objects.filter(reservation_id=reservation_id).values_list("stripe_session_id", flat=True)[0]
+
+
+def _assert_pass_ended(buyer: RevelUser, series_pass: SeriesPass) -> None:
+    assert HeldSeriesPass.objects.get(user=buyer).status == HeldSeriesPass.HeldSeriesPassStatus.CANCELLED
+    series_pass.refresh_from_db()
+    assert series_pass.quantity_sold == 0
+    assert [t.status for t in Ticket.objects.filter(user=buyer)] == [Ticket.TicketStatus.CANCELLED] * 3
+
+
+def test_payment_after_every_pass_event_is_cancelled_with_refunds_is_refunded(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    _number_the_refunds(stripe_api)
+    series_pass, events = make_series_pass(event_series)
+    session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
+    for covered in events:
+        _cancel(covered, refund_tickets=True)
+    _assert_pass_ended(buyer, series_pass)
+
+    assert pay(session_id, 3000).status_code == 200
+
+    _assert_pass_ended(buyer, series_pass)
+    assert _refunded_minor_units(stripe_api) == [1000, 1000, 1000]
+
+
+def test_pass_payment_that_arrives_before_the_release_work_runs_ends_the_pass(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    _number_the_refunds(stripe_api)
+    series_pass, events = make_series_pass(event_series)
+    session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
+    held_back = [callback for covered in events for callback in _cancel(covered, run_on_commit=False)]
+    # An event linked after the purchase: an activation would backfill a ticket for it.
+    extra = make_event(org, event_series=event_series, max_attendees=100)
+    SeriesPassTierLink.objects.create(series_pass=series_pass, event=extra, tier=make_tier(extra))
+
+    assert pay(session_id, 3000).status_code == 200
+
+    _assert_pass_ended(buyer, series_pass)
+    assert _refunded_minor_units(stripe_api) == [1000, 1000, 1000]
+    assert [_sold(tier) for tier in TicketTier.objects.filter(event__in=events)] == [0, 0, 0]
+
+    run_held_back(held_back)
+
+    _assert_pass_ended(buyer, series_pass)
+    assert [_sold(tier) for tier in TicketTier.objects.filter(event__in=events)] == [0, 0, 0]
+    assert len(stripe_api.refund.call_args_list) == 3
+
+
+def test_partly_released_pass_keeps_its_open_session_and_refunds_only_the_cancelled_share(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = make_series_pass(event_series)
+    session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
+
+    _cancel(events[0])
+
+    _assert_released(buyer, events[0])
+    stripe_api.expire.assert_not_called()
+    assert pay(session_id, 3000).status_code == 200
+    assert HeldSeriesPass.objects.get(user=buyer).status == HeldSeriesPass.HeldSeriesPassStatus.ACTIVE
+    statuses = [Ticket.objects.get(user=buyer, event=e).status for e in events]
+    assert statuses == [Ticket.TicketStatus.CANCELLED, Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.ACTIVE]
+    assert _refunded_minor_units(stripe_api) == [1000]
+
+
+def test_session_of_a_batch_is_expired_once_after_both_tickets_are_released(
+    stripe_api: FakeStripe, event: Event, tier: TicketTier, buyer: RevelUser
+) -> None:
+    Event.objects.filter(pk=event.pk).update(max_tickets_per_user=None)
+    payload = to_cart(tier, {"tickets": [{"guest_name": "Ada"}, {"guest_name": "Bo"}]})
+    response = post_json(client_for(buyer), "multi_tier_checkout", payload, event_id=event.pk)
+    assert response.status_code == 200, response.content
+    session_id = _open_session(buyer, response.json()["reservation_id"])
+    seen: list[list[str]] = []
+    stripe_api.expire.side_effect = lambda *args, **kwargs: seen.append(
+        list(Ticket.objects.filter(user=buyer).values_list("status", flat=True))
+    )
+
+    _cancel(event)
+
+    assert stripe_api.expired_session_ids() == [session_id]
+    assert seen == [[Ticket.TicketStatus.CANCELLED] * 2]
+    assert _sold(tier) == 0
+
+
+def test_release_work_releases_nothing_after_the_event_is_opened_again(
+    stripe_api: FakeStripe, event: Event, tier: TicketTier, buyer: RevelUser
+) -> None:
+    reservation_id = _reserved(buyer, tier)
+    held_back = _cancel(event, run_on_commit=False)
+    reopened = post_json(
+        client_for(event.organization.owner),
+        "update_event_status",
+        {},
+        event_id=event.pk,
+        status=Event.EventStatus.OPEN.value,
+    )
+    assert reopened.status_code == 200, reopened.content
+
+    run_held_back(held_back)
+
+    assert Ticket.objects.get(user=buyer).status == Ticket.TicketStatus.PENDING
+    assert Payment.objects.get(reservation_id=reservation_id).status == Payment.PaymentStatus.PENDING
+    assert _sold(tier) == 1
+
+
+def test_unpaid_pass_with_an_attended_event_stays_open_when_the_other_events_are_cancelled(
+    org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = make_series_pass(event_series, TicketTier.PaymentMethod.OFFLINE)
+    assert reserve_pass(buyer, series_pass).status_code == 200
+    Ticket.objects.filter(user=buyer, event=events[0]).update(status=Ticket.TicketStatus.CHECKED_IN)
+
+    for covered in events[1:]:
+        _cancel(covered)
+        _assert_released(buyer, covered)
+
+    assert Ticket.objects.get(user=buyer, event=events[0]).status == Ticket.TicketStatus.CHECKED_IN
+    assert HeldSeriesPass.objects.get(user=buyer).status == HeldSeriesPass.HeldSeriesPassStatus.PENDING
+    series_pass.refresh_from_db()
+    assert series_pass.quantity_sold == 1

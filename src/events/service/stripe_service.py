@@ -50,6 +50,7 @@ from events.service.pending_checkout import (
 from events.service.pending_checkout import (
     resume_pending_checkout as resume_pending_checkout,
 )
+from events.service.reservation_release import assert_reservation_payable
 from events.service.seating.pricing import TicketPrice
 
 # Re-exported: callers and patches use stripe_service.<name> (#1473).
@@ -580,6 +581,8 @@ def create_batch_session(*, reservation_id: UUID) -> str:
         # 404 (not 400) and the same message as "not found" avoids leaking reservation
         # existence/type to a client probing with someone else's reservation_id.
         raise HttpError(404, str(_("No pending reservation found.")))
+    # After the claim and before Stripe: a cancel or a ban that committed meanwhile is seen here.
+    assert_reservation_payable(payments)
     # Uniform currency is a cart-shape invariant (_validate_cart, re-asserted on the
     # LOCKED tier rows in create_batch), so any ticket's tier names the right one for
     # the currency-only reads below (#846).
@@ -836,7 +839,9 @@ def create_series_pass_session(*, reservation_id: UUID) -> str:
     series_pass = held_pass.series_pass
     org = series_pass.event_series.organization
     user = payments[0].user
-    total = held_pass.price_paid
+    # The live rows, not ``price_paid``: a released ticket is not charged, and the webhook compares with the rows.
+    total = sum((p.amount for p in payments), Decimal("0"))
+    assert_reservation_payable(payments)
 
     total_fee_gross = sum((p.platform_fee for p in payments), Decimal("0"))
     application_fee_amount = to_stripe_amount(total_fee_gross, series_pass.currency)

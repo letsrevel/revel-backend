@@ -20,6 +20,7 @@ from events.models import Event, EventSeries, Organization, RecurrenceRule
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 from events.service import org_visibility
 from events.service.duplication import duplicate_event
+from events.service.reservation_release import queue_release_of_unpaid_reservations
 from events.suppression import suppress_event_notifications
 from events.utils.recurrence_validators import MAX_DTSTART_LOOKBACK_DAYS
 from events.utils.visibility_settings import build_visibility_settings_update
@@ -477,6 +478,7 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
     if materialized and materialized.status != Event.EventStatus.CANCELLED:
         materialized.status = Event.EventStatus.CANCELLED
         materialized.save(update_fields=["status"])
+        queue_release_of_unpaid_reservations(materialized.id)
         logger.info(
             "occurrence_cancelled",
             series_id=str(locked_series.id),

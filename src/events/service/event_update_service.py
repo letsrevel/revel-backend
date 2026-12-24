@@ -22,6 +22,7 @@ module so all the side effects stay in one place.
 """
 
 import typing as t
+from uuid import UUID
 
 from django.core.files import File
 from django.db import transaction
@@ -46,6 +47,7 @@ from events.service import (
 )
 from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
+from events.service.reservation_release import queue_release_of_unpaid_reservations
 from events.service.sold_ticket_guard import (
     EVENT_HAS_RSVPS_MESSAGE,
     EVENT_HAS_TICKETS_MESSAGE,
@@ -325,6 +327,17 @@ def _series_pass_materialization(series_pass_id: str, event_id: str) -> t.Callab
     return dispatch_series_pass_materialization
 
 
+def _end_open_claims(event_id: UUID, *, refund_tickets: bool) -> None:
+    """End what people still hold open on a cancelled event: waitlist offers and unpaid reservations.
+
+    Runs on every CANCELLED call, also on an event that is already cancelled. With ``refund_tickets`` the refund
+    sweep releases the reservations.
+    """
+    revoke_all_pending_offers(event_id)
+    if not refund_tickets:
+        queue_release_of_unpaid_reservations(event_id)
+
+
 @transaction.atomic
 def update_status(
     event: models.Event,
@@ -346,6 +359,8 @@ def update_status(
         empty string when none is supplied) and revokes all PENDING
         ``WaitlistOffer``s for this event — outstanding offers are
         meaningless once the event is gone.
+      * On every CANCELLED call without ``refund_tickets``, queues the release of
+        the unpaid (PENDING) reservations on commit.
       * On transition AWAY from CANCELLED (un-cancel), clears any stale
         ``cancellation_reason`` (it describes a specific cancellation) and
         enqueues a waitlist processing pass so the freshly real seats can be
@@ -438,7 +453,7 @@ def update_status(
         event.save(update_fields=update_fields)
 
     if new_status == models.Event.EventStatus.CANCELLED:
-        revoke_all_pending_offers(event.id)
+        _end_open_claims(event.id, refund_tickets=refund_tickets)
     elif old_status == models.Event.EventStatus.CANCELLED:
         enqueue_waitlist_processing(event.id)
         _dispatch_series_pass_coverage(event)

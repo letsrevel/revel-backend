@@ -298,6 +298,13 @@ class HeldSeriesPassAdminSchema(ModelSchema):
         return obj.user.erased_at is not None
 
 
+class ConfirmedHeldSeriesPassSchema(HeldSeriesPassAdminSchema):
+    """The staff answer to a series-pass payment confirmation."""
+
+    # True when the holder is BANNED from the organization or hard-blacklisted in it.
+    holder_banned: bool
+
+
 class HeldSeriesPassCancelSchema(Schema):
     """Optional free-text reason for an admin-initiated held series pass cancellation."""
 

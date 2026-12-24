@@ -95,6 +95,7 @@ def reservation_owned_by(reservation_id: UUID, user: RevelUser | None) -> bool:
     return Payment.objects.filter(owner, reservation_id=reservation_id).exists()
 
 
+@transaction.atomic
 def claim_reservation_hold(reservation_id: UUID) -> None:
     """Atomically extend a reservation's hold before the lock-free Stripe call (#632).
 
@@ -108,16 +109,26 @@ def claim_reservation_hold(reservation_id: UUID) -> None:
     stamped with the 45-minute payment window — flattening them back to the 5-minute
     grace would let the sweep reclaim rows whose Stripe session is still payable.
 
+    The rows are locked in pk order before the write, the order of every other path that locks them.
+
     Raises:
         HttpError: 404 if no still-valid PENDING rows exist for the reservation.
     """
-    claimed = Payment.objects.filter(
-        reservation_id=reservation_id,
-        status=Payment.PaymentStatus.PENDING,
-        expires_at__gt=timezone.now(),
-    ).update(expires_at=Greatest(F("expires_at"), timezone.now() + _IN_FLIGHT_CLAIM_GRACE))
-    if claimed == 0:
+    claimed = list(
+        Payment.objects.select_for_update(no_key=True, of=("self",))
+        .filter(
+            reservation_id=reservation_id,
+            status=Payment.PaymentStatus.PENDING,
+            expires_at__gt=timezone.now(),
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    if not claimed:
         raise HttpError(404, str(_("Reservation has expired. Please start a new purchase.")))
+    Payment.objects.filter(pk__in=claimed).update(
+        expires_at=Greatest(F("expires_at"), timezone.now() + _IN_FLIGHT_CLAIM_GRACE)
+    )
 
 
 def stamp_session_or_expire(
@@ -454,7 +465,8 @@ def resume_pending_checkout(
         The Stripe checkout URL.
 
     Raises:
-        HttpError: 404 if payment not found, not owned by user, or session expired.
+        HttpError: 404 if payment not found, not owned by user, or session expired; also when an event of
+            the batch is cancelled or the buyer is shut out of the organization.
     """
     # Find the payment and verify ownership
     payment = (
@@ -476,6 +488,21 @@ def resume_pending_checkout(
     if payment.has_expired():
         _cleanup_expired_batch(payment)
         raise HttpError(404, str(_("Checkout session has expired. Please start a new purchase.")))
+
+    # Imported here to avoid a cycle (reservation_release imports this module).
+    from events.service.reservation_release import assert_reservation_payable
+
+    # Before any link: the event must not be cancelled and the buyer must not be shut out.
+    assert_reservation_payable(
+        list(
+            Payment.objects.filter(
+                _batch_filter(payment),
+                user=user,
+                status=Payment.PaymentStatus.PENDING,
+                ticket__status=Ticket.TicketStatus.PENDING,
+            )
+        )
+    )
 
     # Un-sessioned reservation (#632): reserve committed but the /checkout-session
     # step never ran (stripe_session_id==""). Create the Stripe session now — it is
