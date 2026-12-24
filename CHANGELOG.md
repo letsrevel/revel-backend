@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.32.0] - 2026-12-24
+
 ### Added
 
 - Events: `check_in_lead_minutes` sets how long before the event start check-in opens, from 0 to 1440 minutes (24 hours), with 60 as the default. (#1996)
@@ -25,6 +27,12 @@ Release authors: a release that the previous release's code cannot run against n
   - It also includes an edit of the event or a ticket tier that leaves the tier without any time to check in.
   - An event with its own opening time does not check its tiers when it is edited.
   - An older event whose check-in time was already empty can still be edited, published, cancelled and duplicated.
+
+### Deployment
+
+- Migration `events/0182_event_check_in_lead_minutes` adds one column with a database default and a CHECK constraint on `events_event`. It needs no backfill (#1996).
+- After a rollback to 3.31.0, a recurring series whose template has a ticket tier that closes check-in before the event start cannot generate new events (#1996).
+  - No data is lost: the generation continues on the next run of a version with this change.
 
 ## [3.31.0] - 2026-12-22
 
