@@ -27,6 +27,7 @@ from events.service import day_membership_service, discount_code_service, refund
 from events.service.offline_payment_state import record_offline_payment_kept
 from events.service.pending_checkout import expire_stripe_sessions_best_effort
 from events.service.series_pass_cancellation_service import _claim_and_release_pending_pass
+from events.service.vat_service import distribute_amount_across_items
 from events.utils.currency import to_stripe_amount
 
 
@@ -37,8 +38,9 @@ def cancel_ticket_of_cancelled_event(
     """Cancel one ticket of a cancelled event and give back its place and discount use.
 
     A PENDING Payment becomes FAILED, so a payment that still arrives is refunded. A captured payment is queued
-    for its refund. A PENDING series pass ends with its last ticket that is not CANCELLED. When the ticket had an
-    open Stripe session with no other payable row, the session is expired after commit.
+    for its refund. A PENDING series pass ends with its last ticket that is not CANCELLED; until then, its price
+    goes down by the share of each PENDING ticket that is released. When the ticket had an open Stripe session with
+    no other payable row, the session is expired after commit.
 
     All Payment rows of the reservation are locked first: two jobs of one batch run one after the other, so the
     second one sees what the first one released.
@@ -82,6 +84,8 @@ def cancel_ticket_of_cancelled_event(
         return
     if ending_pass is not None:
         _claim_and_release_pending_pass(ending_pass)
+    else:
+        _take_ticket_off_unpaid_pass(held_pass, ticket, payment)
     open_session_id = ""
     if payment is not None and payment.status == Payment.PaymentStatus.PENDING:
         open_session_id = payment.stripe_session_id
@@ -103,6 +107,35 @@ def _lock_ending_pass(held_pass: HeldSeriesPass, ticket_id: UUID | str) -> HeldS
         return None
     list(SeriesPass.objects.select_for_update(no_key=True, of=("self",)).filter(pk=held_pass.series_pass_id))
     return held_pass
+
+
+def _take_ticket_off_unpaid_pass(held_pass: HeldSeriesPass | None, ticket: Ticket, payment: Payment | None) -> None:
+    """Lower the price of an unpaid pass by the share of its unpaid ticket. Call it before the ticket is cancelled.
+
+    The share is the amount of the ticket's Payment. Without one (an offline pass) it is the same equal split and
+    order as in ``confirm_held_pass_payment``, over the tickets that are not CANCELLED.
+    """
+    if held_pass is None or held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.PENDING:
+        return
+    if ticket.status != Ticket.TicketStatus.PENDING:
+        return
+    if payment is not None:
+        _lower_pass_price(held_pass, payment.amount)
+        return
+    live_ids = list(
+        Ticket.objects.filter(held_pass=held_pass)
+        .exclude(status=Ticket.TicketStatus.CANCELLED)
+        .order_by("event__start", "pk")
+        .values_list("pk", flat=True)
+    )
+    shares = distribute_amount_across_items(held_pass.price_paid, len(live_ids))
+    _lower_pass_price(held_pass, shares[live_ids.index(ticket.pk)])
+
+
+def _lower_pass_price(held_pass: HeldSeriesPass, amount: Decimal) -> None:
+    """Take the share of released tickets off the price of an unpaid pass. The caller holds the pass lock."""
+    held_pass.price_paid -= amount
+    held_pass.save(update_fields=["price_paid"])
 
 
 def _cancel_locked_tickets(tickets: list[Ticket], cancelled_by: RevelUser | None, payment: Payment | None) -> None:
@@ -198,9 +231,9 @@ def lock_for_completed_session(session_id: str, payments: list[Payment]) -> set[
 
     Call it after the Payment locks and before the pass activation. Ticket and event statuses are read once,
     and that read decides which tickets are released. A series pass with no confirmable ticket is ended here,
-    so the activation skips it. When a ticket is released, this takes the SeriesPass and TicketTier locks that
-    the activation and the release need, all before any Ticket lock. A session with nothing cancelled takes no
-    lock besides its HeldSeriesPass rows.
+    so the activation skips it. A pass that stays has its price lowered by the released payments. When a ticket is
+    released, this takes the SeriesPass and TicketTier locks that the activation and the release need, all before
+    any Ticket lock. A session with nothing cancelled takes no lock besides its HeldSeriesPass rows.
 
     Args:
         session_id: The completed Stripe Checkout Session.
@@ -244,6 +277,11 @@ def lock_for_completed_session(session_id: str, payments: list[Payment]) -> set[
         )
     for held in ending:
         _claim_and_release_pending_pass(held)
+    held_pass_of = {pk: held_pass_id for pk, _status, _event_status, _tier, held_pass_id in rows}
+    for held in passes:
+        released = [p.amount for p in payments if p.ticket_id in release and held_pass_of[p.ticket_id] == held.pk]
+        if released and held.status == HeldSeriesPass.HeldSeriesPassStatus.PENDING and held not in ending:
+            _lower_pass_price(held, sum(released, Decimal("0")))
     if release:
         # Read after the SeriesPass locks: a new tier link needs that lock, so no link can be added now.
         staying = [held.series_pass_id for held in passes if held.pk in confirmable_pass_ids]

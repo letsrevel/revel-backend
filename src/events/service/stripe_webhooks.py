@@ -449,7 +449,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         # activation below takes Ticket + TicketNumberSequence locks. The canonical lock
         # order is parent row -> TicketTier (pk) -> Ticket -> TicketNumberSequence
         # (docs/engineering-notes.md), so tiers must be locked before any numbering.
-        self._activate_series_passes(session_id)
+        activated_passes = self._activate_series_passes(session_id)
 
         # Re-read the tickets under a row lock (pk order, after the backfill above has locked
         # the tiers): the cancelled-ticket skip below must see the committed status.
@@ -462,6 +462,9 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         }
 
         reservation_release.release_locked_tickets(release_ids, tickets_by_id)
+        # After the release, so the ticket count leaves out the released tickets.
+        for held_pass in activated_passes:
+            org_events.emit_series_pass_sold(held_pass)
 
         moved = [p for p in payments if p.status in (Payment.PaymentStatus.PENDING, Payment.PaymentStatus.FAILED)]
         late_payment_ids = self._apply_session_payments(
@@ -715,8 +718,8 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             )
 
     @staticmethod
-    def _activate_series_passes(session_id: str) -> None:
-        """Activate any series pass bought in this session (idempotent).
+    def _activate_series_passes(session_id: str) -> list[HeldSeriesPass]:
+        """Activate any series pass bought in this session (idempotent) and return the activated ones.
 
         ``.update()`` intentionally skips signals — ids are captured beforehand so
         the purchase notification can be sent explicitly (once, on commit). Each
@@ -735,15 +738,16 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             .values_list("id", flat=True)
         )
         if not activated_pass_ids:
-            return
+            return []
         HeldSeriesPass.objects.filter(id__in=activated_pass_ids).update(
             status=HeldSeriesPass.HeldSeriesPassStatus.ACTIVE
         )
-        for held_pass in HeldSeriesPass.objects.filter(id__in=activated_pass_ids).select_related("series_pass", "user"):
+        activated = list(HeldSeriesPass.objects.filter(id__in=activated_pass_ids).select_related("series_pass", "user"))
+        for held_pass in activated:
             backfill_missing_tickets(held_pass)
-            org_events.emit_series_pass_sold(held_pass)
         for held_pass_id in activated_pass_ids:
             transaction.on_commit(functools.partial(send_series_pass_purchased, held_pass_id))
+        return activated
 
     @transaction.atomic
     def handle_account_updated(self, event: stripe.Event) -> None:

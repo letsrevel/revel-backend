@@ -167,7 +167,7 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     # A ticket of any status counts, as in the extension and the reconcile sweep: a cancelled pass ticket is never
     # issued again (#1565). An abandoned checkout does not reach here (its pass is cancelled, or its PENDING tickets
     # are deleted), and an event-cancellation ticket can meet an un-cancelled event only when it was an unpaid
-    # reservation: it was released, its share is not charged or is refunded, and it does not come back.
+    # reservation: it was released, its share is off the pass price (or refunded), and it does not come back.
     ticketed_event_ids = set(Ticket.objects.filter(held_pass=held_pass).values_list("event_id", flat=True))
     missing_links = list(
         SeriesPassTierLink.objects.filter(series_pass_id=held_pass.series_pass_id, event__start__gte=now)

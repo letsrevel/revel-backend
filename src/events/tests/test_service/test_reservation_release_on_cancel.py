@@ -45,6 +45,7 @@ from events.tests.payment_step_helpers import (
     run_held_back,
     session_step,
 )
+from webhooks.models import OutboundEvent
 
 pytestmark = pytest.mark.django_db
 
@@ -396,6 +397,7 @@ def test_pass_payment_that_arrives_before_the_release_work_runs_ends_the_pass(
     run_held_back(held_back)
 
     _assert_pass_ended(buyer, series_pass)
+    assert HeldSeriesPass.objects.get(user=buyer).price_paid == Decimal("30.00")
     assert [_sold(tier) for tier in TicketTier.objects.filter(event__in=events)] == [0, 0, 0]
     assert len(stripe_api.refund.call_args_list) == 3
 
@@ -524,3 +526,148 @@ def test_pass_that_costs_less_than_the_online_minimum_after_a_release_is_refused
 
     assert response.status_code == 400, response.content
     stripe_api.create.assert_not_called()
+
+
+def _pass_price(buyer: RevelUser) -> Decimal:
+    return HeldSeriesPass.objects.get(user=buyer).price_paid
+
+
+def _reserved_offline_pass(
+    buyer: RevelUser, event_series: EventSeries, price: str = "30.00"
+) -> tuple[SeriesPass, list[Event]]:
+    """An unpaid offline pass of three events, the soonest event first."""
+    series_pass, events = make_series_pass(event_series, TicketTier.PaymentMethod.OFFLINE)
+    SeriesPass.objects.filter(pk=series_pass.pk).update(price=Decimal(price))
+    for days, covered in enumerate(events, start=10):
+        start = timezone.now() + timedelta(days=days)
+        Event.objects.filter(pk=covered.pk).update(start=start, end=start + timedelta(hours=2))
+        covered.refresh_from_db()
+    assert reserve_pass(buyer, series_pass).status_code == 200
+    assert _pass_price(buyer) == Decimal(price)
+    return series_pass, events
+
+
+def _confirm_offline_pass(buyer: RevelUser, series_pass: SeriesPass) -> None:
+    held_pass = HeldSeriesPass.objects.get(user=buyer)
+    response = post_json(
+        client_for(series_pass.event_series.organization.owner),
+        "confirm_series_pass_payment",
+        series_id=series_pass.event_series_id,
+        held_pass_id=held_pass.pk,
+    )
+    assert response.status_code == 200, response.content
+
+
+@pytest.mark.parametrize("refund_tickets", [False, True], ids=["without-refunds", "with-refunds"])
+@pytest.mark.parametrize(
+    ("order", "prices"),
+    [((0, 1), ("6.66", "3.33")), ((2, 1), ("6.67", "3.33"))],
+    ids=["soonest-first", "latest-first"],
+)
+def test_unpaid_offline_pass_costs_less_after_each_cancelled_event(
+    org: Organization,
+    event_series: EventSeries,
+    buyer: RevelUser,
+    order: tuple[int, int],
+    prices: tuple[str, str],
+    refund_tickets: bool,
+) -> None:
+    """10.00 over three events is 3.34 + 3.33 + 3.33, and 6.67 over two is 3.33 + 3.34, the soonest event first."""
+    _series_pass, events = _reserved_offline_pass(buyer, event_series, "10.00")
+
+    for position, price in zip(order, prices, strict=True):
+        _cancel(events[position], refund_tickets=refund_tickets)
+        assert _pass_price(buyer) == Decimal(price)
+
+
+def test_a_repeated_release_lowers_the_pass_price_once(
+    org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    _series_pass, events = _reserved_offline_pass(buyer, event_series)
+    _cancel(events[0])
+    assert _pass_price(buyer) == Decimal("20.00")
+
+    release_unpaid_reservation(str(Ticket.objects.get(user=buyer, event=events[0]).pk))
+
+    assert _pass_price(buyer) == Decimal("20.00")
+
+
+def test_offline_confirmation_after_a_release_splits_the_lowered_price(
+    settings: t.Any, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    settings.WEBHOOKS_ORG_ENABLED = True
+    series_pass, events = _reserved_offline_pass(buyer, event_series, "10.00")
+    _cancel(events[2])
+
+    _confirm_offline_pass(buyer, series_pass)
+
+    active = Ticket.objects.filter(user=buyer, status=Ticket.TicketStatus.ACTIVE).order_by("event__start")
+    assert [ticket.price_paid for ticket in active] == [Decimal("3.33"), Decimal("3.34")]
+    assert _pass_price(buyer) == Decimal("6.67")
+    sold = OutboundEvent.objects.get(type="series_pass.sold")
+    assert (Decimal(sold.payload["amount"]), sold.payload["ticket_count"]) == (Decimal("6.67"), 2)
+
+
+@pytest.mark.parametrize("refund_tickets", [False, True], ids=["without-refunds", "with-refunds"])
+def test_a_confirmed_offline_pass_keeps_its_price(
+    org: Organization, event_series: EventSeries, buyer: RevelUser, refund_tickets: bool
+) -> None:
+    series_pass, events = _reserved_offline_pass(buyer, event_series)
+    _confirm_offline_pass(buyer, series_pass)
+
+    _cancel(events[0], refund_tickets=refund_tickets)
+
+    assert _pass_price(buyer) == Decimal("30.00")
+
+
+def test_an_attended_ticket_of_an_unpaid_pass_keeps_its_share(
+    org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    _series_pass, events = _reserved_offline_pass(buyer, event_series)
+    Ticket.objects.filter(user=buyer, event=events[0]).update(status=Ticket.TicketStatus.CHECKED_IN)
+
+    _cancel(events[0], refund_tickets=True)
+    assert _pass_price(buyer) == Decimal("30.00")
+
+
+def test_a_pass_that_ends_keeps_its_last_price(org: Organization, event_series: EventSeries, buyer: RevelUser) -> None:
+    series_pass, events = _reserved_offline_pass(buyer, event_series)
+
+    for covered in events:
+        _cancel(covered)
+
+    _assert_pass_ended(buyer, series_pass)
+    assert _pass_price(buyer) == Decimal("10.00")
+
+
+@pytest.mark.parametrize("released_before_payment", [True, False], ids=["release-first", "payment-first"])
+def test_online_pass_price_is_the_sum_of_the_payments_that_stay(
+    settings: t.Any,
+    stripe_api: FakeStripe,
+    org: Organization,
+    event_series: EventSeries,
+    buyer: RevelUser,
+    released_before_payment: bool,
+) -> None:
+    settings.WEBHOOKS_ORG_ENABLED = True
+    series_pass, _events = make_series_pass(event_series)
+    SeriesPass.objects.filter(pk=series_pass.pk).update(price=Decimal("10.00"))
+    session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
+    # The payment with the extra cent, for an event that then moved to a later date: a new split of the price would
+    # give its ticket 3.33.
+    released = Payment.objects.filter(user=buyer).select_related("ticket__event").order_by("-amount")[0]
+    assert released.amount == Decimal("3.34")
+    later = timezone.now() + timedelta(days=30)
+    Event.objects.filter(pk=released.ticket.event_id).update(start=later, end=later + timedelta(hours=2))
+    held_back = _cancel(released.ticket.event, run_on_commit=released_before_payment)
+    assert _pass_price(buyer) == Decimal("6.66" if released_before_payment else "10.00")
+
+    assert pay(session_id, 1000).status_code == 200
+
+    assert _pass_price(buyer) == Decimal("6.66")
+    assert _refunded_minor_units(stripe_api) == [334]
+    sold = OutboundEvent.objects.get(type="series_pass.sold")
+    assert (Decimal(sold.payload["amount"]), sold.payload["ticket_count"]) == (Decimal("6.66"), 2)
+    if not released_before_payment:
+        run_held_back(held_back)
+        assert _pass_price(buyer) == Decimal("6.66")
