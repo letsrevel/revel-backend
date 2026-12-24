@@ -374,8 +374,11 @@ def test_a_retry_without_a_mark_stops_when_the_account_is_active_again(
     assert not PlatformFeeRecord.objects.exists()
 
 
-def test_a_retry_without_a_mark_sees_a_late_reactivation_under_the_row_lock(account: Account, tries: Tries) -> None:
-    """The account becomes active after the last check without a lock, during the referral cleanup."""
+def test_a_retry_without_a_mark_sees_a_reactivation_before_the_locked_check(account: Account, tries: Tries) -> None:
+    """The account becomes active during the referral cleanup, after the last check without a lock.
+
+    One thread: the wait for the row lock is not covered.
+    """
 
     def cleanup(user: RevelUser) -> t.Any:
         result = cleanup_referral_data(user)
