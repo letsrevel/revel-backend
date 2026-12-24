@@ -9915,3 +9915,37 @@ msgstr "Potluck-Beiträge sehen und hinzufügen und für dich selbst übernehmen
 
 msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
 msgstr "Du brauchst ein gültiges Ticket oder eine Zusage (RSVP JA) für dieses Event, um Potluck-Beiträge zu übernehmen."
+
+msgid "Payment from a banned person"
+msgstr "Zahlung von einer gesperrten Person"
+
+#, python-format
+msgid "Payment from a banned person: %(holder)s - %(event)s"
+msgstr "Zahlung von einer gesperrten Person: %(holder)s - %(event)s"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for the series pass %(pass_name)s arrived from %(holder)s, who is banned from %(organization)s."
+msgstr "Eine Zahlung über %(amount)s %(currency)s für den Serienpass %(pass_name)s ist von %(holder)s eingegangen. Diese Person ist bei %(organization)s gesperrt."
+
+msgid "The series pass is valid. You can keep it, or cancel it and refund the payment."
+msgstr "Der Serienpass ist gültig. Du kannst ihn bestehen lassen oder ihn stornieren und die Zahlung erstatten."
+
+msgid "Open the tickets in Revel"
+msgstr "Tickets in Revel öffnen"
+
+msgid "Series pass:"
+msgstr "Serienpass:"
+
+msgid "Tickets:"
+msgstr "Tickets:"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for a ticket arrived from %(holder)s, who is banned from %(organization)s."
+msgid_plural "A payment of %(amount)s %(currency)s for %(tickets)s tickets arrived from %(holder)s, who is banned from %(organization)s."
+msgstr[0] "Eine Zahlung über %(amount)s %(currency)s für ein Ticket ist von %(holder)s eingegangen. Diese Person ist bei %(organization)s gesperrt."
+msgstr[1] "Eine Zahlung über %(amount)s %(currency)s für %(tickets)s Tickets ist von %(holder)s eingegangen. Diese Person ist bei %(organization)s gesperrt."
+
+msgid "The ticket is valid. You can keep it, or cancel it and refund the payment."
+msgid_plural "The tickets are valid. You can keep them, or cancel them and refund the payment."
+msgstr[0] "Das Ticket ist gültig. Du kannst es bestehen lassen oder es stornieren und die Zahlung erstatten."
+msgstr[1] "Die Tickets sind gültig. Du kannst sie bestehen lassen oder sie stornieren und die Zahlung erstatten."

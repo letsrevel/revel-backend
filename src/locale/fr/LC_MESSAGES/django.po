@@ -9940,3 +9940,37 @@ msgstr "Voir et ajouter des articles au potluck, et prendre ou libérer des arti
 
 msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
 msgstr "Il te faut un billet valide ou un RSVP positif pour cet événement pour prendre des articles du potluck."
+
+msgid "Payment from a banned person"
+msgstr "Paiement d'une personne bannie"
+
+#, python-format
+msgid "Payment from a banned person: %(holder)s - %(event)s"
+msgstr "Paiement d'une personne bannie: %(holder)s - %(event)s"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for the series pass %(pass_name)s arrived from %(holder)s, who is banned from %(organization)s."
+msgstr "Un paiement de %(amount)s %(currency)s pour le pass de série %(pass_name)s est arrivé de la part de %(holder)s. Cette personne est bannie de %(organization)s."
+
+msgid "The series pass is valid. You can keep it, or cancel it and refund the payment."
+msgstr "Le pass de série est valide. Tu peux le conserver, ou l'annuler et rembourser le paiement."
+
+msgid "Open the tickets in Revel"
+msgstr "Ouvrir les billets dans Revel"
+
+msgid "Series pass:"
+msgstr "Pass de série :"
+
+msgid "Tickets:"
+msgstr "Billets :"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for a ticket arrived from %(holder)s, who is banned from %(organization)s."
+msgid_plural "A payment of %(amount)s %(currency)s for %(tickets)s tickets arrived from %(holder)s, who is banned from %(organization)s."
+msgstr[0] "Un paiement de %(amount)s %(currency)s pour un billet est arrivé de la part de %(holder)s. Cette personne est bannie de %(organization)s."
+msgstr[1] "Un paiement de %(amount)s %(currency)s pour %(tickets)s billets est arrivé de la part de %(holder)s. Cette personne est bannie de %(organization)s."
+
+msgid "The ticket is valid. You can keep it, or cancel it and refund the payment."
+msgid_plural "The tickets are valid. You can keep them, or cancel them and refund the payment."
+msgstr[0] "Le billet est valide. Tu peux le conserver, ou l'annuler et rembourser le paiement."
+msgstr[1] "Les billets sont valides. Tu peux les conserver, ou les annuler et rembourser le paiement."
