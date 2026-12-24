@@ -10,6 +10,7 @@ from django.dispatch import receiver
 from common.utils import on_commit_independent
 from events.models import Event, EventRSVP, EventWaitList, Ticket
 from events.utils.frontend_urls import frontend_base_url_for
+from events.utils.waitlist import able_to_attend
 from notifications.enums import NotificationType
 from notifications.service.notification_helpers import format_event_datetime, get_event_location_for_user
 from notifications.signals import notification_requested
@@ -63,7 +64,7 @@ def _build_waitlist_spot_context(event: Event, spots_available: int) -> dict[str
 
 
 def _notify_waitlist(event: Event, spots_available: int) -> None:
-    """Send spot available notifications to all users on the waitlist.
+    """Send spot available notifications to the users on the waitlist who can still attend.
 
     Args:
         event: Event with available spots
@@ -72,7 +73,9 @@ def _notify_waitlist(event: Event, spots_available: int) -> None:
     context = _build_waitlist_spot_context(event, spots_available)
 
     # Get all waitlisted users ordered by join time (FIFO)
-    waitlisted_users = EventWaitList.objects.filter(event=event).select_related("user").order_by("created_at")
+    waitlisted_users = (
+        able_to_attend(EventWaitList.objects.filter(event=event), event).select_related("user").order_by("created_at")
+    )
 
     for waitlist_entry in waitlisted_users:
         notification_requested.send(

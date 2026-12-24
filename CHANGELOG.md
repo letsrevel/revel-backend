@@ -23,6 +23,12 @@ Release authors: a release that the previous release's code cannot run against n
   - This also applies to messages of accounts that were deleted earlier.
 - Files: the daily sweep of unreferenced files also counts uploaded questionnaire files.
   - It deletes them only when the kwarg `questionnaire_dry_run` of its beat row is `false`.
+- Events: a member with the status "banned" now gets the same answer as a blacklisted person for tickets, RSVPs, waitlists, series passes and invitation links. They can still open an event they hold a ticket for.
+- Organizations: an open membership link now has the same name verification step as a membership application. The claim answers 400 with the eligibility body and its `next_step`. Personal invitations and staff links do not change.
+- Waitlist: a ban takes the person off all the waitlists of the organization and ends their open offers.
+- Waitlist: offers go only to people who can still attend. A person who is banned, whose membership ended (members-only event) or who has no invitation (private event) is skipped, and the place goes to the next person.
+- Waitlist: staff can no longer create or reactivate an offer for a banned person (400).
+- Series passes: on a members-only pass, a holder who is not an active member gets no tickets for events added later. The tickets they have stay valid. When they are an active member again, they get the missing tickets for events that have not started and have room.
 
 ### Fixed
 

@@ -299,6 +299,8 @@ nothing. The data-export task takes the same lock for the whole export.
   hold the rows that it updates.
 - A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
   `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
+  The waitlist cleanup of a ban locks `Event` rows, which come before `MembershipRecord`. So it runs after commit in
+  its own transaction (`waitlist_service.clear_shut_out_from_waitlists_on_commit`).
 - The lock is on one account: two checkouts of the same buyer wait for each other, and so does the buyer's own
   token refresh. Checkouts of different buyers do not.
 - Not serialized: tickets that a kept series pass gets later (`series_pass_holder_service.materialize_tickets` from a

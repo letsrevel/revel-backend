@@ -187,6 +187,8 @@ Join paths outside the gate chain call `require_full_profile_to_join` and answer
 - the legacy `POST /organizations/{slug}/membership-requests` (also used by the Telegram bot, which tells the person to complete the profile). An existing `PENDING` request keeps its 400 (`PendingMembershipRequestExistsError`);
 - `POST /organizations/claim-invitation/{token}` for an open invitation link that grants membership only. A token that grants staff status and a personal invitation are not checked.
 
+The same open link first calls `require_name_check_to_join`, which runs `BlacklistGate` of this chain for a person without a membership row. The reason and the `next_step` are the ones of the join eligibility response, and no use of the link is spent. After staff approve the verification request, the person can claim the link.
+
 **Source:** `events/service/membership_manager/gates.py`: `FullProfileGate`, `require_full_profile_to_join`
 
 ---

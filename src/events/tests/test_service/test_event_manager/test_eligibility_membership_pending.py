@@ -528,7 +528,6 @@ def test_non_member_without_submissions_costs_one_query(
     [
         OrganizationMember.MembershipStatus.PAUSED,
         OrganizationMember.MembershipStatus.CANCELLED,
-        OrganizationMember.MembershipStatus.BANNED,
     ],
 )
 def test_inactive_member_with_pending_application_stays_inactive(

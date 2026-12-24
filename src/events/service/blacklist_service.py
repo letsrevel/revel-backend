@@ -33,6 +33,7 @@ from events.models import (
 from events.service import day_membership_service
 from events.service.blacklist_fuzzy import get_fuzzy_match_score
 from events.service.holder_visibility import is_known_holder
+from events.service.waitlist_service import clear_shut_out_from_waitlists_on_commit
 from events.utils.blacklist import telegram_username_match, users_matching_entries
 
 logger = structlog.get_logger(__name__)
@@ -81,6 +82,7 @@ def apply_blacklist_consequences(user: RevelUser, organization: Organization) ->
     1. Removes the user from OrganizationStaff (if they are staff)
     2. Sets an existing OrganizationMember to BANNED (never creates one for a non-member)
     3. Revokes their upcoming day memberships
+    4. Takes them off the organization's waitlists
 
     Note: Organization owners cannot be banned from their own organization.
 
@@ -120,6 +122,8 @@ def apply_blacklist_consequences(user: RevelUser, organization: Organization) ->
     day_membership_service.revoke_upcoming_for_ban(organization.id, user.id)
     # A day-membership grant that committed concurrently is invisible to the revoke above; sweep again on commit.
     transaction.on_commit(lambda: day_membership_service.revoke_upcoming_for_ban(organization.id, user.id))
+
+    clear_shut_out_from_waitlists_on_commit(organization)
 
     # A ban must also stop billing: cancel any live subscription (and its Stripe
     # side) so the member isn't charged for access they no longer have.

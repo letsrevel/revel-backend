@@ -173,7 +173,7 @@ def test_members_only_event_blocks_inactive_member(member_user: RevelUser, membe
     assert eligibility.allowed is False
     assert eligibility.reason == Reasons.MEMBERSHIP_INACTIVE
 
-    # Test with BANNED status
+    # BANNED counts like a blacklist entry
     membership.status = OrganizationMember.MembershipStatus.BANNED
     membership.save()
 
@@ -181,7 +181,7 @@ def test_members_only_event_blocks_inactive_member(member_user: RevelUser, membe
     eligibility = handler.check_eligibility()
 
     assert eligibility.allowed is False
-    assert eligibility.reason == Reasons.MEMBERSHIP_INACTIVE
+    assert eligibility.reason == Reasons.BLACKLISTED
 
 
 def test_members_only_event_allows_active_member(member_user: RevelUser, members_only_event: Event) -> None:

@@ -6,7 +6,6 @@ import typing as t
 from datetime import timedelta
 from decimal import Decimal
 
-from django.http import HttpResponse
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -23,16 +22,13 @@ def client_for(user: RevelUser) -> Client:
     return Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")  # type: ignore[attr-defined]
 
 
-def call(client: Client, method: str, url_name: str, payload: t.Any = None, **url_kwargs: t.Any) -> HttpResponse:
+def call(client: Client, method: str, url_name: str, payload: t.Any = None, **url_kwargs: t.Any) -> t.Any:
     """Call an API route by its url name with a JSON body."""
-    return t.cast(
-        HttpResponse,
-        client.generic(
-            method,
-            reverse(f"api:{url_name}", kwargs=url_kwargs),
-            data=json.dumps(payload if payload is not None else {}),
-            content_type="application/json",
-        ),
+    return client.generic(
+        method,
+        reverse(f"api:{url_name}", kwargs=url_kwargs),
+        data=json.dumps(payload if payload is not None else {}),
+        content_type="application/json",
     )
 
 
