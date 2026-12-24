@@ -233,7 +233,7 @@ def test_a_person_who_joins_again_while_the_cleanup_waits_keeps_the_new_entry(
     assert list(EventWaitList.objects.filter(user=nonmember_user)) == rejoined
 
 
-def test_an_offer_ends_as_expired_when_the_ban_commits_during_the_run(
+def test_the_run_expires_an_offer_before_it_deletes_the_entry(
     organization: Organization, organization_owner_user: RevelUser, nonmember_user: RevelUser
 ) -> None:
     """EXPIRED, not REVOKED: the person can be selected again after the ban is lifted."""
