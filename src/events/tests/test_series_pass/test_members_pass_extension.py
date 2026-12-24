@@ -177,15 +177,17 @@ def test_sweep_skips_a_former_member(
     assert not _has_ticket(held_pass, event)
 
 
-def test_staff_who_is_not_a_member_gets_the_ticket(
+def test_staff_whose_membership_ended_gets_the_ticket(
     organization: Organization,
     event_series: EventSeries,
     organization_staff_user: RevelUser,
     django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     OrganizationStaff.objects.create(organization=organization, user=organization_staff_user)
+    OrganizationMember.objects.create(organization=organization, user=organization_staff_user)
     series_pass = _make_pass(event_series)
     held_pass = _buy(series_pass, organization_staff_user)
+    set_member_status(organization.owner, organization, organization_staff_user, "cancelled")
 
     event = _link_new_event(series_pass, django_capture_on_commit_callbacks)
 
@@ -239,9 +241,13 @@ def test_holder_who_bought_a_public_pass_as_a_non_member_keeps_getting_tickets(
     organization: Organization,
     event_series: EventSeries,
     nonmember_user: RevelUser,
+    member: OrganizationMember,
     django_capture_on_commit_callbacks: t.Any,
     banned: bool,
 ) -> None:
+    """The memberships of other people here, and of the holder elsewhere, do not count."""
+    elsewhere = Organization.objects.create(name="Other", slug="other-org", owner=member.user)
+    OrganizationMember.objects.create(organization=elsewhere, user=nonmember_user)
     organization.visibility = Organization.Visibility.PUBLIC
     organization.save(update_fields=["visibility"])
     series_pass = _make_pass(event_series, purchasable_by=TicketTier.PurchasableBy.PUBLIC)

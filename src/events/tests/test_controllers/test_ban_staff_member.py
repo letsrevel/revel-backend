@@ -9,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import RevelUser
-from events.models import Organization, OrganizationMember, OrganizationStaff
+from events.models import Organization, OrganizationMember, OrganizationStaff, OrganizationToken
 from events.tests.access_helpers import call, client_for, give_ticket, make_event, make_free_tier, set_member_status
 
 pytestmark = pytest.mark.django_db
@@ -129,6 +129,25 @@ def test_a_ban_locks_the_organization_before_the_member(
     tables = [sql.split(' FROM "')[1].split('"')[0] for sql in locks]
     assert tables.index("events_organization") < tables.index("events_membershipsubscription")
     assert tables.index("events_membershipsubscription") < tables.index("events_organizationmember")
+
+
+def test_a_staff_link_claim_locks_the_organization_before_the_ban_check(
+    organization: Organization, organization_owner_user: RevelUser, nonmember_user: RevelUser
+) -> None:
+    """The ban takes the same row lock, so a claim cannot add the staff role in the middle of a ban."""
+    token = OrganizationToken.objects.create(
+        organization=organization, issuer=organization_owner_user, grants_membership=False, grants_staff_status=True
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        response = call(client_for(nonmember_user), "POST", "organization_claim_invitation", token=token.pk)
+
+    assert response.status_code == 200, response.content
+    statements = [q["sql"] for q in queries]
+    # FOR UPDATE without OF locks every joined table.
+    lock = next(i for i, sql in enumerate(statements) if 'JOIN "events_organization"' in sql and "FOR UPDATE" in sql)
+    assert statements[lock].rstrip().endswith("FOR UPDATE")
+    assert lock < next(i for i, sql in enumerate(statements) if 'FROM "events_blacklist"' in sql)
 
 
 def test_a_ban_in_the_django_admin_removes_the_staff_role(

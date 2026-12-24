@@ -298,7 +298,8 @@ nothing. The data-export task takes the same lock for the whole export.
   of entries `FOR UPDATE` in `created_at`, `pk` order (#1653). The deletion sets `created_by` to NULL, so it must
   hold the rows that it updates.
 - A ban of a member (`update_member` with BANNED, and the Django admin) locks the `Organization` row first, with
-  `lock_organization_for_staff_changes`, because it also removes the staff role. `add_staff` takes the same lock.
+  `lock_organization_for_staff_changes`, because it also removes the staff role. `add_staff` takes the same lock, and a claim of
+  an organization link locks the organization row together with the token.
 - A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
   `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
   The waitlist cleanup of a ban locks `Event` rows, which come before `MembershipRecord`. So it runs after commit in

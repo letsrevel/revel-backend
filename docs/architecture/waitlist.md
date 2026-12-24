@@ -220,7 +220,7 @@ The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free 
 
 ### After a ban
 
-A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. If this step fails, it is logged as `waitlist_shut_out_removal_failed`, and the run still skips the person. A deleted entry no longer makes the person a known holder of the organization (ADR-0020), and a later account deletion then keeps only the email on the blacklist entry.
+A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. If this step fails, it is logged as `waitlist_shut_out_removal_failed`, and the run still skips the person. A deleted entry no longer makes the person a known holder of the organization (ADR-0020). If the person has no other act toward the organization, a later account deletion adds no phone number or Telegram username to the blacklist entry. The identifiers that the entry already holds stay.
 
 ### Key invariants
 

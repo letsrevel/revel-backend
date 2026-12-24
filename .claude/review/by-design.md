@@ -83,7 +83,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: issue #1453; maintainer decision 2026-12-17.
 
 ## Blacklist entries kept after an account is deleted
-- behaviour: when an account is deleted or erased, its blacklist entries stay as unlinked entries with their identifiers and the identifiers that the account had at that time (phone number and Telegram username only for a known holder of the organization). This keeps the ban only. It applies no new consequences to other accounts that match those identifiers, because enforcement checks them at the gates. A ban deletes the waitlist entries of the person, so a person whose only own act was a waitlist entry is not a known holder after it (decision 2026-12-24: the phone number and Telegram username are not copied at the ban).
+- behaviour: when an account is deleted or erased, its blacklist entries stay as unlinked entries with their identifiers and the identifiers that the account had at that time (phone number and Telegram username only for a known holder of the organization). This keeps the ban only. It applies no new consequences to other accounts that match those identifiers, because enforcement checks them at the gates. A ban deletes the waitlist entries of the person, so a person whose only own act was a waitlist entry is not a known holder after it (decision 2026-12-24: the account deletion then adds no phone number or Telegram username; the identifiers that the entry already holds stay).
 - boundary: losing an identifier, showing staff a phone number or Telegram username of an account that was not a known holder, or a deletion that fails because of a concurrent entry, is a valid finding.
 - reference: maintainer decision.
 
