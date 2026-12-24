@@ -27,6 +27,7 @@ import enum
 import io
 import json
 import typing as t
+import unicodedata
 import zipfile
 from uuid import UUID, uuid4
 
@@ -200,6 +201,97 @@ def _serialize_owned_organizations(user: RevelUser) -> list[dict[str, t.Any]]:
     members/staff M2M pk lists are other people's identifiers.
     """
     return [_dump(org, exclude=("members", "staff_members")) for org in user.owned_organizations.all()]
+
+
+def _normalized_name(name: str) -> str:
+    return unicodedata.normalize("NFC", " ".join(name.split()).casefold())
+
+
+def _is_other_name(name: str, user: RevelUser) -> bool:
+    """Whether a typed name is filled in and is not one of the user's own names or addresses.
+
+    The match is exact (apart from case, spacing and Unicode form): when in doubt, the name is another person's.
+    """
+    if not name:
+        return False
+    own = (user.preferred_name, user.get_full_name(), user.get_display_name(), user.username, user.email)
+    # Cut to the column width: a register row stores at most 255 characters of an own name.
+    return _normalized_name(name) not in {_normalized_name(value[:255]) for value in own}
+
+
+def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
+    """Tickets the user holds; ``guest_name`` stays only when it is one of the user's own names.
+
+    A buyer types a name for each ticket, so it can be the name of another person.
+    """
+    rows = []
+    for ticket in user.tickets.all():
+        row = _dump(ticket)
+        if _is_other_name(ticket.guest_name, user):
+            del row["guest_name"]
+        rows.append(row)
+    return rows
+
+
+def _serialize_membership_records(user: RevelUser) -> list[dict[str, t.Any]]:
+    """The organization-kept register rows about the user, without the staff actor or internal ids.
+
+    A row from a ticket can hold the ticket's guest name, so ``full_name`` stays on it only when it is one of the
+    user's current names (a former name or a staff correction is left out too). On every other row, ``full_name``
+    is the account's own name or text that staff wrote about the user, and it stays.
+    """
+    rows = []
+    for record in user.membership_records.all():
+        row = _dump(record, exclude=("created_by", "invite_token", "duplicate_claimant"))
+        if record.source == record.Source.TICKET and _is_other_name(record.full_name, user):
+            del row["full_name"]
+        rows.append(row)
+    return rows
+
+
+def _without_descriptions(line_items: list[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
+    """Invoice lines without their description, which can carry the guest name of a ticket."""
+    return [{k: v for k, v in line.items() if k != "description"} for line in line_items]
+
+
+def _serialize_attendee_invoices(user: RevelUser) -> list[dict[str, t.Any]]:
+    """The buyer's invoices; one that was never issued has no line descriptions and no PDF link.
+
+    A status that is not named here counts as not issued.
+    """
+    rows = []
+    for invoice in user.attendee_invoices.all():
+        row = _dump(invoice)
+        issued = invoice.status in (invoice.InvoiceStatus.ISSUED, invoice.InvoiceStatus.CANCELLED)
+        if not issued or invoice.issued_at is None:
+            row["line_items"] = _without_descriptions(invoice.line_items)
+            del row["pdf_file"]
+        rows.append(row)
+    return rows
+
+
+def _serialize_skipped_fiscal_documents(user: RevelUser) -> list[dict[str, t.Any]]:
+    """The buyer's skipped invoices and credit notes, without the line descriptions.
+
+    A description can carry the guest name of the ticket, which can be another person's, so it is always left out.
+    """
+    rows = []
+    for document in user.skipped_fiscal_documents.all():
+        row = _dump(document, exclude=("resolved_by", "payments", "refunds"))
+        row["line_items"] = _without_descriptions(document.line_items)
+        rows.append(row)
+    return rows
+
+
+def _serialize_claimed_potluck_items(user: RevelUser) -> list[dict[str, t.Any]]:
+    """Potluck items the user claimed; the note stays only when the user created the item."""
+    rows = []
+    for item in user.potluck_items.all():
+        row = _dump(item, exclude=("created_by",))
+        if item.created_by_id != user.id:
+            del row["note"]
+        rows.append(row)
+    return rows
 
 
 def _serialize_waitlisted_events(user: RevelUser) -> list[dict[str, t.Any]]:
@@ -473,9 +565,9 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "referral_applications": ExportRule(include=True, exclude_fields=("decided_by", "user")),
     # Ownership transfers (#1668): the user's own side only; the administrator, the ender and the audit
     # reason are staff data.
-    # Each side also leaves out the other party's account; the giving side keeps the recipient address it typed.
+    # Each side also leaves out the other party's account and address.
     "ownership_transfers_given": ExportRule(
-        include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason", "to_user")
+        include=True, exclude_fields=("initiated_by", "ended_by", "admin_reason", "to_user", "recipient_email")
     ),
     "ownership_transfers_received": ExportRule(
         include=True,
@@ -513,7 +605,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     # --- common ---
     "file_exports": ExportRule(include=False, reason="internal operational record"),
     # --- events: data-subject rows ---
-    "tickets": ExportRule(include=True),
+    "tickets": ExportRule(include=True, serializer=_serialize_tickets),
     "payments": ExportRule(include=True),
     "rsvps": ExportRule(include=True),
     "invitations": ExportRule(include=True),
@@ -523,13 +615,14 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "organization_follows": ExportRule(include=True),
     "organization_memberships": ExportRule(include=True),
     # The org-kept register rows about the user (#1318); ``created_by`` is the staff actor.
-    "membership_records": ExportRule(include=True, exclude_fields=("created_by", "invite_token", "duplicate_claimant")),
+    "membership_records": ExportRule(include=True, serializer=_serialize_membership_records),
     "organization_staff_memberships": ExportRule(include=True),
     "eventwaitlist_set": ExportRule(include=True),
     "waitlist_offers": ExportRule(include=True),
     # ``decided_by`` is the deciding staff member's id — third-party data on the
     # requester's own row (``UserRequestMixin``), so it is stripped here too.
-    "whitelist_requests": ExportRule(include=True, exclude_fields=("decided_by",)),
+    # The matched blacklist entries are records about other identifiers, so they stay out.
+    "whitelist_requests": ExportRule(include=True, exclude_fields=("decided_by", "matched_blacklist_entries")),
     "eventinvitationrequest_set": ExportRule(include=True, exclude_fields=("decided_by",)),
     "organizationmembershiprequest_set": ExportRule(include=True, exclude_fields=("decided_by",)),
     "held_series_passes": ExportRule(include=True),
@@ -538,13 +631,13 @@ EXPORT_RULES: dict[str, ExportRule] = {
     # same footing as the stripe ids on payments/membership_subscriptions.
     "customer_profiles": ExportRule(include=True),
     "seat_holds": ExportRule(include=True),
-    "attendee_invoices": ExportRule(include=True),
+    "attendee_invoices": ExportRule(include=True, serializer=_serialize_attendee_invoices),
     # The buyer's own skipped invoice/credit-note snapshot (#1091). ``resolved_by`` is the
     # organizer who resolved it (third party); the M2M payments/refunds are exported on their own.
-    "skipped_fiscal_documents": ExportRule(include=True, exclude_fields=("resolved_by", "payments", "refunds")),
+    "skipped_fiscal_documents": ExportRule(include=True, serializer=_serialize_skipped_fiscal_documents),
     "sent_contact_messages": ExportRule(include=True),
     "general_preferences": ExportRule(include=True),
-    "potluck_items": ExportRule(include=True, exclude_fields=("created_by",)),
+    "potluck_items": ExportRule(include=True, serializer=_serialize_claimed_potluck_items),
     "potluckitem_set": ExportRule(include=True, exclude_fields=("assignee",)),
     # --- events: reduced shapes ---
     "owned_organizations": ExportRule(include=True, serializer=_serialize_owned_organizations),
