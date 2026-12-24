@@ -498,6 +498,20 @@ def test_records_in_two_currencies_make_one_invoice_for_each(organization: Organ
     }
 
 
+def test_a_row_without_a_net_fee_counts_with_its_full_fee_beside_a_row_with_vat(organization: Organization) -> None:
+    """A row from before the VAT fields has no net fee and no VAT: its fee is all net."""
+    _record(organization, {"amount": Decimal("100.00"), "platform_fee": Decimal("10.00")})
+    _record(organization, _fees("122.00", "12.20", "10.00", "2.20"))
+
+    invoice = _invoice()
+
+    assert (invoice.fee_gross, invoice.fee_net, invoice.fee_vat) == (
+        Decimal("22.20"),
+        Decimal("20.00"),
+        Decimal("2.20"),
+    )
+
+
 def test_a_zero_fee_payment_counts_beside_a_record_with_a_fee(
     organization: Organization, ended_event_factory: Factory, revel_user_factory: RevelUserFactory
 ) -> None:
@@ -848,6 +862,52 @@ def test_a_renewal_that_commits_while_the_copy_waits_is_recorded(holder: RevelUs
     assert not MembershipPayment.objects.exists()
     assert sorted(PlatformFeeRecord.objects.values_list("pk", flat=True)) == sorted([first.pk, *renewals])
     assert _totals(_invoice()) == _expected("17.24", "14.13", "3.11", subscriptions=2, subscription_revenue="40.48")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_partial_refund_of_a_new_renewal_is_on_the_record(holder: RevelUser, organization: Organization) -> None:
+    """A renewal commits after the first payment lock, and a refund holds its row when the copy reads it."""
+    subscription = _subscription(holder, organization)
+    copy_started, row_held, refund_now = threading.Event(), threading.Event(), threading.Event()
+    statements: list[str] = []
+
+    def renew_and_refund() -> None:
+        assert copy_started.wait(timeout=20)
+        renewal = _membership_payment(subscription, _fees("21.25", "9.13", "7.48", "1.65"))
+        with transaction.atomic():
+            MembershipPayment.objects.select_for_update(of=("self",)).get(pk=renewal.pk)
+            row_held.set()
+            assert refund_now.wait(timeout=20)
+            MembershipPayment.objects.filter(pk=renewal.pk).update(refund_amount=Decimal("5.25"))
+
+    def pause_before_the_subscription_lock(
+        execute: t.Callable[..., t.Any], sql: str, params: t.Any, many: bool, context: t.Any
+    ) -> t.Any:
+        payments_locked = any("FOR UPDATE" in s and 'FROM "events_membershippayment"' in s for s in statements)
+        if payments_locked and "FOR UPDATE" in sql and 'FROM "events_membershipsubscription"' in sql:
+            copy_started.set()
+            assert row_held.wait(timeout=20), "the refund never locked the renewal"
+        statements.append(sql)
+        return execute(sql, params, many, context)
+
+    def delete() -> None:
+        with connection.execute_wrapper(pause_before_the_subscription_lock):
+            delete_user_account(str(holder.pk))
+
+    runner = _Runner()
+    runner.start("refund", renew_and_refund)
+    try:
+        deletion = runner.start("deletion", delete)
+        assert row_held.wait(timeout=20), "the refund never locked the renewal"
+        _assert_waits_on_lock(deletion)
+    finally:
+        refund_now.set()
+        runner.join()
+
+    assert runner.outcome["refund"][0] == "ok", runner.outcome["refund"]
+    assert runner.outcome["deletion"][0] == "ok", runner.outcome["deletion"]
+    assert not MembershipPayment.objects.exists()
+    assert PlatformFeeRecord.objects.get().refund_amount == Decimal("5.25")
 
 
 def test_every_cascade_path_to_a_payment_is_decided() -> None:

@@ -74,7 +74,8 @@ def _membership_records(user: "RevelUser") -> list[PlatformFeeRecord]:
 
     The locks are the payments, then the subscriptions of the account, each in pk order. The refund webhook
     and the delete cascade take a payment before its subscription. The invoice webhook inserts a renewal
-    while it holds the subscription, so the second read of the payments sees every committed renewal.
+    while it holds the subscription, so the second read of the payments sees every committed renewal. It also
+    locks them, so a refund that holds a new renewal commits before the copy.
     """
     payments = MembershipPayment.objects.filter(subscription__user=user)
     list(payments.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
@@ -91,7 +92,10 @@ def _membership_records(user: "RevelUser") -> list[PlatformFeeRecord]:
             organization_id=payment.subscription.organization_id,
             stripe_invoice_id=payment.stripe_invoice_id,
         )
-        for payment in payments.filter(platform_fee__gt=0, status__in=_FEE_STATUSES).select_related("subscription")
+        for payment in payments.filter(platform_fee__gt=0, status__in=_FEE_STATUSES)
+        .select_related("subscription")
+        .select_for_update(of=("self",))
+        .order_by("pk")
     ]
 
 

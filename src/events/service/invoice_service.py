@@ -378,7 +378,7 @@ def generate_invoices_for_period(
             [
                 rows.values("is_ticket", "fee_org_id", "currency").annotate(
                     total_platform_fee=Sum("platform_fee"),
-                    total_platform_fee_net=Sum("platform_fee_net"),
+                    total_platform_fee_net=Sum(Coalesce("platform_fee_net", "platform_fee")),
                     total_platform_fee_vat=Sum("platform_fee_vat"),
                     total_amount=Sum("amount"),
                     row_count=Count("id"),
@@ -420,9 +420,8 @@ def generate_invoices_for_period(
         slot = _slot(group["fee_org_id"], group["currency"])
         gross = group["total_platform_fee"] or Decimal("0.00")
         slot["fee_gross"] += gross
-        # The net/VAT fallbacks are applied per source, so a pre-VAT source keeps
-        # falling back to its own gross rather than to the combined total.
-        net = group["total_platform_fee_net"] or gross
+        # A pre-VAT row has no net: its own gross counts (``Coalesce`` in the query, per row).
+        net = group["total_platform_fee_net"] or Decimal("0.00")
         slot["fee_net"] += net
         slot["fee_vat"] += group["total_platform_fee_vat"] or Decimal("0.00")
         revenue = group["total_amount"] or Decimal("0.00")
