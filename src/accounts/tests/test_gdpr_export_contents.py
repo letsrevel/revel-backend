@@ -312,11 +312,14 @@ def test_invoice_shows_line_descriptions_and_pdf_only_once_issued(
     invoice("VOID-1", AttendeeInvoice.InvoiceStatus.CANCELLED, issued=False)
     invoice("INV-1", AttendeeInvoice.InvoiceStatus.ISSUED, issued=True)
     invoice("INV-2", AttendeeInvoice.InvoiceStatus.CANCELLED, issued=True)
+    # A status the serializer does not name; update() skips the choices check.
+    invoice("ODD-1", AttendeeInvoice.InvoiceStatus.DRAFT, issued=True)
+    AttendeeInvoice.objects.filter(invoice_number="ODD-1").update(status="on_hold")
 
     data, _ = export_via_api(subject)
 
     rows = {row["invoice_number"]: row for row in data["attendee_invoices"]}
-    for number in ("DRAFT-1", "VOID-1"):
+    for number in ("DRAFT-1", "VOID-1", "ODD-1"):
         assert rows[number]["line_items"] == [{"unit_price_gross": "12.00"}]
         assert "pdf_file" not in rows[number]
     for number in ("INV-1", "INV-2"):
