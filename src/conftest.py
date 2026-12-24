@@ -2,6 +2,7 @@
 This conftest.py provides fixtures for the geo app tests.
 """
 
+import os
 import secrets
 import string
 import typing as t
@@ -12,7 +13,12 @@ from django.utils import timezone, translation
 from pytest import MonkeyPatch
 
 from accounts.models import RevelUser
+from common.tests.outbound_block import block_outbound
 from questionnaires.models import Questionnaire
+
+# Migration webhooks/0003 builds an operator webhook destination from these, from the environment or ``.env``, while
+# the test database is created. Blank them first, so a developer machine starts from the same database as CI.
+os.environ.update(PUSHOVER_APP_TOKEN="", PUSHOVER_USER_KEY="", DISCORD_ADMIN_WEBHOOK_URL="")
 
 
 class MockRecord:
@@ -193,6 +199,13 @@ def next_week() -> datetime:
         datetime.combine(same_time_next_week.date(), noon),
         timezone.get_current_timezone(),
     )
+
+
+@pytest.fixture(autouse=True)
+def blocked_outbound(request: pytest.FixtureRequest, monkeypatch: MonkeyPatch) -> t.Iterator[list[str]]:
+    """Fail a test that makes a ``safe_http`` request (webhooks, OIDC pictures) without faking it."""
+    with block_outbound(monkeypatch, request.node.nodeid) as attempts:
+        yield attempts
 
 
 @pytest.fixture(autouse=True)
