@@ -233,6 +233,31 @@ def test_a_person_who_joins_again_while_the_cleanup_waits_keeps_the_new_entry(
     assert list(EventWaitList.objects.filter(user=nonmember_user)) == rejoined
 
 
+def test_an_offer_ends_as_expired_when_the_ban_commits_during_the_run(
+    organization: Organization, organization_owner_user: RevelUser, nonmember_user: RevelUser
+) -> None:
+    """EXPIRED, not REVOKED: the person can be selected again after the ban is lifted."""
+    event = _waitlist_event(organization)
+    _queue(event, nonmember_user)
+    process_waitlist_for_event(event.pk)
+    assert _offered(event) == {nonmember_user.pk}
+
+    def ban_before_the_entries_are_read(
+        execute: t.Callable[..., t.Any], sql: str, params: t.Any, many: bool, context: t.Any
+    ) -> t.Any:
+        if "events_eventwaitlist" in sql and not Blacklist.objects.exists():
+            Blacklist.objects.bulk_create(
+                [Blacklist(organization=organization, user=nonmember_user, created_by=organization_owner_user)]
+            )
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(ban_before_the_entries_are_read):
+        process_waitlist_for_event(event.pk)
+
+    assert not EventWaitList.objects.filter(user=nonmember_user).exists()
+    assert WaitlistOffer.objects.get(user=nonmember_user).status == OfferStatus.EXPIRED
+
+
 def test_an_offer_reactivated_during_a_ban_is_withdrawn(
     organization: Organization,
     organization_owner_user: RevelUser,

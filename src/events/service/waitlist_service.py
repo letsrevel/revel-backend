@@ -178,12 +178,16 @@ def _withdraw_unusable_offers(event: Event) -> None:
 def _delete_shut_out_entries(event: Event) -> None:
     """Delete the entries of people shut out of the organization. The caller holds the Event row lock.
 
-    Call it after :func:`_withdraw_unusable_offers`: the post_delete receiver of an entry sets a PENDING offer to
-    REVOKED. A person whose membership ended keeps their entry. The receiver costs one query for each deleted entry;
-    there are none when the cleanup of the ban ran.
+    Their PENDING offers expire first, because the post_delete receiver of an entry sets a PENDING offer to REVOKED:
+    a ban can commit after :func:`_withdraw_unusable_offers` read who can attend. A person whose
+    membership ended keeps their entry. The receiver costs one query for each deleted entry; there are none when the
+    cleanup of the ban ran.
     """
     entries = EventWaitList.objects.filter(event=event)
     if shut_out := shut_out_user_ids(event.organization, entries.order_by().values("user_id")):
+        WaitlistOffer.objects.filter(
+            event=event, user_id__in=shut_out, status=WaitlistOffer.WaitlistOfferStatus.PENDING
+        ).update(status=WaitlistOffer.WaitlistOfferStatus.EXPIRED)
         entries.filter(user_id__in=shut_out).delete()
 
 
