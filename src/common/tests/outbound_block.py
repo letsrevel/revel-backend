@@ -1,8 +1,8 @@
 """Keep ``common.safe_http`` requests inside the test run.
 
 Celery runs eagerly in tests, so any test can reach a webhook delivery. The autouse fixture in ``src/conftest.py``
-uses :func:`block_outbound` for every test. A test that fakes ``safe_request``, ``_resolve`` or ``_network_backend``
-itself patches on top of the block and is not affected.
+uses :func:`block_outbound` for every test. A test that fakes ``safe_request``, or both ``_resolve`` and
+``_network_backend``, patches on top of the block and is not affected.
 """
 
 import contextlib
