@@ -5,9 +5,13 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.test.client import Client
+from django.urls import reverse
 from django.utils import timezone
+from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
+from accounts.service.account_tokens import create_deletion_token
 from conftest import RevelUserFactory
 from events.models import Event, EventSeries, Organization, Payment, Ticket, TicketTier
 
@@ -74,3 +78,29 @@ def make_payment(ticket: Ticket, status: str = Payment.PaymentStatus.SUCCEEDED) 
         stripe_session_id=f"cs_{ticket.pk}",
         stripe_payment_intent_id=f"pi_{ticket.pk}",
     )
+
+
+def client_for(user: RevelUser) -> Client:
+    """An API client that is signed in as ``user``."""
+    return Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")  # type: ignore[attr-defined]
+
+
+def delete_through_api(user: RevelUser) -> None:
+    """Confirm the account deletion through the API.
+
+    The background task and its after-commit steps run in the request (eager Celery), so the test needs
+    ``@pytest.mark.django_db(transaction=True)``: without a real commit they never run.
+    """
+    response = Client().post(
+        reverse("api:delete-account-confirm"),
+        data={"token": create_deletion_token(user)},
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+
+
+@pytest.fixture
+def media_root(settings: t.Any, tmp_path: t.Any) -> t.Any:
+    """An empty media folder of its own for the test."""
+    settings.MEDIA_ROOT = str(tmp_path)
+    return tmp_path

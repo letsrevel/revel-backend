@@ -3,10 +3,10 @@
 {% block content %}
 <h2>{% trans "Refund failed" %}</h2>
 
-<p>{% if context.kind == "membership" %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name plan=context.plan_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} (membership {{ plan }}) did not go through at Stripe.{% endblocktranslate %}{% else %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name event=context.event_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} ({{ event }}) did not go through at Stripe.{% endblocktranslate %}{% endif %}</p>
+<p>{% if context.kind == "membership" %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name plan=context.plan_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} (membership {{ plan }}) did not go through at Stripe.{% endblocktranslate %}{% elif context.event_name %}{% blocktranslate with amount=context.refund_amount currency=context.currency holder=context.holder_name event=context.event_name %}The refund of {{ amount }} {{ currency }} for {{ holder }} ({{ event }}) did not go through at Stripe.{% endblocktranslate %}{% else %}{% blocktranslate with amount=context.refund_amount currency=context.currency %}The refund of {{ amount }} {{ currency }} for a ticket that is no longer in Revel did not go through at Stripe.{% endblocktranslate %}{% endif %}</p>
 
 <div class="card card--info">
-    <div class="info-row"><span class="label">{% trans "Buyer:" %}</span> {{ context.holder_name }} ({{ context.holder_email }})</div>
+    {% if context.holder_name or context.holder_email %}<div class="info-row"><span class="label">{% trans "Buyer:" %}</span> {{ context.holder_name }} ({{ context.holder_email }})</div>{% endif %}
     {% if context.failure_reason %}<div class="info-row"><span class="label">{% trans "Reason:" %}</span> {{ context.failure_reason }}</div>{% endif %}
 </div>
 
