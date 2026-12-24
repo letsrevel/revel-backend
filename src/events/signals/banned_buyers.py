@@ -7,6 +7,7 @@ from django.dispatch import receiver
 
 from events.models import Blacklist, OrganizationMember
 from events.service.banned_buyers import queue_checkout_expiry
+from events.utils.membership_access import is_banned_status
 
 
 @receiver(post_save, sender=Blacklist)
@@ -23,5 +24,5 @@ def expire_checkouts_after_member_ban(
     sender: type[OrganizationMember], instance: OrganizationMember, **kwargs: t.Any
 ) -> None:
     """A member saved as BANNED: expire their open checkouts."""
-    if instance.status == OrganizationMember.MembershipStatus.BANNED:
+    if is_banned_status(instance.status):
         queue_checkout_expiry(instance.organization_id)

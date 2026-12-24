@@ -316,8 +316,9 @@ class PaymentAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[m
     def _unfinished_reason(payment: models.Payment) -> str | None:
         """Why the payment is an unfinished checkout (None when it is settled).
 
-        FAILED with a session that has not expired is one too: the event-cancel sweep leaves that session open,
-        and a late payment is refunded only while the row exists (#1562).
+        FAILED with a session that has not expired is one too: an event cancel ends the session after
+        commit, best effort and only when nothing in it is left to pay. A late payment is refunded only while the
+        row exists (#1562).
         """
         if not pending_checkout.is_unfinished_checkout(
             payment.status, payment.expires_at, payment.stripe_session_id, timezone.now()

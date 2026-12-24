@@ -4,10 +4,11 @@ import itertools
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -24,6 +25,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.models.ticket import CancellationSource
 from events.service.series_pass_file_service import compute_content_hash
 from events.tasks import cleanup_expired_payments, release_unpaid_reservation
 from events.tests.cart_helpers import to_cart
@@ -719,3 +721,97 @@ def test_a_lower_pass_price_makes_new_pass_files(
 
     assert _pass_price(buyer) == Decimal("20.00")
     assert compute_content_hash(HeldSeriesPass.objects.get(user=buyer)) != before
+
+
+@pytest.mark.parametrize("release_first", [True, False], ids=["release-first", "payment-first"])
+def test_cart_with_one_ticket_cancelled_by_the_buyer_is_released_and_refunded_once(
+    stripe_api: FakeStripe, event: Event, buyer: RevelUser, release_first: bool
+) -> None:
+    _number_the_refunds(stripe_api)
+    Event.objects.filter(pk=event.pk).update(max_tickets_per_user=None)
+    tier = make_tier(event, allow_user_cancellation=True)
+    payload = to_cart(tier, {"tickets": [{"guest_name": name} for name in ("Ada", "Bo", "Cy")]})
+    response = post_json(client_for(buyer), "multi_tier_checkout", payload, event_id=event.pk)
+    assert response.status_code == 200, response.content
+    session_id = _open_session(buyer, response.json()["reservation_id"])
+    own = Ticket.objects.filter(user=buyer).order_by("pk")[0]
+    response = post_json(client_for(buyer), "cancel_my_ticket", ticket_id=own.pk)
+    assert response.status_code == 200, response.content
+    assert _sold(tier) == 2
+
+    held_back = _cancel(event, run_on_commit=release_first)
+    if release_first:
+        assert stripe_api.expired_session_ids() == [session_id]
+    assert pay(session_id, 3000).status_code == 200
+    if not release_first:
+        run_held_back(held_back)
+
+    assert [ticket.status for ticket in Ticket.objects.filter(user=buyer)] == [Ticket.TicketStatus.CANCELLED] * 3
+    assert _refunded_minor_units(stripe_api) == [1000, 1000, 1000]
+    assert _sold(tier) == 0
+    own.refresh_from_db()
+    assert own.cancellation_source == CancellationSource.USER
+
+
+def test_failed_webhook_on_a_partly_cancelled_pass_changes_nothing_and_its_retry_completes(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    series_pass, events = make_series_pass(event_series)
+    session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
+    held_back = _cancel(events[0], run_on_commit=False)
+
+    # The step after the release and the activation, in the same transaction.
+    with patch("events.service.banned_buyers.alert_staff_if_banned", side_effect=RuntimeError("lost")):
+        assert pay(session_id, 3000).status_code == 500
+
+    held_pass = HeldSeriesPass.objects.get(user=buyer)
+    assert (held_pass.status, held_pass.price_paid) == (HeldSeriesPass.HeldSeriesPassStatus.PENDING, Decimal("30.00"))
+    assert [t.status for t in Ticket.objects.filter(user=buyer)] == [Ticket.TicketStatus.PENDING] * 3
+    stripe_api.refund.assert_not_called()
+
+    assert pay(session_id, 3000).status_code == 200  # the same event id
+    run_held_back(held_back)
+
+    held_pass.refresh_from_db()
+    assert (held_pass.status, held_pass.price_paid) == (HeldSeriesPass.HeldSeriesPassStatus.ACTIVE, Decimal("20.00"))
+    statuses = [Ticket.objects.get(user=buyer, event=e).status for e in events]
+    assert statuses == [Ticket.TicketStatus.CANCELLED, Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.ACTIVE]
+    assert _refunded_minor_units(stripe_api) == [1000]
+    assert [_sold(TicketTier.objects.get(event=e)) for e in events] == [0, 1, 1]
+
+
+def test_payment_before_the_release_work_gives_the_discount_use_back_once(
+    stripe_api: FakeStripe, org: Organization, event: Event, tier: TicketTier, buyer: RevelUser
+) -> None:
+    code = DiscountCode.objects.create(
+        organization=org,
+        code="SPRING",
+        discount_type=DiscountCode.DiscountType.PERCENTAGE,
+        discount_value=Decimal("10"),
+        times_used=1,  # another buyer's use, so a second release would show
+    )
+    session_id = _open_session(buyer, _reserved(buyer, tier, discount_code=code.code))
+    code.refresh_from_db()
+    assert code.times_used == 2
+    held_back = _cancel(event, run_on_commit=False)
+
+    assert pay(session_id, 900).status_code == 200
+
+    code.refresh_from_db()
+    assert code.times_used == 1
+    run_held_back(held_back)
+    code.refresh_from_db()
+    assert code.times_used == 1
+    assert _refunded_minor_units(stripe_api) == [900]
+    _assert_released(buyer, event)
+
+
+def test_event_with_only_released_tickets_cannot_be_deleted(event: Event, tier: TicketTier, buyer: RevelUser) -> None:
+    """The CANCELLED tickets stay on record, as after a cancel with refunds (#1784)."""
+    _reserved(buyer, tier)
+    _cancel(event)
+
+    response = client_for(event.organization.owner).delete(reverse("api:delete_event", kwargs={"event_id": event.pk}))
+
+    assert response.status_code == 409, response.content
+    assert Event.objects.filter(pk=event.pk).exists()

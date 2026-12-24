@@ -640,7 +640,9 @@ queues it again, so a lost run can be repeated. The job does nothing when the ev
   the pass ends), `TicketTier`, `Ticket`, `DiscountCode`. All rows of the reservation are locked, so two jobs of one
   batch run one after the other and the second one sees what the first one released.
 - The ticket becomes `CANCELLED` and its place and discount use go back. A `PENDING` payment becomes `FAILED`. The row
-  stays, so a payment that still arrives is a late payment (below) and is refunded.
+  stays, so a payment that still arrives is a late payment (below) and is refunded. The `CANCELLED` ticket stays too,
+  so an event whose only tickets were unpaid cannot be deleted after a cancel, with or without refunds
+  (`refuse_delete_with_sold_tickets`, 409).
 - The expiry sweep and a buyer's cancel delete only `PENDING` rows. When only released (`FAILED`) rows are left and the
   session charged more than they record, the whole charge is refunded as for a session with no rows
   (`only_released_rows_are_left`).

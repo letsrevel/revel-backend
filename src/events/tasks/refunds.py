@@ -223,8 +223,8 @@ def refund_one_cancelled_event_ticket(ticket_id: str, initiated_by_id: str | Non
     failed, or had nothing to do — a ticket must not survive a cancelled event just
     because Stripe declined the refund.
 
-    The cancellation is ``reservation_release.cancel_ticket_of_cancelled_event``, which also ends a series pass
-    with only CANCELLED tickets left and expires a session with no payable row left.
+    The cancellation is ``reservation_release.cancel_ticket_of_cancelled_event``, which also ends a PENDING
+    series pass with only CANCELLED tickets left and expires a session with no payable row left.
 
     Ticket-field mutations use a queryset ``.update()`` rather than ``instance.save()``
     so no ``post_save`` signal fires — attendees already get the single EVENT_CANCELLED

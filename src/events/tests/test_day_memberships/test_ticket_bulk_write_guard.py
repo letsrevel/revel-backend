@@ -34,8 +34,8 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("events/service/series_pass_holder_service.py", "confirm_held_pass_payment"): (
         "PENDING->ACTIVE bulk_update; calls day_membership_service.on_tickets_issued with old_status=PENDING"
     ),
-    ("events/tasks/refunds.py", "refund_one_cancelled_event_ticket"): (
-        "bulk event cancellation .update(status=CANCELLED); calls day_membership_service.on_ticket_status_change"
+    ("events/service/reservation_release.py", "_cancel_locked_tickets"): (
+        "event cancellation .update(status=CANCELLED); calls day_membership_service.on_ticket_status_change"
     ),
     ("events/service/check_in_service.py", "_check_in_companions"): (
         "group companions .update(status=CHECKED_IN); calls day_membership_service.on_ticket_status_change"
