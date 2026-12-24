@@ -183,7 +183,8 @@ flowchart TD
     Lock --> Disabled{"waitlist_open?<br/>time_window set?"}
     Disabled -->|"No"| OutDisabled([status=disabled])
     Disabled -->|"Yes"| Withdraw[Expire offers of people<br/>who can no longer attend]
-    Withdraw --> Count[Count PENDING non-cutoff offers]
+    Withdraw --> Drop[Delete entries of people<br/>shut out of the organization]
+    Drop --> Count[Count PENDING non-cutoff offers]
     Count --> Avail{"effective_capacity<br/>− attendees<br/>− pending<br/>> 0?"}
     Avail -->|"No"| OutNoSpots([status=no_spots])
     Avail -->|"Yes"| Cutoff{"past cutoff_date?"}
@@ -214,7 +215,7 @@ flowchart TD
 - On a private event, it keeps people with an invitation.
 - The owner and the staff are exempt from the last two rules.
 
-At the start of each run, a PENDING offer of a person who can no longer attend becomes EXPIRED, so it holds no seat. A person whose membership or invitation ended stays in the queue and can be selected again later. The entry of a person who is BANNED or hard-blacklisted is deleted. When nobody in the queue can attend, the result is `no_eligible_users` and the free seats are open to everybody. The number of queries does not depend on the length of the queue. The filter does not apply the fuzzy name match, the profile and the questionnaires.
+At the start of each run, a PENDING offer of a person who can no longer attend becomes EXPIRED, so it holds no seat. A person whose membership or invitation ended stays in the queue and can be selected again later. The entry of a person who is BANNED or hard-blacklisted is deleted. When nobody in the queue can attend, the result is `no_eligible_users` and the free seats are open to everybody. The number of queries does not depend on the length of the queue. Only the deletion of an entry adds one query for each deleted entry; there is nothing to delete when the step after the ban ran. The filter does not apply the fuzzy name match, the profile and the questionnaires.
 
 The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter.
 

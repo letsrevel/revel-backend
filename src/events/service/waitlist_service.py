@@ -179,7 +179,8 @@ def _delete_shut_out_entries(event: Event) -> None:
     """Delete the entries of people shut out of the organization. The caller holds the Event row lock.
 
     Call it after :func:`_withdraw_unusable_offers`: the post_delete receiver of an entry sets a PENDING offer to
-    REVOKED. A person whose membership ended keeps their entry.
+    REVOKED. A person whose membership ended keeps their entry. The receiver costs one query for each deleted entry;
+    there are none when the cleanup of the ban ran.
     """
     entries = EventWaitList.objects.filter(event=event)
     if shut_out := shut_out_user_ids(event.organization, entries.order_by().values("user_id")):
@@ -191,7 +192,8 @@ def clear_shut_out_from_waitlists_on_commit(organization: Organization) -> None:
 
     Call it in the transaction that bans or blacklists somebody. It runs after commit, in its own transaction,
     because it locks Event rows, which come before the member and register rows in the lock order
-    (docs/engineering-notes.md). A failure is logged; the next waitlist run of each event does the same.
+    (docs/engineering-notes.md). A failure is logged; the next run of each event with an active
+    waitlist does the same for that event.
     """
     on_commit_independent(
         functools.partial(_clear_shut_out_from_waitlists, organization),
