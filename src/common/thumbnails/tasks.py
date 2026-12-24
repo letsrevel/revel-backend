@@ -138,11 +138,18 @@ def delete_orphaned_thumbnails_task(
 
 
 @shared_task(name="common.sweep_unreferenced_image_files")
-def sweep_unreferenced_image_files_task(dry_run: bool = True) -> dict[str, int]:
-    """Daily: count, and with ``dry_run=False`` delete, image files that no row names (#1548).
+def sweep_unreferenced_image_files_task(dry_run: bool = True, questionnaire_dry_run: bool = True) -> dict[str, int]:
+    """Daily: count, and optionally delete, image files and questionnaire files that no row names (#1548).
 
-    ``dry_run`` is a kwarg of the beat row, so deletes are turned on in the Django admin, with no deploy.
+    ``dry_run=False`` turns on the deletes of image files. ``questionnaire_dry_run=False`` turns on the deletes of
+    questionnaire files. Each is a kwarg of the beat row, so deletes are turned on in the Django admin, with no
+    deploy.
+
+    Returns:
+        The image counts, and the questionnaire counts with the prefix ``questionnaire_``.
     """
-    from .sweep import sweep_unreferenced_image_files
+    from .sweep import sweep_unreferenced_image_files, sweep_unreferenced_questionnaire_files
 
-    return dataclasses.asdict(sweep_unreferenced_image_files(dry_run=dry_run))
+    images = dataclasses.asdict(sweep_unreferenced_image_files(dry_run=dry_run))
+    questionnaires = dataclasses.asdict(sweep_unreferenced_questionnaire_files(dry_run=questionnaire_dry_run))
+    return images | {f"questionnaire_{key}": value for key, value in questionnaires.items()}
