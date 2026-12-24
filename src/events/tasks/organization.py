@@ -16,6 +16,10 @@ from events.models import OrganizationContactMessage
 
 logger = structlog.get_logger(__name__)
 
+# The reset seeds every demo persona in one task: minutes of work, so the global limits are too short (#2001).
+RESET_DEMO_DATA_SOFT_TIME_LIMIT = 25 * 60
+RESET_DEMO_DATA_TIME_LIMIT = 30 * 60
+
 
 class ResetDemoDataResult(t.TypedDict):
     """Status payload returned by ``reset_demo_data``."""
@@ -24,7 +28,11 @@ class ResetDemoDataResult(t.TypedDict):
     message: str
 
 
-@shared_task(name="events.reset_demo_data")
+@shared_task(
+    name="events.reset_demo_data",
+    soft_time_limit=RESET_DEMO_DATA_SOFT_TIME_LIMIT,
+    time_limit=RESET_DEMO_DATA_TIME_LIMIT,
+)
 def reset_demo_data() -> ResetDemoDataResult:
     """Reset demo data by deleting organizations and all users except @letsrevel.io, then re-bootstrapping.
 
