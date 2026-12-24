@@ -10,6 +10,7 @@ import pytest
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from accounts.models import RevelUser
 from events.models import (
@@ -516,9 +517,10 @@ def test_unpaid_pass_ends_when_the_attended_event_is_cancelled_last(
     _assert_pass_ended(buyer, series_pass)
 
 
-def test_payment_of_a_pass_whose_other_places_expired_is_refunded_in_full(
-    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
-) -> None:
+def _session_with_only_a_released_row(
+    stripe_api: FakeStripe, buyer: RevelUser, event_series: EventSeries
+) -> tuple[str, dict[str, t.Any]]:
+    """An open pass session whose other rows expired; return its id and the fields Stripe sends back."""
     series_pass, events = make_series_pass(event_series)
     session_id = _open_pass_session(buyer, _reserved_pass(buyer, series_pass))
     created = stripe_api.create.call_args.kwargs
@@ -526,15 +528,54 @@ def test_payment_of_a_pass_whose_other_places_expired_is_refunded_in_full(
     Payment.objects.filter(user=buyer).update(expires_at=timezone.now() - timedelta(minutes=1))
     assert cleanup_expired_payments() == 2
     assert Payment.objects.get(user=buyer).status == Payment.PaymentStatus.FAILED
+    return session_id, {key: created[key] for key in ("metadata", "success_url")}
 
-    fields = {key: created[key] for key in ("metadata", "success_url")}
-    assert pay(session_id, 3000, session_fields=fields).status_code == 200
+
+def test_payment_of_a_pass_whose_other_places_expired_is_refunded_in_full(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    session_id, fields = _session_with_only_a_released_row(stripe_api, buyer, event_series)
+
+    with capture_logs() as logs:
+        assert pay(session_id, 3000, session_fields=fields).status_code == 200
 
     stripe_api.refund.assert_called_once()
     refund = stripe_api.refund.call_args.kwargs
     assert refund["payment_intent"] == f"pi_{session_id}"
     assert "amount" not in refund  # the whole charge
     assert not Ticket.objects.filter(user=buyer).exclude(status=Ticket.TicketStatus.CANCELLED).exists()
+    # The line that the alert points to, with the fields of a session with no rows (#1489).
+    assert [line for line in logs if line["event"] == "stripe_session_paid_without_payments"] == [
+        {
+            "event": "stripe_session_paid_without_payments",
+            "log_level": "error",
+            "session_id": session_id,
+            "payment_intent_id": f"pi_{session_id}",
+            "organization_id": str(org.pk),
+            "charged_minor_units": 3000,
+            "currency": "eur",
+            "refund_eligible": True,
+        }
+    ]
+
+
+def test_lost_refund_job_of_a_released_session_logs_the_ids_for_a_manual_refund(
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, buyer: RevelUser
+) -> None:
+    session_id, fields = _session_with_only_a_released_row(stripe_api, buyer, event_series)
+
+    with patch("events.tasks.refunds.refund_orphaned_checkout_session.delay", side_effect=RuntimeError("broker")):
+        with capture_logs() as logs:
+            assert pay(session_id, 3000, session_fields=fields).status_code == 200
+
+    stripe_api.refund.assert_not_called()
+    (failed,) = [line for line in logs if line["event"] == "orphaned_checkout_refund_dispatch_failed"]
+    assert failed["log_level"] == "error"
+    assert (failed["session_id"], failed["payment_intent_id"], failed["organization_id"]) == (
+        session_id,
+        f"pi_{session_id}",
+        str(org.pk),
+    )
 
 
 def test_pass_that_costs_less_than_the_online_minimum_after_a_release_is_refused(

@@ -645,7 +645,8 @@ queues it again, so a lost run can be repeated. The job does nothing when the ev
   (`refuse_delete_with_sold_tickets`, 409).
 - The expiry sweep and a buyer's cancel delete only `PENDING` rows. When only released (`FAILED`) rows are left and the
   session charged more than they record, the whole charge is refunded as for a session with no rows
-  (`only_released_rows_are_left`).
+  (`only_released_rows_are_left`). The incident log, the alert and the manual refund after a lost dispatch are the same
+  too (#1489, below).
 - A `PENDING` pass ends when all its tickets are `CANCELLED`. It ends after the ticket lock, because a check-in locks
   only the tier and the ticket.
 - The Stripe session is expired after commit (best effort) when none of its rows can be paid any more. A session of a
@@ -706,7 +707,9 @@ the ids and the `failure_reason`. A refund that is already `failed` when the tas
 event twice (task and webhook); there is no marker to stop that. Only `orphaned_checkout_refund_failed`
 needs an alert. After a deploy
 that adds these two event types, run `provision_stripe_webhooks --sync`.
-There is no durable marker (no row to hold it): a lost dispatch increments
+The same path takes a session with only released rows left that charged more than they record (see *Unpaid
+reservations of a cancelled event* above): same logs, same task.
+There is no durable marker for either case: a lost dispatch increments
 `revel_orphaned_checkout_refund_dispatch_failed` and logs the ERROR
 `orphaned_checkout_refund_dispatch_failed`, and staff refund by hand. The task runs in Celery, so its
 failure is not a Prometheus metric (Celery exports none); it alerts through the Loki rule on its log
