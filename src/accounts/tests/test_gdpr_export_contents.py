@@ -217,7 +217,7 @@ def test_register_entry_from_a_ticket_keeps_only_an_own_name(
     export_via_api: Export,
     subject: RevelUser,
     organization: Organization,
-    source: MembershipRecord.Source,
+    source: str,
     full_name: str,
     kept: bool,
 ) -> None:
