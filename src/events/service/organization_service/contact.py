@@ -4,6 +4,7 @@ import html
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -138,25 +139,41 @@ def erase_contact_sender(user: RevelUser) -> None:
     Args:
         user: The account that is deleted or erased.
     """
-    for message in OrganizationContactMessage.objects.filter(sender=user).only("pk", "sender_email_snapshot"):
-        address = message.sender_email_snapshot
-        if is_erased_address(address):
+    addresses: dict[str, str] = {}
+    messages = OrganizationContactMessage.objects.filter(sender=user).order_by("pk")
+    for message in messages.only("pk", "sender_email_snapshot"):
+        if is_erased_address(message.sender_email_snapshot):
             continue
+        addresses[str(message.pk)] = message.sender_email_snapshot
         OrganizationContactMessage.objects.filter(pk=message.pk).update(
             sender_email_snapshot=erased_placeholder_email(message.pk.hex)
         )
-        # ``contains`` uses the GIN index of the context. The row lock waits for a dispatch that is writing the text.
-        notifications = (
-            Notification.objects.filter(
-                notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED,
-                context__contains={"message_id": str(message.pk)},
-            )
-            .select_related("user")
-            .order_by("pk")
-            .select_for_update(of=("self",), no_key=True)
-        )
-        for notification in notifications:
-            _erase_sender_from_notification(notification, address)
+    erase_sender_from_notifications(addresses)
+
+
+def erase_sender_from_notifications(addresses: dict[str, str]) -> None:
+    """Show "Deleted user" in the staff notifications that still name the sender. Call it in a transaction.
+
+    The rows are locked in pk order, as "mark all as read" does, so the two cannot deadlock. The lock also
+    waits for a dispatch that is writing the text.
+
+    Args:
+        addresses: The address that each contact message had, by message id.
+    """
+    query = Q()
+    for message_id, address in addresses.items():
+        # ``contains`` uses the GIN index of the context.
+        query |= Q(context__contains={"message_id": message_id, "sender_email": address})
+    if not query:
+        return
+    notifications = (
+        Notification.objects.filter(query, notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED)
+        .select_related("user")
+        .order_by("pk")
+        .select_for_update(of=("self",), no_key=True)
+    )
+    for notification in notifications:
+        _erase_sender_from_notification(notification, addresses[notification.context["message_id"]])
 
 
 def _erase_sender_from_notification(notification: Notification, address: str) -> None:

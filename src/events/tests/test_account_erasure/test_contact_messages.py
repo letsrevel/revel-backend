@@ -19,7 +19,9 @@ from events.tasks import send_organization_contact_message_email
 from events.tests.test_account_erasure.conftest import HOLDER_EMAIL, client_for, delete_through_api, make_ticket
 from notifications.enums import NotificationType
 from notifications.models import Notification
+from notifications.service.notification_helpers import notify_org_staff
 from notifications.service.templates import registry
+from notifications.signals import contact
 from notifications.tasks import dispatch_notification
 
 
@@ -123,6 +125,31 @@ def test_a_notice_made_after_the_erasure_has_no_address(
 
 
 @pytest.mark.django_db
+def test_a_notice_made_during_the_erasure_loses_the_address(
+    holder: RevelUser, form_organization: Organization, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """The erasure runs after the step has read the address and before it makes the notifications."""
+    real = notify_org_staff
+
+    def erase_first(**kwargs: t.Any) -> int:
+        erase_contact_sender(holder)
+        return real(**kwargs)
+
+    text = f"Answer to {HOLDER_EMAIL}"
+    with patch.object(contact, "notify_org_staff", erase_first), CaptureQueriesContext(connection) as queries:
+        with django_capture_on_commit_callbacks(execute=True):
+            message = create_contact_message(form_organization, holder, subject="Question", message=text)
+
+    notice = _notice(message)
+    assert notice.context["sender_email"] == "Deleted user"
+    assert notice.context["message_preview"] == text
+    assert HOLDER_EMAIL not in notice.title
+    # The step locks the message, so it waits for an erasure in progress.
+    locks = [q["sql"] for q in queries.captured_queries if "FOR NO KEY UPDATE" in q["sql"]]
+    assert any('FROM "events_organizationcontactmessage"' in sql for sql in locks)
+
+
+@pytest.mark.django_db
 def test_a_dispatch_does_not_write_the_address_back(
     holder: RevelUser, form_organization: Organization, django_capture_on_commit_callbacks: t.Any
 ) -> None:
@@ -130,7 +157,8 @@ def test_a_dispatch_does_not_write_the_address_back(
     with django_capture_on_commit_callbacks(execute=True):
         message = create_contact_message(form_organization, holder, subject="Question", message="Hello")
     notice = _notice(message)
-    real, erased = registry.get_template, []
+    real = registry.get_template
+    erased: list[bool] = []
 
     def erase_first(notification_type: str) -> t.Any:
         if not erased:

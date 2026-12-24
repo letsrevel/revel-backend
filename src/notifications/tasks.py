@@ -53,7 +53,11 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
             # The context is read again under the row lock: a sender can be erased from it since the load
             # (``erase_contact_sender``), and that change must not be overwritten.
             rows = Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk)
-            notification.context = rows.values_list("context", flat=True).get()
+            context = rows.values_list("context", flat=True).first()
+            if context is None:
+                logger.info("notification_dispatch_skipped_deleted", notification_id=notification_id)
+                return {"notification_id": notification_id, "channels": [], "deliveries_created": 0}
+            notification.context = context
             notification.title = render_title(notification)
             notification.body = template.get_in_app_body(notification)
             notification.save(update_fields=["title", "body", "updated_at"])

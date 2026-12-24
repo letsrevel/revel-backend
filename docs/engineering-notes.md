@@ -1247,7 +1247,9 @@ On both paths, before the rows go:
   row goes is deleted by its writer (`complete_export`, `_persist_and_update`).
 - `organization_service.contact.erase_contact_sender` replaces the sender address of the account's contact messages
   with a placeholder, and shows "Deleted user" in the staff notifications about them. The subject and the text stay.
-  Row locks order it with the two writers of these notifications (the contact form step and `dispatch_notification`).
+  `dispatch_notification` reads the context again under the row lock, and the contact form step checks the message
+  again after it made the notifications, so neither keeps the address. "Mark all as read" and the erasure lock
+  the notifications in pk order.
 
 Rules for new code:
 
