@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
+from common.email_backend import is_erased_address
 from common.models import SiteSettings
 from common.tasks import send_email
 from common.utils import render_plain_text
@@ -96,7 +97,8 @@ def send_organization_contact_message_email(message_id: str) -> None:
     """Forward a contact-form submission to an organization's contact mailbox.
 
     Sends one email with ``Reply-To`` set to the sender so the org can reply
-    directly. The org's own ``contact_email`` MUST be verified — the resolver
+    directly. A message of a deleted account has no sender address: the email then
+    shows "Deleted user" and has no ``Reply-To``. The org's own ``contact_email`` MUST be verified — the resolver
     invariant guarantees that contact_method=FORM implies a verified email.
     """
     message = OrganizationContactMessage.objects.select_related("organization").get(pk=UUID(message_id))
@@ -114,11 +116,13 @@ def send_organization_contact_message_email(message_id: str) -> None:
     site_settings = SiteSettings.get_solo()
     frontend_base_url = site_settings.frontend_base_url
     admin_link = frontend_base_url + f"/org/{organization.slug}/admin/contact-messages/{message.id}"
+    deleted_sender = is_erased_address(message.sender_email_snapshot)
+    sender_email = _("Deleted user") if deleted_sender else message.sender_email_snapshot
     body = render_plain_text(
         "events/emails/organization_contact_message_body.txt",
         {
             "organization_name": organization.name,
-            "sender_email": message.sender_email_snapshot,
+            "sender_email": sender_email,
             "subject": message.subject,
             "message": message.message,
             "admin_link": admin_link,
@@ -128,7 +132,7 @@ def send_organization_contact_message_email(message_id: str) -> None:
         "events/emails/organization_contact_message_body.html",
         {
             "organization_name": organization.name,
-            "sender_email": message.sender_email_snapshot,
+            "sender_email": sender_email,
             "subject": message.subject,
             "message": message.message,
             "admin_link": admin_link,
@@ -140,7 +144,7 @@ def send_organization_contact_message_email(message_id: str) -> None:
         subject=subject,
         body=body,
         html_body=html_body,
-        reply_to=[message.sender_email_snapshot],
+        reply_to=None if deleted_sender else [message.sender_email_snapshot],
     )
     logger.info(
         "organization_contact_message_sent",

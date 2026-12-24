@@ -1,8 +1,10 @@
 """Organization contact concerns: email verification, contact method, and contact messages."""
 
+import html
+
 from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -10,9 +12,13 @@ from accounts.jwt import blacklist as blacklist_token
 from accounts.jwt import check_blacklist, create_token
 from accounts.models import RevelUser
 from accounts.service.account import token_to_payload
+from common.email_backend import erased_placeholder_email, is_erased_address
 from common.keys import signing_key
 from events import schema, tasks
 from events.models import Organization, OrganizationContactMessage
+from notifications.enums import NotificationType
+from notifications.models import Notification
+from notifications.service.templates.registry import get_template
 from webhooks.service import org_events
 
 
@@ -120,6 +126,54 @@ def create_contact_message(
     )
     org_events.emit_contact_message_received(contact_message)
     return contact_message
+
+
+def erase_contact_sender(user: RevelUser) -> None:
+    """Remove the address of ``user`` from the contact messages that the account sent (GDPR Art. 17).
+
+    The message keeps its subject and text. Its sender address becomes the placeholder of the row, and the
+    staff notifications about it show "Deleted user". Call it inside the deletion transaction, before the
+    delete nulls the sender link.
+
+    Args:
+        user: The account that is deleted or erased.
+    """
+    for message in OrganizationContactMessage.objects.filter(sender=user).only("pk", "sender_email_snapshot"):
+        address = message.sender_email_snapshot
+        if is_erased_address(address):
+            continue
+        OrganizationContactMessage.objects.filter(pk=message.pk).update(
+            sender_email_snapshot=erased_placeholder_email(message.pk.hex)
+        )
+        # ``contains`` uses the GIN index of the context.
+        notifications = Notification.objects.filter(
+            notification_type=NotificationType.ORG_CONTACT_MESSAGE_RECEIVED,
+            context__contains={"message_id": str(message.pk)},
+        ).select_related("user")
+        for notification in notifications:
+            _erase_sender_from_notification(notification, address)
+
+
+def _erase_sender_from_notification(notification: Notification, address: str) -> None:
+    """Show "Deleted user" for the sender in one notification, in the language of its recipient.
+
+    The title is rendered again from the context. In the body only the first occurrence of the address is
+    replaced: the sender comes first, and the message preview after it is the sender's own text.
+    """
+    with translation.override(notification.user.language):
+        name = str(_("Deleted user"))
+        notification.context["sender_email"] = name
+        title = notification.title
+        if title:
+            limit = Notification._meta.get_field("title").max_length
+            title = get_template(notification.notification_type).get_in_app_title(notification)[:limit]
+    body = notification.body
+    # The stored body is sanitized markdown, which can hold the address with HTML entities.
+    for form in (html.escape(address, quote=False), address):
+        if form in body:
+            body = body.replace(form, name, 1)
+            break
+    Notification.objects.filter(pk=notification.pk).update(context=notification.context, title=title, body=body)
 
 
 def validate_contact_method(organization: Organization, contact_method: Organization.ContactMethod) -> None:

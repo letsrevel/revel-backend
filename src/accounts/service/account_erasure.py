@@ -302,9 +302,11 @@ def delete_profile_files_after_commit(user: RevelUser) -> None:
 def _profile_file_cleanup(user_id: str, files: list[tuple[str, Storage, str]]) -> t.Callable[[], None]:
     """A named on-commit callback that deletes the files of a deleted or erased account from storage.
 
+    ``files`` holds (field label, storage, file name) triples. The label names the field, never a path.
+
     The delete runs after commit: a rollback restores the file references, but it cannot restore a deleted
-    file. A failed delete is logged with the account id and the field name only (the file name holds the id
-    too), the other files are still deleted, and a retrying task deletes the failed ones later.
+    file. A failed delete is logged with the account id and the field label only (a file name can hold
+    personal data), the other files are still deleted, and a retrying task deletes the failed ones later.
     """
 
     def delete_erased_profile_files() -> None:
@@ -334,6 +336,47 @@ def delete_data_export_file_after_commit(user: RevelUser) -> None:
     export = UserDataExport.objects.filter(user=user).first()
     if export is not None and export.file and export.file.name:
         files = [("data_export", export.file.storage, export.file.name)]
+        transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
+
+
+def delete_related_files_after_commit(user: RevelUser, kept: "KeptHoldings | None") -> None:
+    """After commit, delete the stored files of the rows that go with the account.
+
+    These are the uploaded questionnaire files, the exports that the account requested, and the PDF and
+    Apple Wallet files of its tickets and series passes. Kept tickets and passes keep their files. Call it
+    before the deletion removes the rows: a row delete does not delete the files.
+
+    Args:
+        user: The account that is deleted or erased, with its row locked.
+        kept: The holdings that stay; None when the whole account goes.
+    """
+    from common.models import FileExport
+    from events.models import HeldSeriesPass, Ticket
+    from questionnaires.models import QuestionnaireFile
+
+    tickets = Ticket._base_manager.filter(user=user)
+    passes = HeldSeriesPass._base_manager.filter(user=user)
+    if kept:
+        tickets = tickets.exclude(pk__in=kept.ticket_ids)
+        passes = passes.exclude(pk__in=kept.pass_ids)
+    sources: list[tuple[str, QuerySet[t.Any], tuple[str, ...]]] = [
+        (
+            "questionnaire_file",
+            QuestionnaireFile.objects.filter(uploader=user),
+            ("file", "thumbnail", "preview"),
+        ),
+        ("file_export", FileExport.objects.filter(requested_by=user), ("file",)),
+        ("ticket", tickets, ("pdf_file", "pkpass_file")),
+        ("held_series_pass", passes, ("pdf_file", "pkpass_file")),
+    ]
+    files = [
+        (f"{label}.{name}", file.storage, file.name)
+        for label, rows, field_names in sources
+        for row in rows.only("pk", *field_names)
+        for name in field_names
+        if (file := getattr(row, name))
+    ]
+    if files:
         transaction.on_commit(_profile_file_cleanup(str(user.pk), files), robust=True)
 
 

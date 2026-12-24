@@ -6,7 +6,10 @@ import structlog
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
+from django.utils.translation import gettext as _
 
+from accounts.models import RevelUser
+from common.utils import on_commit_independent
 from events.models import Event, EventRSVP
 from events.service.holder_visibility import is_known_holder
 from notifications.enums import NotificationType
@@ -190,8 +193,9 @@ def handle_event_rsvp_delete(sender: type[EventRSVP], instance: EventRSVP, **kwa
         if event is None:
             # RSVP cascaded away by event.delete(): nobody to tell about a cancellation (#937)
             return
-        user = instance.user
         frontend_base_url = SiteSettings.get_solo().frontend_base_url
+        # An account deletion cascades to its RSVPs: the account row can be gone at commit.
+        account_exists = RevelUser.objects.filter(pk=instance.user_id).exists()
 
         event_start_formatted = format_event_datetime(event.start, event)
         event_location = event.full_address()
@@ -204,7 +208,7 @@ def handle_event_rsvp_delete(sender: type[EventRSVP], instance: EventRSVP, **kwa
             "event_start_formatted": event_start_formatted,
             "event_location": event_location,
             "event_url": f"{frontend_base_url}/events/{event.id}",
-            "user_name": staff_rsvp_holder_name(instance),
+            "user_name": staff_rsvp_holder_name(instance) if account_exists else str(_("Deleted user")),
         }
 
         # Add optional cancellation_reason if available
@@ -219,7 +223,12 @@ def handle_event_rsvp_delete(sender: type[EventRSVP], instance: EventRSVP, **kwa
             context=context,
             sender=sender,
             # Don't notify user about their own RSVP cancellation
-            recipients=list(staff.exclude(id=user.id)),
+            recipients=list(staff.exclude(id=instance.user_id)),
         )
 
-    transaction.on_commit(send_notifications)
+    on_commit_independent(
+        send_notifications,
+        "rsvp_cancelled_notification_failed",
+        rsvp_id=str(instance.pk),
+        event_id=str(instance.event_id),
+    )

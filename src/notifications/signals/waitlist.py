@@ -269,4 +269,6 @@ def handle_rsvp_deletion_waitlist(sender: type[EventRSVP], instance: EventRSVP, 
         # For deletions, we don't have the old count, so just check if spots are available
         _check_and_notify_waitlist(instance.event_id)
 
-    transaction.on_commit(process_waitlist)
+    on_commit_independent(
+        process_waitlist, "rsvp_waitlist_logic_failed", rsvp_id=str(instance.pk), event_id=str(instance.event_id)
+    )
