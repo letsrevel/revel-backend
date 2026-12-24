@@ -84,3 +84,20 @@ def test_the_name_is_in_the_language_of_the_recipient(organization: Organization
     _migration.blank_sender_addresses(apps, None)
 
     assert _state(message, notice)[4]["sender_email"] == "Gelöschtes Konto"
+
+
+def test_an_escaped_address_in_the_body_and_a_cut_address_in_the_title_go_too(organization: Organization) -> None:
+    """The stored body holds ``&`` as an entity, and a stored title is cut at the column limit."""
+    address = "ada.o'brien&co@example.com"
+    message, notice = _message(organization, None)
+    OrganizationContactMessage.objects.filter(pk=message.pk).update(sender_email_snapshot=address)
+    title = ("x" * 245 + address)[:255]
+    Notification.objects.filter(pk=notice.pk).update(
+        title=title, body="**ada.o'brien&amp;co@example.com** sent a message to **Org**."
+    )
+
+    _migration.blank_sender_addresses(apps, None)
+
+    _, _, new_title, body, _ = _state(message, notice)
+    assert new_title == "x" * 245 + "Deleted us"
+    assert body == "**Deleted user** sent a message to **Org**."
