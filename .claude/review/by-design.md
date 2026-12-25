@@ -229,6 +229,11 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a missing per-ticket refund event for the event-cancellation sweep is not a finding; a missing one for any other refund source is.
 - reference: lead decision, Option A on sibling-6 of the #1683 review (2026-12-03).
 
+## Cancelling an event releases its unpaid reservations
+- behaviour: cancelling an event also cancels its unpaid (PENDING) reservations, online and offline. This is part of the cancel, so it needs only the permission for the cancel: `manage_event` on `update_event_status`, and `edit_event_series` on `cancel_series_occurrence`. `manage_tickets` (and its app scope) is required only for `refund_tickets=true`, which refunds paid tickets. An online payment that arrives after the release is refunded automatically.
+- boundary: a cancel without `refund_tickets` that cancels or refunds a ticket that was paid before the release, a release for an event that is not CANCELLED, or a refund of paid tickets without `manage_tickets` is a valid finding.
+- reference: `docs/engineering-notes.md` (Unpaid reservations of a cancelled event); owner decision 2026-12-24, lead decision 2026-12-25.
+
 ## Impersonated sessions: which writes are refused
 - behaviour: `NotImpersonated` refuses actions that issue a credential, grant staff, change a factor or identity, start a payout account, or delete irreversibly (list in `docs/architecture/auth-sessions.md`). Routine organization work and protective actions stay open in an impersonated session: event invitation tokens, personal member invitations, member register linking, staff removal, OAuth app deactivate, OAuth connection revoke, organization Stripe account verify, and all read routes (including `GET /tokens`).
 - boundary: an unguarded route that issues a credential, grants staff, changes a factor or identity, or moves money to a new destination is still a finding, as is a guarded route that loses a permission it had before (route `permissions` replace the controller's). `NotImpersonated` must not be added to a route that app tokens reach (`ScopedJWTAuth`) without a principal check.
