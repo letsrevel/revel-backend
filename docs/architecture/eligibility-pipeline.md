@@ -89,7 +89,7 @@ The first gate provides a **fast path** for organization owners and staff. If th
 
 Checks whether the user is blocked from participating in the organization's events. This gate has two levels of blocking:
 
-1. **Hard block**: The user is definitively blacklisted (FK match or hard identifier match). Returns `allowed=False` with no `next_step` and no recourse.
+1. **Hard block**: The user is definitively blacklisted (FK match or hard identifier match), or has a BANNED membership in the organization. Both give the same answer. Returns `allowed=False` with no `next_step` and no recourse.
 2. **Soft block (fuzzy match)**: The user's name fuzzy-matches a blacklist entry. This requires verification through a whitelist request flow:
     - **Active members** bypass fuzzy matching entirely (trusted users).
     - If fuzzy-matched but **already whitelisted**, the gate passes.
@@ -99,6 +99,9 @@ Checks whether the user is blocked from participating in the organization's even
 
 !!! note
     This gate cannot be waived by invitations. Blacklist checks are absolute.
+
+!!! note "The same rule outside the gates"
+    `events.utils.visibility.is_shut_out(user, organization)` answers "BANNED or hard-blacklisted" for one person, and `shut_out_user_ids` for many. The organization owner is never shut out. The series pass purchase, the claims of event and organization invitation links and the [waitlist](waitlist.md#who-is-selected) use it. A shut-out person who holds a ticket can still open that event.
 
 **Source:** `events/service/event_manager/gates.py`: `BlacklistGate`
 

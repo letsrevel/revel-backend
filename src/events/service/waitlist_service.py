@@ -14,11 +14,16 @@ import typing as t
 import uuid
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 from common.utils import on_commit_independent
-from events.models import Event, EventRSVP, EventWaitList, Ticket, WaitlistOffer
+from events.models import Event, EventRSVP, EventWaitList, Organization, Ticket, WaitlistOffer
+from events.utils.visibility import shut_out_user_ids
+from events.utils.waitlist import able_to_attend
 
 
 @dataclasses.dataclass(frozen=True)
@@ -54,6 +59,10 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     Idempotent: concurrent invocations serialize on the Event row lock and the
     second invocation typically finds no_spots.
 
+    Only people who can still attend are selected (``able_to_attend``). A pending offer of
+    somebody who no longer can is withdrawn first, so it holds no place. Entries of people shut out of the
+    organization are deleted, in case the cleanup of the ban did not run.
+
     Args:
         event_id: UUID of the event to process.
 
@@ -68,6 +77,8 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
         return ProcessResult(status="disabled")
 
     now = timezone.now()
+    _withdraw_unusable_offers(event)
+    _delete_shut_out_entries(event)
     # The Event row lock above serializes concurrent processing; we don't need
     # to additionally lock the offer rows here for the count.
     # Cutoff-batch offers do NOT reserve capacity — they compete first-come-first-served
@@ -91,13 +102,16 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     # create should bring them back). EXPIRED stays eligible: that's the normal
     # batch-timeout lifecycle and users should rotate back into selection.
     waitlist_qs = (
-        EventWaitList.objects.filter(event=event)
+        able_to_attend(EventWaitList.objects.filter(event=event), event)
         .exclude(
-            user__waitlist_offers__event=event,
-            user__waitlist_offers__status__in=[
-                WaitlistOffer.WaitlistOfferStatus.PENDING,
-                WaitlistOffer.WaitlistOfferStatus.REVOKED,
-            ],
+            # One subquery: two conditions across the relation could match two different offers.
+            Exists(
+                WaitlistOffer.objects.filter(
+                    event=event,
+                    user_id=OuterRef("user_id"),
+                    status__in=[WaitlistOffer.WaitlistOfferStatus.PENDING, WaitlistOffer.WaitlistOfferStatus.REVOKED],
+                )
+            )
         )
         .select_related("user")
         .order_by("created_at")
@@ -146,6 +160,101 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
         batch_id=batch_id,
         is_cutoff_batch=is_cutoff,
     )
+
+
+def _withdraw_unusable_offers(event: Event) -> None:
+    """Expire the PENDING offers of people who can no longer attend. The caller holds the Event row lock.
+
+    EXPIRED, not REVOKED: a person who can attend again later is selected again.
+    """
+    pending = WaitlistOffer.objects.filter(event=event, status=WaitlistOffer.WaitlistOfferStatus.PENDING)
+    if not (pending_ids := set(pending.values_list("pk", flat=True))):
+        return
+    unusable = pending_ids - set(able_to_attend(pending, event).values_list("pk", flat=True))
+    if unusable:
+        pending.filter(pk__in=unusable).update(status=WaitlistOffer.WaitlistOfferStatus.EXPIRED)
+
+
+def _delete_shut_out_entries(event: Event) -> None:
+    """Delete the entries of people shut out of the organization. The caller holds the Event row lock.
+
+    Their PENDING offers expire first, because the post_delete receiver of an entry sets a PENDING offer to REVOKED:
+    a ban can commit after :func:`_withdraw_unusable_offers` read who can attend. A person whose
+    membership ended keeps their entry. The receiver costs one query for each deleted entry; there are none when the
+    cleanup of the ban ran.
+    """
+    entries = EventWaitList.objects.filter(event=event)
+    if shut_out := shut_out_user_ids(event.organization, entries.order_by().values("user_id")):
+        WaitlistOffer.objects.filter(
+            event=event, user_id__in=shut_out, status=WaitlistOffer.WaitlistOfferStatus.PENDING
+        ).update(status=WaitlistOffer.WaitlistOfferStatus.EXPIRED)
+        entries.filter(user_id__in=shut_out).delete()
+
+
+def clear_shut_out_from_waitlists_on_commit(organization: Organization) -> None:
+    """After commit, take the people shut out of the organization off all its waitlists.
+
+    Call it in the transaction that bans or blacklists somebody. It runs after commit, in its own transaction,
+    because it locks Event rows, which come before the member and register rows in the lock order
+    (docs/engineering-notes.md). A failure is logged; the next run of each event with an active
+    waitlist does the same for that event.
+    """
+    on_commit_independent(
+        functools.partial(_clear_shut_out_from_waitlists, organization),
+        "waitlist_shut_out_removal_failed",
+        organization_id=str(organization.pk),
+    )
+
+
+@transaction.atomic
+def _clear_shut_out_from_waitlists(organization: Organization) -> None:
+    """Expire the pending offers and delete the entries of shut-out people, then offer the freed places again."""
+    entries = EventWaitList.objects.filter(event__organization=organization)
+    pending = WaitlistOffer.objects.filter(
+        event__organization=organization, status=WaitlistOffer.WaitlistOfferStatus.PENDING
+    )
+    shut_out = shut_out_user_ids(organization, entries.values("user_id")) | shut_out_user_ids(
+        organization, pending.order_by().values("user_id")
+    )
+    if not shut_out:
+        return
+    entries, pending = entries.filter(user_id__in=shut_out), pending.filter(user_id__in=shut_out)
+    event_ids = {*entries.values_list("event_id", flat=True), *pending.values_list("event_id", flat=True)}
+    # Event before offer, as in every other offer writer. A run that selected one of these people before the ban
+    # committed holds this lock, so its offers are visible below.
+    list(
+        Event.objects.select_for_update(of=("self",))
+        .filter(pk__in=event_ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    # Read again under the locks: a person whose ban was lifted meanwhile may have joined again.
+    shut_out = shut_out_user_ids(organization, shut_out)
+    entries, pending = entries.filter(user_id__in=shut_out), pending.filter(user_id__in=shut_out)
+    freed = set(pending.filter(event_id__in=event_ids).values_list("event_id", flat=True))
+    # Expired before the delete: the post_delete receiver of an entry would set REVOKED, which keeps the person out
+    # of later batches after the ban is lifted.
+    pending.filter(event_id__in=event_ids).update(status=WaitlistOffer.WaitlistOfferStatus.EXPIRED)
+    entries.filter(event_id__in=event_ids).delete()
+    for event_id in sorted(freed):
+        enqueue_waitlist_processing(event_id)
+
+
+def _refuse_unable_to_attend(event: Event, user_id: uuid.UUID) -> None:
+    """Refuse a staff-made offer for a person who cannot use it: the next run would withdraw it.
+
+    The caller holds the Event row lock. The person is on the waitlist or already has an offer.
+    """
+    from events.service.event_manager.enums import Reasons  # lazy: event_manager imports this module
+
+    if shut_out_user_ids(event.organization, [user_id]):
+        raise HttpError(400, str(_("This person is banned by the organization.")))
+    entries = EventWaitList.objects.filter(event=event, user_id=user_id)
+    offers = WaitlistOffer.objects.filter(event=event, user_id=user_id)
+    if able_to_attend(entries, event).exists() or able_to_attend(offers, event).exists():
+        return
+    reason = Reasons.REQUIRES_INVITATION if event.event_type == Event.EventType.PRIVATE else Reasons.MEMBERS_ONLY
+    raise HttpError(400, str(_(reason)))
 
 
 def _count_attendees_and_pending(event: Event, *, count_tickets: bool | None = None) -> tuple[int, int]:
@@ -199,9 +308,11 @@ def create_admin_offer(
     Locks the Event row, recomputes available capacity (excluding cutoff
     offers), and rejects if no room. Raises ``ValueError("capacity")`` if
     the event is already at capacity, or ``IntegrityError`` (propagated from
-    the unique constraint) if the user already has a PENDING offer.
+    the unique constraint) if the user already has a PENDING offer. Raises
+    ``HttpError`` 400 if the user cannot attend (``able_to_attend``).
     """
     event = get_object_or_404(Event.objects.select_for_update(), pk=event_id)
+    _refuse_unable_to_attend(event, user_id)
 
     if event.effective_capacity > 0:
         attendee_count, pending = _count_attendees_and_pending(event)
@@ -233,10 +344,12 @@ def reactivate_admin_offer(
     current status is EXPIRED or REVOKED before invoking this function.
     Raises ``ValueError("capacity")`` when the event has no room, or
     ``IntegrityError`` if another PENDING offer for the same (event, user)
-    lands between the check and save.
+    lands between the check and save. Raises ``HttpError`` 400 if the user
+    cannot attend (``able_to_attend``).
     """
     event = get_object_or_404(Event.objects.select_for_update(), pk=event_id)
     offer = get_object_or_404(WaitlistOffer.objects.select_for_update(), pk=offer_id, event_id=event_id)
+    _refuse_unable_to_attend(event, offer.user_id)
 
     if event.effective_capacity > 0:
         attendee_count, pending = _count_attendees_and_pending(event)
@@ -248,6 +361,8 @@ def reactivate_admin_offer(
     offer.claimed_at = None
     offer.notified_at = None
     offer.save(update_fields=["status", "expires_at", "claimed_at", "notified_at"])
+    # A ban that commits after the check above does not see this offer yet.
+    clear_shut_out_from_waitlists_on_commit(event.organization)
     return offer
 
 

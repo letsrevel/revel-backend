@@ -80,7 +80,7 @@ class BlacklistGate(BaseEligibilityGate):
     """Gate #2: Checks if user is blacklisted or fuzzy-matches a blacklist entry.
 
     This gate checks two levels of blocking:
-    1. Hard block - user is definitively blacklisted (FK match or hard identifier match)
+    1. Hard block - user is definitively blacklisted (FK match or hard identifier match) or a BANNED member
     2. Soft block - user's name fuzzy-matches a blacklist entry (requires verification)
     """
 

@@ -118,7 +118,7 @@ The organization must be visible to the user via `Organization.objects.for_user(
 
 Mirrors the event pipeline's blacklist semantics:
 
-1. **Hard block**: definitively blacklisted (FK or hard identifier match). Blocks with reason `BLACKLISTED`, no `next_step`, no recourse.
+1. **Hard block**: definitively blacklisted (FK or hard identifier match). Blocks with reason `BLACKLISTED`, no `next_step`, no recourse. The event gate also hard-blocks a BANNED member; here `OrgVisibilityGate` blocks that person first.
 2. **Soft block (fuzzy name match)**: routes through the whitelist verification flow:
     - Already **whitelisted** → gate passes.
     - Whitelist request **pending** → blocks with `next_step=WAIT_FOR_WHITELIST_APPROVAL` (recoverable — the application row stays `PENDING`).
@@ -186,6 +186,8 @@ Join paths outside the gate chain call `require_full_profile_to_join` and answer
 
 - the legacy `POST /organizations/{slug}/membership-requests` (also used by the Telegram bot, which tells the person to complete the profile). An existing `PENDING` request keeps its 400 (`PendingMembershipRequestExistsError`);
 - `POST /organizations/claim-invitation/{token}` for an open invitation link that grants membership only. A token that grants staff status and a personal invitation are not checked.
+
+The same open link first calls `require_name_check_to_join`, which runs `BlacklistGate` of this chain for a person without a membership row. The reason and the `next_step` are the ones of the join eligibility response, and no use of the link is spent. After staff approve the verification request, the person can claim the link.
 
 **Source:** `events/service/membership_manager/gates.py`: `FullProfileGate`, `require_full_profile_to_join`
 

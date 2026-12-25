@@ -661,6 +661,28 @@ MEMBERSHIP_ELIGIBILITY_GATES: list[type[BaseMembershipEligibilityGate]] = [
 ]
 
 
+def require_name_check_to_join(user: "RevelUser", organization: Organization) -> None:
+    """Raise when the user's name needs a check against the blacklist before they can join.
+
+    Runs the application's own :class:`BlacklistGate` for a join path outside the gate chain (the open
+    invite link), so the reason and the next step are the same. Owners and staff are exempt, as in the chain.
+
+    Args:
+        user: The person who wants to join.
+        organization: The organization they want to join.
+
+    Raises:
+        MembershipApplicationIneligibleError: The name check is open, waits for staff or was refused.
+    """
+    from .service import MembershipEligibilityService
+
+    handler = MembershipEligibilityService(user, organization)
+    if handler.is_owner or user.pk in handler.staff_ids:
+        return
+    if (eligibility := BlacklistGate(handler).check()) is not None:
+        raise MembershipApplicationIneligibleError(str(eligibility.reason), eligibility)
+
+
 def require_full_profile_to_join(user: "RevelUser", organization: Organization) -> None:
     """Raise when the organization requires a full profile and the user lacks one.
 

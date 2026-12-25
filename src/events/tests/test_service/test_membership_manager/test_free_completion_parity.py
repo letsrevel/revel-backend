@@ -57,8 +57,9 @@ def test_banned_staff_cannot_self_complete_free_application(
     org: Organization, free_tier: MembershipTier, organization_staff_user: RevelUser
 ) -> None:
     """The gate chain lets staff through before BlacklistGate, so the completion itself must refuse a BANNED row."""
-    OrganizationStaff.objects.create(organization=org, user=organization_staff_user)
+    # A ban removes the staff row, so the staff row is added after it.
     OrganizationMember.objects.create(organization=org, user=organization_staff_user, status=Status.BANNED)
+    OrganizationStaff.objects.create(organization=org, user=organization_staff_user)
 
     _assert_refused_untouched(org, organization_staff_user, free_tier, Status.BANNED)
 

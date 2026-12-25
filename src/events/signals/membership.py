@@ -30,9 +30,11 @@ from events.service import (
 from events.service.blacklist_service import (
     apply_blacklist_consequences,
     check_user_hard_blacklisted,
+    remove_staff_role_on_ban,
 )
 from events.service.member_register_linking import notify_membership_granted
 from events.service.user_preferences_service import trigger_visibility_flags_for_user
+from events.service.waitlist_service import clear_shut_out_from_waitlists_on_commit
 from events.utils.frontend_urls import frontend_base_url_for
 from events.utils.membership_access import is_awaiting_payment_status, is_banned_status, is_eligible_status
 from events.utils.subscription_payment import is_never_paid_offline, is_never_paid_on_offline_plan
@@ -188,14 +190,14 @@ def mirror_member_to_register(sender: type[OrganizationMember], instance: Organi
 
 
 @receiver(post_save, sender=OrganizationMember)
-def revoke_day_memberships_on_ban(
-    sender: type[OrganizationMember], instance: OrganizationMember, **kwargs: t.Any
-) -> None:
-    """A banned person loses their upcoming day memberships (#1320)."""
+def apply_member_ban(sender: type[OrganizationMember], instance: OrganizationMember, **kwargs: t.Any) -> None:
+    """A banned person loses their staff role, upcoming day memberships (#1320) and waitlist places."""
     if kwargs.get("raw"):
         return
     if instance.status == OrganizationMember.MembershipStatus.BANNED:
+        remove_staff_role_on_ban(instance.user_id, instance.organization)
         day_membership_service.revoke_upcoming_for_ban(instance.organization_id, instance.user_id)
+        clear_shut_out_from_waitlists_on_commit(instance.organization)
 
 
 @receiver(post_save, sender=OrganizationMember)
@@ -278,17 +280,19 @@ def handle_membership_promoted(
 def handle_blacklist_user_linked(sender: type[Blacklist], instance: Blacklist, created: bool, **kwargs: t.Any) -> None:
     """Handle consequences when a user is linked to a blacklist entry.
 
-    When a blacklist entry has a user FK set on creation, we apply
-    blacklist consequences:
-    1. Remove them from OrganizationStaff (if they are staff)
-    2. Set their OrganizationMember status to BANNED (or create one with BANNED)
+    When a blacklist entry has a user FK set on creation, we apply the blacklist consequences
+    (see ``apply_blacklist_consequences``). An entry without one only clears the waitlists of the
+    people it matches.
 
     Note: Auto-linking via `link_blacklist_entries_for_user` handles its own
     consequences since .update() doesn't trigger signals.
     """
-    # Only act on creation with a user FK set
-    # (Updates via link_blacklist_entries_for_user handle their own consequences)
-    if not created or instance.user is None:
+    # Only act on creation (updates via link_blacklist_entries_for_user handle their own consequences)
+    if not created:
+        return
+    if instance.user is None:
+        # The entry can match people on a waitlist who are neither staff nor members.
+        clear_shut_out_from_waitlists_on_commit(instance.organization)
         return
 
     apply_blacklist_consequences(instance.user, instance.organization)

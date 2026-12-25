@@ -16,8 +16,8 @@ import typing as t
 
 from django.db.models import Q
 
-from events.utils.blacklist import get_hard_blacklisted_org_ids
-from events.utils.membership_access import banned_org_ids, visible_member_org_ids
+from events.utils.blacklist import get_hard_blacklisted_org_ids, get_hard_blacklisted_user_ids
+from events.utils.membership_access import banned_memberships, banned_org_ids, visible_member_org_ids
 
 if t.TYPE_CHECKING:
     from uuid import UUID
@@ -25,7 +25,7 @@ if t.TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from accounts.models import RevelUser
-    from events.models import EventInvitation, EventRSVP, OrganizationMember, Ticket
+    from events.models import EventInvitation, EventRSVP, Organization, OrganizationMember, Ticket
 
 
 def get_excluded_org_ids(user: "RevelUser") -> set["UUID"]:
@@ -40,6 +40,36 @@ def get_excluded_org_ids(user: "RevelUser") -> set["UUID"]:
     ``.exclude(id__in=...)``, where a small literal list beats a correlated subquery.
     """
     return set(banned_org_ids(user)) | set(get_hard_blacklisted_org_ids(user))
+
+
+def is_shut_out(user: "RevelUser", organization: "Organization") -> bool:
+    """Whether the user is BANNED from the organization or hard-blacklisted in it.
+
+    The one-organization twin of :func:`get_excluded_org_ids`, for code that decides whether a person may
+    take part. The owner is never shut out (see :func:`not_excluded_q`). Staff are not exempt here: a caller
+    whose flow exempts staff checks that first. Lock-free, and it does not cover the fuzzy name match.
+    """
+    if organization.owner_id == user.pk:
+        return False
+    return (
+        banned_org_ids(user).filter(organization_id=organization.pk).exists()
+        or get_hard_blacklisted_org_ids(user).filter(organization_id=organization.pk).exists()
+    )
+
+
+def shut_out_user_ids(
+    organization: "Organization", candidate_ids: "t.Collection[UUID] | QuerySet[t.Any, t.Any]"
+) -> set["UUID"]:
+    """The accounts among ``candidate_ids`` that are shut out of the organization (bulk twin of :func:`is_shut_out`).
+
+    Args:
+        organization: The organization.
+        candidate_ids: Account ids, or a one-column subquery of them.
+    """
+    banned = banned_memberships().filter(organization_id=organization.pk, user_id__in=candidate_ids)
+    shut_out = set(banned.values_list("user_id", flat=True))
+    shut_out.update(get_hard_blacklisted_user_ids(organization.pk, candidate_ids))
+    return shut_out - {organization.owner_id}
 
 
 def not_excluded_q(user: "RevelUser", excluded_org_ids: set["UUID"], org_lookup: str = "organization") -> Q:

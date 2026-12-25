@@ -809,6 +809,15 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
     readonly_fields = ["created_at", "updated_at"]
     date_hierarchy = "created_at"
 
+    def save_model(self, request: HttpRequest, obj: models.OrganizationMember, form: t.Any, change: bool) -> None:
+        """Lock the organization before a ban: the ban removes the staff role, as on the member page."""
+        from events.service.blacklist_service import lock_organization_for_staff_changes
+        from events.utils.membership_access import is_banned_status
+
+        if is_banned_status(obj.status):
+            lock_organization_for_staff_changes(obj.organization)
+        super().save_model(request, obj, form, change)
+
     @admin.display(description="Tier")
     def tier_name(self, obj: models.OrganizationMember) -> str:
         return obj.tier.name if obj.tier else "—"

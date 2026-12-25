@@ -153,9 +153,9 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     since ``bulk_create`` skips ``post_save``.
 
     Must run inside a transaction (locks tier, then event rows). Capacity-checked per tier
-    and per event: full tiers and full events are skipped and logged, and a holder who is now
-    blacklisted for the organization (owners and staff excepted) gets nothing (logged), mirroring
-    the extension task.
+    and per event: full tiers and full events are skipped and logged. A holder who is
+    blacklisted for the organization, or who holds a members-only pass and is not an ACTIVE member,
+    gets nothing (logged; owners and staff excepted), mirroring the extension task.
 
     Args:
         held_pass: The just-activated pass. Must have ``user`` available.
@@ -177,11 +177,8 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     )
     if not missing_links:
         return []
-    # The holder's current blacklist status, re-evaluated at grant time. Org-wide and lock-free, so
-    # it runs before the contended tier locks. ponytail: one EligibilityService per call; no
-    # cheaper blacklist-only entry point exists yet.
-    if series_pass_event_checks.is_blocked_by_blacklist(held_pass.user, missing_links[0].event):
-        logger.info("series_pass_backfill_skipped_blacklisted_holder", held_pass_id=str(held_pass.id))
+    if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, missing_links[0].event):
+        logger.info(f"series_pass_backfill_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
         return []
     # Lock the mapped tiers in pk order (deadlock discipline, mirrors
     # SeriesPassPurchaseService.purchase and the extension task).

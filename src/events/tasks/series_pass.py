@@ -22,8 +22,9 @@ def materialize_series_pass_holders(series_pass_id: str, event_ids: list[str]) -
     Free of charge (no Payment rows) — holders paid for the season. Idempotent:
     events already ticketed for a holder are skipped (``materialize_tickets``'s
     existing-events skip plus the DB constraint). Capacity-checked per
-    holder/event (tier and event level); holders now blacklisted for the org are skipped
-    entirely; skipped pairs are counted and reported.
+    holder/event (tier and event level). Holders who are blacklisted for the org, and holders
+    of a members-only pass who are not ACTIVE members, are skipped entirely. Skipped pairs
+    are counted and reported.
 
     Args:
         series_pass_id: The SeriesPass whose holders should be extended.
@@ -78,11 +79,11 @@ def reconcile_series_pass_tickets() -> int:
     ``materialize_series_pass_holders`` is enqueued after commit by one ``.delay()``. If the enqueue
     fails, nothing runs it again. This sweep finds each ACTIVE held pass with no ticket row at all for
     a covered event that is not cancelled or in draft and has not started, and runs the extension for it, with the
-    same capacity and blacklist checks.
+    same capacity, blacklist and membership checks.
 
     A ticket row of any status counts: an organizer-cancelled ticket is never issued again. A holder
-    that was skipped (full tier or event, blacklisted) is tried again on each run, so a freed seat gives
-    that holder the ticket.
+    that was skipped (full tier or event, blacklisted, not an ACTIVE member on a members-only pass) is tried
+    again on each run. So a freed seat or a resumed membership gives that holder the ticket.
 
     Returns:
         The number of tickets created.
@@ -99,9 +100,9 @@ def reconcile_series_pass_tickets() -> int:
         .filter(Exists(holder_without_ticket))
         .select_related("event__organization")
     )
-    # ponytail: one holder query per link with a gap, and a holder that stays skipped (blacklisted, or a tier
-    # that stays full) is tried again, and logged, on every run until the event starts. Gaps are rare (a failed
-    # enqueue or a skipped holder). Upgrade path: one pair query, and leave blacklisted holders out of it.
+    # ponytail: one holder query per link with a gap, and a holder that stays skipped (blacklisted, not a member,
+    # or a tier that stays full) is tried again, and logged, on every run until the event starts. Gaps are rare (a
+    # failed enqueue or a skipped holder). Upgrade path: one pair query, and leave skipped holders out of it.
     links_by_holder: dict[UUID, list[SeriesPassTierLink]] = {}
     for link in links:
         holder_ids = (
@@ -172,7 +173,11 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         # cancel_held_pass could commit CANCELLED between this check and the
         # bulk_create below, leaving a cancelled (and refunded) pass holding a
         # live ACTIVE ticket. Lock order pass -> tiers matches cancel_held_pass.
-        held_pass = HeldSeriesPass.objects.select_for_update(of=("self",)).select_related("user").get(pk=holder_id)
+        held_pass = (
+            HeldSeriesPass.objects.select_for_update(of=("self",))
+            .select_related("user", "series_pass")
+            .get(pk=holder_id)
+        )
         if held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.ACTIVE:
             # Re-check per holder: a concurrent cancellation may have
             # landed between the holder snapshot and this holder's turn.
@@ -185,10 +190,8 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         pending_links = [link for link in links if link.event_id not in ticketed_event_ids]
         if not pending_links:
             return []
-        # The holder's current blacklist status (the purchase's rule, owners/staff exempt). Org-wide and
-        # lock-free, so it runs before the contended tier locks. ponytail: one EligibilityService per holder.
-        if series_pass_event_checks.is_blocked_by_blacklist(held_pass.user, pending_links[0].event):
-            logger.info("series_pass_extension_skipped_blacklisted_holder", held_pass_id=str(held_pass.id))
+        if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, pending_links[0].event):
+            logger.info(f"series_pass_extension_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
             skipped.extend((held_pass.id, link.event_id) for link in pending_links)
             return []
         grantable = _lock_tiers_and_drop_full(held_pass.id, pending_links, skipped)

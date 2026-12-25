@@ -114,6 +114,7 @@ stateDiagram-v2
     PENDING --> CLAIMED: EventManager.rsvp YES<br/>BatchTicketService ticket creation
     PENDING --> EXPIRED: hourly sweeper<br/>(expires_at < now)
     PENDING --> EXPIRED: leave_waitlist (user-initiated)
+    PENDING --> EXPIRED: person banned or<br/>can no longer attend
     PENDING --> REVOKED: organizer revoke<br/>event cancelled<br/>waitlist closed<br/>waitlist entry deleted
     CLAIMED --> [*]
     EXPIRED --> PENDING: reactivate_admin_offer
@@ -181,13 +182,15 @@ flowchart TD
     Start([process_waitlist_for_event]) --> Lock[SELECT FOR UPDATE Event]
     Lock --> Disabled{"waitlist_open?<br/>time_window set?"}
     Disabled -->|"No"| OutDisabled([status=disabled])
-    Disabled -->|"Yes"| Count[Count PENDING non-cutoff offers]
+    Disabled -->|"Yes"| Withdraw[Expire offers of people<br/>who can no longer attend]
+    Withdraw --> Drop[Delete entries of people<br/>shut out of the organization]
+    Drop --> Count[Count PENDING non-cutoff offers]
     Count --> Avail{"effective_capacity<br/>− attendees<br/>− pending<br/>> 0?"}
     Avail -->|"No"| OutNoSpots([status=no_spots])
     Avail -->|"Yes"| Cutoff{"past cutoff_date?"}
     Cutoff -->|"Yes"| Already{"cutoff batch<br/>already exists?"}
     Already -->|"Yes"| OutCutoffDone([status=cutoff_already_processed])
-    Already -->|"No"| CutoffBatch[Select ALL waitlist members<br/>expires_at = event.start<br/>is_cutoff_batch = True]
+    Already -->|"No"| CutoffBatch[Select ALL waitlist members who can attend<br/>expires_at = event.start<br/>is_cutoff_batch = True]
     Cutoff -->|"No"| Mode{"batch_size?"}
     Mode -->|"0 (open)"| OpenBatch[Select head up to 'available'<br/>expires_at = now + window]
     Mode -->|">0"| Sized{"lottery_mode?"}
@@ -203,10 +206,27 @@ flowchart TD
     OnCommit --> Out([status=ok, offers_created=N, batch_id])
 ```
 
+### Who is selected
+
+`events.utils.waitlist.able_to_attend(rows, event)` filters the queue before the selection. It keeps the people who can still attend:
+
+- It drops people who are BANNED or hard-blacklisted in the organization.
+- On a members-only event, it keeps ACTIVE members and people whose invitation has `waives_membership_required`.
+- On a private event, it keeps people with an invitation.
+- The owner and the staff are exempt from the last two rules.
+
+At the start of each run, a PENDING offer of a person who can no longer attend becomes EXPIRED, so it holds no seat. A person whose membership or invitation ended stays in the queue and can be selected again later. The entry of a person who is BANNED or hard-blacklisted is deleted. When nobody in the queue can attend, the result is `no_eligible_users` and the free seats are open to everybody. The number of queries does not depend on the length of the queue. Only the deletion of an entry adds one query for each deleted entry; there is nothing to delete when the step after the ban ran. The filter does not apply the fuzzy name match, the profile and the questionnaires.
+
+The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter.
+
+### After a ban
+
+A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. The step reads the ban again under the locks, so a person who joined again after the ban was lifted keeps the new entry. Reactivating an offer also starts this step after commit. If the step fails, it is logged as `waitlist_shut_out_removal_failed`, and the next run of each event with an active waitlist expires the offer and deletes the entry. A deleted entry no longer makes the person a known holder of the organization (ADR-0020). If the person has no other act toward the organization, a later account deletion adds no phone number or Telegram username to the blacklist entry. The identifiers that the entry already holds stay.
+
 ### Key invariants
 
 - **Disabled / no-spots short-circuit** before any selection work. Cheap idempotent re-runs are free.
-- **Excludes users with PENDING or REVOKED offers** via `.exclude(user__waitlist_offers__status__in=[PENDING, REVOKED])`. PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user at the front of the FIFO queue would immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must explicitly reactivate the offer or manually issue a new one. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle and they should rotate back into selection.
+- **Excludes users with a PENDING or REVOKED offer for this event** (one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user at the front of the FIFO queue would immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must explicitly reactivate the offer or manually issue a new one. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle and they should rotate back into selection.
 - **Cutoff branch** is one-shot. The second call after cutoff returns `cutoff_already_processed` and lets `AvailabilityGate` take over for the rest of the event lifetime. Cutoff offers expire at **`event.start`**, not at `now + window`.
 - **Notifications fire on `transaction.on_commit`** to avoid sending offers for a rolled-back batch.
 
@@ -248,6 +268,7 @@ Every code path that can **free capacity** explicitly calls `enqueue_waitlist_pr
 | Offer expiry sweeper | `tasks/waitlist.py::expire_waitlist_offers_task` | Per affected event after bulk EXPIRE (calls `enqueue_waitlist_processing` outside the atomic block, so a failed dispatch for one event does not stop the loop) |
 | Hourly safety net | `tasks/waitlist.py::nudge_open_waitlists_task` | See [Soft-lock defense](#soft-lock-defense) |
 | Admin revokes a pending offer | `controllers/event_admin/waitlist_offers.py::revoke_waitlist_offer` | Returns the seat |
+| Person banned | `service/waitlist_service.py::clear_shut_out_from_waitlists_on_commit` | EXPIRES the offers after commit, then enqueues |
 | `EventWaitList` row deleted | `events/signals/attendance.py::handle_waitlist_entry_deleted` (`post_delete`) | REVOKES the matching PENDING offer and enqueues |
 
 ### Trigger semantics
@@ -341,6 +362,8 @@ Templates live under `notifications/templates/notifications/{email,in_app,telegr
 ### Capacity-aware admin overrides
 
 Both `create_admin_offer` and `reactivate_admin_offer` (in `waitlist_service.py`) lock the Event row first, recompute `attendee_count + non-cutoff PENDING`, and raise `ValueError("capacity")` if creating/reactivating would breach `effective_capacity`. The controller maps this to **HTTP 409 Conflict** with a hint to revoke an existing pending offer.
+
+Both refuse a person who cannot attend ([same filter as the run](#who-is-selected)) with **HTTP 400**.
 
 The unique partial constraint (`unique_pending_waitlist_offer`) is enforced at the database layer. If another writer lands a PENDING offer for the same `(event, user)` between the controller's existence check and the save, the `IntegrityError` is mapped to **HTTP 409 Conflict**.
 

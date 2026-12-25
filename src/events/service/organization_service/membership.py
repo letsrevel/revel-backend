@@ -38,6 +38,7 @@ from events.service.user_note_transfer import transfer_record_note
 from events.utils.frontend_urls import frontend_base_url_for
 from events.utils.membership_access import active_member_refused_plan, banned_memberships
 from events.utils.subscription_payment import is_never_paid_offline
+from events.utils.visibility import is_shut_out
 
 if t.TYPE_CHECKING:
     from events.schema import MembershipTierCreateSchema, MembershipTierUpdateSchema
@@ -604,6 +605,26 @@ def _lock_member_for_update(member: OrganizationMember) -> None:
     member.refresh_from_db()
 
 
+def _lock_member_for_status(
+    member: OrganizationMember, status: OrganizationMember.MembershipStatus | None, changed_by: RevelUser | None
+) -> None:
+    """Lock the member as :func:`_lock_member_for_update`; for a ban, lock the organization first and check it.
+
+    The organization comes first, as in the blacklist path, so that nobody is made staff during the ban.
+
+    Raises:
+        HttpError: 403 for a ban of the organization owner, or of a staff member when ``changed_by`` is not the owner.
+    """
+    if status != OrganizationMember.MembershipStatus.BANNED:
+        _lock_member_for_update(member)
+        return
+    blacklist_service.lock_organization_for_staff_changes(member.organization)
+    _lock_member_for_update(member)
+    if member.user_id == member.organization.owner_id:
+        raise HttpError(403, str(_("Not allowed.")))
+    blacklist_service.refuse_staff_ban_unless_owner(member.organization, changed_by, user=member.user)
+
+
 @transaction.atomic
 def update_member(
     member: OrganizationMember,
@@ -611,8 +632,12 @@ def update_member(
     status: OrganizationMember.MembershipStatus | None = None,
     tier: MembershipTier | None = None,
     clear_tier: bool = False,
+    changed_by: RevelUser | None = None,
 ) -> OrganizationMember:
     """Update a member's status and/or tier.
+
+    BANNED follows the blacklist rule for staff: only the organization owner (``changed_by``) can ban a staff
+    member, who then loses the staff role (``apply_member_ban`` receiver). The owner cannot be banned.
 
     A status that revokes or suspends membership is mirrored onto the member's
     subscriptions (see :func:`_mirror_status_to_subscriptions`) — otherwise the
@@ -636,13 +661,14 @@ def update_member(
         status: New membership status (if provided)
         tier: New membership tier (if provided)
         clear_tier: If True, sets tier to None
+        changed_by: Who makes the change; only the organization owner can ban a staff member
 
     Returns:
         Updated OrganizationMember instance
     """
     if status == OrganizationMember.MembershipStatus.AWAITING_PAYMENT:
         raise HttpError(400, str(_("This status is set by the system.")))
-    _lock_member_for_update(member)
+    _lock_member_for_status(member, status, changed_by)
     if member.status == OrganizationMember.MembershipStatus.AWAITING_PAYMENT and status not in (
         None,
         OrganizationMember.MembershipStatus.CANCELLED,
@@ -798,12 +824,12 @@ def add_staff(
 
     Raises:
         AlreadyMemberError: If the user is already a staff member.
-        HttpError: 400 if the user is hard-blacklisted in the organization (the owner is exempt, as for bans).
+        HttpError: 400 if the user is banned or hard-blacklisted in the organization (the owner is exempt).
     """
     blacklist_service.lock_organization_for_staff_changes(organization)
     if OrganizationStaff.objects.filter(organization=organization, user=user).exists():
         raise AlreadyMemberError(str(_("User is already a staff member of this organization.")))
-    if organization.owner_id != user.pk and blacklist_service.check_user_hard_blacklisted(user, organization):
+    if is_shut_out(user, organization):
         raise HttpError(400, str(_("A blacklisted person cannot be made staff.")))
 
     permission_data = permissions.model_dump(mode="json") if permissions else _get_default_permissions()

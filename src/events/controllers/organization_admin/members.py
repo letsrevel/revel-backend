@@ -220,6 +220,9 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         The tier must belong to the same organization as the membership. While the member
         has a live subscription the tier follows its plan: a tier change (or clearing) that
         differs from the plan's tier is refused with 409 ``tier_follows_subscription``.
+
+        Only the organization owner can ban a staff member (403 for anybody else). The ban removes the
+        staff role, and lifting the ban does not give it back. The owner cannot be banned (403).
         """
         organization = self.get_one(slug)
         member = get_object_or_404(
@@ -245,7 +248,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
                 )
 
         updated = organization_service.update_member(
-            member, status=update_data.get("status"), tier=tier, clear_tier=clear_tier
+            member, status=update_data.get("status"), tier=tier, clear_tier=clear_tier, changed_by=self.user()
         )
         return self._with_note(organization, updated)
 
