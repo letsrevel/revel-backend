@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.33.0] - 2026-12-25
+
 ### Added
 
 - Staff get a new alert, `staff_banned_buyer_paid`, when a payment for a ticket or a series pass arrives from a person who is banned from the organization.
