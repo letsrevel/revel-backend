@@ -789,19 +789,13 @@ def test_subscription_payments_outside_period_excluded(
     assert payout.net_platform_fees == Decimal("1.00")
 
 
-@pytest.mark.parametrize(
-    "status",
-    [MembershipPayment.PaymentStatus.FAILED, MembershipPayment.PaymentStatus.REFUNDED],
-)
-def test_non_succeeded_subscription_payments_excluded(
-    referral: Referral, subscription: MembershipSubscription, status: str
-) -> None:
-    """Failed and refunded subscription payments are not counted."""
+def test_failed_subscription_payments_excluded(referral: Referral, subscription: MembershipSubscription) -> None:
+    """Failed subscription payments are not counted."""
     _create_membership_payment(
         subscription,
         platform_fee=Decimal("12.00"),
         platform_fee_net=Decimal("10.00"),
-        status=status,
+        status=MembershipPayment.PaymentStatus.FAILED,
         created_at=timezone.make_aware(datetime.datetime(2026, 2, 15, 12, 0)),
     )
 

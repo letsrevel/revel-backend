@@ -1,12 +1,13 @@
 """Service for calculating monthly referral payouts.
 
-This service lives in the events app because it queries Payment and Organization
+This service lives in the events app because it queries the platform-fee rows and Organization
 models to compute payout amounts. The ReferralPayout model itself lives in
 accounts (the referral domain owner). See ADR-0009 for the rationale.
 """
 
 import datetime
 import typing as t
+from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal
 
 import structlog
@@ -14,11 +15,11 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Sum
 from django.db.models.functions import Coalesce
-from django.utils import timezone
 
 from accounts.models import Referral, ReferralPayout
 from common.service.exchange_rate_service import convert_using_rates, get_latest_rates
-from events.models import MembershipPayment, Organization, Payment
+from events.models import Organization
+from events.service.platform_fee_sources import fee_sources, period_bounds, read_together
 
 logger = structlog.get_logger(__name__)
 
@@ -37,43 +38,29 @@ def _calculate_net_fees(
 ) -> Decimal:
     """Aggregate net platform fees for a referral, converting all currencies to platform currency.
 
-    Fees come from two sources: ticket payments and membership subscription payments.
-    Ticket payments fall back to the gross ``platform_fee`` when ``platform_fee_net``
-    is null (historical rows predating the VAT breakdown). Membership payments need
-    no such fallback — every fee-bearing ``MembershipPayment`` row comes from the
-    Stripe invoice sync and always has ``platform_fee_net`` set (offline-recorded
-    rows carry a zero fee and are filtered out).
+    The fee rows are the ones of the platform fee invoice (:func:`fee_sources`), for the organizations that are
+    pinned to the referral. A row from before the VAT breakdown has no ``platform_fee_net``: its gross
+    ``platform_fee`` counts.
     """
-    fee_by_currency = (
-        Payment.objects.filter(
-            ticket__event__organization__referral=referral,
-            status=Payment.PaymentStatus.SUCCEEDED,
-            created_at__gte=period_start_dt,
-            created_at__lt=period_end_dt,
-        )
-        .values("currency")
-        .annotate(total=Sum(Coalesce("platform_fee_net", "platform_fee")))
+    pinned = Organization.objects.filter(referral=referral).values("pk")
+    fee_by_currency = read_together(
+        [
+            rows.filter(fee_org_id__in=pinned)
+            .values("currency")
+            .annotate(total=Sum(Coalesce("platform_fee_net", "platform_fee")))
+            for rows in fee_sources(period_start_dt, period_end_dt)
+        ]
     )
 
-    membership_fee_by_currency = (
-        MembershipPayment.objects.filter(
-            subscription__organization__referral=referral,
-            status=MembershipPayment.PaymentStatus.SUCCEEDED,
-            created_at__gte=period_start_dt,
-            created_at__lt=period_end_dt,
-            platform_fee__gt=0,
-        )
-        .values("currency")
-        .annotate(total=Sum("platform_fee_net"))
+    totals: dict[str, Decimal] = defaultdict(Decimal)
+    for entry in fee_by_currency:
+        totals[entry["currency"]] += entry["total"] or Decimal("0")
+
+    # Each conversion rounds, so convert once per currency: a payment that became a record must not move a cent.
+    return sum(
+        (convert_using_rates(total, currency, platform_currency, rates) for currency, total in totals.items() if total),
+        Decimal("0"),
     )
-
-    net_fees = Decimal("0")
-    for entry in [*fee_by_currency, *membership_fee_by_currency]:
-        amount = entry["total"] or Decimal("0")
-        if amount:
-            net_fees += convert_using_rates(amount, entry["currency"], platform_currency, rates)
-
-    return net_fees
 
 
 def _create_payout_record(
@@ -142,14 +129,12 @@ def _create_payout_record(
 def calculate_payouts_for_period(period_start: datetime.date, period_end: datetime.date) -> PayoutResult:
     """Calculate referral payouts for a given period.
 
-    For each Referral pinned to at least one organization, aggregates net
-    platform fees (excluding VAT) from succeeded ticket payments on events of
-    the pinned organizations and from succeeded membership subscription payments
-    on those organizations, converts all amounts to DEFAULT_CURRENCY, then creates a
-    ReferralPayout record with the referrer's revenue share applied.
-
-    Falls back to gross platform_fee for historical ticket payments where
-    platform_fee_net is null.
+    For each Referral pinned to at least one organization, aggregates the net
+    platform fees (excluding VAT) of the pinned organizations, converts all amounts
+    to DEFAULT_CURRENCY, then creates a ReferralPayout record with the referrer's
+    revenue share applied. The fees are the ones that the platform fee invoice
+    counts: ticket and membership payments, also refunded ones, and the records of
+    payments that an account deletion removed.
 
     Uses get_or_create to ensure idempotency (safe to re-run).
 
@@ -165,10 +150,7 @@ def calculate_payouts_for_period(period_start: datetime.date, period_end: dateti
 
     platform_currency: str = settings.DEFAULT_CURRENCY
 
-    period_start_dt = timezone.make_aware(datetime.datetime.combine(period_start, datetime.time.min))
-    period_end_dt = timezone.make_aware(
-        datetime.datetime.combine(period_end + datetime.timedelta(days=1), datetime.time.min)
-    )
+    period_start_dt, period_end_dt = period_bounds(period_start, period_end)
 
     exchange_rate = get_latest_rates()
     rates = exchange_rate.rates

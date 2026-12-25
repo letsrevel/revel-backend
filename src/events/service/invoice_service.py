@@ -27,7 +27,7 @@ from common.service.invoice_utils import (
 )
 from events.models.invoice import PlatformFeeCreditNote, PlatformFeeInvoice
 from events.models.organization import Organization
-from events.service.platform_fee_sources import fee_sources, read_together
+from events.service.platform_fee_sources import fee_sources, period_bounds, read_together
 
 logger = structlog.get_logger(__name__)
 
@@ -94,7 +94,7 @@ def _recompute_fee_net_split(invoice: PlatformFeeInvoice) -> tuple[Decimal, Deci
         rows.filter(fee_org_id=org_id, currency=invoice.currency, platform_fee__gt=0)
         .values("is_ticket")
         .annotate(total=Sum(net))
-        for rows in fee_sources(invoice.period_start, invoice.period_end)
+        for rows in fee_sources(*period_bounds(invoice.period_start, invoice.period_end))
     ]
     for row in read_together(sums):
         totals[row["is_ticket"]] += row["total"] or Decimal("0.00")  # an empty source gives one NULL row
@@ -313,7 +313,7 @@ def generate_invoices_for_period(
     now = timezone.now()
     year = period_start.year
 
-    sources = fee_sources(period_start, period_end)
+    sources = fee_sources(*period_bounds(period_start, period_end))
 
     # One group per source x organization x currency x VAT treatment, merged below so an org billed on
     # several sources gets one invoice per currency.

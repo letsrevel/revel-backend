@@ -15,6 +15,7 @@ from events.models import (
     MembershipTier,
     Organization,
     Payment,
+    PlatformFeeRecord,
     Ticket,
     TicketTier,
 )
@@ -115,6 +116,7 @@ def make_membership_payment(
         sub_status: str = MembershipSubscription.SubscriptionStatus.ACTIVE,
         sub: MembershipSubscription | None = None,
         period_end: datetime = END,
+        stamp: str = INSIDE,
         **kwargs: t.Any,
     ) -> MembershipPayment:
         if sub is None:
@@ -137,7 +139,8 @@ def make_membership_payment(
             "occurred_at": datetime(2026, 3, 9, 12, tzinfo=UTC),
         }
         defaults.update(kwargs)
-        return MembershipPayment.objects.create(**defaults)
+        with freeze_time(stamp):  # sets created_at, which places the fee in a window
+            return MembershipPayment.objects.create(**defaults)
 
     return _make
 
@@ -148,10 +151,82 @@ def test_membership_fees_collected_rules(make_membership_payment: t.Callable[...
     make_membership_payment(status=MembershipPayment.PaymentStatus.VOIDED)
     make_membership_payment(status=MembershipPayment.PaymentStatus.FAILED)
     make_membership_payment(platform_fee=D("0.00"), platform_fee_net=None, platform_fee_vat=None)  # offline
-    make_membership_payment(occurred_at=datetime(2026, 3, 8, 22, 59, tzinfo=UTC))  # occurred before the window
+    make_membership_payment(stamp="2026-03-08 22:59:59")  # created before the window
 
     assert svc.platform_fee_totals(START, END) == {
         "EUR": svc.FeeTotals("EUR", gross=D("2.40"), net=D("2.00"), vat=D("0.40"))
+    }
+
+
+def _record(
+    organization: Organization | None,
+    source: str = PlatformFeeRecord.Source.TICKET,
+    paid_at: datetime = START,
+    **kwargs: t.Any,
+) -> PlatformFeeRecord:
+    """The record of a removed payment."""
+    fields: dict[str, t.Any] = {
+        "currency": "EUR",
+        "status": PlatformFeeRecord.Status.SUCCEEDED,
+        "amount": D("10.00"),
+        "platform_fee": D("1.20"),
+        "platform_fee_net": D("1.00"),
+        "platform_fee_vat": D("0.20"),
+        **kwargs,
+    }
+    return PlatformFeeRecord.objects.create(organization=organization, source=source, paid_at=paid_at, **fields)
+
+
+def test_records_of_removed_payments_count(organization: Organization) -> None:
+    _record(organization)
+    _record(
+        organization,
+        PlatformFeeRecord.Source.MEMBERSHIP,
+        platform_fee=D("2.40"),
+        platform_fee_net=D("2.00"),
+        platform_fee_vat=D("0.40"),
+    )
+    _record(organization, platform_fee=D("0.50"), platform_fee_net=None, platform_fee_vat=None)  # legacy
+    _record(organization, paid_at=END)  # window end is exclusive
+
+    assert svc.platform_fee_totals(START, END) == {
+        "EUR": svc.FeeTotals("EUR", gross=D("4.10"), net=D("3.50"), vat=D("0.60"), legacy_count=1)
+    }
+
+
+def test_refunded_ticket_payment_without_payment_intent_does_not_count(
+    make_payment: t.Callable[..., Payment],
+) -> None:
+    make_payment(status=Payment.PaymentStatus.REFUNDED, stripe_payment_intent_id=None, platform_fee=D("1.20"))
+
+    assert svc.platform_fee_totals(START, END) == {}
+
+
+def test_record_without_organization_does_not_count() -> None:
+    _record(None)
+    _record(None, PlatformFeeRecord.Source.MEMBERSHIP)
+
+    assert svc.platform_fee_totals(START, END) == {}
+
+
+def test_several_windows_take_one_query(
+    organization: Organization,
+    make_payment: t.Callable[..., Payment],
+    make_membership_payment: t.Callable[..., MembershipPayment],
+    django_assert_num_queries: t.Any,
+) -> None:
+    make_payment(platform_fee=D("1.00"), platform_fee_net=D("1.00"))
+    make_membership_payment(stamp="2026-03-08 12:00:00")  # in the long window only
+    _record(organization, paid_at=START - timedelta(days=2))  # in the long window only
+    starts = {"day": START, "week": START - timedelta(days=1), "month": START - timedelta(days=7)}
+
+    with django_assert_num_queries(1):
+        windows = svc.platform_fee_windows(starts, END)
+
+    assert {key: totals["EUR"].net for key, totals in windows.items()} == {
+        "day": D("1.00"),
+        "week": D("2.00"),
+        "month": D("3.00"),
     }
 
 

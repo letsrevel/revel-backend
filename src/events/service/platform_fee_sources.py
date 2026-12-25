@@ -1,4 +1,4 @@
-"""The platform-fee rows of a period: one definition for every reader of the fees."""
+"""The platform-fee rows of a period: one definition for the invoice, the referral payout and the operator totals."""
 
 import typing as t
 from datetime import date, datetime, time, timedelta
@@ -19,11 +19,11 @@ def period_bounds(period_start: date, period_end: date) -> tuple[datetime, datet
     )
 
 
-def fee_sources(period_start: date, period_end: date) -> list[QuerySet[t.Any]]:
-    """The fee rows that a period bills: the live payments and the records of removed payments.
+def fee_sources(start: datetime, end: datetime) -> list[QuerySet[t.Any]]:
+    """The fee rows in ``[start, end)``: the live payments and the records of removed payments.
 
-    Each row has ``fee_org_id`` and ``is_ticket`` (False: a membership payment). Read the sources with
-    :func:`read_together`, never one by one.
+    Each row has ``fee_org_id``, ``fee_at`` (when the payment was created) and ``is_ticket`` (False: a
+    membership payment). Read the sources with :func:`read_together`, never one by one.
 
     SUCCEEDED rows and REFUNDED rows count, because a refund does not return the fee. A
     REFUNDED ticket row counts only with a Stripe payment intent, which is stored when Stripe confirms the
@@ -31,28 +31,31 @@ def fee_sources(period_start: date, period_end: date) -> list[QuerySet[t.Any]]:
     with a fee: OFFLINE / staff-recorded rows carry none, so they must not reach the counts, the revenue or the
     VAT treatment. A row without an organization does not count.
     """
-    start, end = period_bounds(period_start, period_end)
-    live = {"created_at__gte": start, "created_at__lt": end}
-    records = PlatformFeeRecord.objects.annotate(fee_org_id=F("organization_id")).filter(
-        paid_at__gte=start, paid_at__lt=end
-    )
+    records = PlatformFeeRecord.objects.annotate(fee_org_id=F("organization_id"), fee_at=F("paid_at"))
     # The three status enums share these values.
     succeeded, refunded = Q(status=PlatformFeeRecord.Status.SUCCEEDED), Q(status=PlatformFeeRecord.Status.REFUNDED)
     ticket = succeeded | (refunded & Q(stripe_payment_intent_id__gt=""))
     membership = (succeeded | refunded) & Q(platform_fee__gt=0)
     sources: list[tuple[bool, QuerySet[t.Any]]] = [
-        (True, Payment.objects.annotate(fee_org_id=F("ticket__event__organization_id")).filter(ticket, **live)),
+        (
+            True,
+            Payment.objects.annotate(fee_org_id=F("ticket__event__organization_id"), fee_at=F("created_at")).filter(
+                ticket
+            ),
+        ),
         (
             False,
-            MembershipPayment.objects.annotate(fee_org_id=F("subscription__organization_id")).filter(
-                membership, **live
-            ),
+            MembershipPayment.objects.annotate(
+                fee_org_id=F("subscription__organization_id"), fee_at=F("created_at")
+            ).filter(membership),
         ),
         (True, records.filter(ticket, source=PlatformFeeRecord.Source.TICKET)),
         (False, records.filter(membership, source=PlatformFeeRecord.Source.MEMBERSHIP)),
     ]
     return [
-        rows.filter(fee_org_id__isnull=False).annotate(is_ticket=Value(is_ticket)).order_by()
+        rows.filter(fee_org_id__isnull=False, fee_at__gte=start, fee_at__lt=end)
+        .annotate(is_ticket=Value(is_ticket))
+        .order_by()
         for is_ticket, rows in sources
     ]
 
