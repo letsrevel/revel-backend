@@ -7,9 +7,7 @@ from django.db import transaction
 
 from events.models import HeldSeriesPass, Organization, Payment, Ticket
 from events.service.pending_checkout import expire_stripe_sessions_best_effort
-from events.utils.blacklist import get_hard_blacklisted_user_ids
-from events.utils.membership_access import banned_memberships
-from events.utils.visibility import is_shut_out
+from events.utils.visibility import is_shut_out, shut_out_user_ids
 from notifications.signals.payment import send_banned_buyer_paid
 
 _Holding = t.TypeVar("_Holding", Ticket, HeldSeriesPass)
@@ -39,13 +37,7 @@ def expire_checkouts_of_banned_buyers(organization_id: UUID | str) -> None:
     pending = Payment.objects.filter(
         status=Payment.PaymentStatus.PENDING, ticket__event__organization_id=organization.pk
     )
-    candidate_ids = pending.values_list("user_id", flat=True)
-    shut_out = set(get_hard_blacklisted_user_ids(organization.pk, candidate_ids)) | set(
-        banned_memberships()
-        .filter(organization_id=organization.pk, user_id__in=candidate_ids)
-        .values_list("user_id", flat=True)
-    )
-    shut_out.discard(organization.owner_id)
+    shut_out = shut_out_user_ids(organization, pending.values("user_id"))
     if not shut_out:
         return
     with transaction.atomic():
