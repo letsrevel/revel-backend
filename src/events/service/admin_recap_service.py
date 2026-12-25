@@ -75,7 +75,8 @@ def build_daily_recap(
     Pass both ``start`` and ``end`` for a custom window (for example, a weekly summary). Otherwise the window
     is the previous local day relative to ``now``.
 
-    "Collected" payments are SUCCEEDED or REFUNDED, the same definition as the fee totals. Ticket payments are
+    "Collected" payments are the SUCCEEDED or REFUNDED payments that still exist, with their full amounts. The fee
+    totals have their own rule (:func:`platform_fee_totals`). Ticket payments are
     bucketed by ``created_at`` (``Payment`` has no paid timestamp; checkout creates it and it succeeds minutes
     later, while ``updated_at`` moves on refund). Membership payments use ``occurred_at``, falling back to
     ``created_at``.

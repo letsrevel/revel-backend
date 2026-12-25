@@ -342,7 +342,7 @@ def calculate_referral_payouts() -> "PayoutResult":
     """Calculate referral earnings for the previous calendar month.
 
     Runs on the 1st of each month via Celery beat. For each Referral,
-    aggregates platform fees from the referred user's organizations and creates
+    aggregates platform fees of the organizations pinned to it and creates
     a ReferralPayout record. Idempotent — safe to re-run.
     """
     import calendar

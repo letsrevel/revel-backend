@@ -13,6 +13,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from events.exceptions import (
     BillingInfoRequiredError,
+    MembershipPaymentEditRefusedError,
     StripeNotConnectedError,
 )
 from events.models import (
@@ -25,6 +26,7 @@ from events.models import (
     OrganizationMember,
 )
 from events.service.subscription import lifecycle as subscription_lifecycle
+from events.service.subscription import payment_edits
 from events.service.subscription import plans as subscription_plans
 from events.service.subscription.lifecycle import InitialPayment
 
@@ -456,6 +458,49 @@ class TestRecordPayment:
         sub.refresh_from_db()
         assert sub.current_period_end == before_end
         assert sub.status == MembershipSubscription.SubscriptionStatus.PENDING
+
+
+class TestManualPaymentPlatformFee:
+    """Only a payment with ``occurred_at`` is manual, and it carries no platform fee."""
+
+    def test_recorded_and_edited_payments_carry_no_platform_fee(
+        self, plan: MembershipSubscriptionPlan, subscriber: RevelUser, recorder: RevelUser
+    ) -> None:
+        with freeze_time("2026-03-01 12:00:00"):
+            sub = subscription_lifecycle.create_subscription(plan, subscriber)
+
+        with freeze_time("2026-03-20 12:00:00"):
+            payment = subscription_lifecycle.record_payment(
+                sub,
+                amount=Decimal("10.00"),
+                currency="EUR",
+                recorded_by=recorder,
+                occurred_at=timezone.now() - datetime.timedelta(days=15),
+            )
+            payment.refresh_from_db()
+            assert payment.platform_fee == Decimal("0.00")
+
+            moved = timezone.now() - datetime.timedelta(days=10)
+            payment_edits.update_payment(payment, changes={"occurred_at": moved}, recorded_by=recorder)
+
+        payment.refresh_from_db()
+        assert payment.occurred_at == moved
+        assert payment.platform_fee == Decimal("0.00")
+
+    def test_a_stripe_invoice_payment_cannot_get_occurred_at(
+        self, plan: MembershipSubscriptionPlan, subscriber: RevelUser, recorder: RevelUser
+    ) -> None:
+        sub = subscription_lifecycle.create_subscription(plan, subscriber)
+        payment = subscription_lifecycle.record_payment(
+            sub, amount=Decimal("10.00"), currency="EUR", recorded_by=recorder
+        )
+        MembershipPayment.objects.filter(pk=payment.pk).update(stripe_invoice_id="in_manual_edit")
+
+        with pytest.raises(MembershipPaymentEditRefusedError):
+            payment_edits.update_payment(payment, changes={"occurred_at": timezone.now()}, recorded_by=recorder)
+
+        payment.refresh_from_db()
+        assert payment.occurred_at is None
 
 
 class TestRecordPaymentOccurredAt:

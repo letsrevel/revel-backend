@@ -184,7 +184,7 @@ The run also counts the fees of refunded payments, because a refund does not ret
 | `PENDING`, `FAILED`, `VOIDED` | No |
 | `REFUNDED` ticket payment without a Stripe payment intent | No: Stripe never confirmed the payment. Staff can mark such a ticket refunded when its tier changed from online to offline |
 
-A membership payment does not need a payment intent: only a paid Stripe invoice gives it a fee. A ticket payment with a zero fee also counts in the ticket count and the ticket revenue, if another ticket payment of the same organization, currency and period has a fee. The revenue is the amount before refunds. The rule is in `invoice_service._fee_sources`. One SQL statement reads all the sources, so a deletion during the run cannot make a fee count twice. The VAT rate and the reverse-charge flag of the invoice come from the same statement, and only payments with a fee decide them.
+A membership payment does not need a payment intent: only a paid Stripe invoice gives it a fee. A ticket payment with a zero fee also counts in the ticket count and the ticket revenue, if another ticket payment of the same organization, currency and period has a fee. The revenue is the amount before refunds. The rule is in `platform_fee_sources.fee_sources`. The [referral payouts](#referral-payout-statements) and the [platform revenue](#platform-revenue-on-the-admin-dashboard) of the operator use the same rule. One SQL statement reads all the sources, so a deletion during the run cannot make a fee count twice. The VAT rate and the reverse-charge flag of the invoice come from the same statement, and only payments with a fee decide them.
 
 ### Fees of Removed Payments
 
@@ -278,12 +278,13 @@ The billing-info response includes `tiers_charging_vat`: the tiers of live, tick
 
 `events/service/platform_revenue_service.py` computes Revel's own income for the Django admin
 dashboard: platform fee totals for **Today**, **This week** and **This month** (windows start at
-Europe/Vienna midnight; the week starts Monday) and the membership-fee **MRR**. A fee counts as
-collected when its payment is `SUCCEEDED` or `REFUNDED`, because the platform fee is never refunded;
-`PENDING`, `FAILED` and `VOIDED` rows and zero fees are excluded. Totals are per currency, split into
+Europe/Vienna midnight; the week starts Monday) and the membership-fee **MRR**. The fee totals count the
+same rows as the platform fee invoice (see [Which Fees Count](#which-fees-count)), at the creation time of
+the payment. They include refunded payments and the records of payments that an account deletion removed.
+Zero fees are excluded. The fees of a deleted organization leave the totals, because its payments are deleted
+and its fee records have no organization. Totals are per currency, split into
 net, VAT and gross (rows from before the net/VAT breakdown fall back to gross and are counted as
-legacy). Ticket and series-pass fees come from `Payment`, membership fees from `MembershipPayment`;
-MRR normalizes live (`ACTIVE`/`PAST_DUE`) subscriptions to a 30-day month. Platform fee credit notes
+legacy). MRR normalizes live (`ACTIVE`/`PAST_DUE`) subscriptions to a 30-day month. Platform fee credit notes
 are not subtracted. The same totals feed the [operator summary](webhooks.md#summaries).
 
 ## Revenue & VAT Reporting
@@ -812,6 +813,16 @@ organizations **pinned** to it (`Organization.referral`), not of the organizatio
 is recorded later (a new referral only; later edits of a referral pin nothing, and its code and referred user are read-only in
 the admin). An ownership change never moves the pin. A referral that is pinned to an organization survives when the
 referred user deletes their account (`referral_cleanup`), so it keeps earning.
+
+The share is calculated from the same fee rows as the platform fee invoice (see [Which Fees Count](#which-fees-count)):
+ticket and membership payments, also refunded ones, and the records of payments that an account deletion removed. The
+base is the net fee, or the gross fee of a row from before the VAT breakdown. One SQL statement for each referral reads all the
+sources, so a payment and its record never both count. A payout that exists is never calculated again. When an
+organization is deleted, its payments are deleted and its fee records have no organization, so they have no referral and do not count.
+
+Do not deploy while the monthly invoice run (day 1 of the month, 02:00 UTC) or the referral payout calculation (day 1 of the
+month, 06:00 UTC) is running. An old worker calculates with the rule of its own release, and an invoice or a payout that
+exists is not calculated again. After a rollback to a release with another rule, deploy the newer release again before the next of the two runs.
 
 Migration `0161` pins existing organizations. During a rolling deploy the old containers can still create
 organizations without a pin. The post-deploy task `pin-organization-referrals-1669` (`events/post_deploy.py`, ADR-0021)

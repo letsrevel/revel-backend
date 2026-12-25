@@ -1,6 +1,7 @@
 """Keep the platform fees of the payments that an account deletion removes.
 
-The monthly platform fee invoice reads payments. These records hold the fee data of the removed ones.
+The platform fee invoice, the referral payout and the operator fee totals read payments. These records hold
+the fee data of the removed ones.
 """
 
 import typing as t

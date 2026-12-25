@@ -33,6 +33,10 @@ Release authors: a release that the previous release's code cannot run against n
   - It deletes them only when the kwarg `questionnaire_dry_run` of its beat row is `false`.
 - Platform fee invoices: the monthly invoice counts the fee of a payment that was refunded before the invoice run, because the platform fee is not refunded.
   - The ticket and membership counts include the payment, and the revenue lines show the amounts before refunds.
+- Referral payouts: the monthly share is calculated from the same fees as the platform fee invoice.
+  - The fees of refunded payments, and of payments that an account deletion removes from this release on, count.
+  - A payout that exists does not change.
+- Admin: the platform fee totals on the dashboard and in the operator summary count the same fees as the platform fee invoice.
 - Events: a member with the status "banned" now gets the same answer as a blacklisted person for tickets, RSVPs, waitlists, series passes and invitation links.
   - They can still open an event they hold a ticket for.
 - Organizations: only the owner can ban a staff member on the member page, as for the blacklist (403 for anybody else).
@@ -87,8 +91,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Migration `events/0183_contact_messages_without_account_lose_the_address` changes data only, prints counts, and can run again safely.
 - Migration `events/0184_platform_fee_record` adds a table only.
-- Do not deploy while the monthly platform fee invoice run is running (day 1 of the month, 02:00 UTC).
-  - After a rollback, deploy this release again before the next run.
+- Do not deploy while the monthly platform fee invoice run (day 1 of the month, 02:00 UTC) or the referral payout calculation (day 1 of the month, 06:00 UTC) is running.
+  - After a rollback, deploy this release again before the next of the two runs.
 - Migration `notifications/0046_staff_banned_buyer_paid` changes only the list of notification types.
   - It needs no backfill.
 

@@ -1,9 +1,9 @@
 """Revel's own income: platform-fee totals and membership-fee MRR.
 
-A fee counts as *collected* when its payment is SUCCEEDED or REFUNDED: the platform fee is never
-refunded, so a payment that was collected and later refunded still counts. PENDING, FAILED and VOIDED
-rows and rows with a zero fee are excluded. Series-pass purchases create ordinary ticket ``Payment`` rows,
-so they are covered by the ``Payment`` source. ``PlatformFeeCreditNote`` is not subtracted.
+The fee totals count the rows of the platform fee invoice (:mod:`events.service.platform_fee_sources`) that
+carry a fee: ticket and membership payments, also refunded ones, because the platform fee is never refunded, and
+the records of payments that an account deletion removed. Series-pass purchases create ordinary ticket
+``Payment`` rows. The fees of a deleted organization do not count. ``PlatformFeeCreditNote`` is not subtracted.
 """
 
 import datetime
@@ -15,7 +15,8 @@ from django.db.models import Count, DecimalField, Q, QuerySet, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from events.models import MembershipPayment, MembershipSubscription, Payment
+from events.models import MembershipPayment, MembershipSubscription
+from events.service.platform_fee_sources import fee_sources, read_together
 
 _ZERO = Decimal("0.00")
 _CENT = Decimal("0.01")
@@ -60,23 +61,19 @@ def _add(totals: dict[str, FeeTotals], currency: str, gross: Decimal, net: Decim
     row.legacy_count += legacy
 
 
-def _fee_rows(qs: QuerySet[t.Any], ts: str, starts: dict[str, datetime.datetime]) -> list[dict[str, t.Any]]:
-    """One grouped query computing gross/net/VAT/legacy per currency for every window start in ``starts``."""
+def _fee_rows(rows: QuerySet[t.Any], starts: dict[str, datetime.datetime]) -> QuerySet[t.Any]:
+    """The query of one fee source: gross/net/VAT/legacy per currency for every window start in ``starts``."""
     aggregates: dict[str, t.Any] = {}
     zero = Value(_ZERO, output_field=DecimalField())
     for key, start in starts.items():
-        in_window = Q(**{f"{ts}__gte": start})
+        in_window = Q(fee_at__gte=start)
         aggregates[f"n_{key}"] = Count("pk", filter=in_window)
         aggregates[f"gross_{key}"] = Sum("platform_fee", filter=in_window)
         aggregates[f"net_{key}"] = Sum(Coalesce("platform_fee_net", "platform_fee"), filter=in_window)
         aggregates[f"vat_{key}"] = Sum(Coalesce("platform_fee_vat", zero), filter=in_window)
         aggregates[f"legacy_{key}"] = Count("pk", filter=in_window & Q(platform_fee_net__isnull=True))
-    return list(
-        qs.filter(platform_fee__gt=0)
-        .order_by()  # the model's default ordering would otherwise leak into GROUP BY
-        .values("currency")
-        .annotate(**aggregates)
-    )
+    grouped: QuerySet[t.Any] = rows.filter(platform_fee__gt=0).values("currency").annotate(**aggregates)
+    return grouped
 
 
 def platform_fee_windows(
@@ -84,19 +81,12 @@ def platform_fee_windows(
 ) -> dict[str, dict[str, FeeTotals]]:
     """Return collected platform fees per currency for each window ``[starts[key], end)``.
 
-    Two queries in total (one per source) regardless of the number of windows: each source is scanned once
-    from the earliest start, with conditional aggregation per window. Ticket payments are bucketed by
-    ``created_at`` (they have no paid timestamp, and ``updated_at`` moves on refund); membership payments by
-    ``occurred_at``, falling back to ``created_at``.
+    One query in total regardless of the number of windows: each fee source is scanned once from the earliest
+    start, with conditional aggregation per window. A fee is bucketed by the time its payment was created, as on
+    the invoice. ``MembershipPayment.occurred_at`` plays no part: only manual payments have it, and they carry
+    no fee.
     """
-    lower = min(starts.values())
-    ticket_qs = Payment.objects.filter(status__in=COLLECTED_STATUSES, created_at__gte=lower, created_at__lt=end)
-    membership_qs = (
-        MembershipPayment.objects.filter(status__in=COLLECTED_STATUSES)
-        .annotate(paid_at=Coalesce("occurred_at", "created_at"))
-        .filter(paid_at__gte=lower, paid_at__lt=end)
-    )
-    rows = [*_fee_rows(ticket_qs, "created_at", starts), *_fee_rows(membership_qs, "paid_at", starts)]
+    rows = read_together([_fee_rows(source, starts) for source in fee_sources(min(starts.values()), end)])
     result: dict[str, dict[str, FeeTotals]] = {key: {} for key in starts}
     for row in rows:
         for key in starts:
@@ -113,7 +103,7 @@ def platform_fee_windows(
 
 
 def platform_fee_totals(start: datetime.datetime, end: datetime.datetime) -> dict[str, FeeTotals]:
-    """Return collected platform fees per currency for payments in ``[start, end)``."""
+    """Return collected platform fees per currency for payments created in ``[start, end)``."""
     return platform_fee_windows({"window": start}, end)["window"]
 
 

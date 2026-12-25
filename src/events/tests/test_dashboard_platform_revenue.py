@@ -21,10 +21,10 @@ FEE: dict[str, t.Any] = {
 
 
 def _revenue(request: t.Any, django_assert_num_queries: t.Any) -> dict[str, t.Any]:
-    """Fee windows + MRR must cost 3 queries (Payment, MembershipPayment, MRR)."""
+    """Fee windows + MRR must cost 2 queries (the fee rows, MRR)."""
     from revel.dashboard import _get_platform_revenue  # noqa: PLC2701
 
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(2):
         revenue = _get_platform_revenue()
     return dict(revenue)
 
