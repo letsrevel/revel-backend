@@ -98,6 +98,8 @@ def release_capacity_of_account(user: "RevelUser") -> None:
     One locked snapshot drives every release: the canonical lock order (Payment -> HeldSeriesPass ->
     SeriesPass -> TicketTier -> Ticket, each in pk order, then the DiscountCode rows), with statuses read
     only under those locks. Decrements are floored at zero, and the freed events get waitlist processing.
+    The Payment lock also takes the payments of the account for tickets of other persons: they cascade with
+    the account too, and ``platform_fee_record_service`` copies them.
     After commit, the open Stripe Checkout sessions of the pending payments and passes are expired.
     """
     # A checkout or pass purchase cannot insert a row for this account now: it waits for the account row lock
@@ -115,7 +117,7 @@ def release_capacity_of_account(user: "RevelUser") -> None:
     )
     list(
         Payment.objects.select_for_update(of=("self",))
-        .filter(ticket_id__in=ticket_ids)
+        .filter(Q(ticket_id__in=ticket_ids) | Q(user=user))
         .order_by("pk")
         .values_list("pk", flat=True)
     )

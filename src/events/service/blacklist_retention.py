@@ -104,9 +104,9 @@ def _lock_entries_and_organizations(user: RevelUser) -> list[Blacklist]:
     # creator can grow the organization set, and a later pass is reachable also in a single-account deletion.
     # Then the pass can take an organization lock out of the global order. The outcomes are rollback-safe:
     # - Postgres may abort one transaction as a deadlock. The whole deletion rolls back and nothing is written.
-    #   delete_user_account does not retry it. A self-service deletion comes back active and must be requested
-    #   again; an admin, ban or sweep run stays inactive with the existing `account_deletion_failed` error log
-    #   (no alert) until an operator queues it again.
+    #   A queued delete_user_account runs again (DATABASE_ERROR_RETRIES). After the last try, a self-service
+    #   deletion comes back active and must be requested again; an admin or ban run stays inactive with the
+    #   `account_deletion_failed` error log until an operator queues it again. The sweep tries again on its next run.
     # - A deferred foreign key check can fail at commit on the hard delete. One side rolls back.
     # - On the erase path, a created_by can still point at the anonymised account. It holds no personal data.
     # Upgrade path: lock the created_by account in the adds too (two account locks, in pk order), or lock all

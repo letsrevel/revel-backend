@@ -8,11 +8,13 @@ Tests cover:
 """
 
 import typing as t
+from collections import Counter
 from datetime import date
 from decimal import Decimal
 
 import pytest
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -426,6 +428,10 @@ class TestGetInvoiceRecipients:
 # ===========================================================================
 
 
+def _vat_counts(payments: QuerySet[Payment]) -> Counter[tuple[bool, Decimal | None]]:
+    return Counter(payments.values_list("platform_fee_reverse_charge", "platform_fee_vat_rate"))
+
+
 class TestDetermineVatRateAndReverseCharge:
     """Tests for VAT rate and reverse charge determination from payment records."""
 
@@ -442,7 +448,7 @@ class TestDetermineVatRateAndReverseCharge:
         _create_payment(ticket=t2, user=buyer, platform_fee_reverse_charge=True, platform_fee_vat_rate=Decimal("0.00"))
 
         payments = Payment.objects.filter(ticket__event=inv_event)
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("0.00")
         assert rc is True
 
@@ -463,7 +469,7 @@ class TestDetermineVatRateAndReverseCharge:
         )
 
         payments = Payment.objects.filter(ticket__event=inv_event)
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("22.00")
         assert rc is False
 
@@ -482,7 +488,7 @@ class TestDetermineVatRateAndReverseCharge:
         _create_payment(ticket=t2, user=buyer, platform_fee_vat_rate=Decimal("0.00"), platform_fee_reverse_charge=True)
 
         payments = Payment.objects.filter(ticket__event=inv_event)
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("22.00")
         assert rc is False
 
@@ -501,7 +507,7 @@ class TestDetermineVatRateAndReverseCharge:
         _create_payment(ticket=t3, user=buyer, platform_fee_vat_rate=Decimal("19.00"))
 
         payments = Payment.objects.filter(ticket__event=inv_event)
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("22.00")
         assert rc is False
 
@@ -516,14 +522,14 @@ class TestDetermineVatRateAndReverseCharge:
         _create_payment(ticket=t1, user=buyer, platform_fee_vat_rate=Decimal("19.00"))
 
         payments = Payment.objects.filter(ticket__event=inv_event)
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("19.00")
         assert rc is False
 
     def test_no_payments_returns_zero(self) -> None:
         """An empty queryset returns (0.00, False)."""
         payments = Payment.objects.none()
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("0.00")
         assert rc is False
 
@@ -538,6 +544,6 @@ class TestDetermineVatRateAndReverseCharge:
         _create_payment(ticket=t1, user=buyer, platform_fee_vat_rate=None)
 
         payments = Payment.objects.filter(ticket__event=inv_event)
-        rate, rc = _determine_vat_rate_and_reverse_charge(payments)
+        rate, rc = _determine_vat_rate_and_reverse_charge(_vat_counts(payments))
         assert rate == Decimal("0.00")
         assert rc is False

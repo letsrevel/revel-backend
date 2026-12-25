@@ -131,3 +131,53 @@ class PlatformFeeCreditNote(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.credit_note_number} (for {self.invoice.invoice_number})"
+
+
+class PlatformFeeRecord(TimeStampedModel):
+    """The platform fee of a ticket or membership payment that an account deletion removed.
+
+    The monthly platform fee invoice counts these rows with the payments. The ``id`` is the pk of the
+    removed payment. A record has no name, email address or user id. It keeps the reference to the payment,
+    so Stripe or a kept attendee invoice can still link it to a person: treat it as personal data.
+    """
+
+    class Source(models.TextChoices):
+        TICKET = "ticket"
+        MEMBERSHIP = "membership"
+
+    class Status(models.TextChoices):
+        SUCCEEDED = "succeeded"
+        REFUNDED = "refunded"
+
+    organization = models.ForeignKey(
+        "events.Organization",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="platform_fee_records",
+    )
+    source = models.CharField(max_length=20, choices=Source.choices)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    paid_at = models.DateTimeField(help_text="When the payment was created. The invoice period uses it.")
+
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    platform_fee = models.DecimalField(max_digits=10, decimal_places=2)
+    platform_fee_net = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    platform_fee_vat = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    platform_fee_vat_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    platform_fee_reverse_charge = models.BooleanField(default=False)
+
+    refund_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
+    stripe_payment_intent_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    stripe_invoice_id = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["-paid_at"]
+        indexes = [
+            models.Index(fields=["organization", "paid_at"], name="idx_fee_record_org_paid"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Platform fee record {self.id} ({self.platform_fee} {self.currency})"

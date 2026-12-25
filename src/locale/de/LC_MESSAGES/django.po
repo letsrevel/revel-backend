@@ -6609,6 +6609,9 @@ msgstr "Plattformgebühren-Rechnungen"
 msgid "Platform Fee Credit Notes"
 msgstr "Plattformgebühren-Gutschriften"
 
+msgid "Platform Fee Records"
+msgstr "Plattformgebühren-Datensätze"
+
 msgid "Integrations"
 msgstr "Integrationen"
 

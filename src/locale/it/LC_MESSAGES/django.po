@@ -6578,6 +6578,9 @@ msgstr "Fatture commissioni piattaforma"
 msgid "Platform Fee Credit Notes"
 msgstr "Note di credito commissioni piattaforma"
 
+msgid "Platform Fee Records"
+msgstr "Registrazioni commissioni piattaforma"
+
 msgid "Integrations"
 msgstr "Integrazioni"
 

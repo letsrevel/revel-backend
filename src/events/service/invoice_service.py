@@ -13,7 +13,7 @@ from uuid import UUID
 import structlog
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
-from django.db.models import Count, QuerySet, Sum
+from django.db.models import Count, F, Q, QuerySet, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -25,7 +25,7 @@ from common.service.invoice_utils import (
     get_next_sequential_number,
     render_pdf,
 )
-from events.models.invoice import PlatformFeeCreditNote, PlatformFeeInvoice
+from events.models.invoice import PlatformFeeCreditNote, PlatformFeeInvoice, PlatformFeeRecord
 from events.models.organization import Organization
 from events.models.subscription import MembershipPayment
 from events.models.ticket import Payment
@@ -46,6 +46,8 @@ class CombinedAggregate(t.TypedDict):
     subscription_count: int
     subscription_revenue: Decimal
     subscription_fee_net: Decimal
+    # Fee rows by (reverse charge, VAT rate); zero-fee rows do not count.
+    vat_counts: Counter[tuple[bool, Decimal | None]]
 
 
 def _get_next_invoice_number(year: int) -> str:
@@ -72,49 +74,86 @@ def _period_bounds(period_start: date, period_end: date) -> tuple[datetime, date
     )
 
 
+def _fee_sources(period_start: date, period_end: date) -> list[QuerySet[t.Any]]:
+    """The fee rows that a period bills: the live payments and the records of removed payments.
+
+    Each row has ``fee_org_id`` and ``is_ticket`` (False: a membership payment). Read the sources with
+    :func:`_read_together`, never one by one.
+
+    SUCCEEDED rows and REFUNDED rows count, because a refund does not return the fee. A
+    REFUNDED ticket row counts only with a Stripe payment intent, which is stored when Stripe confirms the
+    payment: staff can also mark a ticket refunded that was never paid online. A membership row counts only
+    with a fee: OFFLINE / staff-recorded rows carry none, so they must not reach the counts, the revenue or the
+    VAT treatment. A row without an organization does not count.
+    """
+    start, end = _period_bounds(period_start, period_end)
+    live = {"created_at__gte": start, "created_at__lt": end}
+    records = PlatformFeeRecord.objects.annotate(fee_org_id=F("organization_id")).filter(
+        paid_at__gte=start, paid_at__lt=end
+    )
+    # The three status enums share these values.
+    succeeded, refunded = Q(status=PlatformFeeRecord.Status.SUCCEEDED), Q(status=PlatformFeeRecord.Status.REFUNDED)
+    ticket = succeeded | (refunded & Q(stripe_payment_intent_id__gt=""))
+    membership = (succeeded | refunded) & Q(platform_fee__gt=0)
+    sources: list[tuple[bool, QuerySet[t.Any]]] = [
+        (True, Payment.objects.annotate(fee_org_id=F("ticket__event__organization_id")).filter(ticket, **live)),
+        (
+            False,
+            MembershipPayment.objects.annotate(fee_org_id=F("subscription__organization_id")).filter(
+                membership, **live
+            ),
+        ),
+        (True, records.filter(ticket, source=PlatformFeeRecord.Source.TICKET)),
+        (False, records.filter(membership, source=PlatformFeeRecord.Source.MEMBERSHIP)),
+    ]
+    return [
+        rows.filter(fee_org_id__isnull=False).annotate(is_ticket=Value(is_ticket)).order_by()
+        for is_ticket, rows in sources
+    ]
+
+
+def _read_together(queries: list[QuerySet[t.Any]]) -> QuerySet[t.Any]:
+    """The rows of ``queries`` from one SQL statement, so from one snapshot.
+
+    An account deletion moves a payment into a record. Between two statements, the same fee could be read twice.
+    """
+    return queries[0].union(*queries[1:], all=True)
+
+
 def _recompute_fee_net_split(invoice: PlatformFeeInvoice) -> tuple[Decimal, Decimal]:
     """Re-derive an issued invoice's ``(ticket, membership)`` net-fee split.
 
     The split is not stored on the invoice, so the PDF-recovery path — which
-    only has the persisted row — recomputes it from the same fee-bearing
-    payments the original run aggregated (org x currency x period), applying
-    the same ``platform_fee_net`` → ``platform_fee`` fallback so pre-VAT rows
-    still land on their own line.
+    only has the persisted row — recomputes it from the same fee rows the
+    original run aggregated (org x currency x period), applying the same
+    ``platform_fee_net`` → ``platform_fee`` fallback so pre-VAT rows still land
+    on their own line.
 
     The recomputed pair is then rescaled onto the invoice's *persisted*
     ``fee_net``, so the two line rows always add up to the subtotal printed
-    right below them no matter what the live rows now say.
+    right below them no matter what the rows now say.
 
-    # ponytail: the live rows can legitimately no longer sum to the issued
-    # subtotal — a refund flips a contributing payment to REFUNDED after
-    # issuance (a first-class flow: that is what PlatformFeeCreditNote is
-    # for), so a raw recompute would regenerate a filed PDF whose lines do
+    # ponytail: the rows can legitimately no longer sum to the issued
+    # subtotal — a payment of the period can complete, or be removed, after
+    # issuance — so a raw recompute would regenerate a filed PDF whose lines do
     # not reconcile with its own total. Apportioning the persisted subtotal
     # keeps the document internally consistent at the cost of an approximate
     # split (only on regeneration; the issue-time render is exact). Storing
     # the two components on ``PlatformFeeInvoice`` (a migration) is the
-    # upgrade path. NOTE: the filters below duplicate the aggregation filters
-    # in ``generate_invoices_for_period`` — change one, change both.
+    # upgrade path.
     """
-    period_start_dt, period_end_dt = _period_bounds(invoice.period_start, invoice.period_end)
     org_id = t.cast(UUID, invoice.organization_id)
     net = Coalesce("platform_fee_net", "platform_fee")
-    ticket_net: Decimal = Payment.objects.filter(
-        status=Payment.PaymentStatus.SUCCEEDED,
-        created_at__gte=period_start_dt,
-        created_at__lt=period_end_dt,
-        ticket__event__organization_id=org_id,
-        currency=invoice.currency,
-        platform_fee__gt=0,
-    ).aggregate(total=Sum(net))["total"] or Decimal("0.00")
-    membership_net: Decimal = MembershipPayment.objects.filter(
-        status=MembershipPayment.PaymentStatus.SUCCEEDED,
-        created_at__gte=period_start_dt,
-        created_at__lt=period_end_dt,
-        subscription__organization_id=org_id,
-        currency=invoice.currency,
-        platform_fee__gt=0,
-    ).aggregate(total=Sum(net))["total"] or Decimal("0.00")
+    totals = {True: Decimal("0.00"), False: Decimal("0.00")}  # keyed by is_ticket
+    sums = [
+        rows.filter(fee_org_id=org_id, currency=invoice.currency, platform_fee__gt=0)
+        .values("is_ticket")
+        .annotate(total=Sum(net))
+        for rows in _fee_sources(invoice.period_start, invoice.period_end)
+    ]
+    for row in _read_together(sums):
+        totals[row["is_ticket"]] += row["total"] or Decimal("0.00")  # an empty source gives one NULL row
+    ticket_net, membership_net = totals[True], totals[False]
 
     recomputed = ticket_net + membership_net
     if recomputed != invoice.fee_net:
@@ -219,8 +258,6 @@ def _create_org_invoice(
     agg: CombinedAggregate,
     period_start: date,
     period_end: date,
-    period_payments: QuerySet[Payment],
-    period_membership_payments: QuerySet[MembershipPayment],
     site: SiteSettings,
     year: int,
     now: datetime,
@@ -236,19 +273,7 @@ def _create_org_invoice(
     fee_net = agg["fee_net"]
     fee_vat = agg["fee_vat"]
 
-    org_payments = period_payments.filter(
-        ticket__event__organization_id=org_id,
-        currency=currency,
-    )
-    # Only fee-bearing membership payments inform the VAT treatment: OFFLINE /
-    # staff-recorded rows carry no platform fee, so their (default) non-RC flag
-    # would otherwise wrongly break an all-reverse-charge invoice.
-    org_membership_payments = period_membership_payments.filter(
-        subscription__organization_id=org_id,
-        currency=currency,
-        platform_fee__gt=0,
-    )
-    fee_vat_rate, reverse_charge = _determine_vat_rate_and_reverse_charge(org_payments, org_membership_payments)
+    fee_vat_rate, reverse_charge = _determine_vat_rate_and_reverse_charge(agg["vat_counts"])
 
     try:
         with transaction.atomic():
@@ -325,11 +350,12 @@ def generate_invoices_for_period(
     """Generate platform fee invoices for all organizations for a given period.
 
     Aggregates from Payment and MembershipPayment records (which snapshot the VAT
-    rate at purchase time). Creates one invoice per organization x currency
-    combination, covering both fee sources.
-    Skips organizations with zero successful payments in the period.
+    rate at purchase time), and from the PlatformFeeRecord rows of removed
+    payments. Creates one invoice per organization x currency combination,
+    covering both fee kinds.
+    Skips organizations with no collected fee in the period.
 
-    Counts individual Payment records (one per ticket) for the total_tickets stat.
+    Counts individual ticket payments (one per ticket) for the total_tickets stat.
 
     Args:
         period_start: First day of the period (inclusive).
@@ -342,58 +368,38 @@ def generate_invoices_for_period(
     now = timezone.now()
     year = period_start.year
 
-    # Use timezone-aware datetime boundaries so the created_at index is used
-    # (created_at__date__gte forces a DATE() cast in SQL, bypassing the index)
-    period_start_dt, period_end_dt = _period_bounds(period_start, period_end)
+    sources = _fee_sources(period_start, period_end)
 
-    period_payments = Payment.objects.filter(
-        status=Payment.PaymentStatus.SUCCEEDED,
-        created_at__gte=period_start_dt,
-        created_at__lt=period_end_dt,
-    )
-
-    # Aggregate payments by org + currency
-    aggregates = (
-        period_payments.values(
-            "ticket__event__organization_id",
-            "currency",
+    # One group per source x organization x currency x VAT treatment, merged below so an org billed on
+    # several sources gets one invoice per currency.
+    groups = list(
+        _read_together(
+            [
+                rows.values(
+                    "is_ticket",
+                    "fee_org_id",
+                    "currency",
+                    "platform_fee_reverse_charge",
+                    "platform_fee_vat_rate",
+                ).annotate(
+                    total_platform_fee=Sum("platform_fee"),
+                    total_platform_fee_net=Sum(Coalesce("platform_fee_net", "platform_fee")),
+                    total_platform_fee_vat=Sum("platform_fee_vat"),
+                    total_amount=Sum("amount"),
+                    row_count=Count("id"),
+                    fee_row_count=Count("id", filter=Q(platform_fee__gt=0)),
+                )
+                for rows in sources
+            ]
         )
-        .annotate(
-            total_platform_fee=Sum("platform_fee"),
-            total_platform_fee_net=Sum("platform_fee_net"),
-            total_platform_fee_vat=Sum("platform_fee_vat"),
-            total_amount=Sum("amount"),
-            ticket_count=Count("id"),
-        )
-        .filter(total_platform_fee__gt=0)
     )
-
-    period_membership_payments = MembershipPayment.objects.filter(
-        status=MembershipPayment.PaymentStatus.SUCCEEDED,
-        created_at__gte=period_start_dt,
-        created_at__lt=period_end_dt,
-    )
-
-    # Same aggregation over subscription fees; merged below so an org billed on
-    # both sources gets one invoice per currency instead of two. Zero-fee rows
-    # (OFFLINE / staff-recorded) are dropped before the .values() grouping so the
-    # payment count and revenue stats only describe what the fee was charged
-    # against — matching the ticket side, which is online-only by construction.
-    membership_aggregates = (
-        period_membership_payments.filter(platform_fee__gt=0)
-        .values(
-            "subscription__organization_id",
-            "currency",
-        )
-        .annotate(
-            total_platform_fee=Sum("platform_fee"),
-            total_platform_fee_net=Sum("platform_fee_net"),
-            total_platform_fee_vat=Sum("platform_fee_vat"),
-            total_amount=Sum("amount"),
-            payment_count=Count("id"),
-        )
-        .filter(total_platform_fee__gt=0)
-    )
+    # Tickets (or memberships) count for an organization x currency only when they carry a fee
+    # in total. Zero-fee ticket rows then still count in the ticket stats.
+    fee_bearing = {
+        (group["is_ticket"], group["fee_org_id"], group["currency"])
+        for group in groups
+        if group["total_platform_fee"] > 0
+    }
 
     combined: dict[tuple[UUID, str], CombinedAggregate] = {}
 
@@ -411,35 +417,35 @@ def generate_invoices_for_period(
                 subscription_count=0,
                 subscription_revenue=Decimal("0.00"),
                 subscription_fee_net=Decimal("0.00"),
+                vat_counts=Counter(),
             ),
         )
 
-    for agg in aggregates:
-        slot = _slot(agg["ticket__event__organization_id"], agg["currency"])
-        gross = agg["total_platform_fee"] or Decimal("0.00")
+    for group in groups:
+        if (group["is_ticket"], group["fee_org_id"], group["currency"]) not in fee_bearing:
+            continue
+        slot = _slot(group["fee_org_id"], group["currency"])
+        gross = group["total_platform_fee"] or Decimal("0.00")
         slot["fee_gross"] += gross
-        # The net/VAT fallbacks are applied per source, so a pre-VAT source keeps
-        # falling back to its own gross rather than to the combined total.
-        net = agg["total_platform_fee_net"] or gross
+        # A pre-VAT row has no net: its own gross counts (``Coalesce`` in the query, per row).
+        net = group["total_platform_fee_net"] or Decimal("0.00")
         slot["fee_net"] += net
-        slot["fee_vat"] += agg["total_platform_fee_vat"] or Decimal("0.00")
-        slot["ticket_count"] += agg["ticket_count"]
-        slot["ticket_revenue"] += agg["total_amount"] or Decimal("0.00")
-        # Kept per source as well as summed: the invoice PDF bills the two
-        # sources on separate lines, so each line's amount must match its own
+        slot["fee_vat"] += group["total_platform_fee_vat"] or Decimal("0.00")
+        if group["fee_row_count"]:
+            vat_treatment = (group["platform_fee_reverse_charge"], group["platform_fee_vat_rate"])
+            slot["vat_counts"][vat_treatment] += group["fee_row_count"]
+        revenue = group["total_amount"] or Decimal("0.00")
+        # Kept per kind as well as summed: the invoice PDF bills tickets and
+        # memberships on separate lines, so each line's amount must match its own
         # quantity (issue: a subscription-only org read "Tickets: 0 | 14.20").
-        slot["ticket_fee_net"] += net
-
-    for m_agg in membership_aggregates:
-        slot = _slot(m_agg["subscription__organization_id"], m_agg["currency"])
-        gross = m_agg["total_platform_fee"] or Decimal("0.00")
-        slot["fee_gross"] += gross
-        net = m_agg["total_platform_fee_net"] or gross
-        slot["fee_net"] += net
-        slot["fee_vat"] += m_agg["total_platform_fee_vat"] or Decimal("0.00")
-        slot["subscription_count"] += m_agg["payment_count"]
-        slot["subscription_revenue"] += m_agg["total_amount"] or Decimal("0.00")
-        slot["subscription_fee_net"] += net
+        if group["is_ticket"]:
+            slot["ticket_count"] += group["row_count"]
+            slot["ticket_revenue"] += revenue
+            slot["ticket_fee_net"] += net
+        else:
+            slot["subscription_count"] += group["row_count"]
+            slot["subscription_revenue"] += revenue
+            slot["subscription_fee_net"] += net
 
     # Prefetch all orgs that have payments to avoid N+1 queries in the loop
     org_ids = {org_id for org_id, _ in combined}
@@ -458,8 +464,6 @@ def generate_invoices_for_period(
             agg=combined_agg,
             period_start=period_start,
             period_end=period_end,
-            period_payments=period_payments,
-            period_membership_payments=period_membership_payments,
             site=site,
             year=year,
             now=now,
@@ -471,14 +475,12 @@ def generate_invoices_for_period(
 
 
 def _determine_vat_rate_and_reverse_charge(
-    payments: QuerySet[Payment],
-    membership_payments: QuerySet[MembershipPayment] | None = None,
+    vat_counts: Counter[tuple[bool, Decimal | None]],
 ) -> tuple[Decimal, bool]:
-    """Determine VAT rate and reverse charge from actual payment records.
+    """Determine VAT rate and reverse charge from the fee rows of an invoice.
 
-    For reverse charge, reads the persisted boolean from Payment. Ticket and
-    membership payments snapshot the fee VAT under identical field names, so both
-    sources are pooled into a single decision for the invoice.
+    ``vat_counts`` holds the number of rows with a fee for each (reverse charge, VAT rate) that the rows
+    stored. Ticket payments, membership payments and fee records are pooled into a single decision.
     Only marks as reverse charge if ALL payments in the period used it
     (a mix means the org's status changed mid-period — use normal VAT).
 
@@ -490,27 +492,19 @@ def _determine_vat_rate_and_reverse_charge(
     Returns:
         Tuple of (fee_vat_rate, reverse_charge).
     """
-    sources: list[QuerySet[Payment] | QuerySet[MembershipPayment]] = [payments]
-    if membership_payments is not None:
-        sources.append(membership_payments)
-
-    total = sum(source.count() for source in sources)
-    rc_count = sum(source.filter(platform_fee_reverse_charge=True).count() for source in sources)
+    total = 0
+    rc_count = 0
+    rate_counts: Counter[Decimal] = Counter()  # non-RC rows only
+    for (is_reverse_charge, rate), count in vat_counts.items():
+        total += count
+        if is_reverse_charge:
+            rc_count += count
+        elif rate is not None:
+            rate_counts[rate] += count
 
     # Only mark as reverse charge if ALL payments used it
     if total > 0 and rc_count == total:
         return Decimal("0.00"), True
-
-    # For VAT rate, find the dominant rate across non-RC payments of both sources
-    rate_counts: Counter[Decimal] = Counter()
-    for source in sources:
-        for row in (
-            source.filter(platform_fee_vat_rate__isnull=False, platform_fee_reverse_charge=False)
-            .values("platform_fee_vat_rate")
-            .annotate(cnt=Count("id"))
-        ):
-            if (rate := row["platform_fee_vat_rate"]) is not None:  # filtered above; narrows the stub type
-                rate_counts[rate] += row["cnt"]
 
     if not rate_counts:
         # Fallback for pre-VAT payments

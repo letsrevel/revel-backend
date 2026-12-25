@@ -255,6 +255,8 @@ The skipped-fiscal-document digest (`notify_skipped_documents`, #1913) locks the
 
 The register transfer lock (#1950) is a transaction-scoped advisory lock on (organization, account). It comes after the `RevelUser` row and before the subscription, member and record rows. See `member_register_subscriptions.lock_register_transfer` and [member-register](architecture/member-register.md#subscriptions-on-entries-without-an-account).
 
+The account deletion also takes the account's `MembershipPayment` rows, then its `MembershipSubscription` rows, each in pk order (`platform_fee_record_service`). The refund webhook and the delete cascade use this order. Before that, the register hand-back locks the subscriptions that have a register entry; they leave the account, so their payments are not in this set. The invoice webhook inserts a renewal while it holds the subscription, so the service reads the payments again after both locks, and locks a renewal that arrived in between. This takes a payment after its subscription, as the cascade does later in the same transaction: a full refund of that renewal can deadlock with the deletion, and Postgres stops one of the two. The invoiced fee stays the same. The staff payment edit (`payment_edits._lock`) and the invoice webhook, when it updates an existing payment, take the subscription first: if one overlaps a deletion, Postgres stops one of the two on the deadlock. A stopped deletion rolls back and runs again (`DATABASE_ERROR_RETRIES`).
+
 A group ticket (#1770) takes the `Payment` rows of all its members, then the tier, then all its `Ticket` rows (`ticket_group.lock_group`).
 
 Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does. These locks are `FOR NO KEY UPDATE` and do not block a tier, event or ticket that is linked to the sector or venue during the delete. So the delete checks the deferred foreign keys right after the `DELETE` and answers 409 when one fails (`_delete_or_refuse_late_reference`). The API writers that link a tier or an event to a venue or sector (tier and event create and update) take `venue_service.lock_venue_link` before their write: the sector, then the venue, `FOR NO KEY UPDATE`, after their tier and event locks (#1814). The event copy (`duplicate_event`, also used by recurring series generation) takes `venue_service.lock_venue_links` after its template lock and before it writes: all the sectors, then all the venues of the copy, in pk order. It answers 409 when one is gone: the delete has set the template's link to NULL, so a retry copies the template without that link. A seated tier that lost its sector stays invalid, and its copy answers 400 until the organizer fixes the tier (#1858). So they wait for a delete and then answer 404 (409 for the copy), or the delete waits for them and sets the new link to NULL (the foreign keys are `SET_NULL`). Not covered: a tier or event linked after the delete read its pre-lock set can still deadlock with the delete; Postgres stops it. Seat creation locks its sector in the same mode as the deletes, so no seat can appear after `delete_sector` has checked the seats. The `Venue` row comes after `VenueSeat`: every seat write ends with the chart bump, an UPDATE of the venue row. `delete_venue` locks the venue after the seat check, then checks the seats again, so a sector created during the first check is seen.
@@ -1176,8 +1178,10 @@ Sign-in and a failed deletion:
 - The dispatch is a robust `on_commit` callback. If `.delay` raises (broker down), it logs
   `account_deletion_dispatch_failed` (ERROR, user id only). The account stays inactive with its mark, because the
   response already said that the deletion will run. The stale-mark sweep (below) queues the run again.
-- On the task's final failure (any exception raised in the task on any path, also the soft time limit,
-  or a referral payout still in flight after the last retry), it logs `account_deletion_failed` (ERROR, user id only). Then one UPDATE sets `is_active=True` and
+- A referral payout in flight, or an `OperationalError` of the database (for example, a deadlock), makes a queued run try
+  again. The mark stays between the tries. The database error gets up to `DATABASE_ERROR_RETRIES` tries (4), with a growing wait.
+- On the task's final failure (any other exception raised in the task on any path, also the soft time limit,
+  or one of these two still there after the last retry), it logs `account_deletion_failed` (ERROR, user id only). Then one UPDATE sets `is_active=True` and
   clears the mark, but only for a row that still has exactly the mark of that run, has no `erased_at`, still has
   the email it was read with, and whose email is not globally banned
   (`account_erasure.restore_access_after_failed_deletion`). After that UPDATE has committed, the ban of the
@@ -1200,7 +1204,10 @@ Sign-in and a failed deletion:
   the locks of the payout task, and the cancel must commit on its own), so a change that commits after the
   check of one of these two steps does not stop that step; every later step is skipped (by design, see
   `.claude/review/by-design.md`). So an old run cannot delete an account that got its access back, that an admin
-  reactivated, or that has a newer run. A run without a mark has no fence.
+  reactivated, or that has a newer run. The first try of a run without a mark has no fence. Its retry stops at the same three
+  points when the account is active again, and logs `account_deletion_skipped_reactivated` (INFO, user id only).
+  An admin or an SSO sign-in of a guest can make it active. Known limit: a reactivation that is undone before the
+  next try is not seen.
 - The admin delete, the "Force full delete" action, an admin who changes `is_active`, and a ban clear the
   mark. So an admin run never reactivates, also when a self-service run is pending. Because the fence then
   stops the run of the confirm, each of these decides what happens next:

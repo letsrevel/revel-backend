@@ -165,12 +165,30 @@ Monthly platform fee invoices are generated automatically on the **1st of each m
 
 ### Generation Pipeline
 
-1. **Aggregate** all succeeded payments for the period — ticket `Payment` and fee-bearing `MembershipPayment` rows — grouped by (organization, currency)
+1. **Aggregate** the fee rows for the period (see [Which Fees Count](#which-fees-count)) — ticket `Payment` rows, fee-bearing `MembershipPayment` rows and `PlatformFeeRecord` rows — grouped by (organization, currency)
 2. **Idempotency check** — skip if an invoice already exists for (org, period_start, currency)
 3. **Generate invoice number** inside `transaction.atomic()` with `SELECT FOR UPDATE`
 4. **Create invoice** with snapshots of org and platform business details
 5. **Render PDF** via WeasyPrint (outside the transaction to avoid long locks)
 6. **Dispatch email** as a separate Celery task per invoice
+
+### Which Fees Count
+
+The run also counts the fees of refunded payments, because a refund does not return the fee, and the fees of payments that an account deletion removed.
+
+| Payment | Fee invoiced |
+|---|---|
+| `SUCCEEDED`, also with a partial refund | Yes, the full fee |
+| `REFUNDED`, before or after an account deletion | Yes |
+| Late payment for a cancelled ticket, refunded automatically | Yes |
+| `PENDING`, `FAILED`, `VOIDED` | No |
+| `REFUNDED` ticket payment without a Stripe payment intent | No: Stripe never confirmed the payment. Staff can mark such a ticket refunded when its tier changed from online to offline |
+
+A membership payment does not need a payment intent: only a paid Stripe invoice gives it a fee. A ticket payment with a zero fee also counts in the ticket count and the ticket revenue, if another ticket payment of the same organization, currency and period has a fee. The revenue is the amount before refunds. The rule is in `invoice_service._fee_sources`. One SQL statement reads all the sources, so a deletion during the run cannot make a fee count twice. The VAT rate and the reverse-charge flag of the invoice come from the same statement, and only payments with a fee decide them.
+
+### Fees of Removed Payments
+
+An account deletion removes payments. Before that, `platform_fee_record_service` writes one `PlatformFeeRecord` for each succeeded or refunded payment with a platform fee. The record keeps the organization, amounts, fee VAT fields, refund amount, Stripe payment intent and Stripe invoice id. It has no name, email address or user id. It keeps the reference to the payment, so Stripe or a kept attendee invoice can still link it to a person: treat it as personal data. A removed ticket payment with a zero fee gets no record, so it leaves the ticket count and the revenue of the invoice. The invoice counts a record like a payment, in the period of `paid_at` (the creation time of the payment). A record without an organization is not billed.
 
 ### Invoice Numbering
 
@@ -519,7 +537,7 @@ DRAFT → [org edits] → DRAFT → [org issues] → ISSUED → [refund] → CAN
 - **Delete**: Removes draft and its PDF file.
 
 !!! warning "Attendee invoices vs. platform fee invoices"
-    Attendee invoice content is independent of platform fee calculations. If an org edits a draft invoice, it does not affect Revel's platform fee invoices, which are always based on actual `Payment` records.
+    Attendee invoice content is independent of platform fee calculations. If an org edits a draft invoice, it does not affect Revel's platform fee invoices, which are always based on the platform fees of the payments (see [Which Fees Count](#which-fees-count)).
 
 ### E-invoicing (Factur-X / ZUGFeRD EN 16931)
 

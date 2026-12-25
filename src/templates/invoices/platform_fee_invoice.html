@@ -110,11 +110,11 @@
       {% endif %}
       <div class="footer-label" {% if reverse_charge %}style="margin-top: 12px;"{% endif %}>Period Summary</div>
       <div class="notes-text">
-        Total ticket revenue: {{ total_ticket_revenue|format_currency:currency }}<br>
+        Total ticket revenue (before refunds): {{ total_ticket_revenue|format_currency:currency }}<br>
         Tickets sold: {{ total_tickets }}
         {% if total_subscription_payments %}<br>
         Membership subscription fees &mdash; {{ total_subscription_payments }} payment{{ total_subscription_payments|pluralize }}<br>
-        Total subscription revenue: {{ total_subscription_revenue|format_currency:currency }}
+        Total subscription revenue (before refunds): {{ total_subscription_revenue|format_currency:currency }}
         {% endif %}
       </div>
     </div>
