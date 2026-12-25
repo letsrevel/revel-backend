@@ -6,14 +6,14 @@ and handles invoice numbering and delivery.
 
 import typing as t
 from collections import Counter
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 import structlog
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, QuerySet, Sum, Value
+from django.db.models import Count, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -25,10 +25,9 @@ from common.service.invoice_utils import (
     get_next_sequential_number,
     render_pdf,
 )
-from events.models.invoice import PlatformFeeCreditNote, PlatformFeeInvoice, PlatformFeeRecord
+from events.models.invoice import PlatformFeeCreditNote, PlatformFeeInvoice
 from events.models.organization import Organization
-from events.models.subscription import MembershipPayment
-from events.models.ticket import Payment
+from events.service.platform_fee_sources import fee_sources, read_together
 
 logger = structlog.get_logger(__name__)
 
@@ -66,60 +65,6 @@ def _get_next_credit_note_number(year: int) -> str:
     return get_next_sequential_number(PlatformFeeCreditNote, "RVL-CN-", year, "credit_note_number")
 
 
-def _period_bounds(period_start: date, period_end: date) -> tuple[datetime, datetime]:
-    """Half-open ``[start, end)`` aware datetimes for an inclusive date period."""
-    return (
-        timezone.make_aware(datetime.combine(period_start, time.min)),
-        timezone.make_aware(datetime.combine(period_end + timedelta(days=1), time.min)),
-    )
-
-
-def _fee_sources(period_start: date, period_end: date) -> list[QuerySet[t.Any]]:
-    """The fee rows that a period bills: the live payments and the records of removed payments.
-
-    Each row has ``fee_org_id`` and ``is_ticket`` (False: a membership payment). Read the sources with
-    :func:`_read_together`, never one by one.
-
-    SUCCEEDED rows and REFUNDED rows count, because a refund does not return the fee. A
-    REFUNDED ticket row counts only with a Stripe payment intent, which is stored when Stripe confirms the
-    payment: staff can also mark a ticket refunded that was never paid online. A membership row counts only
-    with a fee: OFFLINE / staff-recorded rows carry none, so they must not reach the counts, the revenue or the
-    VAT treatment. A row without an organization does not count.
-    """
-    start, end = _period_bounds(period_start, period_end)
-    live = {"created_at__gte": start, "created_at__lt": end}
-    records = PlatformFeeRecord.objects.annotate(fee_org_id=F("organization_id")).filter(
-        paid_at__gte=start, paid_at__lt=end
-    )
-    # The three status enums share these values.
-    succeeded, refunded = Q(status=PlatformFeeRecord.Status.SUCCEEDED), Q(status=PlatformFeeRecord.Status.REFUNDED)
-    ticket = succeeded | (refunded & Q(stripe_payment_intent_id__gt=""))
-    membership = (succeeded | refunded) & Q(platform_fee__gt=0)
-    sources: list[tuple[bool, QuerySet[t.Any]]] = [
-        (True, Payment.objects.annotate(fee_org_id=F("ticket__event__organization_id")).filter(ticket, **live)),
-        (
-            False,
-            MembershipPayment.objects.annotate(fee_org_id=F("subscription__organization_id")).filter(
-                membership, **live
-            ),
-        ),
-        (True, records.filter(ticket, source=PlatformFeeRecord.Source.TICKET)),
-        (False, records.filter(membership, source=PlatformFeeRecord.Source.MEMBERSHIP)),
-    ]
-    return [
-        rows.filter(fee_org_id__isnull=False).annotate(is_ticket=Value(is_ticket)).order_by()
-        for is_ticket, rows in sources
-    ]
-
-
-def _read_together(queries: list[QuerySet[t.Any]]) -> QuerySet[t.Any]:
-    """The rows of ``queries`` from one SQL statement, so from one snapshot.
-
-    An account deletion moves a payment into a record. Between two statements, the same fee could be read twice.
-    """
-    return queries[0].union(*queries[1:], all=True)
-
-
 def _recompute_fee_net_split(invoice: PlatformFeeInvoice) -> tuple[Decimal, Decimal]:
     """Re-derive an issued invoice's ``(ticket, membership)`` net-fee split.
 
@@ -149,9 +94,9 @@ def _recompute_fee_net_split(invoice: PlatformFeeInvoice) -> tuple[Decimal, Deci
         rows.filter(fee_org_id=org_id, currency=invoice.currency, platform_fee__gt=0)
         .values("is_ticket")
         .annotate(total=Sum(net))
-        for rows in _fee_sources(invoice.period_start, invoice.period_end)
+        for rows in fee_sources(invoice.period_start, invoice.period_end)
     ]
-    for row in _read_together(sums):
+    for row in read_together(sums):
         totals[row["is_ticket"]] += row["total"] or Decimal("0.00")  # an empty source gives one NULL row
     ticket_net, membership_net = totals[True], totals[False]
 
@@ -368,12 +313,12 @@ def generate_invoices_for_period(
     now = timezone.now()
     year = period_start.year
 
-    sources = _fee_sources(period_start, period_end)
+    sources = fee_sources(period_start, period_end)
 
     # One group per source x organization x currency x VAT treatment, merged below so an org billed on
     # several sources gets one invoice per currency.
     groups = list(
-        _read_together(
+        read_together(
             [
                 rows.values(
                     "is_ticket",
