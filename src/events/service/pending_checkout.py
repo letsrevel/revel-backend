@@ -23,9 +23,10 @@ from stripe.checkout import Session
 
 from accounts.models import RevelUser
 from common.service.stripe_config import configure_stripe
-from events.models import DiscountCode, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
+from events.models import DiscountCode, Event, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.service import discount_code_service
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.visibility import is_shut_out
 
 logger = structlog.get_logger(__name__)
 
@@ -95,6 +96,7 @@ def reservation_owned_by(reservation_id: UUID, user: RevelUser | None) -> bool:
     return Payment.objects.filter(owner, reservation_id=reservation_id).exists()
 
 
+@transaction.atomic
 def claim_reservation_hold(reservation_id: UUID) -> None:
     """Atomically extend a reservation's hold before the lock-free Stripe call (#632).
 
@@ -108,16 +110,47 @@ def claim_reservation_hold(reservation_id: UUID) -> None:
     stamped with the 45-minute payment window — flattening them back to the 5-minute
     grace would let the sweep reclaim rows whose Stripe session is still payable.
 
+    The rows are locked in pk order before the write, the order of every other path that locks them.
+
     Raises:
         HttpError: 404 if no still-valid PENDING rows exist for the reservation.
     """
-    claimed = Payment.objects.filter(
-        reservation_id=reservation_id,
-        status=Payment.PaymentStatus.PENDING,
-        expires_at__gt=timezone.now(),
-    ).update(expires_at=Greatest(F("expires_at"), timezone.now() + _IN_FLIGHT_CLAIM_GRACE))
-    if claimed == 0:
+    claimed = list(
+        Payment.objects.select_for_update(no_key=True, of=("self",))
+        .filter(
+            reservation_id=reservation_id,
+            status=Payment.PaymentStatus.PENDING,
+            expires_at__gt=timezone.now(),
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    if not claimed:
         raise HttpError(404, str(_("Reservation has expired. Please start a new purchase.")))
+    Payment.objects.filter(pk__in=claimed).update(
+        expires_at=Greatest(F("expires_at"), timezone.now() + _IN_FLIGHT_CLAIM_GRACE)
+    )
+
+
+def assert_reservation_payable(payments: list[Payment]) -> None:
+    """Refuse the payment step of a reservation for a cancelled event or a shut-out buyer.
+
+    Reads the event status and the buyer's standing now. ``payments`` are the live rows of one buyer.
+
+    Raises:
+        HttpError: 404, the same answer as for a reservation that is gone.
+    """
+    if not payments:
+        return
+    events = list(
+        Event.objects.select_related("organization").filter(
+            pk__in=Ticket.objects.filter(pk__in=[p.ticket_id for p in payments]).values("event_id")
+        )
+    )
+    if any(event.status == Event.EventStatus.CANCELLED for event in events) or (
+        events and is_shut_out(payments[0].user, events[0].organization)
+    ):
+        raise HttpError(404, str(_("No pending reservation found.")))
 
 
 def stamp_session_or_expire(
@@ -182,7 +215,7 @@ def expire_stripe_sessions_best_effort(session_ids: list[str], stripe_account_id
 def is_unfinished_checkout(status: str, expires_at: datetime, session_id: str | None, now: datetime) -> bool:
     """Whether a Payment is an unfinished checkout: PENDING, or FAILED with a Checkout session not yet expired.
 
-    The event-cancel sweep marks a pending checkout FAILED and leaves its session open, and a late payment is
+    The release of a cancelled event marks a pending checkout FAILED. Its session can stay open, and a late payment is
     refunded only while the Payment row exists.
     """
     if status == Payment.PaymentStatus.PENDING:
@@ -193,9 +226,9 @@ def is_unfinished_checkout(status: str, expires_at: datetime, session_id: str | 
 def _lock_unfinished_sessions(tickets: QuerySet[Ticket]) -> dict[str | None, set[str]]:
     """Lock all Payment rows of ``tickets`` (pk order) and return the open sessions of the unfinished ones.
 
-    Unfinished means PENDING, or FAILED with a session that has not expired yet: the event-cancel sweep marks
-    a pending checkout FAILED and leaves its session open (a late payment is then refunded, but only while the
-    row exists). The statuses are read under the lock.
+    Unfinished means PENDING, or FAILED with a session that has not expired yet: the release of a cancelled event
+    marks a pending checkout FAILED, and its session can stay open (a late payment is then refunded, but only while
+    the row exists). The statuses are read under the lock.
     """
     sessions_by_account: dict[str | None, set[str]] = defaultdict(set)
     locked = (
@@ -454,7 +487,8 @@ def resume_pending_checkout(
         The Stripe checkout URL.
 
     Raises:
-        HttpError: 404 if payment not found, not owned by user, or session expired.
+        HttpError: 404 if payment not found, not owned by user, or session expired; also when no ticket of
+            the batch is left to pay, an event of it is cancelled or the buyer is shut out of the organization.
     """
     # Find the payment and verify ownership
     payment = (
@@ -476,6 +510,19 @@ def resume_pending_checkout(
     if payment.has_expired():
         _cleanup_expired_batch(payment)
         raise HttpError(404, str(_("Checkout session has expired. Please start a new purchase.")))
+
+    # Before any link: a ticket must be left to pay, the event must not be cancelled and the buyer must not be shut out.
+    live = list(
+        Payment.objects.filter(
+            _batch_filter(payment),
+            user=user,
+            status=Payment.PaymentStatus.PENDING,
+            ticket__status=Ticket.TicketStatus.PENDING,
+        )
+    )
+    if not live:
+        raise HttpError(404, str(_("No pending payment found.")))
+    assert_reservation_payable(live)
 
     # Un-sessioned reservation (#632): reserve committed but the /checkout-session
     # step never ran (stripe_session_id==""). Create the Stripe session now — it is

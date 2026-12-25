@@ -9614,3 +9614,37 @@ msgstr "Ver e adicionar itens ao potluck, e reservar ou liberar itens para você
 
 msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
 msgstr "Você precisa de um ingresso válido ou de um RSVP positivo para este evento para reservar itens do potluck."
+
+msgid "Payment from a banned person"
+msgstr "Pagamento de uma pessoa banida"
+
+#, python-format
+msgid "Payment from a banned person: %(holder)s - %(event)s"
+msgstr "Pagamento de uma pessoa banida: %(holder)s - %(event)s"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for the series pass %(pass_name)s arrived from %(holder)s, who is banned from %(organization)s."
+msgstr "Chegou um pagamento de %(amount)s %(currency)s pelo passe de série %(pass_name)s de %(holder)s. Esta pessoa está banida de %(organization)s."
+
+msgid "The series pass is valid. You can keep it, or cancel it and refund the payment."
+msgstr "O passe de série é válido. Podes mantê-lo, ou cancelá-lo e reembolsar o pagamento."
+
+msgid "Open the tickets in Revel"
+msgstr "Abrir os bilhetes no Revel"
+
+msgid "Series pass:"
+msgstr "Passe de série:"
+
+msgid "Tickets:"
+msgstr "Bilhetes:"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for a ticket arrived from %(holder)s, who is banned from %(organization)s."
+msgid_plural "A payment of %(amount)s %(currency)s for %(tickets)s tickets arrived from %(holder)s, who is banned from %(organization)s."
+msgstr[0] "Chegou um pagamento de %(amount)s %(currency)s por um bilhete de %(holder)s. Esta pessoa está banida de %(organization)s."
+msgstr[1] "Chegou um pagamento de %(amount)s %(currency)s por %(tickets)s bilhetes de %(holder)s. Esta pessoa está banida de %(organization)s."
+
+msgid "The ticket is valid. You can keep it, or cancel it and refund the payment."
+msgid_plural "The tickets are valid. You can keep them, or cancel them and refund the payment."
+msgstr[0] "O bilhete é válido. Podes mantê-lo, ou cancelá-lo e reembolsar o pagamento."
+msgstr[1] "Os bilhetes são válidos. Podes mantê-los, ou cancelá-los e reembolsar o pagamento."

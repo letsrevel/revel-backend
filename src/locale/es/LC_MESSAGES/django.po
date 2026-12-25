@@ -9844,3 +9844,37 @@ msgstr "Ver y añadir artículos al potluck, y reservar o liberar artículos par
 
 msgid "You need an attending ticket or a YES RSVP for this event to claim potluck items."
 msgstr "Necesitas una entrada válida o un RSVP afirmativo para este evento para reservar artículos del potluck."
+
+msgid "Payment from a banned person"
+msgstr "Pago de una persona vetada"
+
+#, python-format
+msgid "Payment from a banned person: %(holder)s - %(event)s"
+msgstr "Pago de una persona vetada: %(holder)s - %(event)s"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for the series pass %(pass_name)s arrived from %(holder)s, who is banned from %(organization)s."
+msgstr "Ha llegado un pago de %(amount)s %(currency)s por el pase de serie %(pass_name)s de %(holder)s. Esta persona está vetada en %(organization)s."
+
+msgid "The series pass is valid. You can keep it, or cancel it and refund the payment."
+msgstr "El pase de serie es válido. Puedes mantenerlo, o cancelarlo y reembolsar el pago."
+
+msgid "Open the tickets in Revel"
+msgstr "Abrir las entradas en Revel"
+
+msgid "Series pass:"
+msgstr "Pase de serie:"
+
+msgid "Tickets:"
+msgstr "Entradas:"
+
+#, python-format
+msgid "A payment of %(amount)s %(currency)s for a ticket arrived from %(holder)s, who is banned from %(organization)s."
+msgid_plural "A payment of %(amount)s %(currency)s for %(tickets)s tickets arrived from %(holder)s, who is banned from %(organization)s."
+msgstr[0] "Ha llegado un pago de %(amount)s %(currency)s por una entrada de %(holder)s. Esta persona está vetada en %(organization)s."
+msgstr[1] "Ha llegado un pago de %(amount)s %(currency)s por %(tickets)s entradas de %(holder)s. Esta persona está vetada en %(organization)s."
+
+msgid "The ticket is valid. You can keep it, or cancel it and refund the payment."
+msgid_plural "The tickets are valid. You can keep them, or cancel them and refund the payment."
+msgstr[0] "La entrada es válida. Puedes mantenerla, o cancelarla y reembolsar el pago."
+msgstr[1] "Las entradas son válidas. Puedes mantenerlas, o cancelarlas y reembolsar el pago."

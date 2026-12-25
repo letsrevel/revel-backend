@@ -13,7 +13,7 @@ from ninja.errors import HttpError
 from accounts.service.account_erasure import lock_account_for_checkout
 from events.compliance import enforcement as compliance
 from events.exceptions import GuestEmailConfirmationRequired
-from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
+from events.models import Event, Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.schema import TicketPurchaseItem
 from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
@@ -26,6 +26,7 @@ from events.service.batch_ticket_service.context import (
 from events.service.batch_ticket_service.eligibility import PurchaseEligibilityMixin, assert_event_sells_tickets
 from events.service.batch_ticket_service.seats import SeatResolutionMixin
 from events.service.discount_code_service import assert_min_purchase_amount
+from events.service.event_manager import EventUserEligibility, NextStep, Reasons, UserIsIneligibleError
 from events.service.seating.pricing import (
     ZERO,
     build_batch_pricing,
@@ -292,6 +293,26 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             case _:
                 raise HttpError(400, str(_("Unknown payment method.")))
 
+    def _assert_event_not_cancelled(self) -> None:
+        """Refuse a cancelled event, read under the Event lock that ``assert_per_user_limits`` took.
+
+        Raises:
+            UserIsIneligibleError: The same answer as the eligibility gate for an event that is not open.
+        """
+        if self.event.status != Event.EventStatus.CANCELLED:
+            return
+        reason = str(_(Reasons.EVENT_IS_NOT_OPEN))
+        raise UserIsIneligibleError(
+            message=reason,
+            eligibility=EventUserEligibility(
+                allowed=False,
+                event_id=self.event.pk,
+                reason=reason,
+                reason_code=Reasons.EVENT_IS_NOT_OPEN.code,
+                next_step=NextStep.WAIT_FOR_EVENT_TO_OPEN,
+            ),
+        )
+
     @transaction.atomic
     def create_batch(
         self,
@@ -415,6 +436,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         assert_whole_groups(locked_groups)
         self.assert_ticket_names(locked_groups)
         self.assert_per_user_limits(locked_groups)
+        self._assert_event_not_cancelled()
 
         # Complimentary ticket (#1961): decided under the locks above, before pricing. The waiver wins over every
         # price input, so the discount code is dropped for this request: nothing is discounted, no minimum is

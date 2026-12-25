@@ -75,8 +75,8 @@ class TestCreateNotificationPreferences:
         assert DeliveryChannel.IN_APP in prefs.enabled_channels
         assert DeliveryChannel.EMAIL in prefs.enabled_channels
 
-        # But have 28 notification types disabled
-        assert len(prefs.notification_type_settings) == 29
+        # But have 30 notification types disabled
+        assert len(prefs.notification_type_settings) == 30
 
         # Verify specific disabled types
         disabled_types = [

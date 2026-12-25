@@ -170,6 +170,11 @@ A flat set of boolean flags representing individual actions:
 | `manage_polls` | `False` | Manage organization polls |
 | `manage_webhooks` | `False` | Manage organization webhook destinations (session-only, no OAuth scope) |
 
+Cancelling an event also cancels its unpaid reservations. This needs only the permission for the cancel: `manage_event`
+for an event (`update_event_status`), and `edit_event_series` for one event of a recurring series
+(`cancel_series_occurrence`). `manage_tickets` is required only when the cancel also refunds the paid tickets
+(`refund_tickets=true`). An online payment that arrives after the release is refunded automatically.
+
 ### `PermissionsSchema` (with per-event overrides)
 
 Wraps `PermissionMap` with support for **per-event overrides**:

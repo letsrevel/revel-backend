@@ -631,6 +631,44 @@ across that outbound call "would block concurrent user-initiated cancels
 preview (`build_event_refund_preview`, which calls `stripe.Balance.retrieve`) takes no row
 locks at all — it is read-only and racy by design.
 
+**Unpaid reservations of a cancelled event.** `events/service/reservation_release.py` cancels them. A cancel with
+refunds does it in the refund sweep. Every other cancel queues `events.release_unpaid_reservations` after commit, which
+starts one `events.release_unpaid_reservation` job for each `PENDING` ticket (offline ones too). A repeated cancel call
+queues it again, so a lost run can be repeated. The job does nothing when the event is no longer `CANCELLED`.
+
+- Lock order of a release: all `Payment` rows of the reservation (pk order), `HeldSeriesPass`, `SeriesPass` (only when
+  the pass ends), `TicketTier`, `Ticket`, `DiscountCode`. All rows of the reservation are locked, so two jobs of one
+  batch run one after the other and the second one sees what the first one released.
+- The ticket becomes `CANCELLED` and its place and discount use go back. A `PENDING` payment becomes `FAILED`. The row
+  stays, so a payment that still arrives is a late payment (below) and is refunded. The `CANCELLED` ticket stays too,
+  so an event whose only tickets were unpaid cannot be deleted after a cancel, with or without refunds
+  (`refuse_delete_with_sold_tickets`, 409).
+- The expiry sweep and a buyer's cancel delete only `PENDING` rows. When only released (`FAILED`) rows are left and the
+  session charged more than they record, the whole charge is refunded as for a session with no rows
+  (`only_released_rows_are_left`). The incident log, the alert and the manual refund after a lost dispatch are the same
+  too (#1489, below).
+- A `PENDING` pass ends when all its tickets are `CANCELLED`. It ends after the ticket lock, because a check-in locks
+  only the tier and the ticket.
+- The Stripe session is expired after commit (best effort) when none of its rows can be paid any more. A session of a
+  pass with other live events stays open; when it is paid in full, the share of the cancelled event is refunded.
+- `checkout.session.completed` can arrive before the job. The handler reads the ticket and event statuses once, after
+  the `Payment` lock. It releases a `PENDING` ticket of a `CANCELLED` event itself, in the same transaction that
+  records the late payment. For this it locks, after `HeldSeriesPass`, the `SeriesPass` rows and then, in one pk-ordered
+  pass, every tier that the release and the pass activation need. `add_tier_links` locks the `SeriesPass` first, so the
+  set of tiers cannot change. A pass with no ticket left to confirm is cancelled and not activated.
+- The offline confirmation of a pass can also run before the job. `release_cancelled_events_of_pass` releases the
+  tickets of cancelled events first. It locks the `SeriesPass` and the tiers as above; an offline pass has no `Payment`
+  rows. The activation backfill then locks the `Event` rows of later linked events, so here `Ticket` comes before
+  `Event`. This is safe: the pass has no ticket for those events yet, and their tiers are already locked.
+
+**The check before the payment link.** `create_batch_session` and `create_series_pass_session` lock the `Payment` rows
+in pk order (`claim_reservation_hold`), then call `assert_reservation_payable`: 404 when an event of
+the reservation is cancelled, or when the buyer is banned (`is_shut_out`). `resume_pending_checkout` does the same check.
+A new blacklist entry or a member set to `BANNED` queues `events.expire_checkouts_of_banned_buyers`. That job locks the
+pending `Payment` rows of these buyers without a filter on the session id, so it waits for a session step in flight. It
+reads the session ids, commits, and then expires the sessions. The rows stay `PENDING` for the expiry sweep. A payment
+that arrives anyway is confirmed, and staff get `staff_banned_buyer_paid`.
+
 **Late payments (#1459).** A payment that completes after its ticket was cancelled keeps the ticket
 `CANCELLED`. The `checkout.session.completed` handler marks the payment "refund due" (`SUCCEEDED`,
 `refund_status` `PENDING`, no live `Refund` row) with a queryset update, so no payment confirmation is
@@ -669,7 +707,9 @@ the ids and the `failure_reason`. A refund that is already `failed` when the tas
 event twice (task and webhook); there is no marker to stop that. Only `orphaned_checkout_refund_failed`
 needs an alert. After a deploy
 that adds these two event types, run `provision_stripe_webhooks --sync`.
-There is no durable marker (no row to hold it): a lost dispatch increments
+The same path takes a session with only released rows left that charged more than they record (see *Unpaid
+reservations of a cancelled event* above): same logs, same task.
+There is no durable marker for either case: a lost dispatch increments
 `revel_orphaned_checkout_refund_dispatch_failed` and logs the ERROR
 `orphaned_checkout_refund_dispatch_failed`, and staff refund by hand. The task runs in Celery, so its
 failure is not a Prometheus metric (Celery exports none); it alerts through the Loki rule on its log
@@ -1295,7 +1335,7 @@ the same transaction and before the delete:
 
 1. It locks all `Payment` rows of the tickets in one statement (`of=("self",)`, pk order). It reads
    the session ids of the PENDING rows, and of the FAILED rows whose session has not expired yet.
-   (The event-cancel sweep marks a pending checkout FAILED and leaves its session open.)
+   (The release of a cancelled event marks a pending checkout FAILED. Its session can stay open.)
 2. A series or an organization delete locks the series passes that it removes (`FOR UPDATE`, pk
    order). They come before the tiers, because a pass purchase locks its pass and then the tiers.
 3. It locks every tier that the delete removes (`FOR UPDATE`, pk order). Then it locks the parent rows

@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Staff get a new alert, `staff_banned_buyer_paid`, when a payment for a ticket or a series pass arrives from a person who is banned from the organization.
+  - The ticket or pass is valid, and staff decide whether to keep it or to cancel and refund it.
+  - The alert needs the `manage_tickets` permission.
+- Confirming an offline payment for a ticket or a series pass returns `holder_banned`, so staff see whether the holder is banned from the organization.
+  - The confirmation itself does not change.
+
 ### Changed
 
 - The personal data export holds your own details in these places:
@@ -40,6 +48,24 @@ Release authors: a release that the previous release's code cannot run against n
 - Series passes: on a members-only pass, a holder who bought it as a member and is not an active member now gets no tickets for events added later.
   - The tickets they have stay valid.
   - When they are an active member again, they get the missing tickets for events that have not started and have room.
+- Cancelling an event without refunds also cancels its unpaid reservations, online and offline.
+  - Their places and discount uses go back.
+  - Paid tickets do not change.
+  - There is no new payment link, and an online payment that still arrives is refunded in full.
+  - An offline payment that still arrives is for the organizer to return.
+  - The reservations do not come back when the event is opened again.
+  - This also applies when one event of a recurring series is cancelled.
+  - The cancelled reservations stay on record, so the event cannot be deleted afterwards (409), as after a cancellation with refunds.
+- Cancelling an event, with or without refunds, ends the open Stripe payment page of a reservation when nothing in it is left to pay.
+- A person who is banned from the organization after they reserve gets no payment link, and an open Stripe payment page is ended when possible.
+  - This applies to accounts, guests and series passes.
+- A ticket checkout for a cancelled event is refused, also when it started before the cancellation finished.
+- Series passes: when a covered event is cancelled before the buyer pays, the price of the unpaid pass goes down by the share of that event, online and offline.
+  - A new payment page charges only for the other events.
+  - A payment page that was already open charges the old total, and the share of the cancelled event is refunded.
+  - When a buyer already sent the old amount of an offline pass, the organizer returns the difference.
+  - When all covered events are cancelled, the unpaid pass is cancelled too.
+- Webhooks: `ticket_count` in `series_pass.sold` counts only the tickets that are not cancelled.
 
 ### Fixed
 
@@ -63,6 +89,8 @@ Release authors: a release that the previous release's code cannot run against n
 - Migration `events/0184_platform_fee_record` adds a table only.
 - Do not deploy while the monthly platform fee invoice run is running (day 1 of the month, 02:00 UTC).
   - After a rollback, deploy this release again before the next run.
+- Migration `notifications/0046_staff_banned_buyer_paid` changes only the list of notification types.
+  - It needs no backfill.
 
 ## [3.32.1] - 2026-12-24
 

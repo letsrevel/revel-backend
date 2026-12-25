@@ -148,7 +148,9 @@ def record_paid_session_without_payments(
     organization_id: str | None = None,
     refund_eligible: bool = False,
 ) -> None:
-    """Emit the counter and ERROR line for a paid session we hold no Payment rows for.
+    """Emit the counter and ERROR line for a paid session with no Payment rows left to confirm.
+
+    Also for a session with only released rows left that charged more than they record.
 
     Money was captured against a session that has no record on our side, and the
     handler can only return 200 — a redelivery would find exactly the same

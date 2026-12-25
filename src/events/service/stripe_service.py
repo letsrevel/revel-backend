@@ -34,6 +34,7 @@ from events.service.pending_checkout import (
 )
 from events.service.pending_checkout import (
     _live_reservation_payments,
+    assert_reservation_payable,
     claim_reservation_hold,
     expire_stripe_sessions_best_effort,
     stamp_session_or_expire,
@@ -71,6 +72,7 @@ from events.service.vat_service import (
 )
 from events.utils.currency import to_stripe_amount
 from events.utils.small_business import is_small_business
+from events.utils.tier_pricing import ONLINE_MINIMUM
 
 if t.TYPE_CHECKING:
     from events.schema.ticket import BuyerBillingInfoSchema
@@ -580,6 +582,8 @@ def create_batch_session(*, reservation_id: UUID) -> str:
         # 404 (not 400) and the same message as "not found" avoids leaking reservation
         # existence/type to a client probing with someone else's reservation_id.
         raise HttpError(404, str(_("No pending reservation found.")))
+    # After the claim and before Stripe: a cancel or a ban that committed meanwhile is seen here.
+    assert_reservation_payable(payments)
     # Uniform currency is a cart-shape invariant (_validate_cart, re-asserted on the
     # LOCKED tier rows in create_batch), so any ticket's tier names the right one for
     # the currency-only reads below (#846).
@@ -836,7 +840,11 @@ def create_series_pass_session(*, reservation_id: UUID) -> str:
     series_pass = held_pass.series_pass
     org = series_pass.event_series.organization
     user = payments[0].user
-    total = held_pass.price_paid
+    # The live rows, not ``price_paid``: a released ticket is not charged, and the webhook compares with the rows.
+    total = sum((p.amount for p in payments), Decimal("0"))
+    assert_reservation_payable(payments)
+    if total < ONLINE_MINIMUM:  # only after a release: the quote is never below the minimum
+        raise HttpError(400, str(_("This pass cannot be purchased online.")))
 
     total_fee_gross = sum((p.platform_fee for p in payments), Decimal("0"))
     application_fee_amount = to_stripe_amount(total_fee_gross, series_pass.currency)

@@ -32,7 +32,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
-from events.service import discount_code_service, refund_service
+from events.service import banned_buyers, discount_code_service, refund_service, reservation_release
 from events.service.stripe_incidents import record_paid_session_without_payments, record_session_total_mismatch
 from events.service.stripe_webhook_disputes import DisputeHandlersMixin
 from events.service.stripe_webhook_refunds import TicketRefundHandlersMixin, is_refund_failure_delivery
@@ -353,10 +353,11 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
     ) -> bool:
         """Record a payment that completed for a cancelled ticket; return whether its refund is due.
 
-        A late payment must not resurrect the ticket (a user cancel, or an organizer cancelling a pending
-        series pass). The money was captured: a charged row gets a durable "refund due" marker (SUCCEEDED +
-        refund PENDING with no Refund row yet), set with a queryset update so no payment confirmation is
-        sent. The refund runs after commit; cleanup_expired_payments re-queues a lost dispatch (#1459).
+        A late payment must not resurrect the ticket (a user cancel, an event cancel, or an organizer
+        cancelling a pending series pass). The money was captured: a charged row gets a durable "refund due"
+        marker (SUCCEEDED + refund PENDING with no Refund row yet), set with a queryset update so no payment
+        confirmation is sent. The refund runs after commit; cleanup_expired_payments re-queues a lost
+        dispatch (#1459).
         """
         refund_due = payment.amount > 0 and bool(payment_intent_id)
         Payment.objects.filter(pk=payment.pk).update(
@@ -402,7 +403,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             return
 
         # Get all payments for this session (supports batch purchases). Lock order:
-        # Payment (pk order) -> HeldSeriesPass -> TicketTier -> Ticket (docs/engineering-notes.md).
+        # Payment (pk order) -> HeldSeriesPass -> SeriesPass -> TicketTier -> Ticket (docs/engineering-notes.md).
         # Every path that cancels a ticket with a Payment locks the Payment first, so the
         # ticket statuses read below cannot change under us.
         payments = list(
@@ -410,6 +411,10 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         )
 
         if not payments:
+            self._report_missing_payments(session, session_id)
+            return
+
+        if reservation_release.only_released_rows_are_left(payments, session.get("amount_total")):
             self._report_missing_payments(session, session_id)
             return
 
@@ -437,11 +442,14 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         payment_intent_id = session.get("payment_intent")
         raw_response = dict(event)
 
+        # Tickets of an event that was cancelled meanwhile are released below, so their money is refunded.
+        release_ids = reservation_release.lock_for_completed_session(session_id, payments)
+
         # Series passes first: their backfill locks TicketTier rows, and the ticket
         # activation below takes Ticket + TicketNumberSequence locks. The canonical lock
         # order is parent row -> TicketTier (pk) -> Ticket -> TicketNumberSequence
         # (docs/engineering-notes.md), so tiers must be locked before any numbering.
-        self._activate_series_passes(session_id)
+        activated_passes = self._activate_series_passes(session_id)
 
         # Re-read the tickets under a row lock (pk order, after the backfill above has locked
         # the tiers): the cancelled-ticket skip below must see the committed status.
@@ -453,14 +461,19 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             .order_by("pk")
         }
 
+        reservation_release.release_locked_tickets(release_ids, tickets_by_id)
+        # After the release, so the ticket count leaves out the released tickets.
+        for held_pass in activated_passes:
+            org_events.emit_series_pass_sold(held_pass)
+
         moved = [p for p in payments if p.status in (Payment.PaymentStatus.PENDING, Payment.PaymentStatus.FAILED)]
         late_payment_ids = self._apply_session_payments(
             payments, tickets_by_id, payment_intent_id, raw_response, session_id
         )
+        confirmed = [p for p in moved if p.status == Payment.PaymentStatus.SUCCEEDED]
+        banned_buyers.alert_staff_if_banned(confirmed, tickets_by_id)
         _emit_session_fee(moved, tickets_by_id, session_id, connected=bool(self._event_account()))
-        org_events.emit_tickets_sold(
-            [tickets_by_id[p.ticket_id] for p in moved if p.status == Payment.PaymentStatus.SUCCEEDED], "online"
-        )
+        org_events.emit_tickets_sold([tickets_by_id[p.ticket_id] for p in confirmed], "online")
         if late_payment_ids:
             transaction.on_commit(refund_service.late_payment_refund_dispatch(late_payment_ids))
 
@@ -507,7 +520,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         logger.warning("stripe_session_async_payment_failed", session_id=event.data.object["id"])
 
     def _report_missing_payments(self, session: t.Any, session_id: str) -> None:
-        """Grade a session that has no Payment rows to confirm (#750), and refund a charged Revel one (#1489).
+        """Grade a session that has no Payment rows left to confirm (#750), and refund a charged Revel one (#1489).
 
         A zero-total session (a free ticket, a fully-discounted cart, a session
         Stripe expired and re-delivered) is benign noise and stays a warning.
@@ -705,8 +718,8 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             )
 
     @staticmethod
-    def _activate_series_passes(session_id: str) -> None:
-        """Activate any series pass bought in this session (idempotent).
+    def _activate_series_passes(session_id: str) -> list[HeldSeriesPass]:
+        """Activate any series pass bought in this session (idempotent) and return the activated ones.
 
         ``.update()`` intentionally skips signals — ids are captured beforehand so
         the purchase notification can be sent explicitly (once, on commit). Each
@@ -725,15 +738,16 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             .values_list("id", flat=True)
         )
         if not activated_pass_ids:
-            return
+            return []
         HeldSeriesPass.objects.filter(id__in=activated_pass_ids).update(
             status=HeldSeriesPass.HeldSeriesPassStatus.ACTIVE
         )
-        for held_pass in HeldSeriesPass.objects.filter(id__in=activated_pass_ids).select_related("series_pass", "user"):
+        activated = list(HeldSeriesPass.objects.filter(id__in=activated_pass_ids).select_related("series_pass", "user"))
+        for held_pass in activated:
             backfill_missing_tickets(held_pass)
-            org_events.emit_series_pass_sold(held_pass)
         for held_pass_id in activated_pass_ids:
             transaction.on_commit(functools.partial(send_series_pass_purchased, held_pass_id))
+        return activated
 
     @transaction.atomic
     def handle_account_updated(self, event: stripe.Event) -> None:

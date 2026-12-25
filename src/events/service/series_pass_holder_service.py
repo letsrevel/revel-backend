@@ -24,6 +24,7 @@ from events.models import (
 )
 from events.service import (
     day_membership_service,
+    reservation_release,
     series_pass_event_checks,
     ticket_number_service,
 )
@@ -166,8 +167,8 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     now = timezone.now()
     # A ticket of any status counts, as in the extension and the reconcile sweep: a cancelled pass ticket is never
     # issued again (#1565). An abandoned checkout does not reach here (its pass is cancelled, or its PENDING tickets
-    # are deleted), and an event-cancellation ticket cannot meet an un-cancelled event (the un-cancel is refused
-    # once the refund sweep started).
+    # are deleted), and an event-cancellation ticket can meet an un-cancelled event only when it was an unpaid
+    # reservation: it was released, its share is off the pass price (or refunded), and it does not come back.
     ticketed_event_ids = set(Ticket.objects.filter(held_pass=held_pass).values_list("event_id", flat=True))
     missing_links = list(
         SeriesPassTierLink.objects.filter(series_pass_id=held_pass.series_pass_id, event__start__gte=now)
@@ -258,7 +259,7 @@ def confirm_held_pass_payment(held_pass: HeldSeriesPass) -> HeldSeriesPass:
     Each activated ticket's ``price_paid`` is set to its share of ``held_pass.price_paid``
     (via ``distribute_amount_across_items``), so per-ticket admin views and tax-facing
     revenue reports reflect what the buyer actually paid rather than the mapped tier's
-    full price.
+    full price. A ticket whose event is cancelled is released first, and its share comes off the price.
 
     Args:
         held_pass: The held pass to confirm. Must have ``series_pass`` selected.
@@ -267,7 +268,7 @@ def confirm_held_pass_payment(held_pass: HeldSeriesPass) -> HeldSeriesPass:
         The same HeldSeriesPass instance, now ACTIVE.
 
     Raises:
-        HttpError 400: If the pass isn't paid OFFLINE, or the held pass isn't PENDING.
+        HttpError 400: If the pass isn't paid OFFLINE, or the held pass isn't PENDING, or all its events are cancelled.
     """
     if held_pass.series_pass.payment_method != TicketTier.PaymentMethod.OFFLINE:
         raise HttpError(400, str(_("This series pass is not paid offline.")))
@@ -279,6 +280,12 @@ def confirm_held_pass_payment(held_pass: HeldSeriesPass) -> HeldSeriesPass:
         HeldSeriesPass.objects.select_for_update(of=("self",)).select_related("series_pass", "user"),
         pk=held_pass.pk,
     )
+    if held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.PENDING:
+        raise HttpError(400, str(_("This held pass is not pending.")))
+
+    # An event can be cancelled while its release job has not run yet: only the tickets that stay are confirmed.
+    reservation_release.release_cancelled_events_of_pass(held_pass)
+    held_pass.refresh_from_db(fields=["status", "price_paid"])
     if held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.PENDING:
         raise HttpError(400, str(_("This held pass is not pending.")))
 

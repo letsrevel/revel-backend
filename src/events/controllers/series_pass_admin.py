@@ -16,7 +16,7 @@ from common.controllers import UserAwareController
 from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import models, schema
-from events.service import series_pass_admin_service, series_pass_service
+from events.service import banned_buyers, series_pass_admin_service, series_pass_service
 from oauth.permissions import RequireScope
 
 from .permissions import EventSeriesPermission
@@ -214,15 +214,16 @@ class SeriesPassAdminController(UserAwareController):
     @route.post(
         "/held/{held_pass_id}/confirm-payment",
         url_name="confirm_series_pass_payment",
-        response={200: schema.HeldSeriesPassAdminSchema, 400: ErrorDetail},
+        response={200: schema.ConfirmedHeldSeriesPassSchema, 400: ErrorDetail},
     )
     def confirm_series_pass_payment(self, series_id: UUID, held_pass_id: UUID) -> models.HeldSeriesPass:
         """Confirm offline payment for a pending held series pass (admin only).
 
         Flips the held pass PENDING -> ACTIVE and its materialized PENDING tickets ->
         ACTIVE, then notifies the holder and org staff/owners (dispatched after commit).
-        400 if the pass isn't paid OFFLINE or the held pass isn't PENDING. Requires
-        'edit_event_series' permission.
+        A ticket of a cancelled event is cancelled, and its share comes off the price.
+        400 if the pass isn't paid OFFLINE, the held pass isn't PENDING or all its events
+        are cancelled. Requires 'edit_event_series' permission.
         """
         series = self.get_one(series_id)
         held_pass = get_object_or_404(
@@ -230,7 +231,8 @@ class SeriesPassAdminController(UserAwareController):
             pk=held_pass_id,
             series_pass__event_series=series,
         )
-        return series_pass_service.confirm_held_pass_payment(held_pass)
+        confirmed = series_pass_service.confirm_held_pass_payment(held_pass)
+        return banned_buyers.with_holder_banned(confirmed, series.organization)
 
     @route.post(
         "/held/{held_pass_id}/cancel",

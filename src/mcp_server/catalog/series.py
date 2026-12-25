@@ -21,7 +21,10 @@ RESUME_NOTICE = (
     "Resumes the series and creates occurrences. When the series auto-publishes, they are OPEN at once: "
     "visible and purchasable, and people are notified."
 )
-CANCEL_OCCURRENCE_NOTICE = "Cancels one occurrence of the series: its participants and staff are notified."
+CANCEL_OCCURRENCE_NOTICE = (
+    "Cancels one occurrence of the series: its participants and staff are notified. Unpaid reservations, online and "
+    "offline, are cancelled and do not come back when the event is reopened."
+)
 AUTO_PUBLISH_NOTICE = (
     "Creates the series with auto_publish on: every occurrence is OPEN at once (visible and purchasable) and "
     "staff, members and followers receive one digest notification."

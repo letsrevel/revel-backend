@@ -18,7 +18,8 @@ UNPUBLISH_NOTICE = "Moves the event back to draft: it disappears for everyone ex
 CLOSE_NOTICE = "Closes the event: ticket sales and sign-ups stop. The event stays visible."
 CANCEL_NOTICE = (
     "Cancels the event: participants and staff are notified and pending waitlist offers are revoked. "
-    "This tool never refunds tickets."
+    "Unpaid reservations, online and offline, are cancelled and do not come back when the event is reopened. "
+    "This tool never refunds paid tickets."
 )
 UPDATE_NOTICE = (
     "Changes a field that attendees see: staff and participants are notified of the update, and a change of "

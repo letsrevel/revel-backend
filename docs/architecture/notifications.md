@@ -86,6 +86,7 @@ The following notification types are supported across all channels:
 | `staff_ticket_cancelled` | An attendee cancelled their ticket (org staff and owners) |
 | `staff_ticket_refunded` | A ticket was refunded to the attendee (org staff and owners) |
 | `staff_payment_disputed` | A card dispute was opened or closed on an organizer payment; evidence deadlines are time-boxed. See [Disputes](billing-and-vat.md#disputes) |
+| `staff_banned_buyer_paid` | A payment for a ticket or a series pass arrived from a person who is banned from the organization. The ticket or pass is valid; staff keep it, or cancel and refund it (organization owner and staff with `manage_tickets`) |
 | `refund_unmatched` | An inbound Stripe refund Revel refused to auto-match to a ticket (staff only) |
 | `refund_failed` | A refund failed or was canceled at Stripe after Revel recorded it, also when its ticket is no longer in Revel (organization owner and staff with `manage_tickets`) |
 | `ticket_refund_failed` | The buyer's refund failed after an earlier "ticket refunded" email (buyer only) |
@@ -102,7 +103,7 @@ payment, ticket and subscription lifecycle types. They are time- and money-sensi
 **always deliver immediately and bypass the digest cadence**:
 
 - `payment_confirmation`, `ticket_created`, `ticket_cancelled`, `ticket_refunded`, `ticket_refund_failed`
-- `staff_ticket_created`, `staff_ticket_cancelled`, `staff_ticket_refunded`, `staff_payment_disputed`, `refund_failed`
+- `staff_ticket_created`, `staff_ticket_cancelled`, `staff_ticket_refunded`, `staff_payment_disputed`, `staff_banned_buyer_paid`, `refund_failed`
 - `org_custom_domain_active`, `org_custom_domain_failed` ([White-Label](white-label.md))
 - `webhook_destination_changed`, `webhook_destination_disabled` ([Outbound Webhooks](webhooks.md#organization-scope))
 - `subscription_renewal_succeeded`, `subscription_payment_failed`, `subscription_expired`,

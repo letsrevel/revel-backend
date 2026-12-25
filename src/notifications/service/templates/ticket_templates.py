@@ -499,6 +499,21 @@ class StaffPaymentDisputedTemplate(NotificationTemplate):
         return self.get_in_app_title(notification)
 
 
+class StaffBannedBuyerPaidTemplate(NotificationTemplate):
+    """Template for STAFF_BANNED_BUYER_PAID notification (to org staff/owners)."""
+
+    def get_in_app_title(self, notification: Notification) -> str:
+        """Get title for in-app display."""
+        return _("Payment from a banned person: %(holder)s - %(event)s") % {
+            "holder": notification.context.get("ticket_holder_name", ""),
+            "event": notification.context.get("event_name", ""),
+        }
+
+    def get_email_subject(self, notification: Notification) -> str:
+        """Get email subject."""
+        return self.get_in_app_title(notification)
+
+
 class RefundUnmatchedTemplate(NotificationTemplate):
     """Template for REFUND_UNMATCHED notification (to org staff)."""
 
@@ -560,6 +575,7 @@ register_template(NotificationType.STAFF_TICKET_CREATED, StaffTicketCreatedTempl
 register_template(NotificationType.STAFF_TICKET_CANCELLED, StaffTicketCancelledTemplate())
 register_template(NotificationType.STAFF_TICKET_REFUNDED, StaffTicketRefundedTemplate())
 register_template(NotificationType.STAFF_PAYMENT_DISPUTED, StaffPaymentDisputedTemplate())
+register_template(NotificationType.STAFF_BANNED_BUYER_PAID, StaffBannedBuyerPaidTemplate())
 register_template(NotificationType.TICKET_CHECKED_IN, TicketCheckedInTemplate())
 register_template(NotificationType.PAYMENT_CONFIRMATION, PaymentConfirmationTemplate())
 register_template(NotificationType.REFUND_UNMATCHED, RefundUnmatchedTemplate())

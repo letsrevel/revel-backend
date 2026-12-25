@@ -309,7 +309,9 @@ def emit_payment_disputed(dispute: "Dispute", phase: t.Literal["opened", "escala
 
 @_when_enabled
 def emit_series_pass_sold(held_pass: "HeldSeriesPass") -> None:
-    """Emit ``series_pass.sold`` for a pass that became active."""
+    """Emit ``series_pass.sold`` for a pass that became active. ``ticket_count`` leaves out cancelled tickets."""
+    from events.models import Ticket
+
     series_pass = held_pass.series_pass
     series = series_pass.event_series
     _safe_emit(
@@ -320,7 +322,7 @@ def emit_series_pass_sold(held_pass: "HeldSeriesPass") -> None:
             pass_name=series_pass.name,
             amount=held_pass.price_paid,
             currency=series_pass.currency,
-            ticket_count=held_pass.tickets.count(),
+            ticket_count=held_pass.tickets.exclude(status=Ticket.TicketStatus.CANCELLED).count(),
             dashboard_url=_url(series.organization, "/event-series"),
         ),
         f"{co.SERIES_PASS_SOLD}:{held_pass.id}",
