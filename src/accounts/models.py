@@ -686,7 +686,8 @@ class ReferralPayout(TimeStampedModel):
     """Monthly calculated earnings for a referrer from a specific referral.
 
     Created by the payout calculation task in the events app, which aggregates
-    net platform fees (excluding VAT) from the referred user's organizations.
+    net platform fees (excluding VAT) from the organizations that are pinned
+    to the referral (``Organization.referral``), also refunded fees and the fees of removed payments.
     The disbursement (Stripe transfer) is handled separately by the accounts app.
     """
 

@@ -136,9 +136,10 @@ class PlatformFeeCreditNote(TimeStampedModel):
 class PlatformFeeRecord(TimeStampedModel):
     """The platform fee of a ticket or membership payment that an account deletion removed.
 
-    The monthly platform fee invoice counts these rows with the payments. The ``id`` is the pk of the
-    removed payment. A record has no name, email address or user id. It keeps the reference to the payment,
-    so Stripe or a kept attendee invoice can still link it to a person: treat it as personal data.
+    The platform fee invoice, the referral payout and the operator fee totals count these rows with the
+    payments. The ``id`` is the pk of the removed payment. A record has no name, email address or user id. It
+    keeps the reference to the payment, so Stripe or a kept attendee invoice can still link it to a person:
+    treat it as personal data.
     """
 
     class Source(models.TextChoices):
