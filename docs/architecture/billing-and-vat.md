@@ -820,6 +820,10 @@ base is the net fee, or the gross fee of a row from before the VAT breakdown. On
 sources, so a payment and its record never both count. A payout that exists is never calculated again. When an
 organization is deleted, its payments are deleted and its fee records have no organization, so they have no referral and do not count.
 
+Do not deploy while the monthly invoice run (day 1 of the month, 02:00 UTC) or the referral payout calculation (day 1 of the
+month, 06:00 UTC) is running. An old worker calculates with the rule of its own release, and an invoice or a payout that
+exists is not calculated again. After a rollback to a release with another rule, deploy the newer release again before the next of the two runs.
+
 Migration `0161` pins existing organizations. During a rolling deploy the old containers can still create
 organizations without a pin. The post-deploy task `pin-organization-referrals-1669` (`events/post_deploy.py`, ADR-0021)
 pins them: `deploy-rollout.sh` starts the runner only after the web rollout, when no old web container is left. That

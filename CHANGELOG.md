@@ -91,8 +91,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Migration `events/0183_contact_messages_without_account_lose_the_address` changes data only, prints counts, and can run again safely.
 - Migration `events/0184_platform_fee_record` adds a table only.
-- Do not deploy while the monthly platform fee invoice run is running (day 1 of the month, 02:00 UTC).
-  - After a rollback, deploy this release again before the next run.
+- Do not deploy while the monthly platform fee invoice run (day 1 of the month, 02:00 UTC) or the referral payout calculation (day 1 of the month, 06:00 UTC) is running.
+  - After a rollback, deploy this release again before the next of the two runs.
 - Migration `notifications/0046_staff_banned_buyer_paid` changes only the list of notification types.
   - It needs no backfill.
 
