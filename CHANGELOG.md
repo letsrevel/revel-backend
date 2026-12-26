@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.34.0] - 2026-12-26
+
 ### Added
 
 - `holder_banned` tells staff whether the person is banned from the organization.
@@ -19,16 +21,20 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- The organization token list filters on `grants_membership` and `grants_staff_status`. These replace `membership_pass` (#1999).
+- The organization token list filters on `grants_membership` and `grants_staff_status` (#1999).
+  - These filters replace `membership_pass`.
 - The MCP tool `update_series_template` asks for confirmation when a propagated change sets `waitlist_open` or `max_attendees` (#1803).
-- The MCP tool `update_event` asks for confirmation when it links series passes. Pass holders get tickets and notifications.
+- The MCP tool `update_event` asks for confirmation when it links series passes.
+  - Pass holders get tickets and notifications.
 - For each message they send, the Telegram send tasks and the broadcast confirmation log ids and flags, not the text.
 - The dietary summary of an event shows the entries marked as public to the people who attend the event and to its staff.
   - To attend means an active or checked-in ticket, or a "yes" RSVP. Other signed-in people get empty lists.
   - The view of the staff does not change.
 - Poll results that are not anonymous show voters by name to people who are not staff. The email address is for staff only.
   - `user_email` is null for these viewers. `user_display_name` is null when the voter has no name or the name holds an email address.
-- Staff views show phone numbers to the owner and to staff with `manage_members`. For other staff `phone_number` is null.
+- Staff views show phone numbers to the owner and to staff with the organization-level `manage_members` permission.
+  - A per-event override does not count.
+  - For other staff `phone_number` is null.
   - This applies to the members list and the single member, the ticket list and the single ticket, the box office (sell and reseat) and the series pass holders.
   - A connected app also needs the `org:members` scope.
 - Box-office sales and new staff RSVPs (`POST`) answer 400 for a cancelled or finished event.
@@ -38,6 +44,7 @@ Release authors: a release that the previous release's code cannot run against n
 - A box-office sale that is refused creates no guest account.
 - Cancelling one occurrence of a recurring series also ends its pending waitlist offers, as cancelling an event does.
 - The waitlist of a cancelled event makes no automatic offers and sends no automatic "spot available" notifications.
+  - A notification that is already in progress at the cancel can still go out.
 - Guest checkout for free, offline and at-the-door tickets checks the cart before it sends the confirmation email.
   - `POST /events/{event_id}/checkout/public` answers 429 when the tier is sold out, and still 400 with the eligibility details when the event is full.
   - It answers 400 when the cart is over a per-person limit or a seat is sold, and 409 when another buyer holds the seat.
