@@ -129,7 +129,9 @@ class TestBroadcastConfirm:
         mock_callback_query: AsyncMock,
         mock_fsm_context: AsyncMock,
         django_superuser: RevelUser,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
+        caplog.set_level("DEBUG", logger="telegram.routers.admin")
         tg_user = await _get_tg_user(django_superuser)
         mock_callback_query.data = "broadcast_confirm:yes"
         mock_fsm_context.get_data.return_value = {
@@ -151,6 +153,8 @@ class TestBroadcastConfirm:
         assert "initiated" in edit_text.lower()
         mock_callback_query.answer.assert_awaited_once()
         assert "task-123" in mock_callback_query.answer.call_args.args[0]
+        assert "superuser_confirmed_broadcast" in caplog.text
+        assert "Hello!" not in caplog.text
 
     @pytest.mark.asyncio
     async def test_confirm_no_cancels(

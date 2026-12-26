@@ -5,10 +5,14 @@ import typing as t
 from unittest.mock import patch
 
 import pytest
+from django.test.client import Client
+from django.urls import reverse
+from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from telegram import service
 from telegram.models import AccountOTP, TelegramUser
+from telegram.schema import TelegramOTPSchema
 
 pytestmark = pytest.mark.django_db
 
@@ -120,3 +124,24 @@ def test_connect_accounts_rechecks_the_row_under_lock() -> None:
     assert exc.value.status_code == 400
     tg_user.refresh_from_db()
     assert tg_user.user_id == first.pk
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("otp", ["00000000\x00", "abcdefghi", "123-456-789"])
+def test_connect_refuses_an_otp_with_other_characters(
+    otp: str, django_user_model: type[RevelUser], settings: t.Any
+) -> None:
+    """Only digits and spaces pass: a NUL character never reaches the database (#1999)."""
+    settings.FEATURE_TELEGRAM = True
+    user = django_user_model.objects.create_user(username="otp@example.com", email="otp@example.com", password="pw")
+    access = RefreshToken.for_user(user).access_token  # type: ignore[attr-defined]
+    auth_client = Client(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    response = auth_client.post(reverse("api:connect_account"), data={"otp": otp}, content_type="application/json")
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("otp", ["123456789", "123 456 789", " 123456789 "])
+def test_otp_schema_keeps_accepting_pasted_spaces(otp: str) -> None:
+    assert TelegramOTPSchema(otp=otp).cleaned_otp() == "123456789"

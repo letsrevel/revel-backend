@@ -9,6 +9,20 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- The organization token list filters on `grants_membership` and `grants_staff_status`. These replace `membership_pass` (#1999).
+- The MCP tool `update_series_template` asks for confirmation when a propagated change sets `waitlist_open` or `max_attendees` (#1803).
+- The MCP tool `update_event` asks for confirmation when it links series passes. Pass holders get tickets and notifications.
+- For each message they send, the Telegram send tasks and the broadcast confirmation log ids and flags, not the text.
+
+### Fixed
+
+- `GET /organization-admin/{slug}/tokens?membership_pass=…` no longer answers 500 (#1999).
+- A `can_retake_after` that is too large to store answers 422 (#1999).
+- `POST /telegram/connect` accepts only digits and spaces in `otp`, and answers 422 otherwise (#1999).
+- Closing the waitlist through series template propagation revokes the pending offers of those occurrences (#1803).
+
 ## [3.33.0] - 2026-12-25
 
 ### Added

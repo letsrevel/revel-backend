@@ -115,7 +115,10 @@ def seconds_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:
         v = int(v)
     if isinstance(v, bool) or not isinstance(v, int):
         raise ValueError("Expected a number of seconds or an ISO 8601 duration.")  # not a TypeError (500) (#1930)
-    return timedelta(seconds=v)
+    try:
+        return timedelta(seconds=v)
+    except OverflowError:  # not a ValueError, so pydantic would not turn it into a 422 (#1999)
+        raise ValueError("Expected a number of seconds or an ISO 8601 duration.")
 
 
 def retake_cooldown_to_timedelta(v: timedelta | int | str | None) -> timedelta | None:

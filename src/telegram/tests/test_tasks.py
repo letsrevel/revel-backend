@@ -335,3 +335,18 @@ def test_get_storage_picks_backend_by_argument_then_debug(
     settings.DEBUG = debug
 
     assert isinstance(get_storage(storage), expected)
+
+
+def test_send_and_broadcast_do_not_log_the_message_text(
+    monkeypatch: MonkeyPatch, telegram_user: TelegramUser, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A message can carry names and links: the logs keep the ids only."""
+    monkeypatch.setattr("telegram.tasks.utils.send_telegram_message", AsyncMock())
+    monkeypatch.setattr("telegram.tasks.send_message_task.delay", MagicMock())
+    caplog.set_level("DEBUG", logger="telegram.tasks")
+
+    send_message_task.run(telegram_user.telegram_id, message="SECRET-TEXT")
+    send_broadcast_message_task.run("SECRET-TEXT")
+
+    assert str(telegram_user.telegram_id) in caplog.text
+    assert "SECRET-TEXT" not in caplog.text

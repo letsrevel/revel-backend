@@ -51,7 +51,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 - `waitlist_cutoff_date` is strictly before `event.start`.
 
 !!! note "Editing settings mid-flight is allowed"
-    Settings can be edited while batches are in flight. Existing in-flight offers retain their original `expires_at`. Future batches use the new config. The only special transition is `waitlist_open: True → False`, which proactively REVOKES all pending offers so seats return immediately to the public pool (see `update_waitlist_settings` and `update_event` in `event_admin/`).
+    Settings can be edited while batches are in flight. Existing in-flight offers retain their original `expires_at`. Future batches use the new config. The only special transition is `waitlist_open: True → False`, which proactively REVOKES all pending offers so seats return immediately to the public pool (see `update_waitlist_settings` and `update_event` in `event_admin/`, and `propagate_template_changes` for a series template).
 
 ### Configuration matrix
 
