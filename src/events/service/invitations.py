@@ -66,6 +66,9 @@ def create_invitation_request(event: Event, user: RevelUser, message: str | None
 def withdraw_invitation_request(request_id: UUID, user: RevelUser) -> None:
     """Delete the user's own invitation request while it is pending.
 
+    An approved request whose invitation staff removed can be deleted too, so the person can ask again.
+    A rejection is final.
+
     Args:
         request_id: The request to withdraw.
         user: The user who made the request.
@@ -76,7 +79,11 @@ def withdraw_invitation_request(request_id: UUID, user: RevelUser) -> None:
     """
     # Locked, so a decision that commits at the same time is seen.
     invitation_request = get_object_or_404(EventInvitationRequest.objects.select_for_update(), pk=request_id, user=user)
-    if invitation_request.status != EventInvitationRequest.InvitationRequestStatus.PENDING:
+    status = EventInvitationRequest.InvitationRequestStatus
+    if invitation_request.status == status.REJECTED or (
+        invitation_request.status == status.APPROVED
+        and EventInvitation.objects.filter(event_id=invitation_request.event_id, user=user).exists()
+    ):
         raise HttpError(400, str(_("This invitation request has already been decided.")))
     invitation_request.delete()
 

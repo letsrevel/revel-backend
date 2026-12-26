@@ -489,12 +489,12 @@ def handle_guest_ticket_checkout(
         tickets record `unconfirmed_guest=True`.
 
     A refused checkout saves nothing: no guest account, no invitation, no link use. Every cart runs the checks of
-    ``create_batch`` here. For a cart that is not online, the tickets the address already holds do not count here,
-    because the caller is anonymous; :func:`confirm_guest_action` counts them.
+    ``create_batch`` here. For a cart that is not online, the tickets the address already holds and its
+    earlier uses of the code do not count here, because the caller is anonymous; :func:`confirm_guest_action` counts them.
 
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), the
-            cart is malformed or over a per-person limit, there is no room (429 sold out), a seat is
+            cart is malformed or over a per-person limit, the tier is sold out (429), a seat is
             sold (400) or held by another buyer (409), tier issues, or eligibility checks fail.
         GuestAccountExistsError: 400 with ``code`` if the email belongs to a non-guest account.
         GuestCartTooLargeError: 400 with ``code`` if (non-online carts) the confirmation
@@ -607,10 +607,14 @@ def _check_out_as_guest(
     # Validate the discount code if provided — AFTER eligibility, mirroring the
     # pre-#846 single-tier handler's order. Cart-aware even for a one-group cart,
     # via the same helper backing the authenticated multi-tier endpoint (#846): a
-    # code need not apply to every group, only some.
+    # code need not apply to every group, only some. As for the ticket limits in create_batch, a cart that is
+    # not online is checked on its own; the confirmation counts the earlier uses of the address.
     dc, valid_tier_ids = None, None
     if discount_code:
-        dc, valid_tier_ids = discount_code_service.validate_cart_discount(discount_code, event, groups, user)
+        is_online = groups[0].tier.payment_method == models.TicketTier.PaymentMethod.ONLINE
+        dc, valid_tier_ids = discount_code_service.validate_cart_discount(
+            discount_code, event, groups, user, count_held=is_online
+        )
 
     # Validate the requested zone per group before any tier or seat is locked.
     for group in groups:

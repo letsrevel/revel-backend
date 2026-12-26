@@ -3,6 +3,7 @@
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
@@ -11,6 +12,7 @@ from events.models import (
     OrganizationMember,
     Ticket,
 )
+from events.schema import AttendeeSchema
 from events.tasks import build_attendee_visibility_flags
 
 pytestmark = pytest.mark.django_db
@@ -135,3 +137,11 @@ def test_attendee_names_do_not_expose_the_address(
     assert b"nameless.login" not in response.content
     assert b"nameless.mail" not in response.content
     assert nameless.get_display_name() == "nameless.login@example.com"
+
+
+def test_erased_attendee_shows_as_deleted_user(revel_user_factory: RevelUserFactory) -> None:
+    """An erased account has no name and keeps its own text."""
+    erased = revel_user_factory(first_name="", last_name="", preferred_name="")
+    erased.erased_at = timezone.now()
+
+    assert AttendeeSchema.resolve_display_name(erased) == "Deleted user"

@@ -240,7 +240,8 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         """Cancel a pending invitation request.
 
         Withdraws your invitation request for an event. Only works for your own requests
-        that haven't been decided yet: a decided request returns 400. Returns 404 if the
+        that haven't been decided yet: a decided request returns 400. An approved request
+        whose invitation was removed can be deleted, so you can ask again. Returns 404 if the
         request doesn't exist or doesn't belong to you.
         """
         invitation_service.withdraw_invitation_request(request_id, self.user())

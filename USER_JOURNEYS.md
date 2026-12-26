@@ -475,7 +475,7 @@ Opt-in per tier via `allow_user_cancellation`, `cancellation_deadline_minutes`, 
 - Guest RevelUser created with ticket; a refused checkout creates nothing
 - Free, offline and at-the-door tickets: email with a confirmation link
   - A sold-out tier, a cart over the per-person limit or a taken seat is refused before the email
-  - The confirmation checks again and also counts the tickets the guest already holds
+  - The confirmation checks again and also counts the tickets the guest already holds and the earlier uses of a discount code
 - EU country rules: may be refused with 422 where the event is held (online payment in Italy) — see [Journey 29](#journey-29-eu-country-compliance)
 
 ### 7.3 Guest-to-User Conversion
@@ -882,8 +882,8 @@ DRAFT → OPEN → CLOSED
 - Submits optional message
 - Organizer reviews in event admin
 - Approve → EventInvitation created with optional tier
-- Reject → notification to user; final for the user, who cannot delete the request or ask again
-- The user can withdraw a request while it is pending
+- Reject → shown on the event page and in the user's request list; final for the user, who cannot delete the request or ask again
+- The user can withdraw a request while it is pending, or after staff removed the invitation it led to
 
 ---
 

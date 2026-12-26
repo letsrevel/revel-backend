@@ -161,7 +161,7 @@ For **private events**, ensures the user has a valid `EventInvitation`.
 - **Public / members-only events**: gate is skipped entirely.
 - **Has invitation**: gate passes.
 - **Pending invitation request**: returns `next_step=WAIT_FOR_INVITATION_APPROVAL`.
-- **Rejected invitation request**: returns no `next_step` (no recourse). The person cannot withdraw a decided request or ask again; staff can still approve it.
+- **Rejected invitation request**: returns no `next_step` (no recourse). The person cannot delete the rejected request or ask again; staff can still approve it.
 - **No invitation and no request**: returns `next_step=REQUEST_INVITATION` if the event accepts invitation requests, otherwise no `next_step`.
 
 **Source:** `events/service/event_manager/gates.py`: `InvitationGate`

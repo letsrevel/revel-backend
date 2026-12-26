@@ -51,9 +51,9 @@ class EventPublicGuestController(EventPublicBaseController):
         after the user confirms via the email link. Requires event.can_attend_without_login=True.
         Returns 400 if event doesn't allow guest access, if it needs a ticket, if a "yes" is not
         allowed (with details explaining what's blocking you) or if a non-guest account exists with
-        the provided email. A guest who said yes can always change to "no" or "maybe". Those two
-        answers get the same 200 for every address, and the email goes out only when the answer can
-        be saved. Accepts an optional plain-text ``note`` (max 500 chars) when the event
+        the provided email. A guest who said yes can always change to "no" or "maybe". For those
+        two answers, a request that the rules refuse gets the same 200 as an accepted one, and the
+        email goes out only when the answer can be saved. Accepts an optional plain-text ``note`` (max 500 chars) when the event
         has ``accept_rsvp_notes`` enabled; the note is applied when the RSVP is confirmed via the
         email link.
 
@@ -112,9 +112,10 @@ class EventPublicGuestController(EventPublicBaseController):
         obtain the Stripe `checkout_url`. Free / offline / at-the-door tiers complete
         here (`requires_payment=false`, email confirmation sent).
 
-        Every cart is checked before the email: 429 if a tier or the event is sold out, 400 over a
-        per-person limit or if a seat is sold, 409 if another buyer holds the seat. The confirmation
-        checks again, and also counts the tickets the guest already holds.
+        Every cart is checked before the email: 429 if a tier is sold out, 400 if the event is
+        full (with details), over a per-person limit or if a seat is sold, 409 if another buyer holds
+        the seat. The confirmation checks again, and also counts the tickets the guest already holds
+        and the earlier uses of the discount code.
 
         **Invitation links:** send the link's token as ``X-Event-Token`` (or ``?et=``) and
         it is claimed for the guest first, exactly as the join page does for a logged-in

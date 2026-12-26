@@ -39,15 +39,15 @@ Release authors: a release that the previous release's code cannot run against n
 - Cancelling one occurrence of a recurring series also ends its pending waitlist offers, as cancelling an event does.
 - The waitlist of a cancelled event makes no automatic offers and sends no automatic "spot available" notifications.
 - Guest checkout for free, offline and at-the-door tickets checks the cart before it sends the confirmation email.
-  - `POST /events/{event_id}/checkout/public` answers 429 when the tier or the event is sold out.
+  - `POST /events/{event_id}/checkout/public` answers 429 when the tier is sold out. A full event still answers 400 with the eligibility details.
   - It answers 400 when the cart is over a per-person limit or a seat is sold, and 409 when another buyer holds the seat.
-  - The confirmation link checks everything again. It also counts the tickets that the guest already holds.
+  - The confirmation link checks everything again. It also counts the tickets that the guest already holds and the earlier uses of a discount code.
 - A guest checkout or a guest RSVP that is refused saves nothing: no guest account, no invitation and no use of the invitation link.
 - A guest RSVP to an event that needs a ticket answers 400 with `requires_ticket`, and no email goes out.
 - An admission questionnaire that several events share has one set of attempts and one waiting period per person.
   - A questionnaire with `per_event` keeps separate attempts for each event.
 - A decision on an invitation request is final for the person who asked.
-  - `DELETE /events/invitation-requests/{request_id}` answers 400 for a decided request. A pending request can still be withdrawn.
+  - `DELETE /events/invitation-requests/{request_id}` answers 400 for a decided request. A pending request can still be withdrawn, and so can an approved one whose invitation was removed.
   - A new request after a rejection answers 400 with "Your invitation request was rejected."
 - The attendee list shows "Attendee" as the `display_name` of a person who has no name.
 

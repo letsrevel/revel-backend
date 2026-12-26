@@ -1,10 +1,9 @@
 """Tests for guest-checkout enforcement of the tier's ``purchasable_by`` rule.
 
 Production incident (2026-09-04): an organizer set a tier to INVITED on an event
-open to guest checkout. The guest cart's non-online branch defers ``create_batch``
-— where ``_assert_purchasable_by`` runs — to the emailed confirmation click, so
-every guest got a 200 and a confirmation email, and every click on the link then
-403'd. The initial checkout request has to answer the rule up front.
+open to guest checkout. Every guest got a 200 and a confirmation email, and every
+click on the link then 403'd. The initial checkout request has to answer the rule
+before the email.
 """
 
 import typing as t

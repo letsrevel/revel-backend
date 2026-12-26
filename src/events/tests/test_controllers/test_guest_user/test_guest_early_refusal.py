@@ -229,8 +229,7 @@ def test_cart_over_a_per_person_limit_is_refused(
     guest_event_with_tickets: Event, unpaid_tier: TicketTier, send: Send, limit: str
 ) -> None:
     """A two-ticket cart over a one-ticket limit saves nothing."""
-    Event.objects.filter(pk=guest_event_with_tickets.pk).update(max_tickets_per_user=1 if limit == "event" else None)
-    TicketTier.objects.filter(pk=unpaid_tier.pk).update(max_tickets_per_user=1 if limit == "tier" else None)
+    _set_limit(unpaid_tier, limit)
 
     response = send(_checkout_url(guest_event_with_tickets), _cart(unpaid_tier, UNKNOWN_EMAIL, count=2))
 
@@ -306,10 +305,18 @@ def test_taken_seat_is_refused(
     _assert_nothing_saved_for_unknown()
 
 
+def _set_limit(tier: TicketTier, limit: str) -> None:
+    """One ticket per person: for the whole event, or for the tier only."""
+    Event.objects.filter(pk=tier.event_id).update(max_tickets_per_user=1 if limit == "event" else None)
+    TicketTier.objects.filter(pk=tier.pk).update(max_tickets_per_user=1 if limit == "tier" else None)
+
+
+@pytest.mark.parametrize("limit", ["event", "tier"])
 def test_request_does_not_show_whether_an_address_is_at_its_limit(
-    guest_event_with_tickets: Event, unpaid_tier: TicketTier, send: Send
+    guest_event_with_tickets: Event, unpaid_tier: TicketTier, send: Send, limit: str
 ) -> None:
     """Both addresses get the same answer and an email; only confirmation counts held tickets."""
+    _set_limit(unpaid_tier, limit)
     holder = _guest(HOLDER_EMAIL)
     Ticket.objects.create(
         event=guest_event_with_tickets,
@@ -335,6 +342,107 @@ def test_request_does_not_show_whether_an_address_is_at_its_limit(
     accepted = _confirm(UNKNOWN_EMAIL)
     assert accepted.status_code == 200, accepted.content
     assert Ticket.objects.filter(user__email=UNKNOWN_EMAIL, event=guest_event_with_tickets).count() == 1
+
+
+@pytest.mark.parametrize("limit", ["event", "tier"])
+def test_online_cart_counts_held_tickets_at_the_request(
+    guest_event_with_tickets: Event, online_tier: TicketTier, send: Send, limit: str
+) -> None:
+    """An online cart has no confirmation step, so the request refuses a guest who is at the limit."""
+    _set_limit(online_tier, limit)
+    holder = _guest(HOLDER_EMAIL)
+    Ticket.objects.create(
+        event=guest_event_with_tickets,
+        tier=online_tier,
+        user=holder,
+        guest_name="Holder",
+        status=Ticket.TicketStatus.ACTIVE,
+    )
+
+    response = send(_checkout_url(guest_event_with_tickets), _cart(online_tier, HOLDER_EMAIL))
+
+    assert response.status_code == 400, response.content
+    assert f"maximum number of tickets for this {limit}" in response.json()["detail"]
+    assert Ticket.objects.filter(user=holder).count() == 1
+
+
+def _one_use_code(organization: Organization) -> DiscountCode:
+    return DiscountCode.objects.create(
+        organization=organization,
+        code="ONCE",
+        discount_type=DiscountCode.DiscountType.PERCENTAGE,
+        discount_value=Decimal("50.00"),
+        max_uses_per_user=1,
+    )
+
+
+def _used_code_ticket(tier: TicketTier, code: DiscountCode) -> RevelUser:
+    """A guest who holds a ticket that used ``code``, on an event without a ticket limit."""
+    Event.objects.filter(pk=tier.event_id).update(max_tickets_per_user=None)
+    holder = _guest(HOLDER_EMAIL)
+    Ticket.objects.create(
+        event=tier.event,
+        tier=tier,
+        user=holder,
+        guest_name="Holder",
+        status=Ticket.TicketStatus.ACTIVE,
+        discount_code=code,
+    )
+    return holder
+
+
+def test_request_does_not_show_whether_an_address_used_a_code(
+    organization: Organization, guest_event_with_tickets: Event, offline_tier: TicketTier, send: Send
+) -> None:
+    """Both addresses get the same answer and an email; only confirmation counts the earlier use."""
+    code = _one_use_code(organization)
+    holder = _used_code_ticket(offline_tier, code)
+    url = _checkout_url(guest_event_with_tickets)
+
+    used = send(url, _cart(offline_tier, HOLDER_EMAIL, discount_code=code.code))
+    unknown = send(url, _cart(offline_tier, UNKNOWN_EMAIL, discount_code=code.code))
+
+    assert used.status_code == unknown.status_code == 200, used.content
+    assert used.json() == unknown.json()
+    assert [m.to for m in mail.outbox] == _sent_to(HOLDER_EMAIL, UNKNOWN_EMAIL)
+
+    refused = _confirm(HOLDER_EMAIL)
+    assert refused.status_code == 400, refused.content
+    assert "already used this discount code" in refused.json()["detail"]
+    assert Ticket.objects.filter(user=holder).count() == 1
+    accepted = _confirm(UNKNOWN_EMAIL)
+    assert accepted.status_code == 200, accepted.content
+    assert Ticket.objects.get(user__email=UNKNOWN_EMAIL).discount_code == code
+
+
+def test_cart_over_the_code_limit_is_refused(
+    organization: Organization, guest_event_with_tickets: Event, offline_tier: TicketTier, send: Send
+) -> None:
+    """A two-ticket cart with a one-use code saves nothing."""
+    code = _one_use_code(organization)
+    Event.objects.filter(pk=guest_event_with_tickets.pk).update(max_tickets_per_user=None)
+
+    response = send(
+        _checkout_url(guest_event_with_tickets), _cart(offline_tier, UNKNOWN_EMAIL, count=2, discount_code=code.code)
+    )
+
+    assert response.status_code == 400, response.content
+    assert "discount code" in response.json()["detail"]
+    _assert_nothing_saved_for_unknown()
+
+
+def test_online_cart_counts_earlier_code_uses_at_the_request(
+    organization: Organization, guest_event_with_tickets: Event, online_tier: TicketTier, send: Send
+) -> None:
+    """An online cart with a code the guest already used is refused at the request."""
+    code = _one_use_code(organization)
+    holder = _used_code_ticket(online_tier, code)
+
+    response = send(_checkout_url(guest_event_with_tickets), _cart(online_tier, HOLDER_EMAIL, discount_code=code.code))
+
+    assert response.status_code == 400, response.content
+    assert "already used this discount code" in response.json()["detail"]
+    assert Ticket.objects.filter(user=holder).count() == 1
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["new-guest", "existing-guest"])

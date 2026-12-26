@@ -252,9 +252,10 @@ def test_delete_rejected_request_fails_and_rejection_stays_final(
 def test_delete_approved_request_fails(
     nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
 ) -> None:
-    """An approved request cannot be withdrawn."""
+    """An approved request cannot be withdrawn while the invitation exists."""
     approved = models.EventInvitationRequest.InvitationRequestStatus.APPROVED
     request = models.EventInvitationRequest.objects.create(event=public_event, user=nonmember_user, status=approved)
+    models.EventInvitation.objects.create(event=public_event, user=nonmember_user)
 
     response = nonmember_client.delete(_delete_url(request))
 
@@ -262,6 +263,22 @@ def test_delete_approved_request_fails(
     assert response.json() == {"detail": "This invitation request has already been decided."}
     request.refresh_from_db()
     assert request.status == approved
+
+
+def test_delete_approved_request_without_invitation_allows_a_new_request(
+    nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
+) -> None:
+    """After staff remove the invitation, the user can delete the approved request and ask again."""
+    approved = models.EventInvitationRequest.InvitationRequestStatus.APPROVED
+    request = models.EventInvitationRequest.objects.create(event=public_event, user=nonmember_user, status=approved)
+
+    assert nonmember_client.delete(_delete_url(request)).status_code == 204
+
+    url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
+    response = nonmember_client.post(url, data=json.dumps({"message": "Again"}), content_type="application/json")
+    assert response.status_code == 201, response.content
+    created = models.EventInvitationRequest.objects.get()
+    assert created.status == models.EventInvitationRequest.InvitationRequestStatus.PENDING
 
 
 def test_delete_pending_request_allows_a_new_request(

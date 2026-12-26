@@ -112,7 +112,8 @@ WAYS_IN: dict[str, WayIn] = {
         check="check_eligibility",
         skips={
             **dict.fromkeys(_WAIVABLE_RULES, _WAIVED),
-            Rule.PERSON_LIMIT: "The request checks the cart on its own; the confirmation also counts the held tickets. "
+            Rule.PERSON_LIMIT: "The request checks the cart on its own; the confirmation also counts the held tickets "
+            "and the earlier uses of a discount code. "
             "An online cart counts them at the request.",
         },
     ),
