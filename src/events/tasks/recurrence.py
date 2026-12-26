@@ -8,6 +8,8 @@ from django.db import DatabaseError
 from django.db import OperationalError as DjangoOperationalError
 from kombu.exceptions import OperationalError as KombuOperationalError
 
+from events.exceptions import EventCopyConflictError
+
 logger = structlog.get_logger(__name__)
 
 
@@ -68,7 +70,7 @@ def generate_recurring_events_task() -> RecurringEventGenerationResult:
 
 @shared_task(
     name="events.generate_single_series_events",
-    autoretry_for=(DjangoOperationalError, DatabaseError),
+    autoretry_for=(DjangoOperationalError, DatabaseError, EventCopyConflictError),
     retry_backoff=60,
     retry_backoff_max=3600,
     max_retries=3,
@@ -78,7 +80,8 @@ def generate_single_series_events_task(series_id: str) -> int:
 
     Dispatched by :func:`generate_recurring_events_task`. Retries with
     exponential backoff only on transient database failures (deadlocks,
-    connection drops). Programming errors (missing template, invalid rule,
+    connection drops) and when a row that a copy links was deleted meanwhile
+    (``EventCopyConflictError``). Programming errors (missing template, invalid rule,
     etc.) fail loudly on the first run instead of burning ~70 minutes of
     backoff before surfacing.
 

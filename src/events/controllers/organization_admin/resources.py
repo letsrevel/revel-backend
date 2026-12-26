@@ -14,6 +14,7 @@ from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import IsOrganizationStaff, OrganizationPermission
 from events.service import resource_service
+from events.service.late_reference import delete_or_refuse_late_reference
 from oauth.permissions import RequireScope
 
 from .base import OrganizationAdminBaseController
@@ -109,5 +110,5 @@ class OrganizationAdminResourcesController(OrganizationAdminBaseController):
         """Delete a resource from the organization."""
         organization = self.get_one(slug)
         resource = get_object_or_404(models.AdditionalResource, pk=resource_id, organization=organization)
-        resource.delete()
+        delete_or_refuse_late_reference(resource)
         return 204, None

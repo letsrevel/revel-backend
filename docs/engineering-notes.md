@@ -259,7 +259,15 @@ The account deletion also takes the account's `MembershipPayment` rows, then its
 
 A group ticket (#1770) takes the `Payment` rows of all its members, then the tier, then all its `Ticket` rows (`ticket_group.lock_group`).
 
-Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does. These locks are `FOR NO KEY UPDATE` and do not block a tier, event or ticket that is linked to the sector or venue during the delete. So the delete checks the deferred foreign keys right after the `DELETE` and answers 409 when one fails (`_delete_or_refuse_late_reference`). The API writers that link a tier or an event to a venue or sector (tier and event create and update) take `venue_service.lock_venue_link` before their write: the sector, then the venue, `FOR NO KEY UPDATE`, after their tier and event locks (#1814). The event copy (`duplicate_event`, also used by recurring series generation) takes `venue_service.lock_venue_links` after its template lock and before it writes: all the sectors, then all the venues of the copy, in pk order. It answers 409 when one is gone: the delete has set the template's link to NULL, so a retry copies the template without that link. A seated tier that lost its sector stays invalid, and its copy answers 400 until the organizer fixes the tier (#1858). So they wait for a delete and then answer 404 (409 for the copy), or the delete waits for them and sets the new link to NULL (the foreign keys are `SET_NULL`). Not covered: a tier or event linked after the delete read its pre-lock set can still deadlock with the delete; Postgres stops it. Seat creation locks its sector in the same mode as the deletes, so no seat can appear after `delete_sector` has checked the seats. The `Venue` row comes after `VenueSeat`: every seat write ends with the chart bump, an UPDATE of the venue row. `delete_venue` locks the venue after the seat check, then checks the seats again, so a sector created during the first check is seen.
+Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does. These locks are `FOR NO KEY UPDATE` and do not block a tier, event or ticket that is linked to the sector or venue during the delete. So the delete checks the deferred foreign keys right after the `DELETE` and answers 409 when one fails (`late_reference.delete_or_refuse_late_reference`). The API writers that link a tier or an event to a venue or sector (tier and event create and update) take `venue_service.lock_venue_link` before their write: the sector, then the venue, `FOR NO KEY UPDATE`, after their tier and event locks (#1814). The event copy (`duplicate_event`, also used by recurring series generation) takes `venue_service.lock_venue_links` after its template lock and before it writes: all the sectors, then all the venues of the copy, in pk order. It answers 409 when one is gone: the delete has set the template's link to NULL, so a retry copies the template without that link. A seated tier that lost its sector stays invalid, and its copy answers 400 until the organizer fixes the tier (#1858). So they wait for a delete and then answer 404 (409 for the copy), or the delete waits for them and sets the new link to NULL (the foreign keys are `SET_NULL`). Not covered: a tier or event linked after the delete read its pre-lock set can still deadlock with the delete; Postgres stops it. Seat creation locks its sector in the same mode as the deletes, so no seat can appear after `delete_sector` has checked the seats. The `Venue` row comes after `VenueSeat`: every seat write ends with the chart bump, an UPDATE of the venue row. `delete_venue` locks the venue after the seat check, then checks the seats again, so a sector created during the first check is seen.
+
+**Links to rows that another request deletes (#1867, #1830).** Django's foreign keys are deferred. A write that links a row deleted meanwhile fails only at commit, as a 500. A writer that must answer 4xx locks the rows it links before its first write, with `coverage_lock.lock_rows_key_share(model, pks)`: `FOR KEY SHARE`, in pk order. It returns the pks that exist; a missing pk is the 4xx.
+
+- `KEY SHARE` is enough: the commit-time foreign-key check takes the same lock, so the writer only takes it earlier. It conflicts with a delete and with `FOR UPDATE`. It does not conflict with a plain `UPDATE` or `FOR NO KEY UPDATE`, so the bulk writers that save these rows in another order cannot deadlock with it.
+- It does not wait for a delete that holds the row only `FOR NO KEY UPDATE`. Then take the mode of that delete (series, venues, sectors).
+- The event copy (`duplicate_event`) locks: `Event` (the template) → `VenueSector` → `Venue` → `OrganizationQuestionnaire` → `MembershipTier` → `AdditionalResource`, the last three `KEY SHARE`. The questionnaire comes before the membership tier because `update_membership_tier` locks them in that order. A missing row raises `EventCopyConflictError` (409). `events.generate_single_series_events` retries it.
+- The other side: a questionnaire or resource delete that starts while a copy holds the row waits, and then finds the new link. It answers 409 through `delete_or_refuse_late_reference`. It takes no lock of its own: a questionnaire lock before the `SET_NULL` update of the `Organization` row would make a cycle with the series generation.
+- The series generation of an auto-publishing series holds the `Organization` when its copy locks the questionnaires. So `create_membership_tier` locks the `Organization` before the questionnaire. Accepted limit: `update_organization` with a new default membership questionnaire locks the questionnaire first (unless it also changes the visibility). It can deadlock with the generation. Postgres stops one of the two: the API answers the 409 `concurrent_change`, and the task runs again.
 
 **Account row first (#1476).** The deletion task (`accounts.tasks.delete_user_account`) locks the account row
 before it locks or reads any holding of the account. Every checkout that writes a `Ticket`, `Payment` or
@@ -1409,7 +1417,10 @@ After that check, three more steps run in the same transaction, in this order (#
    deactivates such a code, so the organizer sees it as inactive. The tier delete calls it too. It takes no lock: it only
    updates the codes that `lock_for_cascade_delete` locked (below).
 3. `Event.delete()`. The `pre_delete` receiver in `polls/signals.py` locks the event's `Poll` rows (pk order) and
-   deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. In a series
+   deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. A move of a poll
+   (`update_poll` with `event_id`) locks the current and the new event `KEY SHARE` before the poll (#1830). So a poll
+   cannot leave the event between the collector's read and the receiver, which would leave its questionnaire behind.
+   When the poll has another event under its own lock than the one read before, the move answers 409. In a series
    delete it runs once per event, inside the collector. The collector then deletes the poll rows that are already
    gone, which affects no row.
 
@@ -1418,18 +1429,24 @@ The delete passes the codes linked to its targets, active or not (`discount_code
 pk-ordered `DiscountCode` pass, with the codes whose uses it gives back, also when no use goes back. It returns
 their pks, and step 2 checks those. Two separate passes could deadlock two concurrent deletes. Step 2 also sets
 `scope_required` on those codes. A code with `scope_required` and no link is valid nowhere, never org-wide
-(`_check_scope_applicability`). So a link that commits during the delete (a series takes only `FOR NO KEY UPDATE`)
-cannot widen its code. There are two outcomes. The cascade removes the link, and the code is valid nowhere. Or the
+(`_check_scope_applicability`).
+
+The API create and edit of a code lock the targets that they link before the code (`_lock_scope_targets`, #1830), in
+the order of the deletes: `TicketTier` (`KEY SHARE`) → `EventSeries` (`FOR NO KEY UPDATE`, the mode of the deletes) →
+`Event` (`KEY SHARE`) → `DiscountCode` (`FOR UPDATE`). A target that a delete removed meanwhile answers 409, and a
+code that is gone answers 404. The change of the links is computed under the code lock, so the second of two scope edits
+replaces the lists it sends and never merges with the first. A code lock before the target locks would let Postgres
+stop a valid delete as the deadlock victim.
+
+The Django admin takes no such lock. A link that it commits during the delete (a series takes only
+`FOR NO KEY UPDATE`) cannot widen its code. There are two outcomes. The cascade removes the link, and the code is valid nowhere. Or the
 link commits after the delete removed the through rows and before it removed the series row: the delete then fails
 its deferred foreign-key check and rolls back, and nothing is deleted. This holds for writers of this
 release. While pods of the previous release still run (one rolling deploy), a link that they write, or a delete
-that they run, can still leave a code org-wide. Scope writers take no extra
-lock. Only an explicit edit that clears existing links can set the flag back to False: the API update
-(`scope_required_after_edit`, read before the M2M write, without a lock) and the admin save when a scope
+that they run, can still leave a code org-wide. Only an explicit edit that clears existing links can set the flag back to False: the API update
+(`scope_required_after_edit`, read before the M2M write, under the code lock) and the admin save when a scope
 field changed. The value comes from the edit, never from a re-read of the links, which a concurrent cascade can
-empty. An edit that sends empty lists to a code with no links keeps the flag. A scope write that links a code to a
-target being deleted fails at commit (the foreign-key check finds the target gone). A scope write that also
-changes a scalar field locks the code row first (`update_db_instance`) and can deadlock with the delete instead. The admin bulk delete takes one pass per row, so two
+empty. An edit that sends empty lists to a code with no links keeps the flag. The admin bulk delete takes one pass per row, so two
 concurrent bulk deletes that share codes can deadlock too. So the delete order continues after the global order above: `DiscountCode` (one
 pass, pk order) → `EventRSVP` (pk order) → `Poll` (pk order) → `Questionnaire` and its rows. The Django admin
 calls the same services, so it follows the same rules. Its delete page lists an event or series with a blocking RSVP
