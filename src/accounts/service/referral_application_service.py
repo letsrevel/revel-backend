@@ -145,13 +145,17 @@ def _send_enrolled(email: str, code: ReferralCode) -> None:
         if code.revenue_share_percent is not None
         else settings.DEFAULT_REFERRAL_SHARE_PERCENT
     )
-    transaction.on_commit(
-        lambda: tasks.send_account_email.delay(
+
+    # A named closure, not a lambda: a robust on_commit logs failures via ``__qualname__``.
+    def dispatch_enrolled_email() -> None:
+        tasks.send_account_email.delay(
             tasks.AccountEmail.REFERRAL_ENROLLED,
             email,
             context={"code": code.code, "revenue_share_percent": f"{percent:.2f}"},
         )
-    )
+
+    # robust=True: a failed enqueue must not stop the callbacks after it (the undo link of an email change).
+    transaction.on_commit(dispatch_enrolled_email, robust=True)
 
 
 def _enroll(application: ReferralApplication, user: RevelUser) -> ReferralCode:
@@ -333,6 +337,8 @@ def try_enroll_invitee(user: RevelUser) -> ReferralCode | None:
     except (ReferralApplicationError, ValidationError, IntegrityError) as e:
         # No traceback: the exception text can hold the email address or the referral code.
         logger.error("referral_enrollment_failed", user_id=str(user.id), error=type(e).__name__)
+        # ``ReferralCode(user=user)`` caches the new code on the user before the insert: drop the one that was refused.
+        user._state.fields_cache.pop("referral_code", None)
         return None
 
 

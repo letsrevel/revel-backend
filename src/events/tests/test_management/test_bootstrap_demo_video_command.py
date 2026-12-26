@@ -235,6 +235,7 @@ class TestBootstrapDemoVideo:
 @pytest.mark.django_db(transaction=True)
 def test_emits_no_webhook_events(settings: t.Any) -> None:
     """Real commits: ``user.registered`` is emitted by a commit callback, which must run inside the suppression."""
+    settings.DEMO_MODE = True
     settings.WEBHOOKS_ORG_ENABLED = True
 
     _run()

@@ -9,6 +9,7 @@ from accounts.models import ReferralApplication, ReferralCode, RevelUser
 from accounts.service import account as account_service
 from accounts.service import oidc as oidc_service
 from accounts.service import referral_application_service
+from accounts.tasks import AccountEmail
 
 pytestmark = pytest.mark.django_db
 
@@ -184,6 +185,43 @@ def test_failed_enrolment_does_not_undo_the_email_change(
     assert log.method_calls == [
         call.error("referral_enrollment_failed", user_id=str(verified.id), error="ReferralApplicationConflictError")
     ]
+
+
+def test_failed_enrolment_leaves_no_unsaved_code_on_the_returned_user(verified: RevelUser) -> None:
+    """Django caches the new code on the user before the insert; the caller must not receive one that was refused."""
+    invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
+    ReferralApplication.objects.filter(pk=invite.pk).update(code="no spaces!")  # refused when the code is created
+
+    user = account_service.confirm_email_change(account_service.create_email_change_token(verified, NEW_EMAIL))
+
+    assert user.email == NEW_EMAIL
+    assert not ReferralCode.objects.exists()
+    assert not hasattr(user, "referral_code")
+
+
+@pytest.mark.parametrize("was_verified", [True, False])
+def test_failed_referral_mail_does_not_stop_the_undo_link(
+    django_user_model: type[RevelUser],
+    _mute_email: MagicMock,
+    django_capture_on_commit_callbacks: t.Any,
+    was_verified: bool,
+) -> None:
+    """The old address gets its undo link also when the queue refuses the referral mail."""
+    user = django_user_model.objects.create_user(username=EMAIL, email=EMAIL, password="x", email_verified=was_verified)
+    invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
+
+    def refuse_referral_mail(kind: str, *args: t.Any, **kwargs: t.Any) -> None:
+        if kind == "referral_enrolled":
+            raise ConnectionError("queue down")
+
+    _mute_email.side_effect = refuse_referral_mail
+    with django_capture_on_commit_callbacks(execute=True):
+        _change_email(user)
+
+    assert _enrolled(invite, user)
+    sent = [(c.args[0], c.args[1]) for c in _mute_email.call_args_list]
+    assert (AccountEmail.CHANGE_COMPLETED_OLD, EMAIL) in sent
+    assert (AccountEmail.CHANGE_COMPLETED_NEW, NEW_EMAIL) in sent
 
 
 @pytest.fixture

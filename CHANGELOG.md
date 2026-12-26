@@ -9,6 +9,19 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- `GET /events/calendar` and the MCP tool `list_public_calendar` accept `search`, the same text search as in the event list (#1614).
+
+### Fixed
+
+- A new event and tier pair that is twice in one series pass request creates one link and no longer answers 400 (#1660).
+- A verified account that changes its email gets the referral code of an approved invite for the new address (#1468).
+  - A person who already has a referral code, active or disabled, keeps it as it is.
+- The check that refuses the platform's own hosts as custom domains also works for internationalized domain names (#1944).
+- The demo, test and performance seeds send no operator webhook events (#1985, #2018).
+- The demo seeds clear `paused_by_tier_delete` when they resume the sales of a ticket tier (#1974).
+
 ## [3.34.0] - 2026-12-26
 
 ### Added
@@ -18,7 +31,6 @@ Release authors: a release that the previous release's code cannot run against n
   - The sale, the RSVP and the check-in go through as usual, and staff decide.
   - For a person the organization does not know, `holder_banned` uses only a blacklist entry with their email.
   - The rule for unknown persons also applies to offline payment confirmations.
-- `GET /events/calendar` and the MCP tool `list_public_calendar` accept `search`, the same text search as in the event list (#1614).
 
 ### Changed
 
@@ -71,12 +83,6 @@ Release authors: a release that the previous release's code cannot run against n
 - The submissions list and the email verification and email change answers return the profile picture URLs of the user.
 - The ticket checkout, guest confirmation and event status answers return the event thumbnail URLs.
 - The event series follow answers return the series thumbnail URLs.
-- A new event and tier pair that is twice in one series pass request creates one link and no longer answers 400 (#1660).
-- A verified account that changes its email gets the referral code of an approved invite for the new address (#1468).
-  - A person who already has a referral code, active or disabled, keeps it as it is.
-- The check that refuses the platform's own hosts as custom domains also works for internationalized domain names (#1944).
-- The demo, test and performance seeds send no operator webhook events (#1985, #2018).
-- The demo seeds clear `paused_by_tier_delete` when they resume the sales of a ticket tier (#1974).
 
 ## [3.33.0] - 2026-12-25
 
