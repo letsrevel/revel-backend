@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardMarkup
 from asgiref.sync import async_to_sync
 from celery import Task, shared_task
 
+from common.exception_logging import error_summary
 from notifications.enums import DeliveryStatus
 from telegram import utils
 from telegram.models import TelegramUser
@@ -35,7 +36,7 @@ def _execute_callback(callback_data: dict[str, t.Any], error_occurred: bool, err
     try:
         module_path = callback_data.get("module")
         function_name = callback_data.get("function")
-        kwargs = callback_data.get("kwargs", {})
+        kwargs = dict(callback_data.get("kwargs", {}))  # a copy: a failure below logs ``callback_data``
 
         if not module_path or not function_name:
             logger.error("Invalid callback_data: missing module or function", callback_data=callback_data)
@@ -74,7 +75,7 @@ def _execute_callback(callback_data: dict[str, t.Any], error_occurred: bool, err
         logger.error(
             "telegram_callback_failed",
             callback_data=callback_data,
-            error=str(callback_error),
+            error=error_summary(callback_error),
         )
 
 
@@ -137,6 +138,7 @@ def send_message_task(
             error_message = "User is deactivated"
         else:
             error_message = str(e)
+            logger.warning("telegram_send_forbidden", delivery_id=delivery_id, error=error_summary(e))
     except TelegramRetryAfter as e:
         logger.warning(f"Telegram API rate limit exceeded. Retrying in {e.retry_after} seconds.")
         raise self.retry(exc=e, countdown=e.retry_after)
@@ -145,7 +147,7 @@ def send_message_task(
         error_occurred = True
         error_message = str(e)
         unexpected_exception = e
-        logger.error(f"Error sending message to Telegram ID {telegram_id}: {e}")
+        logger.error(f"Error sending message to Telegram ID {telegram_id}", error=error_summary(e))
     else:
         logger.info("telegram_message_sent", telegram_id=telegram_id, delivery_id=delivery_id)
 

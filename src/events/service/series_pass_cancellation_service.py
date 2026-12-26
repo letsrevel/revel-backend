@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from events.models import (
     HeldSeriesPass,
     Payment,
@@ -141,7 +142,7 @@ def _expire_stripe_session(held_pass: HeldSeriesPass) -> None:
             "series_pass_session_expire_failed",
             held_pass_id=str(held_pass.id),
             stripe_session_id=held_pass.stripe_session_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
 
 

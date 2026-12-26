@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -342,12 +343,14 @@ def migrate_plan_subscribers(
             result["migrated"] += 1
         except Exception as exc:  # noqa: BLE001 — caught for per-sub reporting
             result["failed"] += 1
-            result["errors"].append({"sub_id": str(sub.id), "reason": str(exc)})
+            # No exception text: the line below logs the result, and Celery logs what the task returns.
+            reason = error_summary(exc)
+            result["errors"].append({"sub_id": str(sub.id), "reason": reason})
             logger.error(
                 "migrate_plan_subscribers_failed_one",
                 plan_id=str(plan.pk),
                 subscription_id=str(sub.pk),
-                error=str(exc),
+                error=reason,
             )
 
     logger.info(

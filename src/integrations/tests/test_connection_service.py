@@ -1,6 +1,9 @@
 """Connect flow against the FakeProvider: start, complete, multi-account, disconnect, revoke."""
 
+from unittest.mock import patch
+
 import pytest
+from structlog.testing import capture_logs
 
 from accounts.models import RevelUser
 from events.models import Organization
@@ -123,6 +126,24 @@ def test_webhook_failure_does_not_block_connection(
     assert conn.status == PlatformConnection.Status.ACTIVE
     assert conn.webhook_remote_id == ""
     assert conn.last_error is not None and conn.last_error["code"] == "webhook_registration_failed"
+
+
+def test_provider_failures_log_the_code_and_not_the_provider_text(
+    organization: Organization, organization_owner_user: RevelUser, fake_provider: FakeProvider
+) -> None:
+    error = ProviderError(IntegrationErrorCode.PROVIDER_REJECTED, "bad url quoted-input-value")
+    fake_provider.fail_webhook = error
+    start = connection_service.begin_connect(organization, organization_owner_user, "fake")
+    with capture_logs() as logs:
+        connection_service.complete_connect(start.state, code="c10")
+        with patch.object(connection_service, "revoke_remote", side_effect=error):
+            connection_service.disconnect(organization, "fake")
+    failures = [log for log in logs if log["log_level"] == "warning"]
+    assert [log["event"] for log in failures] == [
+        "integration_webhook_registration_failed",
+        "integration_disconnect_provider_error",
+    ]
+    assert {log["error"] for log in failures} == {"ProviderError code=provider_rejected"}
 
 
 def test_disconnect_unregisters_webhook_and_revokes(

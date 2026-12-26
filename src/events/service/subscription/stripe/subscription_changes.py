@@ -12,6 +12,7 @@ import structlog
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
+from common.exception_logging import error_summary
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -29,6 +30,10 @@ from events.service.subscription.stripe.plan_change import (
 
 # The logger name of the module before the split, so the log names stay the same.
 logger = structlog.get_logger("events.service.subscription.stripe.checkout")
+
+
+class BillingPeriodMismatchError(ValueError):
+    """The current Price and the Price of the plan have different billing periods. Failure logs show this name."""
 
 
 # ---- Plan changes (Phase 3) -------------------------------------------------
@@ -52,7 +57,7 @@ def fetch_price_cadence(price_id: str, organization: Organization) -> tuple[str,
             "subscription_stripe_target_price_retrieve_failed",
             organization_id=str(organization.pk),
             target_price_id=price_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
     return recurring_cadence(price)
@@ -113,7 +118,7 @@ def update_subscription_price(
     else:
         plan_cadence = cadence_of(target_price_id, org)
     if current_cadence is None or current_cadence != plan_cadence:
-        raise ValueError(
+        raise BillingPeriodMismatchError(
             f"Billing period differs (current Price {current_cadence}, plan Price {plan_cadence}): not migrated. "
             "Move the subscriber to a plan with a matching billing period."
         )
@@ -129,7 +134,7 @@ def update_subscription_price(
             "subscription_stripe_price_swap_failed",
             subscription_id=str(subscription.pk),
             target_price_id=target_price_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
     return True
@@ -169,7 +174,7 @@ def pause_online_subscription(subscription: MembershipSubscription) -> Membershi
         logger.error(
             "subscription_stripe_pause_failed",
             subscription_id=str(subscription.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -203,7 +208,7 @@ def resume_online_subscription(subscription: MembershipSubscription) -> Membersh
         logger.error(
             "subscription_stripe_resume_failed",
             subscription_id=str(subscription.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 

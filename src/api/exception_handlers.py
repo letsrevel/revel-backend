@@ -130,17 +130,19 @@ def handle_django_validation_error(request: HttpRequest, exc: Exception | t.Type
     validation_error = t.cast(ValidationError, exc)
     if hasattr(validation_error, "error_dict"):
         error_dict = {k: [ee for e in v for ee in e] for k, v in validation_error.error_dict.items()}
+        codes = {k: [e.code for e in v] for k, v in validation_error.error_dict.items()}
     else:
         # String/list-form ValidationErrors carry only ``error_list`` (no
         # ``error_dict``); group their messages under the non-field key so this
         # last-resort handler never raises on a valid ValidationError shape.
         error_dict = {NON_FIELD_ERRORS: list(validation_error.messages)}
+        codes = {NON_FIELD_ERRORS: [e.code for e in validation_error.error_list]}
     logger.warning(
         "validation_error",
         method=request.method,
         path=request.path,
         user_id=str(request.user.id) if getattr(request, "user", None) and hasattr(request.user, "id") else None,
-        errors=error_dict,
+        errors=codes,  # not the messages: they can quote the input
     )
     return Response(status=400, data={"errors": error_dict})
 

@@ -12,6 +12,7 @@ import typing as t
 import structlog
 from PIL import Image, ImageDraw, ImageFont
 
+from common.exception_logging import error_summary
 from wallet.apple.formatting import get_gradient_rgb
 
 logger = structlog.get_logger(__name__)
@@ -166,7 +167,7 @@ def resize_image(image_data: bytes, size: tuple[int, int]) -> bytes:
         img.save(buffer, format="PNG")
         return buffer.getvalue()
     except Exception as e:
-        logger.warning("image_resize_failed", error=str(e))
+        logger.warning("image_resize_failed", error=error_summary(e))
         return generate_colored_icon(size, (100, 100, 100))
 
 

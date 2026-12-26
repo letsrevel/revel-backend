@@ -22,6 +22,7 @@ from ninja.errors import HttpError
 from stripe.checkout import Session
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from common.service.stripe_config import configure_stripe
 from events.models import DiscountCode, Event, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
 from events.service import discount_code_service
@@ -209,7 +210,7 @@ def expire_stripe_sessions_best_effort(session_ids: list[str], stripe_account_id
         try:
             Session.expire(session_id, **expire_kwargs)
         except stripe.error.StripeError as exc:
-            logger.warning("pending_checkout_session_expire_failed", session_id=session_id, error=str(exc))
+            logger.warning("pending_checkout_session_expire_failed", session_id=session_id, error=error_summary(exc))
 
 
 def is_unfinished_checkout(status: str, expires_at: datetime, session_id: str | None, now: datetime) -> bool:

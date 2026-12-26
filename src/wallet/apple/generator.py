@@ -23,6 +23,7 @@ from django.utils import translation
 from django.utils.translation import gettext as _
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from events.compliance import TicketComplianceField
 from events.compliance.enforcement import ticket_fields
 from events.models import HeldSeriesPass, OrganizationMember, Ticket
@@ -177,7 +178,7 @@ class ApplePassGenerator:
         except ApplePassSignerError:
             raise
         except Exception as e:
-            logger.error("pass_generation_failed", ticket_id=str(ticket.id), error=str(e))
+            logger.error("pass_generation_failed", ticket_id=str(ticket.id), error=error_summary(e))
             raise ApplePassGeneratorError(f"Failed to generate pass: {e}")
 
     def generate_series_pass(self, held_pass: HeldSeriesPass) -> bytes:
@@ -216,7 +217,7 @@ class ApplePassGenerator:
         except ApplePassSignerError:
             raise
         except Exception as e:
-            logger.error("series_pass_generation_failed", held_pass_id=str(held_pass.id), error=str(e))
+            logger.error("series_pass_generation_failed", held_pass_id=str(held_pass.id), error=error_summary(e))
             raise ApplePassGeneratorError(f"Failed to generate pass: {e}")
 
     def generate_membership_pass(self, member: OrganizationMember) -> bytes:
@@ -235,7 +236,7 @@ class ApplePassGenerator:
         except ApplePassSignerError:
             raise
         except Exception as e:
-            logger.error("membership_pass_generation_failed", member_id=str(member.id), error=str(e))
+            logger.error("membership_pass_generation_failed", member_id=str(member.id), error=error_summary(e))
             raise ApplePassGeneratorError(f"Failed to generate pass: {e}")
 
     def _build_membership_pass_data(self, member: OrganizationMember) -> MembershipPassData:

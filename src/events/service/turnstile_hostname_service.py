@@ -21,6 +21,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 
+from common.exception_logging import error_summary
 from events.exceptions import CloudflareAPIError
 from events.models import OrganizationDomain
 from events.service import cloudflare_turnstile
@@ -96,7 +97,7 @@ def reconcile_widget_hostnames() -> ReconcileResult:
         if changed:
             cloudflare_turnstile.set_widget_domains(widget, desired)
     except CloudflareAPIError as exc:
-        logger.error("turnstile_hostnames_sync_failed", detail=str(exc), status_code=exc.status_code)
+        logger.error("turnstile_hostnames_sync_failed", error=error_summary(exc), status_code=exc.status_code)
         _alert_once(API_ERROR_ALERT, str(exc))
         return ReconcileResult(status="error", overflow=0)
     cache.delete(f"turnstile_hostnames_alert:{API_ERROR_ALERT}")

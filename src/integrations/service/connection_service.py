@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from events.models import Organization, pending_integration_disconnects
 from integrations import registry
 from integrations.enums import IntegrationErrorCode
@@ -113,7 +114,7 @@ def _register_webhook(conn: PlatformConnection, provider: ListingProvider) -> No
         )
         conn.save(update_fields=["webhook_remote_id", "updated_at"])
     except ProviderError as e:
-        logger.warning("integration_webhook_registration_failed", provider=provider.key, error=e.provider_message)
+        logger.warning("integration_webhook_registration_failed", provider=provider.key, error=error_summary(e))
         conn.record_error(
             IntegrationErrorCode.WEBHOOK_REGISTRATION_FAILED,
             str(_("Live updates could not be enabled; counts will refresh periodically.")),
@@ -228,7 +229,7 @@ def disconnect(organization: Organization, provider_key: str) -> None:
     try:
         revoke_remote(provider, conn.token(), conn.webhook_remote_id)
     except ProviderError as e:  # a dead token must not block cleanup
-        logger.warning("integration_disconnect_provider_error", provider=provider_key, error=e.provider_message)
+        logger.warning("integration_disconnect_provider_error", provider=provider_key, error=error_summary(e))
     conn.delete()
     logger.info("integration_disconnected", provider=provider_key, organization_id=str(organization.id))
 

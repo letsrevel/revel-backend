@@ -15,6 +15,8 @@ import jwt
 import structlog
 from django.conf import settings
 
+from common.exception_logging import error_summary
+
 logger = structlog.get_logger(__name__)
 
 SAVE_URL_BASE = "https://pay.google.com/gp/v/save/"
@@ -39,7 +41,7 @@ def _load_service_account(path: str) -> tuple[str, str]:
             data = json.load(f)
         return data["client_email"], data["private_key"]
     except (OSError, KeyError, ValueError) as e:
-        logger.error("google_wallet_sa_key_load_failed", path=path, error=str(e))
+        logger.error("google_wallet_sa_key_load_failed", path=path, error=error_summary(e))
         raise GooglePassSignerError(f"Cannot load Google Wallet service account key: {e}")
 
 

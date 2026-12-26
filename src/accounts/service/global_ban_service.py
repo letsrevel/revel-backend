@@ -477,5 +477,5 @@ def process_domain_ban(ban: GlobalBan) -> int:
     for owner in list(inactive_owners):
         _deactivate_apps_owned_by(owner)
 
-    logger.info("domain_ban_processed", ban_id=str(ban.id), domain=domain, deactivated_count=count)
+    logger.info("domain_ban_processed", ban_id=str(ban.id), deactivated_count=count)
     return count

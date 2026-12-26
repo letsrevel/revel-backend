@@ -13,6 +13,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from markdownify import markdownify
 
+from common.exception_logging import error_summary
 from common.sanitizers import sanitize_html
 from events.models import Event, Organization, TicketTier
 from events.suppression import suppress_default_tier_creation
@@ -245,7 +246,7 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                 try:
                     tier = _tier_from_remote(event, tc, fallback_currency=remote.currency, pause=pause)
                 except ValidationError as e:
-                    logger.warning("integration_import_tier_skipped", remote_id=tc.remote_id, error=str(e))
+                    logger.warning("integration_import_tier_skipped", remote_id=tc.remote_id, error=error_summary(e))
                     report.append(
                         SyncReportEntry(
                             scope="tier",

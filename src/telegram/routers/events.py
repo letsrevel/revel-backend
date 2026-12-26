@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Message
 from asgiref.sync import sync_to_async
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary, traceback_without_text
 from events.models import (
     Event,
     EventInvitationRequest,
@@ -130,8 +131,12 @@ async def cb_handle_request_invitation(callback: CallbackQuery, user: RevelUser,
             f"You'll be notified when they respond."
         )
     except Exception as e:
-        logger.exception(
-            "failed_to_create_invitation_request", event_id=str(event.id), user_id=str(user.id), error=str(e)
+        logger.error(
+            "failed_to_create_invitation_request",
+            event_id=str(event.id),
+            user_id=str(user.id),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         await callback.message.answer("❌ Sorry, something went wrong. Please try again later.")
 
@@ -165,7 +170,13 @@ async def cb_handle_become_member(callback: CallbackQuery, user: RevelUser, tg_u
             "Complete your profile on Revel, then try again."
         )
     except Exception as e:
-        logger.exception("failed_to_create_membership_request", org_id=str(org_id), user_id=str(user.id), error=str(e))
+        logger.error(
+            "failed_to_create_membership_request",
+            org_id=str(org_id),
+            user_id=str(user.id),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
+        )
         await callback.message.answer("❌ Sorry, something went wrong. Please try again later.")
 
 
@@ -246,7 +257,13 @@ async def cb_handle_join_waitlist(callback: CallbackQuery, user: RevelUser, tg_u
             )
         await callback.answer()
     except Exception as e:
-        logger.exception("failed_to_join_waitlist", event_id=str(event_id), user_id=str(user.id), error=str(e))
+        logger.error(
+            "failed_to_join_waitlist",
+            event_id=str(event_id),
+            user_id=str(user.id),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
+        )
         await callback.message.answer("❌ Sorry, something went wrong. Please try again later.")
         await callback.answer()
 
@@ -274,11 +291,12 @@ async def cb_handle_invitation_request_accept(
             parse_mode="HTML",
         )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "failed_to_accept_invitation_request",
             request_id=str(checked_entity.pk),
             user_id=str(user.id),
-            error=str(e),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         await callback.answer("❌ Sorry, something went wrong. Please try again later.", show_alert=True)
 
@@ -306,11 +324,12 @@ async def cb_handle_invitation_request_reject(
             parse_mode="HTML",
         )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "failed_to_reject_invitation_request",
             request_id=str(checked_entity.pk),
             user_id=str(user.id),
-            error=str(e),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         await callback.answer("❌ Sorry, something went wrong. Please try again later.", show_alert=True)
 
@@ -338,11 +357,12 @@ async def cb_handle_whitelist_request_approve(
             parse_mode="HTML",
         )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "failed_to_approve_whitelist_request",
             request_id=str(checked_entity.pk),
             user_id=str(user.id),
-            error=str(e),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         await callback.answer("❌ Sorry, something went wrong. Please try again later.", show_alert=True)
 
@@ -370,10 +390,11 @@ async def cb_handle_whitelist_request_reject(
             parse_mode="HTML",
         )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "failed_to_reject_whitelist_request",
             request_id=str(checked_entity.pk),
             user_id=str(user.id),
-            error=str(e),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         await callback.answer("❌ Sorry, something went wrong. Please try again later.", show_alert=True)

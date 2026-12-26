@@ -7,6 +7,7 @@ import structlog
 from django.conf import settings
 from django.utils import timezone, translation
 
+from common.exception_logging import error_summary, traceback_without_text
 from common.fields import render_markdown
 from notifications.enums import DeliveryChannel, DeliveryStatus
 from notifications.models import Notification, NotificationDelivery
@@ -51,12 +52,16 @@ def update_delivery_status(delivery_id: str, status: str, error_message: str | N
             "telegram_delivery_status_updated",
             delivery_id=delivery_id,
             status=status,
-            error=error_message,
         )
     except NotificationDelivery.DoesNotExist:
         logger.error("delivery_not_found_for_callback", delivery_id=delivery_id)
     except Exception as e:
-        logger.exception("delivery_status_update_failed", delivery_id=delivery_id, error=str(e), exc_info=True)
+        logger.error(
+            "delivery_status_update_failed",
+            delivery_id=delivery_id,
+            error=error_summary(e),
+            exception=traceback_without_text(e),
+        )
 
 
 class TelegramChannel(NotificationChannel):
@@ -208,12 +213,13 @@ class TelegramChannel(NotificationChannel):
             delivery.error_message = traceback.format_exc()
             delivery.save(update_fields=["status", "error_message", "retry_count", "attempted_at", "updated_at"])
 
-            logger.exception(
+            logger.error(
                 "telegram_notification_dispatch_failed",
                 notification_id=str(notification.id),
                 notification_type=notification.notification_type,
                 user_id=str(notification.user.id),
-                error=str(e),
+                error=error_summary(e),
+                exception=traceback_without_text(e),
             )
 
             return False
@@ -284,7 +290,7 @@ class TelegramChannel(NotificationChannel):
                 "telegram_template_render_failed",
                 notification_id=str(notification.id),
                 notification_type=notification.notification_type,
-                error=str(e),
+                error=error_summary(e),
             )
             # Use notification.body as fallback - render markdown to HTML
             fallback_html = render_markdown(drop_gfm_tilde_escape(notification.body or ""))

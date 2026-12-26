@@ -7,6 +7,7 @@ from unittest import mock
 from unittest.mock import patch
 
 import pytest
+import structlog
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -332,7 +333,7 @@ class TestMigratePlanSubscribers:
         def fake_retrieve(stripe_id: str, **kw: t.Any) -> dict[str, t.Any]:
             call_count["n"] += 1
             if call_count["n"] == 1:
-                raise Exception("simulated Stripe failure")
+                raise RuntimeError("simulated Stripe failure")
             return {
                 "id": stripe_id,
                 "items": {
@@ -351,13 +352,18 @@ class TestMigratePlanSubscribers:
                 side_effect=fake_retrieve,
             ),
             patch("events.service.subscription.stripe.checkout.stripe.Subscription.modify") as mock_modify,
+            structlog.testing.capture_logs() as logs,
         ):
             mock_modify.return_value = {"id": "sub_test_x", "status": "active"}
             result = subscription_plans.migrate_plan_subscribers(online_plan_g2, initiated_by=organization_owner_user)
 
         assert result["failed"] == 1
         assert result["migrated"] == 1
-        assert len(result["errors"]) == 1
+        # The result is logged here and by Celery, so it names the error and does not quote it.
+        assert [error["reason"] for error in result["errors"]] == ["RuntimeError"]
+        done = next(log for log in logs if log["event"] == "migrate_plan_subscribers_done")
+        assert done["errors"] == result["errors"]
+        assert "simulated Stripe failure" not in str(logs)
 
     def test_cross_interval_subscriber_reported_as_failed_not_swapped(
         self,
@@ -401,8 +407,7 @@ class TestMigratePlanSubscribers:
         mock_modify.assert_not_called()
         assert result["failed"] == 1
         assert result["migrated"] == 0
-        assert result["errors"] == [{"sub_id": str(sub.id), "reason": mock.ANY}]
-        assert "not migrated" in result["errors"][0]["reason"]
+        assert result["errors"] == [{"sub_id": str(sub.id), "reason": "BillingPeriodMismatchError"}]
 
     def test_old_price_resolved_from_last_succeeded_payment(
         self,

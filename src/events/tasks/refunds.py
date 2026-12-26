@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 
+from common.exception_logging import error_summary
 from events.exceptions import NothingToRefundError, RefundInsufficientBalanceError, StripeRefundFailed
 from events.models import Event, Payment, Refund, Ticket
 from events.models.ticket import CancellationSource
@@ -83,15 +84,16 @@ def refund_late_payment(payment_id: str) -> None:
         marked_at = Payment.objects.filter(pk=payment_id).values_list("updated_at", flat=True).first()
         still_retrying = marked_at is not None and timezone.now() - marked_at < LATE_PAYMENT_TRANSIENT_GIVE_UP
         if isinstance(exc.__cause__, _TRANSIENT_STRIPE_ERRORS) and still_retrying:
-            logger.warning("late_payment_refund_retry_later", payment_id=payment_id, error=str(exc))
+            logger.warning("late_payment_refund_retry_later", payment_id=payment_id, error=error_summary(exc))
             return
-        _record_late_payment_failure(payment_id, str(exc) or exc.__class__.__name__)
+        _record_late_payment_failure(payment_id, str(exc) or exc.__class__.__name__, error_summary(exc))
 
 
-def _record_late_payment_failure(payment_id: str, reason: str) -> None:
+def _record_late_payment_failure(payment_id: str, reason: str, summary: str) -> None:
     """Record a failed late-payment refund, unless another attempt moved the payment on meanwhile.
 
     The failed attempt released the Payment lock, so the marker is read again under a new lock.
+    ``reason`` is stored on the refund; ``summary`` goes to the log.
     """
     with transaction.atomic():
         payment = (
@@ -100,7 +102,7 @@ def _record_late_payment_failure(payment_id: str, reason: str) -> None:
             .first()
         )
         if payment is None or payment.refunds.exclude(status=Refund.RefundStatus.FAILED).exists():
-            logger.info("late_payment_refund_failure_superseded", payment_id=payment_id, error=reason)
+            logger.info("late_payment_refund_failure_superseded", payment_id=payment_id, error=summary)
             return
         Refund.objects.create(
             payment=payment,
@@ -114,7 +116,7 @@ def _record_late_payment_failure(payment_id: str, reason: str) -> None:
         Payment.objects.filter(pk=payment.pk).update(
             refund_status=Payment.RefundStatus.FAILED, refund_failure_reason=reason
         )
-    logger.error("late_payment_refund_failed", payment_id=payment_id, error=reason)
+    logger.error("late_payment_refund_failed", payment_id=payment_id, error=summary)
 
 
 # Bounded backoff for a transient Stripe error: 1, 2, 4, 8, 16 and 32 minutes (about one hour in total).
@@ -158,9 +160,13 @@ def refund_orphaned_checkout_session(
             logger.info("orphaned_checkout_refund_already_refunded", **ids)
             return
         if isinstance(exc, _TRANSIENT_STRIPE_ERRORS) and self.request.retries < ORPHANED_CHECKOUT_REFUND_MAX_RETRIES:
-            logger.warning("orphaned_checkout_refund_retry", attempt=self.request.retries + 1, error=str(exc), **ids)
+            logger.warning(
+                "orphaned_checkout_refund_retry", attempt=self.request.retries + 1, error=error_summary(exc), **ids
+            )
             raise self.retry(exc=exc, countdown=_ORPHANED_CHECKOUT_REFUND_BACKOFF_SECONDS * 2**self.request.retries)
-        logger.error("orphaned_checkout_refund_failed", code=getattr(exc, "code", None), error=str(exc), **ids)
+        logger.error(
+            "orphaned_checkout_refund_failed", code=getattr(exc, "code", None), error=error_summary(exc), **ids
+        )
         return
     status = refund.status
     if status in ("failed", "canceled"):

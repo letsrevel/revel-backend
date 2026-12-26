@@ -13,6 +13,7 @@ import structlog
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
+from common.exception_logging import error_summary
 from common.service.stripe_config import configure_stripe
 from events.models import MembershipSubscriptionPlan, Organization
 from events.service.subscription.stripe.payloads import stripe_account_kwargs, stripe_interval
@@ -101,7 +102,7 @@ def ensure_stripe_price(plan: MembershipSubscriptionPlan) -> MembershipSubscript
         logger.error(
             "subscription_stripe_price_sync_failed",
             plan_id=str(plan.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Could not sync the plan with Stripe. Please try again later."))) from exc
 

@@ -233,7 +233,7 @@ class TestRefundLatePaymentTask:
             source=Refund.Source.LATE_PAYMENT,
         )
 
-        _record_late_payment_failure(str(cancelled_ticket_payment.pk), "stale failure")
+        _record_late_payment_failure(str(cancelled_ticket_payment.pk), "stale failure", "StripeRefundFailed")
 
         assert not Refund.objects.filter(payment=cancelled_ticket_payment, status=Refund.RefundStatus.FAILED).exists()
         assert Payment.objects.get(pk=cancelled_ticket_payment.pk).refund_status == Payment.RefundStatus.PENDING

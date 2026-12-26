@@ -17,6 +17,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
+from common.exception_logging import error_summary
 from common.service.stripe_config import configure_stripe
 from events.models import (
     MembershipSubscription,
@@ -95,14 +96,14 @@ def release_online_schedule(subscription: MembershipSubscription) -> None:
             "subscription_schedule_release_already_done",
             subscription_id=str(subscription.pk),
             schedule_id=subscription.stripe_schedule_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
     except stripe.error.StripeError as exc:
         logger.error(
             "subscription_schedule_release_failed",
             subscription_id=str(subscription.pk),
             schedule_id=subscription.stripe_schedule_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -160,7 +161,7 @@ def resolve_refused_cancel(
             subscription_id=str(subscription.pk),
             stripe_subscription_id=subscription.stripe_subscription_id,
             reason=reason,
-            error=str(exc),
+            error=error_summary(exc),
         )
         return False
 
@@ -178,7 +179,7 @@ def resolve_refused_cancel(
                 subscription_id=str(subscription.pk),
                 stripe_subscription_id=subscription.stripe_subscription_id,
                 reason=reason,
-                error=str(retry_exc),
+                error=error_summary(retry_exc),
             )
             return False
     except stripe.error.StripeError, HttpError:
@@ -247,7 +248,7 @@ def _upgrade_online_subscription(
             "subscription_stripe_upgrade_failed",
             subscription_id=str(subscription.pk),
             new_plan_id=str(new_plan.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -292,7 +293,7 @@ def _downgrade_online_subscription(
             "subscription_stripe_downgrade_failed",
             subscription_id=str(subscription.pk),
             new_plan_id=str(new_plan.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -338,13 +339,13 @@ def _downgrade_online_subscription(
                 subscription_id=str(subscription.pk),
                 new_plan_id=str(new_plan.pk),
                 schedule_id=str(schedule.id),
-                error=str(release_exc),
+                error=error_summary(release_exc),
             )
         logger.error(
             "subscription_stripe_downgrade_failed",
             subscription_id=str(subscription.pk),
             new_plan_id=str(new_plan.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         if isinstance(exc, HttpError):
             raise

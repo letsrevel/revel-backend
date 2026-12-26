@@ -15,6 +15,8 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from PIL import Image, ImageOps
 
+from common.exception_logging import error_summary, traceback_without_text
+
 from .config import ModelThumbnailConfig, ThumbnailSpec
 from .files import delete_unreferenced_files, lock_image_paths
 
@@ -194,14 +196,13 @@ def generate_and_save_thumbnails(
                 height=spec.max_height,
             )
         except Exception as e:
-            error_msg = str(e)
-            result.failures[spec.field_name] = error_msg
+            result.failures[spec.field_name] = str(e)
             logger.error(
                 "thumbnail_generation_failed",
                 original=original_path,
                 field=spec.field_name,
-                error=error_msg,
-                exc_info=True,
+                error=error_summary(e),
+                exception=traceback_without_text(e),
             )
 
     return result

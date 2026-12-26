@@ -14,6 +14,7 @@ from django.utils.translation import gettext as _
 
 from accounts.exceptions import TurnstileFailedError
 from common.client_ip import get_client_ip
+from common.exception_logging import error_summary
 
 logger = structlog.get_logger(__name__)
 
@@ -62,7 +63,7 @@ def verify_turnstile(token: str | None, remote_ip: str) -> None:
         response = httpx.post(SITEVERIFY_URL, data=data, timeout=_TIMEOUT)
         result = response.json() if response.is_success else {}
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("turnstile_unavailable", error=str(exc))
+        logger.warning("turnstile_unavailable", error=error_summary(exc))
         return
     if response.is_server_error or not isinstance(result, dict):
         logger.warning("turnstile_unavailable", status_code=response.status_code)

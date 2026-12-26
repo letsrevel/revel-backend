@@ -6,6 +6,7 @@ import structlog
 from django.db import transaction
 from django.dispatch import receiver
 
+from common.exception_logging import error_summary, traceback_without_text
 from notifications.enums import ERASED_ACCOUNT_EMAIL_TYPES
 from notifications.service.dispatcher import create_notification
 from notifications.signals import notification_requested
@@ -71,13 +72,12 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
     except Exception as e:
         # CRITICAL: Never let notification errors crash endpoints/signals
         user = kwargs.get("user")
-        logger.exception(
+        logger.error(
             "notification_request_failed",
             notification_type=kwargs.get("notification_type"),
             user_id=str(uid) if user and (uid := getattr(user, "id", None)) is not None else None,
             sender=sender.__name__ if hasattr(sender, "__name__") else str(sender),
             context_keys=sorted(map(str, ctx)) if isinstance(ctx := kwargs.get("context"), dict) else None,
-            error=str(e),
-            error_type=type(e).__name__,
-            exc_info=True,
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )

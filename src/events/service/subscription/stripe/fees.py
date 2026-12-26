@@ -17,6 +17,7 @@ import stripe
 import structlog
 from django.conf import settings
 
+from common.exception_logging import error_summary
 from common.models import SiteSettings
 from common.service.stripe_config import configure_stripe
 from common.service.vat_utils import b2b_vat_context
@@ -130,7 +131,7 @@ def resync_subscription_application_fees(org: Organization, *, sleep_seconds: fl
                 "subscription_fee_resync_failed",
                 subscription_id=str(subscription.pk),
                 org_id=str(org.pk),
-                error=str(exc),
+                error=error_summary(exc),
             )
             continue
         counters["updated"] += 1

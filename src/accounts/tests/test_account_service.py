@@ -9,6 +9,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from ninja.errors import HttpError
+from structlog.testing import capture_logs
 
 from accounts import schema
 from accounts.exceptions import LinkTokenError, LinkTokenErrorCode
@@ -698,3 +699,17 @@ def test_reset_password_conversion_clears_guest_notification_defaults(guest_user
 
     guest_user.notification_preferences.refresh_from_db()
     assert guest_user.notification_preferences.notification_type_settings == get_default_notification_type_settings()
+
+
+def test_token_of_another_shape_is_logged_without_its_content() -> None:
+    """The pydantic error quotes the payload, so the log keeps only its type (#1650)."""
+    token = create_token(
+        {"type": "email_verification", "email": "quoted-input-value", "aud": settings.JWT_AUDIENCE},
+        settings.SECRET_KEY,
+        settings.JWT_ALGORITHM,
+    )
+    with capture_logs() as logs, pytest.raises(LinkTokenError):
+        account_service.verify_email(token)
+    (entry,) = [log for log in logs if log["event"] == "token_validation_failed"]
+    assert entry["error"] == "ValidationError"
+    assert "quoted-input-value" not in str(entry)

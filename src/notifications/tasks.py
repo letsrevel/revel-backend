@@ -11,6 +11,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
 from django.utils import timezone, translation
 
+from common.exception_logging import error_summary, traceback_without_text
 from common.utils import render_plain_text
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
 from notifications.models import Notification, NotificationDelivery, NotificationPreference
@@ -69,11 +70,12 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
             user_language=user_language,
         )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "notification_render_failed",
             notification_id=notification_id,
             notification_type=notification.notification_type,
-            error=str(e),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         # Continue even if rendering fails - channels can use context directly
 
@@ -183,10 +185,11 @@ def dispatch_notifications_batch(notification_ids: list[str]) -> dict[str, t.Any
             processed += 1
         except Exception as e:
             failed_ids.append(notification_id)
-            logger.exception(
+            logger.error(
                 "batch_dispatch_item_failed",
                 notification_id=notification_id,
-                error=str(e),
+                error=error_summary(e),
+                exception=traceback_without_text(e),
             )
 
     logger.info(
@@ -255,11 +258,12 @@ def deliver_to_channel(self: t.Any, delivery_id: str) -> dict[str, t.Any]:
         # Refresh delivery object to get updated retry_count from channel's deliver() method
         delivery.refresh_from_db()
 
-        logger.exception(
+        logger.error(
             "delivery_exception",
             delivery_id=delivery_id,
             channel=delivery.channel,
-            error=str(e),
+            error=error_summary(e),
+            exception=traceback_without_text(e),
             retry_count=delivery.retry_count,
         )
 

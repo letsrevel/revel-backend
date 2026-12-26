@@ -16,6 +16,8 @@ from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from common.exception_logging import error_summary
+
 from .config import THUMBNAIL_CONFIGS
 
 logger = structlog.get_logger(__name__)
@@ -38,7 +40,7 @@ def delete_thumbnails_for_paths(paths: list[str]) -> None:
             logger.error(
                 "thumbnail_delete_failed",
                 path=path,
-                error=str(e),
+                error=error_summary(e),
             )
 
 

@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
+from common.exception_logging import error_summary
 from events.models import Event, TicketTier
 from integrations import registry
 from integrations.models import EventLink, PlatformConnection
@@ -56,7 +57,7 @@ def schedule_auto_push(event_id: UUID) -> int:
             # Fail open: the cache backend raises on connection failures (see the CACHES
             # comment in revel/settings/base.py). A save must never break because of it —
             # skip scheduling this time; the organizer can push manually and the next save retries.
-            logger.warning("integration_auto_sync_cache_unavailable", link_id=str(link.id), error=str(e))
+            logger.warning("integration_auto_sync_cache_unavailable", link_id=str(link.id), error=error_summary(e))
             continue
         if not added:
             continue
