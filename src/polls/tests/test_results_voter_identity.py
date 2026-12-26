@@ -82,11 +82,16 @@ def test_member_gets_name_without_email(
     assert _voter_entries(member_client, poll) == [(str(voter.id), "Bob Voter", None)] * 4
 
 
-def test_member_gets_null_name_for_voter_without_name(
-    member_client: Client, organization: Organization, revel_user_factory: t.Any
+@pytest.mark.parametrize("preferred_name", ["", "NoName@Example.com"])
+def test_member_gets_null_name_for_voter_without_real_name(
+    member_client: Client, organization: Organization, revel_user_factory: t.Any, preferred_name: str
 ) -> None:
     voter = revel_user_factory(
-        username="noname@example.com", email="noname@example.com", first_name="", last_name="", preferred_name=""
+        username="noname@example.com",
+        email="noname@example.com",
+        first_name="",
+        last_name="",
+        preferred_name=preferred_name,
     )
     poll = _named_poll(organization, voter)
     assert _voter_entries(member_client, poll) == [(str(voter.id), None, None)] * 4

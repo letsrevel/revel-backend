@@ -26,13 +26,13 @@ from questionnaires.models import FreeTextAnswer, MultipleChoiceAnswer, Question
 def _voter_identity(voter: RevelUser, *, with_email: bool) -> PollVoterSchema:
     """Build the identity of a voter.
 
-    Without ``with_email`` the email is ``None``, and so is the display name of a voter who has no name:
-    ``get_display_name`` then returns the username, which is an email address.
+    Without ``with_email`` the email is ``None``, and so is a display name that is an email address
+    (``get_display_name`` returns the username, an email address, for a voter who has no name).
     """
     display_name = voter.get_display_name()
     if with_email:
         return PollVoterSchema(user_id=voter.id, user_display_name=display_name, user_email=voter.email)
-    return PollVoterSchema(user_id=voter.id, user_display_name=None if display_name == voter.username else display_name)
+    return PollVoterSchema(user_id=voter.id, user_display_name=None if "@" in display_name else display_name)
 
 
 def compute_poll_results(

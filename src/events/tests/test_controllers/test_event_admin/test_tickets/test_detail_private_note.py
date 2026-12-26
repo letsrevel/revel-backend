@@ -107,11 +107,12 @@ def test_note_adds_no_queries(organization_owner_client: Client, event: Event, t
     assert len(with_note) == len(without)
 
 
-def test_staff_permission_checks_cost_two_queries(
+def test_staff_permission_checks_cost_three_queries(
     organization_owner_client: Client, event: Event, ticket: Ticket, organization_staff_user: RevelUser
 ) -> None:
-    """Non-owner staff pay two staff-row reads over the owner (who short-circuits both): the route
-    permission and the ``check_in_attendees`` gate for the note. The note itself is a subquery."""
+    """Non-owner staff pay three staff-row reads over the owner (who short-circuits them): the route
+    permission, the ``check_in_attendees`` gate for the note and the ``manage_members`` gate for the
+    phone number. The note itself is a subquery."""
     url = reverse("api:get_ticket", kwargs={"event_id": event.pk, "ticket_id": ticket.pk})
     _noted(event, ticket)
     staff = _staff_client(event, organization_staff_user, check_in_attendees=True)
@@ -119,4 +120,4 @@ def test_staff_permission_checks_cost_two_queries(
         assert organization_owner_client.get(url).status_code == 200
     with CaptureQueriesContext(connection) as staff_queries:
         assert staff.get(url).status_code == 200
-    assert len(staff_queries) - len(owner_queries) == 2
+    assert len(staff_queries) - len(owner_queries) == 3

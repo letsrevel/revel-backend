@@ -8,6 +8,7 @@ from uuid import UUID
 from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_validator
 
+from accounts.models import RevelUser
 from accounts.schema import MemberUserSchema
 from common.authentication import request_uses_app_token
 from common.schema import OffsetBoundedDatetime
@@ -30,6 +31,7 @@ from events.utils.subscription_payment import is_never_paid_offline, payment_due
 
 from .mixins import get_image_field_url
 from .organization import MembershipTierSchema
+from .staff_view_user import member_view_user
 from .subscription_plan import MemberPlanSchema, PlanSchema, PublicPlanSchema
 from .ticket import Currencies
 
@@ -683,12 +685,9 @@ class OrganizationMemberSchema(Schema):
     private_note: str | None = None
 
     @staticmethod
-    def resolve_user(obj: OrganizationMember) -> MemberUserSchema:
-        """The member's profile; the phone number only when the controller set ``phone_visible``."""
-        user = MemberUserSchema.from_orm(obj.user)
-        if getattr(obj, "phone_visible", False):
-            return user
-        return user.model_copy(update={"phone_number": None})
+    def resolve_user(obj: OrganizationMember, context: t.Any) -> RevelUser:
+        """The member's account; the phone number needs ``manage_members``."""
+        return member_view_user(obj.user, context, obj.organization_id)
 
     @staticmethod
     def resolve_private_note(obj: OrganizationMember) -> str | None:

@@ -1076,7 +1076,9 @@ A new admin route that nests `MemberUserSchema`, `MinimalRevelUserSchema` or `Bl
 until it is classified. Add it to `HOLDER_PROFILE_OPERATIONS` only when its subject acted toward
 the organization (member, applicant, waitlist, pass holder...). When the row can be
 staff-originated (box office, staff RSVP, invitation), return `StaffViewUserSchema` instead and
-annotate the queryset with `annotate_holder_known` (one query for the list; see ADR-0020). The
+annotate the queryset with `annotate_holder_known` (one query for the list; see ADR-0020). A phone
+number needs `manage_members` in every staff view. It is `null` by default: give the account through
+`member_view_user` (`MemberUserSchema`), or pass `include_phone=viewer_sees_phone(...)` (`StaffViewUserSchema`). The
 same predicate gates staff actions on an account (`require_known_holder`). A blacklist entry never
 creates an `OrganizationMember` row for a non-member, so code that must exclude banned people checks
 `get_hard_blacklisted_user_ids` / `check_user_hard_blacklisted` as well as `banned_memberships()`.

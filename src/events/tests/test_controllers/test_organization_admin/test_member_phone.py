@@ -16,10 +16,11 @@ PHONE = "+436601234567"
 
 @pytest.fixture
 def member_with_phone(organization: Organization, member_user: RevelUser) -> RevelUser:
-    """A member of the organization who has a phone number."""
+    """A member of the organization who has a phone number and a picture."""
     member_user.phone_number = PHONE
     member_user.first_name = "Robin"
-    member_user.save(update_fields=["phone_number", "first_name"])
+    member_user.profile_picture = "protected/profile-pictures/robin/pic.png"
+    member_user.save(update_fields=["phone_number", "first_name", "profile_picture"])
     OrganizationMember.objects.create(organization=organization, user=member_user)
     return member_user
 
@@ -47,6 +48,7 @@ def test_staff_without_permission_gets_null_phone(
         assert user["phone_number"] is None
         assert user["email"] == member_with_phone.email
         assert user["first_name"] == "Robin"
+        assert user["profile_picture_url"]
 
 
 def test_staff_with_permission_gets_phone(
@@ -58,6 +60,7 @@ def test_staff_with_permission_gets_phone(
     _allow_manage_members(staff_member)
     for user in _member_users(organization_staff_client, organization, member_with_phone):
         assert user["phone_number"] == PHONE
+        assert user["profile_picture_url"]
 
 
 def test_owner_gets_phone(
@@ -78,6 +81,20 @@ def test_update_returns_phone(
     )
     assert response.status_code == 200, response.content
     assert response.json()["user"]["phone_number"] == PHONE
+
+
+def test_staff_list_returns_phone(
+    organization_owner_client: Client,
+    organization: Organization,
+    organization_staff_user: RevelUser,
+    staff_member: OrganizationStaff,
+) -> None:
+    """The staff list needs ``manage_members`` itself, so its phone numbers are always there."""
+    organization_staff_user.phone_number = PHONE
+    organization_staff_user.save(update_fields=["phone_number"])
+    response = organization_owner_client.get(reverse("api:list_organization_staff", kwargs={"slug": organization.slug}))
+    assert response.status_code == 200, response.content
+    assert [row["user"]["phone_number"] for row in response.json()["results"]] == [PHONE]
 
 
 @pytest.mark.parametrize(("client_fixture", "status"), [("nonmember_client", 404), ("client", 401)])

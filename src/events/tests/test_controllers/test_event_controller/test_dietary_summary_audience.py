@@ -28,7 +28,8 @@ def _ticket(event: Event, user: RevelUser, status: Ticket.TicketStatus) -> Ticke
 
 @pytest.fixture
 def dietary_event(event: Event, revel_user_factory: RevelUserFactory) -> Event:
-    """``event`` with one attendee who has a public and a private entry of each kind."""
+    """``event`` with one attendee who has a public and a private entry of each kind, and one YES RSVP."""
+    EventRSVP.objects.create(event=event, user=revel_user_factory(), status=EventRSVP.RsvpStatus.YES)
     attendee = revel_user_factory()
     _ticket(event, attendee, Ticket.TicketStatus.ACTIVE)
     for food, note, is_public in (("Peanuts", "public note", True), ("Gluten", "private note", False)):
@@ -42,7 +43,7 @@ def dietary_event(event: Event, revel_user_factory: RevelUserFactory) -> Event:
     for name, comment, is_public in (("Vegan", "public comment", True), ("Vegetarian", "private comment", False)):
         UserDietaryPreference.objects.create(
             user=attendee,
-            preference=DietaryPreference.objects.get(name=name),
+            preference=DietaryPreference.objects.get_or_create(name=name)[0],
             comment=comment,
             is_public=is_public,
         )
@@ -97,10 +98,17 @@ def test_waitlist_and_invitation_see_nothing(
     assert _summary(nonmember_client, dietary_event) == NOTHING
 
 
+@pytest.mark.parametrize("with_ticket", [True, False])
 def test_attendee_of_another_event_sees_nothing(
-    nonmember_client: Client, nonmember_user: RevelUser, dietary_event: Event, public_event: Event
+    nonmember_client: Client, nonmember_user: RevelUser, dietary_event: Event, public_event: Event, with_ticket: bool
 ) -> None:
-    EventRSVP.objects.create(event=public_event, user=nonmember_user, status=EventRSVP.RsvpStatus.YES)
+    if with_ticket:
+        tier = TicketTier.objects.create(event=public_event, name="Other")
+        Ticket.objects.create(
+            guest_name="Guest", event=public_event, user=nonmember_user, tier=tier, status=Ticket.TicketStatus.ACTIVE
+        )
+    else:
+        EventRSVP.objects.create(event=public_event, user=nonmember_user, status=EventRSVP.RsvpStatus.YES)
     assert _summary(nonmember_client, dietary_event) == NOTHING
 
 

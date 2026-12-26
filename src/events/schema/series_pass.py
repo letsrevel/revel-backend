@@ -8,6 +8,7 @@ from django.utils import timezone
 from ninja import ModelSchema, Schema
 from pydantic import AwareDatetime, ConfigDict, Field
 
+from accounts.models import RevelUser
 from accounts.schema import MemberUserSchema
 from common.schema import OffsetBoundedDatetime, OneToOneFiftyString, StrippedString
 from events.compliance import PaymentChannelCapability
@@ -15,6 +16,7 @@ from events.models import Event, HeldSeriesPass, SeriesPass
 from events.models.ticket import TicketTier
 from events.schema.attribution import AttributionPayloadMixin
 from events.schema.checkout import BuyerBillingInfoSchema
+from events.schema.staff_view_user import member_view_user
 from events.schema.ticket import Currencies
 from events.service.event_manager.types import SeriesPassQuestionnaireEventSchema
 
@@ -291,6 +293,11 @@ class HeldSeriesPassAdminSchema(ModelSchema):
     class Meta:
         model = HeldSeriesPass
         fields = ["id", "price_paid", "created_at", "holder_name", "holder_email"]
+
+    @staticmethod
+    def resolve_user(obj: HeldSeriesPass, context: t.Any) -> RevelUser:
+        """The holder's account; the phone number needs ``manage_members``."""
+        return member_view_user(obj.user, context, obj.series_pass.event_series.organization_id)
 
     @staticmethod
     def resolve_erased(obj: HeldSeriesPass) -> bool:

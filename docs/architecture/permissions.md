@@ -159,7 +159,7 @@ A flat set of boolean flags representing individual actions:
 | `check_in_attendees` | `True` | Check in ticket holders (staff with only this flag see the private organizer note, read-only, in scan responses) |
 | `invite_to_event` | `True` | Send event invitations |
 | `edit_organization` | `False` | Edit organization settings |
-| `manage_members` | `False` | Manage members and membership requests; also gates private organizer notes, the phone numbers in the members list and exact-email user lookup |
+| `manage_members` | `False` | Manage members and membership requests; also gates private organizer notes, the phone numbers in every staff view (members, staff, tickets, series pass holders) and exact-email user lookup |
 | `manage_potluck` | `False` | Manage potluck items |
 | `create_questionnaire` | `False` | Create questionnaires |
 | `edit_questionnaire` | `False` | Edit questionnaires |
