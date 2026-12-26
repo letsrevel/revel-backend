@@ -122,10 +122,9 @@ def validate_cart_shape(groups: list[CartGroup]) -> None:
     """Reject a malformed cart before anything is locked, priced or written.
 
     The single authority for cart-*shape* validation (#846 review fix): both
-    ``BatchTicketService._validate_cart`` and the guest checkout's pre-branch
-    (``events.service.guest.handle_guest_ticket_checkout``, which must 400 a
-    malformed non-online cart *before* sending a confirmation email — see its
-    call site) run this exact function, so the two can never drift.
+    ``BatchTicketService._validate_cart`` and the guest checkout
+    (``events.service.guest.handle_guest_ticket_checkout``, which needs a well-formed
+    cart before it validates the discount code) run this exact function, so the two can never drift.
 
     Cart *shape* only — whether this buyer may take these tickets (eligibility) and
     whether there is room (capacity) are the caller's business. Every rule here is a

@@ -5,7 +5,7 @@ for RSVP and ticket operations.
 """
 
 from .enums import NextStep, ReasonCode, Reasons
-from .manager import EventManager
+from .manager import EventManager, assert_event_takes_rsvps
 from .service import EligibilityService
 from .types import EventUserEligibility, UserIsIneligibleError
 
@@ -17,4 +17,5 @@ __all__ = [
     "UserIsIneligibleError",
     "EligibilityService",
     "EventManager",
+    "assert_event_takes_rsvps",
 ]

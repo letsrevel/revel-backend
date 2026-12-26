@@ -23,6 +23,28 @@ from .service import EligibilityService
 from .types import EventUserEligibility, UserIsIneligibleError
 
 
+def assert_event_takes_rsvps(event: models.Event) -> None:
+    """Refuse an RSVP to an event that needs a ticket.
+
+    Args:
+        event: The event.
+
+    Raises:
+        UserIsIneligibleError: ``event.requires_ticket`` is true.
+    """
+    if event.requires_ticket:
+        raise UserIsIneligibleError(
+            message="You must get a ticket for this event.",
+            eligibility=EventUserEligibility(
+                allowed=False,
+                event_id=event.id,
+                next_step=NextStep.PURCHASE_TICKET,
+                reason=_(Reasons.REQUIRES_TICKET),
+                reason_code=Reasons.REQUIRES_TICKET.code,
+            ),
+        )
+
+
 class EventManager:
     """The Event Manager Class.
 
@@ -76,23 +98,11 @@ class EventManager:
             if note != stored_note:
                 raise HttpError(400, _("This event does not accept RSVP notes."))
 
-        if self.event.requires_ticket:
-            raise UserIsIneligibleError(
-                message="You must get a ticket for this event.",
-                eligibility=EventUserEligibility(
-                    allowed=False,
-                    event_id=self.event.id,
-                    next_step=NextStep.PURCHASE_TICKET,
-                    reason=_(Reasons.REQUIRES_TICKET),
-                    reason_code=Reasons.REQUIRES_TICKET.code,
-                ),
-            )
+        assert_event_takes_rsvps(self.event)
 
         # Users who already RSVP'd YES can freely change to MAYBE/NO
         # This prevents them from being "trapped" if eligibility requirements change
-        has_yes_rsvp = EventRSVP.objects.filter(
-            user=self.user, event=self.event, status=EventRSVP.RsvpStatus.YES
-        ).exists()
+        has_yes_rsvp = self.has_yes_rsvp()
         if has_yes_rsvp:
             bypass_eligibility_checks = True
 
@@ -127,6 +137,10 @@ class EventManager:
             enqueue_waitlist_processing(self.event.id)
         org_events.emit_rsvp_updated(rsvp, previous_status)
         return rsvp
+
+    def has_yes_rsvp(self) -> bool:
+        """Whether the user said yes to the event. Such a user can always change the answer."""
+        return EventRSVP.objects.filter(user=self.user, event=self.event, status=EventRSVP.RsvpStatus.YES).exists()
 
     def _claim_active_offer(self) -> None:
         """Mark the user's active waitlist offer as CLAIMED if any.

@@ -435,7 +435,10 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # pre-lock read and the lock (#1770), and the rows below are written in chunks of the locked size.
         assert_whole_groups(locked_groups)
         self.assert_ticket_names(locked_groups)
-        self.assert_per_user_limits(locked_groups)
+        # An unconfirmed guest's cart that is not online only gets a check here and goes on to the email. The caller is
+        # anonymous, so the answer must not depend on the tickets the address holds; the confirmation counts them.
+        only_a_check = self.unconfirmed_guest and locked_tiers[0].payment_method != TicketTier.PaymentMethod.ONLINE
+        self.assert_per_user_limits(locked_groups, count_held=not only_a_check)
         self._assert_event_not_cancelled()
 
         # Complimentary ticket (#1961): decided under the locks above, before pricing. The waiver wins over every

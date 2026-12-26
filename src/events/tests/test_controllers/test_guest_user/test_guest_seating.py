@@ -272,6 +272,8 @@ class TestGuestCheckoutReservedSeating:
     ) -> None:
         """Test guest checkout with multiple tickets each having their own seat."""
         # Arrange
+        guest_event_with_tickets.max_tickets_per_user = None
+        guest_event_with_tickets.save(update_fields=["max_tickets_per_user"])
         client = Client()
         url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
         payload = {

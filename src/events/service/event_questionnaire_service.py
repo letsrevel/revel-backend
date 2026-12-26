@@ -85,17 +85,12 @@ def _validate_admission_resubmission(
     """
     questionnaire = org_questionnaire.questionnaire
 
-    # Get all existing READY submissions for this user/event/questionnaire
-    existing_submissions = list(
-        EventQuestionnaireSubmission.objects.filter(
-            user=user,
-            event=event,
-            questionnaire=questionnaire,
-            submission__status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
-        )
-        .select_related("submission__evaluation")
-        .order_by("-submission__submitted_at")
-    )
+    # The same READY submissions as the gate reads, newest first: all events share them, unless the
+    # questionnaire is answered separately for each event.
+    submissions = QuestionnaireSubmission.objects.ready().filter(user=user, questionnaire=questionnaire)
+    if org_questionnaire.per_event:
+        submissions = submissions.filter(event_questionnaire__event=event)
+    existing_submissions = list(submissions.select_related("evaluation"))
 
     if not existing_submissions:
         return  # No previous submissions, allow
@@ -106,7 +101,7 @@ def _validate_admission_resubmission(
 
     # Check the latest submission's evaluation status
     latest = existing_submissions[0]
-    evaluation = getattr(latest.submission, "evaluation", None)
+    evaluation = getattr(latest, "evaluation", None)
 
     # Case 1: No evaluation yet (pending async task) or PENDING_REVIEW
     if evaluation is None or evaluation.status == QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW:
@@ -124,7 +119,7 @@ def _validate_admission_resubmission(
         decision = evaluate_retake_policy(
             questionnaire,
             # submitted_at is guaranteed to be set for READY submissions (see QuestionnaireSubmission.save())
-            last_submitted_at=t.cast("datetime", latest.submission.submitted_at),
+            last_submitted_at=t.cast("datetime", latest.submitted_at),
             attempts=len(existing_submissions),
         )
         if decision.verdict is RetakeVerdict.ATTEMPTS_EXHAUSTED:

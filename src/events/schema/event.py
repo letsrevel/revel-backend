@@ -487,3 +487,10 @@ class AttendeeSchema(ProfilePictureSchemaMixin, ModelSchema):
     class Meta:
         model = RevelUser
         fields = ["preferred_name", "pronouns", "first_name", "last_name"]
+
+    @staticmethod
+    def resolve_display_name(obj: RevelUser) -> str:
+        """The person's name. A person with no name shows as "Attendee", not as the username (an email address)."""
+        if obj.erased_at or obj.preferred_name or obj.get_full_name():
+            return obj.get_display_name()
+        return str(_("Attendee"))

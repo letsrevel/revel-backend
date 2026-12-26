@@ -414,6 +414,8 @@ class TestGuestServiceLayer:
         proxies truncate, so the buyer would get a 200 and a dead link. The guard
         must fire BEFORE the confirmation task is queued.
         """
+        guest_event_with_tickets.max_tickets_per_user = None
+        guest_event_with_tickets.save(update_fields=["max_tickets_per_user"])
         items = [schema.TicketPurchaseItem(guest_name="N" * 255) for _ in range(50)]
         group = CartGroup(tier=offline_tier, items=items)
 
@@ -465,6 +467,8 @@ class TestGuestServiceLayer:
         self, mock_send_email: Mock, guest_event_with_tickets: Event, offline_tier: TicketTier
     ) -> None:
         """A realistic multi-ticket cart stays comfortably under the token ceiling."""
+        guest_event_with_tickets.max_tickets_per_user = None
+        guest_event_with_tickets.save(update_fields=["max_tickets_per_user"])
         items = [schema.TicketPurchaseItem(guest_name=f"Guest {i}") for i in range(6)]
         group = CartGroup(tier=offline_tier, items=items)
 

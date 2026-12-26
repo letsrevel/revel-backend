@@ -22,10 +22,11 @@ from accounts.service.account_erasure import lock_account_for_checkout
 from common.keys import decode_jwt, signing_key, verification_keys
 from events import models, schema
 from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, GuestEmailConfirmationRequired
-from events.service.event_manager import EventManager
+from events.service.event_manager import EventManager, UserIsIneligibleError, assert_event_takes_rsvps
 
 if t.TYPE_CHECKING:
     from events.models import TicketAttribution
+    from events.service.attendee_vat_service import BuyerVATContext
     from events.service.batch_ticket_service.context import CartGroup
 
 logger = structlog.get_logger(__name__)
@@ -354,12 +355,16 @@ def handle_guest_rsvp(
         event_token: Invitation link carried by the request, claimed for the guest
             before eligibility is checked (see :func:`claim_invitation_link`)
 
+    A person who said yes can always change to no or maybe, also when the rules refuse everyone else. The caller
+    is anonymous, so the answer must not show who said yes: a refused "no" or "maybe" gets the same response as an
+    accepted one, but nothing is saved and no email goes out.
+
     Returns:
         Response with confirmation message
 
     Raises:
-        HttpError: If event doesn't allow guest access, doesn't accept notes but one was
-            provided, or eligibility checks fail
+        HttpError: If event doesn't allow guest access, or doesn't accept notes but one was provided
+        UserIsIneligibleError: If the event needs a ticket, or the eligibility checks refuse a "yes"
         GuestAccountExistsError: 400 with ``code`` if the email belongs to a non-guest account.
     """
     from events.tasks import send_guest_rsvp_confirmation
@@ -371,13 +376,24 @@ def handle_guest_rsvp(
     if note and not event.accept_rsvp_notes:
         raise HttpError(400, str(_("This event does not accept RSVP notes.")))
 
-    # Create or update guest user
-    user = get_or_create_guest_user(email, first_name, last_name)
-    claim_invitation_link(user, event, event_token)
+    assert_event_takes_rsvps(event)
 
-    # Check eligibility (without creating RSVP yet)
-    manager = EventManager(user, event)
-    manager.check_eligibility(raise_on_false=True)
+    response = schema.GuestActionResponseSchema(message=str(_("Please check your email to confirm your RSVP")))
+    says_yes = answer == models.EventRSVP.RsvpStatus.YES
+    try:
+        with transaction.atomic():  # a refusal keeps no guest, invitation or link use
+            user = get_or_create_guest_user(email, first_name, last_name)
+            claim_invitation_link(user, event, event_token)
+
+            # Check eligibility (without creating RSVP yet). No exception for a "yes" from an address that already
+            # said yes: the answer would show it.
+            manager = EventManager(user, event)
+            if says_yes or not manager.has_yes_rsvp():
+                manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
+    except UserIsIneligibleError:
+        if says_yes:
+            raise
+        return response
 
     # Create JWT token for confirmation (convert Status enum to string literal)
     answer_str = t.cast(t.Literal["yes", "no", "maybe"], answer.value)
@@ -386,7 +402,7 @@ def handle_guest_rsvp(
     # Send confirmation email
     transaction.on_commit(lambda: send_guest_rsvp_confirmation.delay(user.email, token, event.name))
 
-    return schema.GuestActionResponseSchema(message=str(_("Please check your email to confirm your RSVP")))
+    return response
 
 
 def _tier_label(tier: models.TicketTier) -> str:
@@ -472,24 +488,22 @@ def handle_guest_ticket_checkout(
         `checkout-session` endpoint to obtain the Stripe `checkout_url`. Their PENDING
         tickets record `unconfirmed_guest=True`.
 
+    A refused checkout saves nothing: no guest account, no invitation, no link use. Every cart runs the checks of
+    ``create_batch`` here. For a cart that is not online, the tickets the address already holds do not count here,
+    because the caller is anonymous; :func:`confirm_guest_action` counts them.
+
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), the
-            cart is malformed, tier issues, or eligibility checks fail.
+            cart is malformed or over a per-person limit, there is no room (429 sold out), a seat is
+            taken (409), tier issues, or eligibility checks fail.
         GuestAccountExistsError: 400 with ``code`` if the email belongs to a non-guest account.
         GuestCartTooLargeError: 400 with ``code`` if (non-online carts) the confirmation
             token would exceed ``_GUEST_TOKEN_MAX_CHARS``. Also raised for online carts the buyer
             zeroed, which take the same email confirmation (#1430).
         InvalidZoneSelectionError: 400 if a requested zone is unusable on its tier.
     """
-    from events.service import discount_code_service
-    from events.service.batch_ticket_service import BatchTicketService
-    from events.service.batch_ticket_service.context import assert_group_names, validate_cart_shape
-    from events.service.batch_ticket_service.eligibility import (
-        assert_cart_purchasable_by,
-        assert_event_sells_tickets,
-        assert_sale_window,
-    )
-    from events.service.seating.pick import resolve_requested_zone
+    from events.service.batch_ticket_service.context import assert_group_names
+    from events.service.batch_ticket_service.eligibility import assert_event_sells_tickets, assert_sale_window
 
     # RSVP-only first: such an event sells nothing to anyone, logged in or not.
     assert_event_sells_tickets(event)
@@ -497,17 +511,12 @@ def handle_guest_ticket_checkout(
     if not event.can_attend_without_login:
         raise HttpError(400, str(_("This event requires login to purchase tickets.")))
 
-    # Enforce the holder-name requirement HERE, before the payment-method branch: the
-    # non-online branch defers create_batch to the confirmation click, so a nameless
-    # cart would otherwise cost the buyer an email and a dead link instead of a 400.
-    # create_batch stays the authoritative gate on every path that reaches it.
+    # Enforce the holder-name requirement HERE: it needs no user, so it answers before
+    # any account is created. create_batch checks it again on the locked rows.
     assert_group_names(event, groups)
 
-    # Enforce the per-tier sale window HERE, before the payment-method branch: the
-    # any-tier TicketSalesGate below passes as long as *some* tier is on sale, and the
-    # non-online branch defers create_batch — the only other place the window is
-    # checked — to the confirmation click, so a closed-window group would otherwise
-    # cost the buyer an email and a dead link instead of a 403.
+    # Enforce the per-tier sale window HERE too, for the same reason: the any-tier
+    # TicketSalesGate below passes as long as *some* tier is on sale.
     # Residual: the window can still close between this check and the click (the token
     # lives an hour), and create_batch will then reject the confirmation.
     for group in groups:
@@ -529,6 +538,49 @@ def handle_guest_ticket_checkout(
     if billing_info and any(group.tier.payment_method == models.TicketTier.PaymentMethod.ONLINE for group in groups):
         buyer_vat_context = stripe_service.resolve_attendee_vat_for_reserve(billing_info=billing_info)
 
+    return _check_out_as_guest(
+        event,
+        groups,
+        email,
+        first_name,
+        last_name,
+        discount_code=discount_code,
+        billing_info=billing_info,
+        buyer_vat_context=buyer_vat_context,
+        guest_session=guest_session,
+        event_token=event_token,
+        attribution=attribution,
+    )
+
+
+@transaction.atomic
+def _check_out_as_guest(
+    event: models.Event,
+    groups: "list[CartGroup]",
+    email: str,
+    first_name: str,
+    last_name: str,
+    *,
+    discount_code: str | None,
+    billing_info: "schema.BuyerBillingInfoSchema | None",
+    buyer_vat_context: "BuyerVATContext | None",
+    guest_session: str | None,
+    event_token: models.EventToken | None,
+    attribution: "TicketAttribution | None",
+) -> schema.GuestCheckoutResponseSchema:
+    """The part of :func:`handle_guest_ticket_checkout` that needs the guest account.
+
+    Its own atomic block: an ``HttpError`` becomes a response inside the view, so the request transaction
+    commits. The block rolls back, and a refused checkout keeps no guest, no invitation and no link use.
+
+    Args, returns and raises: see :func:`handle_guest_ticket_checkout`.
+    """
+    from events.service import discount_code_service
+    from events.service.batch_ticket_service import BatchTicketService
+    from events.service.batch_ticket_service.context import validate_cart_shape
+    from events.service.batch_ticket_service.eligibility import assert_cart_purchasable_by
+    from events.service.seating.pick import resolve_requested_zone
+
     # Create or update guest user. Must come AFTER the gates above (#846 review
     # fix): all are answerable with no user at all, and creating a row / touching
     # the "does an account exist" check before them turns a login-required event
@@ -540,21 +592,16 @@ def handle_guest_ticket_checkout(
     manager = EventManager(user, event)
     manager.check_eligibility(raise_on_false=True)
 
-    # Enforce each tier's purchasable_by rule HERE, before the payment-method branch,
-    # for the same reason as the sale window above: the non-online branch defers
-    # create_batch — the only other place the rule runs — to the confirmation click,
-    # so an uninvited guest on an invited-only tier would otherwise get a 200, an
-    # email, and a link that 403s. Must run AFTER get_or_create_guest_user: a pending
+    # Enforce each tier's purchasable_by rule HERE, so it answers before the discount
+    # code is validated. Must run AFTER get_or_create_guest_user: a pending
     # email invitation becomes this user's EventInvitation on row creation.
     assert_cart_purchasable_by(event, user, (group.tier for group in groups))
 
     # Cart-shape validation (duplicate tier, uniform currency/payment method, PWYC
     # required-iff-PWYC and in bounds, no seat twice) — the single authority shared
     # with BatchTicketService (#846 review fix; see validate_cart_shape's docstring).
-    # Checked here too, not only inside create_batch: the non-online branch below
-    # never reaches create_batch until the confirmation click, so a malformed cart
-    # must 400 now — not after an email already promised a purchase — and this is
-    # also what proves every group agrees on the payment method the branch below reads.
+    # Checked here too, not only inside create_batch: the discount check below needs a
+    # well-formed cart.
     validate_cart_shape(groups)
 
     # Validate the discount code if provided — AFTER eligibility, mirroring the
@@ -565,57 +612,46 @@ def handle_guest_ticket_checkout(
     if discount_code:
         dc, valid_tier_ids = discount_code_service.validate_cart_discount(discount_code, event, groups, user)
 
-    # Validate the requested zone per group HERE, not only downstream: the
-    # non-online branch below defers seat assignment to the confirmation click, so
-    # an unusable zone would otherwise cost the buyer an email and a dead link
-    # instead of a 400.
+    # Validate the requested zone per group before any tier or seat is locked.
     for group in groups:
         resolve_requested_zone(group.tier, group.price_category_id)
 
-    payment_method = groups[0].tier.payment_method  # uniform — validate_cart_shape just proved it
-
-    # Branch by payment method
-    if payment_method == models.TicketTier.PaymentMethod.ONLINE:
-        # Online payment: use BatchTicketService (Stripe provides security). The tickets are stamped
-        # ``unconfirmed_guest`` (#1430): a paid guest checkout never proved the email. A cart the buyer
-        # zeroes (100% code, or PWYC plus a code) has no Stripe payment to vouch for them, so create_batch signals
-        # it BEFORE writing anything and the cart takes the free-guest email confirmation instead.
-        service = BatchTicketService(
-            event,
-            user=user,
-            groups=groups,
-            discount_code=dc,
-            discount_valid_tier_ids=valid_tier_ids,
-            guest_session=guest_session,
-            attribution=attribution,
-            unconfirmed_guest=True,
-        )
-        try:
-            result = service.create_batch(billing_info=billing_info, buyer_vat_context=buyer_vat_context)
-        except GuestEmailConfirmationRequired:
-            return _email_confirmation_response(
-                user, event, groups, discount_code=discount_code, guest_session=guest_session, attribution=attribution
-            )
-
-        # With unconfirmed_guest, create_batch returns only the reservation tuple (a free reroute raises
-        # above); the narrowing keeps that explicit instead of leaving a dead list branch (#740).
-        # ponytail: create_batch's dual return type is what invites this at every call site; a single
-        # result object carrying an optional reservation_id would make it unrepresentable (~104 call
-        # sites, mostly tests — see #740).
-        if not isinstance(result, tuple):
-            raise TypeError("an unconfirmed guest's ONLINE cart must reserve or signal, never issue tickets")
-        _tickets, reservation_id = result
-        return schema.GuestCheckoutResponseSchema(
-            message=None,
-            checkout_url=None,
-            tickets=[],
-            reservation_id=reservation_id,
-            requires_payment=True,
+    # Every payment method runs create_batch (Stripe vouches for a paid online cart). Its checks run under the locks:
+    # limits, capacity, seats and price. The tickets are stamped ``unconfirmed_guest`` (#1430): a paid guest checkout
+    # never proved the email. A cart with no Stripe payment to vouch for them (free, offline, at the door, or an online
+    # one that the buyer zeroes with a 100% code, or PWYC plus a code) makes create_batch signal it BEFORE it writes a
+    # ticket. Its block rolls back, seat holds included, and the cart takes the email confirmation.
+    service = BatchTicketService(
+        event,
+        user=user,
+        groups=groups,
+        discount_code=dc,
+        discount_valid_tier_ids=valid_tier_ids,
+        guest_session=guest_session,
+        attribution=attribution,
+        unconfirmed_guest=True,
+    )
+    try:
+        result = service.create_batch(billing_info=billing_info, buyer_vat_context=buyer_vat_context)
+    except GuestEmailConfirmationRequired:
+        return _email_confirmation_response(
+            user, event, groups, discount_code=discount_code, guest_session=guest_session, attribution=attribution
         )
 
-    # Non-online payment: require email confirmation
-    return _email_confirmation_response(
-        user, event, groups, discount_code=discount_code, guest_session=guest_session, attribution=attribution
+    # With unconfirmed_guest, create_batch returns only the reservation tuple (every other cart raises
+    # above); the narrowing keeps that explicit instead of leaving a dead list branch (#740).
+    # ponytail: create_batch's dual return type is what invites this at every call site; a single
+    # result object carrying an optional reservation_id would make it unrepresentable (~104 call
+    # sites, mostly tests — see #740).
+    if not isinstance(result, tuple):
+        raise TypeError("an unconfirmed guest's cart must reserve or signal, never issue tickets")
+    _tickets, reservation_id = result
+    return schema.GuestCheckoutResponseSchema(
+        message=None,
+        checkout_url=None,
+        tickets=[],
+        reservation_id=reservation_id,
+        requires_payment=True,
     )
 
 
@@ -631,8 +667,8 @@ def _email_confirmation_response(
     """Park a guest cart behind the emailed confirmation link and say so.
 
     Stores the cart in a JWT and queues the email on commit; no ticket, payment or code use exists
-    until :func:`confirm_guest_action` runs. Shared by the non-online branch and by an ONLINE cart
-    the buyer zeroed (#1430).
+    until :func:`confirm_guest_action` runs. Used for a cart that is not online and for an
+    ONLINE cart the buyer zeroed (#1430).
 
     Args:
         user: The guest account.

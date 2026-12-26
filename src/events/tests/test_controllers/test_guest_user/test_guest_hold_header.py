@@ -214,10 +214,10 @@ class TestHeaderOnlyFlow:
         token = _hold(Client(), guest_event_with_tickets, seats[0]).json()["guest_hold_token"]
         hold = SeatHold.objects.get(event=guest_event_with_tickets, seat=seats[0])
 
-        # Checkout binds the hold session into the emailed confirmation token only when it sees it.
-        assert _checkout(Client(), guest_event_with_tickets, tier, seats[0]).status_code == 200
-        assert _emailed_token_session(mock_send_email) is None
-        mock_send_email.reset_mock()
+        # Without the hold session the seat is someone else's: refused at the request, and no email goes out.
+        assert _checkout(Client(), guest_event_with_tickets, tier, seats[0]).status_code == 409
+        mock_send_email.assert_not_called()
+        # Checkout binds the hold session into the emailed confirmation token.
         ok = _checkout(Client(), guest_event_with_tickets, tier, seats[0], **{HEADER_KEY: token})
         assert ok.status_code == 200, ok.content
         assert _emailed_token_session(mock_send_email) == hold.guest_session
