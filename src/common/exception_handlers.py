@@ -111,7 +111,7 @@ def register_handlers(
 
 def handle_vies_unavailable(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
     """Render a VIES outage as ``{"detail": <message>, "code": <code>}`` with status 503."""
-    from common.schema import VIESUnavailableErrorSchema  # noqa: PLC0415  # schema imports models
+    from common.schema import VIESUnavailableErrorSchema  # schema imports models
 
     error = t.cast(VIESUnavailableResponseError, exc)
     return Response(
@@ -122,7 +122,7 @@ def handle_vies_unavailable(request: HttpRequest, exc: Exception | t.Type[Except
 
 def handle_precondition_failed(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
     """Render a stale ``If-Match`` as ``{"detail": <message>, "code": "precondition_failed"}`` with status 412."""
-    from common.schema import PreconditionFailedSchema  # noqa: PLC0415  # schema imports models
+    from common.schema import PreconditionFailedSchema  # schema imports models
 
     return Response(
         status=412,
@@ -143,6 +143,6 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
 
 def register() -> None:
     """Install common exception handlers on the global Ninja API (from ``CommonConfig.ready``)."""
-    from api.api import api  # noqa: PLC0415
+    from api.api import api
 
     register_handlers(api, HANDLERS)
