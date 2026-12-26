@@ -145,13 +145,17 @@ def _send_enrolled(email: str, code: ReferralCode) -> None:
         if code.revenue_share_percent is not None
         else settings.DEFAULT_REFERRAL_SHARE_PERCENT
     )
-    transaction.on_commit(
-        lambda: tasks.send_account_email.delay(
+
+    # A named closure, not a lambda: a robust on_commit logs failures via ``__qualname__``.
+    def dispatch_enrolled_email() -> None:
+        tasks.send_account_email.delay(
             tasks.AccountEmail.REFERRAL_ENROLLED,
             email,
             context={"code": code.code, "revenue_share_percent": f"{percent:.2f}"},
         )
-    )
+
+    # robust=True: a failed enqueue must not stop the callbacks after it (the undo link of an email change).
+    transaction.on_commit(dispatch_enrolled_email, robust=True)
 
 
 def _enroll(application: ReferralApplication, user: RevelUser) -> ReferralCode:
@@ -179,7 +183,7 @@ def _enroll(application: ReferralApplication, user: RevelUser) -> ReferralCode:
     application.user = user
     application.save(update_fields=["user", "updated_at"])
     _send_enrolled(user.email, code)
-    logger.info("referral_enrolled", application_id=str(application.id), user_id=str(user.id), code=code.code)
+    logger.info("referral_enrolled", application_id=str(application.id), user_id=str(user.id))
     return code
 
 
@@ -194,6 +198,10 @@ def approve(application: ReferralApplication, *, actor: RevelUser) -> ReferralAp
     The user row is locked (``email_verified`` is deliberately kept out of the filter) so a verification
     committing at the same moment is waited for: either it is seen as verified here, or it runs
     :func:`try_enroll_invitee` after this approval is committed.
+
+    # ponytail: an email change to the invited address that commits at the same moment is not waited for (the
+    # stored row does not match the filter yet), so neither side enrolls and an admin follows up. Upgrade path:
+    # an advisory lock on the lowercased address in both paths.
     """
     application = _require_pending(application)
     _mark_decided(application, ReferralApplication.Status.APPROVED, actor, None)
@@ -294,8 +302,8 @@ def enroll_on_signup(user: RevelUser) -> ReferralCode | None:
 
     Called from the ``post_save`` receiver for verified, non-guest account creation, for every
     guest-to-full-user conversion through ``convert_guest`` (password reset, OIDC login and the
-    Django admin) and when an unverified account verifies its email. Matches the exact address
-    (case-insensitive), never a normalized variant of it. Needs an open transaction.
+    Django admin), when an unverified account verifies its email, and after a confirmed email change.
+    Matches the exact address (case-insensitive), never a normalized variant of it. Needs an open transaction.
     """
     application = (
         ReferralApplication.objects.select_for_update()
@@ -326,6 +334,20 @@ def try_enroll_invitee(user: RevelUser) -> ReferralCode | None:
     try:
         with transaction.atomic():
             return enroll_on_signup(user)
-    except ReferralApplicationError, ValidationError, IntegrityError:
-        logger.exception("referral_enrollment_failed", user_id=str(user.id))
+    except (ReferralApplicationError, ValidationError, IntegrityError) as e:
+        # No traceback: the exception text can hold the email address or the referral code.
+        logger.error("referral_enrollment_failed", user_id=str(user.id), error=type(e).__name__)
+        # ``ReferralCode(user=user)`` caches the new code on the user before the insert: drop the one that was refused.
+        user._state.fields_cache.pop("referral_code", None)
         return None
+
+
+def try_enroll_after_email_change(user: RevelUser) -> ReferralCode | None:
+    """Enroll ``user`` if their new address holds an approved invite, unless they already have a referral code.
+
+    An email change must never turn a disabled code back on, which :func:`_enroll` does for an approval of the
+    account itself. Safe to call twice, and never raises (see :func:`try_enroll_invitee`).
+    """
+    if ReferralCode.objects.filter(user=user).exists():
+        return None
+    return try_enroll_invitee(user)

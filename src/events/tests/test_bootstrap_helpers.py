@@ -120,3 +120,16 @@ class TestOpenDefaultTiers:
 
         assert seeded.ticket_tiers.get().sales_paused is False
         assert before.ticket_tiers.get().sales_paused is True  # data from before the run is left alone
+
+    def test_resume_clears_the_tier_delete_marker(self, organization: Organization) -> None:
+        """A queryset update skips ``TicketTier.save``, so the resume clears the marker itself (#1974)."""
+        started = timezone.now()
+        event = Event.objects.create(
+            organization=organization, name="Seeded", start=timezone.now(), requires_ticket=True
+        )
+        event.ticket_tiers.update(paused_by_tier_delete=True)
+
+        open_default_tiers(started)
+
+        tier = event.ticket_tiers.get()
+        assert (tier.sales_paused, tier.paused_by_tier_delete) == (False, False)

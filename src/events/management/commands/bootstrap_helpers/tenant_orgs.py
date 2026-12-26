@@ -104,6 +104,7 @@ def _configure_default_tier(event: events_models.Event, **fields: t.Any) -> None
         visibility=events_models.TicketTier.Visibility.PUBLIC,
         purchasable_by=events_models.TicketTier.PurchasableBy.PUBLIC,
         sales_paused=False,  # it is renamed here, so open_default_tiers cannot find it (#1766)
+        paused_by_tier_delete=False,  # update() skips TicketTier.save, which clears it on a resume (#1974)
         **fields,
     )
 

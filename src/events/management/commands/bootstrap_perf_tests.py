@@ -28,6 +28,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from events import models as events_models
+from events.suppression import suppress_outbound_events
 from geo.models import City
 from questionnaires import models as questionnaires_models
 
@@ -55,6 +56,7 @@ class Command(BaseCommand):
             help="Delete existing perf test data before creating new data.",
         )
 
+    @suppress_outbound_events()  # outside the transaction: its commit callbacks emit events too
     def handle(self, *args: t.Any, **options: t.Any) -> None:
         """Bootstrap or reset performance test data."""
         if options["reset"]:

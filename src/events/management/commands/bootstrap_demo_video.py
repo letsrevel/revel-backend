@@ -14,6 +14,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from events.suppression import suppress_outbound_events
+
 from .demo_video_helpers import DEMO_PASSWORD, SCENARIOS, ScenarioSummary
 
 logger = structlog.get_logger(__name__)
@@ -26,6 +28,7 @@ class Command(BaseCommand):
 
     help = "Seed the five pre-arranged demo-video scenarios (idempotent, additive)."
 
+    @suppress_outbound_events()  # outside the transaction: its commit callbacks emit events too
     @transaction.atomic
     def handle(self, *args: t.Any, **options: t.Any) -> None:
         """Seed every scenario, then print the org, event, and credential summary.

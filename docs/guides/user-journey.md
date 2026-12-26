@@ -732,7 +732,9 @@ plus-tags and dots are not folded). A password signup is enrolled when its email
 Approving an application whose email belongs to an unverified account sends the invite
 instead of enrolling. The invitee verifies that account (link or password reset) instead of registering
 again, and is enrolled on verification. Guest accounts created by guest checkout are not signups: they are
-enrolled when the guest becomes a full user (password set or OIDC login). Enrollment never blocks account
+enrolled when the guest becomes a full user (password set or OIDC login). A verified account that changes its
+email is enrolled when the new address holds an approved invite. An email change does not alter an existing
+referral code, active or disabled. Enrollment never blocks account
 creation — a code taken in the meantime is logged and left for the admin.
 
 ### Payout Documents

@@ -108,8 +108,8 @@ def add_tier_links(
 
     Returns:
         The newly-created ``SeriesPassTierLink`` instances, in input order.
-        Excludes any input pair that was already linked with the same tier
-        (idempotent no-op).
+        Excludes any input pair that was already linked with the same tier,
+        before the call or earlier in ``links`` (idempotent no-op).
 
     Raises:
         SeriesPassCoverageError: If any requested event id doesn't exist, any
@@ -145,6 +145,7 @@ def add_tier_links(
         tier_link = SeriesPassTierLink(series_pass=series_pass, event_id=link["event_id"], tier_id=link["tier_id"])
         tier_link.save()  # TimeStampedModel.save() already full_cleans.
         created.append(tier_link)
+        existing_tier_by_event_id[tier_link.event_id] = tier_link.tier_id  # a repeat in the same request is a no-op too
     if materialize and created:
         event_ids = [str(link.event_id) for link in created]
         # robust=True: a failed enqueue does not fail the request; reconcile_series_pass_tickets issues the tickets.

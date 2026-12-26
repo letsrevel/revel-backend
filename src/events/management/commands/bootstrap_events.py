@@ -12,6 +12,8 @@ import structlog
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from events.suppression import suppress_outbound_events
+
 from .bootstrap_helpers import (
     BootstrapState,
     attach_cover_art,
@@ -50,6 +52,7 @@ class Command(BaseCommand):
 
     help = "Bootstrap comprehensive example data for events, organizations, and questionnaires."
 
+    @suppress_outbound_events()  # seed data must not notify an operator webhook destination
     def handle(self, *args: t.Any, **options: t.Any) -> None:  # pragma: no cover
         """Bootstrap example data."""
         logger.info("Starting bootstrap process...")

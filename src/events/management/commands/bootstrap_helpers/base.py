@@ -56,4 +56,4 @@ def open_default_tiers(since: datetime.datetime) -> None:
     """
     events_models.TicketTier.objects.filter(
         name=events_models.DEFAULT_TICKET_TIER_NAME, event__created_at__gte=since, sales_paused=True
-    ).update(sales_paused=False)
+    ).update(sales_paused=False, paused_by_tier_delete=False)  # update() skips TicketTier.save (#1974)

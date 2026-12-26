@@ -243,3 +243,14 @@ def test_revoke_org_has_its_own_host_and_no_events(command: Command) -> None:
     org = Organization.objects.get(slug=tenant_orgs.TENANT_REVOKE_ORG_SLUG)
     assert org.custom_domain == "revoke.localhost"
     assert not org.events.exists()
+
+
+def test_configured_default_tier_has_no_tier_delete_marker(command: Command) -> None:
+    """A queryset update skips ``TicketTier.save``, so the resume clears the marker itself (#1974)."""
+    event = Event.objects.create(organization=command.org, name="Seeded", start=timezone.now(), requires_ticket=True)
+    event.ticket_tiers.update(paused_by_tier_delete=True)
+
+    tenant_orgs._configure_default_tier(event)
+
+    tier = event.ticket_tiers.get()
+    assert (tier.sales_paused, tier.paused_by_tier_delete) == (False, False)

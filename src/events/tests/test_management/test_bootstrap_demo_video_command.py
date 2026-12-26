@@ -23,6 +23,7 @@ from events.models import (
     TicketTier,
 )
 from questionnaires.models import QuestionnaireEvaluation, QuestionnaireSubmission
+from webhooks.models import OutboundEvent
 
 pytestmark = pytest.mark.django_db
 
@@ -229,3 +230,15 @@ class TestBootstrapDemoVideo:
             _run()
 
         assert not Organization.objects.filter(slug__in=DEMO_ORG_SLUGS).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_emits_no_webhook_events(settings: t.Any) -> None:
+    """Real commits: ``user.registered`` is emitted by a commit callback, which must run inside the suppression."""
+    settings.DEMO_MODE = True
+    settings.WEBHOOKS_ORG_ENABLED = True
+
+    _run()
+
+    assert Organization.objects.filter(slug__in=DEMO_ORG_SLUGS).count() == len(DEMO_ORG_SLUGS)
+    assert set(OutboundEvent.objects.values_list("type", flat=True)) == set()

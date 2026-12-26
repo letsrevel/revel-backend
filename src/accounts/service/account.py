@@ -788,6 +788,9 @@ def confirm_email_change(token: str) -> RevelUser:
             str(_("This email change link is no longer valid. Please request a new one.")),
         )
 
+    # A verified account does not pass the "becomes verified" receiver, so the invite of the new address is taken here.
+    referral_application_service.try_enroll_after_email_change(user)
+
     _change_completed_context = {"old_email": old_email, "new_email": new_email, "language": user.language}
     _revert_hours = str(int(settings.EMAIL_CHANGE_REVERT_LIFETIME.total_seconds() // 3600))
     transaction.on_commit(
