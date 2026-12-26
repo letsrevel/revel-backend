@@ -194,6 +194,10 @@ def approve(application: ReferralApplication, *, actor: RevelUser) -> ReferralAp
     The user row is locked (``email_verified`` is deliberately kept out of the filter) so a verification
     committing at the same moment is waited for: either it is seen as verified here, or it runs
     :func:`try_enroll_invitee` after this approval is committed.
+
+    # ponytail: an email change to the invited address that commits at the same moment is not waited for (the
+    # stored row does not match the filter yet), so neither side enrolls and an admin follows up. Upgrade path:
+    # an advisory lock on the lowercased address in both paths.
     """
     application = _require_pending(application)
     _mark_decided(application, ReferralApplication.Status.APPROVED, actor, None)

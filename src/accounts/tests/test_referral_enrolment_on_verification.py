@@ -1,7 +1,7 @@
 """An approved referral invitee is enrolled when their account becomes verified, whichever path does it."""
 
 import typing as t
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -106,13 +106,19 @@ def test_email_change_confirm_on_a_verified_account_enrols_once(
         _application(EMAIL, old_status, "old-code")
     invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
 
-    with django_capture_on_commit_callbacks(execute=True):
+    with (
+        patch.object(referral_application_service, "logger") as log,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         _change_email(verified)
         assert referral_application_service.try_enroll_after_email_change(verified) is None  # idempotent
 
     assert _enrolled(invite, verified)
     assert ReferralCode.objects.count() == 1
-    assert [call.args[0] for call in _mute_email.call_args_list].count("referral_enrolled") == 1
+    assert log.method_calls == [
+        call.info("referral_enrolled", application_id=str(invite.id), user_id=str(verified.id))  # not the code
+    ]
+    assert [c.args[0] for c in _mute_email.call_args_list].count("referral_enrolled") == 1
 
 
 @pytest.mark.parametrize(
@@ -162,21 +168,22 @@ def test_email_change_leaves_an_existing_code_as_it_is(
 
 
 def test_failed_enrolment_does_not_undo_the_email_change(
-    verified: RevelUser, django_user_model: type[RevelUser], caplog: pytest.LogCaptureFixture
+    verified: RevelUser, django_user_model: type[RevelUser]
 ) -> None:
-    """The desired code was taken since the approval: the email changes, and the log holds no email or code."""
+    """The desired code was taken since the approval: the email changes. The log holds ids only, no traceback."""
     invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
     owner = django_user_model.objects.create_user(username="o@example.com", email="o@example.com", password="x")
     ReferralCode.objects.create(user=owner, code="invited")
 
-    _change_email(verified)
+    with patch.object(referral_application_service, "logger") as log:
+        _change_email(verified)
 
     invite.refresh_from_db()
     assert invite.user_id is None
     assert not ReferralCode.objects.filter(user=verified).exists()
-    [record] = [r for r in caplog.records if "referral_enrollment_failed" in r.getMessage()]
-    assert record.exc_info is None
-    assert NEW_EMAIL not in record.getMessage() and "invited" not in record.getMessage()
+    assert log.method_calls == [
+        call.error("referral_enrollment_failed", user_id=str(verified.id), error="ReferralApplicationConflictError")
+    ]
 
 
 @pytest.fixture
