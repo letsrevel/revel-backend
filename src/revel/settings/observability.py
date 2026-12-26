@@ -70,7 +70,10 @@ def _mask_emails(text: str) -> str:
                 start = t.cast(re.Match[str], _EMAIL_GLUE.match(text, start, at.start())).end()
         left_limit = at.end()
         if start == at.start():
-            continue  # no local part: a handle such as "@revel_bot"
+            # No local part: a handle such as "@revel_bot". But in "%40@x.com" the encoded at sign is the local part.
+            if at[0].startswith("%") and next_at and _EMAIL_LOCAL.fullmatch(text, at.end(), next_at.start()):
+                chain_start = start
+            continue
         domain = _EMAIL_DOMAIN.match(text, at.end())
         if domain is None:
             # "jane%40@x.com": only local-part characters up to the next at sign, so the address continues there.

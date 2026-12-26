@@ -17,8 +17,10 @@ one-line settings edit:
    WARNING (dropped); django-ninja-extra's access logger is also ``django.request``.
 """
 
+import itertools
 import json
 import logging
+import re
 import sys
 import time
 import typing as t
@@ -228,10 +230,25 @@ def test_scrub_pii_masks_rare_and_encoded_forms(address: str) -> None:
         ("jane%40x.y@", "[EMAIL]@"),
         ("jane%40.x@example.com is taken", "[EMAIL] is taken"),
         ("/tickets/jane@x.com?next=/a", "/tickets/[EMAIL]?next=/a"),
+        ("%40@example.com is taken", "[EMAIL] is taken"),
+        ("%2540%40example.com", "[EMAIL]"),
+        ("%40jane@example.com", "[EMAIL]"),
+        ("a@x.com%40@example.com", "[EMAIL][EMAIL]"),
+        ("%40revel_bot", "%40revel_bot"),
+        ("%40revel_bot or jane@x.com", "%40revel_bot or [EMAIL]"),
     ],
 )
 def test_scrub_pii_finds_the_ends_of_an_address(chain: str, expected: str) -> None:
     assert scrub_pii(None, "info", {"event": "x", "detail": chain})["detail"] == expected
+
+
+def test_scrub_pii_masks_all_that_the_previous_pattern_masked() -> None:
+    """In every short mix of address parts, the first pattern of the mask finds no address that is left."""
+    previous = re.compile(r"(?<![\w.+'%-])[\w.+'%-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
+    parts = ["%40", "%2540", "@", "jane", "x.com", ".", "-", "!", "=", "/", " "]
+    texts = ["".join(mix) for size in range(1, 5) for mix in itertools.product(parts, repeat=size)]
+    masked = {text: scrub_pii(None, "info", {"event": "x", "detail": text})["detail"] for text in texts}
+    assert {text: result for text, result in masked.items() if previous.search(result)} == {}
 
 
 @pytest.mark.parametrize(
