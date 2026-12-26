@@ -357,7 +357,8 @@ def handle_guest_rsvp(
 
     A person who said yes can always change to no or maybe, also when the rules refuse everyone else. The caller
     is anonymous, so the answer must not show who said yes: a refused "no" or "maybe" gets the same response as an
-    accepted one, but nothing is saved and no email goes out.
+    accepted one, but nothing is saved and no email goes out. The invitation link is claimed only when the rules
+    accept the answer, for every address: the email to a person who said yes does not need it.
 
     Returns:
         Response with confirmation message
@@ -385,15 +386,16 @@ def handle_guest_rsvp(
             user = get_or_create_guest_user(email, first_name, last_name)
             claim_invitation_link(user, event, event_token)
 
-            # Check eligibility (without creating RSVP yet). No exception for a "yes" from an address that already
-            # said yes: the answer would show it.
+            # Check eligibility (without creating RSVP yet), for every address alike.
             manager = EventManager(user, event)
-            if says_yes or not manager.has_yes_rsvp():
-                manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
+            manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
     except UserIsIneligibleError:
+        # The exception for a person who said yes comes after the rollback, so the link use never depends on it.
+        # No exception for a new "yes": the answer would show it.
         if says_yes:
             raise
-        return response
+        if not manager.has_yes_rsvp():
+            return response
 
     # Create JWT token for confirmation (convert Status enum to string literal)
     answer_str = t.cast(t.Literal["yes", "no", "maybe"], answer.value)

@@ -278,3 +278,56 @@ def test_pending_review_blocks_submit_through_other_event(
 
     response = _submit(nonmember_client, event_b, shared_oq)
     _assert_refused(response, nonmember_user, "You have a submission pending evaluation.", 1)
+
+
+def _newer_draft(oq: OrganizationQuestionnaire, user: RevelUser) -> None:
+    """Save a draft after the last submission."""
+    QuestionnaireSubmission.objects.create(
+        questionnaire=oq.questionnaire,
+        user=user,
+        status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.DRAFT,
+    )
+
+
+def test_newer_draft_keeps_the_approval(
+    nonmember_client: Client,
+    nonmember_user: RevelUser,
+    event_a: Event,
+    event_b: Event,
+    shared_oq: OrganizationQuestionnaire,
+) -> None:
+    """An approval through one event admits to the other, also when the user saved a draft later."""
+    _past_submission(shared_oq, nonmember_user, event_a, Status.APPROVED)
+    _newer_draft(shared_oq, nonmember_user)
+
+    response = _rsvp(nonmember_client, event_b)
+
+    assert response.status_code == 200, response.content
+    assert EventRSVP.objects.filter(user=nonmember_user, event=event_b, status="yes").exists()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason_code"),
+    [(Status.APPROVED, "questionnaire_missing"), (Status.REJECTED, "questionnaire_failed")],
+    ids=["expired-approval", "rejection"],
+)
+def test_newer_draft_does_not_replace_the_newest_decision(
+    nonmember_client: Client,
+    nonmember_user: RevelUser,
+    event_a: Event,
+    event_b: Event,
+    shared_oq: OrganizationQuestionnaire,
+    status: QuestionnaireEvaluation.QuestionnaireEvaluationStatus,
+    reason_code: str,
+) -> None:
+    """An expired approval or a rejection decides for the other event as it does without a draft."""
+    OrganizationQuestionnaire.objects.filter(pk=shared_oq.pk).update(max_submission_age=timedelta(days=1))
+    submission = _past_submission(shared_oq, nonmember_user, event_a, status, age=timedelta(days=3))
+    QuestionnaireEvaluation.objects.filter(submission=submission).update(updated_at=timezone.now() - timedelta(days=2))
+    _newer_draft(shared_oq, nonmember_user)
+
+    response = _rsvp(nonmember_client, event_b)
+
+    assert response.status_code == 400, response.content
+    assert response.json()["reason_code"] == reason_code
+    assert not EventRSVP.objects.filter(user=nonmember_user).exists()
