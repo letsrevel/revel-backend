@@ -27,6 +27,7 @@ from events.service.guest import get_or_create_guest_user
 from events.service.holder_visibility import is_known_holder, require_known_holder
 from events.service.seating import holds as holds_service
 from events.service.seating.pricing import TicketPrice, build_batch_pricing, should_stamp_price_paid
+from events.service.ways_in import assert_staff_can_issue
 from webhooks.service import org_events
 
 _GUEST_NAME_MAX = 255  # TicketPurchaseItem.guest_name
@@ -151,8 +152,9 @@ def sell(
         The created ACTIVE ticket.
 
     Raises:
-        HttpError: 400 if the event is RSVP-only or the tier sells group tickets; on capacity (429/400), seat
-            conflicts (400/409), or a door sale of a seat whose category the tier does not price (400).
+        HttpError: 400 if the event is RSVP-only, cancelled or finished, or the tier sells group tickets; on
+            capacity (429/400), seat conflicts (400/409), or a door sale of a seat whose category the tier
+            does not price (400).
     """
     assert_event_sells_tickets(event)
     service = BatchTicketService(event, tier, recipient)
@@ -163,10 +165,14 @@ def sell(
     # Read under the lock: a size change commits only with no sale, and the passed instance may be stale.
     if locked_tier.people_per_ticket > 1:
         raise HttpError(400, str(_("Group tickets cannot be sold at the box office.")))
+    # Always, also without a capacity: a cancel waits for this lock. NO KEY, because a seat override that waits
+    # for our seat takes KEY SHARE on the event at its commit.
+    locked_event = get_object_or_404(Event.objects.select_for_update(no_key=True), pk=event.pk)
+    assert_staff_can_issue(locked_event)
     service.assert_tier_capacity(locked_tier, 1)
     service.assert_event_capacity(1)
 
-    seat = _lock_seat_for_sale(event, seat_id, recipient)
+    seat = _lock_seat_for_sale(locked_event, seat_id, recipient)
 
     if not guest_name:
         typed = f"{first_name} {last_name}".strip()

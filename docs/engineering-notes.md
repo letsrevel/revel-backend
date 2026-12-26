@@ -429,7 +429,7 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
 (the custom-domain, contact and membership services) still lock `Organization` with a plain `FOR UPDATE`.
 
 - Recurrence (`recurrence_service.generate_series_events`, `cancel_occurrence`) locks the series, then the template
-  (`duplicate_event`) or an occurrence.
+  (`duplicate_event`) or an occurrence. `cancel_occurrence` reads the status of the occurrence under that lock.
 - Org visibility (#1882, `events/service/org_visibility.py`). A path that can make an event need a more visible
   organization takes `lock_organization` (`FOR NO KEY UPDATE`) first, then its series and event locks, then checks
   under the event lock. The request alone decides whether the lock is needed: `update_status` to OPEN or CLOSED
@@ -447,6 +447,12 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
   locking that row after the event would invert this order. `EventSeries.Meta.ordering` joins the organization, so a
   series lock without `of=("self",)` also locks the organization row in the same scan; every series lock uses
   `of=("self",)`.
+- Tickets and RSVPs that staff give out (`events/service/ways_in.py`) check the event under its row lock, so a cancel
+  either commits first and is seen, or waits. `box_office.sell` takes the event `FOR NO KEY UPDATE` after the tier
+  and before the seat, also for an event without a capacity. `rsvp_admin_service.upsert_rsvp` and `update_rsvp` take
+  it first; `update_rsvp` then reads the RSVP again. The mode matters: `apply_overrides` holds seats and takes
+  `FOR KEY SHARE` on the event at its commit. For an event with a capacity, `assert_event_capacity` still takes
+  `FOR UPDATE` after that.
 - A series delete (`EventSeries.delete`) locks the series, then its events, and only then updates the series' unique
   `template_event`/`recurrence_rule` columns (that `UPDATE` takes `FOR UPDATE`). An organization delete locks the
   organization, then its series, then its events.

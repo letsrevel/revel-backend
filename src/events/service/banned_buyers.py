@@ -5,12 +5,14 @@ from uuid import UUID
 
 from django.db import transaction
 
-from events.models import HeldSeriesPass, Organization, Payment, Ticket
+from events.models import EventRSVP, HeldSeriesPass, Organization, Payment, Ticket
+from events.service.blacklist_service import is_email_hard_blacklisted
+from events.service.holder_visibility import is_known_holder
 from events.service.pending_checkout import expire_stripe_sessions_best_effort
 from events.utils.visibility import is_shut_out, shut_out_user_ids
 from notifications.signals.payment import send_banned_buyer_paid
 
-_Holding = t.TypeVar("_Holding", Ticket, HeldSeriesPass)
+_Holding = t.TypeVar("_Holding", Ticket, HeldSeriesPass, EventRSVP)
 
 
 def queue_checkout_expiry(organization_id: UUID) -> None:
@@ -66,6 +68,13 @@ def alert_staff_if_banned(payments: list[Payment], tickets_by_id: dict[t.Any, Ti
 
 
 def with_holder_banned(obj: _Holding, organization: Organization) -> _Holding:
-    """Set ``obj.holder_banned``: whether the holder is shut out of ``organization``. For staff responses only."""
-    obj.holder_banned = is_shut_out(obj.user, organization)  # type: ignore[attr-defined]  # a response-only attribute
+    """Set ``obj.holder_banned``: whether the holder is shut out of ``organization``. For staff responses only.
+
+    For a holder the organization does not know (``known_holder_q``) only a blacklist entry with the account's email
+    counts, because staff see only that email (ADR-0020). Enforcement always uses ``is_shut_out``.
+    """
+    holder = obj.user
+    obj.holder_banned = is_shut_out(holder, organization) and (  # type: ignore[attr-defined]  # response-only
+        is_known_holder(organization, holder) or is_email_hard_blacklisted(organization, holder.email)
+    )
     return obj

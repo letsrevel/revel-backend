@@ -219,6 +219,14 @@ restrictions, per-user ticket caps, and sales-window timing — because a staff 
 selling at the door is making a judgment call a script shouldn't second-guess. Real
 capacity is never bypassed.
 
+**"Can I sell for an event that is not open?"**
+Yes for a draft or closed event. A cancelled or finished event answers 400, for door sales and comps.
+
+**"What if the person is banned from the organization?"**
+The sale goes through, and the response has `holder_banned: true`. The door decides. The check-in response and the
+staff RSVP responses have the same field. For a person the organization does not know, only a blacklist entry with
+their email counts.
+
 **"What if I accidentally hold a seat that's already sold?"**
 You can't — the override is rejected per-seat with reason `"ticketed"`, and the rest
 of your batch still goes through. Nothing you do at the box office can silently

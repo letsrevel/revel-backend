@@ -127,6 +127,7 @@ Comparison is **by UTC instant** (both the RRULE output and stored `start` are n
 
 1. Adds the occurrence's UTC-normalized instant to `exdates` (deduplicated, so equivalent instants in different tz representations don't accumulate) — this prevents the date from being re-materialized.
 2. If the occurrence was already materialized, flips that `Event` to `CANCELLED` (matching by instant, not wall-clock).
+3. For a materialized occurrence, also one that is already cancelled: revokes its pending waitlist offers and queues the release of its unpaid reservations, as the normal event cancel does.
 
 The lock makes concurrent cancellations of different occurrences safe (otherwise a last-writer-wins overwrite would silently drop an exclusion).
 

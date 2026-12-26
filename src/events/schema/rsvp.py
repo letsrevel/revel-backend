@@ -70,6 +70,14 @@ class RSVPDetailSchema(ModelSchema):
         return memberships[0] if memberships else None
 
 
+class StaffRSVPSchema(RSVPDetailSchema):
+    """The staff answer to an RSVP that staff create or change."""
+
+    # True when the holder is BANNED from the organization or hard-blacklisted in it. For a holder the
+    # organization does not know, only a blacklist entry with the email that staff see counts.
+    holder_banned: bool
+
+
 class RSVPCreateSchema(Schema):
     """Schema for creating an RSVP on behalf of a user."""
 

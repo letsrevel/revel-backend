@@ -20,7 +20,7 @@ from events.models import Event, EventSeries, Organization, RecurrenceRule
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 from events.service import org_visibility
 from events.service.duplication import duplicate_event
-from events.service.reservation_release import queue_release_of_unpaid_reservations
+from events.service.event_update_service import end_open_claims
 from events.service.waitlist_service import revoke_all_pending_offers
 from events.suppression import suppress_event_notifications
 from events.utils.recurrence_validators import MAX_DTSTART_LOOKBACK_DAYS
@@ -447,14 +447,15 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
 
     The exdate is stored as a UTC-normalized ISO 8601 string so that equivalent
     instants sent in different timezone representations don't accumulate as
-    duplicates. If the occurrence was already materialized, also cancels that event.
+    duplicates. If the occurrence was already materialized, also cancels that event, revokes its
+    pending waitlist offers and releases its unpaid reservations.
 
     Concurrency: takes a ``select_for_update`` lock on the series row so
     concurrent cancellations cannot lose an update. Without the lock, two
     operators cancelling two different occurrences simultaneously would
     read the same ``exdates`` list, append their own exdate to a copy, and
     the last writer would overwrite the first — silently dropping one
-    exclusion.
+    exclusion. Then it locks the occurrence, before it reads the status.
     """
     normalized = _normalize_exdate(occurrence_date)
 
@@ -473,10 +474,12 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
 
     # Cancel materialized event if it exists. Match by instant, not wall-clock
     # representation, by using the original aware datetime (Django compares in UTC).
-    materialized = locked_series.events.filter(
-        is_template=False,
-        start=occurrence_date,
-    ).first()
+    # Locked before the status is read: a reopening waits, so ``end_open_claims`` ends no offer of an open event.
+    materialized = (
+        locked_series.events.select_for_update(no_key=True, of=("self",))
+        .filter(is_template=False, start=occurrence_date)
+        .first()
+    )
     if materialized and materialized.status != Event.EventStatus.CANCELLED:
         materialized.status = Event.EventStatus.CANCELLED
         materialized.save(update_fields=["status"])
@@ -488,7 +491,7 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
         )
     if materialized:
         # Also for an occurrence that is already cancelled: a repeated call releases what a lost run left.
-        queue_release_of_unpaid_reservations(materialized.id)
+        end_open_claims(materialized.id, refund_tickets=False)
 
 
 # Fields on the RecurrenceRule whose change should invalidate the rolling-window

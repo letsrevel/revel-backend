@@ -327,7 +327,7 @@ def _series_pass_materialization(series_pass_id: str, event_id: str) -> t.Callab
     return dispatch_series_pass_materialization
 
 
-def _end_open_claims(event_id: UUID, *, refund_tickets: bool) -> None:
+def end_open_claims(event_id: UUID, *, refund_tickets: bool) -> None:
     """End what people still hold open on a cancelled event: waitlist offers and unpaid reservations.
 
     Runs on every CANCELLED call, also on an event that is already cancelled. With ``refund_tickets`` the refund
@@ -453,7 +453,7 @@ def update_status(
         event.save(update_fields=update_fields)
 
     if new_status == models.Event.EventStatus.CANCELLED:
-        _end_open_claims(event.id, refund_tickets=refund_tickets)
+        end_open_claims(event.id, refund_tickets=refund_tickets)
     elif old_status == models.Event.EventStatus.CANCELLED:
         enqueue_waitlist_processing(event.id)
         _dispatch_series_pass_coverage(event)

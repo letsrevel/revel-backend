@@ -20,7 +20,7 @@ pytestmark = pytest.mark.django_db
 
 _ensure_check_in_open = check_in_service._ensure_check_in_open
 # 17 since #1563: a partial save no longer validates the foreign keys that it does not write (one query each).
-EXPECTED_CHECK_IN_QUERIES = 17
+EXPECTED_CHECK_IN_QUERIES = 20
 
 
 @pytest.fixture
@@ -131,7 +131,8 @@ def test_check_in_query_count(
     """Pin the cost of the door scan.
 
     14 queries before #1482. The lock adds 6: SAVEPOINT, the Payment lock, the tier-id read, the tier
-    lock, the ticket lock and RELEASE SAVEPOINT.
+    lock, the ticket lock and RELEASE SAVEPOINT. ``holder_banned`` adds 3: the membership, the Telegram name
+    and the blacklist.
     """
     with django_assert_num_queries(EXPECTED_CHECK_IN_QUERIES):
         ticket = check_in_service.check_in_ticket(open_event, active_online_ticket.pk, organization_owner_user)

@@ -308,7 +308,8 @@ class HeldSeriesPassAdminSchema(ModelSchema):
 class ConfirmedHeldSeriesPassSchema(HeldSeriesPassAdminSchema):
     """The staff answer to a series-pass payment confirmation."""
 
-    # True when the holder is BANNED from the organization or hard-blacklisted in it.
+    # True when the holder is BANNED from the organization or hard-blacklisted in it. For a holder the
+    # organization does not know, only a blacklist entry with the email that staff see counts.
     holder_banned: bool
 
 

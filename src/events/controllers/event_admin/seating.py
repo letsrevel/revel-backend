@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from ninja_extra import route
 
@@ -9,10 +10,12 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import EventPermission
+from events.service.banned_buyers import with_holder_banned
 from events.service.batch_ticket_service.eligibility import assert_event_sells_tickets
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating import box_office
 from events.service.seating import overrides as overrides_service
+from events.service.ways_in import assert_staff_can_issue
 from oauth.permissions import RequireScope
 
 from .base import EventAdminBaseController
@@ -51,7 +54,7 @@ class EventAdminSeatingController(EventAdminBaseController):
         "/seating/sell",
         url_name="event_seating_sell",
         response={
-            200: schema.AdminTicketSchema,
+            200: schema.StaffIssuedTicketSchema,
             400: schema.InvitationRequiredErrorSchema | schema.GuestActionErrorSchema | ErrorDetail,
         },
     )
@@ -66,26 +69,34 @@ class EventAdminSeatingController(EventAdminBaseController):
         them (email and typed name) unless the account acted toward the organization
         itself. A box-office HELD override on the seat is released as
         part of the sale; a KILLED seat is rejected.
+
+        A cancelled or finished event answers 400; a draft or closed event is allowed. When the
+        recipient is banned from the organization the sale stands, and ``holder_banned`` is true.
         """
         event = self.get_one(event_id)
         tier = get_object_or_404(models.TicketTier, pk=payload.tier_id, event=event)
-        assert_event_sells_tickets(event)  # before resolve_recipient, so an RSVP-only request creates no user
-        recipient = box_office.resolve_recipient(
-            event.organization, payload.email, payload.user_id, payload.first_name, payload.last_name
-        )
-        ticket = box_office.sell(
-            event,
-            tier,
-            seat_id=payload.seat_id,
-            payment_method=payload.payment_method,
-            recipient=recipient,
-            guest_name=payload.guest_name,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-        )
-        return annotate_holder_known(models.Ticket.objects.full().with_membership_record(), event.organization_id).get(
+        # Before resolve_recipient, which can create a guest; sell checks the locked event again.
+        assert_event_sells_tickets(event)
+        assert_staff_can_issue(event)
+        # One block, so a sale that is refused keeps no new guest.
+        with transaction.atomic():
+            recipient = box_office.resolve_recipient(
+                event.organization, payload.email, payload.user_id, payload.first_name, payload.last_name
+            )
+            ticket = box_office.sell(
+                event,
+                tier,
+                seat_id=payload.seat_id,
+                payment_method=payload.payment_method,
+                recipient=recipient,
+                guest_name=payload.guest_name,
+                first_name=payload.first_name,
+                last_name=payload.last_name,
+            )
+        sold = annotate_holder_known(models.Ticket.objects.full().with_membership_record(), event.organization_id).get(
             pk=ticket.pk
         )
+        return with_holder_banned(sold, event.organization)
 
     @route.post(
         "/seating/reseat",
