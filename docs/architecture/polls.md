@@ -138,7 +138,7 @@ Withdrawing requires `OPEN` **and** `allow_vote_changes=True` (`PollVoteChangesN
 - **`total_voters`** is the distinct count of submitting users.
 - **Free-text responses** are returned verbatim, ordered by submission time.
 
-Whether **voter identity** is attached is decided by `_viewer_sees_identity`: a staff/owner viewer sees identity only when `staff_anonymous=False`; a non-staff viewer only when `public_anonymous=False`. The voter's email address (`user_email`) goes to staff/owner viewers only. A non-staff viewer sees the voter's name, and `user_display_name` is `None` for a voter who has no name or whose name is an email address (`user_id` stays set). When identity is hidden, free-text `user_*` fields are `None` and each MC option's `voters` is `None` (not `[]`, so the frontend can distinguish "anonymous poll" from "nobody picked this").
+Whether **voter identity** is attached is decided by `_viewer_sees_identity`: a staff/owner viewer sees identity only when `staff_anonymous=False`; a non-staff viewer only when `public_anonymous=False`. The voter's email address (`user_email`) goes to staff/owner viewers only. A non-staff viewer sees the voter's name, and `user_display_name` is `None` for a voter who has no name or whose name holds an email address (`user_id` stays set). When identity is hidden, free-text `user_*` fields are `None` and each MC option's `voters` is `None` (not `[]`, so the frontend can distinguish "anonymous poll" from "nobody picked this").
 
 ---
 

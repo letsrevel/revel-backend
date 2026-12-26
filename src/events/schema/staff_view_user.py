@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 from ninja import Schema
 
 from accounts.models import RevelUser
+from common.authentication import OAuthPrincipal
 from common.signing import get_file_url
 
 
@@ -38,11 +39,18 @@ class StaffViewUserSchema(Schema):
 def viewer_sees_phone(context: t.Any, organization_id: UUID) -> bool:
     """Whether the caller holds ``manage_members`` in the organization (owner included); no request: False.
 
-    Every staff view uses this rule for phone numbers. The answer is kept on the request, so a list asks once.
+    Every staff view uses this rule for phone numbers. An app token also needs the scope of ``manage_members``,
+    as in ``OrganizationPermission``. The answer is kept on the request, so a list asks once.
     """
     request = context.get("request") if context else None
     if request is None:
         return False
+    principal = getattr(request, "auth", None)
+    if isinstance(principal, OAuthPrincipal):
+        from oauth.scopes import scopes_for_key
+
+        if not scopes_for_key("manage_members") & principal.scopes:
+            return False
     answers: dict[UUID, bool] = request.__dict__.setdefault("_sees_phone", {})
     if organization_id not in answers:
         from events.models import Organization

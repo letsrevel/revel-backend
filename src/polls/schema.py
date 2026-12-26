@@ -259,7 +259,7 @@ class PollFreeTextResponseSchema(Schema):
     with ``public_anonymous=False``. Otherwise all three identity fields are
     ``None`` — consumers can branch on ``user_id`` to decide whether to render
     the voter strip. ``user_email`` is for staff only; for a non-staff viewer
-    ``user_display_name`` is ``None`` when the voter has no name or the name is an email address.
+    ``user_display_name`` is ``None`` when the voter has no name or the name holds an email address.
     """
 
     question_id: UUID
@@ -274,7 +274,7 @@ class PollVoterSchema(Schema):
     """A single voter's identity, attached to an MC option when the viewer may see it.
 
     ``user_email`` is for staff only; for a non-staff viewer ``user_display_name`` is
-    ``None`` when the voter has no name or the name is an email address.
+    ``None`` when the voter has no name or the name holds an email address.
     """
 
     user_id: UUID

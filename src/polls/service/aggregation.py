@@ -5,6 +5,7 @@ to compute the multiple-choice statistics and adds poll-specific free-text
 aggregation that honours the anonymity contract (see :class:`polls.models.Poll`).
 """
 
+import re
 from collections import defaultdict
 from uuid import UUID
 
@@ -22,17 +23,22 @@ from polls.schema import (
 )
 from questionnaires.models import FreeTextAnswer, MultipleChoiceAnswer, QuestionnaireSubmission
 
+# Text on both sides of the "@": an email address, and not a handle such as "@robin".
+_EMAIL_LIKE = re.compile(r"\S@\S")
+
 
 def _voter_identity(voter: RevelUser, *, with_email: bool) -> PollVoterSchema:
     """Build the identity of a voter.
 
-    Without ``with_email`` the email is ``None``, and so is a display name that is an email address
+    Without ``with_email`` the email is ``None``, and so is a display name that holds an email address
     (``get_display_name`` returns the username, an email address, for a voter who has no name).
     """
     display_name = voter.get_display_name()
     if with_email:
         return PollVoterSchema(user_id=voter.id, user_display_name=display_name, user_email=voter.email)
-    return PollVoterSchema(user_id=voter.id, user_display_name=None if "@" in display_name else display_name)
+    return PollVoterSchema(
+        user_id=voter.id, user_display_name=None if _EMAIL_LIKE.search(display_name) else display_name
+    )
 
 
 def compute_poll_results(

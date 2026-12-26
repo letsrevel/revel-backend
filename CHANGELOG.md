@@ -19,9 +19,10 @@ Release authors: a release that the previous release's code cannot run against n
   - To attend means an active or checked-in ticket, or a "yes" RSVP. Other signed-in people get empty lists.
   - The view of the staff does not change.
 - Poll results that are not anonymous show voters by name to people who are not staff. The email address is for staff only.
-  - `user_email` is null for these viewers. `user_display_name` is null when the voter has no name.
+  - `user_email` is null for these viewers. `user_display_name` is null when the voter has no name or the name holds an email address.
 - Staff views show phone numbers to the owner and to staff with `manage_members`. For other staff `phone_number` is null.
   - This applies to the members list and the single member, the ticket list and the single ticket, the box office (sell and reseat) and the series pass holders.
+  - A connected app also needs the `org:members` scope.
 
 ### Fixed
 

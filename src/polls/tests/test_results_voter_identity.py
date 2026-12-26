@@ -74,12 +74,13 @@ def _voter_entries(client: Client, poll: Poll) -> list[tuple[str | None, str | N
     return entries
 
 
+@pytest.mark.parametrize("name", ["Bob Voter", "@robin", "DJ @ Night"])
 def test_member_gets_name_without_email(
-    member_client: Client, organization: Organization, revel_user_factory: t.Any
+    member_client: Client, organization: Organization, revel_user_factory: t.Any, name: str
 ) -> None:
-    voter = revel_user_factory(preferred_name="Bob Voter")
+    voter = revel_user_factory(preferred_name=name)
     poll = _named_poll(organization, voter)
-    assert _voter_entries(member_client, poll) == [(str(voter.id), "Bob Voter", None)] * 4
+    assert _voter_entries(member_client, poll) == [(str(voter.id), name, None)] * 4
 
 
 @pytest.mark.parametrize("preferred_name", ["", "NoName@Example.com"])
