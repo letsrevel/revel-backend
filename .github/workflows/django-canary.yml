@@ -9,8 +9,6 @@ on:
   schedule:
     - cron: "41 4 * * 1"  # Mondays 04:41 UTC, off the top of the hour
   workflow_dispatch: {}
-  push:
-    branches: [chore/1418-ci-lint]  # TEMPORARY, proof run
 
 permissions:
   contents: read
