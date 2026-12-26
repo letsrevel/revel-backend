@@ -1,5 +1,7 @@
 """Tests for user preferences service."""
 
+from unittest.mock import patch
+
 import pytest
 from django.contrib.gis.geos import Point
 from django.core.cache import cache
@@ -15,6 +17,7 @@ from events.service.user_preferences_service import (
     resolve_visibility,
     resolve_visibility_fast,
     set_general_preferences,
+    trigger_visibility_flags_for_user,
 )
 from geo.models import City
 
@@ -638,3 +641,26 @@ class TestAttendeeScopedVisibilityTicketStatuses:
         )
         context = VisibilityContext.for_event(event=event, owner_id=owner_id, staff_ids=set())
         assert resolve_visibility_fast(viewer, target, context) is expected
+
+
+def test_trigger_visibility_flags_dispatches_each_attended_event_once(
+    event: models.Event, public_event: models.Event, member_user: RevelUser
+) -> None:
+    """The ticket/RSVP union returns each event once; Django 6.1 must be able to run it."""
+    for attended in (event, public_event):
+        tier = attended.ticket_tiers.first()
+        assert tier is not None
+        models.Ticket.objects.create(
+            event=attended,
+            user=member_user,
+            tier=tier,
+            guest_name="Member",
+            status=models.Ticket.TicketStatus.ACTIVE,
+        )
+    models.EventRSVP.objects.create(event=public_event, user=member_user, status=models.EventRSVP.RsvpStatus.YES)
+
+    with patch("events.service.user_preferences_service.dispatch_attendee_rebuild") as dispatch:
+        trigger_visibility_flags_for_user(member_user.id)
+
+    # The query has no ORDER BY, so only the rows are stable, not their order.
+    assert sorted(call.args[0] for call in dispatch.call_args_list) == sorted([event.id, public_event.id])
