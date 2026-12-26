@@ -673,6 +673,15 @@ def _lock_and_check_occurrences(
     return qs
 
 
+def _end_waitlist_offers(event_ids: list[uuid.UUID]) -> None:
+    """Revoke the pending offers of occurrences whose waitlist just closed (#1803).
+
+    Call it after the event rows are locked, as the waitlist settings route and the event edit do.
+    """
+    for event_id in event_ids:
+        revoke_all_pending_offers(event_id)
+
+
 @transaction.atomic
 def propagate_template_changes(
     series: EventSeries,
@@ -746,19 +755,16 @@ def propagate_template_changes(
     # updated_at too: an occurrence edit is a change, and the #1772 data fix uses updated_at as its cutoff.
     update_fields = [*sorted(safe_changes.keys()), "updated_at"]
     count = 0
-    closed_ids: list[uuid.UUID] = []
+    # Read before the loop writes the new value on the locked instances.
+    closing = [event.pk for event in qs if event.waitlist_open] if safe_changes.get("waitlist_open") is False else []
     with suppress_event_notifications():
         for event in qs:
-            if safe_changes.get("waitlist_open") is False and event.waitlist_open:
-                closed_ids.append(event.pk)
             for field, value in safe_changes.items():
                 setattr(event, field, value)
             event.save(update_fields=update_fields)
             count += 1
 
-    # After the event locks, as the waitlist settings route and the event edit do.
-    for event_id in closed_ids:
-        revoke_all_pending_offers(event_id)
+    _end_waitlist_offers(closing)
 
     logger.info(
         "template_changes_propagated",
