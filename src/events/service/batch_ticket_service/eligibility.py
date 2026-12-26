@@ -33,8 +33,7 @@ if t.TYPE_CHECKING:
 def assert_event_sells_tickets(event: Event) -> None:
     """Assert the event sells tickets at all (RSVP-only events sell nothing).
 
-    Module-level so guest checkout, whose non-online branch defers ``create_batch`` to the
-    emailed confirmation click, can refuse up front too.
+    Module-level so guest checkout can refuse before it creates a guest account.
 
     Args:
         event: The event being purchased for.
@@ -51,8 +50,7 @@ def assert_sale_window(tier: TicketTier) -> None:
 
     Module-level so paths that gate a tier *before* they build a
     ``BatchTicketService`` can share the exact rule — notably guest checkout,
-    whose non-online branch defers ``create_batch`` to the emailed confirmation
-    click and so must answer a closed window up front.
+    which answers a closed window before it creates a guest account.
 
     Args:
         tier: The tier being purchased from.
@@ -79,9 +77,8 @@ def assert_purchasable_by(
     """Assert a buyer with these standings may purchase from this tier.
 
     The pure ``purchasable_by`` rule, module-level for the same reason as
-    :func:`assert_sale_window`: guest checkout's non-online branch defers
-    ``create_batch`` to the emailed confirmation click and must answer this up
-    front, or an uninvited guest gets a 200, an email, and a link that 403s.
+    :func:`assert_sale_window`: guest checkout answers it before it validates the
+    discount code.
 
     Args:
         tier: The tier being purchased from.
@@ -349,7 +346,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
 
         return min(limits) if limits else None
 
-    def assert_per_user_limits(self, groups: "list[CartGroup]") -> None:
+    def assert_per_user_limits(self, groups: "list[CartGroup]", *, count_held: bool = True) -> None:
         """Assert every per-user ticket cap the cart is subject to.
 
         Cart-level event-cap check first (one all-tier count against the whole
@@ -373,6 +370,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
 
         Args:
             groups: The cart's groups (one per tier).
+            count_held: Whether the tickets the buyer already holds count. False checks the cart on its own.
 
         Raises:
             HttpError: 400 when the event cap or a tier cap is exceeded.
@@ -386,7 +384,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
         self.event = get_object_or_404(Event.objects.select_for_update(), pk=self.event.pk)
         event_cap = self.event.max_tickets_per_user
         if event_cap is not None:
-            existing = self.get_user_ticket_count()
+            existing = self.get_user_ticket_count() if count_held else 0
             remaining = max(0, event_cap - existing)
             requested = sum(len(g.items) for g in groups)
             if requested > remaining:
@@ -402,17 +400,19 @@ class PurchaseEligibilityMixin(BatchTicketContext):
         capped_tier_ids = [group.tier.pk for group in groups if group.tier.max_tickets_per_user is not None]
         if not capped_tier_ids:
             return
-        tier_counts: dict[UUID, int] = {
-            row["tier_id"]: row["count"]
-            for row in Ticket.objects.filter(
-                event=self.event,
-                user=self.user,
-                tier_id__in=capped_tier_ids,
-            )
-            .exclude(status=Ticket.TicketStatus.CANCELLED)
-            .values("tier_id")
-            .annotate(count=Count("id"))
-        }
+        tier_counts: dict[UUID, int] = {}
+        if count_held:
+            tier_counts = {
+                row["tier_id"]: row["count"]
+                for row in Ticket.objects.filter(
+                    event=self.event,
+                    user=self.user,
+                    tier_id__in=capped_tier_ids,
+                )
+                .exclude(status=Ticket.TicketStatus.CANCELLED)
+                .values("tier_id")
+                .annotate(count=Count("id"))
+            }
 
         for group in groups:
             cap = group.tier.max_tickets_per_user
@@ -485,10 +485,8 @@ class PurchaseEligibilityMixin(BatchTicketContext):
 
         Runs for buyer-facing paths only; box office stays exempt — it defaults the
         name itself. This is the authoritative gate for every path that reaches
-        create_batch. The guest non-online path does NOT reach it until the emailed
-        confirmation link is clicked, so it enforces the same rule up front in
-        ``handle_guest_ticket_checkout`` — otherwise a nameless guest would get an
-        email and a dead link instead of a 400. Both call
+        create_batch. ``handle_guest_ticket_checkout`` also enforces the rule before it
+        creates a guest account. Both call
         :func:`~events.service.batch_ticket_service.context.assert_group_names`.
 
         Args:

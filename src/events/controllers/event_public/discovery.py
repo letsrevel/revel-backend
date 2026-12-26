@@ -17,6 +17,7 @@ from common.throttling import WriteThrottle
 from events import filters, models, schema
 from events.service import event_service, stripe_service
 from events.service import guest as guest_service
+from events.service import invitations as invitation_service
 from events.service.event_manager import EventUserEligibility
 
 from .base import TOKEN_GONE_MESSAGES, EventPublicBaseController
@@ -231,7 +232,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
     @route.delete(
         "/invitation-requests/{request_id}",
         url_name="delete_invitation_request",
-        response={204: None},
+        response={204: None, 400: ErrorDetail},
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),
     )
@@ -239,11 +240,11 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         """Cancel a pending invitation request.
 
         Withdraws your invitation request for an event. Only works for your own requests
-        that haven't been decided yet. Returns 404 if the request doesn't exist or doesn't
-        belong to you.
+        that haven't been decided yet: a decided request returns 400. An approved request
+        whose invitation was removed can be deleted, so you can ask again. Returns 404 if the
+        request doesn't exist or doesn't belong to you.
         """
-        invitation_request = get_object_or_404(models.EventInvitationRequest, pk=request_id, user_id=self.user().id)
-        invitation_request.delete()
+        invitation_service.withdraw_invitation_request(request_id, self.user())
         return 204, None
 
     @route.post(

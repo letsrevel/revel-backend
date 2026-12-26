@@ -129,9 +129,8 @@ class TestSaleWindowEnforcementEndpoint:
 
 
 class TestGuestSaleWindowEnforcement:
-    """The guest cart's non-online branch defers create_batch — the sale window's
-    other gate — to the emailed confirmation click, so the window has to be answered
-    at the initial request or the buyer gets a 200 and a link that 403s.
+    """The guest checkout answers a closed sale window at the request, before any
+    account is created or email sent.
 
     ``transaction=True`` on both tests because the assertion is about the
     confirmation email, whose dispatch is registered with ``transaction.on_commit``

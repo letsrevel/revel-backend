@@ -77,7 +77,7 @@ _PERSON_RULES = (Rule.BAN, Rule.NAME_MATCH, Rule.INVITATION, Rule.MEMBERSHIP, Ru
 _ORGANIZERS = "The owner and staff are exempt: they run the event (PrivilegedAccessGate)."
 _WAIVED = "An invitation can waive it."
 _YES_CAN_CHANGE = "A person who said yes can always change the answer."
-_GUEST_YES = "At the confirmation, a guest who said yes can change the answer; the request step applies the rule."
+_GUEST_YES = "A guest who said yes can always change to no or maybe. The email goes out, the confirmation saves it."
 _STAFF_DECIDE = "Staff decide who gets in."
 _STAFF_SEE_BAN = "Staff decide: the action goes through and the answer has holder_banned."
 _STAFF_STATE = "A draft or closed event is allowed; a cancelled or finished one is refused."
@@ -106,11 +106,16 @@ WAYS_IN: dict[str, WayIn] = {
     ),
     "guest checkout": WayIn(
         sites=(
-            "events/service/guest.py::handle_guest_ticket_checkout",
+            "events/service/guest.py::_check_out_as_guest",
             "events/service/guest.py::confirm_guest_action",
         ),
         check="check_eligibility",
-        skips=dict.fromkeys(_WAIVABLE_RULES, _WAIVED),
+        skips={
+            **dict.fromkeys(_WAIVABLE_RULES, _WAIVED),
+            Rule.PERSON_LIMIT: "The request checks the cart on its own; the confirmation also counts the held tickets "
+            "and the earlier uses of a discount code. "
+            "An online cart counts them at the request.",
+        },
     ),
     "signed-in RSVP": WayIn(
         sites=(

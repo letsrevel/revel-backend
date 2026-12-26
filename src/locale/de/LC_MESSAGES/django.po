@@ -2664,6 +2664,9 @@ msgstr "Dieses Event akzeptiert keine Einladungsanfragen."
 msgid "You are already invited to this event."
 msgstr "Du bist bereits zu diesem Event eingeladen."
 
+msgid "This invitation request has already been decided."
+msgstr "Diese Einladungsanfrage wurde bereits entschieden."
+
 msgid "You have already requested an invitation to this event."
 msgstr "Du hast bereits eine Einladung zu diesem Event angefragt."
 
@@ -6596,6 +6599,9 @@ msgstr "Follower der Eventreihe"
 
 msgid "Payments"
 msgstr "Zahlungen"
+
+msgid "Attendee"
+msgstr "Teilnehmende Person"
 
 msgid "Attendee Invoices"
 msgstr "Rechnungen für Teilnehmende"

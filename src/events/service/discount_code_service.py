@@ -431,20 +431,24 @@ def assert_min_purchase_amount(discount_code: DiscountCode, total_amount: Decima
         )
 
 
-def _check_per_user_usage(dc: DiscountCode, user: RevelUser, batch_size: int) -> None:
+def _check_per_user_usage(dc: DiscountCode, user: RevelUser, batch_size: int, *, count_held: bool = True) -> None:
     """Optimistic per-user usage limit check.
+
+    With ``count_held=False`` the user's earlier uses do not count: only the purchase on its own is checked.
 
     Raises:
         HttpError: If per-user usage limit would be exceeded.
     """
-    user_usage = (
-        Ticket.objects.filter(
-            discount_code=dc,
-            user=user,
+    user_usage = 0
+    if count_held:
+        user_usage = (
+            Ticket.objects.filter(
+                discount_code=dc,
+                user=user,
+            )
+            .exclude(status=Ticket.TicketStatus.CANCELLED)
+            .count()
         )
-        .exclude(status=Ticket.TicketStatus.CANCELLED)
-        .count()
-    )
     if user_usage + batch_size > dc.max_uses_per_user:
         raise HttpError(400, str(_("You have already used this discount code the maximum number of times.")))
 
@@ -455,6 +459,8 @@ def validate_discount_code(
     tier: TicketTier,
     user: RevelUser,
     batch_size: int,
+    *,
+    count_held: bool = True,
 ) -> DiscountCode:
     """Validate a discount code for a specific purchase.
 
@@ -467,6 +473,7 @@ def validate_discount_code(
         tier: The ticket tier being purchased.
         user: The purchasing user.
         batch_size: Number of tickets in the purchase.
+        count_held: Whether the user's earlier uses of the code count toward the per-user limit.
 
     Returns:
         The validated DiscountCode instance.
@@ -477,7 +484,7 @@ def validate_discount_code(
     dc = _validate_core(code, organization, tier)
 
     # Per-user usage limit (optimistic — definitive check under lock in apply_discount)
-    _check_per_user_usage(dc, user, batch_size)
+    _check_per_user_usage(dc, user, batch_size, count_held=count_held)
 
     logger.info(
         "discount_code_validated",
@@ -546,6 +553,8 @@ def validate_cart_discount(
     event: Event,
     groups: "t.Sequence[CartGroup]",
     user: RevelUser,
+    *,
+    count_held: bool = True,
 ) -> tuple[DiscountCode, set[UUID]]:
     """Validate a discount code against every tier in a multi-tier cart (#846).
 
@@ -575,6 +584,8 @@ def validate_cart_discount(
             wider than ``CheckoutGroupSchema``'s buyer-input bounds, and this
             helper only ever reads the tier and the ticket count.
         user: The purchasing user.
+        count_held: Whether the user's earlier uses of the code count toward the per-user limit.
+            False checks the cart on its own.
 
     Returns:
         The validated ``DiscountCode`` and the set of tier ids it applies to.
@@ -607,7 +618,9 @@ def validate_cart_discount(
     # Any already-qualified tier stands in for the (redundant) scope/currency re-check;
     # what this call is here for is the per-user usage limit — checked once, against the
     # cart's real total rather than any single group's slice of it.
-    dc = validate_discount_code(code, event.organization, representative_tier, user, applicable_count)
+    dc = validate_discount_code(
+        code, event.organization, representative_tier, user, applicable_count, count_held=count_held
+    )
     return dc, valid_tier_ids
 
 

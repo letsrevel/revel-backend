@@ -460,8 +460,11 @@ Opt-in per tier via `allow_user_cancellation`, `cancellation_deadline_minutes`, 
 - View public event
 - Click "RSVP as Guest"
 - Provide: name, email
-- RSVP recorded without account creation
-- Guest RevelUser created (guest=True)
+- Email with a confirmation link; the RSVP is recorded when the guest opens it
+- Guest RevelUser created (guest=True); a refused request creates nothing
+- An event that needs a ticket refuses the request at once
+- Already said yes? Can always change to maybe/no, as in [5.3](#53-rsvp)
+  - The answer to a no/maybe request does not depend on what the address answered before; when the rules refuse it, only a guest who said yes gets the email
 - Accepts the same optional note as a registered RSVP; it is applied when the RSVP is confirmed via the email link (dropped silently if the organizer disabled notes in the meantime)
 
 ### 7.2 Guest Ticket Checkout
@@ -469,7 +472,10 @@ Opt-in per tier via `allow_user_cancellation`, `cancellation_deadline_minutes`, 
 - Click "Buy as Guest"
 - Provide: name, email
 - Follow payment flow for tier type
-- Guest RevelUser created with ticket
+- Guest RevelUser created with ticket; a refused checkout creates nothing
+- Free, offline and at-the-door tickets: email with a confirmation link
+  - A sold-out tier, a cart over the per-person limit or a taken seat is refused before the email
+  - The confirmation checks again and also counts the tickets the guest already holds and the earlier uses of a discount code
 - EU country rules: may be refused with 422 where the event is held (online payment in Italy) — see [Journey 29](#journey-29-eu-country-compliance)
 
 ### 7.3 Guest-to-User Conversion
@@ -876,7 +882,8 @@ DRAFT → OPEN → CLOSED
 - Submits optional message
 - Organizer reviews in event admin
 - Approve → EventInvitation created with optional tier
-- Reject → notification to user
+- Reject → shown on the event page and in the user's request list; final for the user, who cannot delete the request or ask again
+- The user can withdraw a request while it is pending, or after staff removed the invitation it led to
 
 ---
 
