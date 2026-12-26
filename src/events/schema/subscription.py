@@ -683,6 +683,14 @@ class OrganizationMemberSchema(Schema):
     private_note: str | None = None
 
     @staticmethod
+    def resolve_user(obj: OrganizationMember) -> MemberUserSchema:
+        """The member's profile; the phone number only when the controller set ``phone_visible``."""
+        user = MemberUserSchema.from_orm(obj.user)
+        if getattr(obj, "phone_visible", False):
+            return user
+        return user.model_copy(update={"phone_number": None})
+
+    @staticmethod
     def resolve_private_note(obj: OrganizationMember) -> str | None:
         """Read the note the controller attached (``private_note``, or the prefetched list rows)."""
         if hasattr(obj, "private_note"):

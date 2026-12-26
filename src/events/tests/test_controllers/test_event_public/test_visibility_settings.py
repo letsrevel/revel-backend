@@ -353,11 +353,18 @@ class TestDietarySummary:
         assert response.status_code == 200, response.content
         return t.cast(dict[str, t.Any], response.json())
 
+    @pytest.fixture
+    def attending_viewer(self, dietary_event: Event, nonmember_user: RevelUser) -> None:
+        """The non-staff viewer attends the event; only then the entries are visible."""
+        EventRSVP.objects.create(user=nonmember_user, event=dietary_event, status=EventRSVP.RsvpStatus.YES)
+
+    @pytest.mark.usefixtures("attending_viewer")
     def test_counts_visible_by_default(self, nonmember_client: Client, dietary_event: Event) -> None:
         body = self._get(nonmember_client, dietary_event)
 
         assert body["restrictions"][0]["attendee_count"] == 1
 
+    @pytest.mark.usefixtures("attending_viewer")
     def test_counts_hidden_for_non_staff(self, nonmember_client: Client, dietary_event: Event) -> None:
         """The entries survive (you still need to know what to cook) — the numbers don't."""
         _set_visibility(dietary_event, show_attendee_count=False)

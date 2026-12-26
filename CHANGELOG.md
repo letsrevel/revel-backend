@@ -15,6 +15,13 @@ Release authors: a release that the previous release's code cannot run against n
 - The MCP tool `update_series_template` asks for confirmation when a propagated change sets `waitlist_open` or `max_attendees` (#1803).
 - The MCP tool `update_event` asks for confirmation when it links series passes. Pass holders get tickets and notifications.
 - For each message they send, the Telegram send tasks and the broadcast confirmation log ids and flags, not the text.
+- The dietary summary of an event shows the entries marked as public to the people who attend the event and to its staff.
+  - To attend means an active or checked-in ticket, or a "yes" RSVP. Other signed-in people get empty lists.
+  - The view of the staff does not change.
+- Poll results that are not anonymous show voters by name to people who are not staff. The email address is for staff only.
+  - `user_email` is null for these viewers. `user_display_name` is null when the voter has no name.
+- The members list and the single member show the phone number to the owner and to staff with `manage_members`.
+  - For other staff `phone_number` is null.
 
 ### Fixed
 

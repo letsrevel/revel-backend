@@ -10,6 +10,7 @@ from uuid import UUID
 
 from django.db.models import QuerySet
 
+from accounts.models import RevelUser
 from events.service.event_questionnaire_service import aggregate_mc_distributions
 from polls.models import Poll
 from polls.schema import (
@@ -22,7 +23,21 @@ from polls.schema import (
 from questionnaires.models import FreeTextAnswer, MultipleChoiceAnswer, QuestionnaireSubmission
 
 
-def compute_poll_results(poll: Poll, *, viewer_sees_identity: bool) -> PollResultsSchema:
+def _voter_identity(voter: RevelUser, *, with_email: bool) -> PollVoterSchema:
+    """Build the identity of a voter.
+
+    Without ``with_email`` the email is ``None``, and so is the display name of a voter who has no name:
+    ``get_display_name`` then returns the username, which is an email address.
+    """
+    display_name = voter.get_display_name()
+    if with_email:
+        return PollVoterSchema(user_id=voter.id, user_display_name=display_name, user_email=voter.email)
+    return PollVoterSchema(user_id=voter.id, user_display_name=None if display_name == voter.username else display_name)
+
+
+def compute_poll_results(
+    poll: Poll, *, viewer_sees_identity: bool, viewer_sees_email: bool = False
+) -> PollResultsSchema:
     """Compute the result payload for a poll.
 
     Args:
@@ -33,6 +48,8 @@ def compute_poll_results(poll: Poll, *, viewer_sees_identity: bool) -> PollResul
             OR the viewer is non-staff AND ``poll.public_anonymous=False``.
             Otherwise pass ``False`` (free-text identity fields stay ``None``
             and MC ``voters`` stays ``None``).
+        viewer_sees_email: whether that identity includes the email address.
+            Controllers pass ``True`` only for a staff viewer.
 
     Returns:
         A :class:`PollResultsSchema` with the total voter count,
@@ -44,7 +61,9 @@ def compute_poll_results(poll: Poll, *, viewer_sees_identity: bool) -> PollResul
         submitted_at__isnull=False,
     )
     total_voters = base_qs.values("user_id").distinct().count()
-    mc_stats = _build_mc_question_stats(poll, base_qs, viewer_sees_identity=viewer_sees_identity)
+    mc_stats = _build_mc_question_stats(
+        poll, base_qs, viewer_sees_identity=viewer_sees_identity, viewer_sees_email=viewer_sees_email
+    )
 
     # ``submission__user`` is select_related only when the viewer is allowed
     # to see identity, so we don't pay for the join in the anonymous path.
@@ -60,15 +79,15 @@ def compute_poll_results(poll: Poll, *, viewer_sees_identity: bool) -> PollResul
         if submitted_at is None:  # pragma: no cover - filtered out in base_qs above
             continue
         if viewer_sees_identity:
-            voter = ans.submission.user
+            voter = _voter_identity(ans.submission.user, with_email=viewer_sees_email)
             free_text_responses.append(
                 PollFreeTextResponseSchema(
                     question_id=ans.question_id,
                     answer=ans.answer,
                     answered_at=submitted_at,
-                    user_id=voter.id,
-                    user_display_name=voter.get_display_name(),
-                    user_email=voter.email,
+                    user_id=voter.user_id,
+                    user_display_name=voter.user_display_name,
+                    user_email=voter.user_email,
                 )
             )
         else:
@@ -92,6 +111,7 @@ def _build_mc_question_stats(
     base_qs: QuerySet[QuestionnaireSubmission],
     *,
     viewer_sees_identity: bool,
+    viewer_sees_email: bool,
 ) -> list[PollMcQuestionStatSchema]:
     """Build the poll MC stats, attaching per-option voters when allowed.
 
@@ -103,7 +123,11 @@ def _build_mc_question_stats(
     tell "anonymous poll" apart from "nobody picked this option".
     """
     aggregate = aggregate_mc_distributions(poll.questionnaire_id, base_qs)
-    voters_by_option = _mc_voters_by_option(poll.questionnaire_id, base_qs) if viewer_sees_identity else {}
+    voters_by_option = (
+        _mc_voters_by_option(poll.questionnaire_id, base_qs, viewer_sees_email=viewer_sees_email)
+        if viewer_sees_identity
+        else {}
+    )
     return [
         PollMcQuestionStatSchema(
             question_id=question.question_id,
@@ -126,6 +150,8 @@ def _build_mc_question_stats(
 def _mc_voters_by_option(
     questionnaire_id: UUID,
     base_qs: QuerySet[QuestionnaireSubmission],
+    *,
+    viewer_sees_email: bool,
 ) -> dict[UUID, list[PollVoterSchema]]:
     """Map each MC option id to the ordered list of voters who selected it.
 
@@ -143,12 +169,5 @@ def _mc_voters_by_option(
     )
     voters_by_option: dict[UUID, list[PollVoterSchema]] = defaultdict(list)
     for answer in answers:
-        voter = answer.submission.user
-        voters_by_option[answer.option_id].append(
-            PollVoterSchema(
-                user_id=voter.id,
-                user_display_name=voter.get_display_name(),
-                user_email=voter.email,
-            )
-        )
+        voters_by_option[answer.option_id].append(_voter_identity(answer.submission.user, with_email=viewer_sees_email))
     return voters_by_option

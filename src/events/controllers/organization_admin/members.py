@@ -1,7 +1,7 @@
 import typing as t
 from uuid import UUID
 
-from django.db.models import OuterRef, Prefetch, QuerySet, Subquery
+from django.db.models import OuterRef, Prefetch, QuerySet, Subquery, Value
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja import Path, Query
@@ -51,9 +51,9 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     def _with_note(
         self, organization: models.Organization, member: models.OrganizationMember
     ) -> models.OrganizationMember:
-        """Set the ``private_note`` attribute ``OrganizationMemberSchema`` reads.
+        """Set the ``private_note`` and ``phone_visible`` attributes ``OrganizationMemberSchema`` reads.
 
-        The route is already gated by ``manage_members``; only OAuth app tokens are excluded.
+        The route is already gated by ``manage_members``; only OAuth app tokens are excluded from the note.
         """
         note = (
             None
@@ -61,10 +61,15 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
             else user_note_service.get_note_body(organization.id, member.user_id)
         )
         setattr(member, "private_note", note)
+        setattr(member, "phone_visible", True)
         return member
 
     def _members_queryset(self, organization: models.Organization) -> QuerySet[models.OrganizationMember]:
-        """Members of ``organization`` with the subscription (and, if permitted, note) prefetches."""
+        """Members of ``organization`` with the subscription (and, if permitted, note) prefetches.
+
+        ``phone_visible`` tells ``OrganizationMemberSchema`` whether the caller holds ``manage_members``.
+        """
+        can_manage_members = organization.has_org_permission(self.user().id, "manage_members")
         active_subscriptions = (
             annotate_payment_progress(models.MembershipSubscription.objects.filter(organization=organization))
             .exclude(status__in=models.MembershipSubscription.TERMINAL_STATUSES)
@@ -93,6 +98,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         )
         qs = (
             models.OrganizationMember.objects.filter(organization=organization)
+            .annotate(phone_visible=Value(can_manage_members))
             .select_related("user", "tier")
             .prefetch_related(
                 Prefetch(
@@ -105,7 +111,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         # The list is open to any staff, but private notes need ``manage_members`` and a session
         # (app tokens never read notes). Prefetched rather than annotated: a TEXT subquery in the
         # SELECT would end up in the DISTINCT below.
-        if not controller_uses_app_token(self) and organization.has_org_permission(self.user().id, "manage_members"):
+        if not controller_uses_app_token(self) and can_manage_members:
             qs = qs.prefetch_related(
                 Prefetch(
                     "user__organizer_notes",
@@ -145,6 +151,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         Each row inlines the member's non-terminal subscription in this organization (if
         any) so the ban/remove confirmation dialogs can warn that the action cancels it
         and stops billing. Prefetched (subscription + annotated plan) to keep it O(1).
+        ``user.phone_number`` and ``private_note`` are null without ``manage_members``.
         """
         organization = self.get_one(slug)
         qs = self._members_queryset(organization)
@@ -160,7 +167,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     def get_member(self, slug: str, user_id: UUID) -> models.OrganizationMember:
         """Get one member's access row in this organization, whatever its status.
 
-        Same shape, permissions and ``private_note`` gating as a row of the members list.
+        Same shape, permissions and ``phone_number`` / ``private_note`` gating as a row of the members list.
         """
         organization = self.get_one(slug)
         return get_object_or_404(self._members_queryset(organization), user_id=user_id)

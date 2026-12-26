@@ -254,12 +254,12 @@ class PollListItemSchema(Schema):
 class PollFreeTextResponseSchema(Schema):
     """A single free-text response, optionally with the voter's identity attached.
 
-    ``user_id`` / ``user_display_name`` / ``user_email`` are populated together
-    (all non-null) only when the viewer is allowed to see voter identity:
+    ``user_id`` is non-null only when the viewer is allowed to see voter identity:
     staff on a poll with ``staff_anonymous=False``, or non-staff on a poll
-    with ``public_anonymous=False``. Otherwise all three are ``None`` —
-    consumers can branch on ``user_id`` to decide whether to render the
-    voter strip.
+    with ``public_anonymous=False``. Otherwise all three identity fields are
+    ``None`` — consumers can branch on ``user_id`` to decide whether to render
+    the voter strip. ``user_email`` is for staff only; for a non-staff viewer
+    ``user_display_name`` is ``None`` when the voter has no name.
     """
 
     question_id: UUID
@@ -271,7 +271,11 @@ class PollFreeTextResponseSchema(Schema):
 
 
 class PollVoterSchema(Schema):
-    """A single voter's identity, attached to an MC option when the viewer may see it."""
+    """A single voter's identity, attached to an MC option when the viewer may see it.
+
+    ``user_email`` is for staff only; for a non-staff viewer ``user_display_name`` is
+    ``None`` when the voter has no name.
+    """
 
     user_id: UUID
     user_display_name: str | None = None

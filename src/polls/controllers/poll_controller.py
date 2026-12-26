@@ -176,7 +176,9 @@ class PollController(UserAwareController):
         if not eligibility.can_see_results(user, poll, _is_staff=is_staff):
             raise HttpError(403, str(_("You are not allowed to see the results for this poll.")))
         return compute_poll_results(
-            poll, viewer_sees_identity=self._viewer_sees_identity(poll, user, _is_staff=is_staff)
+            poll,
+            viewer_sees_identity=self._viewer_sees_identity(poll, user, _is_staff=is_staff),
+            viewer_sees_email=is_staff,
         )
 
     # ------------------------------------------------------------------ writes
@@ -393,7 +395,9 @@ class PollController(UserAwareController):
         results: PollResultsSchema | None = None
         if user_can_see_results:
             results = compute_poll_results(
-                poll, viewer_sees_identity=self._viewer_sees_identity(poll, user, _is_staff=is_staff)
+                poll,
+                viewer_sees_identity=self._viewer_sees_identity(poll, user, _is_staff=is_staff),
+                viewer_sees_email=is_staff,
             )
         # ``build_user_vote`` returns non-None iff the caller has a READY
         # submission — the same condition as ``eligibility.user_has_voted`` —
