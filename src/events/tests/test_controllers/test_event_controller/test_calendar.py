@@ -357,3 +357,36 @@ class TestCalendarEndpoint:
         # Test negative year
         response = client.get(url, {"year": "-2025"})
         assert response.status_code == 422
+
+    def test_calendar_search(self, client: Client, organization: Organization) -> None:
+        """``search`` matches as in the event list, within the period, in start order and without duplicates (#1614)."""
+
+        def create(name: str, month: int, day: int, *tags: str) -> str:
+            event = Event.objects.create(
+                organization=organization,
+                name=name,
+                visibility=Event.Visibility.PUBLIC,
+                event_type=Event.EventType.PUBLIC,
+                status="open",
+                start=datetime(2030, month, day, 10, tzinfo=ZoneInfo("UTC")),
+                end=datetime(2030, month, day, 12, tzinfo=ZoneInfo("UTC")),
+            )
+            event.add_tags(*tags)
+            return str(event.id)
+
+        by_tag = create("Late Show", 6, 20, "sunset-jazz", "sunset-soul")
+        by_name = create("Sunset Festival", 6, 10, "music", "summer")
+        create("Book Club", 6, 15, "reading")
+        create("Sunset in July", 7, 10)
+
+        def search(term: str) -> list[str]:
+            response = client.get(reverse("api:calendar_events"), {"month": "6", "year": "2030", "search": term})
+            assert response.status_code == 200
+            return [e["id"] for e in response.json()]
+
+        assert search("sunset") == [by_name, by_tag]
+        assert search("festival") == [by_name]
+        assert search("sunset-soul") == [by_tag]
+        assert search("sunset jazz") == [by_tag]  # every word must match
+        assert search("nothing-like-this") == []
+        assert len(search("")) == 3

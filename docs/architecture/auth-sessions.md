@@ -148,7 +148,7 @@ Until its email is verified, nothing proves an account belongs to the person who
 
 Every verification email also carries a "didn't sign up? delete your account" link to `/account/confirm-deletion`, the same link the verification reminders carry.
 
-Referral invitations are enrolled by a single `post_save` receiver (`accounts/signals.py`) when a non-guest account becomes verified, whichever path does it.
+Referral invitations are enrolled by a single `post_save` receiver (`accounts/signals.py`) when a non-guest account becomes verified, whichever path does it. An account that is already verified is enrolled by `confirm_email_change` when its new address holds an approved invitation. An email change never enrols a person who already has a referral code, active or disabled.
 
 ## 2FA on every sign-in
 

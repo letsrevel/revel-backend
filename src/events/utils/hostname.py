@@ -49,6 +49,14 @@ def registrable_apex(host: str) -> str | None:
     return ".".join(labels[-2:]) if len(labels) >= 2 else None
 
 
+def _url_host(url: str | None) -> str:
+    """Return the normalized hostname of ``url``, or an empty string when it has none or cannot be parsed."""
+    try:
+        return normalize_hostname(urlsplit(url or "").hostname or "")
+    except ValueError:  # e.g. an unclosed IPv6 bracket
+        return ""
+
+
 def platform_hosts() -> frozenset[str]:
     """Hostnames a tenant domain must never equal or sit under.
 
@@ -57,6 +65,8 @@ def platform_hosts() -> frozenset[str]:
     (``CUSTOM_DOMAIN_CNAME_TARGET``), so no organization can claim it. When ``PLATFORM_APEX_DOMAINS`` holds at
     least one well-formed domain it replaces the derived apexes (for platforms under a multi-part public suffix,
     where "last two labels" would reserve a whole suffix such as ``co.uk``); malformed entries are ignored.
+    Every host is in the form that :func:`normalize_hostname` returns, like the tenant hostnames compared with it.
+    An unset or malformed URL reserves nothing.
     """
     from common.models import SiteSettings  # lazy: this module must stay import-light (model validator)
 
@@ -67,14 +77,14 @@ def platform_hosts() -> frozenset[str]:
     }
     hosts: set[str] = set(configured_apexes)
     for url in (settings.FRONTEND_BASE_URL, settings.BASE_URL, SiteSettings.get_solo().frontend_base_url):
-        host = (urlsplit(url).hostname or "").lower()
+        host = _url_host(url)
         if not host or host == "localhost":
             # ``localhost`` is handled by the ``*.localhost`` rule, not the platform-host rule.
             continue
         hosts.add(host)
         if not configured_apexes and (apex := registrable_apex(host)):
             hosts.add(apex)
-    if fallback_origin := str(settings.CUSTOM_DOMAIN_CNAME_TARGET).strip().lower().rstrip("."):
+    if fallback_origin := normalize_hostname(settings.CUSTOM_DOMAIN_CNAME_TARGET or ""):
         hosts.add(fallback_origin)  # the target itself only: its apex may be an unrelated, shared domain
     return frozenset(hosts)
 

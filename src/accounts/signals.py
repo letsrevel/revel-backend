@@ -58,12 +58,12 @@ def notify_admin_on_guest_conversion(sender: type[RevelUser], user: RevelUser, *
 def stash_previous_verified_state(
     sender: type[RevelUser], instance: RevelUser, update_fields: t.Iterable[str] | None = None, **kwargs: t.Any
 ) -> None:
-    """Remember the stored ``(email_verified, guest)`` so ``post_save`` can tell a verification from any other save."""
+    """Remember the stored ``(email_verified, guest, email)`` so ``post_save`` can recognize a verification."""
     if instance._state.adding or (update_fields is not None and "email_verified" not in set(update_fields)):
         instance._enroll_prev = None  # type: ignore[attr-defined]
         return
     instance._enroll_prev = (  # type: ignore[attr-defined]
-        RevelUser.objects.filter(pk=instance.pk).values("email_verified", "guest").first()
+        RevelUser.objects.filter(pk=instance.pk).values("email_verified", "guest", "email").first()
     )
 
 
@@ -77,9 +77,11 @@ def enroll_referral_invitee_on_verification(
     ``email_verified`` flipping from False to True on any save (verification link, password reset,
     OIDC adoption, the Django admin, email-change confirmation). An unverified signup never enrols,
     since anyone can type an invitee's address into the signup form. A guest is enrolled when it
-    converts (``account.convert_guest``), which this receiver deliberately leaves to it.
+    converts (``account.convert_guest``), which this receiver deliberately leaves to it. An account
+    that was already verified and changes its email is enrolled by ``account.confirm_email_change``.
 
-    Delegates to :func:`try_enroll_invitee`, which never raises: a referral perk must not block
+    Delegates to :func:`try_enroll_invitee` (or, when the same save changes the email, to
+    :func:`try_enroll_after_email_change`), which never raises: a referral perk must not block
     the account change.
     """
     if instance.guest or not instance.email_verified:
@@ -87,6 +89,9 @@ def enroll_referral_invitee_on_verification(
     if not created:
         prev: dict[str, t.Any] | None = getattr(instance, "_enroll_prev", None)
         if prev is None or prev["email_verified"] or prev["guest"]:
+            return
+        if prev["email"].lower() != instance.email.lower():
+            referral_application_service.try_enroll_after_email_change(instance)
             return
     referral_application_service.try_enroll_invitee(instance)
 

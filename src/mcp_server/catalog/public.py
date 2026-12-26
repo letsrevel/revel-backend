@@ -14,7 +14,8 @@ PUBLIC_TOOLS: tuple[Tool, ...] = (
     read(
         "list_public_calendar",
         "List the public calendar",
-        "Public events in a calendar view. Pass `year`, `month` or `week` to choose the period.",
+        "Public events in a calendar view. Pass `year`, `month` or `week` to choose the period. "
+        "`search` filters by text.",
         "calendar_events",
         anonymous=True,
     ),

@@ -183,3 +183,39 @@ def test_mixed_new_and_existing_links_only_new_created_and_dispatched(
     assert [link.event_id for link in created] == [other_event.id]
     assert SeriesPassTierLink.objects.filter(series_pass=series_pass).count() == 2
     mock_delay.assert_called_once_with(str(series_pass.id), [str(other_event.id)])
+
+
+def test_new_pair_twice_in_one_request_creates_one_link(
+    series_pass: SeriesPass, event: Event, ticket_tier: TicketTier, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """A new (event, tier) pair repeated in one request is a no-op, as when the link existed before (#1660)."""
+    pair: series_pass_service.TierLinkInput = {"event_id": event.id, "tier_id": ticket_tier.id}
+
+    with (
+        patch("events.service.series_pass_admin_service.materialize_series_pass_holders.delay") as mock_delay,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        created = series_pass_service.add_tier_links(series_pass, [pair, pair])
+
+    assert [(link.event_id, link.tier_id) for link in created] == [(event.id, ticket_tier.id)]
+    assert SeriesPassTierLink.objects.filter(series_pass=series_pass).count() == 1
+    mock_delay.assert_called_once_with(str(series_pass.id), [str(event.id)])
+
+
+def test_two_tiers_for_one_new_event_in_one_request_rejected(
+    series_pass: SeriesPass, event: Event, ticket_tier: TicketTier
+) -> None:
+    """Two different tiers for one event are refused with the coverage error, also when both are new (#1660)."""
+    other_tier = TicketTier.objects.create(
+        event=event,
+        name="Other Tier For Same Event",
+        price=Decimal("10.00"),
+        currency="EUR",
+        payment_method=TicketTier.PaymentMethod.ONLINE,
+    )
+
+    with pytest.raises(SeriesPassCoverageError, match="different tier"):
+        series_pass_service.add_tier_links(
+            series_pass,
+            [{"event_id": event.id, "tier_id": ticket_tier.id}, {"event_id": event.id, "tier_id": other_tier.id}],
+        )

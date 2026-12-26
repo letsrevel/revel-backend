@@ -194,3 +194,33 @@ def test_platform_apex_domains_ignores_malformed_entries(settings: t.Any) -> Non
     settings.PLATFORM_APEX_DOMAINS = ("", "co", "bad domain.co.uk")
     with pytest.raises(ValidationError):
         validate_custom_hostname("events.othersite.co.uk")  # nothing valid: back to the derived ``co.uk``
+
+
+@pytest.mark.parametrize("source", ["FRONTEND_BASE_URL", "BASE_URL", "site", "CUSTOM_DOMAIN_CNAME_TARGET"])
+@pytest.mark.parametrize("host", ["app.bücher.example", "app.xn--bcher-kva.example", "APP.BÜCHER.example."])
+def test_internationalized_platform_host_is_rejected(settings: t.Any, source: str, host: str) -> None:
+    """Every platform host is compared in its IDNA form, whichever setting it comes from (#1944)."""
+    if source == "site":
+        site = SiteSettings.get_solo()
+        site.frontend_base_url = "https://app.bücher.example"
+        site.save()
+    else:
+        value = "app.bücher.example"
+        setattr(settings, source, value if source == "CUSTOM_DOMAIN_CNAME_TARGET" else f"https://{value}")
+
+    with pytest.raises(ValidationError) as exc_info:
+        validate_custom_hostname(host)
+    assert exc_info.value.code == "platform"
+
+
+@pytest.mark.parametrize("bad", [None, "", "not a url", "https://", "https://[::1", "https://a..b"])
+@pytest.mark.parametrize("name", ["FRONTEND_BASE_URL", "CUSTOM_DOMAIN_CNAME_TARGET"])
+def test_unset_or_malformed_platform_setting_does_not_break_the_check(
+    settings: t.Any, name: str, bad: str | None
+) -> None:
+    """A bad value reserves nothing and raises nothing; the other platform hosts stay reserved (#1944)."""
+    setattr(settings, name, bad)
+
+    assert validate_custom_hostname("events.example.com") == "events.example.com"
+    with pytest.raises(ValidationError):
+        validate_custom_hostname("api.letsrevel.io")

@@ -79,6 +79,106 @@ def test_email_change_confirm_on_an_unverified_account_enrols(
     assert _enrolled(changed, unverified)
 
 
+NEW_EMAIL = "new@example.com"
+
+
+@pytest.fixture
+def verified(django_user_model: type[RevelUser]) -> RevelUser:
+    return django_user_model.objects.create_user(username=EMAIL, email=EMAIL, password="x", email_verified=True)
+
+
+def _change_email(user: RevelUser) -> None:
+    account_service.confirm_email_change(account_service.create_email_change_token(user, NEW_EMAIL))
+    user.refresh_from_db()
+    assert user.email == NEW_EMAIL
+
+
+def _application(email: str, status: str, code: str) -> ReferralApplication:
+    return ReferralApplication.objects.create(email=email, code=code, note="hi", status=status)
+
+
+@pytest.mark.parametrize("old_status", [None, ReferralApplication.Status.REJECTED, ReferralApplication.Status.BLOCKED])
+def test_email_change_confirm_on_a_verified_account_enrols_once(
+    verified: RevelUser, _mute_email: MagicMock, django_capture_on_commit_callbacks: t.Any, old_status: str | None
+) -> None:
+    """The approval of the new address decides (#1468): a refusal of the old address does not stop it."""
+    if old_status:
+        _application(EMAIL, old_status, "old-code")
+    invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _change_email(verified)
+        assert referral_application_service.try_enroll_after_email_change(verified) is None  # idempotent
+
+    assert _enrolled(invite, verified)
+    assert ReferralCode.objects.count() == 1
+    assert [call.args[0] for call in _mute_email.call_args_list].count("referral_enrolled") == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        ReferralApplication.Status.PENDING,
+        ReferralApplication.Status.REJECTED,
+        ReferralApplication.Status.BLOCKED,
+    ],
+)
+def test_email_change_enrols_only_with_an_approved_invite(verified: RevelUser, status: str) -> None:
+    application = _application(NEW_EMAIL, status, "invited")
+    _change_email(verified)
+    application.refresh_from_db()
+    assert (application.user_id, application.status) == (None, status)
+    assert not ReferralCode.objects.exists()
+
+
+def test_email_change_does_not_take_an_invite_that_somebody_used(
+    verified: RevelUser, django_user_model: type[RevelUser]
+) -> None:
+    other = django_user_model.objects.create_user(username="o@example.com", email="o@example.com", password="x")
+    invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
+    ReferralApplication.objects.filter(pk=invite.pk).update(user=other)
+    _change_email(verified)
+    invite.refresh_from_db()
+    assert invite.user_id == other.pk
+    assert not ReferralCode.objects.exists()
+
+
+@pytest.mark.parametrize("is_active", [True, False])
+@pytest.mark.parametrize("was_verified", [True, False])
+def test_email_change_leaves_an_existing_code_as_it_is(
+    django_user_model: type[RevelUser], is_active: bool, was_verified: bool
+) -> None:
+    """A code that an admin disabled stays disabled, also when the change is what verifies the account."""
+    user = django_user_model.objects.create_user(username=EMAIL, email=EMAIL, password="x", email_verified=was_verified)
+    code = ReferralCode.objects.create(user=user, code="own-code", is_active=is_active)
+    invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
+
+    _change_email(user)
+
+    code.refresh_from_db()
+    invite.refresh_from_db()
+    assert (code.code, code.is_active) == ("own-code", is_active)
+    assert invite.user_id is None
+
+
+def test_failed_enrolment_does_not_undo_the_email_change(
+    verified: RevelUser, django_user_model: type[RevelUser], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The desired code was taken since the approval: the email changes, and the log holds no email or code."""
+    invite = _application(NEW_EMAIL, ReferralApplication.Status.APPROVED, "invited")
+    owner = django_user_model.objects.create_user(username="o@example.com", email="o@example.com", password="x")
+    ReferralCode.objects.create(user=owner, code="invited")
+
+    _change_email(verified)
+
+    invite.refresh_from_db()
+    assert invite.user_id is None
+    assert not ReferralCode.objects.filter(user=verified).exists()
+    [record] = [r for r in caplog.records if "referral_enrollment_failed" in r.getMessage()]
+    assert record.exc_info is None
+    assert NEW_EMAIL not in record.getMessage() and "invited" not in record.getMessage()
+
+
 @pytest.fixture
 def spy() -> t.Iterator[MagicMock]:
     """Spy on the enrolment call the receiver makes (it is idempotent, so only a spy shows the transition gate)."""

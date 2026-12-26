@@ -420,6 +420,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "organization_slug",
         "past_events",
         "requires_ticket",
+        "search",
         "start_after",
         "start_before",
         "status",

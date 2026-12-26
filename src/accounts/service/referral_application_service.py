@@ -179,7 +179,7 @@ def _enroll(application: ReferralApplication, user: RevelUser) -> ReferralCode:
     application.user = user
     application.save(update_fields=["user", "updated_at"])
     _send_enrolled(user.email, code)
-    logger.info("referral_enrolled", application_id=str(application.id), user_id=str(user.id), code=code.code)
+    logger.info("referral_enrolled", application_id=str(application.id), user_id=str(user.id))
     return code
 
 
@@ -294,8 +294,8 @@ def enroll_on_signup(user: RevelUser) -> ReferralCode | None:
 
     Called from the ``post_save`` receiver for verified, non-guest account creation, for every
     guest-to-full-user conversion through ``convert_guest`` (password reset, OIDC login and the
-    Django admin) and when an unverified account verifies its email. Matches the exact address
-    (case-insensitive), never a normalized variant of it. Needs an open transaction.
+    Django admin), when an unverified account verifies its email, and after a confirmed email change.
+    Matches the exact address (case-insensitive), never a normalized variant of it. Needs an open transaction.
     """
     application = (
         ReferralApplication.objects.select_for_update()
@@ -326,6 +326,18 @@ def try_enroll_invitee(user: RevelUser) -> ReferralCode | None:
     try:
         with transaction.atomic():
             return enroll_on_signup(user)
-    except ReferralApplicationError, ValidationError, IntegrityError:
-        logger.exception("referral_enrollment_failed", user_id=str(user.id))
+    except (ReferralApplicationError, ValidationError, IntegrityError) as e:
+        # No traceback: the exception text can hold the email address or the referral code.
+        logger.error("referral_enrollment_failed", user_id=str(user.id), error=type(e).__name__)
         return None
+
+
+def try_enroll_after_email_change(user: RevelUser) -> ReferralCode | None:
+    """Enroll ``user`` if their new address holds an approved invite, unless they already have a referral code.
+
+    An email change must never turn a disabled code back on, which :func:`_enroll` does for an approval of the
+    account itself. Safe to call twice, and never raises (see :func:`try_enroll_invitee`).
+    """
+    if ReferralCode.objects.filter(user=user).exists():
+        return None
+    return try_enroll_invitee(user)

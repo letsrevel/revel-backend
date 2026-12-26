@@ -22,6 +22,16 @@ from events.service.event_manager import EventUserEligibility
 
 from .base import TOKEN_GONE_MESSAGES, EventPublicBaseController
 
+EVENT_SEARCH_FIELDS = [
+    "name",
+    "description",
+    "event_series__name",
+    "event_series__description",
+    "organization__name",
+    "organization__description",
+    "tags__tag__name",
+]
+
 
 @api_controller("/events", auth=OptionalAuth(), tags=["Events"])
 class EventPublicDiscoveryController(EventPublicBaseController):
@@ -33,18 +43,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
 
     @route.get("/", url_name="list_events", response=PaginatedResponseSchema[schema.EventInListSchema])
     @paginate(PageNumberPaginationExtra, page_size=20)
-    @searching(
-        DistinctSearching,
-        search_fields=[
-            "name",
-            "description",
-            "event_series__name",
-            "event_series__description",
-            "organization__name",
-            "organization__description",
-            "tags__tag__name",
-        ],
-    )
+    @searching(DistinctSearching, search_fields=EVENT_SEARCH_FIELDS)
     def list_events(
         self,
         params: t.Annotated[filters.EventFilterSchema, Query(...)],
@@ -83,6 +82,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         self,
         params: t.Annotated[filters.EventFilterSchema, Query(...)],
         calendar_params: t.Annotated[filters.CalendarParamsSchema, Query(...)],
+        search_params: t.Annotated[DistinctSearching.Input, Query(...)],
     ) -> list[models.Event]:
         """Get events for a calendar view (week, month, or year).
 
@@ -109,6 +109,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         Note: The `next_events` filter is disabled by default for calendar views since the date
         range is explicitly specified. Use `start_after` or `start_before` to filter events
         within the calendar's date range if needed.
+        `search` is the same text search as in the event list. It applies together with the period.
 
         Results are ordered by start time ascending.
         """
@@ -117,7 +118,12 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         # Users can still filter using start_after/start_before if needed.
         params.next_events = None
         qs = params.filter(qs).distinct()
-        return event_service.filter_to_calendar_period(qs.order_by("start"), **calendar_params.model_dump())
+        # Not the ``@searching`` decorator: it would filter the returned list, and a list cannot be searched by tag.
+        found = t.cast(
+            QuerySet[models.Event],
+            DistinctSearching(search_fields=EVENT_SEARCH_FIELDS).searching_queryset(qs, search_params),
+        )
+        return event_service.filter_to_calendar_period(found.order_by("start"), **calendar_params.model_dump())
 
     @route.get(
         "/tokens/{token_id}",
