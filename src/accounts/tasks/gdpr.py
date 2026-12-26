@@ -19,6 +19,7 @@ from accounts.models import RevelUser, UserDataExport
 from accounts.service import gdpr
 from accounts.service.gdpr import EXPORT_FILE_URL_EXPIRES_IN
 from accounts.service.referral_cleanup import cleanup_referral_data
+from common.exception_logging import error_summary, traceback_without_text
 from common.models import SiteSettings
 from common.signing import generate_signed_url
 from common.tasks import send_email
@@ -58,13 +59,20 @@ def generate_user_data_export(user_id: str) -> None:
             with transaction.atomic():  # a savepoint: a database error here must not break the failure report
                 data_export = gdpr.generate_user_data_export(user)
         except Exception as e:
-            logger.error("gdpr_export_task_failed", user_id=user_id, error=str(e), exc_info=True)
+            logger.error(
+                "gdpr_export_task_failed", user_id=user_id, error=error_summary(e), exception=traceback_without_text(e)
+            )
             failure = e
             try:
                 _notify_data_export_failed(user, traceback.format_exc())  # saves FAILED first, then sends mail
-            except Exception:
+            except Exception as report_error:
                 # A failed mail must not roll back the FAILED status; the task still raises the export error.
-                logger.error("gdpr_export_failure_report_failed", user_id=user_id, exc_info=True)
+                logger.error(
+                    "gdpr_export_failure_report_failed",
+                    user_id=user_id,
+                    error=error_summary(report_error),
+                    exception=traceback_without_text(report_error),
+                )
         else:
             logger.info("gdpr_export_task_completed", user_id=user_id, export_id=str(data_export.id))
             try:

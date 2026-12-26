@@ -15,6 +15,7 @@ from ninja_jwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from ninja_jwt.utils import datetime_from_epoch
 from pydantic import UUID4, BaseModel, ConfigDict, TypeAdapter, field_serializer
 
+from common.exception_logging import error_summary
 from common.keys import decode_jwt, signing_key, verification_keys
 
 logger = structlog.get_logger(__file__)
@@ -185,7 +186,7 @@ def validate_otp_jwt(
         logger.debug("invalid_token")
         raise AuthenticationFailed("Invalid token.") from e
     except Exception as e:
-        logger.debug("authentication_failed", exc_info=str(e))
+        logger.debug("authentication_failed", error=error_summary(e))
         raise AuthenticationFailed("Authentication failed.") from e
 
 
@@ -384,7 +385,7 @@ def validate_impersonation_request_token(
         logger.debug("invalid_impersonation_token")
         raise AuthenticationFailed("Invalid impersonation token.") from e
     except Exception as e:
-        logger.debug("impersonation_auth_failed", exc_info=str(e))
+        logger.debug("impersonation_auth_failed", error=error_summary(e))
         raise AuthenticationFailed("Impersonation authentication failed.") from e
 
 
@@ -458,7 +459,7 @@ def validate_oidc_login_token(token: str) -> OIDCLoginPayload:
         logger.debug("invalid_oidc_login_token")
         raise AuthenticationFailed("Invalid login token.") from e
     except Exception as e:
-        logger.debug("oidc_login_token_failed", exc_info=str(e))
+        logger.debug("oidc_login_token_failed", error=error_summary(e))
         raise AuthenticationFailed("Login token validation failed.") from e
 
 
@@ -480,7 +481,7 @@ def _decode_oidc_token(token: str, allowed_types: tuple[str, ...]) -> dict[str, 
         logger.debug("invalid_oidc_login_token")
         raise AuthenticationFailed("Invalid login token.") from e
     except Exception as e:
-        logger.debug("oidc_login_token_failed", exc_info=str(e))
+        logger.debug("oidc_login_token_failed", error=error_summary(e))
         raise AuthenticationFailed("Login token validation failed.") from e
 
 

@@ -13,6 +13,7 @@ from ninja.errors import HttpError
 from stripe.checkout import Session
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from common.models import SiteSettings
 from common.service.exchange_rate_service import convert as convert_currency
 from common.service.stripe_config import configure_stripe
@@ -343,7 +344,7 @@ def _create_stripe_session(
     try:
         return Session.create(**session_data, idempotency_key=idempotency_key)  # type: ignore[arg-type]
     except Exception as e:
-        logger.error("stripe_batch_session_creation_failed", error=str(e), event_id=str(event.id))
+        logger.error("stripe_batch_session_creation_failed", error=error_summary(e), event_id=str(event.id))
         raise HttpError(500, str(_("Payment processing failed. Please try again later."))) from e
 
 
@@ -699,7 +700,9 @@ def _create_series_pass_stripe_session(
     try:
         return Session.create(**session_data, idempotency_key=idempotency_key)  # type: ignore[arg-type]
     except Exception as e:
-        logger.error("stripe_series_pass_session_creation_failed", error=str(e), held_pass_id=str(held_pass.id))
+        logger.error(
+            "stripe_series_pass_session_creation_failed", error=error_summary(e), held_pass_id=str(held_pass.id)
+        )
         raise HttpError(500, str(_("Payment processing failed. Please try again later."))) from e
 
 

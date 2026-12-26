@@ -20,6 +20,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
+from common.exception_logging import error_summary
 from events.models import MembershipSubscription, MembershipSubscriptionPlan, OrganizationMember
 from events.service.subscription.accountless import refuse_uncancel_of_ended_entry
 from events.service.subscription.stripe.payloads import stripe_account_kwargs
@@ -46,7 +47,7 @@ def _uncancel_on_stripe(subscription: MembershipSubscription, stripe_subscriptio
             "subscription_stripe_uncancel_failed",
             subscription_id=str(subscription.pk),
             stripe_subscription_id=stripe_subscription_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 

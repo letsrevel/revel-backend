@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
+from common.exception_logging import error_summary
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -135,7 +136,7 @@ def _join(submission: QuestionnaireSubmission, organization: Organization, tier:
         log.info("membership_auto_join_skipped", reason="not_completed")
         return False
     except (MembershipApplicationIneligibleError, ValidationError) as exc:
-        log.info("membership_auto_join_refused", error=str(exc))
+        log.info("membership_auto_join_refused", error=error_summary(exc))
         return False
     log.info("membership_auto_join_done", application_id=str(application.pk))
     return True

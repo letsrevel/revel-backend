@@ -14,6 +14,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from common.models import SiteSettings, StripeConnectMixin
 from common.service.stripe_config import configure_stripe
 from common.service.stripe_connect_service import sync_account_status
@@ -108,7 +109,7 @@ def verify_webhook(payload: bytes, signature_header: str) -> stripe.Event:
             # construct_event parses JSON only AFTER the HMAC matched, so the
             # signature is fine and the body is malformed — retrying other
             # secrets can't change the verdict. Terminal.
-            logger.warning("stripe_webhook_malformed_json", error=str(exc))
+            logger.warning("stripe_webhook_malformed_json", error=error_summary(exc))
             raise InvalidStripeWebhookSignatureError() from exc
     logger.warning("stripe_webhook_signature_failed", error=str(last_error))
     raise InvalidStripeWebhookSignatureError()

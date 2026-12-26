@@ -10,6 +10,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 
 from common.email_redaction import redact_link_tokens
+from common.exception_logging import error_summary, traceback_without_text
 from common.models import EmailLog, SiteSettings
 from common.tasks import to_safe_email_address
 from common.utils import with_message_id
@@ -198,12 +199,13 @@ class EmailChannel(NotificationChannel):
             delivery.error_message = traceback.format_exc()
             delivery.save(update_fields=["status", "error_message", "retry_count", "attempted_at", "updated_at"])
 
-            logger.exception(
+            logger.error(
                 "email_notification_failed",
                 notification_id=str(notification.id),
                 notification_type=notification.notification_type,
                 user_id=str(notification.user.id),
-                error=str(e),
+                error=error_summary(e),
+                exception=traceback_without_text(e),
                 retry_count=delivery.retry_count,
             )
 

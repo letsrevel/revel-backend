@@ -11,6 +11,7 @@ from django.utils import timezone, translation
 from accounts.exceptions import ReferralPayoutInFlightError
 from accounts.models import EmailVerificationReminderTracking, RevelUser
 from accounts.tasks.gdpr import delete_user_account
+from common.exception_logging import error_summary, traceback_without_text
 from common.models import SiteSettings
 from common.tasks import send_email
 from common.utils import render_plain_text
@@ -342,7 +343,12 @@ def delete_old_inactive_accounts() -> dict[str, t.Any]:
                 logger.info("old_inactive_account_deletion_deferred_pending_payout", user_id=user_info["user_id"])
                 continue
             except Exception as exc:
-                logger.error("old_inactive_account_deletion_failed", error=str(exc), exc_info=True, **user_info)
+                logger.error(
+                    "old_inactive_account_deletion_failed",
+                    error=error_summary(exc),
+                    exception=traceback_without_text(exc),
+                    **user_info,
+                )
                 continue
             deleted_users.append(user_info)
 

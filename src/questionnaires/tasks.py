@@ -3,6 +3,8 @@ from uuid import UUID
 import structlog
 from celery import shared_task
 
+from common.exception_logging import error_summary, traceback_without_text
+
 from .evaluator import SubmissionEvaluator
 from .exceptions import SubmissionInDraftError
 from .models import QuestionnaireSubmission
@@ -31,7 +33,7 @@ def evaluate_questionnaire_submission(questionnaire_submission_id: str) -> UUID:
         logger.error(
             "questionnaire_evaluation_task_failed",
             submission_id=questionnaire_submission_id,
-            error=str(e),
-            exc_info=True,
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         raise

@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -347,7 +348,7 @@ def migrate_plan_subscribers(
                 "migrate_plan_subscribers_failed_one",
                 plan_id=str(plan.pk),
                 subscription_id=str(sub.pk),
-                error=str(exc),
+                error=error_summary(exc),
             )
 
     logger.info(

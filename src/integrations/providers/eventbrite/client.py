@@ -11,6 +11,7 @@ import httpx
 import structlog
 from django.core.cache import cache
 
+from common.exception_logging import error_summary
 from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import ProviderError
 
@@ -52,7 +53,7 @@ def _record_budget(response: httpx.Response) -> None:
         # this bookkeeping runs *after* a successful call. Letting it raise would discard the
         # response body — losing a freshly created event's remote ID and duplicating the listing
         # on retry. A missing reading only makes the reconcile treat the budget as unknown.
-        logger.warning("integration_budget_cache_unavailable", error=str(e))
+        logger.warning("integration_budget_cache_unavailable", error=error_summary(e))
 
 
 def _error_message(body: dict[str, t.Any]) -> str | None:

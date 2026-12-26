@@ -12,7 +12,7 @@ those names rather than ``telegram.tasks.<name>`` attribute access.
 """
 
 import typing as t
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
@@ -20,6 +20,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.methods import SendMessage
 from pytest import MonkeyPatch
+from structlog.testing import capture_logs
 
 from accounts.models import RevelUser
 from notifications.enums import DeliveryStatus
@@ -350,3 +351,28 @@ def test_send_and_broadcast_do_not_log_the_message_text(
 
     assert str(telegram_user.telegram_id) in caplog.text
     assert "SECRET-TEXT" not in caplog.text
+
+
+_QUOTED = "quoted-input-value"
+
+
+def test_failed_telegram_callback_does_not_log_the_send_error() -> None:
+    module = "notifications.service.channels.telegram"
+    data = {"module": module, "function": "update_delivery_status", "kwargs": {"delivery_id": "1"}}
+    with patch(f"{module}.update_delivery_status", side_effect=ValueError(_QUOTED)), capture_logs() as logs:
+        _execute_callback(data, error_occurred=True, error_message=_QUOTED)
+    (entry,) = [log for log in logs if log["event"] == "telegram_callback_failed"]
+    assert entry["error"] == "ValueError"
+    assert _QUOTED not in str(entry)
+
+
+def test_failed_send_does_not_log_the_error_text() -> None:
+    with (
+        patch("telegram.utils.send_telegram_message", side_effect=ValueError(_QUOTED)),
+        capture_logs() as logs,
+        pytest.raises(ValueError),
+    ):
+        send_message_task(1, message="hi")
+    (entry,) = [log for log in logs if log["log_level"] == "error"]
+    assert entry["error"] == "ValueError"
+    assert _QUOTED not in str(entry)

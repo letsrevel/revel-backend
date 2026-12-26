@@ -36,6 +36,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db import models, transaction
 from django.utils import timezone
 
+from common.exception_logging import error_summary, traceback_without_text
 from common.models import PostDeployTaskRun
 from common.utils import get_or_create_with_race_protection
 
@@ -134,8 +135,8 @@ def _execute(task: PostDeployTask, row: PostDeployTaskRun) -> PostDeployResult:
             "post_deploy_task_failed",
             task_id=task.id,
             release=task.release,
-            error=type(exc).__name__,
-            detail=_truncate(detail),
+            error=error_summary(exc),
+            exception=traceback_without_text(exc),
         )
         outcome: Outcome = "failed"
     else:

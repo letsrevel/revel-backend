@@ -29,6 +29,7 @@ from django.utils.translation import gettext_lazy as _
 from accounts.models import RevelUser
 from common.email_backend import is_erased_address
 from common.email_redaction import redact_link_tokens
+from common.exception_logging import error_summary, traceback_without_text
 from common.models import EmailLog, FileExport, FileUploadAudit, QuarantinedFile, SiteSettings
 from common.thumbnails.config import THUMBNAIL_CONFIGS
 from common.thumbnails.files import delete_unreferenced_files_after_commit, detach_image_everywhere, named_paths
@@ -59,7 +60,7 @@ def _execute_email_callback(callback_data: dict[str, t.Any], success: bool, erro
     try:
         module_path = callback_data.get("module")
         function_name = callback_data.get("function")
-        kwargs = callback_data.get("kwargs", {})
+        kwargs = dict(callback_data.get("kwargs", {}))  # a copy: a failure below logs ``callback_data``
 
         if not module_path or not function_name:
             logger.error("Invalid callback_data: missing module or function", callback_data=callback_data)
@@ -96,8 +97,8 @@ def _execute_email_callback(callback_data: dict[str, t.Any], success: bool, erro
         logger.error(
             "email_callback_failed",
             callback_data=callback_data,
-            error=str(callback_error),
-            exc_info=True,
+            error=error_summary(callback_error),
+            exception=traceback_without_text(callback_error),
         )
 
 
@@ -243,8 +244,8 @@ def send_email(
             "email_send_failed",
             recipient_count=1 if isinstance(to, str) else len(to),
             subject=subject,
-            error=error_message,
-            exc_info=True,
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         raise  # Re-raise so Celery can retry if needed
 

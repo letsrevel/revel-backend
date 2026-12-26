@@ -51,6 +51,7 @@ from accounts.jwt import blacklist as blacklist_token
 from accounts.models import ExternalIdentity, RevelUser
 from accounts.service import account as account_service
 from accounts.service import tenant_session
+from common.exception_logging import error_summary
 from common.models import SiteSettings
 from common.safe_http import BlockedTargetError, SafeHTTPError, safe_request
 from common.service.upload_service import safe_save_uploaded_file
@@ -160,7 +161,7 @@ def discovery(provider: OIDCProviderConfig) -> DiscoveryDocument:
             response.raise_for_status()
             doc = DiscoveryDocument.model_validate(response.json())
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:  # pydantic's ValidationError is a ValueError
-        logger.warning("oidc_discovery_failed", provider=provider.key, error=str(e))
+        logger.warning("oidc_discovery_failed", provider=provider.key, error=error_summary(e))
         raise OIDCLoginError("provider") from e
     if doc.issuer.rstrip("/") != provider.issuer:
         logger.warning("oidc_discovery_issuer_mismatch", provider=provider.key, issuer=doc.issuer)
@@ -350,7 +351,7 @@ def _exchange_code(provider: OIDCProviderConfig, code: str, verifier: str) -> st
             response.raise_for_status()
             body = response.json()
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
-        logger.warning("oidc_token_exchange_failed", provider=provider.key, error=str(e))
+        logger.warning("oidc_token_exchange_failed", provider=provider.key, error=error_summary(e))
         raise OIDCLoginError("provider") from e
     if not isinstance(body, dict):
         logger.warning("oidc_token_response_not_an_object", provider=provider.key)
@@ -375,7 +376,7 @@ def _verify_id_token(provider: OIDCProviderConfig, id_token: str, nonce: str) ->
             leeway=30,  # Google intermittently issues tokens with `iat` a few seconds ahead of our clock.
         )
     except jwt.PyJWTError as e:
-        logger.warning("oidc_id_token_invalid", provider=provider.key, error=str(e))
+        logger.warning("oidc_id_token_invalid", provider=provider.key, error=error_summary(e))
         raise OIDCLoginError("provider") from e
     if payload.get("nonce") != nonce:
         logger.warning("oidc_nonce_mismatch", provider=provider.key)
@@ -780,7 +781,7 @@ def fetch_profile_picture(user: RevelUser, url: str) -> None:
         try:
             safe_save_uploaded_file(instance=locked, field="profile_picture", file=file, uploader=locked)
         except DjangoValidationError as e:
-            logger.warning("oidc_picture_invalid", user_id=str(user.id), error=str(e))
+            logger.warning("oidc_picture_invalid", user_id=str(user.id), error=error_summary(e))
             return
     logger.info("oidc_picture_saved", user_id=str(user.id))
 
