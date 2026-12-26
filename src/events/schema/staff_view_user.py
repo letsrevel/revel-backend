@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 from ninja import Schema
 
 from accounts.models import RevelUser
+from common.authentication import OAuthPrincipal
 from common.signing import get_file_url
 
 
@@ -35,6 +36,40 @@ class StaffViewUserSchema(Schema):
     profile_picture_preview_url: str | None = None
 
 
+def viewer_sees_phone(context: t.Any, organization_id: UUID) -> bool:
+    """Whether the caller holds ``manage_members`` in the organization (owner included); no request: False.
+
+    Every staff view uses this rule for phone numbers. An app token also needs the scope of ``manage_members``,
+    as in ``OrganizationPermission``. The answer is kept on the request, so a list asks once.
+    """
+    request = context.get("request") if context else None
+    if request is None:
+        return False
+    principal = getattr(request, "auth", None)
+    if isinstance(principal, OAuthPrincipal):
+        from oauth.scopes import scopes_for_key
+
+        if not scopes_for_key("manage_members") & principal.scopes:
+            return False
+    answers: dict[UUID, bool] = request.__dict__.setdefault("_sees_phone", {})
+    if organization_id not in answers:
+        from events.models import Organization
+
+        organization = Organization.objects.only("owner_id").get(pk=organization_id)
+        answers[organization_id] = organization.has_org_permission(request.user.id, "manage_members")
+    return answers[organization_id]
+
+
+def member_view_user(user: RevelUser, context: t.Any, organization_id: UUID) -> RevelUser:
+    """``user`` for a nested ``MemberUserSchema``, marked with whether the caller sees the phone number.
+
+    It returns the account and not a built schema: ninja resolves a nested schema again from what it gets,
+    and the picture URLs need the account.
+    """
+    setattr(user, "phone_visible", viewer_sees_phone(context, organization_id))
+    return user
+
+
 def staff_view_user(
     user: RevelUser, *, known: bool, supplied_name: str = "", include_phone: bool = False, holder_email: str = ""
 ) -> StaffViewUserSchema:
@@ -44,7 +79,7 @@ def staff_view_user(
         user: The account behind the row.
         known: Whether the account acted toward the organization (``holder_known``).
         supplied_name: The name staff supplied on the row (e.g. the ticket's guest name).
-        include_phone: Whether this surface exposes the phone number for a known account.
+        include_phone: Whether to include the phone number of a known account (``viewer_sees_phone``).
         holder_email: The holder email kept on the row when the account is erased.
     """
     if user.erased_at:

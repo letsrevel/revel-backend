@@ -25,7 +25,7 @@ from events.models import (
 
 from .event import MinimalEventSchema
 from .organization import MemberVerificationSchema, MinimalOrganizationMemberSchema
-from .staff_view_user import StaffViewUserSchema, resolve_staff_view_user
+from .staff_view_user import StaffViewUserSchema, resolve_staff_view_user, viewer_sees_phone
 from .ticket_tier import Currencies, TicketTierSchema
 from .venue import MinimalSeatSchema
 
@@ -192,10 +192,13 @@ class AdminTicketSchema(ModelSchema):
         return _resolve_ticket_series_pass(obj)
 
     @staticmethod
-    def resolve_user(obj: Ticket) -> StaffViewUserSchema:
+    def resolve_user(obj: Ticket, context: t.Any) -> StaffViewUserSchema:
         """Mask the holder unless they acted toward the organization (``holder_known`` annotation)."""
         return resolve_staff_view_user(
-            obj, lambda o: o.event.organization_id, supplied_name=obj.guest_name, include_phone=True
+            obj,
+            lambda o: o.event.organization_id,
+            supplied_name=obj.guest_name,
+            include_phone=viewer_sees_phone(context, obj.event.organization_id),
         )
 
     @staticmethod

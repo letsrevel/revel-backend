@@ -118,7 +118,7 @@ def test_mc_voters_exposed_when_viewer_sees_identity(
     )
     MultipleChoiceAnswer.objects.create(submission=sub, question=options[0].question, option=options[0])
 
-    result = compute_poll_results(poll, viewer_sees_identity=True)
+    result = compute_poll_results(poll, viewer_sees_identity=True, viewer_sees_email=True)
     by_text = {o.option_text: o for o in result.mc_question_stats[0].options}
 
     picked = by_text["opt-0"]
@@ -169,7 +169,7 @@ def test_free_text_responses_show_identity_when_viewer_sees_identity(
     )
     FreeTextAnswer.objects.create(submission=sub, question=ftq, answer="hi")
 
-    result = compute_poll_results(poll, viewer_sees_identity=True)
+    result = compute_poll_results(poll, viewer_sees_identity=True, viewer_sees_email=True)
     entry = result.free_text_responses[0]
     assert entry.user_id == u.id
     assert entry.user_display_name == "Karen K."

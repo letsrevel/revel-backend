@@ -15,12 +15,21 @@ from events.schema import (
 from events.service.holder_visibility import known_holder_q
 
 
+def _is_attending(event: Event, user: RevelUser) -> bool:
+    """Whether ``user`` holds an attending ticket or a YES RSVP for ``event``."""
+    return (
+        Ticket.objects.attending().filter(event=event, user=user).exists()
+        or EventRSVP.objects.filter(event=event, user=user, status=EventRSVP.RsvpStatus.YES).exists()
+    )
+
+
 def get_event_dietary_summary(event: Event, user: RevelUser) -> EventDietarySummarySchema:
     """Get aggregated dietary restrictions and preferences for event attendees.
 
     Returns de-identified, aggregated dietary information to help with meal planning.
-    Event organizers/staff see all dietary data (public + private). Regular attendees
-    only see data marked as public.
+    Event organizers/staff see all dietary data (public + private). People who attend
+    (an ACTIVE or CHECKED_IN ticket, or a YES RSVP) see the data marked as public.
+    Everybody else gets an empty summary.
 
     When the event hides attendee counts (``visibility_settings.show_attendee_count``)
     and ``user`` is not privileged, every ``attendee_count`` is nulled — the entries
@@ -34,9 +43,13 @@ def get_event_dietary_summary(event: Event, user: RevelUser) -> EventDietarySumm
     Returns:
         EventDietarySummarySchema with aggregated restrictions and preferences
     """
+    is_organizer = user.is_superuser or user.is_staff or event.organization.is_owner_or_staff(user)
+    if not is_organizer and not _is_attending(event, user):
+        return EventDietarySummarySchema(restrictions=[], preferences=[])
+
     show_counts = event.can_user_see_attendee_count(user)
-    # All attendees regardless of viewer - visibility is controlled by is_public flag. Accounts whose only
-    # link to the organization is staff-originated are left out: their data is not theirs to show.
+    # The same attendees for every viewer who gets here; the is_public flag controls the visibility. Accounts whose
+    # only link to the organization is staff-originated are left out: their data is not theirs to show.
     attendees = (
         RevelUser.objects.filter(
             Q(tickets__event=event, tickets__status__in=Ticket.ATTENDING_STATUSES)
@@ -45,9 +58,6 @@ def get_event_dietary_summary(event: Event, user: RevelUser) -> EventDietarySumm
         .filter(known_holder_q(event.organization_id, OuterRef("pk")))
         .distinct()
     )
-
-    # Determine if user is organizer/staff
-    is_organizer = user.is_superuser or user.is_staff or event.organization.is_owner_or_staff(user)
 
     # Build filter for visibility
     visibility_filter = Q(is_public=True)

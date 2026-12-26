@@ -8,6 +8,7 @@ from uuid import UUID
 from ninja import ModelSchema, Schema
 from pydantic import UUID4, AwareDatetime, EmailStr, Field, StringConstraints, computed_field, model_validator
 
+from accounts.models import RevelUser
 from accounts.schema import BaseEmailJWTPayloadSchema, MemberUserSchema, MinimalRevelUserSchema
 from common.models import SiteSettings
 from common.schema import (
@@ -38,6 +39,7 @@ from events.models import (
     PermissionsSchema,
 )
 from events.models.organization import Organization as OrganizationModel
+from events.schema.staff_view_user import member_view_user
 from events.service.attendee_invoice_service import einvoice_missing_fields
 from events.service.small_business_scheme_service import live_tiers_charging_vat
 from events.utils import get_organization_timezone
@@ -736,6 +738,11 @@ class OrganizationStaffSchema(Schema):
     user: MemberUserSchema
     staff_since: AwareDatetime = Field(alias="created_at")
     permissions: PermissionsSchema
+
+    @staticmethod
+    def resolve_user(obj: models.OrganizationStaff, context: t.Any) -> RevelUser:
+        """The staff member's account; the phone number needs ``manage_members``."""
+        return member_view_user(obj.user, context, obj.organization_id)
 
 
 class OrganizationTokenPreviewSchema(ModelSchema):

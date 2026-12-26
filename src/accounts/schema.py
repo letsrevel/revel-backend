@@ -126,6 +126,11 @@ class MemberUserSchema(ProfilePictureSchemaMixin, ModelSchema):
         model = RevelUser
         fields = ["id", "email", "phone_number", "preferred_name", "pronouns", "first_name", "last_name"]
 
+    @staticmethod
+    def resolve_phone_number(obj: RevelUser) -> str | None:
+        """The phone number, only when the parent schema set ``phone_visible`` on the account."""
+        return obj.phone_number if getattr(obj, "phone_visible", False) else None
+
 
 class TOTPProvisioningUriSchema(Schema):
     uri: str = Field(..., description="The provisioning URI for the TOTP app, to be rendered in a QR code.")

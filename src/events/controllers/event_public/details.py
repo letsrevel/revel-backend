@@ -103,8 +103,9 @@ class EventPublicDetailsController(EventPublicBaseController):
         """Get aggregated dietary restrictions and preferences for event attendees.
 
         Returns de-identified, aggregated dietary information to help with meal planning for events
-        and potlucks. Event organizers/staff see all dietary data (public + private). Regular attendees
-        only see data marked as public by other attendees. Data includes counts of restrictions/preferences
+        and potlucks. Event organizers/staff see all dietary data (public + private). People who attend
+        (an active or checked-in ticket, or a YES RSVP) see the data marked as public by attendees.
+        Other callers get empty lists. Data includes counts of restrictions/preferences
         and non-empty notes/comments, but no user associations for privacy.
         """
         event = self.get_one(event_id)

@@ -674,7 +674,7 @@ def test_list_series_pass_holders_search_by_email(
 def test_list_series_pass_holders_query_count_does_not_grow_with_holder_count(
     organization_owner_client: Client, series_pass: SeriesPass, revel_user_factory: RevelUserFactory
 ) -> None:
-    """Adding more holder rows must not add per-row queries (select_related('user'))."""
+    """Adding more holder rows must not add per-row queries (the user and the series are joined)."""
     url = reverse(
         "api:list_series_pass_holders", kwargs={"series_id": series_pass.event_series_id, "pass_id": series_pass.pk}
     )
@@ -707,8 +707,7 @@ def test_list_series_pass_holders_query_count_does_not_grow_with_holder_count(
     assert scaled_response.json()["count"] == 4
     scaled_count = len(scaled_ctx.captured_queries)
 
-    additional_per_holder = (scaled_count - baseline_count) / 2
-    assert additional_per_holder < 2, (
+    assert scaled_count == baseline_count, (
         f"Query count scaled with holder count: {baseline_count} for 2 holders, {scaled_count} for 4."
     )
 

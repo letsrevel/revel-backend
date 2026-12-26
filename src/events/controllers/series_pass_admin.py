@@ -209,7 +209,9 @@ class SeriesPassAdminController(UserAwareController):
         """
         series = self.get_one(series_id)
         series_pass = self.get_pass(series, pass_id)
-        return models.HeldSeriesPass.objects.filter(series_pass=series_pass).select_related("user")
+        return models.HeldSeriesPass.objects.filter(series_pass=series_pass).select_related(
+            "user", "series_pass__event_series"
+        )
 
     @route.post(
         "/held/{held_pass_id}/confirm-payment",

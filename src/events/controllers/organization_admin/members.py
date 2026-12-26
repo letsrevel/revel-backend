@@ -145,6 +145,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
         Each row inlines the member's non-terminal subscription in this organization (if
         any) so the ban/remove confirmation dialogs can warn that the action cancels it
         and stops billing. Prefetched (subscription + annotated plan) to keep it O(1).
+        ``user.phone_number`` and ``private_note`` are null without ``manage_members``.
         """
         organization = self.get_one(slug)
         qs = self._members_queryset(organization)
@@ -160,7 +161,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     def get_member(self, slug: str, user_id: UUID) -> models.OrganizationMember:
         """Get one member's access row in this organization, whatever its status.
 
-        Same shape, permissions and ``private_note`` gating as a row of the members list.
+        Same shape, permissions and ``phone_number`` / ``private_note`` gating as a row of the members list.
         """
         organization = self.get_one(slug)
         return get_object_or_404(self._members_queryset(organization), user_id=user_id)
