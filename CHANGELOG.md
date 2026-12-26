@@ -21,6 +21,16 @@ Release authors: a release that the previous release's code cannot run against n
 - The check that refuses the platform's own hosts as custom domains also works for internationalized domain names (#1944).
 - `bootstrap_events`, `bootstrap_demo_video`, `bootstrap_test_events` and `bootstrap_perf_tests` send no operator webhook events (#1985, #2018).
 - The demo seeds clear `paused_by_tier_delete` when they resume the sales of a ticket tier (#1974).
+- Update of the billing profile, and set and removal of its VAT ID: when the profile is deleted at the same moment, the answer is 404, not 500 (#1868).
+- Series pass extension: an event or a held pass that is deleted during the run is skipped, and the other pass holders still get their tickets (#1869).
+- Event copy and new series occurrences: when a linked membership tier, questionnaire or resource is deleted at the same moment, the answer is 409 and nothing is written (#1867).
+  - The daily generation of series occurrences tries again after such a conflict, also for a deleted venue or sector.
+  - The API delete of a questionnaire or a resource answers 409 when a copy links it at the same moment.
+- Discount codes (#1830):
+  - Two scope edits of the same code at the same moment no longer merge, and the later edit replaces the lists that it sends.
+  - An edit of a code that is deleted at the same moment answers 404.
+  - A create or an edit answers 409 when an event, series or ticket tier of the scope is deleted at the same moment.
+- Polls: a poll that is moved away from its event while the event is deleted no longer leaves its questionnaire and votes behind (#1830).
 
 ## [3.34.0] - 2026-12-26
 

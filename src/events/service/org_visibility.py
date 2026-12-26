@@ -154,9 +154,10 @@ def check_org_lowering(organization: Organization, new_visibility: str) -> None:
 
     Only a real lowering is checked: the same or a higher visibility always passes, also in an
     org that breaks the rule today (the org edit PUT always sends ``visibility``). Locks the org
-    row first (``FOR UPDATE``, the mode ``update_db_instance`` takes next) and compares with the
-    visibility read under the lock, so a concurrent publish either commits before the count or
-    waits and sees the new visibility.
+    row first and compares with the visibility read under the lock, so a concurrent publish either
+    commits before the count or waits and sees the new visibility. ``FOR NO KEY UPDATE``: an event
+    copy that holds a questionnaire needs ``KEY SHARE`` on the org at its commit, and the org edit
+    can lock that questionnaire next (#1867).
 
     Raises:
         OrgVisibilityBelowLiveEventsError: With the minimum and the number of blocking events.
@@ -165,7 +166,7 @@ def check_org_lowering(organization: Organization, new_visibility: str) -> None:
     if rank >= _RANK[Organization.Visibility.UNLISTED]:
         return
     current = (
-        Organization.objects.select_for_update(of=("self",))
+        Organization.objects.select_for_update(of=("self",), no_key=True)
         .values_list("visibility", flat=True)
         .get(pk=organization.pk)
     )

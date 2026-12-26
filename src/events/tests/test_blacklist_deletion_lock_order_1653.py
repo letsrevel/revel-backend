@@ -14,7 +14,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
-from django.db import close_old_connections, connection, transaction
+from django.db import connection, transaction
 from django.db.utils import OperationalError
 from django.test.utils import CaptureQueriesContext
 
@@ -39,7 +39,7 @@ def _locked_by_other_transaction(sql: str, pk: t.Any) -> bool:
         except OperationalError:
             result.append(True)
         finally:
-            close_old_connections()
+            connection.close()
 
     thread = threading.Thread(target=probe)
     thread.start()

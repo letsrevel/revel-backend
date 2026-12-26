@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.messages import get_messages
-from django.db import close_old_connections, connection, transaction
+from django.db import connection, transaction
 from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -62,7 +62,7 @@ def _run_in_other_connection(fn: t.Callable[[], t.Any]) -> None:
         try:
             fn()
         finally:
-            close_old_connections()
+            connection.close()
 
     thread = threading.Thread(target=target, daemon=True)
     thread.start()

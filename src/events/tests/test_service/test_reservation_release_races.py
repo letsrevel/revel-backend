@@ -15,7 +15,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import pytest
-from django.db import close_old_connections, connection, transaction
+from django.db import connection, transaction
 from django.db.models import F
 from ninja.errors import HttpError
 
@@ -145,7 +145,6 @@ class _Runner:
             except Exception as exc:  # noqa: BLE001 - surfaced by the assertions
                 self.outcome[key] = ("err", exc)
             finally:
-                close_old_connections()
                 connection.close()
 
         thread = threading.Thread(target=target, daemon=True)

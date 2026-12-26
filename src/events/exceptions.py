@@ -4,6 +4,7 @@ from datetime import datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 if t.TYPE_CHECKING:
     from django_stubs_ext import StrPromise
@@ -477,3 +478,10 @@ class CheckInWindowError(Exception):
         self.opens_at = opens_at
         self.closes_at = closes_at
         self.tier_name = tier_name
+
+
+class EventCopyConflictError(HttpError):
+    """A row that an event copy links was deleted at the same time (#1858, #1867). Raise it with status 409.
+
+    A class of its own so that the series generation task can retry it: the next copy no longer has the link.
+    """

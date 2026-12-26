@@ -15,6 +15,7 @@ from events import models as event_models
 from events import schema as event_schema
 from events.service import event_questionnaire_service, update_organization_questionnaire
 from events.service.event_questionnaire_service import duplicate_organization_questionnaire, get_questionnaire_summary
+from events.service.late_reference import delete_or_refuse_late_reference
 from oauth.permissions import RequireScope
 from questionnaires import models as questionnaires_models
 
@@ -204,7 +205,7 @@ class QuestionnaireCoreMixin(QuestionnaireControllerBase):
         Permanently removes the questionnaire. Requires 'delete_questionnaire' permission.
         """
         org_questionnaire = self.get_object_or_exception(self.get_queryset(), pk=org_questionnaire_id)
-        org_questionnaire.delete()
+        delete_or_refuse_late_reference(org_questionnaire)
         return 204, None
 
     @route.post(

@@ -178,7 +178,7 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     )
     if not missing_links:
         return []
-    if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, missing_links[0].event):
+    if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, [link.event for link in missing_links]):
         logger.info(f"series_pass_backfill_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
         return []
     # Lock the mapped tiers in pk order (deadlock discipline, mirrors

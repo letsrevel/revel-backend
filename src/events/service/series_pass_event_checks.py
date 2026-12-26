@@ -24,6 +24,8 @@ import typing as t
 from datetime import datetime
 from uuid import UUID
 
+from django.http import Http404
+
 from accounts.models import RevelUser
 from events.models import Event, HeldSeriesPass, MembershipRecord, TicketTier
 from events.service.batch_ticket_service.capacity import event_seats_available
@@ -93,16 +95,24 @@ def lacks_required_membership(held_pass: HeldSeriesPass, event: Event) -> bool:
     )
 
 
-def refuses_new_tickets(held_pass: HeldSeriesPass, event: Event) -> t.Literal["blacklisted", "non_member"] | None:
+def refuses_new_tickets(
+    held_pass: HeldSeriesPass, events: t.Iterable[Event]
+) -> t.Literal["blacklisted", "non_member"] | None:
     """Why the holder gets no new ticket now, or None. The one rule of the extension, the sweep and the backfill.
 
-    Organization-wide and lock-free, so callers run it before the contended tier locks, with any covered event.
+    Organization-wide and lock-free, so callers run it before the contended tier locks, with the covered events.
+    The first event that still exists answers for all of them. An event deleted after the caller loaded it is passed
+    over (#1869). When all are gone the answer is None: the caller's locks then find no event to issue a ticket for.
     ponytail: one EligibilityService per call; no cheaper blacklist-only entry point exists yet.
     """
-    if is_blocked_by_blacklist(held_pass.user, event):
-        return "blacklisted"
-    if lacks_required_membership(held_pass, event):
-        return "non_member"
+    for event in events:
+        try:
+            blocked = is_blocked_by_blacklist(held_pass.user, event)
+        except Http404:
+            continue
+        if blocked:
+            return "blacklisted"
+        return "non_member" if lacks_required_membership(held_pass, event) else None
     return None
 
 

@@ -14,12 +14,14 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 from common.exception_handlers import format_validation_error
 from events.models.event import Event
 from events.models.membership import MembershipTier
 from events.models.mixins import ResourceVisibility
 from events.models.organization import Organization
+from events.utils.coverage_lock import lock_rows_key_share
 from polls.exceptions import (
     PollAnonymityImmutableError,
     PollLifecycleError,
@@ -368,10 +370,16 @@ def update_poll(poll: Poll, payload: PollUpdateSchema) -> Poll:
         django.core.exceptions.ValidationError: when the resulting row
             violates a model-level ``CheckConstraint`` (e.g., PRIVATE
             visibility with ``event_id=None``).
+        HttpError: 409 when another request changed the poll's event at the same time.
     """
     with transaction.atomic():
-        locked = get_object_or_404(Poll.objects.select_for_update(), pk=poll.pk)
         update_data = payload.model_dump(exclude_unset=True)
+        moves_event = "event_id" in update_data
+        if moves_event:
+            event_id = _lock_events_of_move(poll, update_data["event_id"])
+        locked = get_object_or_404(Poll.objects.select_for_update(), pk=poll.pk)
+        if moves_event and locked.event_id != event_id:
+            raise HttpError(409, str(_("Another change to the same item happened at the same time. Please try again.")))
         tier_ids_vote = update_data.pop("vote_membership_tier_ids", None)
         tier_ids_result = update_data.pop("result_membership_tier_ids", None)
         # Pull questionnaire-owned fields out before applying poll-owned ones.
@@ -391,6 +399,27 @@ def update_poll(poll: Poll, payload: PollUpdateSchema) -> Poll:
         _apply_questionnaire_fields(locked, questionnaire_updates)
         _apply_tier_updates(locked, tier_ids_vote, tier_ids_result)
         return locked
+
+
+def _lock_events_of_move(poll: Poll, target_id: UUID | None) -> UUID | None:
+    """Lock the poll's current event and the target event of a move, before the poll row (#1830).
+
+    An event delete locks the event before it collects the polls, and removes the questionnaires of the polls that
+    are linked at that time. A move away from the event in between would leave the questionnaire and the votes
+    behind. With this lock the move waits and then finds no poll, or the delete waits and does not see the poll. A
+    move to an event being deleted waits too, and the event is then unknown. Lock order: Event -> Poll.
+
+    A target outside the poll's organization is not locked. The caller refuses it under the poll lock.
+
+    Returns:
+        The event that the poll had before the lock. The caller compares it with the locked poll row.
+    """
+    current_id = Poll.objects.filter(pk=poll.pk).values_list("event_id", flat=True).first()
+    own_events = Event.objects.filter(organization_id=poll.organization_id)
+    if target_id is not None and not own_events.filter(pk=target_id).exists():
+        target_id = None
+    lock_rows_key_share(Event, {pk for pk in (current_id, target_id) if pk is not None})
+    return current_id
 
 
 def _apply_poll_fields(locked: Poll, update_data: dict[str, t.Any]) -> None:

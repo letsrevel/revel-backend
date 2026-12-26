@@ -9,6 +9,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from events.exceptions import EventCopyConflictError
 from events.models import Event, EventSeries, MembershipTier, Organization, TicketTier
 from events.schema import TicketTierUpdateSchema
 from events.service import organization_service, recurrence_service, ticket_service
@@ -192,12 +193,12 @@ def test_a_tier_delete_committed_during_the_copy_never_gives_an_open_unrestricte
     ``transaction=True``: the delete must commit on its own connection in the middle of the copy, as in production.
     It commits right before the first separate query on the restriction table (the default manager's prefetch).
     Before the fix the copy took ``sales_paused=False`` from the tier query and the emptied set from that later
-    query, and committed a tier on sale to every member. Now both come from the tier query: the copy links the
-    deleted tier and its foreign key fails at commit, so nothing is written.
+    query, and committed a tier on sale to every member. Now both come from the tier query: the copy finds
+    the deleted tier gone when it locks its links and answers 409 (#1867), so nothing is written.
     """
     import threading
 
-    from django.db import IntegrityError, connection
+    from django.db import connection
 
     errors: list[BaseException] = []
     fired: list[bool] = []
@@ -221,16 +222,13 @@ def test_a_tier_delete_committed_during_the_copy_never_gives_an_open_unrestricte
         return execute(sql, params, many, context)
 
     with connection.execute_wrapper(commit_delete_first):
-        try:
+        with pytest.raises(EventCopyConflictError):
             _duplicate(source_event, "Copy")
-        except IntegrityError:
-            pass  # the copy linked the deleted tier and its commit failed: nothing written
 
     assert fired, "the delete never ran inside the copy"
     assert errors == []
     assert not MembershipTier.objects.filter(name=membership_tier.name).exists()
-    for copy in TicketTier.objects.filter(event__name="Copy"):  # a written copy must not sell to every member
-        assert copy.sales_paused or copy.restricted_to_membership_tiers.exists()
+    assert not Event.objects.filter(name="Copy").exists()
 
 
 def test_save_accepts_an_iterator_of_update_fields(members_tier: TicketTier) -> None:

@@ -5,15 +5,23 @@ from datetime import datetime
 from decimal import Decimal
 
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import transaction
+from django.db import models, transaction
 from django.http import Http404
 from django.utils.translation import gettext_lazy as _
-from ninja.errors import HttpError
 
-from events.models import Event, PotluckItem, TicketTier
+from events.exceptions import EventCopyConflictError
+from events.models import (
+    AdditionalResource,
+    Event,
+    MembershipTier,
+    OrganizationQuestionnaire,
+    PotluckItem,
+    TicketTier,
+)
 from events.models.mixins import IMAGE_PATH_FIELDS
 from events.service import venue_service
 from events.suppression import suppress_check_in_window_rules, suppress_default_tier_creation
+from events.utils.coverage_lock import lock_rows_key_share
 from events.utils.tier_pricing import is_below_online_minimum
 
 # Fields that are NOT copied from the template. These fall into three groups:
@@ -157,7 +165,8 @@ def duplicate_event(
 
     Raises:
         Http404: The template event was deleted meanwhile.
-        HttpError: 409 when a venue or sector that the copy links was deleted meanwhile. Nothing is written.
+        EventCopyConflictError: 409 when a venue, sector, membership tier, questionnaire or resource that the copy
+            links was deleted meanwhile. Nothing is written.
     """
     delta = new_start - template_event.start
 
@@ -176,12 +185,9 @@ def duplicate_event(
         raise Http404 from None
     copy_kwargs.update(zip(IMAGE_PATH_FIELDS, stored, strict=True))
 
-    # The copy links the venue of the event and the venue and sector of each tier. A delete of one of them at the
-    # same moment would fail the copy at commit (500). Lock them now, after the Event lock and before the writes
-    # (lock order Event -> VenueSector -> Venue); a row that is gone answers 409 (#1858).
     # One statement for the tier rows and their membership tier sets, so both come from one snapshot: a membership
     # tier delete that commits during the copy cannot pair a pre-delete pause state with a post-delete empty
-    # restriction set (#1837). A copy that links a tier deleted meanwhile fails its foreign key at commit.
+    # restriction set (#1837). A membership tier deleted after this read answers 409 below.
     tiers = (
         list(
             template_event.ticket_tiers.annotate(
@@ -192,12 +198,9 @@ def duplicate_event(
         if template_event.requires_ticket
         else []
     )
-    if not venue_service.lock_venue_links(
-        template_event.organization_id,
-        venue_ids=[template_event.venue_id, *(tier.venue_id for tier in tiers)],
-        sector_ids=[tier.sector_id for tier in tiers],
-    ):
-        raise HttpError(409, str(_("Another change to the same item happened at the same time. Please try again.")))
+    questionnaires = list(template_event.org_questionnaires.all())
+    resources = list(template_event.additional_resources.all())
+    _lock_linked_rows(template_event, tiers, questionnaires, resources)
 
     # Apply shifted date fields.
     for field_name in _SHIFTED_DATE_FIELDS:
@@ -222,9 +225,45 @@ def duplicate_event(
 
         _duplicate_ticket_tiers(tiers, new_event, shift_date)
     _duplicate_potluck_items(template_event, new_event)
-    _link_m2m_relations(template_event, new_event)
+    _link_m2m_relations(template_event, new_event, questionnaires, resources)
 
     return new_event
+
+
+def _lock_linked_rows(
+    template_event: Event,
+    tiers: t.Sequence[TicketTier],
+    questionnaires: t.Sequence[OrganizationQuestionnaire],
+    resources: t.Sequence[AdditionalResource],
+) -> None:
+    """Lock every row that the copy links, after the Event lock and before the first write.
+
+    A delete of one of them at the same moment would fail the copy at commit (500). Lock order: Event -> VenueSector
+    -> Venue (#1858) -> OrganizationQuestionnaire -> MembershipTier -> AdditionalResource (#1867). The questionnaire
+    comes before the membership tier because ``update_membership_tier`` locks them in that order.
+
+    Raises:
+        EventCopyConflictError: 409 when one of the rows is gone.
+    """
+    membership_tier_ids = {
+        pk
+        for tier in tiers
+        for pk in (tier.grants_membership_tier_id, *getattr(tier, "restricted_ids"), *getattr(tier, "excluded_ids"))
+        if pk is not None
+    }
+    key_share: tuple[tuple[type[models.Model], set[t.Any]], ...] = (
+        (OrganizationQuestionnaire, {questionnaire.pk for questionnaire in questionnaires}),
+        (MembershipTier, membership_tier_ids),
+        (AdditionalResource, {resource.pk for resource in resources}),
+    )
+    if not venue_service.lock_venue_links(
+        template_event.organization_id,
+        venue_ids=[template_event.venue_id, *(tier.venue_id for tier in tiers)],
+        sector_ids=[tier.sector_id for tier in tiers],
+    ) or any(lock_rows_key_share(model, wanted) != wanted for model, wanted in key_share):
+        raise EventCopyConflictError(
+            409, str(_("Another change to the same item happened at the same time. Please try again."))
+        )
 
 
 def _duplicate_ticket_tiers(
@@ -289,14 +328,19 @@ def _duplicate_potluck_items(template_event: Event, new_event: Event) -> None:
         PotluckItem.objects.bulk_create(items)
 
 
-def _link_m2m_relations(template_event: Event, new_event: Event) -> None:
-    """Copy tags, questionnaires, and additional resources from template."""
+def _link_m2m_relations(
+    template_event: Event,
+    new_event: Event,
+    questionnaires: t.Sequence[OrganizationQuestionnaire],
+    resources: t.Sequence[AdditionalResource],
+) -> None:
+    """Copy the template's tags, and link its questionnaires and additional resources (locked by the caller)."""
     tag_names = [tag.name for tag in template_event.tags_manager.all()]
     if tag_names:
         new_event.tags_manager.add(*tag_names)
 
-    for oq in template_event.org_questionnaires.all():
+    for oq in questionnaires:
         oq.events.add(new_event)
 
-    for resource in template_event.additional_resources.all():
+    for resource in resources:
         resource.events.add(new_event)

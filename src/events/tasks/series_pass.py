@@ -176,10 +176,11 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         held_pass = (
             HeldSeriesPass.objects.select_for_update(of=("self",))
             .select_related("user", "series_pass")
-            .get(pk=holder_id)
+            .filter(pk=holder_id)
+            .first()
         )
-        if held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.ACTIVE:
-            # Re-check per holder: a concurrent cancellation may have
+        if held_pass is None or held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.ACTIVE:
+            # Re-check per holder: a concurrent cancellation or delete (#1869) may have
             # landed between the holder snapshot and this holder's turn.
             return []
         # Events the holder already has a ticket for, of any status, are not extension work: drop them
@@ -190,7 +191,7 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         pending_links = [link for link in links if link.event_id not in ticketed_event_ids]
         if not pending_links:
             return []
-        if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, pending_links[0].event):
+        if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, [link.event for link in pending_links]):
             logger.info(f"series_pass_extension_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
             skipped.extend((held_pass.id, link.event_id) for link in pending_links)
             return []
