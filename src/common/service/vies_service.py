@@ -10,13 +10,17 @@ Contains:
 """
 
 import typing as t
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
 import httpx
 import structlog
 from django.core.cache import cache
+from django.core.exceptions import ObjectDoesNotExist
+from django.db import DatabaseError, transaction
+from django.http import Http404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
@@ -193,6 +197,29 @@ def validate_vat_id_cached(vat_id: str, *, timeout: float = VIES_TIMEOUT_SECONDS
 # ---------------------------------------------------------------------------
 
 
+@contextmanager
+def _deleted_entity_is_404(entity: HasBillingFields) -> Iterator[None]:
+    """Answer 404 when a write or a refresh of ``entity`` fails because its row was deleted meanwhile (#1868).
+
+    No lock is taken: the VAT-ID flow asks VIES over the network between its writes. The savepoint keeps the
+    request transaction usable after the failed save. Any other database error passes through.
+
+    Raises:
+        Http404: The row is gone.
+    """
+    try:
+        with transaction.atomic():
+            yield
+    except ObjectDoesNotExist:
+        raise Http404 from None
+    except DatabaseError:
+        try:
+            entity.refresh_from_db()
+        except ObjectDoesNotExist:
+            raise Http404 from None
+        raise
+
+
 def validate_and_update_vat_entity(
     entity: HasBillingFields,
     *,
@@ -219,6 +246,7 @@ def validate_and_update_vat_entity(
     Raises:
         VIESUnavailableError: If VIES is unavailable.
         ValueError: If the entity has no VAT ID set.
+        Http404: If the entity was deleted meanwhile.
     """
     if not entity.vat_id:
         raise ValueError(f"{entity_type} has no VAT ID to validate.")
@@ -253,7 +281,8 @@ def validate_and_update_vat_entity(
     else:
         logger.warning("vat_id_invalid", vat_id=entity.vat_id, **{f"{entity_type}_id": entity_id})
 
-    entity.save(update_fields=update_fields)
+    with _deleted_entity_is_404(entity):
+        entity.save(update_fields=update_fields)
 
     return result
 
@@ -281,6 +310,7 @@ def set_vat_id(
         result: A VIES decision the caller already took for ``vat_id``; VIES is then not asked again.
 
     Raises:
+        Http404: If the entity was deleted meanwhile.
         HttpError 400: If VIES says the VAT ID is invalid.
         VATIdSavedPendingError: VIES is unavailable; saved unvalidated, ``on_vies_unavailable`` queued a retry.
         VATIdSavedUnvalidatedError: As above, but no callback was given, so nothing retries.
@@ -290,7 +320,8 @@ def set_vat_id(
     entity.vat_id_validated = False
     entity.vat_id_validated_at = None
     entity.vies_request_identifier = ""
-    entity.save(update_fields=VAT_RESET_FIELDS)
+    with _deleted_entity_is_404(entity):
+        entity.save(update_fields=VAT_RESET_FIELDS)
 
     try:
         result = validate_and_update_vat_entity(entity, entity_id=entity_id, entity_type=entity_type, result=result)
@@ -305,17 +336,19 @@ def set_vat_id(
         on_vies_unavailable()
         raise VATIdSavedPendingError
 
-    entity.refresh_from_db()
+    with _deleted_entity_is_404(entity):
+        entity.refresh_from_db()
 
 
 def clear_vat_fields(entity: HasBillingFields) -> None:
-    """Clear all VAT-related fields on an entity."""
+    """Clear all VAT-related fields on an entity. Raises ``Http404`` if it was deleted meanwhile."""
     entity.vat_id = ""
     entity.vat_country_code = ""
     entity.vat_id_validated = False
     entity.vat_id_validated_at = None
     entity.vies_request_identifier = ""
-    entity.save(update_fields=VAT_RESET_FIELDS)
+    with _deleted_entity_is_404(entity):
+        entity.save(update_fields=VAT_RESET_FIELDS)
 
 
 def update_billing_info(entity: HasBillingFields, data: dict[str, t.Any]) -> None:
@@ -324,6 +357,7 @@ def update_billing_info(entity: HasBillingFields, data: dict[str, t.Any]) -> Non
     Validates that vat_country_code doesn't conflict with an existing VAT ID prefix.
 
     Raises:
+        Http404: If the entity was deleted meanwhile.
         HttpError 422: If vat_country_code conflicts with existing VAT ID prefix.
     """
     new_country = data.get("vat_country_code")
@@ -337,4 +371,5 @@ def update_billing_info(entity: HasBillingFields, data: dict[str, t.Any]) -> Non
 
     for field, value in data.items():
         setattr(entity, field, value)
-    entity.save(update_fields=[*data.keys(), "updated_at"])
+    with _deleted_entity_is_404(entity):
+        entity.save(update_fields=[*data.keys(), "updated_at"])
