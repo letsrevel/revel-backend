@@ -3,7 +3,7 @@ description: >
   Shared CI setup: uv + dependencies, Django environment file, and geo
   fixture. Must run inside the pre-built CI container (ci.Dockerfile, built by
   ci-image.yaml), which already carries every system package — no apt here.
-  Used by the jobs in test.yaml and refresh-test-durations.yaml — edit here,
+  Used by the jobs in test.yaml, refresh-test-durations.yaml and django-canary.yml — edit here,
   not in the jobs.
 
 inputs:

@@ -10,6 +10,7 @@ import typing as t
 
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
+from django.utils.safestring import mark_safe
 
 from common.signing import get_file_url
 
@@ -120,7 +121,7 @@ def impersonate_link(obj: "RevelUser") -> str:
     from django.utils.translation import gettext_lazy as _
 
     if obj.is_superuser or obj.is_staff:
-        return format_html('<span class="text-base-400">—</span>')
+        return mark_safe('<span class="text-base-400">—</span>')
     url = reverse("admin:accounts_reveluser_impersonate", args=[obj.pk])
     return format_html(
         '<a href="{}" target="_blank" class="text-primary-600 hover:text-primary-700 '

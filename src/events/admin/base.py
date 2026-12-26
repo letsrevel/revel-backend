@@ -13,6 +13,7 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.urls import reverse
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from unfold.admin import TabularInline
 from unfold.contrib.filters.admin import RangeDateFilter
@@ -252,13 +253,13 @@ class EmailDeliveryAdminMixin:
     @admin.display(description="Delivery")
     def delivery_status(self, obj: t.Any) -> str:
         if obj.email_sent_at:
-            return format_html('<span style="color: green;">Sent</span>')
+            return mark_safe('<span style="color: green;">Sent</span>')
         if obj.email_delivery_failed_at:
             return format_html(
                 '<span style="color: red;">Undeliverable ({})</span>',
                 obj.get_email_delivery_error_display(),
             )
-        return format_html('<span style="color: gray;">Pending</span>')
+        return mark_safe('<span style="color: gray;">Pending</span>')
 
     def _redeliver(self, obj: t.Any) -> None:
         """Re-dispatch the delivery task for ``obj``. Implemented per model."""

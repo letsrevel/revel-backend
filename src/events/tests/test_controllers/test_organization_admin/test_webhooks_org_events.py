@@ -340,10 +340,10 @@ def test_objection_requires_login(client: Client) -> None:
 
 
 def test_objection_is_session_only() -> None:
-    from api.api import api  # noqa: PLC0415
-    from common.authentication import ScopedJWTAuth  # noqa: PLC0415
-    from oauth.tests.test_scope_coverage import APP_TOKEN_CONTROLLERS, ROUTES  # noqa: PLC0415
-    from webhooks.controllers import AttendeeNameSharingController  # noqa: PLC0415
+    from api.api import api
+    from common.authentication import ScopedJWTAuth
+    from oauth.tests.test_scope_coverage import APP_TOKEN_CONTROLLERS, ROUTES
+    from webhooks.controllers import AttendeeNameSharingController
 
     assert api is not None
     assert "AttendeeNameSharingController" not in APP_TOKEN_CONTROLLERS

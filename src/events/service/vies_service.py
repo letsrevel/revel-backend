@@ -30,7 +30,7 @@ if t.TYPE_CHECKING:
 
 def _effective_fee_percent(org: "Organization") -> Decimal | None:
     """Current effective subscription fee percent (lazy import: avoid cycles)."""
-    from events.service.subscription.stripe.fees import effective_application_fee_percent  # noqa: PLC0415
+    from events.service.subscription.stripe.fees import effective_application_fee_percent
 
     return effective_application_fee_percent(org)
 
@@ -51,7 +51,7 @@ def _dispatch_fee_resync_if_changed(org: "Organization", before: Decimal | None)
         return
 
     def _queue() -> None:
-        from events.tasks import resync_org_subscription_fees  # noqa: PLC0415
+        from events.tasks import resync_org_subscription_fees
 
         resync_org_subscription_fees.delay(str(org.id))
 

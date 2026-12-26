@@ -140,3 +140,22 @@ def test_retry_on_org_deleted_invoice_does_not_trip_full_clean(
     assert inv.email_delivery_error == ""
     assert inv.organization_id is None  # the null org FK was not resurrected
     mock_delay.assert_called_once_with(str(inv.id))
+
+
+@pytest.mark.parametrize(
+    "sent_at,failed_at,label",
+    [
+        (timezone.now(), None, "Sent"),
+        (None, timezone.now(), "Undeliverable"),
+        (None, None, "Pending"),
+    ],
+)
+def test_delivery_status_renders_each_state(sent_at: t.Any, failed_at: t.Any, label: str) -> None:
+    """The changelist column must render for every state (Django 6 removed argument-less format_html)."""
+    invoice = AttendeeInvoice(email_sent_at=sent_at, email_delivery_failed_at=failed_at)
+
+    html = _admin().delivery_status(invoice)
+
+    assert label in html
+    assert html.startswith("<span")
+    assert hasattr(html, "__html__")  # safe string: the admin must not escape it

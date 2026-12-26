@@ -98,7 +98,7 @@ class TestFullRecurringEventLifecycle:
         manually_edited.save(update_fields=["is_modified", "description"])
 
         # 3. Edit the template and propagate only to FUTURE_UNMODIFIED.
-        from events.schema.recurring_event import TemplateEditSchema  # noqa: PLC0415
+        from events.schema.recurring_event import TemplateEditSchema
 
         edit_payload = TemplateEditSchema(description="New description", max_attendees=100)
         updated_series = recurrence_service.update_template(
@@ -204,7 +204,7 @@ class TestUpdateTemplateVisibilityMerge:
     """``update_template`` merges visibility toggles onto the locked template row (#1783)."""
 
     def test_toggle_changed_after_the_template_was_loaded_is_kept(self, organization: Organization) -> None:
-        from events.schema.recurring_event import TemplateEditSchema  # noqa: PLC0415
+        from events.schema.recurring_event import TemplateEditSchema
 
         dtstart = timezone.now() + timedelta(days=1)
         rule = RecurrenceRule.objects.create(frequency=RecurrenceRule.Frequency.DAILY, interval=1, dtstart=dtstart)

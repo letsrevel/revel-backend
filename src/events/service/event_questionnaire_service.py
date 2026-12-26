@@ -615,7 +615,9 @@ def replace_events(
     if events.count() != len(set(event_ids)):
         raise HttpError(400, str(_("One or more events do not exist or belong to this organization.")))
 
-    kept_templates = org_questionnaire.events.filter(is_template=True)
+    # Not ``org_questionnaire.events.filter()``: it keeps the filter of the caller's prefetch, which hides
+    # templates. Django 5.2's ``set()`` reads through that filter too, so the links survived; 6.1's removes them.
+    kept_templates = Event.objects.filter(org_questionnaires=org_questionnaire, is_template=True)
     org_questionnaire.events.set([*events, *kept_templates])
     return org_questionnaire
 
