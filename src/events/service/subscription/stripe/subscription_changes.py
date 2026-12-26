@@ -32,6 +32,10 @@ from events.service.subscription.stripe.plan_change import (
 logger = structlog.get_logger("events.service.subscription.stripe.checkout")
 
 
+class BillingPeriodMismatchError(ValueError):
+    """The current Price and the Price of the plan have different billing periods. Failure logs show this name."""
+
+
 # ---- Plan changes (Phase 3) -------------------------------------------------
 # Full implementation lives in subscription.stripe.plan_change.py.
 # See subscription.lifecycle.change_plan for the dispatch entry-point.
@@ -114,7 +118,7 @@ def update_subscription_price(
     else:
         plan_cadence = cadence_of(target_price_id, org)
     if current_cadence is None or current_cadence != plan_cadence:
-        raise ValueError(
+        raise BillingPeriodMismatchError(
             f"Billing period differs (current Price {current_cadence}, plan Price {plan_cadence}): not migrated. "
             "Move the subscriber to a plan with a matching billing period."
         )
