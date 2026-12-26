@@ -2,7 +2,8 @@ name: Django canary
 
 # Early warning for the move to the next Django LTS (#1421): the test suite on Django 6.1 with
 # DeprecationWarning as an error. It never blocks anything: it has no pull_request trigger, so it is
-# never a PR check, and it ends green. Read the result in the run summary and the warning annotation.
+# never a PR check, and the test job ends green (only a CI image failure fails the run). Read the
+# result in the run summary and the warning annotation.
 # uv.lock and the pinned Django stay: 6.1 is installed into this job's venv only.
 
 on:
@@ -98,11 +99,14 @@ jobs:
 
       - name: Summarize
         if: always()
+        env:
+          INSTALL: ${{ steps.django.outcome }}
         run: |
           version=$(uv run --no-sync python -c "import django; print(django.__version__)" || echo unknown)
           touch canary.log
           result=$(grep -E '^=+ .*(passed|failed|error).* in [0-9.]+s' canary.log | tail -1 | sed -E 's/^=+ //; s/ =+$//' || true)
           result=${result:-"the suite did not finish: see the job log"}
+          [ "$INSTALL" = success ] || result="Django 6.1 was not installed, the suite did not run: see the job log"
           echo "::warning title=Django canary (Django $version)::$result"
           {
             echo "## Django canary"
