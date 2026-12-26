@@ -43,7 +43,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       DB_HOST: postgres
       REDIS_HOST: redis
@@ -82,15 +82,17 @@ jobs:
         continue-on-error: true
         run: uv pip install "django>=6.1,<6.2"
 
-      # The `default:` filter comes last, so it wins: django-ninja's tuple-return deprecation is
+      # SIGINT before the step timeout makes pytest print the report for what it ran; a step timeout
+      # alone kills it without one. The `default:` filter comes last, so it wins: django-ninja's tuple-return deprecation is
       # listed in the summary instead of failing almost every endpoint test.
       - name: Run tests with DeprecationWarning as an error
         if: steps.django.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: |
-          uv run --no-sync pytest \
+          timeout --signal=INT --kill-after=3m 50m uv run --no-sync pytest \
             -n auto \
+            --tb=short \
             -m "not integration and not einvoice_conformance" \
             -W error::DeprecationWarning \
             -W "default:Returning tuple:DeprecationWarning" \
@@ -113,6 +115,10 @@ jobs:
             echo "### Deprecation warnings (count, message)"
             echo '```'
             grep -ohE '[A-Za-z0-9_.]*(Deprecation|RemovedInDjango[0-9]+)Warning: .*' canary.log | sort | uniq -c | sort -rn | head -50 || true
+            echo '```'
+            echo "### Most common errors"
+            echo '```'
+            grep -E '^E  ' canary.log | sed -E 's/[0-9a-f-]{36}//g' | sort | uniq -c | sort -rn | head -20 || true
             echo '```'
             echo "### Failed tests and errors (first 100)"
             echo '```'
