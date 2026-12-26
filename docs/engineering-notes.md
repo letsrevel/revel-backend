@@ -450,7 +450,7 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
   The admin's bulk open and close actions lock the organization before their event row. The event admin change
   view locks it after the tiers and before the series and the event; the add form locks it in `clean()`. The form
   refuses instead of raising the organization.
-  The org edit (`update_organization`, the admin form) locks the organization `FOR UPDATE` and then counts the live
+  The org edit (`update_organization`, the admin form) locks the organization `FOR NO KEY UPDATE` and then counts the live
   events without a lock, so a publish and a lowering serialize on the org row. The attendee-count task
   (`build_attendee_visibility_flags`) locks only the event row (`of=("self",)`): it joins the organization, and
   locking that row after the event would invert this order. `EventSeries.Meta.ordering` joins the organization, so a
