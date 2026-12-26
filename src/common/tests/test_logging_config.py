@@ -224,6 +224,8 @@ def test_scrub_pii_masks_rare_and_encoded_forms(address: str) -> None:
         ("jane@ bob@x.com", "jane@ [EMAIL]"),
         ("jane%40@example.com", "[EMAIL]"),
         ("jane%40%40example.com", "[EMAIL]"),
+        ("jane%40x.y@example.com", "[EMAIL]"),
+        ("jane%40x.y@", "[EMAIL]@"),
         ("jane%40.x@example.com is taken", "[EMAIL] is taken"),
         ("/tickets/jane@x.com?next=/a", "/tickets/[EMAIL]?next=/a"),
     ],

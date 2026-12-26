@@ -81,7 +81,9 @@ def _mask_emails(text: str) -> str:
                 continue
         end = domain.end() if domain else at.start()
         chain_start = None
-        if domain and not _EMAIL_DOT.search(domain[0]) and _EMAIL_AT.match(text, end):
+        # An encoded at sign, or a domain without a dot, directly before another at sign is part of a local part.
+        part_of_local = domain and (at[0].startswith("%") or not _EMAIL_DOT.search(domain[0]))
+        if part_of_local and _EMAIL_AT.match(text, end):
             chain_start = start
             continue
         parts += (text[masked_to:start], "[EMAIL]")
