@@ -81,10 +81,8 @@ def _ban(org: Organization, person: RevelUser, how: str | None) -> None:
         assert response.status_code == 200, response.content
 
 
-def _event_lock_index(queries: list[str]) -> int:
-    """The position of the first event row lock that lets a foreign-key check pass."""
-    lock = re.compile(r'FROM "events_event" .*FOR NO KEY UPDATE')
-    return next(i for i, sql in enumerate(queries) if lock.search(sql))
+# The event row lock of the staff paths: it lets the foreign-key check of another transaction pass.
+_EVENT_LOCK = re.compile(r'FROM "events_event" .*FOR NO KEY UPDATE')
 
 
 # --- Box office ---
@@ -186,7 +184,7 @@ def test_box_office_locks_the_event_before_it_writes_the_ticket(org: Organizatio
 
     queries = [query["sql"] for query in captured]
     insert = next(i for i, sql in enumerate(queries) if sql.startswith('INSERT INTO "events_ticket"'))
-    assert _event_lock_index(queries) < insert
+    assert any(_EVENT_LOCK.search(sql) for sql in queries[:insert])
 
 
 # --- Who counts as banned for an unknown holder ---
@@ -197,10 +195,11 @@ def test_box_office_locks_the_event_before_it_writes_the_ticket(org: Organizatio
 def test_unknown_holder_is_reported_as_banned_only_by_email(org: Organization, entry: str, known: bool) -> None:
     """A known holder gets the full check. The box office and the check-in answer the same."""
     person = make_person("uma")
-    RevelUser.objects.filter(pk=person.pk).update(phone_number="+43660111222")
+    RevelUser.objects.filter(pk=person.pk).update(phone_number="+43660111222", email="Uma@Example.com")
+    person.refresh_from_db()
     TelegramUser.objects.create(user=person, telegram_id=4711, telegram_username="uma_tg")
     values: dict[str, t.Any] = {
-        "email": {"email": "UMA@example.com"},
+        "email": {"email": "uma@example.com"},
         "phone": {"phone_number": "+43660111222"},
         "telegram": {"telegram_username": "uma_tg"},
         "link": {"telegram_username": "old_handle", "user": person},
@@ -326,39 +325,23 @@ def test_staff_rsvp_refused_when_the_event_is_cancelled_after_the_load(
     assert not EventRSVP.objects.filter(event=event).exists()
 
 
-def test_staff_change_locks_the_event_then_reads_the_rsvp_again(org: Organization) -> None:
-    event = make_event(org, requires_ticket=False)
-    rsvp = EventRSVP.objects.create(event=event, user=_member(org, "bo"), status=_NO)
-
-    with CaptureQueriesContext(connection) as captured:
-        assert _staff_change(rsvp, _YES).status_code == 200
-
-    queries = [query["sql"] for query in captured]
-    write = next(i for i, sql in enumerate(queries) if sql.startswith('UPDATE "events_eventrsvp"'))
-    between = queries[_event_lock_index(queries) + 1 : write]
-    assert any(sql.startswith("SELECT") and 'FROM "events_eventrsvp"' in sql for sql in between)
-
-
-def test_staff_yes_is_compared_with_the_current_answer_not_the_loaded_one(
-    org: Organization, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The route loads a YES, then the person's own NO commits, then the staff YES runs: it is a change to YES."""
+def test_staff_yes_is_compared_with_the_answer_read_under_the_event_lock(org: Organization) -> None:
+    """The route loads a YES, and the person's own NO commits while the staff YES waits for the event lock."""
     event = make_event(org, requires_ticket=False)
     rsvp = EventRSVP.objects.create(event=event, user=_member(org, "bo"), status=_YES)
     _set_state(event, Event.EventStatus.CANCELLED)
-    real_update = rsvp_admin_service.update_rsvp
 
-    def late_update(loaded: EventRSVP, payload: t.Any) -> EventRSVP:
-        EventRSVP.objects.filter(pk=loaded.pk).update(status=_NO)
-        return real_update(loaded, payload)
+    def own_no_commits_at_the_lock(execute: t.Any, sql: str, params: t.Any, many: bool, context: t.Any) -> t.Any:
+        result = execute(sql, params, many, context)
+        if _EVENT_LOCK.search(sql):
+            EventRSVP.objects.filter(pk=rsvp.pk).update(status=_NO)
+        return result
 
-    monkeypatch.setattr("events.controllers.event_admin.rsvps.rsvp_admin_service.update_rsvp", late_update)
+    with connection.execute_wrapper(own_no_commits_at_the_lock):
+        response = _staff_change(rsvp, _YES)
 
-    response = _staff_change(rsvp, _YES)
-
+    # The row is not checked: the refusal also rolls back the simulated NO, which runs in the same transaction.
     assert response.status_code == 400, response.content
-    rsvp.refresh_from_db()
-    assert rsvp.status == _NO
 
 
 @_BAN

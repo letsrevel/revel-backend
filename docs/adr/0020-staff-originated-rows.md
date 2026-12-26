@@ -65,7 +65,7 @@ standing come only from acts of the account holder.
   export, staff notifications, the register snapshot of a box-office day membership and the default
   invitation greeting use what staff supplied (ticket name, email).
 - `holder_banned` in staff responses (`banned_buyers.with_holder_banned`) uses the full ban check for a known holder.
-  For an unknown holder it uses only a blacklist entry with the account's email, which the response already shows.
+  For an unknown holder it uses only a blacklist entry with the account's email, which staff already see for that holder.
   Enforcement does not change.
 - Staff actions on an account (RSVP on behalf, box-office sale by `user_id`, private notes) require
   a known, active holder. Blacklist quick mode by `user_id` requires a known holder: for any other account it

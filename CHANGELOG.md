@@ -32,7 +32,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Box-office sales and staff RSVPs answer 400 for a cancelled or finished event. Draft and closed events are still allowed.
   - On a cancelled or finished event, staff can still correct an existing RSVP, but not change it to "yes".
 - Cancelling one occurrence of a recurring series also ends its pending waitlist offers, as cancelling an event does.
-- The waitlist of a cancelled event makes no new offers and sends no "spot available" notifications. It runs again when the event is no longer cancelled.
+- The waitlist of a cancelled event makes no automatic offers and sends no automatic "spot available" notifications.
 
 ### Fixed
 
