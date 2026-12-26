@@ -176,10 +176,11 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         held_pass = (
             HeldSeriesPass.objects.select_for_update(of=("self",))
             .select_related("user", "series_pass")
-            .get(pk=holder_id)
+            .filter(pk=holder_id)
+            .first()
         )
-        if held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.ACTIVE:
-            # Re-check per holder: a concurrent cancellation may have
+        if held_pass is None or held_pass.status != HeldSeriesPass.HeldSeriesPassStatus.ACTIVE:
+            # Re-check per holder: a concurrent cancellation or delete (#1869) may have
             # landed between the holder snapshot and this holder's turn.
             return []
         # Events the holder already has a ticket for, of any status, are not extension work: drop them

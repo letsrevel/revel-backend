@@ -90,3 +90,24 @@ def test_the_backfill_skips_the_deleted_event(series_pass: SeriesPass, revel_use
         series_pass_holder_service.backfill_missing_tickets(holder)
 
     assert list(Ticket.objects.filter(held_pass=holder).values_list("event_id", flat=True)) == [kept.pk]
+
+
+def test_the_extension_skips_a_held_pass_deleted_during_the_run(
+    series_pass: SeriesPass, revel_user_factory: RevelUserFactory
+) -> None:
+    """The first holder's turn deletes the pass of the second one: the third still gets the ticket."""
+    event, _ = cover(series_pass, "covered", days=5)
+    holders = [_holder(series_pass, revel_user_factory()) for _ in range(3)]
+    order = list(HeldSeriesPass.objects.filter(series_pass=series_pass).values_list("pk", flat=True))
+    real = series_pass_event_checks.refuses_new_tickets
+
+    def check_then_delete(held_pass: HeldSeriesPass, events: t.Iterable[Event]) -> t.Any:
+        if held_pass.pk == order[0]:
+            HeldSeriesPass.objects.filter(pk=order[1]).delete()
+        return real(held_pass, events)
+
+    with patch.object(series_pass_event_checks, "refuses_new_tickets", side_effect=check_then_delete):
+        materialize_series_pass_holders(str(series_pass.pk), [str(event.pk)])
+
+    assert len(holders) == len(order)
+    assert set(Ticket.objects.filter(event=event).values_list("held_pass_id", flat=True)) == {order[0], order[2]}

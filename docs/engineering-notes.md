@@ -266,7 +266,7 @@ Sector and venue deletes lock their tiers (and, for a venue, events) before the 
 - `KEY SHARE` is enough: the commit-time foreign-key check takes the same lock, so the writer only takes it earlier. It conflicts with a delete and with `FOR UPDATE`. It does not conflict with a plain `UPDATE` or `FOR NO KEY UPDATE`, so the bulk writers that save these rows in another order cannot deadlock with it.
 - It does not wait for a delete that holds the row only `FOR NO KEY UPDATE`. Then take the mode of that delete (series, venues, sectors).
 - The event copy (`duplicate_event`) locks: `Event` (the template) → `VenueSector` → `Venue` → `OrganizationQuestionnaire` → `MembershipTier` → `AdditionalResource`, the last three `KEY SHARE`. The questionnaire comes before the membership tier because `update_membership_tier` locks them in that order. A missing row raises `EventCopyConflictError` (409). `events.generate_single_series_events` retries it.
-- The other side: a questionnaire or resource delete that starts while a copy holds the row waits, and then finds the new link. It answers 409 through `delete_or_refuse_late_reference`. It takes no lock of its own: a questionnaire lock before the `SET_NULL` update of the `Organization` row would make a cycle with the series generation.
+- The other side: an API delete of a questionnaire or a resource that starts while a copy holds the row waits, and then finds the new link. It answers 409 through `delete_or_refuse_late_reference`. It takes no lock of its own: a questionnaire lock before the `SET_NULL` update of the `Organization` row would make a cycle with the series generation.
 - The series generation of an auto-publishing series holds the `Organization` when its copy locks the questionnaires. So `create_membership_tier` locks the `Organization` before the questionnaire. Accepted limit: `update_organization` with a new default membership questionnaire locks the questionnaire first (unless it also changes the visibility). It can deadlock with the generation. Postgres stops one of the two: the API answers the 409 `concurrent_change`, and the task runs again.
 
 **Account row first (#1476).** The deletion task (`accounts.tasks.delete_user_account`) locks the account row
@@ -380,8 +380,8 @@ delete reads the ticket tier and poll links again; a link that committed after t
 The copy paths must not pair an old state with an emptied tier set: `duplicate_event` reads each tier's pause
 flags and its membership tier ids in one statement (`ArrayAgg`), and `duplicate_poll` reads the template poll under
 its row lock (`FOR NO KEY UPDATE`), which the delete takes before it narrows the poll. It locks the poll's event
-first, in the order of an event delete (Event, then its polls). A copy that links a tier
-deleted meanwhile fails its foreign key at commit and writes nothing.
+first, in the order of an event delete (Event, then its polls). An event copy that links a tier deleted meanwhile
+answers 409 and writes nothing (#1867). A poll copy fails its foreign key at commit and writes nothing.
 The cascade's `SET_NULL` is a predicate `UPDATE ... WHERE tier_id IN (...)`, so it does not overwrite a member that
 a writer moved away meanwhile; keep it that way (never evaluate `tier.members` into the collector).
 
@@ -1420,7 +1420,8 @@ After that check, three more steps run in the same transaction, in this order (#
    deletes their questionnaires, with the questions and the votes, under `suppress_question_lock()`. A move of a poll
    (`update_poll` with `event_id`) locks the current and the new event `KEY SHARE` before the poll (#1830). So a poll
    cannot leave the event between the collector's read and the receiver, which would leave its questionnaire behind.
-   When the poll has another event under its own lock than the one read before, the move answers 409. In a series
+   When the poll has another event under its own lock than the one read before, the move answers 409. The Django admin
+   edit of a poll takes no such lock. In a series
    delete it runs once per event, inside the collector. The collector then deletes the poll rows that are already
    gone, which affects no row.
 

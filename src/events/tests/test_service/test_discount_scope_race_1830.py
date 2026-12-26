@@ -12,6 +12,7 @@ import pytest
 from django.http import Http404
 from ninja.errors import HttpError
 
+from accounts.models import RevelUser
 from events.models import DiscountCode, Event, EventSeries, Organization, TicketTier
 from events.schema.discount_code import DiscountCodeCreateSchema, DiscountCodeUpdateSchema
 from events.service import discount_code_service, event_series_service, event_update_service
@@ -186,3 +187,45 @@ def test_an_unknown_target_stays_a_400(code: DiscountCode, field: str) -> None:
     with pytest.raises(HttpError) as error:
         discount_code_service.update_discount_code(code, DiscountCodeUpdateSchema.model_validate({field: [uuid4()]}))
     assert error.value.status_code == 400
+
+
+@pytest.fixture
+def foreign_targets(nonmember_user: RevelUser, event: Event) -> dict[str, t.Any]:
+    """A tier, a series and an event of another organization."""
+    other = Organization.objects.create(name="Other 1830", slug="other-1830", owner=nonmember_user)
+    series = EventSeries.objects.create(organization=other, name="Other series", slug="other-series")
+    foreign = Event.objects.create(
+        organization=other, name="Other event", slug="other-event", start=event.start, end=event.end
+    )
+    tier = TicketTier.objects.create(event=foreign, name="Other tier")
+    return {"tier": tier, "series": series, "event": foreign}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", list(FIELDS))
+def test_a_target_of_another_organization_is_refused(
+    organization: Organization,
+    code: DiscountCode,
+    targets: dict[str, t.Any],
+    foreign_targets: dict[str, t.Any],
+    kind: str,
+) -> None:
+    """An edit and a create answer 400 and write nothing, also when the list holds a valid target too."""
+    ids = [targets[kind].pk, foreign_targets[kind].pk]
+
+    with pytest.raises(HttpError) as edit_error:
+        _edit(code.pk, **{FIELDS[kind]: ids})
+    payload = DiscountCodeCreateSchema.model_validate(
+        {
+            "code": "FOREIGN1830",
+            "discount_type": DiscountCode.DiscountType.PERCENTAGE,
+            "discount_value": Decimal("10"),
+            FIELDS[kind]: ids,
+        }
+    )
+    with pytest.raises(HttpError) as create_error:
+        discount_code_service.create_discount_code(organization, payload)
+
+    assert (edit_error.value.status_code, create_error.value.status_code) == (400, 400)
+    assert not (code.tiers.exists() or code.series.exists() or code.events.exists())
+    assert not DiscountCode.objects.filter(code="FOREIGN1830").exists()

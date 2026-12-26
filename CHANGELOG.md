@@ -84,10 +84,10 @@ Release authors: a release that the previous release's code cannot run against n
 - The ticket checkout, guest confirmation and event status answers return the event thumbnail URLs.
 - The event series follow answers return the series thumbnail URLs.
 - Update of the billing profile, and set and removal of its VAT ID: when the profile is deleted at the same moment, the answer is 404, not 500 (#1868).
-- Series pass extension: an event that is deleted during the run is skipped, and the other pass holders still get their tickets (#1869).
+- Series pass extension: an event or a held pass that is deleted during the run is skipped, and the other pass holders still get their tickets (#1869).
 - Event copy and new series occurrences: when a linked membership tier, questionnaire or resource is deleted at the same moment, the answer is 409 and nothing is written (#1867).
   - The daily generation of series occurrences tries again after such a conflict, also for a deleted venue or sector.
-  - The delete of a questionnaire or a resource answers 409 when a copy links it at the same moment.
+  - The API delete of a questionnaire or a resource answers 409 when a copy links it at the same moment.
 - Discount codes (#1830):
   - Two scope edits of the same code at the same moment no longer merge. The later edit replaces the lists that it sends.
   - An edit of a code that is deleted at the same moment answers 404.
