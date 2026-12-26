@@ -12,6 +12,7 @@ import structlog
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
+from common.exception_logging import error_summary
 from events.models import (
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -52,7 +53,7 @@ def fetch_price_cadence(price_id: str, organization: Organization) -> tuple[str,
             "subscription_stripe_target_price_retrieve_failed",
             organization_id=str(organization.pk),
             target_price_id=price_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
     return recurring_cadence(price)
@@ -129,7 +130,7 @@ def update_subscription_price(
             "subscription_stripe_price_swap_failed",
             subscription_id=str(subscription.pk),
             target_price_id=target_price_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
     return True
@@ -169,7 +170,7 @@ def pause_online_subscription(subscription: MembershipSubscription) -> Membershi
         logger.error(
             "subscription_stripe_pause_failed",
             subscription_id=str(subscription.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -203,7 +204,7 @@ def resume_online_subscription(subscription: MembershipSubscription) -> Membersh
         logger.error(
             "subscription_stripe_resume_failed",
             subscription_id=str(subscription.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 

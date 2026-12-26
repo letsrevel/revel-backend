@@ -11,6 +11,7 @@ from aiogram.fsm.storage.redis import RedisStorage
 from django.conf import settings
 from redis.asyncio import Redis
 
+from common.exception_logging import error_summary, traceback_without_text
 from telegram import commands
 from telegram.middleware import TelegramUserMiddleware
 
@@ -112,4 +113,4 @@ def run_bot(bot: Bot, dispatcher: Dispatcher) -> None:
     except KeyboardInterrupt:
         logger.info("bot_stopped_manually")
     except Exception as e:
-        logger.exception("bot_error", error=str(e))
+        logger.error("bot_error", error=error_summary(e), exception=traceback_without_text(e))

@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from common.models import SiteSettings
 from common.service.stripe_config import configure_stripe
 from common.utils import get_or_create_with_race_protection
@@ -95,7 +96,7 @@ def ensure_customer_profile(user: RevelUser, organization: Organization) -> Cust
             "subscription_stripe_customer_create_failed",
             user_id=str(user.pk),
             org_id=str(organization.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -138,7 +139,7 @@ def archive_stripe_price(plan: MembershipSubscriptionPlan) -> None:
             "subscription_archive_stripe_price_failed",
             plan_id=str(plan.pk),
             stripe_price_id=plan.stripe_price_id,
-            error=str(exc),
+            error=error_summary(exc),
         )
 
 
@@ -301,7 +302,7 @@ def start_online_subscription(
             "subscription_stripe_checkout_create_failed",
             plan_id=str(plan.pk),
             user_id=str(user.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -637,7 +638,7 @@ def create_revival_checkout(subscription: MembershipSubscription) -> str:
             "subscription_revival_checkout_create_failed",
             subscription_id=str(subscription.pk),
             plan_id=str(plan.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
@@ -788,7 +789,7 @@ def create_billing_portal_session(
             "subscription_stripe_billing_portal_failed",
             user_id=str(user.pk),
             org_id=str(organization.pk),
-            error=str(exc),
+            error=error_summary(exc),
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
     return session.url

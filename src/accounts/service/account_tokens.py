@@ -16,6 +16,7 @@ from accounts.exceptions import (
 )
 from accounts.jwt import create_token
 from accounts.models import EmailChange, RevelUser
+from common.exception_logging import error_summary
 from common.keys import decode_jwt, signing_key, verification_keys
 from common.testing import (
     TOKEN_TYPE_DELETION,
@@ -162,5 +163,5 @@ def token_to_payload(token: str, schema_class: t.Type[T], keys: list[str] | None
         logger.warning("token_validation_expired", token_type=schema_class.__name__)
         raise LinkTokenError(LinkTokenErrorCode.TOKEN_EXPIRED, str(_("Token has expired.")))
     except Exception as e:
-        logger.warning("token_validation_failed", token_type=schema_class.__name__, error=str(e))
+        logger.warning("token_validation_failed", token_type=schema_class.__name__, error=error_summary(e))
         raise LinkTokenError(LinkTokenErrorCode.INVALID_TOKEN, str(_("Invalid token.")))

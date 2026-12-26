@@ -76,7 +76,7 @@ def test_failure_is_recorded_logged_and_isolated() -> None:
         log["event"] == "post_deploy_task_failed"
         and log["task_id"] == "a"
         and log["error"] == "ValueError"
-        and log["detail"] == "ValueError: bad"
+        and "bad" not in log["exception"].replace('raise ValueError("bad")', "")
         for log in logs
     )
     assert not PostDeployTaskRun.objects.filter(task_id="side-effect").exists()

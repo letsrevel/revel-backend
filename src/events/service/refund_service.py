@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary
 from events.exceptions import (
     NothingToRefundError,
     RefundInsufficientBalanceError,
@@ -166,7 +167,7 @@ def issue_refund(
             payment_id=str(locked.pk),
             refund_row_id=str(refund_row.pk),
             code=getattr(exc, "code", None),
-            error=str(exc),
+            error=error_summary(exc),
         )
         if getattr(exc, "code", None) == "balance_insufficient":
             raise RefundInsufficientBalanceError() from exc
@@ -412,7 +413,7 @@ def build_event_refund_preview(event: Event) -> EventRefundPreview:
                 if cur in balances:
                     balances[cur] = from_stripe_amount(int(entry["amount"]), cur)
         except stripe.error.StripeError as exc:
-            logger.warning("refund_preview_balance_failed", event_id=str(event.pk), error=str(exc))
+            logger.warning("refund_preview_balance_failed", event_id=str(event.pk), error=error_summary(exc))
 
     currencies: list[RefundPreviewCurrencyLine] = []
     for cur, total in sorted(totals.items()):

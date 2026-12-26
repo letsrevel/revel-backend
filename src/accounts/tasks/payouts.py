@@ -13,6 +13,7 @@ from django.utils import timezone, translation
 from django.utils.translation import gettext as _
 
 from accounts.models import Referral, ReferralPayout, ReferralPayoutStatement, RevelUser
+from common.exception_logging import error_summary
 from common.models import SiteSettings
 from common.service.stripe_config import configure_stripe
 from common.tasks import send_email
@@ -44,7 +45,7 @@ def _dispatch_statement(payout_id: str) -> None:
     try:
         generate_and_send_payout_statement.delay(payout_id)
     except Exception as exc:  # broker unavailable — isolate per the function contract
-        logger.error("payout_statement_dispatch_failed", payout_id=payout_id, error=str(exc))
+        logger.error("payout_statement_dispatch_failed", payout_id=payout_id, error=error_summary(exc))
 
 
 def _redispatch_missing_statements() -> None:
@@ -195,7 +196,7 @@ def process_referral_payouts() -> dict[str, int]:
                 "payout_transfer_failed",
                 payout_id=str(payout.id),
                 referrer_id=str(referrer.id),
-                error=str(exc),
+                error=error_summary(exc),
             )
             continue
 

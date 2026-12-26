@@ -14,6 +14,7 @@ import structlog
 from django.db import transaction
 from pydantic import ValidationError as PydanticValidationError
 
+from common.exception_logging import error_summary
 from events.exceptions import StripeRefundFailed as StripeRefundFailed
 from events.models import Payment, Refund, Ticket, TicketTier
 from events.models.ticket import CancellationBlockReason, CancellationSource
@@ -151,7 +152,7 @@ def _load_snapshot(ticket: Ticket) -> RefundPolicy | None:
         logger.warning(
             "refund_policy_snapshot_invalid",
             ticket_id=str(ticket.id),
-            error=str(exc),
+            error=error_summary(exc),
         )
         return None
 

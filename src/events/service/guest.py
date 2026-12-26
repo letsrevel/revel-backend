@@ -19,6 +19,7 @@ from pydantic import TypeAdapter, ValidationError
 from accounts.jwt import check_blacklist, consume_one_shot_token, create_token
 from accounts.models import RevelUser
 from accounts.service.account_erasure import lock_account_for_checkout
+from common.exception_logging import error_summary
 from common.keys import decode_jwt, signing_key, verification_keys
 from events import models, schema
 from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, GuestEmailConfirmationRequired
@@ -325,7 +326,7 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
         adapter: TypeAdapter[schema.GuestActionPayload] = TypeAdapter(schema.GuestActionPayload)
         payload: schema.GuestActionPayload = adapter.validate_python(raw_payload)
     except ValidationError as e:
-        logger.warning("guest_payload_validation_failed", error=str(e))
+        logger.warning("guest_payload_validation_failed", error=error_summary(e))
         raise HttpError(400, str(_("Invalid token payload.")))
 
     check_blacklist(payload.jti)

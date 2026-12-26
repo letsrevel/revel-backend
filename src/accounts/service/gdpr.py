@@ -44,6 +44,7 @@ from simple_history.models import registered_models
 from simple_history.utils import get_history_manager_for_model
 
 from accounts.models import ReferralPayout, ReferralPayoutStatement, RevelUser, UserDataExport
+from common.exception_logging import error_summary, traceback_without_text
 from common.signing import generate_signed_url, is_protected_path
 from questionnaires.models import (
     FreeTextAnswer,
@@ -873,9 +874,8 @@ def generate_user_data_export(user: RevelUser) -> UserDataExport:
         logger.error(
             "gdpr_export_failed",
             user_id=str(user.id),
-            error=str(e),
-            error_type=type(e).__name__,
-            exc_info=True,
+            error=error_summary(e),
+            exception=traceback_without_text(e),
         )
         if export and written_file and written_file != previous_file:
             # The row will not name the new ZIP (the caller rolls back, or the status is FAILED): delete it now,

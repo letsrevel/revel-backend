@@ -13,6 +13,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 - `GET /events/calendar` and the MCP tool `list_public_calendar` accept `search`, the same text search as in the event list (#1614).
 
+### Changed
+
+- More failure logs hold the type and the codes of an error, and the log processor masks more forms of email addresses (#1632, #1650).
+
 ### Fixed
 
 - A new event and tier pair that is twice in one series pass request creates one link and no longer answers 400 (#1660).

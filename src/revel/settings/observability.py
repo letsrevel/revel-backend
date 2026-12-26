@@ -7,6 +7,7 @@ Configures:
 - Pyroscope (continuous profiling - DISABLED due to SDK incompatibility)
 """
 
+import itertools
 import re
 import typing as t
 
@@ -37,11 +38,57 @@ PROMETHEUS_EXPORT_MIGRATIONS = False  # Don't export migration metrics
 
 
 # Structlog configuration
-# The local part may hold letters, digits and . + ' % -. The lookbehind lets a match start only at the start of such a
-# run, so the whole local part is masked and the scan stays linear. "%40" is the URL-encoded "@".
-# ponytail: a local part with a rarer RFC 5322 character (& ! # / { } ~ ...) keeps the part before that character.
-# Upgrade path: a small tokenizer that expands left and right from each "@" (#1632).
-_EMAIL_PATTERN = re.compile(r"(?<![\w.+'%-])[\w.+'%-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
+# Email mask. ``_EMAIL_AT`` finds each "@", also full-width, URL-encoded ("%40") and encoded again ("%2540").
+# ``=``, ``/`` and ``?`` are legal in a local part, but they end it here: in a log line they are URL syntax.
+_EMAIL_AT = re.compile(r"[@\uff20\ufe6b]|%(?:25)*40")
+_EMAIL_LOCAL = re.compile(r"[\w.+'%!#$&*^`{|}~-]*")
+_EMAIL_DOT = re.compile(r"\.|%(?:25)*2[Ee]")
+_EMAIL_DOMAIN = re.compile(rf"\[[\w.:]+\]?|[\w-]+(?:(?:{_EMAIL_DOT.pattern})[\w-]+)*")
+# Between two addresses that touch, these characters separate them. They are not the start of the second one.
+_EMAIL_GLUE = re.compile(r"[!#$&*^`{|}~]*")
+
+
+def _mask_emails(text: str) -> str:
+    """Replace each email address in ``text`` with ``[EMAIL]``.
+
+    From each at sign, expand left over the local part and right over the domain. The left step never goes
+    back past the previous at sign or address, so each character is read a fixed number of times.
+    """
+    parts: list[str] = []
+    masked_to = 0  # the end of the last masked address
+    left_limit = 0
+    chain_start: int | None = None  # set for "a@b" in "a@b@c.com": the whole chain is one address
+    ats = list(_EMAIL_AT.finditer(text))
+    for at, next_at in itertools.zip_longest(ats, ats[1:]):
+        if chain_start is not None:
+            start = chain_start
+        else:
+            # A regex cannot run backwards, so match the reversed text.
+            local = t.cast(re.Match[str], _EMAIL_LOCAL.match(text[left_limit : at.start()][::-1]))
+            start = at.start() - local.end()
+            if masked_to and start == masked_to:
+                start = t.cast(re.Match[str], _EMAIL_GLUE.match(text, start, at.start())).end()
+        left_limit = at.end()
+        if start == at.start():
+            continue  # no local part: a handle such as "@revel_bot"
+        domain = _EMAIL_DOMAIN.match(text, at.end())
+        if domain is None:
+            # "jane%40@x.com": only local-part characters up to the next at sign, so the address continues there.
+            if next_at and _EMAIL_LOCAL.fullmatch(text, at.end(), next_at.start()):
+                chain_start = start
+                continue
+            if chain_start is None:
+                continue
+        end = domain.end() if domain else at.start()
+        chain_start = None
+        # An encoded at sign, or a domain without a dot, directly before another at sign is part of a local part.
+        part_of_local = domain and (at[0].startswith("%") or not _EMAIL_DOT.search(domain[0]))
+        if part_of_local and _EMAIL_AT.match(text, end):
+            chain_start = start
+            continue
+        parts += (text[masked_to:start], "[EMAIL]")
+        masked_to = left_limit = end
+    return "".join(parts) + text[masked_to:]
 
 
 def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -76,7 +123,7 @@ def scrub_pii(logger: t.Any, method_name: str, event_dict: dict[str, t.Any]) -> 
     def _scrub_value(value: t.Any) -> t.Any:
         # Mask email-shaped substrings in every string, whatever the key name.
         if isinstance(value, str):
-            return _EMAIL_PATTERN.sub("[EMAIL]", value) if "@" in value or "%40" in value else value
+            return _mask_emails(value)
         if isinstance(value, dict):
             return _scrub_dict(value)
         if isinstance(value, (list, tuple)):

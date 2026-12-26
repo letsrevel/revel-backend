@@ -17,6 +17,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
 from django.conf import settings
 
+from common.exception_logging import error_summary
+
 logger = structlog.get_logger(__name__)
 
 
@@ -176,7 +178,7 @@ class ApplePassSigner:
             return signature
 
         except Exception as e:
-            logger.error("manifest_signing_failed", error=str(e))
+            logger.error("manifest_signing_failed", error=error_summary(e))
             raise ApplePassSignerError(f"Failed to sign manifest: {e}")
 
     def is_configured(self) -> bool:
