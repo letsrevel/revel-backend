@@ -490,7 +490,8 @@ def handle_guest_ticket_checkout(
 
     A refused checkout saves nothing: no guest account, no invitation, no link use. Every cart runs the checks of
     ``create_batch`` here. For a cart that is not online, the tickets the address already holds and its
-    earlier uses of the code do not count here, because the caller is anonymous; :func:`confirm_guest_action` counts them.
+    earlier uses of the code do not count here, because the caller is anonymous; :func:`confirm_guest_action`
+    counts them.
 
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), the

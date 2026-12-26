@@ -431,11 +431,14 @@ def test_cart_over_the_code_limit_is_refused(
     _assert_nothing_saved_for_unknown()
 
 
+@pytest.mark.parametrize("percentage", ["50.00", "100.00"])
 def test_online_cart_counts_earlier_code_uses_at_the_request(
-    organization: Organization, guest_event_with_tickets: Event, online_tier: TicketTier, send: Send
+    organization: Organization, guest_event_with_tickets: Event, online_tier: TicketTier, send: Send, percentage: str
 ) -> None:
-    """An online cart with a code the guest already used is refused at the request."""
+    """An online cart with a code the guest already used is refused at the request, also when the code covers it all."""
     code = _one_use_code(organization)
+    code.discount_value = Decimal(percentage)
+    code.save()
     holder = _used_code_ticket(online_tier, code)
 
     response = send(_checkout_url(guest_event_with_tickets), _cart(online_tier, HOLDER_EMAIL, discount_code=code.code))

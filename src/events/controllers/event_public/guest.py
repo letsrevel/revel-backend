@@ -53,8 +53,8 @@ class EventPublicGuestController(EventPublicBaseController):
         allowed (with details explaining what's blocking you) or if a non-guest account exists with
         the provided email. A guest who said yes can always change to "no" or "maybe". For those
         two answers, a request that the rules refuse gets the same 200 as an accepted one, and the
-        email goes out only when the answer can be saved. Accepts an optional plain-text ``note`` (max 500 chars) when the event
-        has ``accept_rsvp_notes`` enabled; the note is applied when the RSVP is confirmed via the
+        email goes out only when the answer can be saved. Accepts an optional plain-text ``note``
+        (max 500 chars) when the event has ``accept_rsvp_notes`` enabled; the note is applied when the RSVP is confirmed via the
         email link.
 
         Send an invitation link's token as ``X-Event-Token`` (or ``?et=``) and it is claimed for
