@@ -35,6 +35,9 @@ class LogoCoverArtThumbnailMixin(Schema):
 
     Adds URL fields for thumbnails of logo and cover_art.
     These are public (not protected) so no signing needed.
+
+    Ninja resolves a schema again when a built one is nested in a response. The object is then
+    the schema and not the model, so each resolver keeps the URL that the schema already has.
     """
 
     logo_thumbnail_url: str | None = None
@@ -44,16 +47,22 @@ class LogoCoverArtThumbnailMixin(Schema):
     @staticmethod
     def resolve_logo_thumbnail_url(obj: t.Any) -> str | None:
         """Resolve logo thumbnail URL."""
+        if isinstance(obj, LogoCoverArtThumbnailMixin):
+            return obj.logo_thumbnail_url
         return get_image_field_url(obj, "logo_thumbnail")
 
     @staticmethod
     def resolve_cover_art_thumbnail_url(obj: t.Any) -> str | None:
         """Resolve cover art thumbnail URL."""
+        if isinstance(obj, LogoCoverArtThumbnailMixin):
+            return obj.cover_art_thumbnail_url
         return get_image_field_url(obj, "cover_art_thumbnail")
 
     @staticmethod
     def resolve_cover_art_social_url(obj: t.Any) -> str | None:
         """Resolve cover art social preview URL."""
+        if isinstance(obj, LogoCoverArtThumbnailMixin):
+            return obj.cover_art_social_url
         return get_image_field_url(obj, "cover_art_social")
 
 
