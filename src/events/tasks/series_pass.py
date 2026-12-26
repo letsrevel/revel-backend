@@ -190,7 +190,7 @@ def _extend_holder(holder_id: UUID, links: list[SeriesPassTierLink], skipped: li
         pending_links = [link for link in links if link.event_id not in ticketed_event_ids]
         if not pending_links:
             return []
-        if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, pending_links[0].event):
+        if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, [link.event for link in pending_links]):
             logger.info(f"series_pass_extension_skipped_{refusal}_holder", held_pass_id=str(held_pass.id))
             skipped.extend((held_pass.id, link.event_id) for link in pending_links)
             return []
