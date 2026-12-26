@@ -10,7 +10,7 @@ import stripe
 from structlog.testing import capture_logs
 
 from common.exception_logging import error_summary, traceback_without_text
-from common.tasks import _execute_email_callback
+from common.tasks import _execute_email_callback, send_email
 from events.exceptions import StripeRefundFailed
 
 SECRET = "quoted-input-value"
@@ -119,3 +119,21 @@ def test_failed_email_callback_does_not_log_the_send_error() -> None:
     (entry,) = [log for log in logs if log["event"] == "email_callback_failed"]
     assert entry["error"] == "ValueError"
     assert SECRET not in str(entry)
+
+
+@pytest.mark.django_db
+def test_failed_reminder_email_logs_no_error_text_on_any_line() -> None:
+    """The send error goes to the callback too, and the callback logs its own line."""
+    data = {
+        "module": "accounts.tasks",
+        "function": "mark_reminder_sent",
+        "kwargs": {"user_id": "1", "reminder_type": "early"},
+    }
+    with (
+        patch("django.core.mail.EmailMultiAlternatives.send", side_effect=smtplib.SMTPException(SECRET)),
+        capture_logs() as logs,
+        pytest.raises(smtplib.SMTPException),
+    ):
+        send_email(to="a@example.com", subject="s", body="b", callback_data=data)
+    assert {"email_send_failed", "reminder_email_failed"} <= {log["event"] for log in logs}
+    assert SECRET not in str(logs)

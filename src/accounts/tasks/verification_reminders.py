@@ -29,14 +29,13 @@ def mark_reminder_sent(*, user_id: str, reminder_type: str, success: bool, error
         user_id: UUID of the user.
         reminder_type: Either "early", "final_warning", or "deactivation".
         success: Whether the email was sent successfully.
-        error_message: Error message if sending failed.
+        error_message: Error message if sending failed. Not logged: ``email_send_failed`` has the error summary.
     """
     if not success:
         logger.warning(
             "reminder_email_failed",
             user_id=user_id,
             reminder_type=reminder_type,
-            error=error_message,
         )
         return
 

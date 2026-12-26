@@ -7,6 +7,7 @@ Configures:
 - Pyroscope (continuous profiling - DISABLED due to SDK incompatibility)
 """
 
+import itertools
 import re
 import typing as t
 
@@ -57,7 +58,8 @@ def _mask_emails(text: str) -> str:
     masked_to = 0  # the end of the last masked address
     left_limit = 0
     chain_start: int | None = None  # set for "a@b" in "a@b@c.com": the whole chain is one address
-    for at in _EMAIL_AT.finditer(text):
+    ats = list(_EMAIL_AT.finditer(text))
+    for at, next_at in itertools.zip_longest(ats, ats[1:]):
         if chain_start is not None:
             start = chain_start
         else:
@@ -70,8 +72,13 @@ def _mask_emails(text: str) -> str:
         if start == at.start():
             continue  # no local part: a handle such as "@revel_bot"
         domain = _EMAIL_DOMAIN.match(text, at.end())
-        if domain is None and chain_start is None:
-            continue
+        if domain is None:
+            # "jane%40@x.com": only local-part characters up to the next at sign, so the address continues there.
+            if next_at and _EMAIL_LOCAL.fullmatch(text, at.end(), next_at.start()):
+                chain_start = start
+                continue
+            if chain_start is None:
+                continue
         end = domain.end() if domain else at.start()
         chain_start = None
         if domain and not _EMAIL_DOT.search(domain[0]) and _EMAIL_AT.match(text, end):

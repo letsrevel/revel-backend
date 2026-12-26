@@ -222,6 +222,9 @@ def test_scrub_pii_masks_rare_and_encoded_forms(address: str) -> None:
         ("jane@localhost@ now", "[EMAIL]@ now"),
         ("jane@localhost, bob@x.com", "[EMAIL], [EMAIL]"),
         ("jane@ bob@x.com", "jane@ [EMAIL]"),
+        ("jane%40@example.com", "[EMAIL]"),
+        ("jane%40%40example.com", "[EMAIL]"),
+        ("jane%40.x@example.com is taken", "[EMAIL] is taken"),
         ("/tickets/jane@x.com?next=/a", "/tickets/[EMAIL]?next=/a"),
     ],
 )
@@ -238,6 +241,8 @@ def test_scrub_pii_finds_the_ends_of_an_address(chain: str, expected: str) -> No
         ("@", ""),
         ("&", "@x.com"),
         ("%40", ""),
+        ("a%40.", ""),
+        ("a%40%40", " "),
         ("%25", ""),
         ("25", "%"),
         ("a@[", ""),

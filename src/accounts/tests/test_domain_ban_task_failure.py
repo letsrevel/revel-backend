@@ -13,6 +13,7 @@ from structlog.stdlib import ProcessorFormatter
 from structlog.testing import capture_logs
 
 from accounts.models import GlobalBan, RevelUser
+from accounts.service.global_ban_service import process_domain_ban
 
 pytestmark = pytest.mark.django_db
 
@@ -72,3 +73,13 @@ class TestProcessDomainBanTaskFailure:
         assert "Traceback" in celery_output
         assert self.DOMAIN not in celery_output
         resend.return_value.apply_async.assert_not_called()
+
+
+def test_a_successful_run_does_not_log_the_domain(admin_user: RevelUser) -> None:
+    ban = GlobalBan.objects.create(
+        ban_type=GlobalBan.BanType.DOMAIN, value="quoted-domain.example", created_by=admin_user
+    )
+    with capture_logs() as logs:
+        process_domain_ban(ban)
+    assert [log["ban_id"] for log in logs if log["event"] == "domain_ban_processed"] == [str(ban.id)]
+    assert "quoted-domain" not in str(logs)

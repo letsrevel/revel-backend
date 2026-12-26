@@ -11,6 +11,7 @@ import pytest
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import OperationalError, transaction
 from django.test import RequestFactory
+from structlog.testing import capture_logs
 
 from api.exception_handlers import handle_django_validation_error, handle_general_exception, handle_operational_error
 
@@ -46,6 +47,26 @@ def test_handle_django_validation_error_list_form(rf: RequestFactory) -> None:
 
     assert response.status_code == 400
     assert json.loads(response.content) == {"errors": {NON_FIELD_ERRORS: ["first problem", "second problem"]}}
+
+
+@pytest.mark.parametrize(
+    ("exc", "logged"),
+    [
+        (
+            ValidationError({"name": [ValidationError("'quoted-input-value' is bad", code="invalid_choice")]}),
+            {"name": ["invalid_choice"]},
+        ),
+        (ValidationError("'quoted-input-value' is bad", code="invalid"), {NON_FIELD_ERRORS: ["invalid"]}),
+    ],
+)
+def test_handle_django_validation_error_logs_codes_only(
+    rf: RequestFactory, exc: ValidationError, logged: dict[str, list[str]]
+) -> None:
+    """The response quotes the input to its sender; the log names the fields and codes (#1650)."""
+    with capture_logs() as logs:
+        response = handle_django_validation_error(rf.post("/anything"), exc)
+    assert b"quoted-input-value" in response.content
+    assert [log["errors"] for log in logs if log["event"] == "validation_error"] == [logged]
 
 
 def _operational_error(cause: Exception) -> OperationalError:

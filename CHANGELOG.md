@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- Failure logs hold the type and the codes of an error, and the log processor masks more forms of email addresses (#1632, #1650).
+- More failure logs hold the type and the codes of an error, and the log processor masks more forms of email addresses (#1632, #1650).
 
 ### Fixed
 
