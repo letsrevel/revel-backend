@@ -194,12 +194,71 @@ def test_scrub_pii_masks_addresses_that_touch(joined: str, expected: str) -> Non
 
 
 @pytest.mark.parametrize(
-    ("address", "expected"),
-    [("a!b#c@x.com", "a!b#[EMAIL]"), ("a{b}c~d@x.com", "a{b}c~[EMAIL]"), ("john&jane@x.com", "john&[EMAIL]")],
+    "address",
+    [
+        "john&jane@x.com",
+        "a!b#c@x.com",
+        "a{b}c~d@x.com",
+        "jane%40example%2Ecom",
+        "jane%40example%2ecom",
+        "jane%2540example.com",
+        "jane%2540example%252Ecom",
+        "jane@localhost",
+        "jane@[192.168.0.1]",
+        "jane@[IPv6:2001:db8::1]",
+        "jane\uff20example.com",
+    ],
 )
-def test_scrub_pii_keeps_only_the_part_before_a_rare_local_part_character(address: str, expected: str) -> None:
-    """Accepted ceiling (see the ponytail on _EMAIL_PATTERN): the domain and the rest of the local part are masked."""
-    assert scrub_pii(None, "info", {"event": "x", "detail": address})["detail"] == expected
+def test_scrub_pii_masks_rare_and_encoded_forms(address: str) -> None:
+    """Every address form of #1632 is masked as a whole."""
+    result = scrub_pii(None, "info", {"event": "x", "detail": f"sent to {address} now"})
+    assert result["detail"] == "sent to [EMAIL] now"
+
+
+@pytest.mark.parametrize(
+    ("chain", "expected"),
+    [
+        ("jane@bob@example.com", "[EMAIL]"),
+        ("jane@localhost@ now", "[EMAIL]@ now"),
+        ("jane@localhost, bob@x.com", "[EMAIL], [EMAIL]"),
+        ("jane@ bob@x.com", "jane@ [EMAIL]"),
+        ("/tickets/jane@x.com?next=/a", "/tickets/[EMAIL]?next=/a"),
+    ],
+)
+def test_scrub_pii_finds_the_ends_of_an_address(chain: str, expected: str) -> None:
+    assert scrub_pii(None, "info", {"event": "x", "detail": chain})["detail"] == expected
+
+
+@pytest.mark.parametrize(
+    "unit_and_tail",
+    [
+        ("a.", "@"),
+        ("a", " @"),
+        ("a@", ""),
+        ("@", ""),
+        ("&", "@x.com"),
+        ("%40", ""),
+        ("%25", ""),
+        ("25", "%"),
+        ("a@[", ""),
+        ("a@a%2E", ""),
+        ("a@x.com~", ""),
+    ],
+)
+def test_scrub_pii_time_grows_linearly(unit_and_tail: tuple[str, str]) -> None:
+    """Compare growth, not a duration: 8 times the input takes about 8 times as long, and quadratic work takes 64."""
+    unit, tail = unit_and_tail
+
+    def best_time(repeat: int) -> float:
+        text = unit * repeat + tail
+        times = []
+        for _ in range(5):
+            start = time.perf_counter()
+            scrub_pii(None, "info", {"event": "x", "detail": text})
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert best_time(64_000) < 30 * best_time(8_000)
 
 
 def test_scrub_pii_leaves_text_without_at_sign_unchanged() -> None:
