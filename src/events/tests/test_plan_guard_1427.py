@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 from django.contrib.admin.sites import site as admin_site
 from django.core.exceptions import ValidationError
-from django.db import close_old_connections, connection, transaction
+from django.db import connection, transaction
 from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -246,7 +246,7 @@ def test_subscription_insert_blocks_concurrent_cadence_change(
                 release.wait(timeout=20)
         finally:
             inserted.set()
-            close_old_connections()
+            connection.close()
 
     def change_cadence() -> None:
         try:
@@ -257,7 +257,7 @@ def test_subscription_insert_blocks_concurrent_cadence_change(
         except Exception as exc:  # noqa: BLE001 - surfaced by the assertion below
             outcome["result"] = repr(exc)
         finally:
-            close_old_connections()
+            connection.close()
 
     thread_a = threading.Thread(target=insert_sub, daemon=True)
     thread_b = threading.Thread(target=change_cadence, daemon=True)
@@ -304,7 +304,7 @@ def test_concurrent_creations_on_uncapped_plan_do_not_serialize(plan: Plan) -> N
         except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion below
             errors["first"] = exc
         finally:
-            close_old_connections()
+            connection.close()
 
     def second() -> None:
         try:
@@ -314,7 +314,7 @@ def test_concurrent_creations_on_uncapped_plan_do_not_serialize(plan: Plan) -> N
         except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion below
             errors["second"] = exc
         finally:
-            close_old_connections()
+            connection.close()
 
     thread_a = threading.Thread(target=first, daemon=True)
     thread_b = threading.Thread(target=second, daemon=True)
@@ -505,7 +505,7 @@ def _run_stale_capacity_check(plan: Plan, change: t.Callable[[], t.Any]) -> tupl
                 release.wait(timeout=20)
         finally:
             locked.set()
-            close_old_connections()
+            connection.close()
 
     def creator() -> None:
         try:
@@ -517,7 +517,7 @@ def _run_stale_capacity_check(plan: Plan, change: t.Callable[[], t.Any]) -> tupl
         except Exception as exc:  # noqa: BLE001 - surfaced by the assertion in the test
             outcome["result"] = repr(exc)
         finally:
-            close_old_connections()
+            connection.close()
 
     thread_a = threading.Thread(target=editor, daemon=True)
     thread_b = threading.Thread(target=creator, daemon=True)

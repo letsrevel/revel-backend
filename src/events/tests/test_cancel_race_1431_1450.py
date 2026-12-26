@@ -17,7 +17,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import close_old_connections, connection
+from django.db import connection
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -103,7 +103,7 @@ class _Runner:
             except Exception as exc:  # noqa: BLE001 - surfaced by the assertions
                 self.outcome[key] = ("err", exc)
             finally:
-                close_old_connections()
+                connection.close()
 
         thread = threading.Thread(target=target, daemon=True)
         self.threads.append(thread)
