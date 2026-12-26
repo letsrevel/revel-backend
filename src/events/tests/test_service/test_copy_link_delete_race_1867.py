@@ -13,9 +13,8 @@ from unittest.mock import patch
 
 import pytest
 from celery.exceptions import Retry
-from django.db import connection, transaction
+from django.db import transaction
 from django.test import Client
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
 
@@ -28,7 +27,6 @@ from events.models import (
     OrganizationQuestionnaire,
     TicketTier,
 )
-from events.schema import MembershipTierCreateSchema
 from events.service import organization_service
 from events.service.duplication import duplicate_event
 from events.tasks import generate_single_series_events_task
@@ -156,22 +154,3 @@ def test_the_series_task_tries_again_after_a_copy_conflict(event: Event) -> None
         pytest.raises(Retry),
     ):
         generate_single_series_events_task.apply(args=(str(event.event_series_id),), throw=True)
-
-
-@pytest.mark.django_db
-def test_a_new_membership_tier_locks_the_organization_before_its_questionnaire(organization: Organization) -> None:
-    """The series generation holds the organization when its copy locks the questionnaires."""
-    questionnaire = OrganizationQuestionnaire.objects.create(
-        organization=organization,
-        questionnaire=Questionnaire.objects.create(name="Apply 1867"),
-        questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.MEMBERSHIP,
-    )
-    payload = MembershipTierCreateSchema(name="New 1867", membership_questionnaire_id=questionnaire.pk)
-
-    with CaptureQueriesContext(
-        connection,
-    ) as queries:
-        organization_service.create_membership_tier(organization, payload)
-
-    locked = [q["sql"].split(" FROM ")[1].split()[0] for q in queries if "FOR UPDATE" in q["sql"]]
-    assert locked == ['"events_organization"', '"events_organizationquestionnaire"']

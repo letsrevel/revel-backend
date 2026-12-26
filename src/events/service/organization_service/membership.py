@@ -757,9 +757,9 @@ def create_membership_tier(organization: Organization, payload: "MembershipTierC
     Returns:
         The created ``MembershipTier``, appended after any existing tiers.
     """
-    # Organization before the questionnaire: the series generation holds the organization when its event copy locks
-    # the questionnaires (#1867).
-    Organization.objects.select_for_update().filter(pk=organization.pk).first()
+    # Organization before the questionnaire, as in ``update_organization`` and the series generation (#1867). NO KEY:
+    # an event copy that holds the questionnaire needs KEY SHARE on the organization at its commit.
+    Organization.objects.select_for_update(no_key=True).filter(pk=organization.pk).first()
     if payload.membership_questionnaire_id:
         validate_membership_questionnaire(organization, payload.membership_questionnaire_id)
     current_max = MembershipTier.objects.filter(organization=organization).aggregate(m=Max("display_order"))["m"]

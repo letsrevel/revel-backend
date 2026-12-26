@@ -210,6 +210,7 @@ def update_organization(
     # Validate the default membership questionnaire before save so a bad id yields a clean 400
     # (the model's clean() would otherwise 500 dereferencing a non-existent FK). NULL clears it.
     if data.get("default_membership_questionnaire_id"):
+        locked_owner_id(organization.pk)  # only for its lock: the organization row before the questionnaire (#1867)
         validate_membership_questionnaire(organization, data["default_membership_questionnaire_id"])
 
     if (
