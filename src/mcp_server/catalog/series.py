@@ -34,6 +34,10 @@ TEMPLATE_NOTICE = (
     "Copies the change to future occurrences: a change of name, address, visibility or event type (who can "
     "attend) can make them public or change what attendees see."
 )
+TEMPLATE_WAITLIST_NOTICE = (
+    "Copies the waitlist or capacity change to future occurrences. Closing the waitlist revokes pending waitlist "
+    "offers. More capacity or an open waitlist can send offers to people on the waitlist."
+)
 RECURRENCE_NOTICE = (
     "Changes the series auto_publish setting: with it on, every new occurrence is OPEN at once (visible and "
     "purchasable) and staff, members and followers receive a digest notification."
@@ -63,14 +67,19 @@ def _propagates_visible_change(args: dict[str, t.Any]) -> str | None:
 
     Visibility and event type always matter: every future generation copies the template, even with
     ``propagate`` omitted.
-    Name and address matter only when copied to existing occurrences now.
+    Name, address, waitlist and capacity matter only when copied to existing occurrences now.
     """
     if any(k in args for k in ("visibility", "visibility_settings", "event_type")):
         return TEMPLATE_NOTICE
     propagate = args.get("propagate")
     if propagate is None or propagate == "none":
         return None
-    return TEMPLATE_NOTICE if any(k in args for k in ("name", "address")) else None
+    notices = []
+    if any(k in args for k in ("name", "address")):
+        notices.append(TEMPLATE_NOTICE)
+    if any(k in args for k in ("waitlist_open", "max_attendees")):
+        notices.append(TEMPLATE_WAITLIST_NOTICE)
+    return " ".join(notices) or None
 
 
 SERIES_TOOLS: tuple[Tool, ...] = (

@@ -380,3 +380,11 @@ def test_create_schema_can_retake_after_rejects_non_duration_types(value: object
     raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
     with pytest.raises(ValidationError):
         QuestionnaireCreateSchema.model_validate(raw)
+
+
+@pytest.mark.parametrize("value", [2**63, str(2**63), 10**14, -(10**14)])
+def test_create_schema_can_retake_after_refuses_durations_too_large_to_store(value: int | str) -> None:
+    """A duration that does not fit a timedelta is a validation error, not an OverflowError 500 (#1999)."""
+    raw = {"name": "Test", "min_score": 0, "evaluation_mode": "manual", "can_retake_after": value}
+    with pytest.raises(ValidationError):
+        QuestionnaireCreateSchema.model_validate(raw)

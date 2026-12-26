@@ -184,7 +184,8 @@ class EventTokenFilterSchema(FilterSchema):
 class OrganizationTokenFilterSchema(FilterSchema):
     is_active: bool | None = None
     organization_id: UUID | None = None
-    membership_pass: bool | None = None
+    grants_membership: bool | None = None
+    grants_staff_status: bool | None = None
 
     def filter_is_active(self, is_active: bool) -> Q:
         """Helper to find active tokens only."""

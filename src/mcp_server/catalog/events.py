@@ -1,5 +1,7 @@
 """Event tools: read, create, edit, status changes, tags."""
 
+import typing as t
+
 from mcp_server.catalog.base import (
     EVENT,
     ORG,
@@ -44,12 +46,28 @@ NOTIFYING_EVENT_FIELDS = (
     "event_type",
 )
 
+PASS_LINKS_NOTICE = "Links series passes to this event: pass holders get tickets for it and are notified."
+
 WAITLIST_NOTICE = (
     "Changes how the waitlist sends offers. Opening it, or setting a time window, cutoff date or batch size, can "
     "send offers to people on the waitlist within the hour. Closing it revokes every pending offer."
 )
 #: The settings that open, close, start or widen waitlist offers. ``waitlist_lottery_mode`` only changes the order.
 WAITLIST_OFFER_FIELDS = ("waitlist_open", "waitlist_time_window", "waitlist_cutoff_date", "waitlist_batch_size")
+
+
+def _update_event_confirm(args: dict[str, t.Any]) -> str | None:
+    """Confirm a change that attendees see, and new series pass links.
+
+    Links are only added: an empty or null ``series_pass_links`` changes nothing, so it needs no confirm.
+    """
+    notices = []
+    if any(k in args for k in NOTIFYING_EVENT_FIELDS):
+        notices.append(UPDATE_NOTICE)
+    if args.get("series_pass_links"):
+        notices.append(PASS_LINKS_NOTICE)
+    return " ".join(notices) or None
+
 
 _STATUS_HIDDEN = frozenset({"cancellation_reason"})
 #: A status that never makes the event live never needs a more visible org (#1882).
@@ -119,11 +137,11 @@ EVENT_TOOLS: tuple[Tool, ...] = (
         "update_event",
         "Update an event",
         f"Change fields of an event. Send only what changes. {EVENT} Changing the name, times, address, city, "
-        "visibility or waitlist needs confirm=true after the user agrees to the preview. "
+        "visibility or waitlist, or linking series passes, needs confirm=true after the user agrees to the preview. "
         "Pass the `version` from get_event to refuse the update if the event changed meanwhile.",
         "edit_event",
         "PUT",
-        confirm=when_any(UPDATE_NOTICE, *NOTIFYING_EVENT_FIELDS),
+        confirm=_update_event_confirm,
     ),
     write(
         "update_event_schedule",

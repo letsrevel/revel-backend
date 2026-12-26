@@ -9,7 +9,12 @@ class TelegramOTPSchema(Schema):
     """Schema for OTP input from user."""
 
     otp: str = Field(
-        ..., min_length=9, max_length=11, description="9-digit OTP with optional spaces", examples=["123 456 789"]
+        ...,
+        min_length=9,
+        max_length=11,
+        pattern=r"^[0-9 ]+$",
+        description="9-digit OTP with optional spaces",
+        examples=["123 456 789"],
     )
 
     def cleaned_otp(self) -> str:

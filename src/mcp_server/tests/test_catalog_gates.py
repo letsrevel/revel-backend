@@ -467,3 +467,25 @@ def test_unschedule_announcement_turns_a_scheduled_one_into_a_draft(world: World
     assert announcement.status == Announcement.AnnouncementStatus.DRAFT and announcement.scheduled_at is None
     again = world.mcp.call("unschedule_announcement", args)
     assert again["isError"] is True
+
+
+@pytest.mark.parametrize("change", [{"waitlist_open": False}, {"max_attendees": 500}])
+def test_series_template_gates_waitlist_and_capacity_when_propagated(world: World, change: dict[str, t.Any]) -> None:
+    base = {"slug": world.org.slug, "series_id": world.rec_series}
+    assert "preview" not in ok(world.mcp, "update_series_template", {**base, **change})
+    assert "preview" not in ok(world.mcp, "update_series_template", {**base, **change, "propagate": "none"})
+    preview_then_confirm(world, "update_series_template", {**base, **change, "propagate": "all_future"})
+
+
+def test_update_event_series_pass_links_need_confirm(world: World) -> None:
+    """The links give pass holders tickets and notices, so they preview first."""
+    link = {"series_pass_id": str(uuid.uuid4()), "tier_id": str(uuid.uuid4())}
+    out = ok(world.mcp, "update_event", {"event_id": world.event, "series_pass_links": [link]})
+    assert out["preview"] is True
+    assert "pass holders" in out["will_happen"]
+
+
+@pytest.mark.parametrize("links", [[], None])
+def test_update_event_without_new_series_pass_links_needs_no_confirm(world: World, links: list[t.Any] | None) -> None:
+    out = ok(world.mcp, "update_event", {"event_id": world.event, "series_pass_links": links})
+    assert "preview" not in out

@@ -101,9 +101,14 @@ def send_message_task(
             - kwargs: Dict of keyword arguments to pass to the function
         qr_data: Optional data to generate QR code photo from (e.g., ticket ID)
     """
+    # Never the message text: it can carry names and links.
+    delivery_id = (callback_data or {}).get("kwargs", {}).get("delivery_id")
     logger.info(
-        f"telegram.tasks.send_message_task({telegram_id=}, {message=}, "
-        f"reply_markup={bool(reply_markup)}, callback={bool(callback_data)}, qr={bool(qr_data)})"
+        "telegram_send_message",
+        telegram_id=telegram_id,
+        delivery_id=delivery_id,
+        reply_markup=bool(reply_markup),
+        qr=bool(qr_data),
     )
 
     error_occurred = False
@@ -142,7 +147,7 @@ def send_message_task(
         unexpected_exception = e
         logger.error(f"Error sending message to Telegram ID {telegram_id}: {e}")
     else:
-        logger.info(f"Successfully sent message to Telegram ID {telegram_id} ({message=})")
+        logger.info("telegram_message_sent", telegram_id=telegram_id, delivery_id=delivery_id)
 
     # Execute callback if provided (before re-raising, so delivery status is tracked)
     if callback_data:
@@ -156,7 +161,7 @@ def send_message_task(
 @shared_task(name="telegram.send_broadcast_message_task")
 def send_broadcast_message_task(message: str) -> int:
     """Sends a broadcast message to all Telegram users."""
-    logger.info(f"telegram.tasks.send_broadcast_message_task({message=})")
+    logger.info("telegram_broadcast_started")
     telegram_users = TelegramUser.objects.active_users()
     for telegram_user in telegram_users.iterator(chunk_size=1000):
         send_message_task.delay(telegram_user.telegram_id, message=message)

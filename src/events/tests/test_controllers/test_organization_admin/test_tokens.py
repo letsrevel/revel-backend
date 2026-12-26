@@ -554,3 +554,27 @@ def test_token_writes_are_refused_without_manage_members(
     organization_token.refresh_from_db()
     assert organization_token.name == name_before
     assert OrganizationToken.objects.filter(pk=organization_token.pk).exists()
+
+
+@pytest.mark.parametrize("field", ["grants_membership", "grants_staff_status"])
+def test_list_organization_tokens_filters_by_grant(
+    organization_owner_client: Client, organization: Organization, organization_owner_user: RevelUser, field: str
+) -> None:
+    """The list filters on each grant field (#1999)."""
+    default_tier = MembershipTier.objects.get(organization=organization, name="General membership")
+    member = OrganizationToken.objects.create(
+        organization=organization,
+        issuer=organization_owner_user,
+        grants_membership=True,
+        membership_tier=default_tier,
+    )
+    staff = OrganizationToken.objects.create(
+        organization=organization, issuer=organization_owner_user, grants_membership=False, grants_staff_status=True
+    )
+    url = reverse("api:list_organization_tokens", kwargs={"slug": organization.slug})
+
+    response = organization_owner_client.get(url, {field: "true"})
+
+    assert response.status_code == 200
+    expected = member if field == "grants_membership" else staff
+    assert [r["id"] for r in response.json()["results"]] == [expected.id]

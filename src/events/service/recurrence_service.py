@@ -21,6 +21,7 @@ from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 from events.service import org_visibility
 from events.service.duplication import duplicate_event
 from events.service.reservation_release import queue_release_of_unpaid_reservations
+from events.service.waitlist_service import revoke_all_pending_offers
 from events.suppression import suppress_event_notifications
 from events.utils.recurrence_validators import MAX_DTSTART_LOOKBACK_DAYS
 from events.utils.visibility_settings import build_visibility_settings_update
@@ -71,8 +72,9 @@ _COUPLED_FIELD_GROUPS: tuple[frozenset[str], ...] = (frozenset({"address", "loca
 
 
 # Checked against the other values of the occurrence, so the row is read under its lock: the visibility against the
-# status and end (#1882), the lead time against the check-in closing time (#1996).
-_FIELDS_CHECKED_UNDER_LOCK = frozenset({"visibility", "check_in_lead_minutes"})
+# status and end (#1882), the lead time against the check-in closing time (#1996). The waitlist flag is read to
+# see which occurrences close (#1803).
+_FIELDS_CHECKED_UNDER_LOCK = frozenset({"visibility", "check_in_lead_minutes", "waitlist_open"})
 
 
 def materialize_occurrence(series: EventSeries, dt: datetime, index: int, *, publish: bool | None = None) -> Event:
@@ -656,7 +658,7 @@ def _lock_and_check_occurrences(
     The lock uses the mode their UPDATE takes anyway, after the org lock. The returned queryset
     is evaluated, so the caller writes the locked instances.
     """
-    qs = qs.select_for_update(no_key=True)
+    qs = qs.order_by("pk").select_for_update(no_key=True)
     for event in qs:
         if new_visibility is None:
             continue
@@ -744,12 +746,19 @@ def propagate_template_changes(
     # updated_at too: an occurrence edit is a change, and the #1772 data fix uses updated_at as its cutoff.
     update_fields = [*sorted(safe_changes.keys()), "updated_at"]
     count = 0
+    closed_ids: list[uuid.UUID] = []
     with suppress_event_notifications():
         for event in qs:
+            if safe_changes.get("waitlist_open") is False and event.waitlist_open:
+                closed_ids.append(event.pk)
             for field, value in safe_changes.items():
                 setattr(event, field, value)
             event.save(update_fields=update_fields)
             count += 1
+
+    # After the event locks, as the waitlist settings route and the event edit do.
+    for event_id in closed_ids:
+        revoke_all_pending_offers(event_id)
 
     logger.info(
         "template_changes_propagated",

@@ -8,6 +8,7 @@ and lifecycle operations. Shared fixtures live in ``conftest.py``.
 import typing as t
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from django.contrib.gis.geos import Point
@@ -15,7 +16,8 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from freezegun import freeze_time
 
-from events.models import Event, EventSeries, Organization
+from accounts.models import RevelUser
+from events.models import Event, EventSeries, Organization, WaitlistOffer
 from events.service import recurrence_service
 from events.service.recurrence_service import PropagateScope
 
@@ -312,3 +314,31 @@ def test_propagation_moves_updated_at(mock_notify: t.Any, active_series: EventSe
     changed = Event.objects.filter(pk__in=[e.pk for e in created], description="Q&amp;A as typed")
     assert changed.count() == count
     assert not changed.filter(updated_at__lte=old).exists()
+
+
+@freeze_time("2026-04-06 10:00:00")
+@pytest.mark.parametrize("new_value, expected", [(False, "revoked"), (True, "pending")])
+@patch("notifications.service.notification_helpers.notify_series_events_generated")
+def test_propagating_a_closed_waitlist_ends_pending_offers(
+    mock_notify: t.Any,
+    active_series: EventSeries,
+    django_user_model: type[RevelUser],
+    new_value: bool,
+    expected: str,
+) -> None:
+    """Closing the waitlist through the template ends offers, as the event edit does (#1803)."""
+    event = recurrence_service.generate_series_events(active_series)[-1]  # a future one
+    event.waitlist_open = True
+    event.save(update_fields=["waitlist_open"])
+    user = django_user_model.objects.create_user(username="w@example.com", email="w@example.com", password="pw")
+    offer = WaitlistOffer.objects.create(
+        event=event, user=user, expires_at=timezone.now() + timedelta(hours=1), batch_id=uuid4()
+    )
+
+    count = recurrence_service.propagate_template_changes(
+        series=active_series, changed_fields={"waitlist_open": new_value}, scope=PropagateScope.ALL_FUTURE
+    )
+
+    assert count >= 1
+    offer.refresh_from_db()
+    assert offer.status == expected
