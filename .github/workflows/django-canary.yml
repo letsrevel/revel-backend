@@ -2,8 +2,8 @@ name: Django canary
 
 # Early warning for the move to the next Django LTS (#1421): the test suite on Django 6.1 with
 # DeprecationWarning as an error. It never blocks anything: it has no pull_request trigger, so it is
-# never a PR check, and the test job ends green (only a CI image failure fails the run). Read the
-# result in the run summary and the warning annotation.
+# never a PR check, and a failure in the test job does not fail the run (only a CI image failure
+# does). Read the result in the run summary and the warning annotation.
 # uv.lock and the pinned Django stay: 6.1 is installed into this job's venv only.
 
 on:
