@@ -1,13 +1,18 @@
 """Tickets and RSVPs that staff give out: which events accept them, and what staff see about a banned person."""
 
+import re
 import typing as t
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.client import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import (
+    Blacklist,
     Event,
     EventRSVP,
     EventSeries,
@@ -22,7 +27,8 @@ from events.models import (
     VenueSector,
     WaitlistOffer,
 )
-from events.service import rsvp_admin_service
+from events.schema import TicketPurchaseItem
+from events.service import guest, rsvp_admin_service
 from events.service.seating import box_office
 from events.tests.access_helpers import call, client_for
 from events.tests.payment_step_helpers import (
@@ -35,6 +41,7 @@ from events.tests.payment_step_helpers import (
     reserve_pass,
     set_member_status,
 )
+from telegram.models import TelegramUser
 
 pytestmark = pytest.mark.django_db
 
@@ -72,6 +79,12 @@ def _ban(org: Organization, person: RevelUser, how: str | None) -> None:
     elif how == "status":
         response = set_member_status(org, person, OrganizationMember.MembershipStatus.BANNED)
         assert response.status_code == 200, response.content
+
+
+def _event_lock_index(queries: list[str]) -> int:
+    """The position of the first event row lock that lets a foreign-key check pass."""
+    lock = re.compile(r'FROM "events_event" .*FOR NO KEY UPDATE')
+    return next(i for i, sql in enumerate(queries) if lock.search(sql))
 
 
 # --- Box office ---
@@ -164,6 +177,65 @@ def test_box_office_refuses_an_event_cancelled_after_the_first_check(
     assert not Ticket.objects.filter(event=event).exists()
 
 
+def test_box_office_locks_the_event_before_it_writes_the_ticket(org: Organization) -> None:
+    """Also for an event without a capacity limit: a cancel waits for the sale, or is seen by it."""
+    event = make_event(org)
+
+    with CaptureQueriesContext(connection) as captured:
+        assert _sell(event, "walkup@example.com").status_code == 200
+
+    queries = [query["sql"] for query in captured]
+    insert = next(i for i, sql in enumerate(queries) if sql.startswith('INSERT INTO "events_ticket"'))
+    assert _event_lock_index(queries) < insert
+
+
+# --- Who counts as banned for an unknown holder ---
+
+
+@pytest.mark.parametrize("known", [False, True], ids=["unknown", "known"])
+@pytest.mark.parametrize("entry", ["email", "phone", "telegram", "link"])
+def test_unknown_holder_is_reported_as_banned_only_by_email(org: Organization, entry: str, known: bool) -> None:
+    """A known holder gets the full check. The box office and the check-in answer the same."""
+    person = make_person("uma")
+    RevelUser.objects.filter(pk=person.pk).update(phone_number="+43660111222")
+    TelegramUser.objects.create(user=person, telegram_id=4711, telegram_username="uma_tg")
+    values: dict[str, t.Any] = {
+        "email": {"email": "UMA@example.com"},
+        "phone": {"phone_number": "+43660111222"},
+        "telegram": {"telegram_username": "uma_tg"},
+        "link": {"telegram_username": "old_handle", "user": person},
+    }
+    Blacklist.objects.create(organization=org, created_by=org.owner, **values[entry])
+    event = make_event(org)
+    if known:
+        EventRSVP.objects.create(event=make_event(org), user=person, status=EventRSVP.RsvpStatus.NO)
+
+    sold = _sell(event, person.email)
+
+    assert sold.status_code == 200, sold.content
+    assert sold.json()["user"]["known"] is known
+    expected = known or entry == "email"
+    assert sold.json()["holder_banned"] is expected
+    assert _check_in(event, sold.json()["id"])["holder_banned"] is expected
+
+
+# --- Guest confirmation ---
+
+
+def test_guest_banned_before_the_confirmation_gets_no_ticket(org: Organization) -> None:
+    """The ticket confirmation checks the person again, on its own."""
+    event = make_event(org)
+    tier = make_tier(event, TicketTier.PaymentMethod.FREE, price=0)
+    person = RevelUser.objects.create_user(username="gus@example.com", email="gus@example.com", guest=True)
+    token = guest.create_guest_ticket_token(person, event.pk, tier.pk, [TicketPurchaseItem(guest_name="Gus")])
+    assert ban(org, person.email).status_code == 201
+
+    response = call(Client(), "POST", "confirm_guest_action", {"token": token})
+
+    assert response.status_code == 400, response.content
+    assert not Ticket.objects.filter(event=event).exists()
+
+
 # --- Staff RSVP ---
 
 
@@ -233,6 +305,38 @@ def test_staff_can_still_correct_an_rsvp_on_a_cancelled_or_finished_event(
     assert response.status_code == 200, response.content
     rsvp.refresh_from_db()
     assert (rsvp.status, rsvp.note) == (after, "corrected")
+
+
+def test_staff_rsvp_refused_when_the_event_is_cancelled_after_the_load(
+    org: Organization, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route loads an open event, then a cancel commits, then the RSVP is written."""
+    event = make_event(org, requires_ticket=False)
+    real_upsert = rsvp_admin_service.upsert_rsvp
+
+    def late_upsert(loaded: Event, *args: t.Any) -> EventRSVP:
+        _set_state(loaded, Event.EventStatus.CANCELLED)
+        return real_upsert(loaded, *args)
+
+    monkeypatch.setattr("events.controllers.event_admin.rsvps.rsvp_admin_service.upsert_rsvp", late_upsert)
+
+    response = _staff_rsvp(event, _member(org, "bo"), _YES)
+
+    assert response.status_code == 400, response.content
+    assert not EventRSVP.objects.filter(event=event).exists()
+
+
+def test_staff_change_locks_the_event_then_reads_the_rsvp_again(org: Organization) -> None:
+    event = make_event(org, requires_ticket=False)
+    rsvp = EventRSVP.objects.create(event=event, user=_member(org, "bo"), status=_NO)
+
+    with CaptureQueriesContext(connection) as captured:
+        assert _staff_change(rsvp, _YES).status_code == 200
+
+    queries = [query["sql"] for query in captured]
+    write = next(i for i, sql in enumerate(queries) if sql.startswith('UPDATE "events_eventrsvp"'))
+    between = queries[_event_lock_index(queries) + 1 : write]
+    assert any(sql.startswith("SELECT") and 'FROM "events_eventrsvp"' in sql for sql in between)
 
 
 def test_staff_yes_is_compared_with_the_current_answer_not_the_loaded_one(

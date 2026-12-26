@@ -75,21 +75,32 @@ class WayIn:
 
 _PERSON_RULES = (Rule.BAN, Rule.NAME_MATCH, Rule.INVITATION, Rule.MEMBERSHIP, Rule.QUESTIONNAIRE, Rule.PROFILE)
 _ORGANIZERS = "The owner and staff are exempt: they run the event (PrivilegedAccessGate)."
+_WAIVED = "An invitation can waive it."
+_YES_CAN_CHANGE = "A person who said yes can always change the answer."
+_GUEST_YES = "At the confirmation, a guest who said yes can change the answer; the request step applies the rule."
 _STAFF_DECIDE = "Staff decide who gets in."
 _STAFF_SEE_BAN = "Staff decide: the action goes through and the answer has holder_banned."
 _STAFF_STATE = "A draft or closed event is allowed; a cancelled or finished one is refused."
-_YES_CAN_CHANGE = " A person who said yes can always change the answer."
 _PASS_COVERS = "The pass has its own rule, checked when it is bought."
 _PAID_FOR_SEASON = "The holder already has the pass, so the new event asks for nothing more."
-_SUPERUSER = "Platform superusers only: a repair tool, not a product flow."
+_ADMIN = "Platform staff with the Django add permission only: a repair tool, not a product flow."
+
+_WAIVABLE_RULES = (Rule.MEMBERSHIP, Rule.QUESTIONNAIRE, Rule.DEADLINE)
+
+
+def _reserve_skips(reason: str) -> dict[Rule, str]:
+    """The person, state and deadline rules with ``reason``; the rules an invitation can waive say so too."""
+    skips = dict.fromkeys((*_PERSON_RULES, Rule.EVENT_STATE, Rule.DEADLINE), reason)
+    return skips | dict.fromkeys(_WAIVABLE_RULES, f"{reason} {_WAIVED}")
+
 
 WAYS_IN: dict[str, WayIn] = {
     "signed-in checkout": WayIn(
         sites=("events/controllers/event_public/tickets.py::multi_tier_checkout",),
         check="check_eligibility",
         skips={
-            **dict.fromkeys((*_PERSON_RULES, Rule.DEADLINE), _ORGANIZERS),
-            Rule.EVENT_STATE: _ORGANIZERS + " create_batch refuses a cancelled event for everyone.",
+            **_reserve_skips(_ORGANIZERS),
+            Rule.EVENT_STATE: f"{_ORGANIZERS} create_batch refuses a cancelled event for everyone.",
             Rule.TIER_ACCESS: "The owner and staff are exempt from who may buy; the tier must still be visible.",
         },
     ),
@@ -99,16 +110,20 @@ WAYS_IN: dict[str, WayIn] = {
             "events/service/guest.py::confirm_guest_action",
         ),
         check="check_eligibility",
+        skips=dict.fromkeys(_WAIVABLE_RULES, _WAIVED),
     ),
     "signed-in RSVP": WayIn(
-        sites=("events/controllers/event_public/attendance.py::rsvp_event",),
+        sites=(
+            "events/controllers/event_public/attendance.py::rsvp_event",
+            "telegram/routers/events.py::cb_handle_rsvp",
+        ),
         check="check_eligibility",
-        skips=dict.fromkeys((*_PERSON_RULES, Rule.EVENT_STATE, Rule.DEADLINE), _ORGANIZERS + _YES_CAN_CHANGE),
+        skips={**_reserve_skips(f"{_ORGANIZERS} {_YES_CAN_CHANGE}"), Rule.CAPACITY: _WAIVED},
     ),
     "guest RSVP": WayIn(
         sites=("events/service/guest.py::confirm_guest_action",),
         check="check_eligibility",
-        skips=dict.fromkeys((*_PERSON_RULES, Rule.EVENT_STATE, Rule.DEADLINE), _YES_CAN_CHANGE.strip()),
+        skips={**_reserve_skips(_GUEST_YES), Rule.CAPACITY: _WAIVED},
     ),
     "series pass purchase": WayIn(
         sites=("events/service/series_pass_purchase.py::purchase",),
@@ -180,6 +195,6 @@ WAYS_IN: dict[str, WayIn] = {
     "Django admin RSVP": WayIn(
         sites=("events/admin/event.py::EventRSVPAdmin", "events/admin/base.py::EventRSVPInline"),
         check="",
-        skips=dict.fromkeys(Rule, _SUPERUSER),
+        skips=dict.fromkeys(Rule, _ADMIN),
     ),
 }

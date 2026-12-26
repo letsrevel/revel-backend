@@ -67,8 +67,14 @@ def _model_aliases(tree: ast.AST) -> set[str]:
     return _MODELS | aliases
 
 
-def _creates(call: ast.Call, models: set[str]) -> bool:
+def _called_name(call: ast.Call) -> str:
+    """The name of what the call runs. ``sync_to_async(manager.rsvp)`` and ``partial(...)`` run their argument."""
     name = _name(call.func)
+    return _name(call.args[0]) if name in {"sync_to_async", "partial"} and call.args else name
+
+
+def _creates(call: ast.Call, models: set[str]) -> bool:
+    name = _called_name(call)
     if name in models or name in WRITER_CALLS:
         return True
     if name in _RACE_HELPERS:
@@ -97,7 +103,7 @@ def find_creators(source: str, path: str) -> dict[str, set[str]]:
             function = node.name
         if isinstance(node, ast.Call):
             site = f"{path}::{function}"
-            calls.setdefault(site, set()).add(_name(node.func))
+            calls.setdefault(site, set()).add(_called_name(node))
             if _creates(node, models):
                 creators.add(site)
         for child in ast.iter_child_nodes(node):
@@ -141,6 +147,8 @@ def _code_sites() -> set[str]:
         "from events.models import Ticket as T\nT(event=e)",
         "service.create_batch(items)",
         "EventManager(u, e).rsvp(answer)",
+        "await sync_to_async(manager.rsvp)(answer)",
+        "partial(service.create_batch, items)",
     ],
 )
 def test_guard_sees_each_way_to_create(snippet: str) -> None:

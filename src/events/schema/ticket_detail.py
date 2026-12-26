@@ -227,7 +227,8 @@ class AdminTicketSchema(ModelSchema):
 class StaffIssuedTicketSchema(AdminTicketSchema):
     """The staff answer to a box-office sale."""
 
-    # True when the holder is BANNED from the organization or hard-blacklisted in it.
+    # True when the holder is BANNED from the organization or hard-blacklisted in it. For a holder the
+    # organization does not know, only a blacklist entry with the email that staff see counts.
     holder_banned: bool
 
 
@@ -344,7 +345,8 @@ class UserTicketSchema(ModelSchema):
 class ConfirmedTicketSchema(UserTicketSchema):
     """The staff answer to a payment confirmation. Never used for the attendee's own views."""
 
-    # True when the holder is BANNED from the organization or hard-blacklisted in it.
+    # True when the holder is BANNED from the organization or hard-blacklisted in it. For a holder the
+    # organization does not know, only a blacklist entry with the email that staff see counts.
     holder_banned: bool
 
 
@@ -369,7 +371,8 @@ class CheckInResponseSchema(ModelSchema):
     private_note: str | None = None
     # Set by ``check_in_service.check_in_ticket`` after the check-in transition.
     membership: CheckInMembershipSchema | None = None
-    # True when the holder is BANNED from the organization or hard-blacklisted in it. The check-in stands.
+    # True when the holder is BANNED from the organization or hard-blacklisted in it. For a holder the
+    # organization does not know, only a blacklist entry with the email that staff see counts.
     holder_banned: bool
     # The whole group is checked in at once (#1770): ``group_size`` people, ``None`` for a single ticket.
     group_size: int | None = None

@@ -20,7 +20,7 @@ from events.models import Event, EventSeries, Organization, RecurrenceRule
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 from events.service import org_visibility
 from events.service.duplication import duplicate_event
-from events.service.reservation_release import queue_release_of_unpaid_reservations
+from events.service.event_update_service import end_open_claims
 from events.service.waitlist_service import revoke_all_pending_offers
 from events.suppression import suppress_event_notifications
 from events.utils.recurrence_validators import MAX_DTSTART_LOOKBACK_DAYS
@@ -489,8 +489,7 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
         )
     if materialized:
         # Also for an occurrence that is already cancelled: a repeated call releases what a lost run left.
-        revoke_all_pending_offers(materialized.id)
-        queue_release_of_unpaid_reservations(materialized.id)
+        end_open_claims(materialized.id, refund_tickets=False)
 
 
 # Fields on the RecurrenceRule whose change should invalidate the rolling-window

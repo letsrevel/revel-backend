@@ -13,6 +13,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 - `holder_banned` tells staff whether the person is banned from the organization. It is in the response of a box-office sale, a staff RSVP (create and update) and a check-in.
   - The sale, the RSVP and the check-in go through as usual, and staff decide.
+  - For a person the organization does not know, `holder_banned` uses only a blacklist entry with their email. This also applies to offline payment confirmations.
 
 ### Changed
 

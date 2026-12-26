@@ -224,7 +224,8 @@ Yes for a draft or closed event. A cancelled or finished event answers 400, for 
 
 **"What if the person is banned from the organization?"**
 The sale goes through, and the response has `holder_banned: true`. The door decides. The check-in response and the
-staff RSVP responses have the same field.
+staff RSVP responses have the same field. For a person the organization does not know, only a blacklist entry with
+their email counts.
 
 **"What if I accidentally hold a seat that's already sold?"**
 You can't — the override is rejected per-seat with reason `"ticketed"`, and the rest

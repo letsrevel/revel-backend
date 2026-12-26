@@ -54,7 +54,7 @@ def update_rsvp(rsvp: models.EventRSVP, payload: "schema.RSVPUpdateSchema") -> m
         HttpError: 400 when the answer changes to YES and the event is cancelled or finished.
     """
     locked_event = get_object_or_404(models.Event.objects.select_for_update(no_key=True), pk=rsvp.event_id)
-    # Read again under the event lock, which every RSVP writer takes: the caller's row can be stale.
+    # Read again under the event lock, which upsert_rsvp and EventManager.rsvp take: the caller's row can be stale.
     rsvp = get_object_or_404(models.EventRSVP, pk=rsvp.pk)
     if payload.status == _YES and rsvp.status != _YES:
         assert_staff_can_issue(locked_event)
