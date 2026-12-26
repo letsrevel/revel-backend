@@ -238,7 +238,7 @@ def generate_series_events(
     # roll back the freshly-materialized events.
     # Imported locally to avoid a circular import: notifications -> events -> notifications.
     if created:
-        from notifications.service.notification_helpers import notify_series_events_generated  # noqa: PLC0415
+        from notifications.service.notification_helpers import notify_series_events_generated
 
         notify_series_events_generated(series, created)
 
@@ -619,7 +619,7 @@ def update_template(
 
     # Local import to break import cycle: events.service.__init__ imports this
     # module transitively via recurrence_service re-exports.
-    from events.service import update_db_instance  # noqa: PLC0415
+    from events.service import update_db_instance
 
     # A propagated visibility can make live occurrences need a more visible org (#1882).
     # Organization -> EventSeries -> Event: the org lock comes before the template lock.

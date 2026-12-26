@@ -20,6 +20,10 @@ from django.utils import timezone
 from events.models import MembershipPayment, MembershipSubscription, Refund
 from events.service import stripe_incidents
 from events.service.stripe_webhook_refunds import _stripe_refund_outcome
+from events.service.subscription import refunds as subscription_refunds
+from events.service.subscription.stripe import checkout as subscription_stripe_checkout
+from events.service.subscription.stripe import sync as subscription_stripe_sync
+from events.service.subscription.stripe.payloads import stripe_account_kwargs
 from events.utils.currency import from_stripe_amount, to_stripe_amount
 from events.utils.subscription_periods import is_calendar_plan
 from notifications.signals.payment import send_refund_failed
@@ -37,10 +41,10 @@ def _cancel_unlinked_stripe_subscription(subscription: MembershipSubscription, s
     Stripe object. Best-effort by construction: a failure is logged there and the
     incident line already recorded the id an operator needs.
     """
-    from events.service.subscription.stripe.checkout import cancel_stripe_subscription_best_effort
-
     subscription.stripe_subscription_id = stripe_sub_id
-    cancel_stripe_subscription_best_effort(subscription, reason="checkout_completed_while_terminal")
+    subscription_stripe_checkout.cancel_stripe_subscription_best_effort(
+        subscription, reason="checkout_completed_while_terminal"
+    )
 
 
 class SubscriptionWebhookHandlersMixin:
@@ -208,8 +212,6 @@ class SubscriptionWebhookHandlersMixin:
         Stripe failure propagates so the whole delivery (including the link and
         the dedup row) rolls back and Stripe redelivers.
         """
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-        from events.service.subscription.stripe.payloads import stripe_account_kwargs
 
         def mirror_subscription() -> None:
             stripe_sub = stripe.Subscription.retrieve(
@@ -262,8 +264,6 @@ class SubscriptionWebhookHandlersMixin:
         checkouts, org-run sessions) are ignored; the nightly reconcile sweep
         backstops a dropped delivery of this event.
         """
-        from events.service.subscription.stripe.checkout import clear_stale_pending_checkout
-
         session = event.data.object
         raw_id = (session.get("metadata") or {}).get("membership_subscription_id")
         if not raw_id:
@@ -291,7 +291,7 @@ class SubscriptionWebhookHandlersMixin:
             return  # session completed after all (out-of-order delivery) — leave it
         if subscription.stripe_checkout_session_id != session.get("id"):
             return  # row already carries a newer session — expiring the old one frees nothing
-        clear_stale_pending_checkout(subscription)
+        subscription_stripe_checkout.clear_stale_pending_checkout(subscription)
         logger.info(
             "subscription_checkout_expired_cleared",
             session_id=session.get("id"),
@@ -376,8 +376,6 @@ class SubscriptionWebhookHandlersMixin:
             refund_id: The Stripe refund id to stamp.
             may_reopen: Whether a REFUNDED row may go back to SUCCEEDED.
         """
-        from events.service.subscription import refunds as subscription_refunds
-
         if amount_cents is not None and succeeded_cents >= amount_cents > 0:
             if membership_payment.status != MembershipPayment.PaymentStatus.REFUNDED:
                 payment = subscription_refunds.refund_payment(membership_payment, recorded_by=None)
@@ -608,32 +606,22 @@ class SubscriptionWebhookHandlersMixin:
 
     def handle_customer_subscription_created(self, event: stripe.Event) -> None:
         """Mirror Stripe Subscription state when Stripe confirms creation."""
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-
         subscription_stripe_sync.sync_subscription_from_stripe(dict(event.data.object))
 
     def handle_customer_subscription_updated(self, event: stripe.Event) -> None:
         """Mirror status / period / cancel_at_period_end onto the local row."""
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-
         subscription_stripe_sync.sync_subscription_from_stripe(dict(event.data.object))
 
     def handle_customer_subscription_deleted(self, event: stripe.Event) -> None:
         """Stripe-side cancellation (immediate or end-of-period) — mark terminal."""
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-
         subscription_stripe_sync.sync_subscription_from_stripe(dict(event.data.object))
 
     def handle_invoice_paid(self, event: stripe.Event) -> None:
         """Record a SUCCEEDED MembershipPayment + revive PENDING/PAST_DUE → ACTIVE."""
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-
         subscription_stripe_sync.record_stripe_payment_from_invoice(dict(event.data.object), succeeded=True)
 
     def handle_invoice_payment_failed(self, event: stripe.Event) -> None:
         """Record a FAILED MembershipPayment + transition subscription to PAST_DUE."""
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-
         subscription_stripe_sync.record_stripe_payment_from_invoice(dict(event.data.object), succeeded=False)
 
     def handle_invoice_payment_action_required(self, event: stripe.Event) -> None:
@@ -648,6 +636,4 @@ class SubscriptionWebhookHandlersMixin:
         ``record_stripe_payment_from_invoice`` keeps a later ``invoice.paid``
         (or an out-of-order one) authoritative for the ledger.
         """
-        from events.service.subscription.stripe import sync as subscription_stripe_sync
-
         subscription_stripe_sync.record_stripe_payment_from_invoice(dict(event.data.object), succeeded=False)

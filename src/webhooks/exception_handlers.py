@@ -45,6 +45,6 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
 
 def register() -> None:
     """Install the webhook handlers on the global Ninja API (from ``WebhooksConfig.ready``)."""
-    from api.api import api  # noqa: PLC0415
+    from api.api import api
 
     register_handlers(api, HANDLERS)
