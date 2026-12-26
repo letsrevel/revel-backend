@@ -224,6 +224,13 @@ class AdminTicketSchema(ModelSchema):
         return ticket_invoice_skipped(obj)
 
 
+class StaffIssuedTicketSchema(AdminTicketSchema):
+    """The staff answer to a box-office sale."""
+
+    # True when the holder is BANNED from the organization or hard-blacklisted in it.
+    holder_banned: bool
+
+
 class AdminTicketDetailSchema(AdminTicketSchema):
     """Single-ticket admin view, as the door scanner's confirm dialog reads it.
 
@@ -362,6 +369,8 @@ class CheckInResponseSchema(ModelSchema):
     private_note: str | None = None
     # Set by ``check_in_service.check_in_ticket`` after the check-in transition.
     membership: CheckInMembershipSchema | None = None
+    # True when the holder is BANNED from the organization or hard-blacklisted in it. The check-in stands.
+    holder_banned: bool
     # The whole group is checked in at once (#1770): ``group_size`` people, ``None`` for a single ticket.
     group_size: int | None = None
     group_members: list[GroupMemberSchema] = Field(default_factory=list)

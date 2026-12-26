@@ -11,10 +11,12 @@ from ninja_extra.searching import Searching, searching
 from accounts.models import RevelUser
 from common.api_controller import api_controller
 from common.authentication import ScopedJWTAuth
+from common.schema import ErrorDetail
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import EventPermission
 from events.service import rsvp_admin_service
+from events.service.banned_buyers import with_holder_banned
 from events.service.holder_visibility import annotate_holder_known, require_known_holder
 from oauth.permissions import RequireScope
 
@@ -80,7 +82,7 @@ class EventAdminRSVPsController(EventAdminBaseController):
     @route.post(
         "/rsvps",
         url_name="create_rsvp",
-        response={200: schema.RSVPDetailSchema, 400: schema.InvitationRequiredErrorSchema},
+        response={200: schema.StaffRSVPSchema, 400: schema.InvitationRequiredErrorSchema | ErrorDetail},
     )
     def create_rsvp(self, event_id: UUID, payload: schema.RSVPCreateSchema) -> models.EventRSVP:
         """Create an RSVP on behalf of a user.
@@ -90,6 +92,9 @@ class EventAdminRSVPsController(EventAdminBaseController):
         organization through its own acts (member, staff, applicant, own ticket, RSVP,
         pass, waitlist entry...; box-office tickets and staff RSVPs do not count);
         otherwise 400 ``invitation_required``.
+
+        A cancelled or finished event answers 400; a draft or closed event is allowed. When the
+        person is banned from the organization the RSVP is saved, and ``holder_banned`` is true.
         """
         event = self.get_one(event_id)
 
@@ -97,22 +102,24 @@ class EventAdminRSVPsController(EventAdminBaseController):
         require_known_holder(event.organization, user)
 
         rsvp = rsvp_admin_service.upsert_rsvp(event, user, payload.status, payload.note)
-        return get_object_or_404(self._rsvps(event), pk=rsvp.pk)
+        return with_holder_banned(get_object_or_404(self._rsvps(event), pk=rsvp.pk), event.organization)
 
     @route.put(
         "/rsvps/{rsvp_id}",
         url_name="update_rsvp",
-        response=schema.RSVPDetailSchema,
+        response={200: schema.StaffRSVPSchema, 400: ErrorDetail},
     )
     def update_rsvp(self, event_id: UUID, rsvp_id: UUID, payload: schema.RSVPUpdateSchema) -> models.EventRSVP:
         """Update an existing RSVP.
 
         Use this to change a user's RSVP status when they contact you to update their response.
+        On a cancelled or finished event a change to "yes" answers 400; other changes are saved.
+        ``holder_banned`` is true when the person is banned from the organization.
         """
         event = self.get_one(event_id)
         rsvp = get_object_or_404(models.EventRSVP, pk=rsvp_id, event=event)
         updated = rsvp_admin_service.update_rsvp(rsvp, payload)
-        return get_object_or_404(self._rsvps(event), pk=updated.pk)
+        return with_holder_banned(get_object_or_404(self._rsvps(event), pk=updated.pk), event.organization)
 
     @route.delete(
         "/rsvps/{rsvp_id}",

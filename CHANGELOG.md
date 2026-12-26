@@ -9,6 +9,11 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- `holder_banned` tells staff whether the person is banned from the organization. It is in the response of a box-office sale, a staff RSVP (create and update) and a check-in.
+  - The sale, the RSVP and the check-in go through as usual, and staff decide.
+
 ### Changed
 
 - The organization token list filters on `grants_membership` and `grants_staff_status`. These replace `membership_pass` (#1999).
@@ -23,6 +28,9 @@ Release authors: a release that the previous release's code cannot run against n
 - Staff views show phone numbers to the owner and to staff with `manage_members`. For other staff `phone_number` is null.
   - This applies to the members list and the single member, the ticket list and the single ticket, the box office (sell and reseat) and the series pass holders.
   - A connected app also needs the `org:members` scope.
+- Box-office sales and staff RSVPs answer 400 for a cancelled or finished event. Draft and closed events are still allowed.
+  - On a cancelled or finished event, staff can still correct an existing RSVP, but not change it to "yes".
+- Cancelling one occurrence of a recurring series also ends its pending waitlist offers, as cancelling an event does.
 
 ### Fixed
 

@@ -9878,3 +9878,11 @@ msgid "The ticket is valid. You can keep it, or cancel it and refund the payment
 msgid_plural "The tickets are valid. You can keep them, or cancel them and refund the payment."
 msgstr[0] "La entrada es válida. Puedes mantenerla, o cancelarla y reembolsar el pago."
 msgstr[1] "Las entradas son válidas. Puedes mantenerlas, o cancelarlas y reembolsar el pago."
+
+#: src/events/service/ways_in.py
+msgid "This event is cancelled."
+msgstr "Este evento está cancelado."
+
+#: src/events/service/ways_in.py
+msgid "This event has finished."
+msgstr "Este evento ha finalizado."

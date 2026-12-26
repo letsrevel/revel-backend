@@ -447,7 +447,8 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
 
     The exdate is stored as a UTC-normalized ISO 8601 string so that equivalent
     instants sent in different timezone representations don't accumulate as
-    duplicates. If the occurrence was already materialized, also cancels that event.
+    duplicates. If the occurrence was already materialized, also cancels that event, revokes its
+    pending waitlist offers and releases its unpaid reservations.
 
     Concurrency: takes a ``select_for_update`` lock on the series row so
     concurrent cancellations cannot lose an update. Without the lock, two
@@ -488,6 +489,7 @@ def cancel_occurrence(series: EventSeries, occurrence_date: datetime) -> None:
         )
     if materialized:
         # Also for an occurrence that is already cancelled: a repeated call releases what a lost run left.
+        revoke_all_pending_offers(materialized.id)
         queue_release_of_unpaid_reservations(materialized.id)
 
 

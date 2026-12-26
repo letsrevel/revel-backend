@@ -5,12 +5,12 @@ from uuid import UUID
 
 from django.db import transaction
 
-from events.models import HeldSeriesPass, Organization, Payment, Ticket
+from events.models import EventRSVP, HeldSeriesPass, Organization, Payment, Ticket
 from events.service.pending_checkout import expire_stripe_sessions_best_effort
 from events.utils.visibility import is_shut_out, shut_out_user_ids
 from notifications.signals.payment import send_banned_buyer_paid
 
-_Holding = t.TypeVar("_Holding", Ticket, HeldSeriesPass)
+_Holding = t.TypeVar("_Holding", Ticket, HeldSeriesPass, EventRSVP)
 
 
 def queue_checkout_expiry(organization_id: UUID) -> None:

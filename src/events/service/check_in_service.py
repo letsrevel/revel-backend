@@ -26,6 +26,7 @@ from events.exceptions import CheckInWindowCode, CheckInWindowError
 from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
 from events.models.ticket import COMP_SALE_SOURCES
 from events.service import day_membership_service, ticket_group
+from events.service.banned_buyers import with_holder_banned
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
 from events.service.ticket_group import lock_tier_then_ticket
@@ -409,4 +410,4 @@ def check_in_ticket(
     ticket.membership = day_membership_service.membership_summary(  # type: ignore[attr-defined]
         event.organization_id, ticket.user_id, ticket=ticket
     )
-    return ticket
+    return with_holder_banned(ticket, event.organization)
