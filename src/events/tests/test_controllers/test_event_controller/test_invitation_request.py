@@ -217,3 +217,81 @@ def test_get_my_invitation_requests_status_filtering(
     assert data["count"] == 1
     assert data["results"][0]["id"] == str(rejected_req.id)
     assert data["results"][0]["status"] == "rejected"
+
+
+# --- Tests for DELETE /events/invitation-requests/{request_id} ---
+
+
+def _delete_url(request: models.EventInvitationRequest) -> str:
+    """Return the withdraw URL of an invitation request."""
+    return reverse("api:delete_invitation_request", kwargs={"request_id": request.pk})
+
+
+def test_delete_rejected_request_fails_and_rejection_stays_final(
+    nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
+) -> None:
+    """A rejected request cannot be withdrawn, and a new request for the event is refused."""
+    rejected = models.EventInvitationRequest.InvitationRequestStatus.REJECTED
+    request = models.EventInvitationRequest.objects.create(event=public_event, user=nonmember_user, status=rejected)
+
+    response = nonmember_client.delete(_delete_url(request))
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "This invitation request has already been decided."}
+    request.refresh_from_db()
+    assert request.status == rejected
+
+    url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
+    response = nonmember_client.post(url, data=json.dumps({"message": "Again"}), content_type="application/json")
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Your invitation request was rejected."}
+    assert list(models.EventInvitationRequest.objects.values_list("pk", "status")) == [(request.pk, rejected)]
+
+
+def test_delete_approved_request_fails(
+    nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
+) -> None:
+    """An approved request cannot be withdrawn."""
+    approved = models.EventInvitationRequest.InvitationRequestStatus.APPROVED
+    request = models.EventInvitationRequest.objects.create(event=public_event, user=nonmember_user, status=approved)
+
+    response = nonmember_client.delete(_delete_url(request))
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "This invitation request has already been decided."}
+    request.refresh_from_db()
+    assert request.status == approved
+
+
+def test_delete_pending_request_allows_a_new_request(
+    nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
+) -> None:
+    """A pending request can be withdrawn, and the user can then request again."""
+    request = models.EventInvitationRequest.objects.create(event=public_event, user=nonmember_user)
+
+    response = nonmember_client.delete(_delete_url(request))
+
+    assert response.status_code == 204
+    assert not models.EventInvitationRequest.objects.exists()
+
+    url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
+    response = nonmember_client.post(url, data=json.dumps({"message": "Again"}), content_type="application/json")
+
+    assert response.status_code == 201
+    created = models.EventInvitationRequest.objects.get()
+    assert (created.user, created.event, created.message) == (nonmember_user, public_event, "Again")
+    assert created.status == models.EventInvitationRequest.InvitationRequestStatus.PENDING
+
+
+def test_delete_another_users_request_returns_404(
+    nonmember_client: Client, public_user: RevelUser, public_event: Event
+) -> None:
+    """A user cannot withdraw the request of another user."""
+    request = models.EventInvitationRequest.objects.create(event=public_event, user=public_user)
+
+    response = nonmember_client.delete(_delete_url(request))
+
+    assert response.status_code == 404
+    request.refresh_from_db()
+    assert request.status == models.EventInvitationRequest.InvitationRequestStatus.PENDING

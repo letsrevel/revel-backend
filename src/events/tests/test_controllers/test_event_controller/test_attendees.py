@@ -90,3 +90,48 @@ def test_get_event_attendees(
         attendee_never.first_name,
         attendee_members.first_name,
     }
+
+
+@pytest.mark.parametrize("viewer_client_fixture", ["nonmember_client", "organization_owner_client"])
+def test_attendee_names_do_not_expose_the_address(
+    request: pytest.FixtureRequest,
+    viewer_client_fixture: str,
+    nonmember_user: RevelUser,
+    public_event: Event,
+    revel_user_factory: RevelUserFactory,
+) -> None:
+    """A nameless attendee shows as "Attendee"; named attendees show their name."""
+    viewer_client: Client = request.getfixturevalue(viewer_client_fixture)
+    nameless = revel_user_factory(
+        username="nameless.login@example.com",
+        email="nameless.mail@example.com",
+        first_name="",
+        last_name="",
+        preferred_name="",
+    )
+    preferred = revel_user_factory(preferred_name="Sunny", first_name="", last_name="")
+    full = revel_user_factory(first_name="Ada", last_name="Lovelace", preferred_name="")
+
+    nonmember_user.preferred_name = "Viewer"
+    nonmember_user.save(update_fields=["preferred_name"])
+    tier = public_event.ticket_tiers.first()
+    assert tier is not None
+    # The non-member holds a ticket too, so that they are an attendee who views the other attendees.
+    Ticket.objects.create(guest_name="Viewer", event=public_event, user=nonmember_user, tier=tier)
+    for attendee in (nameless, preferred, full):
+        attendee.general_preferences.show_me_on_attendee_list = "always"
+        attendee.general_preferences.save()
+        Ticket.objects.create(guest_name="Test Guest", event=public_event, user=attendee, tier=tier)
+    build_attendee_visibility_flags(str(public_event.id))
+
+    response = viewer_client.get(reverse("api:event_attendee_list", kwargs={"event_id": public_event.id}))
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    names = [result["display_name"] for result in results]
+    # The owner also sees the viewer, who keeps the default preference and is hidden from other attendees.
+    viewer_row = ["Viewer"] if viewer_client_fixture == "organization_owner_client" else []
+    assert sorted(names) == sorted(["Attendee", "Sunny", "Ada Lovelace", *viewer_row])
+    assert b"nameless.login" not in response.content
+    assert b"nameless.mail" not in response.content
+    assert nameless.get_display_name() == "nameless.login@example.com"

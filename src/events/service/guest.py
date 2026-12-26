@@ -495,7 +495,7 @@ def handle_guest_ticket_checkout(
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), the
             cart is malformed or over a per-person limit, there is no room (429 sold out), a seat is
-            taken (409), tier issues, or eligibility checks fail.
+            sold (400) or held by another buyer (409), tier issues, or eligibility checks fail.
         GuestAccountExistsError: 400 with ``code`` if the email belongs to a non-guest account.
         GuestCartTooLargeError: 400 with ``code`` if (non-online carts) the confirmation
             token would exceed ``_GUEST_TOKEN_MAX_CHARS``. Also raised for online carts the buyer

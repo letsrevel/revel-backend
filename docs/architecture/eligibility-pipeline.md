@@ -161,7 +161,7 @@ For **private events**, ensures the user has a valid `EventInvitation`.
 - **Public / members-only events**: gate is skipped entirely.
 - **Has invitation**: gate passes.
 - **Pending invitation request**: returns `next_step=WAIT_FOR_INVITATION_APPROVAL`.
-- **Rejected invitation request**: returns no `next_step` (no recourse).
+- **Rejected invitation request**: returns no `next_step` (no recourse). The person cannot withdraw a decided request or ask again; staff can still approve it.
 - **No invitation and no request**: returns `next_step=REQUEST_INVITATION` if the event accepts invitation requests, otherwise no `next_step`.
 
 **Source:** `events/service/event_manager/gates.py`: `InvitationGate`
@@ -219,8 +219,8 @@ Checks whether the user has submitted and passed all required admission question
 
 **Questionnaire scoping:**
 
-- **Global questionnaires**: Submission is shared across all events.
-- **Per-event questionnaires** (`per_event=True`): Submission is scoped to the specific event.
+- **Global questionnaires**: Submission is shared across all events. So are the attempts and the waiting period, here and at submission. The newest submission decides.
+- **Per-event questionnaires** (`per_event=True`): Submission, attempts and waiting period are scoped to the specific event.
 - **Member exemptions** (`members_exempt=True`): Active members skip the questionnaire.
 - **No evaluation required** (`requires_evaluation=False`): Only submission existence is checked — pending review and failed checks are skipped entirely. See [Questionnaires: Information-Gathering Mode](questionnaires.md#information-gathering-mode-requires_evaluation).
 

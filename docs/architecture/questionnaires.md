@@ -159,7 +159,7 @@ A `Questionnaire` is generic content. The events app wraps it in an `Organizatio
 |---|---|
 | `questionnaire_type` | `admission` (default), `membership`, `feedback` or `generic`. Decides which consumer reads it |
 | `events`, `event_series` | M2M attachments. A questionnaire applies to every event in `events` and to every event of a series in `event_series` |
-| `per_event` | When true, the user must complete it separately for each event (submissions are tracked per event in `EventQuestionnaireSubmission`); otherwise one submission is shared |
+| `per_event` | When true, the user must complete it separately for each event (submissions are tracked per event in `EventQuestionnaireSubmission`); otherwise one submission is shared, with one set of attempts and one waiting period per person |
 | `members_exempt` | Eligible (ACTIVE) members skip it. For a membership questionnaire, any ACTIVE membership at any tier of the org is enough |
 | `max_submission_age` | How long an approved submission stays valid before the user must retake |
 | `requires_evaluation` | See [Information-Gathering Mode](#information-gathering-mode-requires_evaluation) |
