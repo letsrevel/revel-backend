@@ -22,7 +22,7 @@ Events keep this behavior whenever `waitlist_time_window IS NULL`. Migration `00
 When `waitlist_time_window` is set, the system layers an **offer model** on top of the queue:
 
 1. A capacity-freeing event (cancellation, refund, RSVP change, settings update) calls `enqueue_waitlist_processing(event_id)`.
-   For a `CANCELLED` event the processing stops (`disabled`), and no automatic "spot available" notification
+   For a `CANCELLED` event the run removes shut-out people and then stops (`disabled`) before any offer, and no automatic "spot available" notification
    goes out. Offers that staff create or reactivate by hand are not checked.
 2. The Celery task `events.process_waitlist_for_event` locks the event row, computes available capacity (accounting for pending offers), and either creates a fresh batch of `WaitlistOffer` rows or returns a no-op.
 3. Each offer holder receives a `WAITLIST_SPOT_AVAILABLE` notification with an expiry deadline.
@@ -182,11 +182,13 @@ The denormalized `Event.attendee_count` field still tracks **committed** attende
 ```mermaid
 flowchart TD
     Start([process_waitlist_for_event]) --> Lock[SELECT FOR UPDATE Event]
-    Lock --> Disabled{"not CANCELLED?<br/>waitlist_open?<br/>time_window set?"}
+    Lock --> Disabled{"waitlist_open?<br/>time_window set?"}
     Disabled -->|"No"| OutDisabled([status=disabled])
     Disabled -->|"Yes"| Withdraw[Expire offers of people<br/>who can no longer attend]
     Withdraw --> Drop[Delete entries of people<br/>shut out of the organization]
-    Drop --> Count[Count PENDING non-cutoff offers]
+    Drop --> Cancelled{"CANCELLED?"}
+    Cancelled -->|"Yes"| OutDisabled
+    Cancelled -->|"No"| Count[Count PENDING non-cutoff offers]
     Count --> Avail{"effective_capacity<br/>− attendees<br/>− pending<br/>> 0?"}
     Avail -->|"No"| OutNoSpots([status=no_spots])
     Avail -->|"Yes"| Cutoff{"past cutoff_date?"}

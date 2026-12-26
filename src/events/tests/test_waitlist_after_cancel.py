@@ -10,7 +10,7 @@ from accounts.models import RevelUser
 from events.models import Event, EventRSVP, EventWaitList, Organization, WaitlistOffer
 from events.tasks import nudge_open_waitlists_task
 from events.tests.access_helpers import call, client_for, make_event
-from events.tests.payment_step_helpers import cancel_event, make_person
+from events.tests.payment_step_helpers import ban, cancel_event, make_person
 from notifications.enums import NotificationType
 from notifications.models import Notification
 
@@ -83,6 +83,19 @@ def test_a_place_that_staff_free_is_offered_only_while_the_event_is_not_cancelle
 
     assert bool(_spot_notifications()) is not cancelled
     assert _offered(event) == (set() if cancelled else {first.pk})
+
+
+def test_hourly_job_removes_the_entry_of_a_banned_person_after_a_cancel(organization: Organization) -> None:
+    """The commit callbacks of the ban do not run here, so the entry is still there when the job starts."""
+    event, _, (first, second) = _full_event_with_queue(organization, places=2)
+    assert cancel_event(event)[0].status_code == 200
+    assert ban(organization, first.email, run_on_commit=False).status_code == 201
+    assert EventWaitList.objects.filter(event=event, user=first).exists()
+
+    _hourly_job()
+
+    assert set(EventWaitList.objects.filter(event=event).values_list("user_id", flat=True)) == {second.pk}
+    assert _offered(event) == set()
 
 
 def test_waitlist_runs_again_after_an_un_cancel(organization: Organization) -> None:

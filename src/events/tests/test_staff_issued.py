@@ -173,6 +173,7 @@ def test_box_office_refuses_an_event_cancelled_after_the_first_check(
     assert response.status_code == 400, response.content
     assert "cancelled" in response.json()["detail"]
     assert not Ticket.objects.filter(event=event).exists()
+    assert not RevelUser.objects.filter(email="walkup@example.com").exists()
 
 
 def test_box_office_locks_the_event_before_it_writes_the_ticket(org: Organization) -> None:
@@ -460,3 +461,28 @@ def test_cancelling_an_occurrence_revokes_its_pending_waitlist_offers(
         pending,
         claimed,
     ]
+
+
+def test_a_repeated_occurrence_cancel_reads_the_status_under_the_event_lock(
+    org: Organization, event_series: EventSeries
+) -> None:
+    """A reopening of the event waits for the cancel, or is seen by it. So the cancel ends no offer of an open event."""
+    occurrence = make_event(org, event_series=event_series)
+    _set_state(occurrence, Event.EventStatus.CANCELLED)
+
+    with CaptureQueriesContext(connection) as captured:
+        response = call(
+            client_for(org.owner),
+            "POST",
+            "cancel_series_occurrence",
+            {"occurrence_date": occurrence.start.isoformat()},
+            slug=org.slug,
+            series_id=event_series.pk,
+        )
+
+    assert response.status_code == 200, response.content
+    queries = [query["sql"] for query in captured]
+    revoke = next(i for i, sql in enumerate(queries) if sql.startswith('UPDATE "events_waitlistoffer"'))
+    reads = [sql for sql in queries[:revoke] if re.search(r'FROM "events_event" .*"start" = ', sql)]
+    assert reads
+    assert all(_EVENT_LOCK.search(sql) for sql in reads)

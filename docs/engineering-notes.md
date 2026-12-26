@@ -429,7 +429,7 @@ deferred foreign-key checks of other transactions (`FOR KEY SHARE` at commit) ar
 (the custom-domain, contact and membership services) still lock `Organization` with a plain `FOR UPDATE`.
 
 - Recurrence (`recurrence_service.generate_series_events`, `cancel_occurrence`) locks the series, then the template
-  (`duplicate_event`) or an occurrence.
+  (`duplicate_event`) or an occurrence. `cancel_occurrence` reads the status of the occurrence under that lock.
 - Org visibility (#1882, `events/service/org_visibility.py`). A path that can make an event need a more visible
   organization takes `lock_organization` (`FOR NO KEY UPDATE`) first, then its series and event locks, then checks
   under the event lock. The request alone decides whether the lock is needed: `update_status` to OPEN or CLOSED

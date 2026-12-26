@@ -73,13 +73,15 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     if event is None:
         # Enqueued from a post_delete receiver cascaded by event.delete() (#937)
         return ProcessResult(status="event_deleted")
-    # A cancel does not close the waitlist, so the status is checked here. An un-cancel runs this again.
-    if event.status == Event.EventStatus.CANCELLED or not event.waitlist_open or event.waitlist_time_window is None:
+    if not event.waitlist_open or event.waitlist_time_window is None:
         return ProcessResult(status="disabled")
 
     now = timezone.now()
     _withdraw_unusable_offers(event)
     _delete_shut_out_entries(event)
+    # A cancel does not close the waitlist, so the status is checked here. An un-cancel runs this again.
+    if event.status == Event.EventStatus.CANCELLED:
+        return ProcessResult(status="disabled")
     # The Event row lock above serializes concurrent processing; we don't need
     # to additionally lock the offer rows here for the count.
     # Cutoff-batch offers do NOT reserve capacity — they compete first-come-first-served

@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from ninja_extra import route
 
@@ -74,22 +75,24 @@ class EventAdminSeatingController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         tier = get_object_or_404(models.TicketTier, pk=payload.tier_id, event=event)
-        # Before resolve_recipient, so a refused request creates no user; sell checks the locked event again.
+        # Before resolve_recipient, which can create a guest; sell checks the locked event again.
         assert_event_sells_tickets(event)
         assert_staff_can_issue(event)
-        recipient = box_office.resolve_recipient(
-            event.organization, payload.email, payload.user_id, payload.first_name, payload.last_name
-        )
-        ticket = box_office.sell(
-            event,
-            tier,
-            seat_id=payload.seat_id,
-            payment_method=payload.payment_method,
-            recipient=recipient,
-            guest_name=payload.guest_name,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-        )
+        # One block, so a sale that is refused keeps no new guest.
+        with transaction.atomic():
+            recipient = box_office.resolve_recipient(
+                event.organization, payload.email, payload.user_id, payload.first_name, payload.last_name
+            )
+            ticket = box_office.sell(
+                event,
+                tier,
+                seat_id=payload.seat_id,
+                payment_method=payload.payment_method,
+                recipient=recipient,
+                guest_name=payload.guest_name,
+                first_name=payload.first_name,
+                last_name=payload.last_name,
+            )
         sold = annotate_holder_known(models.Ticket.objects.full().with_membership_record(), event.organization_id).get(
             pk=ticket.pk
         )
