@@ -17,6 +17,7 @@ from events.management.commands.bootstrap_helpers.compliance import create_compl
 from events.management.commands.bootstrap_helpers.logos import attach_logo
 from events.management.commands.bootstrap_helpers.tenant_orgs import create_tenant_fixtures
 from events.management.commands.seeder.tickets import ATTRIBUTION_CAMPAIGNS
+from events.suppression import suppress_outbound_events
 from geo.models import City
 from questionnaires import models as questionnaires_models
 
@@ -44,6 +45,7 @@ class Command(BaseCommand):
 
     help = "Bootstrap test events covering all eligibility gates for frontend testing."
 
+    @suppress_outbound_events()  # seed data must not notify an operator webhook destination
     def handle(self, *args, **options) -> None:  # type: ignore[no-untyped-def]
         """Bootstrap test events data."""
         logger.info("Starting eligibility test events bootstrap...")
