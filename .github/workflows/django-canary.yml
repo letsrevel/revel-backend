@@ -1,0 +1,128 @@
+name: Django canary
+
+# Early warning for the move to the next Django LTS (#1421): the test suite on Django 6.1 with
+# DeprecationWarning as an error. It never blocks anything: it has no pull_request trigger, so it is
+# never a PR check, and it ends green. Read the result in the run summary and the warning annotation.
+# uv.lock and the pinned Django stay: 6.1 is installed into this job's venv only.
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"  # Mondays 04:41 UTC, off the top of the hour
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: read  # pull the CI container image
+
+concurrency:
+  group: django-canary-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ci-image:
+    name: CI image
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ci-image.yaml
+
+  canary:
+    name: Tests on Django 6.1
+    runs-on: ubuntu-24.04
+    needs: ci-image
+    # A setup failure or a timeout must not fail the run either.
+    continue-on-error: true
+    container:
+      image: ${{ needs.ci-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 60
+    env:
+      DB_HOST: postgres
+      REDIS_HOST: redis
+    services:
+      # Same as the `test` job in test.yaml.
+      postgres:
+        image: postgis/postgis:15-3.3
+        env:
+          POSTGRES_USER: revel
+          POSTGRES_PASSWORD: db-password
+          POSTGRES_DB: revel
+        options: >-
+          --tmpfs /var/lib/postgresql/data
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U revel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup backend environment
+        uses: ./.github/actions/setup-backend
+        with:
+          compile-translations: "true"
+
+      # `--no-sync` from here on: a plain `uv run` would put the locked Django back.
+      - name: Install Django 6.1
+        id: django
+        continue-on-error: true
+        run: uv pip install "django>=6.1,<6.2"
+
+      # The `default:` filter comes last, so it wins: django-ninja's tuple-return deprecation is
+      # listed in the summary instead of failing almost every endpoint test.
+      - name: Run tests with DeprecationWarning as an error
+        if: steps.django.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          uv run --no-sync pytest \
+            -n auto \
+            -m "not integration and not einvoice_conformance" \
+            -W error::DeprecationWarning \
+            -W "default:Returning tuple:DeprecationWarning" \
+            src 2>&1 | tee canary.log
+
+      - name: Summarize
+        if: always()
+        run: |
+          version=$(uv run --no-sync python -c "import django; print(django.__version__)" || echo unknown)
+          touch canary.log
+          result=$(grep -E '^=+ .*(passed|failed|error).* in [0-9.]+s' canary.log | tail -1 | sed -E 's/^=+ //; s/ =+$//' || true)
+          result=${result:-"the suite did not finish: see the job log"}
+          echo "::warning title=Django canary (Django $version)::$result"
+          {
+            echo "## Django canary"
+            echo
+            echo "- Django: \`$version\`"
+            echo "- Result: $result"
+            echo
+            echo "### Deprecation warnings (count, message)"
+            echo '```'
+            grep -ohE '[A-Za-z0-9_.]*(Deprecation|RemovedInDjango[0-9]+)Warning: .*' canary.log | sort | uniq -c | sort -rn | head -50 || true
+            echo '```'
+            echo "### Failed tests and errors (first 100)"
+            echo '```'
+            grep -E '^(FAILED|ERROR) ' canary.log | head -100 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the full log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: django-canary-log
+          path: canary.log
+          retention-days: 14
+          if-no-files-found: ignore
