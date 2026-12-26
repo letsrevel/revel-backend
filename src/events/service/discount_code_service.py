@@ -39,7 +39,7 @@ _M2M_FIELDS: dict[str, tuple[str, type[Event] | type[EventSeries] | type[TicketT
 }
 
 
-def _lock_scope_targets(organization: Organization, m2m_data: dict[str, list[UUID]]) -> None:
+def _lock_scope_targets(organization_id: UUID, m2m_data: dict[str, list[UUID]]) -> None:
     """Lock the scope targets that a create or an edit links, before the code row (#1830).
 
     Lock order: TicketTier -> EventSeries -> Event -> DiscountCode, each in pk order, as in the deletes that remove
@@ -48,7 +48,7 @@ def _lock_scope_targets(organization: Organization, m2m_data: dict[str, list[UUI
     ``KEY SHARE`` would not wait, and the edit and the delete could then each wait for the other's code or series.
 
     Args:
-        organization: The organization of the code. Tiers belong to it through their event.
+        organization_id: The organization of the code. Tiers belong to it through their event.
         m2m_data: The scope lists that the write sends, by schema field name.
 
     Raises:
@@ -57,9 +57,9 @@ def _lock_scope_targets(organization: Organization, m2m_data: dict[str, list[UUI
     """
     tiers, series, events = (set(m2m_data.get(key, ())) for key in ("tier_ids", "series_ids", "event_ids"))
     if (
-        TicketTier.objects.filter(id__in=tiers, event__organization=organization).count() != len(tiers)
-        or EventSeries.objects.filter(id__in=series, organization=organization).count() != len(series)
-        or Event.objects.filter(id__in=events, organization=organization).count() != len(events)
+        TicketTier.objects.filter(id__in=tiers, event__organization_id=organization_id).count() != len(tiers)
+        or EventSeries.objects.filter(id__in=series, organization_id=organization_id).count() != len(series)
+        or Event.objects.filter(id__in=events, organization_id=organization_id).count() != len(events)
     ):
         raise HttpError(
             400, str(_("One or more referenced objects are invalid or do not belong to this organization."))
@@ -172,7 +172,7 @@ def create_discount_code(
     # Always pop M2M keys (they aren't model fields); keep only truthy values for .set()
     m2m_data = {key: val for key in _M2M_FIELDS if (val := data.pop(key, None))}
     data["scope_required"] = bool(m2m_data)  # a code made with a scope is never org-wide (#1812)
-    _lock_scope_targets(organization, m2m_data)
+    _lock_scope_targets(organization.pk, m2m_data)
     if data["discount_type"] == DiscountCode.DiscountType.FIXED_AMOUNT and "tier_ids" in m2m_data:
         data["currency"] = _tier_currency(organization, m2m_data["tier_ids"], data["currency"])
     # Reject duplicates race-safely (see #520). TimeStampedModel.save() runs full_clean(),
@@ -220,7 +220,7 @@ def update_discount_code(
 
     # The targets first, then the code, as in the deletes. Under the code lock, two scope edits run one after the
     # other: each .set() computes its diff from committed links, so the result is never a union of both (#1830).
-    _lock_scope_targets(dc.organization, m2m_data)
+    _lock_scope_targets(dc.organization_id, m2m_data)
     dc = get_object_or_404(DiscountCode.objects.select_for_update(), pk=dc.pk)
 
     # Re-derive a tier-scoped fixed code's currency whenever its type, currency or tiers change

@@ -409,10 +409,15 @@ def _lock_events_of_move(poll: Poll, target_id: UUID | None) -> UUID | None:
     behind. With this lock the move waits and then finds no poll, or the delete waits and does not see the poll. A
     move to an event being deleted waits too, and the event is then unknown. Lock order: Event -> Poll.
 
+    A target outside the poll's organization is not locked. The caller refuses it under the poll lock.
+
     Returns:
         The event that the poll had before the lock. The caller compares it with the locked poll row.
     """
     current_id = Poll.objects.filter(pk=poll.pk).values_list("event_id", flat=True).first()
+    own_events = Event.objects.filter(organization_id=poll.organization_id)
+    if target_id is not None and not own_events.filter(pk=target_id).exists():
+        target_id = None
     lock_rows_key_share(Event, {pk for pk in (current_id, target_id) if pk is not None})
     return current_id
 

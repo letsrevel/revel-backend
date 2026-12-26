@@ -202,7 +202,8 @@ def _deleted_entity_is_404(entity: HasBillingFields) -> Iterator[None]:
     """Answer 404 when a write or a refresh of ``entity`` fails because its row was deleted meanwhile (#1868).
 
     No lock is taken: the VAT-ID flow asks VIES over the network between its writes. The savepoint keeps the
-    request transaction usable after the failed save. Any other database error passes through.
+    request transaction usable after the failed save. An error while the row still exists passes through, also a
+    missing linked row that the model's ``clean()`` reads.
 
     Raises:
         Http404: The row is gone.
@@ -210,9 +211,7 @@ def _deleted_entity_is_404(entity: HasBillingFields) -> Iterator[None]:
     try:
         with transaction.atomic():
             yield
-    except ObjectDoesNotExist:
-        raise Http404 from None
-    except DatabaseError:
+    except ObjectDoesNotExist, DatabaseError:
         try:
             entity.refresh_from_db()
         except ObjectDoesNotExist:

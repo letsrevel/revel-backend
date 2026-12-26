@@ -27,7 +27,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The daily generation of series occurrences tries again after such a conflict, also for a deleted venue or sector.
   - The API delete of a questionnaire or a resource answers 409 when a copy links it at the same moment.
 - Discount codes (#1830):
-  - Two scope edits of the same code at the same moment no longer merge. The later edit replaces the lists that it sends.
+  - Two scope edits of the same code at the same moment no longer merge, and the later edit replaces the lists that it sends.
   - An edit of a code that is deleted at the same moment answers 404.
   - A create or an edit answers 409 when an event, series or ticket tier of the scope is deleted at the same moment.
 - Polls: a poll that is moved away from its event while the event is deleted no longer leaves its questionnaire and votes behind (#1830).

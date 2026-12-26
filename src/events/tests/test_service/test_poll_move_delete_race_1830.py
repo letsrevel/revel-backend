@@ -11,6 +11,7 @@ import pytest
 from django.http import Http404
 from ninja.errors import HttpError
 
+from accounts.models import RevelUser
 from events.models import Event, Organization
 from events.models.mixins import ResourceVisibility
 from events.service.event_update_service import delete_event
@@ -86,6 +87,32 @@ def test_a_poll_attached_during_the_event_delete_is_refused(organization: Organi
     assert isinstance(runner.outcome["attach"][1], PollValidationError), runner.outcome["attach"]
     poll.refresh_from_db()
     assert poll.event_id is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_move_to_an_event_of_another_organization_does_not_lock_that_event(
+    organization: Organization, event: Event, nonmember_user: RevelUser
+) -> None:
+    """The delete of the foreign event holds its lock: the move is refused without a wait."""
+    other = Organization.objects.create(name="Other poll 1830", slug="other-poll-1830", owner=nonmember_user)
+    foreign = Event.objects.create(
+        organization=other, name="Other event", slug="other-event", start=event.start, end=event.end
+    )
+    poll = _poll(organization, event)
+    runner = _Runner()
+    pause = _Pause(_locks_the_event)
+    runner.start("delete", lambda: delete_event(Event.objects.get(pk=foreign.pk)), pause)
+    try:
+        assert pause.reached.wait(timeout=10), "the delete never locked the event"
+        move = runner.start("move", lambda: _move(poll, foreign.pk))
+        move.join(timeout=5)
+        assert not move.is_alive(), "the move waits for the lock on the foreign event"
+    finally:
+        pause.release.set()
+        runner.join()
+
+    assert isinstance(runner.outcome["move"][1], PollValidationError), runner.outcome["move"]
+    assert runner.outcome["delete"][0] == "ok", runner.outcome["delete"]
 
 
 @pytest.mark.django_db

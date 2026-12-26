@@ -17,6 +17,8 @@ from django.urls import reverse
 from accounts.models import RevelUser, UserBillingProfile
 from common.service import vies_service
 from common.service.vies_service import VIESValidationResult
+from events.models import Organization, OrganizationQuestionnaire
+from questionnaires.models import Questionnaire
 
 pytestmark = pytest.mark.django_db
 
@@ -74,3 +76,19 @@ def test_a_database_error_on_a_row_that_exists_passes_through(profile: UserBilli
         pytest.raises(DatabaseError, match="other failure"),
     ):
         vies_service.clear_vat_fields(profile)
+
+
+def test_a_deleted_questionnaire_of_an_organization_that_exists_is_not_a_404(user: RevelUser) -> None:
+    """``Organization.clean`` reads the linked questionnaire. That row is missing here, not the organization."""
+    organization = Organization.objects.create(name="Org 1868", slug="org-1868", owner=user)
+    link = OrganizationQuestionnaire.objects.create(
+        organization=organization,
+        questionnaire=Questionnaire.objects.create(name="Membership 1868"),
+        questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.MEMBERSHIP,
+    )
+    Organization.objects.filter(pk=organization.pk).update(default_membership_questionnaire=link)
+    loaded = Organization.objects.get(pk=organization.pk)
+    link.delete()
+
+    with pytest.raises(OrganizationQuestionnaire.DoesNotExist):
+        vies_service.update_billing_info(loaded, {"billing_name": "New"})

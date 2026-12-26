@@ -182,6 +182,20 @@ def test_a_scope_edit_of_a_deleted_code_raises_http404(code: DiscountCode, event
 
 
 @pytest.mark.django_db
+def test_an_edit_after_the_delete_of_the_organization_raises_http404(
+    code: DiscountCode, organization: Organization
+) -> None:
+    """The edit loaded the code without its organization, as the controller does."""
+    loaded = DiscountCode.objects.get(pk=code.pk)
+    organization.delete()
+
+    with pytest.raises(Http404):
+        discount_code_service.update_discount_code(
+            loaded, DiscountCodeUpdateSchema.model_validate({"discount_value": Decimal("20")})
+        )
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("field", list(FIELDS.values()))
 def test_an_unknown_target_stays_a_400(code: DiscountCode, field: str) -> None:
     with pytest.raises(HttpError) as error:
