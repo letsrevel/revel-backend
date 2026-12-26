@@ -304,6 +304,9 @@ class ProfilePictureSchemaMixin(Schema):
 
     Schemas using this mixin must have access to a RevelUser object
     with a profile_picture field.
+
+    Ninja resolves a schema again when a built one is nested in a response. The object is then
+    the schema and not the account, so each resolver keeps the URL that the schema already has.
     """
 
     profile_picture_url: str | None = None
@@ -311,16 +314,22 @@ class ProfilePictureSchemaMixin(Schema):
     profile_picture_preview_url: str | None = None
 
     @staticmethod
-    def resolve_profile_picture_url(obj: "RevelUser") -> str | None:
+    def resolve_profile_picture_url(obj: "RevelUser | ProfilePictureSchemaMixin") -> str | None:
         """Resolve profile picture to signed URL."""
+        if isinstance(obj, ProfilePictureSchemaMixin):
+            return obj.profile_picture_url
         return get_file_url(obj.profile_picture)
 
     @staticmethod
-    def resolve_profile_picture_thumbnail_url(obj: "RevelUser") -> str | None:
+    def resolve_profile_picture_thumbnail_url(obj: "RevelUser | ProfilePictureSchemaMixin") -> str | None:
         """Resolve profile picture thumbnail URL (signed)."""
+        if isinstance(obj, ProfilePictureSchemaMixin):
+            return obj.profile_picture_thumbnail_url
         return get_file_url(obj.profile_picture_thumbnail)
 
     @staticmethod
-    def resolve_profile_picture_preview_url(obj: "RevelUser") -> str | None:
+    def resolve_profile_picture_preview_url(obj: "RevelUser | ProfilePictureSchemaMixin") -> str | None:
         """Resolve profile picture preview URL (signed)."""
+        if isinstance(obj, ProfilePictureSchemaMixin):
+            return obj.profile_picture_preview_url
         return get_file_url(obj.profile_picture_preview)

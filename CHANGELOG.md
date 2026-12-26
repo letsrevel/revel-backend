@@ -45,6 +45,10 @@ Release authors: a release that the previous release's code cannot run against n
 - A `can_retake_after` that is too large to store answers 422 (#1999).
 - `POST /telegram/connect` accepts only digits and spaces in `otp`, and answers 422 otherwise (#1999).
 - Closing the waitlist through series template propagation revokes the pending offers of those occurrences (#1803).
+- A membership card scan returns the profile picture URLs of the member.
+- The submissions list and the email verification and email change answers return the profile picture URLs of the user.
+- The ticket checkout, guest confirmation and event status answers return the event thumbnail URLs.
+- The event series follow answers return the series thumbnail URLs.
 
 ## [3.33.0] - 2026-12-25
 
