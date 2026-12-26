@@ -16,10 +16,10 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - A new event and tier pair that is twice in one series pass request creates one link and no longer answers 400 (#1660).
-- A verified account that changes its email gets the referral code of an approved invite for the new address (#1468).
+- A verified account that changes its email gets the referral code of an approved invite for the new address, if the invite is still open (#1468).
   - A person who already has a referral code, active or disabled, keeps it as it is.
 - The check that refuses the platform's own hosts as custom domains also works for internationalized domain names (#1944).
-- The demo, test and performance seeds send no operator webhook events (#1985, #2018).
+- `bootstrap_events`, `bootstrap_demo_video`, `bootstrap_test_events` and `bootstrap_perf_tests` send no operator webhook events (#1985, #2018).
 - The demo seeds clear `paused_by_tier_delete` when they resume the sales of a ticket tier (#1974).
 
 ## [3.34.0] - 2026-12-26
