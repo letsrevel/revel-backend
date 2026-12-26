@@ -69,15 +69,13 @@ def _propagates_visible_change(args: dict[str, t.Any]) -> str | None:
     ``propagate`` omitted.
     Name, address, waitlist and capacity matter only when copied to existing occurrences now.
     """
-    if any(k in args for k in ("visibility", "visibility_settings", "event_type")):
-        return TEMPLATE_NOTICE
-    propagate = args.get("propagate")
-    if propagate is None or propagate == "none":
-        return None
+    copies = args.get("propagate") not in (None, "none")
     notices = []
-    if any(k in args for k in ("name", "address")):
+    if any(k in args for k in ("visibility", "visibility_settings", "event_type")) or (
+        copies and any(k in args for k in ("name", "address"))
+    ):
         notices.append(TEMPLATE_NOTICE)
-    if any(k in args for k in ("waitlist_open", "max_attendees")):
+    if copies and any(k in args for k in ("waitlist_open", "max_attendees")):
         notices.append(TEMPLATE_WAITLIST_NOTICE)
     return " ".join(notices) or None
 

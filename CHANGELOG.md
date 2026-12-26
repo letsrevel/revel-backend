@@ -14,7 +14,7 @@ Release authors: a release that the previous release's code cannot run against n
 - The organization token list filters on `grants_membership` and `grants_staff_status`. These replace `membership_pass` (#1999).
 - The MCP tool `update_series_template` asks for confirmation when a propagated change sets `waitlist_open` or `max_attendees` (#1803).
 - The MCP tool `update_event` asks for confirmation when it links series passes. Pass holders get tickets and notifications.
-- The Telegram send tasks log the ids and two flags (keyboard, QR code).
+- The Telegram send tasks and the broadcast confirmation log ids and flags only.
 
 ### Fixed
 

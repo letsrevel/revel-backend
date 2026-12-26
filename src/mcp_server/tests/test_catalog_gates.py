@@ -489,3 +489,10 @@ def test_update_event_series_pass_links_need_confirm(world: World) -> None:
 def test_update_event_without_new_series_pass_links_needs_no_confirm(world: World, links: list[t.Any] | None) -> None:
     out = ok(world.mcp, "update_event", {"event_id": world.event, "series_pass_links": links})
     assert "preview" not in out
+
+
+def test_series_template_preview_names_the_waitlist_effect_next_to_a_visibility_change(world: World) -> None:
+    args = {"slug": world.org.slug, "series_id": world.rec_series, "propagate": "all_future"}
+    out = ok(world.mcp, "update_series_template", {**args, "event_type": "public", "waitlist_open": False})
+    assert "who can attend" in out["will_happen"]
+    assert "revokes pending waitlist offers" in out["will_happen"]

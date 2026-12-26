@@ -111,7 +111,6 @@ async def cb_broadcast_confirm(
             logger.info(
                 "superuser_confirmed_broadcast",
                 user_id=str(user.id),
-                message_preview=message_text_to_broadcast[:100],
                 task_id=task_info.id,
             )
         else:
