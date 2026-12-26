@@ -22,6 +22,7 @@ Events keep this behavior whenever `waitlist_time_window IS NULL`. Migration `00
 When `waitlist_time_window` is set, the system layers an **offer model** on top of the queue:
 
 1. A capacity-freeing event (cancellation, refund, RSVP change, settings update) calls `enqueue_waitlist_processing(event_id)`.
+   For a `CANCELLED` event the processing stops (`disabled`), and no "spot available" notification goes out.
 2. The Celery task `events.process_waitlist_for_event` locks the event row, computes available capacity (accounting for pending offers), and either creates a fresh batch of `WaitlistOffer` rows or returns a no-op.
 3. Each offer holder receives a `WAITLIST_SPOT_AVAILABLE` notification with an expiry deadline.
 4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool.
@@ -180,7 +181,7 @@ The denormalized `Event.attendee_count` field still tracks **committed** attende
 ```mermaid
 flowchart TD
     Start([process_waitlist_for_event]) --> Lock[SELECT FOR UPDATE Event]
-    Lock --> Disabled{"waitlist_open?<br/>time_window set?"}
+    Lock --> Disabled{"not CANCELLED?<br/>waitlist_open?<br/>time_window set?"}
     Disabled -->|"No"| OutDisabled([status=disabled])
     Disabled -->|"Yes"| Withdraw[Expire offers of people<br/>who can no longer attend]
     Withdraw --> Drop[Delete entries of people<br/>shut out of the organization]

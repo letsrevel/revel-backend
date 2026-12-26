@@ -73,7 +73,8 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     if event is None:
         # Enqueued from a post_delete receiver cascaded by event.delete() (#937)
         return ProcessResult(status="event_deleted")
-    if not event.waitlist_open or event.waitlist_time_window is None:
+    # A cancel does not close the waitlist, so the status is checked here. An un-cancel runs this again.
+    if event.status == Event.EventStatus.CANCELLED or not event.waitlist_open or event.waitlist_time_window is None:
         return ProcessResult(status="disabled")
 
     now = timezone.now()

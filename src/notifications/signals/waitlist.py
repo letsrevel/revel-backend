@@ -107,6 +107,10 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) ->
     if event is None:
         return
 
+    # A cancelled event has no place to give, whoever leaves it
+    if event.status == Event.EventStatus.CANCELLED:
+        return
+
     # Skip if event has no max attendees (unlimited capacity)
     if event.max_attendees == 0:
         return
