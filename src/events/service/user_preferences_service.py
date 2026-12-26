@@ -135,6 +135,8 @@ def trigger_visibility_flags_for_user(user_id: UUID) -> None:
                 event__end__gte=timezone.now(),
             ).values_list("event_id", flat=True)
         )
+        # Django 6.1 applies Meta.ordering to a union, and that column is not selected.
+        .order_by()
     )
     for event_id in event_ids:
         dispatch_attendee_rebuild(event_id)
