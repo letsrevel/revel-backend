@@ -20,6 +20,10 @@ from questionnaires.models import Questionnaire
 # the test database is created. Blank them first, so a developer machine starts from the same database as CI.
 os.environ.update(PUSHOVER_APP_TOKEN="", PUSHOVER_USER_KEY="", DISCORD_ADMIN_WEBHOOK_URL="")
 
+# The test tables have no statistics, so PostgreSQL overestimates the queries with many joins and compiles them (JIT):
+# 0.5 s to read a few rows. libpq reads this variable when it connects.
+os.environ.setdefault("PGOPTIONS", "-c jit=off")
+
 
 class MockRecord:
     """A mock representation of an IP2Location record."""

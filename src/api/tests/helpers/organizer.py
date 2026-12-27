@@ -73,9 +73,7 @@ class Organizer:
             **fields,
         }
         event = Event.objects.get(pk=self.do("POST", "create_event", payload, slug=self.slug)["id"])
-        for tier in event.ticket_tiers.all():  # a ticketed event starts with a default tier
-            response = act(self.owner, "DELETE", "delete_ticket_tier", event_id=event.pk, tier_id=tier.pk)
-            assert response.status_code in (200, 204), response.content
+        event.ticket_tiers.all().delete()  # a ticketed event starts with a default tier
         return event
 
     def take_online_payments(self) -> None:
