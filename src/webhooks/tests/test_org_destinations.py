@@ -501,7 +501,7 @@ def test_save_time_target_check_uses_the_default_policy(organization: Organizati
 
 @pytest.mark.usefixtures("generic_on")
 def test_save_time_target_check_runs_for_real_on_loopback(organization: Organization) -> None:
-    from common.safe_http import resolve_target as real_resolve  # noqa: PLC0415
+    from common.safe_http import resolve_target as real_resolve
 
     with patch("webhooks.service.destinations.resolve_target", side_effect=real_resolve):
         with pytest.raises(InvalidCredentialsError):

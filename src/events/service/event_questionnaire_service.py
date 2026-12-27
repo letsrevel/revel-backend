@@ -590,6 +590,7 @@ def set_status(
     return org_questionnaire
 
 
+@transaction.atomic
 def replace_events(
     org_questionnaire: OrganizationQuestionnaire,
     event_ids: list[UUID],
@@ -598,8 +599,8 @@ def replace_events(
 
     Validates that every supplied event id belongs to the same organization as the
     questionnaire before performing the batch assignment. Links to recurring-series
-    template events are kept even when not named: reads hide templates, so a caller
-    cannot send their ids back, and generated occurrences copy the template's links.
+    template events are never removed: reads hide templates, so a caller cannot send
+    their ids back, and generated occurrences copy the template's links.
 
     Args:
         org_questionnaire: The OrganizationQuestionnaire to update.
@@ -615,8 +616,11 @@ def replace_events(
     if events.count() != len(set(event_ids)):
         raise HttpError(400, str(_("One or more events do not exist or belong to this organization.")))
 
-    kept_templates = org_questionnaire.events.filter(is_template=True)
-    org_questionnaire.events.set([*events, *kept_templates])
+    # Not ``set()``: it has to write the hidden template links back, which can undo a concurrent unlink.
+    # Read from ``Event``: ``org_questionnaire.events`` can keep the filter of the caller's prefetch.
+    linked = Event.objects.filter(org_questionnaires=org_questionnaire, is_template=False)
+    org_questionnaire.events.remove(*linked.exclude(pk__in=event_ids))
+    org_questionnaire.events.add(*events)
     return org_questionnaire
 
 
