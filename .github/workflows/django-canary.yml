@@ -3,7 +3,10 @@ name: Django canary
 # Early warning for the move to the next Django LTS (#1421): the test suite on Django 6.1 with
 # DeprecationWarning as an error. It never blocks anything: it has no pull_request trigger, so it is
 # never a PR check, and a failure in the test job does not fail the run (only a CI image failure
-# does). Read the result in the run summary and the warning annotation.
+# does). Read the result in the run summary and the warning annotation. A run without them did not
+# run the suite (for example, a service container did not start).
+# Django's own 6.1 deprecations are PendingDeprecationWarning subclasses: they are listed, and they
+# never fail a test.
 # uv.lock and the pinned Django stay: 6.1 is installed into this job's venv only.
 
 on:
@@ -89,13 +92,16 @@ jobs:
         continue-on-error: true
         timeout-minutes: 60
         run: |
+          status=0
           timeout --signal=INT --kill-after=3m 50m uv run --no-sync pytest \
             -n auto \
             --tb=short \
             -m "not integration and not einvoice_conformance" \
             -W error::DeprecationWarning \
             -W "default:Returning tuple:DeprecationWarning" \
-            src 2>&1 | tee canary.log
+            src 2>&1 | tee canary.log || status=${PIPESTATUS[0]}
+          echo "$status" > canary.status
+          exit "$status"
 
       - name: Summarize
         if: always()
@@ -106,6 +112,12 @@ jobs:
           touch canary.log
           result=$(grep -E '^=+ .*(passed|failed|error).* in [0-9.]+s' canary.log | tail -1 | sed -E 's/^=+ //; s/ =+$//' || true)
           result=${result:-"the suite did not finish: see the job log"}
+          # pytest exits 0 or 1 when it ran to the end; `timeout` exits 124 or 137 when it stopped it.
+          case "$(cat canary.status 2>/dev/null)" in
+            0 | 1) ;;
+            124 | 137) result="INCOMPLETE, stopped after 50 min: $result" ;;
+            *) result="INCOMPLETE: $result" ;;
+          esac
           [ "$INSTALL" = success ] || result="Django 6.1 was not installed, the suite did not run: see the job log"
           echo "::warning title=Django canary (Django $version)::$result"
           {
@@ -114,7 +126,7 @@ jobs:
             echo "- Django: \`$version\`"
             echo "- Result: $result"
             echo
-            echo "### Deprecation warnings (count, message)"
+            echo "### Deprecation warnings (matching log lines, message)"
             echo '```'
             grep -ohE '[A-Za-z0-9_.]*(Deprecation|RemovedInDjango[0-9]+)Warning: .*' canary.log | sort | uniq -c | sort -rn | head -50 || true
             echo '```'

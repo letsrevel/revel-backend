@@ -35,6 +35,8 @@ The `make check` command runs nine checks in sequence:
     In CI, formatting is checked with `ruff format --check .` (read-only) and linting with `ruff check .` (no `--fix`). Both will fail if any changes are needed.
     This means running `make check` locally may modify files. Review and commit any changes before pushing.
 
+    Ruff rejects an import inside a function (`PLC0415`). Import at the top of the file. If that is not possible (import cycle, task -> service), add the file to the allowlist in `pyproject.toml`; delete the entry when you hoist the file's last such import.
+
 ### 2. Tests
 
 CI splits the unit suite into **4 shards** (`pytest-split`, balanced by the committed
@@ -60,7 +62,7 @@ dependencies, make sure to run `uv sync` and commit the updated lockfile.
 | `deps.yaml` / `deps-noop.yaml` | PRs and pushes to `main` touching `pyproject.toml`, `uv.lock`, `Makefile` (the no-op twin reports success when they are untouched) | `make licensecheck` and `make audit` |
 | `nightly-audit.yml` | Daily 03:17 UTC | `pip-audit` and `licensecheck` on `main`; opens a tracker issue on failure |
 | `bandit.yaml` | PRs and pushes touching `src/**/*.py` or dependencies | Bandit security scan |
-| `django-canary.yml` | Weekly (Monday 04:41 UTC) and manual | Runs the tests on Django 6.1 with `DeprecationWarning` as an error. It blocks nothing. Read the result in the run summary and the warning annotation. |
+| `django-canary.yml` | Weekly (Monday 04:41 UTC) and manual | Runs the tests on Django 6.1 with `DeprecationWarning` as an error. It blocks nothing. Django's own 6.1 deprecations are pending deprecations: they are listed and never fail a test. Read the result in the run summary and the warning annotation. |
 | `refresh-test-durations.yaml` | Weekly (Monday) | Refreshes `.test_durations` for shard balancing |
 | `publish.yaml` | GitHub release published | Builds and pushes the multi-arch image (amd64 + best-effort arm64) to GHCR |
 | `release-check.yaml` | PRs from a `release/vX.Y.Z` branch | `release-bump` job: fails a patch release that adds migrations since the previous tag |

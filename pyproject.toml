@@ -246,14 +246,14 @@ unfixable = []
 [tool.ruff.lint.per-file-ignores]
 "**/migrations/*.py" = ["D", "PLC0415"]
 "**/tests/*.py" = ["D", "PLC0415"]
-"**/test_*.py" = ["PLC0415"]
 "**/admin.py" = ["D102"]
 "**/admin/*.py" = ["D102"]
 "conftest.py" = ["D", "PLC0415"]
 "benchmark/**" = ["T201"]  # load-test scripts report to the console by design
 
-# PLC0415 (import outside top level): today's offenders (#1418). Only shrink this list.
-# A new file must import at the top, or be added here on purpose (import cycle, task -> service).
+# PLC0415 (import outside top level): today's offenders (#1418). The list should shrink.
+# A new file imports at the top. Add it here only for a reason (import cycle, task -> service).
+# Ruff does not check `_*.py` (see `exclude`): that includes every `__init__.py` and `__main__.py`.
 # Ruff does not report a stale entry: delete the line when you hoist a file's last lazy import.
 "benchmark/seating_load/harness.py" = ["PLC0415"]
 "benchmark/seating_load/scenarios.py" = ["PLC0415"]
