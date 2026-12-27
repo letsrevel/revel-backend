@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.35.0] - 2026-12-27
+
 ### Added
 
 - `GET /events/calendar` and the MCP tool `list_public_calendar` accept `search`, the same text search as in the event list (#1614).
@@ -35,6 +37,7 @@ Release authors: a release that the previous release's code cannot run against n
   - An edit of a code that is deleted at the same moment answers 404.
   - A create or an edit answers 409 when an event, series or ticket tier of the scope is deleted at the same moment.
 - Polls: a poll that is moved away from its event while the event is deleted no longer leaves its questionnaire and votes behind (#1830).
+- Replacing the events of a questionnaire no longer restores a link to a recurring-series template that another editor removes at the same moment (#1421).
 
 ## [3.34.0] - 2026-12-26
 
