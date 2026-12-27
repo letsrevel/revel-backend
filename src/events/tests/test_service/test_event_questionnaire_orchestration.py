@@ -9,12 +9,14 @@ Covers the functions extracted out of `events/controllers/questionnaire.py`:
 - start_submissions_export
 """
 
+import typing as t
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -338,6 +340,40 @@ class TestReplaceEvents:
         event_questionnaire_service.replace_events(orchestration_org_questionnaire, [])
 
         assert set(orchestration_org_questionnaire.events.values_list("id", flat=True)) == {template.id}
+
+    def test_does_not_restore_template_link_removed_during_replace(
+        self,
+        orchestration_org: Organization,
+        orchestration_org_questionnaire: OrganizationQuestionnaire,
+        orchestration_event: Event,
+    ) -> None:
+        """A template unlink committed while a replace runs is not undone."""
+        template = Event.objects.create(
+            organization=orchestration_org,
+            name="Series Template",
+            slug="series-template",
+            is_template=True,
+            start=timezone.now() + timedelta(days=1),
+        )
+        orchestration_org_questionnaire.events.add(template)
+        through = OrganizationQuestionnaire.events.through
+        unlinked: list[bool] = []
+
+        def unlink_after_first_read(
+            execute: t.Callable[..., t.Any], sql: str, params: t.Any, many: bool, context: dict[str, t.Any]
+        ) -> t.Any:
+            result = execute(sql, params, many, context)
+            # Stands in for another editor, right after the replace first reads the links.
+            if not unlinked and sql.startswith("SELECT") and through._meta.db_table in sql:
+                unlinked.append(True)
+                through.objects.filter(event_id=template.id).delete()
+            return result
+
+        with connection.execute_wrapper(unlink_after_first_read):
+            event_questionnaire_service.replace_events(orchestration_org_questionnaire, [orchestration_event.id])
+
+        assert unlinked
+        assert set(orchestration_org_questionnaire.events.values_list("id", flat=True)) == {orchestration_event.id}
 
 
 # --------------------------------------------------------------------------- #
