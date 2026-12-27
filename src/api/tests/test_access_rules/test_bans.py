@@ -26,7 +26,7 @@ from api.tests.helpers.access import (
     rsvp,
 )
 from api.tests.helpers.gaps import expect_when_built, not_built_yet
-from api.tests.helpers.organizer import Organizer
+from api.tests.helpers.organizer import Hall, Organizer
 from api.tests.helpers.viewers import person
 from events.models import (
     Event,
@@ -383,15 +383,10 @@ def test_a37_door_check_in_warns_about_a_holder_banned_after_buying(organizer: O
     assert _check_in(organizer, other_ticket)["holder_banned"] is False
 
 
-def _seated_event(organizer: Organizer, seats: int = 3, **event_fields: t.Any) -> tuple[Event, list[str]]:
-    """A ticketed event in a venue with one row of seats; return it and the seat ids."""
-    venue = organizer.do("POST", "create_organization_venue", {"name": "Hall"}, slug=organizer.slug)
-    row = [{"label": f"A{number}", "row": "A", "number": number} for number in range(1, seats + 1)]
-    sector = organizer.do(
-        "POST", "create_venue_sector", {"name": "Stalls", "seats": row}, slug=organizer.slug, venue_id=venue["id"]
-    )
-    event = organizer.event(requires_ticket=True, venue_id=venue["id"], **event_fields)
-    return event, [seat["id"] for seat in sector["seats"]]
+def _seated_event(organizer: Organizer, **event_fields: t.Any) -> tuple[Event, Hall]:
+    """A ticketed event in a hall with seats."""
+    hall = organizer.hall()
+    return organizer.event(requires_ticket=True, venue_id=hall.venue_id, **event_fields), hall
 
 
 def _sell(organizer: Organizer, tier: TicketTier, seat_id: str, email: str, **names: str) -> dict[str, t.Any]:
@@ -403,7 +398,7 @@ def _sell(organizer: Organizer, tier: TicketTier, seat_id: str, email: str, **na
 @pytest.mark.parametrize("how", ["email_without_account", "blacklist", "member_page"])
 def test_a39_box_office_sells_to_a_banned_email_and_warns(organizer: Organizer, how: str) -> None:
     """Staff can sell a seat to a banned email address, and they see a warning."""
-    event, seats = _seated_event(organizer)
+    event, hall = _seated_event(organizer)
     tier = organizer.tier(event, payment_method="at_the_door", price="10")
     if how == "email_without_account":
         banned_email = "walk-in@example.com"
@@ -413,8 +408,8 @@ def test_a39_box_office_sells_to_a_banned_email_and_warns(organizer: Organizer, 
         banned_email = banned.email
         _ban(organizer, banned, how)
 
-    sold = _sell(organizer, tier, seats[0], banned_email)
-    other = _sell(organizer, tier, seats[1], "someone-else@example.com")
+    sold = _sell(organizer, tier, hall.seat_ids[0], banned_email)
+    other = _sell(organizer, tier, hall.seat_ids[1], "someone-else@example.com")
 
     assert (sold["holder_banned"], other["holder_banned"]) == (True, False)
     assert_active_tickets(banned_email, event)
@@ -441,10 +436,10 @@ def test_e3_staff_record_a_yes_for_a_banned_person_and_see_a_warning(organizer: 
 @pytest.mark.parametrize("entry", ["email", "similar_name"])
 def test_e4_door_warns_about_an_unknown_holder_only_by_email(organizer: Organizer, entry: str) -> None:
     """For a person the organization does not know, only a blacklisted email address gives the warning."""
-    event, seats = _seated_event(organizer)
+    event, hall = _seated_event(organizer)
     tier = organizer.tier(event, payment_method="at_the_door", price="10")
     email = "walk-in@example.com"
-    sold = _sell(organizer, tier, seats[0], email, first_name="Zebulon", last_name="Quackenbush")
+    sold = _sell(organizer, tier, hall.seat_ids[0], email, first_name="Zebulon", last_name="Quackenbush")
     assert not OrganizationMember.objects.filter(organization=organizer.organization, user__email=email).exists()
     if entry == "email":
         organizer.ban(email)
@@ -460,10 +455,9 @@ def test_e4_door_warns_about_an_unknown_holder_only_by_email(organizer: Organize
 @pytest.mark.parametrize("how", _BY_ENTRY)
 def test_a89_banned_person_gets_a_seat_hold_but_no_ticket(organizer: Organizer, how: str) -> None:
     """A banned person with an old cancelled ticket can hold a seat, and the checkout refuses."""
-    event, seats = _seated_event(organizer, max_tickets_per_user=None)
+    event, hall = _seated_event(organizer, max_tickets_per_user=None)
     free = organizer.tier(event, name="Standing")
-    sector_id = str(event.venue.sectors.get().pk)  # type: ignore[union-attr]
-    seated = organizer.tier(event, name="Seated", seat_assignment_mode="user_choice", sector_id=sector_id)
+    seated = organizer.tier(event, name="Seated", seat_assignment_mode="user_choice", sector_id=hall.sector_id)
     banned, other = person("ana"), person("ben")
     for user in (banned, other):
         old = _ticket_of(user, free)
@@ -475,9 +469,9 @@ def test_a89_banned_person_gets_a_seat_hold_but_no_ticket(organizer: Organizer, 
         assert held["held_seat_ids"] == [seat_id]
         return buy(user, seated, tickets=[{"guest_name": user.first_name, "seat_id": seat_id}])
 
-    assert_refused(hold_and_buy(banned, seats[0]), "blacklisted")
+    assert_refused(hold_and_buy(banned, hall.seat_ids[0]), "blacklisted")
     assert_no_place(banned, event)
-    assert_accepted(hold_and_buy(other, seats[1]))
+    assert_accepted(hold_and_buy(other, hall.seat_ids[1]))
     assert places(other, event) == (1, 0)
 
 

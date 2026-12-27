@@ -1,5 +1,6 @@
 """An organizer who sets everything up through the API, so a test never starts from a state that the API refuses."""
 
+import dataclasses
 import typing as t
 from datetime import timedelta
 
@@ -21,6 +22,15 @@ from events.models import (
 from events.tests.payment_step_helpers import make_stripe_ready
 
 
+@dataclasses.dataclass(frozen=True)
+class Hall:
+    """The ids of a venue with one sector, and of its seats."""
+
+    venue_id: str
+    sector_id: str
+    seat_ids: list[str]
+
+
 class Organizer:
     """The owner of one public organization."""
 
@@ -37,6 +47,7 @@ class Organizer:
             contact_email_verified=True,
         )
         self._events = 0
+        self._halls = 0
 
     @property
     def slug(self) -> str:
@@ -90,6 +101,22 @@ class Organizer:
         """A free tier that anyone may buy; ``fields`` override."""
         payload = {"name": "Entry", "payment_method": "free", "price": "0", **fields}
         return TicketTier.objects.get(pk=self.do("POST", "create_ticket_tier", payload, event_id=event.pk)["id"])
+
+    def hall(self, seats: int = 3, **sector: t.Any) -> Hall:
+        """A venue with one sector and the seats A1, A2, ...; without seats it is a standing area."""
+        self._halls += 1
+        venue = self.do("POST", "create_organization_venue", {"name": f"Hall {self._halls}"}, slug=self.slug)
+        payload = {
+            "name": "Floor",
+            "kind": "seated" if seats else "standing",
+            "seats": [
+                {"label": f"A{number}", "row_label": "A", "number": number, "adjacency_index": number - 1}
+                for number in range(1, seats + 1)
+            ],
+            **sector,
+        }
+        created = self.do("POST", "create_venue_sector", payload, slug=self.slug, venue_id=venue["id"])
+        return Hall(venue["id"], created["id"], [seat["id"] for seat in created["seats"]])
 
     def link(self, event: Event, uses: int = 1, tiers: t.Sequence[TicketTier] = (), **waivers: bool) -> str:
         """An invitation link; return its code."""

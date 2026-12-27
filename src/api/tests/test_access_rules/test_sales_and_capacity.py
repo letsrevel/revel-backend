@@ -2,7 +2,6 @@
 
 import typing as t
 from datetime import timedelta
-from uuid import UUID
 
 import pytest
 from django.core import mail
@@ -36,7 +35,6 @@ from events.models import (
     Payment,
     Ticket,
     TicketTier,
-    VenueSeat,
     WaitlistOffer,
 )
 from events.tests.cart_helpers import to_cart
@@ -87,27 +85,6 @@ def _assert_detail(response: t.Any, status: int, detail: str) -> None:
 # ---- the invitation that may exceed capacity ----
 
 
-def _venue(organizer: Organizer, *, seats: int = 0, capacity: int = 50) -> dict[str, str]:
-    """A venue with one sector; ``seats`` makes it a seated one. Return the ids for events and tiers."""
-    venue = organizer.do("POST", "create_organization_venue", {"name": "Hall", "capacity": 100}, slug=organizer.slug)
-    sector = organizer.do(
-        "POST",
-        "create_venue_sector",
-        {
-            "name": "Floor",
-            "capacity": capacity,
-            "kind": "seated" if seats else "standing",
-            "seats": [
-                {"label": f"A{number}", "row_label": "A", "number": str(number), "adjacency_index": number - 1}
-                for number in range(1, seats + 1)
-            ],
-        },
-        slug=organizer.slug,
-        venue_id=venue["id"],
-    )
-    return {"venue_id": venue["id"], "sector_id": sector["id"]}
-
-
 def _invited(organizer: Organizer, event: Event, name: str = "ivy") -> RevelUser:
     user = person(name)
     organizer.invite(event, user.email, overrides_max_attendees=True)
@@ -147,9 +124,9 @@ def test_a29_the_invitation_gives_no_cart_of_two_on_a_full_event(
 @pytest.mark.parametrize("room", [True, False], ids=["room", "full-area"])
 def test_a29_the_capacity_of_a_standing_area_stays(organizer: Organizer, invited: bool, room: bool) -> None:
     """A full standing area refuses one ticket although the event has room."""
-    ids = _venue(organizer, capacity=2 if room else 1)
-    event = _ticketed(organizer, max_attendees=10, venue_id=ids["venue_id"])
-    tier = organizer.tier(event, **ids)
+    hall = organizer.hall(seats=0, capacity=2 if room else 1)
+    event = _ticketed(organizer, max_attendees=10, venue_id=hall.venue_id)
+    tier = organizer.tier(event, venue_id=hall.venue_id, sector_id=hall.sector_id)
     assert_accepted(buy(person("first"), tier))
     buyer = _invited(organizer, event) if invited else person("ben")
 
@@ -165,12 +142,11 @@ def test_a29_the_capacity_of_a_standing_area_stays(organizer: Organizer, invited
 
 def _seated_event(organizer: Organizer, *, places_: int, **fields: t.Any) -> tuple[Event, TicketTier, list[str]]:
     """A seated event with ``places_`` places; one seat is sold."""
-    ids = _venue(organizer, seats=3)
-    event = _ticketed(organizer, max_attendees=places_, venue_id=ids["venue_id"], **fields)
-    tier = organizer.tier(event, seat_assignment_mode="user_choice", **ids)
-    seats = [str(pk) for pk in VenueSeat.objects.filter(sector_id=UUID(ids["sector_id"])).values_list("pk", flat=True)]
-    assert_accepted(_buy_seat(person("first"), tier, seats[0]))
-    return event, tier, seats[1:]
+    hall = organizer.hall()
+    event = _ticketed(organizer, max_attendees=places_, venue_id=hall.venue_id, **fields)
+    tier = organizer.tier(event, seat_assignment_mode="user_choice", sector_id=hall.sector_id)
+    assert_accepted(_buy_seat(person("first"), tier, hall.seat_ids[0]))
+    return event, tier, hall.seat_ids[1:]
 
 
 def _buy_seat(buyer: RevelUser, tier: TicketTier, seat_id: str) -> t.Any:
