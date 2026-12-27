@@ -17,9 +17,25 @@ from api.tests.helpers.http import mailed_token
 from events.models import Event, EventInvitation, EventRSVP, OrganizationQuestionnaire, Ticket, TicketTier
 from events.tests.access_helpers import client_for
 from events.tests.cart_helpers import to_cart
+from events.tests.payment_step_helpers import pay, session_step
 from revel.celery import app as celery_app
 
 Answer = t.Literal["yes", "no", "maybe"]
+
+#: Every way to pay for a ticket, as fields of ``Organizer.tier``. The online ones need ``take_online_payments``.
+TIER_KINDS: dict[str, dict[str, t.Any]] = {
+    "free": {},
+    "offline": {"payment_method": "offline", "price": "25"},
+    "at_the_door": {"payment_method": "at_the_door", "price": "25"},
+    "online": {"payment_method": "online", "price": "25"},
+    "pay_what_you_can": {
+        "payment_method": "online",
+        "price_type": "pwyc",
+        "price": "10",
+        "pwyc_min": "5",
+        "pwyc_max": "50",
+    },
+}
 
 
 def act(
@@ -95,6 +111,25 @@ def confirm_from_email(email: str) -> t.Any:
 def claim(person: RevelUser, link: str) -> t.Any:
     """Accept an event link."""
     return act(person, "POST", "event_claim_invitation", token=link)
+
+
+def cart_fields(kind: str) -> dict[str, t.Any]:
+    """What the buyer adds to the cart for a tier of ``kind``: the price that they choose."""
+    return {"pwyc_amount": "15"} if kind == "pay_what_you_can" else {}
+
+
+def buy_to_the_end(person: RevelUser, tier: TicketTier, kind: str) -> None:
+    """Buy one ticket of a tier of ``kind``, pay if it is paid online, and check the ticket."""
+    body = assert_accepted(buy(person, tier, **cart_fields(kind)))
+    if kind in ("online", "pay_what_you_can"):
+        assert body["requires_payment"] is True
+        url = assert_accepted(session_step(person, body["reservation_id"]))["checkout_url"]
+        assert pay(url.rsplit("/", 1)[-1], 1500 if kind == "pay_what_you_can" else 2500).status_code == 200
+    if kind == "offline":  # staff confirm the payment later
+        states = list(Ticket.objects.filter(event=tier.event_id, user=person).values_list("status", flat=True))
+        assert states == [Ticket.TicketStatus.PENDING]
+    else:
+        assert_active_tickets(person, tier.event)
 
 
 # ---- the questionnaire: a person answers, staff decide ----
