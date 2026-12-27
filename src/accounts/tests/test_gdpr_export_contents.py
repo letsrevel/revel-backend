@@ -3,20 +3,14 @@
 Each test calls ``POST /account/export-data`` and reads the ZIP that the request produced.
 """
 
-import json
-import typing as t
-import zipfile
 from datetime import timedelta
-from io import BytesIO
 
 import pytest
 from django.core.files.base import ContentFile
-from django.urls import reverse
 from django.utils import timezone
-from pytest_django import DjangoCaptureOnCommitCallbacks
 
-from accounts.models import RevelUser, UserDataExport
-from common.tests.test_not_impersonated import normal_client
+from accounts.models import RevelUser
+from api.tests.helpers.http import export_via_api
 from conftest import RevelUserFactory
 from events.models import (
     AttendeeInvoice,
@@ -34,26 +28,6 @@ from events.models import (
 )
 
 pytestmark = pytest.mark.django_db
-
-Export = t.Callable[[RevelUser], tuple[dict[str, t.Any], str]]
-
-
-@pytest.fixture
-def export_via_api(django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks) -> Export:
-    """Request an export over HTTP and return (parsed JSON, raw JSON text) from the ZIP."""
-
-    def _export(user: RevelUser) -> tuple[dict[str, t.Any], str]:
-        client = normal_client(user)
-        with django_capture_on_commit_callbacks(execute=True):
-            response = client.post(reverse("api:export-data"))
-        assert response.status_code == 200, response.content
-        export = UserDataExport.objects.get(user=user)
-        assert export.status == UserDataExport.UserDataExportStatus.READY
-        with export.file.open("rb") as file, zipfile.ZipFile(BytesIO(file.read())) as zip_file:
-            raw = zip_file.read("revel_user_data.json").decode()
-        return json.loads(raw), raw
-
-    return _export
 
 
 @pytest.fixture
@@ -87,9 +61,7 @@ def event(organization: Organization) -> Event:
     )
 
 
-def test_whitelist_request_leaves_out_the_matched_entries(
-    export_via_api: Export, subject: RevelUser, organization: Organization
-) -> None:
+def test_whitelist_request_leaves_out_the_matched_entries(subject: RevelUser, organization: Organization) -> None:
     entry = Blacklist.objects.create(
         organization=organization, email="marker-entry@example.com", first_name="Markerfirst", last_name="Markerlast"
     )
@@ -107,7 +79,7 @@ def test_whitelist_request_leaves_out_the_matched_entries(
 
 
 def test_claimed_potluck_item_keeps_the_note_only_for_its_creator(
-    export_via_api: Export, subject: RevelUser, other: RevelUser, event: Event
+    subject: RevelUser, other: RevelUser, event: Event
 ) -> None:
     def item(name: str, created_by: RevelUser | None, note: str) -> None:
         PotluckItem.objects.create(
@@ -146,7 +118,7 @@ def test_claimed_potluck_item_keeps_the_note_only_for_its_creator(
     ],
 )
 def test_ticket_keeps_the_guest_name_only_when_it_is_the_holder(
-    export_via_api: Export, subject: RevelUser, event: Event, guest_name: str, kept: bool
+    subject: RevelUser, event: Event, guest_name: str, kept: bool
 ) -> None:
     tier = TicketTier.objects.create(event=event, name="General")
     ticket = Ticket.objects.create(event=event, user=subject, tier=tier, guest_name=guest_name)
@@ -160,7 +132,7 @@ def test_ticket_keeps_the_guest_name_only_when_it_is_the_holder(
 
 
 def test_given_ownership_transfer_leaves_out_the_other_address(
-    export_via_api: Export, subject: RevelUser, other: RevelUser, organization: Organization
+    subject: RevelUser, other: RevelUser, organization: Organization
 ) -> None:
     transfer = OrganizationOwnershipTransfer.objects.create(
         organization=organization,
@@ -193,7 +165,7 @@ def test_given_ownership_transfer_leaves_out_the_other_address(
     ids=["email-differs-from-username", "decomposed-accent", "blank", "username"],
 )
 def test_ticket_keeps_own_address_accented_name_and_blank_value(
-    export_via_api: Export, subject: RevelUser, event: Event, profile_name: str, guest_name: str
+    subject: RevelUser, event: Event, profile_name: str, guest_name: str
 ) -> None:
     subject.username = "ada-l"
     subject.preferred_name = profile_name
@@ -217,7 +189,6 @@ def test_ticket_keeps_own_address_accented_name_and_blank_value(
     ],
 )
 def test_register_entry_from_a_ticket_keeps_only_an_own_name(
-    export_via_api: Export,
     subject: RevelUser,
     organization: Organization,
     source: str,
@@ -238,7 +209,7 @@ def test_register_entry_from_a_ticket_keeps_only_an_own_name(
 
 
 def test_skipped_fiscal_document_lines_leave_out_the_description(
-    export_via_api: Export, subject: RevelUser, organization: Organization
+    subject: RevelUser, organization: Organization
 ) -> None:
     document = SkippedFiscalDocument.objects.create(
         kind=SkippedFiscalDocument.Kind.INVOICE,
@@ -266,7 +237,7 @@ def test_skipped_fiscal_document_lines_leave_out_the_description(
 
 
 def test_register_entry_keeps_an_own_name_cut_to_the_column_width(
-    export_via_api: Export, subject: RevelUser, organization: Organization
+    subject: RevelUser, organization: Organization
 ) -> None:
     subject.preferred_name, subject.first_name, subject.last_name = "", "a" * 150, "b" * 150
     subject.save()
@@ -286,7 +257,7 @@ def test_register_entry_keeps_an_own_name_cut_to_the_column_width(
 
 
 def test_invoice_shows_line_descriptions_and_pdf_only_once_issued(
-    export_via_api: Export, subject: RevelUser, organization: Organization, event: Event
+    subject: RevelUser, organization: Organization, event: Event
 ) -> None:
     def invoice(number: str, status: str, issued: bool) -> None:
         AttendeeInvoice.objects.create(
