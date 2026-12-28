@@ -603,7 +603,7 @@ class TestAdminStatus:
     def test_cancel_revokes_offers_and_uncancel_after_refunds_is_refused(
         self, admin_client: Client, event: Event
     ) -> None:
-        with patch("events.service.event_update_service.revoke_all_pending_offers") as revoke:
+        with patch("events.service.event_update_service.end_all_pending_offers") as revoke:
             _bulk(admin_client, "event", "cancel_events", [event.pk])
         revoke.assert_called_once_with(event.id)
         event.refresh_from_db()

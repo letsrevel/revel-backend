@@ -15,6 +15,23 @@ Release authors: a release that the previous release's code cannot run against n
   - The new public route `GET /events/access-rules` returns the same text by `topic`, and the list of topics without it.
   - The new read-only MCP tool `explain_access_rules` gives this text to an AI assistant.
 
+### Fixed
+
+- A waitlist offer that ends unused now goes to the next person (#2039).
+  - People who had no offer yet come first, by join date.
+  - The others follow, by the time their last offer ended, oldest first.
+  - The lottery also draws the people who had no offer yet first.
+  - The last offer to everybody at the cutoff date does not change.
+- Revel makes no waitlist offers for a draft, closed or finished event (#2039).
+  - Nobody could use such an offer.
+  - The offers start again when the event opens.
+- `waitlist_position` follows the order of the offers (#2039).
+  - For a lottery it is still the place by join date.
+- The waitlist gets the notice about a free place also when the venue capacity made the event full (#2039).
+- The owner and staff can no longer say "yes" for themselves on a cancelled or finished event (#2037).
+  - They get the same answer as other people.
+  - "No" and "maybe" are still possible, and so is a "yes" on a draft or closed event.
+
 ## [3.36.0] - 2026-12-28
 
 ### Added
@@ -81,17 +98,6 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
-- A waitlist offer that ends unused now goes to the next person (#2039).
-  - People who had no offer yet come first, by join date.
-  - The others follow, by the time their last offer ended, oldest first.
-  - The lottery also draws the people who had no offer yet first.
-  - The last offer to everybody at the cutoff date does not change.
-- `waitlist_position` follows the order of the offers (#2039).
-  - For a lottery it is still the place by join date.
-- The waitlist gets the notice about a free place also when the venue capacity made the event full (#2039).
-- The owner and staff can no longer say "yes" for themselves on a cancelled or finished event (#2037).
-  - They get the same answer as other people.
-  - "No" and "maybe" are still possible, and so is a "yes" on a draft or closed event.
 - When a ticket tier moves to a full standing area while a person checks out, the checkout says that the area is full and no longer sells a ticket over its capacity (#2032).
 
 ### Deployment

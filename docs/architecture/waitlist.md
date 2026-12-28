@@ -1,6 +1,6 @@
 # Advanced Waitlist Management
 
-The advanced waitlist replaces the legacy passive `EventWaitList` queue with a configurable, **batched, time-limited offer** flow. When capacity opens, the system selects a batch of waitlist members (FIFO or lottery), notifies them with an expiry deadline, and **reserves** their seats during the notification window so non-waitlist users can't squeeze in.
+The advanced waitlist replaces the legacy passive `EventWaitList` queue with a configurable, **batched, time-limited offer** flow. When capacity opens, the system selects a batch of waitlist members (by [turn order](#turn-order) or lottery), notifies them with an expiry deadline, and **reserves** their seats during the notification window so non-waitlist users can't squeeze in.
 
 The feature is **opt-in per event**: setting `Event.waitlist_time_window` to a non-null duration turns it on. When it's `NULL`, the event keeps the legacy passive behavior (users join the waitlist but no offers are ever issued).
 
@@ -61,7 +61,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 |---|---|---|---|---|
 | `False` | any | any | any | Waitlist closed. Joining returns 400. |
 | `True` | `NULL` | any | `NULL` | **Legacy passive waitlist.** No offers. No notifications. |
-| `True` | `2h` | `0` | `NULL` | **Open active mode.** When seats free, every eligible queue member is notified at once. |
+| `True` | `2h` | `0` | `NULL` | **Open active mode.** When seats free, the first people in the [turn order](#turn-order) get an offer at once, one for each free seat. |
 | `True` | `2h` | `5` | `NULL` | **Batched FIFO.** The first 5 in the [turn order](#turn-order) get a 2-hour offer each batch. |
 | `True` | `2h` | `5` | event.start - 6h | **Batched FIFO with cutoff.** Six hours before start, switches to an all-hands batch expiring at `event.start`. |
 | `True` | `2h` | `5` | event.start - 6h, `lottery=True` | Same as above but each batch is sampled at random until cutoff. |
@@ -188,7 +188,7 @@ flowchart TD
     Disabled -->|"No"| OutDisabled([status=disabled])
     Disabled -->|"Yes"| Withdraw[Expire offers of people<br/>who can no longer attend]
     Withdraw --> Drop[Delete entries of people<br/>shut out of the organization]
-    Drop --> Cancelled{"CANCELLED?"}
+    Drop --> Cancelled{"not OPEN<br/>or finished?"}
     Cancelled -->|"Yes"| OutDisabled
     Cancelled -->|"No"| Count[Count PENDING non-cutoff offers]
     Count --> Avail{"effective_capacity<br/>− attendees<br/>− pending<br/>> 0?"}
@@ -236,7 +236,8 @@ The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free 
 An ended offer is an EXPIRED one, and its time is `expires_at`. A CLAIMED offer does not count.
 
 - An offer that Revel withdrew because the person could no longer attend also counts as ended. The same applies to an offer that ended because the person left the waitlist. The model does not record the difference.
-- An offer that ended early keeps its later `expires_at`. So the person comes after the people whose offer ran out.
+- An offer that ends early gets the time at which it ended as `expires_at` (`waitlist_service.end_offers`).
+- There are no offers while the event is not OPEN or after it has ended, because nobody could use them. When the event opens, `update_status` enqueues a run.
 - The lottery draws from the first group, and fills the rest of the batch from the second group.
 - The cutoff batch goes to everybody at once, so the order has no effect there.
 

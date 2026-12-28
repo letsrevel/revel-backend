@@ -6,6 +6,7 @@ import structlog
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from common.utils import on_commit_independent
 from events.models import Event, EventRSVP, EventWaitList, Ticket
@@ -118,6 +119,11 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) ->
 
     # Skip if waitlist is not open
     if not event.waitlist_open:
+        return
+
+    # Until the cutoff date Revel offers the place to one person at a time, and that offer has its own notice
+    cutoff = event.waitlist_cutoff_date
+    if event.waitlist_time_window is not None and (cutoff is None or timezone.now() < cutoff):
         return
 
     # Calculate current attendee count

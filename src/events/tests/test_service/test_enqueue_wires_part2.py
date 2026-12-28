@@ -1,7 +1,7 @@
 """Verify Tasks 15-18 wire enqueue/revoke into their respective code paths.
 
 Like ``test_enqueue_wires.py``, these are wiring tests — they assert that the
-correct helper (``enqueue_waitlist_processing`` or ``revoke_all_pending_offers``)
+correct helper (``enqueue_waitlist_processing`` or ``end_all_pending_offers``)
 is invoked from each capacity-impacting code path. The full waitlist-processing
 pipeline has its own dedicated tests.
 """
@@ -21,7 +21,7 @@ from accounts.models import RevelUser
 from conftest import RevelUserFactory
 from events.models import Event, EventRSVP, EventWaitList, Organization, WaitlistOffer
 from events.service.event_manager.manager import EventManager
-from events.service.waitlist_service import revoke_all_pending_offers
+from events.service.waitlist_service import end_all_pending_offers
 
 pytestmark = pytest.mark.django_db
 
@@ -300,7 +300,7 @@ def test_update_event_status_cancelled_revokes_offers(
 
     url = reverse("api:update_event_status", kwargs={"event_id": event.pk, "status": "cancelled"})
 
-    with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as mocked:
+    with mock.patch("events.service.event_update_service.end_all_pending_offers") as mocked:
         response = owner_jwt_client.post(url, data="{}", content_type="application/json")
 
     assert response.status_code == 200
@@ -339,7 +339,7 @@ def test_update_event_status_open_to_open_no_revoke_no_enqueue(
 
     with (
         mock.patch("events.service.event_update_service.enqueue_waitlist_processing") as enqueue_mock,
-        mock.patch("events.service.event_update_service.revoke_all_pending_offers") as revoke_mock,
+        mock.patch("events.service.event_update_service.end_all_pending_offers") as revoke_mock,
     ):
         response = owner_jwt_client.post(url, data="{}", content_type="application/json")
 
@@ -359,7 +359,7 @@ def test_update_event_waitlist_open_true_to_false_revokes(
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     payload = {"waitlist_open": False, "visibility": event.visibility}
 
-    with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as mocked:
+    with mock.patch("events.service.event_update_service.end_all_pending_offers") as mocked:
         response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -377,7 +377,7 @@ def test_update_event_waitlist_open_false_to_true_does_not_revoke(
     url = reverse("api:edit_event", kwargs={"event_id": event.pk})
     payload = {"waitlist_open": True, "visibility": event.visibility}
 
-    with mock.patch("events.service.event_update_service.revoke_all_pending_offers") as mocked:
+    with mock.patch("events.service.event_update_service.end_all_pending_offers") as mocked:
         response = owner_jwt_client.put(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
@@ -385,11 +385,11 @@ def test_update_event_waitlist_open_false_to_true_does_not_revoke(
 
 
 # ---------------------------------------------------------------------------
-# Task 17 — revoke_all_pending_offers helper unit test
+# Task 17 — end_all_pending_offers helper unit test
 # ---------------------------------------------------------------------------
 
 
-def test_revoke_all_pending_offers_marks_pending_as_revoked(
+def test_end_all_pending_offers_marks_pending_as_revoked(
     event: Event,
     revel_user_factory: RevelUserFactory,
 ) -> None:
@@ -415,7 +415,7 @@ def test_revoke_all_pending_offers_marks_pending_as_revoked(
     claimed.status = WaitlistOffer.WaitlistOfferStatus.CLAIMED
     claimed.save(update_fields=["status"])
 
-    count = revoke_all_pending_offers(event.id)
+    count = end_all_pending_offers(event.id)
 
     assert count == 3
     assert WaitlistOffer.objects.filter(event=event, status=WaitlistOffer.WaitlistOfferStatus.REVOKED).count() == 3
@@ -423,7 +423,7 @@ def test_revoke_all_pending_offers_marks_pending_as_revoked(
     assert claimed.status == WaitlistOffer.WaitlistOfferStatus.CLAIMED
 
 
-def test_revoke_all_pending_offers_ignores_other_events(
+def test_end_all_pending_offers_ignores_other_events(
     event: Event,
     public_event: Event,
     revel_user_factory: RevelUserFactory,
@@ -442,7 +442,7 @@ def test_revoke_all_pending_offers_ignores_other_events(
         batch_id=uuid.uuid4(),
     )
 
-    count = revoke_all_pending_offers(event.id)
+    count = end_all_pending_offers(event.id)
 
     assert count == 1
     other_offer.refresh_from_db()

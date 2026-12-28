@@ -123,7 +123,12 @@ WAYS_IN: dict[str, WayIn] = {
             "telegram/routers/events.py::cb_handle_rsvp",
         ),
         check="check_eligibility",
-        skips={**_reserve_skips(f"{_ORGANIZERS} {_YES_CAN_CHANGE}"), Rule.CAPACITY: _WAIVED},
+        skips={
+            **_reserve_skips(f"{_ORGANIZERS} {_YES_CAN_CHANGE}"),
+            Rule.EVENT_STATE: "The owner and staff can say yes to a draft or closed event. "
+            f"A new yes to a cancelled or finished event is refused for everyone. {_YES_CAN_CHANGE}",
+            Rule.CAPACITY: _WAIVED,
+        },
     ),
     "guest RSVP": WayIn(
         sites=("events/service/guest.py::confirm_guest_action",),

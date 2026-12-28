@@ -90,7 +90,12 @@ class EventManager:
         """
         # First lock of the RSVP: delete_event locks the event FOR UPDATE, so an RSVP either sees it gone (404) or
         # commits before the delete reads the RSVPs. Without it, the insert fails at commit on its foreign key.
-        get_object_or_404(models.Event.objects.select_for_update(no_key=True).only("pk"), pk=self.event.pk)
+        locked = get_object_or_404(
+            models.Event.objects.select_for_update(no_key=True).only("pk", "status", "end"), pk=self.event.pk
+        )
+        # The gates read the event before the lock: a cancel that committed since then counts too.
+        for event in (self.event, self.eligibility_service.event):
+            event.status, event.end = locked.status, locked.end
         if note and not self.event.accept_rsvp_notes:
             stored_note = (
                 EventRSVP.objects.filter(user=self.user, event=self.event).values_list("note", flat=True).first()

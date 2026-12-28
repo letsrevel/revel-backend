@@ -20,9 +20,9 @@ from events import models, schema
 from events.controllers.permissions import EventPermission
 from events.service.waitlist_service import (
     create_admin_offer,
+    end_all_pending_offers,
     enqueue_waitlist_processing,
     reactivate_admin_offer,
-    revoke_all_pending_offers,
 )
 from oauth.permissions import RequireScope
 
@@ -57,7 +57,7 @@ class EventAdminWaitlistOffersController(EventAdminBaseController):
     def update_waitlist_settings(self, event_id: UUID, payload: schema.WaitlistSettingsUpdateSchema) -> models.Event:
         """Partially update the waitlist configuration.
 
-        Closing the waitlist (``waitlist_open`` True -> False) revokes any
+        Closing the waitlist (``waitlist_open`` True -> False) ends any
         pending offers so seats are immediately returned to the public pool.
         """
         event = self.get_one(event_id)
@@ -69,7 +69,7 @@ class EventAdminWaitlistOffersController(EventAdminBaseController):
             setattr(event, field, value)
         event.save(update_fields=list(update_data.keys()))
         if was_open and event.waitlist_open is False:
-            revoke_all_pending_offers(event.id)
+            end_all_pending_offers(event.id)
         return self._with_etag(event, reload=True)
 
     @route.get(

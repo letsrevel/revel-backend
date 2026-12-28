@@ -284,7 +284,8 @@ class EventPublicAttendanceController(EventPublicBaseController):
             )
             if offer is not None:
                 offer.status = models.WaitlistOffer.WaitlistOfferStatus.EXPIRED
-                offer.save(update_fields=["status"])
+                offer.expires_at = timezone.now()  # the real end: the turn order sorts by it
+                offer.save(update_fields=["status", "expires_at"])
                 had_offer = True
             models.EventWaitList.objects.filter(event=event, user=user).delete()
         if had_offer:

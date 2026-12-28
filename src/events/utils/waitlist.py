@@ -54,8 +54,8 @@ def in_turn_order(entries: "QuerySet[EventWaitList]", event: "Event") -> "QueryS
     People without an ended offer come first, by join date. The others follow, by the time their last offer
     ended (oldest first), so the turn rotates. ``last_offer_ended`` on each entry is that time, or None.
 
-    The time is ``expires_at`` of the EXPIRED offers. An offer that ended early (the person left the waitlist or
-    could no longer attend) keeps its later ``expires_at``, so that person comes after those whose offer ran out.
+    The time is ``expires_at`` of the EXPIRED offers. An offer that ends early gets the time at which it ended
+    (``waitlist_service.end_offers``).
     """
     from events.models import WaitlistOffer
 
@@ -67,15 +67,31 @@ def in_turn_order(entries: "QuerySet[EventWaitList]", event: "Event") -> "QueryS
     )
 
 
-def turn_position(event: "Event", user: "RevelUser") -> int | None:
-    """The 1-based place of ``user`` in the order of ``in_turn_order``, or None without an entry.
+def next_in_turn(event: "Event") -> "QuerySet[EventWaitList]":
+    """The entries that can get the next offer, in turn order.
 
-    A lottery has no order, so there it is the place by join date. Two queries, whatever the length of the waitlist.
+    Leaves out people who cannot attend, people who hold a PENDING offer, and people whose offer the organizer
+    revoked: only a reactivated or a manual offer brings those back. An EXPIRED offer keeps a person in.
+    """
+    from events.models import EventWaitList, WaitlistOffer
+
+    statuses = WaitlistOffer.WaitlistOfferStatus
+    # One subquery: two conditions across the relation could match two different offers.
+    held = WaitlistOffer.objects.filter(
+        event=event, user_id=OuterRef("user_id"), status__in=[statuses.PENDING, statuses.REVOKED]
+    )
+    return in_turn_order(able_to_attend(EventWaitList.objects.filter(event=event), event).exclude(Exists(held)), event)
+
+
+def turn_position(event: "Event", user: "RevelUser") -> int | None:
+    """The 1-based place of ``user`` among the people who can get the next offer, or None without an entry.
+
+    A lottery has no order, so there it is the place by join date. The number of queries does not depend on the
+    length of the waitlist.
     """
     from events.models import EventWaitList
 
-    entries = in_turn_order(EventWaitList.objects.filter(event=event), event)
-    own = entries.filter(user=user).first()
+    own = in_turn_order(EventWaitList.objects.filter(event=event, user=user), event).first()
     if own is None:
         return None
     joined_before = Q(created_at__lt=own.created_at) | Q(created_at=own.created_at, pk__lt=own.pk)
@@ -88,4 +104,4 @@ def turn_position(event: "Event", user: "RevelUser") -> int | None:
         ahead = (
             Q(last_offer_ended__isnull=True) | Q(last_offer_ended__lt=ended) | Q(last_offer_ended=ended) & joined_before
         )
-    return entries.filter(ahead).count() + 1
+    return next_in_turn(event).filter(ahead).count() + 1
