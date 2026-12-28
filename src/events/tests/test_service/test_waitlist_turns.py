@@ -90,16 +90,14 @@ def test_people_without_an_ended_offer_go_first(
     assert _process(event) == _ids(late_one, late_two)
 
 
-def test_an_offer_that_ended_early_comes_after_one_that_ran_out(
-    event: Event, revel_user_factory: RevelUserFactory
-) -> None:
-    """An ended offer with a later end time puts the person behind one whose offer ran out."""
+def test_the_offer_that_ended_first_goes_first(event: Event, revel_user_factory: RevelUserFactory) -> None:
+    """The turn follows the end times, not the join dates."""
     _open_waitlist(event)
-    ended_early, ran_out = _join(event, revel_user_factory, 2)
-    _offer(event, ended_early, dt.timedelta(hours=5))
-    _offer(event, ran_out, -dt.timedelta(hours=1))
+    ended_later, ended_first = _join(event, revel_user_factory, 2)
+    _offer(event, ended_later, -dt.timedelta(minutes=5))
+    _offer(event, ended_first, -dt.timedelta(hours=1))
 
-    assert _process(event) == _ids(ran_out)
+    assert _process(event) == _ids(ended_first)
 
 
 def test_the_latest_ended_offer_counts(event: Event, revel_user_factory: RevelUserFactory) -> None:

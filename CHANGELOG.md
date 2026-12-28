@@ -15,6 +15,17 @@ Release authors: a release that the previous release's code cannot run against n
   - The new public route `GET /events/access-rules` returns the same text by `topic`, and the list of topics without it.
   - The new read-only MCP tool `explain_access_rules` gives this text to an AI assistant.
 
+### Changed
+
+- Only an offer that the organizer revokes keeps a person out of later waitlist offers (#2039).
+  - Before, a person also got no more offers when they had an offer and answered "no", or when the event was cancelled or the waitlist was closed.
+  - These people can now get an offer again, after the people who had none yet.
+  - Such offers have the status `expired`, not `revoked`, and `expires_at` is the time at which they ended.
+  - Offers that are `revoked` already stay as they are.
+- While Revel makes waitlist offers, only the person with the offer gets a message about a free place (#2039).
+  - Before, everybody on the waitlist also got the general notice.
+  - The general notice still goes out without a time window and after the cutoff date.
+
 ### Fixed
 
 - A waitlist offer that ends unused now goes to the next person (#2039).
@@ -27,6 +38,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The offers start again when the event opens.
 - `waitlist_position` follows the order of the offers (#2039).
   - For a lottery it is still the place by join date.
+  - It counts only the people who can get the next offer.
 - The waitlist gets the notice about a free place also when the venue capacity made the event full (#2039).
 - The owner and staff can no longer say "yes" for themselves on a cancelled or finished event (#2037).
   - They get the same answer as other people.

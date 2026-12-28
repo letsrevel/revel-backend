@@ -13,7 +13,7 @@ from events.models import Event, EventWaitList, WaitlistOffer
 pytestmark = pytest.mark.django_db
 
 
-def test_delete_entry_revokes_pending_offer_and_enqueues_processing(
+def test_delete_entry_ends_pending_offer_and_enqueues_processing(
     event: Event, revel_user_factory: RevelUserFactory
 ) -> None:
     user = revel_user_factory()
@@ -30,7 +30,8 @@ def test_delete_entry_revokes_pending_offer_and_enqueues_processing(
         entry.delete()
 
     offer.refresh_from_db()
-    assert offer.status == WaitlistOffer.WaitlistOfferStatus.REVOKED
+    assert offer.status == WaitlistOffer.WaitlistOfferStatus.EXPIRED
+    assert offer.expires_at <= timezone.now()
     enqueue_mock.assert_called_once_with(event.id)
 
 

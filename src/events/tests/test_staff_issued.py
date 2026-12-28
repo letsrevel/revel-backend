@@ -424,7 +424,7 @@ def test_series_pass_check_in_says_that_the_holder_is_banned(org: Organization, 
 
 
 @pytest.mark.parametrize("already_cancelled", [False, True])
-def test_cancelling_an_occurrence_revokes_its_pending_waitlist_offers(
+def test_cancelling_an_occurrence_ends_its_pending_waitlist_offers(
     org: Organization, event_series: EventSeries, already_cancelled: bool
 ) -> None:
     """Offers of another occurrence, and offers that are not pending, stay as they are."""
@@ -456,8 +456,9 @@ def test_cancelling_an_occurrence_revokes_its_pending_waitlist_offers(
     assert response.status_code == 200, response.content
     for offer in (ended, kept, done):
         offer.refresh_from_db()
+    assert ended.expires_at <= timezone.now() < kept.expires_at
     assert [ended.status, kept.status, done.status] == [
-        WaitlistOffer.WaitlistOfferStatus.REVOKED,
+        WaitlistOffer.WaitlistOfferStatus.EXPIRED,
         pending,
         claimed,
     ]

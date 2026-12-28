@@ -389,11 +389,11 @@ def test_update_event_waitlist_open_false_to_true_does_not_revoke(
 # ---------------------------------------------------------------------------
 
 
-def test_end_all_pending_offers_marks_pending_as_revoked(
+def test_end_all_pending_offers_marks_pending_as_expired(
     event: Event,
     revel_user_factory: RevelUserFactory,
 ) -> None:
-    """Pending offers transition to REVOKED; other statuses are untouched."""
+    """Pending offers become EXPIRED and end now; other statuses are untouched."""
     pending_offers: list[WaitlistOffer] = []
     for _ in range(3):
         pending_offers.append(
@@ -418,7 +418,10 @@ def test_end_all_pending_offers_marks_pending_as_revoked(
     count = end_all_pending_offers(event.id)
 
     assert count == 3
-    assert WaitlistOffer.objects.filter(event=event, status=WaitlistOffer.WaitlistOfferStatus.REVOKED).count() == 3
+    ended = WaitlistOffer.objects.filter(
+        event=event, status=WaitlistOffer.WaitlistOfferStatus.EXPIRED, expires_at__lte=timezone.now()
+    )
+    assert ended.count() == 3
     claimed.refresh_from_db()
     assert claimed.status == WaitlistOffer.WaitlistOfferStatus.CLAIMED
 
@@ -501,26 +504,27 @@ def test_leave_waitlist_without_offer_does_not_enqueue(
     assert not EventWaitList.objects.filter(event=event, user=member_user).exists()
 
 
-def test_leave_waitlist_with_time_expired_pending_offer_is_revoked_by_signal(
+def test_leave_waitlist_with_time_expired_pending_offer_is_ended_by_signal(
     member_jwt_client: Client,
     member_user: RevelUser,
     event: Event,
 ) -> None:
-    """A time-expired-but-still-PENDING offer is REVOKED via the post_delete signal.
+    """A time-expired-but-still-PENDING offer becomes EXPIRED via the post_delete signal.
 
     ``leave_waitlist`` itself only flips offers that are PENDING **and** still
     in their time window (``expires_at > now``), so it does NOT call
     ``enqueue_waitlist_processing`` directly when the offer is past its expiry.
     The ``EventWaitList`` row delete then fires the ``post_delete`` signal in
     ``events/signals/attendance.py``, which finds the still-PENDING offer and marks it
-    REVOKED (cleaner than leaving a zombie row for the sweeper to find).
+    EXPIRED with its own end time (cleaner than leaving a zombie row for the sweeper to find).
     """
     _open_rsvp_event(event)
     EventWaitList.objects.create(event=event, user=member_user)
+    ended_at = timezone.now() - dt.timedelta(hours=1)
     expired = WaitlistOffer.objects.create(
         event=event,
         user=member_user,
-        expires_at=timezone.now() - dt.timedelta(hours=1),
+        expires_at=ended_at,
         batch_id=uuid.uuid4(),
     )
 
@@ -535,4 +539,5 @@ def test_leave_waitlist_with_time_expired_pending_offer_is_revoked_by_signal(
     # path and is not captured by this patch.
     controller_mock.assert_not_called()
     expired.refresh_from_db()
-    assert expired.status == WaitlistOffer.WaitlistOfferStatus.REVOKED
+    assert expired.status == WaitlistOffer.WaitlistOfferStatus.EXPIRED
+    assert expired.expires_at == ended_at

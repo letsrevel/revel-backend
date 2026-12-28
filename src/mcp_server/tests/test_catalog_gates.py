@@ -495,4 +495,4 @@ def test_series_template_preview_names_the_waitlist_effect_next_to_a_visibility_
     args = {"slug": world.org.slug, "series_id": world.rec_series, "propagate": "all_future"}
     out = ok(world.mcp, "update_series_template", {**args, "event_type": "public", "waitlist_open": False})
     assert "who can attend" in out["will_happen"]
-    assert "revokes pending waitlist offers" in out["will_happen"]
+    assert "ends pending waitlist offers" in out["will_happen"]

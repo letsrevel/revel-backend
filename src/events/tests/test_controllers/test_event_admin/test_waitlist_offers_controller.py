@@ -69,7 +69,7 @@ def test_patch_waitlist_settings_empty_payload_is_noop(organization_owner_client
     assert event.waitlist_open is False
 
 
-def test_patch_waitlist_settings_closing_revokes_pending_offers(
+def test_patch_waitlist_settings_closing_ends_pending_offers(
     organization_owner_client: Client,
     event: Event,
     revel_user_factory: RevelUserFactory,
@@ -91,7 +91,8 @@ def test_patch_waitlist_settings_closing_revokes_pending_offers(
     )
     assert response.status_code == 200, response.content
     pending.refresh_from_db()
-    assert pending.status == WaitlistOffer.WaitlistOfferStatus.REVOKED
+    assert pending.status == WaitlistOffer.WaitlistOfferStatus.EXPIRED
+    assert pending.expires_at <= timezone.now()
 
 
 def test_patch_waitlist_settings_invalid_window_returns_validation_error(

@@ -35,7 +35,7 @@ TEMPLATE_NOTICE = (
     "attend) can make them public or change what attendees see."
 )
 TEMPLATE_WAITLIST_NOTICE = (
-    "Copies the waitlist or capacity change to future occurrences. Closing the waitlist revokes pending waitlist "
+    "Copies the waitlist or capacity change to future occurrences. Closing the waitlist ends pending waitlist "
     "offers. More capacity or an open waitlist can send offers to people on the waitlist."
 )
 RECURRENCE_NOTICE = (

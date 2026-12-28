@@ -143,13 +143,13 @@ def test_the_extension_task_removes_the_holder(
     assert _waitlisted_event_ids(revel_user) == set()
 
 
-def test_a_pending_offer_of_the_holder_is_revoked(
+def test_a_pending_offer_of_the_holder_ends(
     series_pass: SeriesPass,
     three_upcoming: list[Event],
     revel_user: RevelUser,
     django_capture_on_commit_callbacks: t.Any,
 ) -> None:
-    """The removed waitlist row revokes the holder's open offer, so its seat goes to the next person."""
+    """The removed waitlist row ends the holder's open offer, so its seat goes to the next person."""
     _waitlisted(revel_user, three_upcoming[:1])
     offer = WaitlistOffer.objects.create(
         event=three_upcoming[0], user=revel_user, expires_at=timezone.now() + timedelta(hours=1), batch_id=uuid.uuid4()
@@ -159,4 +159,5 @@ def test_a_pending_offer_of_the_holder_is_revoked(
         _purchase(series_pass, revel_user, django_capture_on_commit_callbacks)
 
     offer.refresh_from_db()
-    assert offer.status == WaitlistOffer.WaitlistOfferStatus.REVOKED
+    assert offer.status == WaitlistOffer.WaitlistOfferStatus.EXPIRED
+    assert offer.expires_at <= timezone.now()

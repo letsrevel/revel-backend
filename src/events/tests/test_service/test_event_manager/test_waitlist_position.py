@@ -124,7 +124,7 @@ def test_no_position_without_an_entry(full_event: Event, revel_user_factory: Rev
 def test_the_position_queries_do_not_grow_with_the_waitlist(
     full_event: Event, revel_user_factory: RevelUserFactory, ended: bool
 ) -> None:
-    """A short and a long waitlist cost the same two queries."""
+    """A short and a long waitlist cost the same number of queries."""
     me = revel_user_factory()
     _join(full_event, me, 100)
     if ended:
@@ -141,5 +141,5 @@ def test_the_position_queries_do_not_grow_with_the_waitlist(
 
     short, long = measure(1, 0), measure(10, 10)
 
-    assert short == ((2, 2) if ended else (1, 2))
-    assert long == ((12, 2) if ended else (1, 2))
+    assert short == ((2, 4) if ended else (1, 4))
+    assert long == ((12, 4) if ended else (1, 4))

@@ -99,7 +99,7 @@ def test_hourly_job_removes_the_entry_of_a_banned_person_after_a_cancel(organiza
 
 
 def test_waitlist_runs_again_after_an_un_cancel(organization: Organization) -> None:
-    """Nobody holds an offer at the cancel. (An offer that a cancel ended is not offered again automatically.)"""
+    """Nobody holds an offer at the cancel. The first person gets one after the un-cancel."""
     organization.visibility = Organization.Visibility.PUBLIC
     organization.save(update_fields=["visibility"])
     event, _, (first, _second) = _full_event_with_queue(organization, places=2)

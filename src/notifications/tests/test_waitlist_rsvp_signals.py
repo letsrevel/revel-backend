@@ -4,11 +4,13 @@ Split from test_waitlist_signals.py for maintainability.
 Ticket-related tests remain in test_waitlist_signals.py.
 """
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import Event, EventRSVP, EventWaitList, Ticket, TicketTier, Venue
@@ -624,3 +626,39 @@ def test_the_venue_adds_no_query_to_the_capacity_check(public_event: Event) -> N
     _limit(public_event, 5, 5, tickets=False)
 
     assert measure() == without_venue
+
+
+@pytest.mark.parametrize("path", ["status", "delete"])
+@pytest.mark.parametrize(
+    ("window", "cutoff", "told"),
+    [(True, None, False), (True, 1, False), (True, -1, True), (False, None, True), (False, 1, True)],
+    ids=["offers", "before-cutoff", "after-cutoff", "no-window", "no-window-before-cutoff"],
+)
+def test_free_place_notice_only_while_revel_makes_no_offers(
+    public_event: Event,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    regular_user: RevelUser,
+    window: bool,
+    cutoff: int | None,
+    told: bool,
+    path: str,
+) -> None:
+    """With a time window and before the cutoff the offer has its own notice, so this one is not sent."""
+    _limit(public_event, 2, None, tickets=False)
+    first, _second = _take_places(public_event, [member_user, nonmember_user])
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+    Event.objects.filter(pk=public_event.pk).update(
+        waitlist_time_window=timedelta(hours=2) if window else None,
+        waitlist_cutoff_date=None if cutoff is None else timezone.now() + timedelta(hours=cutoff),
+    )
+
+    with patch("notifications.signals.waitlist.notification_requested.send") as send:
+        _free(first, path)
+
+    notified = [
+        call.kwargs["user"]
+        for call in send.call_args_list
+        if call.kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
+    ]
+    assert notified == ([regular_user] if told else [])
