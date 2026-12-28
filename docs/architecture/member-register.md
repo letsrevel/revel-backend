@@ -62,7 +62,7 @@ A ticket tier may name a temporary tier of the same organization to grant. `Tick
 | **Day memberships** | Created from tickets by `day_membership_service` (`source=ticket`). |
 | **Backfill** | `0141_backfill_membership_records` gave every existing `(organization, user)` pair a record (`source=backfill`, starting at the member's `created_at`). Bans placed on strangers (no tier, no application, no subscription) are skipped. It is idempotent. |
 
-When the register is about to open a *new* STANDARD record for an access row, it first tries `adopt_unlinked_record`: an account-less open entry with the same verified email (`iexact`, never a guest or unverified address, never future-dated) is linked instead, so migrating members do not get duplicates. Staff are notified (`STAFF_MEMBER_RECORD_AUTO_LINKED`).
+When the register is about to open a *new* STANDARD record for an access row, it first tries `adopt_unlinked_record`: an account-less open entry with the same verified email (`iexact`, never a guest or unverified address, never future-dated) is linked instead, so migrating members do not get duplicates. Staff are notified (`STAFF_MEMBER_RECORD_AUTO_LINKED`). Adoption has no [name check](#name-check): the person is a member already.
 
 Records that back a live member are owned by the mirror. `member_register_admin_service` refuses edits that would fight it: the tier of a linked open membership changes through member management (409), a linked open membership is ended by cancelling the member (`end_record` does that and then stamps the record), a linked ended membership cannot be reopened, and a linked open one cannot start in the future. Account-less records are fully editable, as a hand-corrected legal log.
 
@@ -75,12 +75,26 @@ An account-less entry grants nothing. Linking sets `MembershipRecord.user` and m
 Three ways in:
 
 1. **Invitation.** Staff send a single-use claim link by email (`POST .../invite`, one entry; `POST .../invite-all`, every open, unlinked, never-invited STANDARD entry with an email that has already started). The email is a direct templated message (`events.send_member_register_invite`), not a notification, because the notification system needs a recipient account. A resend invalidates the previous link; editing the email of an invited entry kills its token. The public pages are `GET /member-register-invites/{token}` (preview, unauthenticated, throttled) and `POST /member-register-invites/{token}/claim` (any logged-in non-guest account, whatever its email).
-2. **Verified-email match.** When a user verifies their email, `events.auto_link_member_records` links every unlinked entry whose email equals it (`iexact`, started, not revoked). `linked_via=auto_email`; staff are notified. The person gets one `member_record_linked` notification per organization where the link leaves them an ACTIVE membership (sent after commit, per their preferences); `membership_granted` is suppressed on this path (`events.suppression.suppress_membership_granted`), so they get one message. Links that touch only closed or TEMPORARY entries send nothing to the person. It links to the organization page, because there is no self-service "leave" action yet; the person contacts the organization. The automatic link is intended: it migrates existing members.
+2. **Verified-email match.** When a user verifies their email, `events.auto_link_member_records` links every unlinked entry whose email equals it (`iexact`, started, not revoked). `linked_via=auto_email`; staff are notified. The person gets one `member_record_linked` notification per organization where the link leaves them an ACTIVE membership (sent after commit, per their preferences); `membership_granted` is suppressed on this path (`events.suppression.suppress_membership_granted`), so they get one message. Links that touch only closed or TEMPORARY entries send nothing to the person. It links to the organization page, because there is no self-service "leave" action yet; the person contacts the organization. The automatic link is intended: it migrates existing members. It waits for the [name check](#name-check).
 3. **Application approval.** `GET /membership-requests/{id}/register-matches` lists unlinked entries that may be the applicant (by email, name or an earlier collision claim); staff verify, then approve with the entry linked.
 
-Collision rules, applied in order by `link_record`: an already linked, merged, revoked or stale-token entry reads as "already linked"; an open STANDARD entry that has not started is `not_started` (409); a banned or hard-blacklisted claimant is refused; a claimant who already holds an open STANDARD entry in the organization is `duplicate` (409) and the entry records `duplicate_claimant` for staff to reconcile. Closed and TEMPORARY entries grant nothing, so linking them touches no access row. The claim endpoints return failures as values rather than exceptions, so the request transaction does not roll back the `duplicate_claimant` flag.
+Collision rules, applied in order by `link_record`: an already linked, merged, revoked or stale-token entry reads as "already linked"; an open STANDARD entry that has not started is `not_started` (409); a banned or hard-blacklisted claimant is refused; on an automatic link only, an account whose name needs the [name check](#name-check) is `name_check`; a claimant who already holds an open STANDARD entry in the organization is `duplicate` (409) and the entry records `duplicate_claimant` for staff to reconcile. Closed and TEMPORARY entries grant nothing, so linking them touches no access row. The claim endpoints return failures as values rather than exceptions, so the request transaction does not roll back the `duplicate_claimant` flag.
 
 An account-less record's private note moves onto the user's note when the entry is linked (see [Private organizer notes](#private-organizer-notes)).
+
+### Name check
+
+The automatic link (way 2) waits when the name of the account is similar to a blacklist entry that has no account. `link_record` returns `NAME_CHECK` and saves nothing. This applies to every entry, also a closed or TEMPORARY one. It follows the fuzzy match of the [BlacklistGate](eligibility-pipeline.md#2-blacklistgate). An active member and a person with an approved verification request do not wait.
+
+A personal invitation claim and an application approval have no name check: staff chose the person or the entry. [Adoption](#how-records-are-created-and-closed) has none either.
+
+The link starts again (`events.auto_link_member_records`) after one of these:
+
+- Staff approve the verification request of the person.
+- Staff remove the blacklist entry, or edit its names.
+- The account holder changes a name, and the old name made an entry wait.
+
+The register entry shows staff `name_check_pending: true`. It means that the name **typed in the entry** is similar to a blacklist entry. It is `true` only on an unlinked entry that has an email and is not merged or revoked. It reads the entry and the blacklist, not an account. So the mark can differ from the result of the link when the two names differ.
 
 ### Merging and unlinking
 
@@ -189,7 +203,7 @@ Mounted under `/organization-admin/{slug}`, all requiring `manage_members` and *
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/member-register` | List entries, newest first; searchable on name and email. Filters: `kind`, `tier_id`, `user_id`, `include_merged`, `merged_into`, `is_open`, `has_account`, `ended`, `active_on`, `active_at`. `active_on` is a calendar day in the organization's timezone (overlap); `active_at` is an exact instant. Passing **both** is a 400. Each row carries `has_note`, `is_current`, the linked account's `member_status` and live subscription summary (for an unlinked open entry: its own account-less subscription, if any), invite status and `can_invite` / `invite_blocked_reason` |
+| `GET` | `/member-register` | List entries, newest first; searchable on name and email. Filters: `kind`, `tier_id`, `user_id`, `include_merged`, `merged_into`, `is_open`, `has_account`, `ended`, `active_on`, `active_at`. `active_on` is a calendar day in the organization's timezone (overlap); `active_at` is an exact instant. Passing **both** is a 400. Each row carries `has_note`, `is_current`, the linked account's `member_status` and live subscription summary (for an unlinked open entry: its own account-less subscription, if any), invite status, `can_invite` / `invite_blocked_reason` and `name_check_pending` (see [Name check](#name-check)) |
 | `POST` | `/member-register` | Add a manual account-less entry (`full_name`, `email`, `tier_id`, `valid_from`, `valid_until`) |
 | `GET` / `PATCH` | `/member-register/{id}` | Read / edit. Linked live memberships are edited through member management (409) |
 | `POST` | `/member-register/{id}/end` | End an entry (`cancelled` or `removed`); for a linked live membership this cancels the member |
@@ -218,7 +232,7 @@ Tiers: `GET /membership-tiers` accepts `?kind=standard|temporary`, and tier sche
 | Task | Trigger | Purpose |
 |---|---|---|
 | `events.send_member_register_invite` | On commit after an invite | Emails the current claim link (only the record id travels through the broker; skipped if the record is gone, linked or has no token) |
-| `events.auto_link_member_records` | On commit after email verification | Links entries matching the verified email |
+| `events.auto_link_member_records` | On commit after email verification, and after the changes in [Name check](#name-check) | Links entries matching the verified email |
 | `events.tasks.generate_member_register_export_task` | `POST /member-register/export` | Builds the xlsx |
 
 ---

@@ -9,6 +9,36 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The public ticket tier list has `capacity_waived` on each tier. It is true when the tier or the event is sold out and the viewer can still buy one ticket of this tier.
+- The staff list of membership requests has `similar_blacklist_entries` (`id` and `name`) on each pending request. Approval stays possible.
+  - The items of this list now use the schema `OrganizationMembershipRequestAdminSchema`.
+- Member register entries have `name_check_pending`. It is true when the name in an unlinked entry is similar to a name on the blacklist.
+- Platform listing reports have the new codes `event_hidden`, `event_closed`, `event_cancelled`, `event_questionnaire`, `sale_stopped` and `sale_stop_failed`.
+
+### Changed
+
+- A guest "no" or "maybe" for an event that the request cannot open now answers 200, not 404 or 410.
+  - This applies, for example, when the invitation link has ended. The answer is the same for every such request.
+  - A guest who said yes gets the confirmation email, so the guest can still change the yes.
+- An invitation that may exceed capacity (`overrides_max_attendees`) now also works for tickets. Its holder can buy one ticket over the event maximum and the tier quantity.
+  - The person must hold no ticket for the event. Seated and group tickets, box office sales and series passes are not covered. The capacity of a standing area still counts.
+  - The event status, the waitlist and the tier list give the same answer as the checkout. Guests get the same rule.
+  - A pending waitlist offer still lets its holder buy one ticket.
+  - A tier sold over its quantity shows 0 tickets left.
+- The automatic link of a member register entry waits while the account's name is similar to a blacklist entry and is not verified. An active member does not wait.
+  - It starts again when staff approve the verification, or remove or rename the blacklist entry, or when the name of the account changes.
+  - A personal invitation links without this check.
+- A ban now ends the "yes" of the person on RSVP events that have not started. The place goes to the waitlist.
+  - This applies to a blacklist entry and to the "banned" status on the member page. Tickets stay. The person gets no message.
+  - People who are banned already keep their "yes". Staff can still record a "yes" for a banned person.
+- Only an event that is open to everybody can be on sale on an outside platform. It must be a public event with public or unlisted visibility, not closed or cancelled, and without an admission questionnaire.
+  - Revel stops the sale of a live listing that no longer fits, with auto-sync on or off. It tries again every 15 minutes if the platform refuses.
+  - Publish and resume answer 400 for such an event. Push also answers 400, but not for a cancelled event: its push cancels the listing.
+  - A draft does not stop the sale. To publish an imported event with private visibility stops it.
+  - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now. Tickets that are sold outside stay.
+
 ## [3.35.0] - 2026-12-27
 
 ### Added

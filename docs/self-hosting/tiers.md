@@ -278,6 +278,9 @@ making it live is a separate, explicit "publish" action. After that, auto-sync i
 per connection (every pushed event) or override it per event, and it only ever keeps already-pushed
 listings up to date — it never pushes a new event on its own.
 
+An event can be on sale outside only when it is open to everybody. Revel stops the outside sale of a live listing that no
+longer fits, also with auto-sync off. See the amendments of [ADR-0017](../adr/0017-platform-listings-provider-protocol.md).
+
 Sold counts refresh from platform webhooks and a 15-minute reconcile; the reconcile stops when
 fewer than the reserve remain in the shared hourly budget.
 
