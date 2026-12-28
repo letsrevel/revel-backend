@@ -100,9 +100,9 @@ def _seated_ids_with_a_seat(event: Event, user: RevelUser, tiers: t.Collection[T
     found = set()
     for tier in tiers:
         best_available = tier.seat_assignment_mode == TicketTier.SeatAssignmentMode.BEST_AVAILABLE
-        if tier.sector_id is None or (best_available and event.venue_id is None):
-            continue
-        free_zones = zones_by_sector.get(tier.sector_id, set())
+        if tier.sector is None or (best_available and tier.sector.venue_id != event.venue_id):
+            continue  # best-available draws only from the event's venue
+        free_zones = zones_by_sector.get(tier.sector.pk, set())
         sold_zones: set[UUID | None] = set(parse_price_map(tier.category_prices))
         if sold_zones:
             free_zones = free_zones & (sold_zones if best_available else sold_zones | {None})

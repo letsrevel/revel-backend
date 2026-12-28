@@ -775,6 +775,7 @@ def test_the_limit_of_one_tier_leaves_the_other_tier_to_the_holder_of_an_offer(o
         ("user_choice", "in-an-unpriced-zone", False),
         ("user_choice", "in-no-zone", True),
         ("user_choice", "free-without-an-event-venue", True),
+        ("user_choice", "free-in-a-venue-the-event-left", True),
         ("best_available", "free", True),
         ("best_available", "accessible", True),
         ("best_available", "sold", False),
@@ -785,6 +786,7 @@ def test_the_limit_of_one_tier_leaves_the_other_tier_to_the_holder_of_an_offer(o
         ("best_available", "in-an-unpriced-zone", False),
         ("best_available", "in-no-zone", False),
         ("best_available", "free-without-an-event-venue", False),
+        ("best_available", "free-in-a-venue-the-event-left", False),
     ],
 )
 def test_the_tier_list_and_the_checkout_agree_on_the_last_seat_for_a_person_with_an_offer(
@@ -811,6 +813,8 @@ def test_the_tier_list_and_the_checkout_agree_on_the_last_seat_for_a_person_with
         group["accessible_required"] = True
     elif last_seat == "free-without-an-event-venue":
         _move(event, venue=None)
+    elif last_seat == "free-in-a-venue-the-event-left":
+        _move(event, venue_id=organizer.hall().venue_id)
     elif last_seat.startswith("held"):
         owner = buyer if last_seat == "held-by-the-holder" else first
         now = timezone.now()
