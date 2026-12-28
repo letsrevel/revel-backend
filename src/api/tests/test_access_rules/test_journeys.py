@@ -377,7 +377,7 @@ def test_j8_cancelled_event(organizer: Organizer, outside: Outside) -> None:
     outside.stripe.refund.assert_called_once()
     assert outside.stripe.refund.call_args.kwargs["amount"] == 1000
 
-    assert buy(organizer.owner, offline).status_code == 400
+    assert_refused(buy(organizer.owner, offline), "event_is_not_open", "wait_for_event_to_open")
     assert_no_place(organizer.owner, event)
     refused = act(organizer.owner, "POST", "create_rsvp", {**recorded, "user_id": str(other.pk)}, event_id=event.pk)
     assert refused.status_code == 400, refused.content
