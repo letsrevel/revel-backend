@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.38.0] - 2026-12-28
+
 ### Added
 
 - The answer for an ended invitation link (`410` of `GET /events/tokens/{token}`) has `event_id` (#2047).
