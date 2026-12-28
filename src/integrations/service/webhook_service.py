@@ -101,7 +101,7 @@ def _follow_status(link: EventLink, kind: NotificationKind) -> bool:
     """Apply a publish/unpublish notification; a publication of an event that does not fit is stopped."""
     changed = apply_status_notification(link, kind)
     if kind == "event_published":
-        outside_sale.schedule_sale_stop([link.event_id])
+        outside_sale.schedule_sale_stop([link.event_id], heal=True)
     return changed
 
 

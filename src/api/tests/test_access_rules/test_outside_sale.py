@@ -187,6 +187,51 @@ def test_a_cancelled_event_is_cancelled_outside_with_auto_sync_on(organizer: Org
     assert not any(call[0] == _PAUSE for call in platform.calls)
 
 
+def test_a_refused_cancellation_stops_the_sale(organizer: Organizer, platform: FakeProvider) -> None:
+    """The listing stays live when the platform refuses to cancel it, so its ticket classes are hidden."""
+    event = _live_listing(organizer, platform)
+    platform.fail["cancel_event"] = ProviderError(Code.PROVIDER_REJECTED, "has orders")
+
+    organizer.set_status(event, "cancelled")
+
+    assert _listing(platform).status == "live"
+    _assert_stopped(platform, event, Code.EVENT_CANCELLED)
+
+
+def test_a_counter_save_asks_the_platform_nothing(organizer: Organizer, platform: FakeProvider) -> None:
+    """Each ticket saves the attendee count. A stopped listing is not read again for it."""
+    event = _live_listing(organizer, platform)
+    _edit(organizer, event, visibility="private")
+    _assert_stopped(platform, event, Code.EVENT_HIDDEN)
+    event.refresh_from_db()
+    calls = len(platform.calls)
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        event.save(update_fields=["attendee_count"])
+
+    assert len(platform.calls) == calls
+
+
+@pytest.mark.parametrize("owner", ["event", "series"])
+def test_deleting_the_questionnaire_puts_the_sale_back(
+    organizer: Organizer, platform: FakeProvider, owner: str
+) -> None:
+    event, series = _series_listing(organizer, platform)
+    questionnaire = organizer.questionnaire()
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        if owner == "event":
+            questionnaire.events.add(event)
+        else:
+            questionnaire.event_series.add(series)
+    _assert_stopped(platform, event, Code.EVENT_QUESTIONNAIRE)
+    cache.clear()  # the debounce of the earlier push
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        questionnaire.delete()
+
+    assert _on_sale(_listing(platform))
+
+
 def test_an_event_with_a_questionnaire_is_not_listed(organizer: Organizer, platform: FakeProvider) -> None:
     """An event that screens its guests is not offered on an outside platform."""
     _connect(organizer)
@@ -312,12 +357,15 @@ def test_a_questionnaire_that_becomes_an_admission_one_stops_the_sale(
     _assert_stopped(platform, event, Code.EVENT_QUESTIONNAIRE)
 
 
-def test_a_platform_publication_of_an_unfit_event_is_stopped(organizer: Organizer, platform: FakeProvider) -> None:
+@pytest.mark.parametrize("status", ["closed", "cancelled"])
+def test_a_platform_publication_of_an_unfit_event_is_stopped(
+    organizer: Organizer, platform: FakeProvider, status: str
+) -> None:
     """A listing published on the platform itself is stopped when the event does not fit."""
     _connect(organizer)
     event, _ = _ticketed(organizer)
     assert _step(organizer, event, "push").status_code == 202
-    organizer.set_status(event, "closed")
+    organizer.set_status(event, status)
     listing = _listing(platform)
     listing.status = "live"
     delivery = WebhookDelivery.objects.create(
@@ -330,7 +378,7 @@ def test_a_platform_publication_of_an_unfit_event_is_stopped(organizer: Organize
     with TestCase.captureOnCommitCallbacks(execute=True):
         webhook_service.handle_delivery(delivery.pk)
 
-    _assert_stopped(platform, event, Code.EVENT_CLOSED)
+    _assert_stopped(platform, event, Code.EVENT_CLOSED if status == "closed" else Code.EVENT_CANCELLED)
 
 
 def test_only_revel_classes_are_hidden(organizer: Organizer, platform: FakeProvider) -> None:

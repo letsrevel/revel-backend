@@ -271,7 +271,8 @@ def push_link(link: EventLink) -> EventLink:
         report.append(report_entry(e.code, str(_("The platform rejected the update.")), e.provider_message))
         logger.warning("integration_push_failed", link_id=str(link.id), code=e.code.value)
         write_report(link, report, EventLink.SyncState.FAILED)
-        outside_sale.stop_if_needed(link)  # the push may have put classes on sale before it failed
+        # The push may have put classes on sale before it failed, and it did not cancel the listing.
+        outside_sale.stop_if_needed(link, heal=True)
         return link
     link.last_pushed_at = timezone.now()
     # `remote_status` is written back only when this push moved it: a concurrent

@@ -12,7 +12,7 @@ import structlog
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
-from django.db.models.signals import m2m_changed, post_delete, post_save
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
 from common.exception_logging import error_summary
@@ -76,10 +76,17 @@ def schedule_auto_push(event_id: UUID) -> int:
 
 
 @receiver(post_save, sender=Event, dispatch_uid="integrations_event_saved")
-def _on_event_saved(sender: type[Event], instance: Event, raw: bool = False, **kwargs: t.Any) -> None:
+def _on_event_saved(
+    sender: type[Event],
+    instance: Event,
+    raw: bool = False,
+    update_fields: frozenset[str] | None = None,
+    **kwargs: t.Any,
+) -> None:
     if raw or instance.is_template:
         return
-    outside_sale.schedule_sale_stop([instance.id])
+    if update_fields is None or not update_fields <= Event.version_exempt_fields:  # counters: every ticket saves one
+        outside_sale.schedule_sale_stop([instance.id])
     schedule_auto_push(instance.id)
 
 
@@ -142,6 +149,25 @@ def _on_org_questionnaire_saved(
     if raw:
         return
     _listing_rules_changed(Q(event__org_questionnaires=instance) | Q(event__event_series__org_questionnaires=instance))
+
+
+@receiver(pre_delete, sender=OrganizationQuestionnaire, dispatch_uid="integrations_oq_deleting")
+def _on_org_questionnaire_deleting(
+    sender: type[OrganizationQuestionnaire], instance: OrganizationQuestionnaire, **kwargs: t.Any
+) -> None:
+    """Note the listings: a delete removes the links without an ``m2m_changed`` signal."""
+    instance._listed_event_ids = list(  # type: ignore[attr-defined]
+        EventLink.objects.filter(
+            Q(event__org_questionnaires=instance) | Q(event__event_series__org_questionnaires=instance)
+        ).values_list("event_id", flat=True)
+    )
+
+
+@receiver(post_delete, sender=OrganizationQuestionnaire, dispatch_uid="integrations_oq_deleted")
+def _on_org_questionnaire_deleted(
+    sender: type[OrganizationQuestionnaire], instance: OrganizationQuestionnaire, **kwargs: t.Any
+) -> None:
+    _listing_rules_changed(Q(event_id__in=instance._listed_event_ids))  # type: ignore[attr-defined]
 
 
 @receiver(post_save, sender=Questionnaire, dispatch_uid="integrations_questionnaire_saved")

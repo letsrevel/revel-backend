@@ -25,6 +25,7 @@ from events.models import (
 from events.service import (
     day_membership_service,
     member_register_service,
+    name_check,
     permission_snapshot,
 )
 from events.service.ban_rsvps import end_yes_rsvps_on_commit
@@ -249,6 +250,15 @@ def handle_membership_tier_changed(
         )
 
     transaction.on_commit(send_card_updated_notification)
+
+
+@receiver(post_save, sender=OrganizationStaff)
+def restart_register_link_of_staff(
+    sender: type[OrganizationStaff], instance: OrganizationStaff, created: bool, **kwargs: t.Any
+) -> None:
+    """Staff need no name check, so a register link that waited for it starts again."""
+    if created and not kwargs.get("raw"):
+        name_check.queue_auto_link_for_user(instance.user, instance.organization)
 
 
 @receiver(post_save, sender=OrganizationStaff)

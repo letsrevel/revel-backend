@@ -84,13 +84,14 @@ An account-less record's private note moves onto the user's note when the entry 
 
 ### Name check
 
-The automatic link (way 2) waits when the name of the account is similar to a blacklist entry that has no account. `link_record` returns `NAME_CHECK` and saves nothing. This applies to every entry, also a closed or TEMPORARY one. It follows the fuzzy match of the [BlacklistGate](eligibility-pipeline.md#2-blacklistgate). An active member and a person with an approved verification request do not wait.
+The automatic link (way 2) waits when the name of the account is similar to a blacklist entry that has no account. `link_record` returns `NAME_CHECK` and saves nothing. This applies to every entry, also a closed or TEMPORARY one. It follows the fuzzy match of the [BlacklistGate](eligibility-pipeline.md#2-blacklistgate). The owner, staff, an active member and a person with an approved verification request do not wait.
 
 A personal invitation claim and an application approval have no name check: staff chose the person or the entry. [Adoption](#how-records-are-created-and-closed) has none either.
 
 The link starts again (`events.auto_link_member_records`) after one of these:
 
 - Staff approve the verification request of the person.
+- The person becomes staff.
 - Staff remove the blacklist entry, or edit its names.
 - The blacklist entry is linked to an account. A linked entry matches no other name.
 - The account holder changes a name, and the old name made an entry wait.

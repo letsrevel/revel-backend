@@ -31,8 +31,9 @@ def must_stop(
 ) -> EventNotEligible | None:
     """Why this listing's sale has to be stopped now, or ``None``.
 
-    A cancelled event with auto-sync on is left to the push, which cancels the listing. ``heal`` (the
-    reconcile sweep) stops that one too: its listing is still live.
+    A cancelled event with auto-sync on is left to the push, which cancels the listing. ``heal`` stops that
+    one too. Use it where no such push follows: after a failed push, after a publication, and in the
+    reconcile sweep.
     """
     block = mapper.sale_block(event, screened=screened)
     if block is None:
@@ -167,15 +168,20 @@ def _enqueue_on_commit(link_id: str) -> None:
 
 
 def stop_after_request(link: EventLink) -> None:
-    """``stop_if_needed`` inside a request: a busy platform hands the stop to the task."""
+    """``stop_if_needed`` after a publish or resume request: a busy platform hands the stop to the task."""
     try:
-        stop_if_needed(link)
+        stop_if_needed(link, heal=True)
     except RetryableProviderError:
         _enqueue_on_commit(str(link.id))
 
 
-def schedule_sale_stop(event_ids: t.Iterable[UUID]) -> None:
-    """Queue a stop, after commit, for each live listing of these events that no longer fits."""
+def schedule_sale_stop(event_ids: t.Iterable[UUID], *, heal: bool = False) -> None:
+    """Queue a stop, after commit, for each live listing of these events that no longer fits.
+
+    Args:
+        event_ids: The events that changed.
+        heal: See ``must_stop``.
+    """
     links = (
         EventLink.objects.select_related("connection", "event")
         .filter(
@@ -187,5 +193,5 @@ def schedule_sale_stop(event_ids: t.Iterable[UUID]) -> None:
         .exclude(sync_state=EventLink.SyncState.BROKEN)
     )
     for link in links:
-        if link.connection.provider in registry.PROVIDERS and must_stop(link, link.event):
+        if link.connection.provider in registry.PROVIDERS and must_stop(link, link.event, heal=heal):
             _enqueue_on_commit(str(link.id))

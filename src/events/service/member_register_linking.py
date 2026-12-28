@@ -34,6 +34,7 @@ from events.models import (
     MembershipSubscription,
     Organization,
     OrganizationMember,
+    OrganizationStaff,
 )
 from events.service import blacklist_fuzzy, blacklist_service, member_register_subscriptions, whitelist_service
 from events.service.invite_budget import charge_cold_invite_budget, raise_over_budget, reserve_cold_invite_budget
@@ -135,8 +136,8 @@ def _refusal(
 ) -> LinkOutcome | None:
     """Why a locked, linkable ``record`` cannot go to ``user`` now; None when it can. Writes nothing.
 
-    The name check follows ``BlacklistGate`` and holds for automatic links of every entry: an active member
-    and a person with an approved verification need none.
+    The name check follows ``BlacklistGate`` and holds for automatic links of every entry: the owner, staff, an
+    active member and a person with an approved verification need none.
     """
     if record.valid_until is None and record.kind == MembershipRecord.Kind.STANDARD:
         if record.valid_from > timezone.now():
@@ -150,6 +151,8 @@ def _refusal(
         and not (member is not None and is_eligible_status(member.status))
         and blacklist_fuzzy.get_fuzzy_blacklist_matches(user, record.organization)
         and not whitelist_service.is_user_whitelisted(user, record.organization)
+        and user.pk != record.organization.owner_id
+        and not OrganizationStaff.objects.filter(organization_id=record.organization_id, user=user).exists()
     ):
         return LinkOutcome.NAME_CHECK
     return None
@@ -171,7 +174,7 @@ def link_record(
     (automatic links) the locked user must still be a non-guest holding a verified email equal (``iexact``) to
     the locked record's email, otherwise the call reads as ALREADY_LINKED too (nothing changes).
     An automatic link also reads NAME_CHECK, and changes nothing, while the account's name needs the check
-    against the blacklist. An active member is trusted and does not wait.
+    against the blacklist. The owner, staff and an active member are trusted and do not wait.
     """
     with transaction.atomic():
         # NO KEY UPDATE: a plain FOR UPDATE would conflict with the KEY SHARE lock that inserting a record

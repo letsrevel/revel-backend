@@ -96,7 +96,7 @@ def stop_outside_sale(self: t.Any, link_id: str) -> None:
         logger.info("integration_sale_stop_skipped", link_id=link_id)
         return
     try:
-        outside_sale.stop_if_needed(link)
+        outside_sale.stop_if_needed(link, heal=True)  # the caller decided that no push cancels the listing
     except RetryableProviderError as e:
         raise self.retry(exc=e, countdown=_retry_countdown(self.request.retries))
 

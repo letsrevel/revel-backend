@@ -19,6 +19,7 @@ from events.models import (
     Organization,
     OrganizationMember,
     OrganizationMembershipRequest,
+    OrganizationStaff,
     WhitelistRequest,
 )
 from events.service import blacklist_service, member_register_linking, whitelist_service
@@ -99,6 +100,42 @@ def test_an_active_member_does_not_wait(
     )
 
     assert _outcomes(user) == [LinkOutcome.LINKED]
+    assert _linked(record)
+
+
+@pytest.mark.parametrize("role", ["owner", "staff"])
+def test_the_owner_and_staff_do_not_wait(
+    entry: Blacklist,
+    organization: Organization,
+    make_record: RecordFactory,
+    django_user_model: type[RevelUser],
+    role: str,
+) -> None:
+    """No page asks them to verify, so a waiting link would wait forever."""
+    user = _user(django_user_model)
+    if role == "owner":
+        Organization.objects.filter(pk=organization.pk).update(owner=user)
+    else:
+        OrganizationStaff.objects.create(organization=organization, user=user)
+    record = make_record()
+
+    assert _outcomes(user) == [LinkOutcome.LINKED]
+    assert _linked(record)
+
+
+def test_becoming_staff_links(
+    entry: Blacklist,
+    organization: Organization,
+    make_record: RecordFactory,
+    django_user_model: type[RevelUser],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    record, user = make_record(), _user(django_user_model)
+    assert _outcomes(user) == [LinkOutcome.NAME_CHECK]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        OrganizationStaff.objects.create(organization=organization, user=user)
+
     assert _linked(record)
 
 
