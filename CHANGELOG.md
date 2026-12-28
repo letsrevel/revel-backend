@@ -55,6 +55,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The import report names the class, and the class does not change on the platform.
   - It stays on sale there when Revel stops the sale of the listing, like every class that Revel does not manage.
 - The update of a platform listing sends no currency when no ticket tier of the event can be listed (#2032).
+  - A tier without a known quantity that already has a ticket class on the platform still gives its currency.
 - A push keeps the ticket class of a tier that has no quantity on an event without a maximum (#2032).
   - Before, the push deleted the class on the platform, or hid it when tickets were sold.
   - The report still asks for a quantity.
