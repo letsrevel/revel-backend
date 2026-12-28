@@ -60,6 +60,7 @@ READ_ARGS: dict[str, t.Callable[[World], dict[str, t.Any]]] = {
     "list_my_organizations": lambda w: {},
     "list_my_event_series": lambda w: {},
     "list_tags": lambda w: {},
+    "explain_access_rules": lambda w: {"topic": "bans"},
     "get_event": lambda w: {"event_id": w.event},
     "list_my_events": lambda w: {"include_past": True},
     "search_public_events": lambda w: {},

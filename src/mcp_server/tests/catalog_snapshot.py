@@ -329,6 +329,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
     "delete_venue_sector": ("confirm", "sector_id", "slug", "venue_id"),
     "duplicate_event": ("event_id", "name", "start"),
     "duplicate_questionnaire": ("copy_associations", "name", "org_questionnaire_id"),
+    "explain_access_rules": ("topic",),
     "generate_series_events": (
         "confirm",
         "org_visibility",

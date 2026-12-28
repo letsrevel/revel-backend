@@ -99,6 +99,7 @@ nav:
   - Guides:
       - guides/index.md
       - User Journey: guides/user-journey.md
+      - Access Rules: guides/access-rules.md
       - Internationalization: guides/internationalization.md
       - Observability: guides/observability.md
       - Telegram Bot: guides/telegram-bot.md
@@ -234,7 +235,8 @@ markdown_extensions:
   - pymdownx.keys
   - pymdownx.mark
   - pymdownx.smartsymbols
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      check_paths: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid

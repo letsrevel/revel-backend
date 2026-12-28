@@ -7,6 +7,9 @@ All schemas are re-exported here for backward compatibility.
 """
 
 # Mixins and utilities
+# Access rules
+from .access_rules import AccessRulesSchema
+
 # Announcement schemas
 from .announcement import (
     AnnouncementCreateSchema,
@@ -524,6 +527,7 @@ from .waitlist import (
 )
 
 __all__ = [
+    "AccessRulesSchema",
     "AdditionalResourceCreateSchema",
     "AdditionalResourceSchema",
     "AdditionalResourceUpdateSchema",

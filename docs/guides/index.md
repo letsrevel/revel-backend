@@ -5,6 +5,7 @@ In-depth guides covering specific subsystems and workflows.
 | Guide | Description |
 |-------|-------------|
 | [User Journey](user-journey.md) | End-to-end user flows from registration to event check-in |
+| [Access Rules](access-rules.md) | Who can see an event, RSVP or get a ticket, in plain words |
 | [Internationalization](internationalization.md) | Multi-language support, translation workflow, i18n patterns |
 | [Observability](observability.md) | LGTM stack, structured logging, tracing, metrics, alerting |
 | [Telegram Bot](telegram-bot.md) | FSM-based conversation flows, inline keyboards, notifications |

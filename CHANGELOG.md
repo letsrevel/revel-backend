@@ -9,6 +9,12 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- A page with all access rules in plain words: who can see an event, RSVP or get a ticket (#2036).
+  - The new public route `GET /events/access-rules` returns the same text by `topic`, and the list of topics without it.
+  - The new read-only MCP tool `explain_access_rules` gives this text to an AI assistant.
+
 ## [3.36.0] - 2026-12-28
 
 ### Added
