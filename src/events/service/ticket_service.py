@@ -131,6 +131,7 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
         UserEventStatus if user has tickets or RSVP, otherwise EventUserEligibility.
     """
     from events.service.batch_ticket_service import BatchTicketService
+    from events.service.batch_ticket_service.capacity import event_seats_available
     from events.service.event_manager import EventManager
 
     # Get all user's tickets for this event using the optimized full() queryset. Every row counts toward the
@@ -166,11 +167,10 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
         # User has only cancelled tickets but is eligible - fall through to show purchase capacity
 
     # Calculate event-level capacity remaining (once, to avoid N+1)
-    # Uses effective_capacity (min of max_attendees and venue.capacity)
+    # Uses effective_capacity (min of max_attendees and venue.capacity) and counts like the checkout
     event_capacity_remaining: int | None = None
     if (effective_cap := event.effective_capacity) > 0:
-        total_sold = Ticket.objects.filter(event=event).exclude(status=Ticket.TicketStatus.CANCELLED).count()
-        event_capacity_remaining = max(0, effective_cap - total_sold)
+        event_capacity_remaining = max(0, event_seats_available(event, user, effective_cap, lock_rows=False))
         if not event_capacity_remaining and capacity_waiver.holds_waitlist_offer(event, user):
             event_capacity_remaining = 1  # the offer keeps one place
 

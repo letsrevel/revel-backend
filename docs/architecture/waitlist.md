@@ -147,7 +147,7 @@ if attendee_count + held >= effective_capacity:
 
 Where `attendee_count` is the count of non-cancelled tickets (for ticketed events) or YES RSVPs (for RSVP events) — **unchanged** from the legacy contract. (The non-cancelled count includes PENDING tickets, so an online checkout in flight holds its seat.) An invitation with `overrides_max_attendees` bypasses the RSVP-path checks (`AvailabilityGate`, `EventManager._assert_capacity`). On a ticketed event it gives [one ticket over the limit](eligibility-pipeline.md#one-ticket-over-the-limit). That ticket counts in `attendee_count` and does not use an offer, so `attendee_count` can go over `effective_capacity`.
 
-On a ticketed event, a person with a pending non-cutoff offer can buy a cart of one ticket when the arithmetic above says "full" (`assert_event_capacity` and `AvailabilityGate`). So the event can end one more over its maximum. A tier quantity and a sector capacity still count. While the count is at or over the maximum, a processing run creates no new offers.
+On a ticketed event, a person with a pending non-cutoff offer can buy a cart of one ticket when the arithmetic above says "full" (`assert_event_capacity` and `AvailabilityGate`). So the event can end over its maximum by one ticket for each open offer. This happens when an invitee buys over the maximum, or when the organizer lowers the maximum or the venue capacity while offers are open: Revel keeps the offers. A tier quantity and a sector capacity still count. While the count is at or over the maximum, a processing run creates no new offers.
 
 ### Why a user's own offer is netted out
 

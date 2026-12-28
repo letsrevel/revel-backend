@@ -327,12 +327,12 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: an answer that differs between such requests, an email to anybody else, or a write before the confirmation is a valid finding. A "yes" keeps its 404 and 410.
 
 ## One ticket over the limit
-- behaviour: an invitation with `overrides_max_attendees` lets a person without a ticket buy one ticket of a tier with no seat and no group, although the event maximum or the tier quantity is reached. So `quantity_sold` can be higher than `total_quantity`, and the attendee count higher than the maximum. A pending waitlist offer (not cutoff) still lets its holder buy one ticket, so the event can end one more over its maximum (tickets only).
+- behaviour: an invitation with `overrides_max_attendees` lets a person without a ticket buy one ticket of a tier with no seat and no group, although the event maximum or the tier quantity is reached. So `quantity_sold` can be higher than `total_quantity`, and the attendee count higher than the maximum. A pending waitlist offer (not cutoff) still lets its holder buy one ticket, so the event can end over its maximum by one ticket for each open offer, also when the organizer lowered the maximum or the venue capacity while offers were open (tickets only).
 - boundary: a second ticket over the limit for one person, a ticket over a sector capacity, a seated or group ticket, or a box office or series pass sale that uses the waiver is a valid finding.
 - reference: `docs/architecture/eligibility-pipeline.md` ("One ticket over the limit").
 
-## A Revel draft does not stop an outside sale
-- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. To publish it with private visibility stops the sale.
+## A Revel draft neither stops nor starts an outside sale
+- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. To publish it with private visibility stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
 - boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled or screened by a questionnaire and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
 - reference: ADR-0017 (amendment 2026-12-28).
 

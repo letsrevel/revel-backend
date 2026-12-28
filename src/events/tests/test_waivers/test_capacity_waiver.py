@@ -348,6 +348,41 @@ def test_the_status_of_an_offer_holder_with_a_cancelled_ticket(organizer: Organi
     assert status["remaining_tickets"] == _one_more(tier.pk)
 
 
+def test_the_status_counts_the_offers_of_others(organizer: Organizer) -> None:
+    """Two places are free, both offered to others: the invitee gets one ticket, as the checkout says."""
+    event = _event(organizer, max_attendees=10, waitlist_open=True)
+    tier = organizer.tier(event)
+    first = person("first")
+    for _ in range(8):
+        Ticket.objects.create(
+            event=event, tier=tier, user=first, guest_name="Holder", status=Ticket.TicketStatus.ACTIVE
+        )
+    _offer(event, person("ben"))
+    _offer(event, person("cleo"))
+    buyer = _invited(organizer, event)
+    Ticket.objects.create(event=event, tier=tier, user=buyer, guest_name="Holder", status=Ticket.TicketStatus.CANCELLED)
+
+    status = status_of(buyer, event)
+
+    assert status["can_purchase_more"] is True
+    assert status["remaining_tickets"] == _one_more(tier.pk)
+    _detail(buy(buyer, tier, 2), 429, SOLD_OUT)
+    assert_accepted(buy(buyer, tier))
+
+
+def test_the_status_of_a_ticket_holder_counts_the_offers_of_others(organizer: Organizer) -> None:
+    """Without a waiver too: the free place is kept for the person with the offer."""
+    event = _event(organizer, max_attendees=2, waitlist_open=True)
+    tier = organizer.tier(event)
+    holder = _take(tier)
+    _offer(event, person("ben"))
+
+    status = status_of(holder, event)
+
+    assert (status["can_purchase_more"], status["remaining_tickets"][0]["remaining"]) == (False, 0)
+    assert buy(holder, tier).status_code != 200
+
+
 def test_a_cutoff_offer_keeps_no_place(organizer: Organizer) -> None:
     """A control: cutoff offers race for the free places."""
     event = _event(organizer, max_attendees=1, waitlist_open=True)

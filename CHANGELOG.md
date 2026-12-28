@@ -32,6 +32,7 @@ Release authors: a release that the previous release's code cannot run against n
   - Guests get the same rule.
   - A pending waitlist offer still lets its holder buy one ticket.
   - A tier sold over its quantity shows 0 tickets left.
+- The remaining tickets in a person's event status no longer include places that waitlist offers keep for other people, as in the checkout (#2032).
 - The automatic link of a member register entry waits while the account's name is similar to a blacklist entry and is not verified (#2032).
   - The owner, staff and active members do not wait.
   - The link starts again when staff approve the verification, when the person becomes staff or the owner, when the blacklist entry is removed, renamed or linked to an account, or when the name of the account changes.
@@ -48,6 +49,7 @@ Release authors: a release that the previous release's code cannot run against n
   - Push also answers 400, except for a cancelled event that can be pushed: the push cancels its listing.
   - When the platform refuses to cancel a listing, Revel stops its sale.
   - A draft does not stop the sale, and publish and resume accept it.
+  - The push of a draft does not start a stopped sale again: the organizer resumes the listing or opens the event.
   - An imported event that is published in Revel with private visibility stops its outside sale.
   - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now.
   - Tickets that are sold outside stay.
