@@ -26,6 +26,7 @@ from events.service.event_manager import EventManager, UserIsIneligibleError
 from events.service.event_manager.enums import Reasons
 from events.service.organization_service.membership import update_member
 from events.tasks import recover_blacklist_links
+from events.utils.visibility import shut_out_user_ids
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from webhooks import catalog_org
@@ -281,7 +282,7 @@ def test_a_ban_lifted_while_the_task_runs_changes_nothing(org: Organization) -> 
     event = _event(org, "open")
     _answer(event, banned)
     Blacklist.objects.bulk_create([Blacklist(organization=org, user=banned)])
-    read = ban_rsvps.shut_out_user_ids
+    read = shut_out_user_ids
 
     def read_then_lift(*args: t.Any) -> t.Any:
         found = read(*args)

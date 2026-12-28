@@ -119,7 +119,7 @@ def listing_waived_tier_ids(
     if not at_limit:
         return set()
     if not user.is_anonymous:
-        return waived_tier_ids(event, t.cast(RevelUser, user), at_limit)
+        return waived_tier_ids(event, user, at_limit)
     link_waives = (
         event.can_attend_without_login
         and event_token is not None
