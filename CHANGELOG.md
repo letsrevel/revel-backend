@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.37.0] - 2026-12-28
+
 ### Added
 
 - A page with all access rules in plain words: who can see an event, RSVP or get a ticket (#2036).
