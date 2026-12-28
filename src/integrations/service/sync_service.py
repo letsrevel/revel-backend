@@ -23,7 +23,7 @@ from integrations.exceptions import (
     SaleStopDeferredError,
 )
 from integrations.models import EventLink, PlatformConnection, TierLink
-from integrations.providers.base import ListingProvider, RemoteEvent, RemoteEventRef
+from integrations.providers.base import ListingProvider, RemoteEvent, RemoteEventRef, RemoteTicketClass
 from integrations.schema import (
     EventLinkSchema,
     EventListingSchema,
@@ -34,7 +34,13 @@ from integrations.schema import (
 )
 from integrations.service import connection_service, mapper, outside_sale
 from integrations.service.mapper import EventNotEligible
-from integrations.service.report import break_link, remote_only_entry, report_entry, write_report
+from integrations.service.report import (
+    break_link,
+    remote_only_entry,
+    report_entry,
+    sale_stopped_entry,
+    write_report,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -145,6 +151,26 @@ def read_counts(link: EventLink) -> RemoteEvent | None:
     return remote
 
 
+def _classes_on_sale(tier_links: list[TierLink], listed: dict[str | None, RemoteTicketClass]) -> set[str]:
+    """The ids of the classes that Revel manages and that the platform shows now."""
+    return {tl.remote_id for tl in tier_links if tl.remote_id in listed and not listed[tl.remote_id].hidden}
+
+
+def _class_to_send(
+    remote: RemoteTicketClass,
+    listed: dict[str | None, RemoteTicketClass],
+    on_sale: set[str],
+    *,
+    hide_all: bool,
+    keep_hidden: bool,
+) -> RemoteTicketClass:
+    """The class as the push sends it. See ``_reconcile_tiers`` for ``hide_all`` and ``keep_hidden``."""
+    remote_id = remote.remote_id if remote.remote_id in listed else None  # deleted on the platform → recreate it
+    starts_sale = remote_id not in on_sale if remote_id else not on_sale
+    hidden = hide_all or remote.hidden or (keep_hidden and starts_sale)
+    return remote.model_copy(update={"remote_id": remote_id, "hidden": hidden})
+
+
 def _reconcile_tiers(
     link: EventLink,
     provider: ListingProvider,
@@ -153,25 +179,30 @@ def _reconcile_tiers(
     *,
     existed_before: bool,
     hide_all: bool,
+    keep_hidden: bool,
 ) -> None:
     """Upsert every mappable tier; remove or hide the remote classes *Revel created* (spec §7.3 step 3).
 
     Only classes carrying a ``TierLink`` are ever deleted or hidden: a class the organizer added
     on the platform itself is left alone and reported as ``remote_only_tier``.
+
+    ``hide_all`` hides every class. ``keep_hidden`` starts no sale: a class that is hidden on the platform
+    stays hidden, and a new class is visible only if another managed class is visible now.
     """
     token = link.connection.token()
-    links_by_tier = {tl.tier_id: tl for tl in TierLink.objects.filter(event_link=link) if tl.tier_id is not None}
+    tier_links = list(TierLink.objects.filter(event_link=link))
+    links_by_tier = {tl.tier_id: tl for tl in tier_links if tl.tier_id is not None}
     # Remote classes present before this push (update path only); `quantity_sold` is the platform's own count.
     remote_before = (
         {c.remote_id: c for c in provider.get_event(token, link.remote_id).ticket_classes} if existed_before else {}
     )
+    on_sale = _classes_on_sale(tier_links, remote_before)
     upserted: set[str] = set()
+    any_visible = False
     for m in mapped.tiers:
         tl = links_by_tier.get(m.tier.id)
-        remote = m.remote
-        if existed_before and tl is not None and tl.remote_id not in remote_before:
-            remote = remote.model_copy(update={"remote_id": None})  # deleted on the platform → recreate it
-        remote = remote.model_copy(update={"hidden": hide_all or remote.hidden})
+        remote = _class_to_send(m.remote, remote_before, on_sale, hide_all=hide_all, keep_hidden=keep_hidden)
+        any_visible = any_visible or not remote.hidden
         remote_id = provider.upsert_ticket_class(token, link.remote_id, remote)
         upserted.add(remote_id)
         if tl is None:
@@ -179,6 +210,8 @@ def _reconcile_tiers(
         elif tl.remote_id != remote_id:
             tl.remote_id = remote_id
             tl.save(update_fields=["remote_id", "updated_at"])
+    if keep_hidden and not any_visible:
+        report.append(sale_stopped_entry())
     links_by_remote = {tl.remote_id: tl for tl in TierLink.objects.filter(event_link=link)}
     for stale_id, remote_class in remote_before.items():
         if stale_id is None or stale_id in upserted:
@@ -277,9 +310,17 @@ def push_link(link: EventLink) -> EventLink:
             link.save(update_fields=["remote_id", "remote_url", "remote_status", "updated_at"])
         # Sent even when empty: clearing the description in Revel must clear it remotely too.
         provider.set_description(token, link.remote_id, mapped.remote.description_html)
-        # A live listing of a cancelled event is cancelled below. The platform can refuse that, so hide first.
-        hide_all = event.status == Event.EventStatus.CANCELLED and link.remote_status == EventLink.RemoteStatus.LIVE
-        _reconcile_tiers(link, provider, mapped, report, existed_before=existed_before, hide_all=hide_all)
+        live = link.remote_status == EventLink.RemoteStatus.LIVE
+        _reconcile_tiers(
+            link,
+            provider,
+            mapped,
+            report,
+            existed_before=existed_before,
+            # A live listing of a cancelled event is cancelled below. The platform can refuse that, so hide first.
+            hide_all=live and event.status == Event.EventStatus.CANCELLED,
+            keep_hidden=live and event.status == Event.EventStatus.DRAFT,  # a draft neither stops nor starts a sale
+        )
         status_changed = _apply_status(link, provider, event, report)
     except ProviderError as e:
         if e.retryable:
@@ -445,7 +486,7 @@ def publish_link(event: Event, provider_key: str) -> EventLink:
     link.remote_status = EventLink.RemoteStatus.LIVE
     link.save(update_fields=["remote_status", "updated_at"])
     logger.info("integration_published", link_id=str(link.id), provider=provider_key)
-    outside_sale.stop_after_request(link)  # the event may have changed during the platform call
+    outside_sale.stop_after_commit(str(link.id))  # the event may have changed during the platform call
     return link
 
 
@@ -508,7 +549,7 @@ def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, 
         tl.save(update_fields=["remote_paused", "updated_at"])
         updated.append(tier.id)
     if not paused:
-        outside_sale.stop_after_request(link)
+        outside_sale.stop_after_commit(str(link.id))
     logger.info(
         "integration_remote_pause", link_id=str(link.id), paused=paused, updated=len(updated), failed=len(failed)
     )

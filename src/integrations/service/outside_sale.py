@@ -14,13 +14,19 @@ from django.utils.translation import gettext as _
 from events.models import Event
 from integrations import registry
 from integrations.enums import IntegrationErrorCode
-from integrations.exceptions import ProviderError, RetryableProviderError, SaleStopDeferredError
+from integrations.exceptions import ProviderError, SaleStopDeferredError
 from integrations.models import EventLink, PlatformConnection, TierLink
 from integrations.providers.base import RemoteEvent
 from integrations.schema import SyncReportEntry
 from integrations.service import connection_service, mapper
 from integrations.service.mapper import EventNotEligible
-from integrations.service.report import break_link, remote_only_entry, report_entry, write_report
+from integrations.service.report import (
+    break_link,
+    remote_only_entry,
+    report_entry,
+    sale_stopped_entry,
+    write_report,
+)
 from integrations.tasks import stop_outside_sale
 
 logger = structlog.get_logger(__name__)
@@ -167,27 +173,22 @@ def _stop(
         .order_by("tier__display_order", "tier__name", "remote_id")
     )
     if _hide_classes(link, managed, remote, entries):
-        entries.append(
-            report_entry(IntegrationErrorCode.SALE_STOPPED, str(_("Ticket sales on the platform are stopped.")))
-        )
+        entries.append(sale_stopped_entry())
     ours = {tl.remote_id for tl in managed}
     entries.extend(remote_only_entry(c.name) for c in remote.ticket_classes if c.remote_id not in ours)
     write_report(link, entries, EventLink.SyncState.FAILED)
 
 
-def _enqueue_on_commit(link_id: str) -> None:
+def stop_after_commit(link_id: str) -> None:
+    """Queue the stop task. It reads the event again and does nothing while the event fits.
+
+    Publish and resume call this too: their request holds row locks, so it must not make the calls of a stop.
+    """
+
     def send() -> None:
         stop_outside_sale.delay(link_id)
 
     transaction.on_commit(send, robust=True)
-
-
-def stop_after_request(link: EventLink) -> None:
-    """``stop_if_needed`` after a publish or resume request: a busy platform hands the stop to the task."""
-    try:
-        stop_if_needed(link, heal=True)
-    except RetryableProviderError:
-        _enqueue_on_commit(str(link.id))
 
 
 def schedule_sale_stop(event_ids: t.Iterable[UUID], *, heal: bool = False) -> None:
@@ -209,4 +210,4 @@ def schedule_sale_stop(event_ids: t.Iterable[UUID], *, heal: bool = False) -> No
     )
     for link in links:
         if link.connection.provider in registry.PROVIDERS and must_stop(link, link.event, heal=heal):
-            _enqueue_on_commit(str(link.id))
+            stop_after_commit(str(link.id))

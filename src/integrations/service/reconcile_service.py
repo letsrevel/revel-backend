@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from events.models import OrganizationQuestionnaire
 from integrations import registry
+from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import BudgetDeferredError, RetryableProviderError
 from integrations.models import EventLink, ImportJob, PlatformConnection, WebhookDelivery
 from integrations.providers.base import ListingProvider, RemoteEvent
@@ -61,14 +62,16 @@ def links_due_for_reconcile() -> QuerySet[EventLink]:
 def _stop_if_no_longer_fits(link: EventLink, provider: ListingProvider, remote: RemoteEvent, *, screened: bool) -> None:
     """Stop a listing that still sells although its event no longer fits, using the listing just read.
 
-    This covers a change that scheduled no stop and repeats a stop that the platform refused.
+    This covers a change that scheduled no stop and repeats a stop that the platform refused. It also corrects
+    a report that still says "on sale" after the classes were hidden another way.
 
     Raises:
         BudgetDeferredError: The shared budget is below the reserve; the stop waits for the next run.
     """
     if not outside_sale.must_stop(link, link.event, heal=True, screened=screened):
         return
-    if not outside_sale.has_class_on_sale(link, remote):
+    says_on_sale = any(row["code"] == IntegrationErrorCode.SALE_STOP_FAILED for row in link.sync_report)
+    if not says_on_sale and not outside_sale.has_class_on_sale(link, remote):
         return
     sync_service.raise_if_budget_low(provider, link.connection.provider)
     outside_sale.stop_if_needed(link, remote, heal=True)

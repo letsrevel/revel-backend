@@ -18,7 +18,7 @@ from integrations.enums import IntegrationErrorCode as Code
 from integrations.exceptions import ProviderError
 from integrations.models import EventLink, PlatformConnection, TierLink, WebhookDelivery
 from integrations.providers.base import RemoteEvent, RemoteTicketClass, TokenSet
-from integrations.service import connection_service, import_service, webhook_service
+from integrations.service import connection_service, import_service, sync_service, webhook_service
 from integrations.tests.fake_provider import FakeProvider
 
 pytestmark = pytest.mark.django_db
@@ -600,6 +600,74 @@ def test_a_private_draft_is_still_pushed_and_published(organizer: Organizer, pla
     assert _on_sale(_listing(platform))
 
 
+def _refuse_the_cancellation(organizer: Organizer, platform: FakeProvider, event: Event) -> None:
+    platform.fail["cancel_event"] = ProviderError(Code.PROVIDER_REJECTED, "has orders")
+    organizer.set_status(event, "cancelled")
+    cache.clear()  # the debounce
+
+
+@pytest.mark.parametrize("stop", ["closed", "refused-cancellation"])
+@pytest.mark.parametrize("auto_sync", [True, False], ids=["auto", "manual"])
+def test_a_stopped_sale_stays_stopped_while_the_event_is_a_draft(
+    organizer: Organizer, platform: FakeProvider, stop: str, auto_sync: bool
+) -> None:
+    """The push of a draft shows no class that is hidden; a new or recreated class is hidden too."""
+    event = _live_listing(organizer, platform, auto_sync=auto_sync)
+    if stop == "closed":
+        organizer.set_status(event, "closed")
+    else:
+        _refuse_the_cancellation(organizer, platform, event)
+    assert _hidden(platform) == {"Door": True}
+    cache.clear()  # the debounce: a queued push runs 30 seconds later and reads this change
+
+    organizer.set_status(event, "draft")
+    organizer.tier(event, name="Late", payment_method="online", price="12", total_quantity=5)
+    cache.clear()
+    assert _step(organizer, event, "push").status_code == 202
+
+    assert _hidden(platform) == {"Door": True, "Late": True}
+    assert _codes(event) == [Code.IMAGE_MISSING.value, Code.SALE_STOPPED.value, Code.UNPUBLISH_REFUSED.value]
+
+    _listing(platform).ticket_classes = [c for c in _listing(platform).ticket_classes if c.name != "Door"]
+    assert _step(organizer, event, "push").status_code == 202
+    assert _hidden(platform) == {"Late": True, "Door": True}
+
+
+@pytest.mark.parametrize("way", ["open", "resume"])
+def test_the_stopped_sale_of_a_draft_comes_back(organizer: Organizer, platform: FakeProvider, way: str) -> None:
+    """Resume on the listing puts the classes back, and so does the push after the event opens."""
+    event = _live_listing(organizer, platform)
+    organizer.set_status(event, "closed")
+    cache.clear()
+    organizer.set_status(event, "draft")
+    cache.clear()
+    assert _hidden(platform) == {"Door": True}
+
+    if way == "open":
+        organizer.set_status(event, "open")
+    else:
+        assert _step(organizer, event, "resume").status_code == 200
+        assert _step(organizer, event, "push").status_code == 202
+
+    assert _hidden(platform) == {"Door": False}
+    assert Code.SALE_STOPPED.value not in _codes(event)
+
+
+def test_a_new_tier_of_a_selling_draft_is_sold_outside(organizer: Organizer, platform: FakeProvider) -> None:
+    """The sale of an imported event runs, so a ticket type that is added joins it. A hidden class stays hidden."""
+    event = _imported(organizer, platform)
+    late = organizer.tier(event, name="Late", payment_method="online", price="12", total_quantity=5)
+    run_job("integrations.push_event_link", str(_link(event).pk))
+    assert _hidden(platform) == {"Door": False, "Late": False}
+
+    late_class = next(c for c in _listing(platform).ticket_classes if c.name == late.name)
+    late_class.hidden = True
+    run_job("integrations.push_event_link", str(_link(event).pk))
+
+    assert _hidden(platform) == {"Door": False, "Late": True}
+    assert Code.SALE_STOPPED.value not in _codes(event)
+
+
 # ---- publish, resume, pause ----
 
 
@@ -712,6 +780,23 @@ def test_a_platform_that_stays_busy_leaves_the_failure_in_the_report(
     assert _link(event).sync_state == EventLink.SyncState.FAILED
 
 
+def test_reconcile_corrects_the_report_when_the_sale_ended_another_way(
+    organizer: Organizer, platform: FakeProvider
+) -> None:
+    """The stop was refused, then the organizer paused: the report no longer says that tickets are on sale."""
+    event = _live_listing(organizer, platform)
+    platform.fail_once[_PAUSE] = ProviderError(Code.PROVIDER_REJECTED, "not now")
+    organizer.set_status(event, "closed")
+    assert _step(organizer, event, "pause").status_code == 200
+    assert _codes(event) == [Code.EVENT_CLOSED.value, Code.SALE_STOP_FAILED.value]
+    pauses = [c[0] for c in platform.calls].count(_PAUSE)
+
+    _reconcile()
+
+    assert _codes(event) == [Code.EVENT_CLOSED.value, Code.SALE_STOPPED.value]
+    assert [c[0] for c in platform.calls].count(_PAUSE) == pauses
+
+
 # ---- changes during a platform call ----
 
 
@@ -773,6 +858,40 @@ def test_a_cancellation_during_a_platform_call_is_caught(
     assert _step(organizer, event, step).status_code == 200
 
     _assert_stopped(platform, event, Code.EVENT_CANCELLED)
+
+
+@pytest.mark.parametrize("step", ["publish", "resume"])
+def test_the_stop_after_a_request_waits_for_its_commit(
+    organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The request holds row locks, so the task makes the platform calls of the stop."""
+    _connect(organizer, auto_sync=False)
+    event, _ = _ticketed(organizer)
+    assert _step(organizer, event, "push").status_code == 202
+    if step == "resume":
+        assert _step(organizer, event, "publish").status_code == 200
+    call = "publish_event" if step == "publish" else _PAUSE
+    real = getattr(platform, call)
+
+    def edited_meanwhile(*args: t.Any) -> t.Any:
+        monkeypatch.setattr(platform, call, real)
+        _change_unnoticed(event, visibility="private")
+        return real(*args)
+
+    monkeypatch.setattr(platform, call, edited_meanwhile)
+    event.refresh_from_db()
+    platform.calls.clear()
+
+    with TestCase.captureOnCommitCallbacks() as callbacks:
+        if step == "publish":
+            sync_service.publish_link(event, "fake")
+        else:
+            sync_service.set_remote_paused(event, "fake", tier_id=None, paused=False)
+
+    assert [c[0] for c in platform.calls] == [call]
+    for callback in callbacks:
+        callback()
+    _assert_stopped(platform, event, Code.EVENT_HIDDEN)
 
 
 # ---- the reconcile job ----

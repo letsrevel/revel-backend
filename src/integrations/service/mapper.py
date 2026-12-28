@@ -83,8 +83,9 @@ def _access_block(event: Event, screened: bool | None) -> EventNotEligible | Non
 def check_eligible(event: Event) -> None:
     """Raise ``EventNotEligible`` unless the event may be pushed.
 
-    A draft or cancelled event is not checked for closed status, visibility or questionnaire: its push
-    creates no sale (a draft) or cancels the listing.
+    A draft or cancelled event is not checked for closed status, visibility or questionnaire. The push of a
+    draft with a live listing shows no ticket class that is hidden there, so it does not start a sale again.
+    The push of a cancelled event cancels the listing.
     """
     if event.event_type != Event.EventType.PUBLIC:
         raise EventNotEligible(

@@ -33,6 +33,11 @@ def remote_only_entry(name: str) -> SyncReportEntry:
     )
 
 
+def sale_stopped_entry() -> SyncReportEntry:
+    """The report row of a listing on which no class that Revel manages is on sale."""
+    return report_entry(IntegrationErrorCode.SALE_STOPPED, str(_("Ticket sales on the platform are stopped.")))
+
+
 def write_report(link: EventLink, entries: list[SyncReportEntry], state: str) -> EventLink:
     """Replace the link's report and sync state."""
     link.sync_report = [e.model_dump(mode="json") for e in entries]
