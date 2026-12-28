@@ -1,18 +1,20 @@
 """Beat-driven housekeeping (spec §7.7a, §7.8, §8): count reconcile within the rate budget, delivery pruning."""
 
+import typing as t
 from dataclasses import dataclass
 from datetime import timedelta
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import F, Min, QuerySet
+from django.db.models import Exists, F, Min, OuterRef, QuerySet
 from django.utils import timezone
 
 from integrations import registry
-from integrations.exceptions import RetryableProviderError
+from integrations.exceptions import BudgetDeferredError, RetryableProviderError
 from integrations.models import EventLink, ImportJob, PlatformConnection, WebhookDelivery
-from integrations.service import sync_service
+from integrations.providers.base import ListingProvider, RemoteEvent
+from integrations.service import mapper, outside_sale, sync_service
 
 logger = structlog.get_logger(__name__)
 
@@ -43,9 +45,34 @@ def links_due_for_reconcile() -> QuerySet[EventLink]:
         )
         .exclude(sync_state=EventLink.SyncState.BROKEN)
         .filter(tier_links__isnull=False)
-        .annotate(stalest=Min("tier_links__counts_updated_at"))
+        .annotate(
+            stalest=Min("tier_links__counts_updated_at"),
+            screened=Exists(
+                mapper.admission_questionnaires(
+                    organization=OuterRef("event__organization_id"),
+                    event=OuterRef("event_id"),
+                    series=OuterRef("event__event_series_id"),
+                )
+            ),
+        )
         .order_by(F("stalest").asc(nulls_first=True), "id")
     )
+
+
+def _stop_if_no_longer_fits(link: EventLink, provider: ListingProvider, remote: RemoteEvent, *, screened: bool) -> None:
+    """Stop a listing that still sells although its event no longer fits, using the listing just read.
+
+    This covers a change that scheduled no stop and repeats a stop that the platform refused.
+
+    Raises:
+        BudgetDeferredError: The shared budget is below the reserve; the stop waits for the next run.
+    """
+    if not outside_sale.must_stop(link, link.event, heal=True, screened=screened):
+        return
+    if not outside_sale.has_class_on_sale(link, remote):
+        return
+    sync_service.raise_if_budget_low(provider, link.connection.provider)
+    outside_sale.stop_if_needed(link, remote, heal=True)
 
 
 def reconcile_counts() -> ReconcileSummary:
@@ -84,10 +111,14 @@ def _reconcile_counts() -> ReconcileSummary:
             skipped += 1
             continue
         try:
-            if sync_service.refresh_counts(link):
-                refreshed += 1
-            else:
+            remote = sync_service.read_counts(link)
+            if remote is None:
                 failed += 1
+            else:
+                refreshed += 1
+                _stop_if_no_longer_fits(link, provider, remote, screened=t.cast(bool, link.__dict__["screened"]))
+        except BudgetDeferredError:
+            stopped.add(key)
         except RetryableProviderError as e:
             logger.warning("integration_reconcile_transient", provider=key, link_id=str(link.id), code=e.code.value)
             stopped.add(key)

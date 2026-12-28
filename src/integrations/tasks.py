@@ -73,6 +73,34 @@ def push_event_link(self: t.Any, link_id: str) -> None:
         raise
 
 
+@shared_task(bind=True, name="integrations.stop_outside_sale", max_retries=MAX_RETRIES)
+def stop_outside_sale(self: t.Any, link_id: str) -> None:
+    """Stop the outside sale of an event that no longer fits, whether auto-sync is on or off.
+
+    The service writes the outcome to the link's report, also before it asks for a retry. The reconcile
+    sweep repeats a stop that did not go through.
+
+    Args:
+        self: Celery task instance (automatically passed when bind=True).
+        link_id: UUID of the ``EventLink`` to stop.
+    """
+    from integrations.models import EventLink
+    from integrations.service import outside_sale
+
+    link = EventLink.objects.select_related("event", "connection").filter(id=link_id).first()
+    if (
+        link is None
+        or link.connection.status != link.connection.Status.ACTIVE
+        or link.connection.provider not in registry.PROVIDERS
+    ):
+        logger.info("integration_sale_stop_skipped", link_id=link_id)
+        return
+    try:
+        outside_sale.stop_if_needed(link)
+    except RetryableProviderError as e:
+        raise self.retry(exc=e, countdown=_retry_countdown(self.request.retries))
+
+
 @shared_task(name="integrations.import_remote_event")
 def import_remote_event(job_id: str) -> None:
     """Run one queued ``ImportJob`` (spec §7.6); the row records the outcome either way."""

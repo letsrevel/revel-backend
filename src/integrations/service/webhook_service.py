@@ -22,7 +22,7 @@ from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import BudgetDeferredError, IntegrationError, ProviderError, RetryableProviderError
 from integrations.models import EventLink, PlatformConnection, WebhookDelivery
 from integrations.providers.base import ListingProvider, NotificationKind, WebhookNotification
-from integrations.service import connection_service, sync_service
+from integrations.service import connection_service, outside_sale, sync_service
 
 logger = structlog.get_logger(__name__)
 
@@ -95,6 +95,14 @@ def apply_status_notification(link: EventLink, kind: NotificationKind) -> bool:
     link.remote_status = target
     link.save(update_fields=["remote_status", "updated_at"])
     return True
+
+
+def _follow_status(link: EventLink, kind: NotificationKind) -> bool:
+    """Apply a publish/unpublish notification; a publication of an event that does not fit is stopped."""
+    changed = apply_status_notification(link, kind)
+    if kind == "event_published":
+        outside_sale.schedule_sale_stop([link.event_id])
+    return changed
 
 
 def _finish(delivery: WebhookDelivery, outcome: str) -> WebhookDelivery:
@@ -224,7 +232,7 @@ def handle_delivery(delivery_id: UUID) -> WebhookDelivery:
             return _finish(delivery, WebhookDelivery.Outcome.IGNORED)
         if resolved.kind == "order_changed":
             return _refresh_counts_debounced(delivery, link)
-        changed = apply_status_notification(link, resolved.kind)
+        changed = _follow_status(link, resolved.kind)
         return _finish(delivery, WebhookDelivery.Outcome.PROCESSED if changed else WebhookDelivery.Outcome.IGNORED)
     except RetryableProviderError:
         raise  # leave the delivery RECEIVED so the Celery retry can complete it

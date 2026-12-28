@@ -2,6 +2,7 @@
 
 import html
 import re
+import typing as t
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
@@ -11,15 +12,17 @@ from django.conf import settings
 from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
+from django.db.models import Q, QuerySet
 from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from common.sanitizers import render_markdown
-from events.models import Event, TicketTier
+from events.models import Event, OrganizationQuestionnaire, TicketTier
 from geo.models import City
 from integrations.enums import IntegrationErrorCode
 from integrations.providers.base import RemoteEvent, RemoteTicketClass, RemoteVenue
 from integrations.schema import SyncReportEntry
+from questionnaires.models import Questionnaire
 
 SUMMARY_MAX_CHARS = 140
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
@@ -54,8 +57,54 @@ class MappedEvent:
     report: list[SyncReportEntry]
 
 
+def admission_questionnaires(
+    *, organization: t.Any, event: t.Any, series: t.Any
+) -> QuerySet[OrganizationQuestionnaire]:
+    """Published admission questionnaires of an event or its series, as the eligibility service finds them.
+
+    Takes ids, or ``OuterRef``s to ask for many events in one query.
+    """
+    linked = Q(events=event)
+    if series is not None:
+        linked |= Q(event_series=series)
+    return OrganizationQuestionnaire.objects.filter(
+        linked,
+        organization=organization,
+        questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
+        questionnaire__status=Questionnaire.QuestionnaireStatus.PUBLISHED,
+    )
+
+
+def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
+    """Why an event that is no draft is not open to everybody, so an outside platform cannot sell it."""
+    if event.event_type != Event.EventType.PUBLIC:
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_PRIVATE, _("Only public events can be listed on external platforms.")
+        )
+    if event.status == Event.EventStatus.CLOSED:
+        return EventNotEligible(IntegrationErrorCode.EVENT_CLOSED, _("Closed events cannot be listed externally."))
+    if event.visibility not in Event.Visibility.publicly_accessible():
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_HIDDEN, _("Only public or unlisted events can be listed externally.")
+        )
+    if screened is None:
+        screened = admission_questionnaires(
+            organization=event.organization_id, event=event.pk, series=event.event_series_id
+        ).exists()
+    if screened:
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_QUESTIONNAIRE,
+            _("Events with an admission questionnaire cannot be listed externally."),
+        )
+    return None
+
+
 def check_eligible(event: Event) -> None:
-    """Raise ``EventNotEligible`` unless the event may be pushed."""
+    """Raise ``EventNotEligible`` unless the event may be pushed.
+
+    A draft or cancelled event is not checked for closed status, visibility or questionnaire: its push
+    creates no sale (a draft) or cancels the listing.
+    """
     if event.event_type != Event.EventType.PUBLIC:
         raise EventNotEligible(
             IntegrationErrorCode.EVENT_PRIVATE, _("Only public events can be listed on external platforms.")
@@ -68,6 +117,27 @@ def check_eligible(event: Event) -> None:
         raise EventNotEligible(
             IntegrationErrorCode.EVENT_NO_TICKETS, _("Only ticketed events can be listed externally.")
         )
+    if event.status in (Event.EventStatus.DRAFT, Event.EventStatus.CANCELLED):
+        return
+    if block := _access_block(event, None):
+        raise block
+
+
+def sale_block(event: Event, *, screened: bool | None = None) -> EventNotEligible | None:
+    """Why the event must not be on sale outside, or ``None``.
+
+    A draft never blocks: an imported event stays a draft while its sale runs on the platform. An event
+    without an end time or without tickets cannot be pushed, but that does not stop a running sale.
+
+    Args:
+        event: The event to check.
+        screened: Whether the event has an admission questionnaire, when the caller already knows.
+    """
+    if event.status == Event.EventStatus.DRAFT:
+        return None
+    if event.status == Event.EventStatus.CANCELLED:
+        return EventNotEligible(IntegrationErrorCode.EVENT_CANCELLED, _("The event is cancelled."))
+    return _access_block(event, screened)
 
 
 def event_timezone(event: Event) -> str:

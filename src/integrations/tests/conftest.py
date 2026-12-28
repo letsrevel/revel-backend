@@ -59,6 +59,7 @@ def event(organization: Organization) -> Event:
         name="Int Event",
         slug="int-event",
         event_type=Event.EventType.PUBLIC,
+        visibility=Event.Visibility.PUBLIC,
         status=Event.EventStatus.OPEN,
         start=start,
         end=start + timedelta(hours=3),

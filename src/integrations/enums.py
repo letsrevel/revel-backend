@@ -42,3 +42,10 @@ class IntegrationErrorCode(StrEnum):
     STRIPE_NOT_CONNECTED = "stripe_not_connected"
     TIER_BELOW_ONLINE_MINIMUM = "tier_below_online_minimum"
     IMPORT_FAILED = "import_failed"
+    # An event that cannot be on sale outside, and what became of a running sale.
+    EVENT_HIDDEN = "event_hidden"
+    EVENT_CLOSED = "event_closed"
+    EVENT_CANCELLED = "event_cancelled"
+    EVENT_QUESTIONNAIRE = "event_questionnaire"
+    SALE_STOPPED = "sale_stopped"
+    SALE_STOP_FAILED = "sale_stop_failed"

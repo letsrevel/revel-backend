@@ -15,9 +15,15 @@ from django.utils.translation import gettext as _
 from events.models import Event, Organization, TicketTier
 from integrations import registry
 from integrations.enums import IntegrationErrorCode
-from integrations.exceptions import BudgetDeferredError, IntegrationError, ProviderError, RetryableProviderError
+from integrations.exceptions import (
+    BudgetDeferredError,
+    IntegrationError,
+    ProviderError,
+    RetryableProviderError,
+    SaleStopDeferredError,
+)
 from integrations.models import EventLink, PlatformConnection, TierLink
-from integrations.providers.base import ListingProvider, RemoteEventRef
+from integrations.providers.base import ListingProvider, RemoteEvent, RemoteEventRef
 from integrations.schema import (
     EventLinkSchema,
     EventListingSchema,
@@ -26,24 +32,11 @@ from integrations.schema import (
     TierLinkSchema,
     TierPauseFailureSchema,
 )
-from integrations.service import connection_service, mapper
+from integrations.service import connection_service, mapper, outside_sale
 from integrations.service.mapper import EventNotEligible
+from integrations.service.report import break_link, report_entry, write_report
 
 logger = structlog.get_logger(__name__)
-
-
-def report_entry(
-    code: IntegrationErrorCode, detail: str, provider_message: str | None = None, *, tier: TicketTier | None = None
-) -> SyncReportEntry:
-    """Build one report row."""
-    return SyncReportEntry(
-        scope="tier" if tier else "event",
-        tier_id=tier.id if tier else None,
-        tier_name=tier.name if tier else None,
-        code=code,
-        detail=detail,
-        provider_message=provider_message,
-    )
 
 
 def get_link(event: Event, provider_key: str) -> EventLink | None:
@@ -88,13 +81,6 @@ def request_push(event: Event, provider_key: str) -> EventLink:
     return link
 
 
-def _write_report(link: EventLink, entries: list[SyncReportEntry], state: str) -> EventLink:
-    link.sync_report = [e.model_dump(mode="json") for e in entries]
-    link.sync_state = state
-    link.save(update_fields=["sync_report", "sync_state", "updated_at"])
-    return link
-
-
 COUNTS_DEBOUNCE_SECONDS = 30
 # Slightly shorter than the countdown so the key expires before the trailing refresh runs: an
 # order landing just after that refresh must schedule the next one, not be swallowed by a stale
@@ -105,28 +91,6 @@ COUNTS_DEBOUNCE_TTL_SECONDS = 25
 def counts_debounce_key(link_id: UUID) -> str:
     """Cache key that collapses a burst of order notifications into one refresh."""
     return f"integrations:counts:{link_id}"
-
-
-def _break_link(
-    link: EventLink, provider_message: str | None, *, report: list[SyncReportEntry] | None = None
-) -> EventLink:
-    """The remote listing is gone: clear the id, drop tier links, mark broken (shared by push and refresh).
-
-    ``report`` lets a caller mid-push (which already has an in-flight report list with this
-    attempt's mapper entries) keep those instead of falling back to the link's last saved report.
-    """
-    link.remote_id = ""
-    TierLink.objects.filter(event_link=link).delete()
-    link.save(update_fields=["remote_id", "updated_at"])
-    entries = list(report) if report is not None else [SyncReportEntry.model_validate(e) for e in link.sync_report]
-    entries.append(
-        report_entry(
-            IntegrationErrorCode.REMOTE_EVENT_MISSING,
-            str(_("The listing no longer exists on the platform. Push again to recreate it.")),
-            provider_message,
-        )
-    )
-    return _write_report(link, entries, EventLink.SyncState.BROKEN)
 
 
 def raise_if_budget_low(provider: ListingProvider, provider_key: str) -> None:
@@ -142,6 +106,11 @@ def raise_if_budget_low(provider: ListingProvider, provider_key: str) -> None:
 
 
 def refresh_counts(link: EventLink) -> bool:
+    """``read_counts`` for a caller that only needs to know whether it worked."""
+    return read_counts(link) is not None
+
+
+def read_counts(link: EventLink) -> RemoteEvent | None:
     """Pull sold counts for every linked class (spec §7.8).
 
     Task/beat-side: non-transient failures are recorded (revoked marks the connection, missing
@@ -149,7 +118,7 @@ def refresh_counts(link: EventLink) -> bool:
     raised. Transient failures still raise ``RetryableProviderError`` so a caller can back off.
 
     Returns:
-        True if counts were refreshed; False if a non-transient failure was recorded.
+        The listing as just read; ``None`` if a non-transient failure was recorded.
     """
     conn = link.connection
     provider = registry.get_provider(conn.provider)
@@ -160,12 +129,12 @@ def refresh_counts(link: EventLink) -> bool:
             raise RetryableProviderError(e.code, e.provider_message, retryable=True) from e
         if e.code == IntegrationErrorCode.CONNECTION_REVOKED:
             connection_service.mark_revoked(conn)
-            return False
+            return None
         if e.code == IntegrationErrorCode.REMOTE_EVENT_MISSING:
-            _break_link(link, e.provider_message)
-            return False
+            break_link(link, e.provider_message)
+            return None
         logger.warning("integration_counts_refresh_failed", link_id=str(link.id), code=e.code.value)
-        return False
+        return None
     sold = {c.remote_id: c.quantity_sold for c in remote.ticket_classes if c.remote_id}
     now = timezone.now()
     for tl in TierLink.objects.filter(event_link=link, remote_id__in=list(sold)):
@@ -173,7 +142,7 @@ def refresh_counts(link: EventLink) -> bool:
             remote_quantity_sold=sold[tl.remote_id], counts_updated_at=now, updated_at=now
         )
     logger.info("integration_counts_refreshed", link_id=str(link.id), classes=len(sold))
-    return True
+    return remote
 
 
 def _reconcile_tiers(
@@ -271,9 +240,11 @@ def push_link(link: EventLink) -> EventLink:
         mapper.check_eligible(event)
     except EventNotEligible as e:
         logger.info("integration_push_ineligible", link_id=str(link.id), code=e.code.value)
-        return _write_report(link, [report_entry(e.code, e.detail)], EventLink.SyncState.FAILED)
+        if outside_sale.stop_if_needed(link):
+            return link
+        return write_report(link, [report_entry(e.code, e.detail)], EventLink.SyncState.FAILED)
     if link.remote_status == EventLink.RemoteStatus.CANCELLED:
-        return _write_report(link, [], EventLink.SyncState.IN_SYNC)  # a cancelled listing is terminal
+        return write_report(link, [], EventLink.SyncState.IN_SYNC)  # a cancelled listing is terminal
     existing_links = {tl.tier_id: tl for tl in TierLink.objects.filter(event_link=link) if tl.tier_id is not None}
     mapped = mapper.map_event(
         event,
@@ -290,7 +261,7 @@ def push_link(link: EventLink) -> EventLink:
             except ProviderError as e:
                 if e.code != IntegrationErrorCode.REMOTE_EVENT_MISSING:
                     raise
-                return _break_link(link, e.provider_message, report=report)
+                return break_link(link, e.provider_message, report=report)
         else:
             ref = provider.create_event(token, conn.remote_account_id, mapped.remote)
             link.remote_id, link.remote_url = ref.remote_id, ref.url
@@ -307,18 +278,24 @@ def push_link(link: EventLink) -> EventLink:
             connection_service.mark_revoked(conn)
         report.append(report_entry(e.code, str(_("The platform rejected the update.")), e.provider_message))
         logger.warning("integration_push_failed", link_id=str(link.id), code=e.code.value)
-        return _write_report(link, report, EventLink.SyncState.FAILED)
+        write_report(link, report, EventLink.SyncState.FAILED)
+        outside_sale.stop_if_needed(link)  # the push may have put classes on sale before it failed
+        return link
     link.last_pushed_at = timezone.now()
     # `remote_status` is written back only when this push moved it: a concurrent
     # ``event.published`` webhook must not be clobbered by the value loaded at task start.
     fields = ["last_pushed_at", "updated_at"] + (["remote_status"] if status_changed else [])
     link.save(update_fields=fields)
     logger.info("integration_pushed", link_id=str(link.id), provider=conn.provider, remote_id=link.remote_id)
-    return _write_report(link, report, EventLink.SyncState.IN_SYNC)
+    write_report(link, report, EventLink.SyncState.IN_SYNC)
+    outside_sale.stop_if_needed(link)  # the event may have changed during the platform calls
+    return link
 
 
 def note_retry(link: EventLink, error: ProviderError, *, exhausted: bool = False) -> EventLink:
     """Record a transient provider failure: ``pending`` while retries remain, ``failed`` once spent."""
+    if isinstance(error, SaleStopDeferredError):
+        return link  # the report already says that tickets are still on sale
     detail = (
         _("The platform kept refusing the push; try again later.")
         if exhausted
@@ -328,7 +305,7 @@ def note_retry(link: EventLink, error: ProviderError, *, exhausted: bool = False
     # Keep the provider's own code: a 5xx and a transport error are both retryable but arrive as
     # `provider_rejected`, and the codes are a stable contract the frontend renders copy from.
     entry = report_entry(error.code, str(detail), error.provider_message)
-    return _write_report(link, [entry], state)
+    return write_report(link, [entry], state)
 
 
 def note_failure(link: EventLink, error: Exception) -> EventLink:
@@ -336,7 +313,7 @@ def note_failure(link: EventLink, error: Exception) -> EventLink:
     entry = report_entry(
         IntegrationErrorCode.PROVIDER_REJECTED, str(_("The push failed unexpectedly.")), str(error) or None
     )
-    return _write_report(link, [entry], EventLink.SyncState.FAILED)
+    return write_report(link, [entry], EventLink.SyncState.FAILED)
 
 
 def to_link_schema(link: EventLink) -> EventLinkSchema:
@@ -416,9 +393,16 @@ def _require_pushed_link(event: Event, provider_key: str) -> EventLink:
     return link
 
 
+def _refuse_if_blocked(event: Event) -> None:
+    """A request that puts tickets on sale outside is refused while the event does not fit."""
+    if block := mapper.sale_block(event):
+        raise IntegrationError(block.code, block.detail)
+
+
 def publish_link(event: Event, provider_key: str) -> EventLink:
     """Explicit publish (spec §7.4). Synchronous so the organizer sees the platform's answer."""
     link = _require_pushed_link(event, provider_key)
+    _refuse_if_blocked(event)
     if link.remote_status == EventLink.RemoteStatus.LIVE:
         return link
     provider = registry.get_provider(provider_key)
@@ -448,12 +432,15 @@ def publish_link(event: Event, provider_key: str) -> EventLink:
     link.remote_status = EventLink.RemoteStatus.LIVE
     link.save(update_fields=["remote_status", "updated_at"])
     logger.info("integration_published", link_id=str(link.id), provider=provider_key)
+    outside_sale.stop_after_request(link)  # the event may have changed during the platform call
     return link
 
 
 def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, paused: bool) -> PauseResultSchema:
     """Kill switch on the platform side (spec §7.7): synchronous, one call per tier, partial failures returned."""
     link = _require_pushed_link(event, provider_key)
+    if not paused:
+        _refuse_if_blocked(event)
     provider = registry.get_provider(provider_key)
     token = link.connection.token()
     qs = (
@@ -507,6 +494,8 @@ def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, 
         tl.remote_paused = paused
         tl.save(update_fields=["remote_paused", "updated_at"])
         updated.append(tier.id)
+    if not paused:
+        outside_sale.stop_after_request(link)
     logger.info(
         "integration_remote_pause", link_id=str(link.id), paused=paused, updated=len(updated), failed=len(failed)
     )
