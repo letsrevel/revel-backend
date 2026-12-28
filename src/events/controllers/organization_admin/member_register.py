@@ -22,6 +22,7 @@ from common.throttling import ExportThrottle, UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import IsOrganizationOwner, OrganizationPermission
 from events.service import member_register_admin_service as register_service
+from events.service import name_check
 from events.service.export.member_register_export import start_member_register_export
 from events.service.subscription import register as subscription_register
 from events.utils import get_organization_day_bounds
@@ -66,7 +67,7 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
             raise HttpError(400, str(_("Use either active_on or active_at, not both.")))
         organization = self.get_one(slug)
         qs = models.MembershipRecord.objects.filter(organization=organization).select_related("tier")
-        qs = qs.with_note_flag().with_access_state()
+        qs = qs.with_note_flag().with_access_state().prefetch_related(name_check.entries_prefetch())
         qs = params.filter_scope(params.filter(qs))
         if params.active_on is not None:
             qs = qs.active_during(*get_organization_day_bounds(organization, params.active_on))

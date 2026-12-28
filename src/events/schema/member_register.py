@@ -21,6 +21,7 @@ from events.models import (
     RegisterMatchReason,
 )
 from events.service import member_register_linking as linking
+from events.service.name_check import register_name_check_pending
 
 _FULL_NAME_MAX = 255
 
@@ -79,6 +80,9 @@ class MembershipRecordSchema(ModelSchema):
     is_current: bool
     member_status: OrganizationMember.MembershipStatus | None = None
     subscription: RegisterSubscriptionSummarySchema | None = None
+    name_check_pending: bool = Field(
+        description="The name in this unlinked entry is similar to a name on the blacklist."
+    )
 
     class Meta:
         model = MembershipRecord
@@ -144,6 +148,11 @@ class MembershipRecordSchema(ModelSchema):
             current_period_end=sub.current_period_end,
             cancel_at_period_end=sub.cancel_at_period_end,
         )
+
+    @staticmethod
+    def resolve_name_check_pending(obj: MembershipRecord) -> bool:
+        """From the name that staff typed; it does not depend on any account."""
+        return register_name_check_pending(obj)
 
     @staticmethod
     def resolve_is_current(obj: MembershipRecord) -> bool:

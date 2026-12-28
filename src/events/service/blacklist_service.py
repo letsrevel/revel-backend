@@ -30,7 +30,7 @@ from events.models import (
     OrganizationMembershipRequest,
     OrganizationStaff,
 )
-from events.service import day_membership_service
+from events.service import day_membership_service, name_check
 from events.service.blacklist_fuzzy import get_fuzzy_match_score
 from events.service.holder_visibility import is_known_holder
 from events.service.waitlist_service import clear_shut_out_from_waitlists_on_commit
@@ -631,6 +631,7 @@ def advance_matched_applications_on_commit(organization: Organization, entries: 
     """
     if not entries:
         return
+    name_check.queue_auto_link_for_entries(organization, entries)  # register entries that waited (old names)
     applicants = RevelUser.objects.filter(
         Exists(
             OrganizationMembershipRequest.objects.filter(

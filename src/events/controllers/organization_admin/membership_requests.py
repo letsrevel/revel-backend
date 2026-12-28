@@ -16,7 +16,7 @@ from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import OrganizationPermission, controller_uses_app_token
 from events.models import OrganizationMembershipRequest
-from events.service import organization_service
+from events.service import name_check, organization_service
 from oauth.permissions import RequireScope
 
 from .base import OrganizationAdminBaseController
@@ -35,7 +35,7 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
     @route.get(
         "/membership-requests",
         url_name="list_membership_requests",
-        response=PaginatedResponseSchema[schema.OrganizationMembershipRequestRetrieve],
+        response=PaginatedResponseSchema[schema.OrganizationMembershipRequestAdminSchema],
         throttle=UserDefaultThrottle(),
     )
     @paginate(PageNumberPaginationExtra, page_size=20)
@@ -47,6 +47,7 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
         """List all membership requests for an organization.
 
         By default shows all requests. Use ?status=pending to filter by status.
+        ``similar_blacklist_entries`` names the blacklist entries that a pending applicant resembles.
         """
         organization = self.get_one(slug)
         qs = OrganizationMembershipRequest.objects.filter(organization=organization).select_related(
@@ -56,6 +57,8 @@ class OrganizationAdminMembershipRequestsController(OrganizationAdminBaseControl
             "questionnaire_submission__evaluation",
             "questionnaire_submission__questionnaire__org_questionnaires",
         )
+        # One organization instance for the page, so the entries and approvals load once.
+        qs = qs.prefetch_related(name_check.entries_prefetch(), name_check.approved_whitelist_prefetch())
         return params.filter(qs).distinct()
 
     @route.post(
