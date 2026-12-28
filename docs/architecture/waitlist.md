@@ -42,7 +42,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 | `waitlist_time_window` | `Duration \| NULL` | **Activates** the advanced waitlist. `NULL` = legacy passive mode. Bounded to `[1h, 7d]`. |
 | `waitlist_batch_size` | `PositiveInt` | Number of users to notify per round. `0` = **open mode** — notify every eligible waitlist member at once, up to `available`. |
 | `waitlist_cutoff_date` | `DateTime \| NULL` | After this datetime, batching stops. One final "all-hands" batch fires (`is_cutoff_batch=True`), then `AvailabilityGate` resumes normal first-come behavior. |
-| `waitlist_lottery_mode` | `bool` | If `True`, randomly sample batch members instead of taking the FIFO head. Cutoff overrides lottery. |
+| `waitlist_lottery_mode` | `bool` | If `True`, randomly sample batch members instead of taking the head of the [turn order](#turn-order). People without an ended offer are drawn first. Cutoff overrides lottery, and batch size `0` ignores it. |
 
 ### Validation rules (`Event.clean()`)
 
@@ -62,7 +62,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 | `False` | any | any | any | Waitlist closed. Joining returns 400. |
 | `True` | `NULL` | any | `NULL` | **Legacy passive waitlist.** No offers. No notifications. |
 | `True` | `2h` | `0` | `NULL` | **Open active mode.** When seats free, every eligible queue member is notified at once. |
-| `True` | `2h` | `5` | `NULL` | **Batched FIFO.** First 5 in queue get a 2-hour offer each batch. |
+| `True` | `2h` | `5` | `NULL` | **Batched FIFO.** The first 5 in the [turn order](#turn-order) get a 2-hour offer each batch. |
 | `True` | `2h` | `5` | event.start - 6h | **Batched FIFO with cutoff.** Six hours before start, switches to an all-hands batch expiring at `event.start`. |
 | `True` | `2h` | `5` | event.start - 6h, `lottery=True` | Same as above but each batch is sampled at random until cutoff. |
 
@@ -74,7 +74,7 @@ The advanced waitlist uses **two** tables: one for the queue and one for the tim
 
 ### `EventWaitList` — the queue
 
-Unchanged from the legacy design. One row per `(event, user)`. `created_at` defines FIFO ordering.
+Unchanged from the legacy design. One row per `(event, user)`. `created_at` is the join date. The turn order also uses the ended offers of the person (see [Turn order](#turn-order)).
 
 ### `WaitlistOffer` — the reservation
 
@@ -173,7 +173,7 @@ The denormalized `Event.attendee_count` field still tracks **committed** attende
 | User holds a PENDING unexpired offer | — | allowed; `active_offer_expires_at` populated |
 | Post-cutoff, normal rules | `EVENT_IS_FULL` | (no next step beyond JOIN_WAITLIST) |
 
-`AvailabilityGate.check()` populates `pending_offers_count`, `next_batch_at` (earliest non-cutoff PENDING expiry, resolved into the user's timezone), and `waitlist_position` (1-based FIFO position when on the waitlist).
+`AvailabilityGate.check()` populates `pending_offers_count`, `next_batch_at` (earliest non-cutoff PENDING expiry, resolved into the user's timezone), and `waitlist_position` (1-based place in the [turn order](#turn-order) when on the waitlist).
 
 ---
 
@@ -200,8 +200,8 @@ flowchart TD
     Cutoff -->|"No"| Mode{"batch_size?"}
     Mode -->|"0 (open)"| OpenBatch[Select head up to 'available'<br/>expires_at = now + window]
     Mode -->|">0"| Sized{"lottery_mode?"}
-    Sized -->|"Yes"| Lottery[random.sample of batch_size]
-    Sized -->|"No"| FIFO[FIFO head batch_size]
+    Sized -->|"Yes"| Lottery[random draw of batch_size<br/>people without an ended offer first]
+    Sized -->|"No"| FIFO[Head of the turn order<br/>batch_size]
     CutoffBatch --> Bulk[bulk_create offers]
     OpenBatch --> Bulk
     Lottery --> Bulk
@@ -223,7 +223,24 @@ flowchart TD
 
 At the start of each run, a PENDING offer of a person who can no longer attend becomes EXPIRED, so it holds no seat. A person whose membership or invitation ended stays in the queue and can be selected again later. The entry of a person who is BANNED or hard-blacklisted is deleted. When nobody in the queue can attend, the result is `no_eligible_users` and the free seats are open to everybody. The number of queries does not depend on the length of the queue. Only the deletion of an entry adds one query for each deleted entry; there is nothing to delete when the step after the ban ran. The filter does not apply the fuzzy name match, the profile and the questionnaires.
 
-The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter.
+The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter. "Full" means `effective_capacity`, the lower of the event maximum and the venue capacity. An event without any maximum sends no such notice.
+
+### Turn order
+
+`events.utils.waitlist.in_turn_order(entries, event)` sorts the queue, so everybody gets a turn:
+
+1. People without an ended offer for this event come first, by join date.
+2. The others follow, by the time their last offer ended, oldest first. The turn rotates.
+3. When the times are equal, the join date decides.
+
+An ended offer is an EXPIRED one, and its time is `expires_at`. A CLAIMED offer does not count.
+
+- An offer that Revel withdrew because the person could no longer attend also counts as ended. The same applies to an offer that ended because the person left the waitlist. The model does not record the difference.
+- An offer that ended early keeps its later `expires_at`. So the person comes after the people whose offer ran out.
+- The lottery draws from the first group, and fills the rest of the batch from the second group.
+- The cutoff batch goes to everybody at once, so the order has no effect there.
+
+`waitlist_position` (`turn_position` in the same module) follows this order. A lottery has no order, so there it is the place by join date. The waitlist page of the organizer and the Django admin list the entries by join date.
 
 ### After a ban
 
@@ -240,7 +257,7 @@ A ban also ends the person's "yes" on RSVP events that have not started. The tas
 ### Key invariants
 
 - **Disabled / no-spots short-circuit** before any selection work. Cheap idempotent re-runs are free.
-- **Excludes users with a PENDING or REVOKED offer for this event** (one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user at the front of the FIFO queue would immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must explicitly reactivate the offer or manually issue a new one. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle and they should rotate back into selection.
+- **Excludes users with a PENDING or REVOKED offer for this event** (one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user could immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must explicitly reactivate the offer or manually issue a new one. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle, and they rotate back into selection after the people who had no turn yet.
 - **Cutoff branch** is one-shot. The second call after cutoff returns `cutoff_already_processed` and lets `AvailabilityGate` take over for the rest of the event lifetime. Cutoff offers expire at **`event.start`**, not at `now + window`.
 - **Notifications fire on `transaction.on_commit`** to avoid sending offers for a rolled-back batch.
 
@@ -414,7 +431,7 @@ No new values. When a user holds an active offer, `AvailabilityGate` lets them t
 |---|---|
 | `pending_offers_count` | `AvailabilityGate` returns full — total non-cutoff PENDING offers (excluding user's own) |
 | `next_batch_at` | Earliest non-cutoff PENDING `expires_at`, resolved into user's timezone |
-| `waitlist_position` | User is on the waitlist (1-based FIFO position) |
+| `waitlist_position` | User is on the waitlist (1-based place in the [turn order](#turn-order)) |
 | `active_offer_expires_at` | User holds their own PENDING unexpired offer; populated even on `allowed=True` responses so the frontend can render the countdown |
 
 ### `Event` schema (`events/schema/event.py`)
