@@ -8,8 +8,8 @@ Owns the side-effecting workflows for creating and editing an event:
   occurrences as ``is_modified`` when a real field change occurs, and
   triggers waitlist side effects on capacity / waitlist-open transitions.
 - ``update_status``: applies a status transition and dispatches the
-  matching waitlist side effects (revoke pending offers on CANCELLED,
-  re-process waitlist on un-cancel).
+  matching waitlist side effects (end pending offers on CANCELLED,
+  re-process the waitlist when the event becomes OPEN).
 - ``update_slug``: enforces per-organization slug uniqueness and persists
   the new slug.
 - ``upload_event_image`` / ``delete_event_image``: change the logo or cover art under the event lock.
@@ -203,7 +203,7 @@ def update_event(
         modified.
       * If ``effective_capacity`` grew, enqueues a waitlist processing
         pass — newly available seats may unblock waitlisted users.
-      * If ``waitlist_open`` flipped True → False, revokes all pending
+      * If ``waitlist_open`` flipped True → False, ends all pending
         offers — those users would otherwise see ghost offers for a
         closed waitlist.
 

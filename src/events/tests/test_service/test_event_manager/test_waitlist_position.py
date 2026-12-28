@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
-from events.models import Event, EventRSVP, EventWaitList, WaitlistOffer
+from events.models import Event, EventInvitation, EventRSVP, EventWaitList, WaitlistOffer
 from events.service.event_manager.service import EligibilityService
 from events.utils.waitlist import in_turn_order, turn_position
 
@@ -118,6 +118,17 @@ def test_no_position_without_an_entry(full_event: Event, revel_user_factory: Rev
     _ended_offer(full_event, outsider, timezone.now() - dt.timedelta(hours=1))
 
     assert turn_position(full_event, outsider) is None
+
+
+def test_a_person_who_cannot_attend_does_not_count(full_event: Event, revel_user_factory: RevelUserFactory) -> None:
+    """On a private event a person without an invitation is not ahead of an invited one."""
+    Event.objects.filter(pk=full_event.pk).update(event_type=Event.EventType.PRIVATE)
+    uninvited, invited = revel_user_factory(), revel_user_factory()
+    for number, user in enumerate((uninvited, invited)):
+        _join(full_event, user, number)
+    EventInvitation.objects.create(event=full_event, user=invited)
+
+    assert _shown_position(full_event, invited) == 1
 
 
 @pytest.mark.parametrize("ended", [True, False], ids=["had-an-offer", "fresh"])

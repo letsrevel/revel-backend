@@ -71,7 +71,7 @@ def next_in_turn(event: "Event") -> "QuerySet[EventWaitList]":
     """The entries that can get the next offer, in turn order.
 
     Leaves out people who cannot attend, people who hold a PENDING offer, and people whose offer the organizer
-    revoked: only a reactivated or a manual offer brings those back. An EXPIRED offer keeps a person in.
+    revoked, until the organizer reactivates that offer. An EXPIRED offer keeps a person in.
     """
     from events.models import EventWaitList, WaitlistOffer
 

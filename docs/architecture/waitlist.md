@@ -22,8 +22,8 @@ Events keep this behavior whenever `waitlist_time_window IS NULL`. Migration `00
 When `waitlist_time_window` is set, the system layers an **offer model** on top of the queue:
 
 1. A capacity-freeing event (cancellation, refund, RSVP change, settings update) calls `enqueue_waitlist_processing(event_id)`.
-   For a `CANCELLED` event the run removes shut-out people and then stops (`disabled`) before any offer, and no automatic "spot available" notification
-   goes out. Offers that staff create or reactivate by hand are not checked.
+   For an event that is not `OPEN` or has ended, the run removes shut-out people and then stops (`disabled`) before any offer. For a `CANCELLED` event no
+   automatic "spot available" notification goes out. Offers that staff create or reactivate by hand are not checked.
 2. The Celery task `events.process_waitlist_for_event` locks the event row, computes available capacity (accounting for pending offers), and either creates a fresh batch of `WaitlistOffer` rows or returns a no-op.
 3. Each offer holder receives a `WAITLIST_SPOT_AVAILABLE` notification with an expiry deadline.
 4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool. On a ticketed event, the offer keeps one place for one ticket, also when the event maximum is reached.
@@ -237,9 +237,9 @@ The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free 
 An ended offer is an EXPIRED one, and its time is `expires_at`. A CLAIMED offer does not count.
 
 - Every offer that ended unused counts, also when it was not the person's choice: the person left or said "no", could no longer attend for a time, the event was cancelled, or the waitlist was closed. The model does not record the difference. So after an un-cancel these people come behind the people without an ended offer.
-- An offer that the organizer revoked is REVOKED. It keeps the person out until the organizer reactivates it or makes a new one. Offers that a cancel, a close or a deleted entry set to REVOKED before #2039 stay REVOKED: they look the same as a revoke by the organizer.
+- An offer that the organizer revoked is REVOKED. It keeps the person out of the automatic offers until the organizer reactivates it. A new manual offer is one more offer, but it does not end the block. The person also gets no free place notice while Revel makes offers. Offers that a cancel, a close or a deleted entry set to REVOKED before #2039 stay REVOKED: they look the same as a revoke by the organizer.
 - An offer that ends early gets the time at which it ended as `expires_at` (`waitlist_service.end_offers`).
-- There are no offers while the event is not OPEN or after it has ended, because nobody could use them. When the event opens, `update_status` enqueues a run.
+- Revel makes no new offers while the event is not OPEN or after it has ended, because nobody could use them. An offer that already runs when the event is closed or set back to draft keeps running, and counts as ended when its time is over. When the event opens, `update_status` enqueues a run.
 - The lottery draws from the first group, and fills the rest of the batch from the second group.
 - The cutoff batch goes to everybody at once, so the order has no effect there.
 
@@ -260,7 +260,7 @@ A ban also ends the person's "yes" on RSVP events that have not started. The tas
 ### Key invariants
 
 - **Disabled / no-spots short-circuit** before any selection work. Cheap idempotent re-runs are free.
-- **Excludes users with a PENDING or REVOKED offer for this event** (`next_in_turn`, one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user could immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must explicitly reactivate the offer or manually issue a new one. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle, and they rotate back into selection after the people who had no turn yet.
+- **Excludes users with a PENDING or REVOKED offer for this event** (`next_in_turn`, one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user could immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must reactivate that offer. A new manual offer does not end the block. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle, and they rotate back into selection after the people who had no turn yet.
 - **Cutoff branch** is one-shot. The second call after cutoff returns `cutoff_already_processed` and lets `AvailabilityGate` take over for the rest of the event lifetime. Cutoff offers expire at **`event.start`**, not at `now + window`.
 - **Notifications fire on `transaction.on_commit`** to avoid sending offers for a rolled-back batch.
 
@@ -391,7 +391,7 @@ Templates live under `notifications/templates/notifications/{email,in_app,telegr
 | `PATCH` | `/waitlist-settings` | `manage_event` | Updates waitlist config. `waitlist_open: True → False` ends pending offers. |
 | `GET` | `/waitlist-offers` | `invite_to_event` | Paginated `WaitlistOfferSchema`, filterable by status |
 | `POST` | `/waitlist-offers` | `manage_event` | Manually create an offer for an existing `EventWaitList` entry. `expires_at` defaults to `now + event.waitlist_time_window`; when the global window is unset, the payload **must** provide an explicit `expires_at` (otherwise 400). |
-| `POST` | `/waitlist-offers/{offer_id}/revoke` | `manage_event` | Flip a PENDING offer to REVOKED and enqueue the next batch. The revoked user is soft-skipped from future auto-processing until reactivated or manually re-offered. |
+| `POST` | `/waitlist-offers/{offer_id}/revoke` | `manage_event` | Flip a PENDING offer to REVOKED and enqueue the next batch. The revoked user is soft-skipped from future auto-processing until the offer is reactivated. |
 | `POST` | `/waitlist-offers/{offer_id}/reactivate` | `manage_event` | Reopen an EXPIRED or REVOKED offer (capacity-checked). Same `expires_at` precedence as manual create. |
 
 ### Capacity-aware admin overrides
