@@ -58,7 +58,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 - **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event whose outside sale was stopped (#2032).
   - The 15-minute job can write these codes soon after the deploy.
-  - After a restore, the older release can put a stopped listing on sale again at its next push. Check the live listings before you start it.
+  - After a restore, the older release can put a stopped listing on sale again at its next push.
+  - So check the live listings before you start the older release.
 
 ## [3.35.0] - 2026-12-27
 
