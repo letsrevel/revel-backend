@@ -7,10 +7,13 @@ Ticket-related tests remain in test_waitlist_signals.py.
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import RevelUser
-from events.models import Event, EventRSVP, EventWaitList, Ticket, TicketTier
+from events.models import Event, EventRSVP, EventWaitList, Ticket, TicketTier, Venue
 from notifications.enums import NotificationType
+from notifications.signals.waitlist import _check_and_notify_waitlist
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -540,3 +543,84 @@ class TestWaitlistNotificationEdgeCases:
             assert context["event_name"] == public_event.name
             assert context["organization_id"] == str(public_event.organization_id)
             assert context["spots_available"] == 1
+
+
+# ===== Venue capacity =====
+
+
+def _limit(event: Event, max_attendees: int, venue_capacity: int | None, *, tickets: bool) -> None:
+    """Set the two limits and open the waitlist."""
+    event.requires_ticket = tickets
+    event.max_attendees = max_attendees
+    event.waitlist_open = True
+    if venue_capacity is not None:
+        event.venue = Venue.objects.create(organization=event.organization, name="Hall", capacity=venue_capacity)
+    event.save()
+
+
+def _take_places(event: Event, people: list[RevelUser]) -> list[Ticket] | list[EventRSVP]:
+    if not event.requires_ticket:
+        return [EventRSVP.objects.create(event=event, user=user, status=EventRSVP.RsvpStatus.YES) for user in people]
+    tier = TicketTier.objects.create(event=event, name="Free", price=0, payment_method=TicketTier.PaymentMethod.FREE)
+    return [
+        Ticket.objects.create(guest_name="Guest", event=event, user=user, tier=tier, status=Ticket.TicketStatus.ACTIVE)
+        for user in people
+    ]
+
+
+def _free(place: Ticket | EventRSVP, path: str) -> None:
+    """Give the place back: by a change of status, or by deleting the row."""
+    if path == "delete":
+        place.delete()
+        return
+    place.status = Ticket.TicketStatus.CANCELLED if isinstance(place, Ticket) else EventRSVP.RsvpStatus.NO
+    place.save()
+
+
+@pytest.mark.parametrize("path", ["status", "delete"])
+@pytest.mark.parametrize("tickets", [False, True], ids=["rsvp", "ticket"])
+@pytest.mark.parametrize(
+    ("max_attendees", "venue_capacity", "told"),
+    [(0, 2, True), (5, 2, True), (2, 5, True), (0, 0, False), (0, None, False)],
+    ids=["venue-only", "venue-lower", "event-lower", "venue-without-capacity", "no-venue"],
+)
+def test_free_place_notice_uses_the_effective_capacity(
+    public_event: Event,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    regular_user: RevelUser,
+    max_attendees: int,
+    venue_capacity: int | None,
+    told: bool,
+    tickets: bool,
+    path: str,
+) -> None:
+    """A place that becomes free below the lower limit is announced; without a limit nothing is."""
+    _limit(public_event, max_attendees, venue_capacity, tickets=tickets)
+    first, _second = _take_places(public_event, [member_user, nonmember_user])
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+
+    with patch("notifications.signals.waitlist.notification_requested.send") as send:
+        _free(first, path)
+
+    notices = [
+        (call.kwargs["user"], call.kwargs["context"]["spots_available"])
+        for call in send.call_args_list
+        if call.kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
+    ]
+    assert notices == ([(regular_user, 1)] if told else [])
+
+
+def test_the_venue_adds_no_query_to_the_capacity_check(public_event: Event) -> None:
+    """The venue is loaded together with the event."""
+
+    def measure() -> int:
+        with CaptureQueriesContext(connection) as queries:
+            _check_and_notify_waitlist(public_event.pk, old_count=0)
+        return len(queries)
+
+    _limit(public_event, 5, None, tickets=False)
+    without_venue = measure()
+    _limit(public_event, 5, 5, tickets=False)
+
+    assert measure() == without_venue

@@ -23,6 +23,7 @@ from api.tests.helpers.access import (
     join_waitlist,
     places,
     rsvp,
+    run_job,
     status_of,
 )
 from api.tests.helpers.organizer import Organizer
@@ -35,6 +36,7 @@ from events.models import (
     Payment,
     Ticket,
     TicketTier,
+    Venue,
     WaitlistOffer,
 )
 from events.tests.cart_helpers import to_cart
@@ -655,3 +657,44 @@ def test_a106_staff_offer_a_place_only_to_a_person_who_can_attend(organizer: Org
 
     assert_accepted(offer(member))
     assert _offered(event) == {member.pk}
+
+
+# ---- the turn on the waitlist and the free place notice ----
+
+
+def test_an_unused_offer_goes_to_the_next_person(organizer: Organizer) -> None:
+    """The first person lets the offer end. The second person gets the next one."""
+    event = organizer.event(max_attendees=1)
+    holder, first, second = person("holder"), person("first"), person("second")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event)
+    for waiter in (first, second):
+        assert_accepted(join_waitlist(waiter, event))
+    assert_accepted(rsvp(holder, event, "no"))
+    offers = WaitlistOffer.objects.filter(event=event)
+    assert offers.get().user == first
+
+    offers.update(expires_at=timezone.now() - timedelta(minutes=1))
+    run_job("events.expire_waitlist_offers")
+
+    assert offers.get(status=WaitlistOffer.WaitlistOfferStatus.PENDING).user == second
+
+
+@pytest.mark.parametrize("limit", ["event_maximum", "venue_capacity"])
+def test_the_waitlist_is_told_about_a_free_place(organizer: Organizer, limit: str) -> None:
+    """Without a time window, the notice goes out whatever limit made the event full."""
+    event = organizer.event(max_attendees=1 if limit == "event_maximum" else 0)
+    if limit == "venue_capacity":
+        hall = organizer.hall(0)
+        Venue.objects.filter(pk=hall.venue_id).update(capacity=1)
+        _move(event, venue_id=hall.venue_id)
+        event.refresh_from_db()
+    holder, waiter = person("holder"), person("waiter")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event, waitlist_time_window=None)
+    assert_accepted(join_waitlist(waiter, event))
+
+    assert_accepted(rsvp(holder, event, "no"))
+
+    notices = Notification.objects.filter(user=waiter, notification_type=NotificationType.WAITLIST_SPOT_AVAILABLE)
+    assert notices.count() == 1

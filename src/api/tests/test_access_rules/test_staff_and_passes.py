@@ -22,6 +22,7 @@ from api.tests.helpers.access import (
     submit,
 )
 from api.tests.helpers.organizer import Organizer
+from api.tests.helpers.telegram import link_telegram, press
 from api.tests.helpers.viewers import person, staff_with
 from events.models import (
     Event,
@@ -146,6 +147,89 @@ def test_a53_nobody_buys_for_a_cancelled_event(organizer: Organizer, role: str) 
 
     assert_accepted(buy(actor, running_tier))
     assert_active_tickets(actor, running)
+
+
+# ---- owner and staff answer for themselves ----
+
+_STOPPED_REASON = {
+    "cancelled": ("event_is_not_open", "wait_for_event_to_open"),
+    "finished": ("event_has_finished", None),
+}
+
+
+@_ROLES
+@_NOT_RUNNING
+def test_owner_and_staff_cannot_say_yes_for_a_stopped_event(organizer: Organizer, role: str, state: str) -> None:
+    """The owner and staff get the same answer as other people on a cancelled or finished event."""
+    event, actor, stranger = organizer.event(), _actor(organizer, role), person("stranger")
+    _stop(organizer, event, state)
+    other = assert_refused(rsvp(stranger, event), *_STOPPED_REASON[state])
+
+    body = assert_refused(rsvp(actor, event), *_STOPPED_REASON[state])
+
+    assert (body["reason"], body["reason_code"]) == (other["reason"], other["reason_code"])
+    assert_no_place(actor, event)
+
+
+@_ROLES
+@_NOT_RUNNING
+@pytest.mark.parametrize("answer", ["no", "maybe"])
+def test_owner_and_staff_can_say_no_or_maybe_for_a_stopped_event(
+    organizer: Organizer, role: str, state: str, answer: t.Literal["no", "maybe"]
+) -> None:
+    """An answer that takes no place is saved."""
+    event, actor = organizer.event(), _actor(organizer, role)
+    _stop(organizer, event, state)
+
+    assert_accepted(rsvp(actor, event, answer))
+
+    assert EventRSVP.objects.get(event=event, user=actor).status == answer
+
+
+@_ROLES
+@_NOT_RUNNING
+def test_owner_and_staff_keep_a_yes_from_before_the_stop(organizer: Organizer, role: str, state: str) -> None:
+    """A yes that was given before the stop can be sent again and changed to no."""
+    event, actor = organizer.event(), _actor(organizer, role)
+    assert_accepted(rsvp(actor, event))
+    _stop(organizer, event, state)
+
+    assert_accepted(rsvp(actor, event))
+    assert places(actor, event) == (0, 1)
+    assert_accepted(rsvp(actor, event, "no"))
+    assert_no_place(actor, event)
+
+
+@_ROLES
+@pytest.mark.parametrize("state", ["draft", "closed"])
+def test_owner_and_staff_can_say_yes_for_a_draft_or_closed_event(organizer: Organizer, role: str, state: str) -> None:
+    """The owner and staff can say yes before an event opens and after it closes."""
+    event = organizer.event(**({"status": "draft"} if state == "draft" else {}))
+    if state == "closed":
+        organizer.set_status(event, "closed")
+    actor = _actor(organizer, role)
+
+    assert_accepted(rsvp(actor, event))
+
+    assert places(actor, event) == (0, 1)
+
+
+@_ROLES
+@_NOT_RUNNING
+def test_telegram_refuses_a_yes_of_owner_and_staff_for_a_stopped_event(
+    organizer: Organizer, role: str, state: str
+) -> None:
+    """The bot shows owner and staff the same reason as other people get, and saves no place."""
+    event, actor, stranger = organizer.event(), _actor(organizer, role), person("stranger")
+    link_telegram(actor)
+    _stop(organizer, event, state)
+    other = assert_refused(rsvp(stranger, event), *_STOPPED_REASON[state])
+
+    replies = press(actor, f"rsvp:{event.pk}:yes")
+
+    assert len(replies) == 1
+    assert f"Reason: {other['reason']}" in replies[0]
+    assert_no_place(actor, event)
 
 
 # ---- the box office ----
