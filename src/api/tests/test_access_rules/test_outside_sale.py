@@ -218,6 +218,20 @@ def test_a_push_of_a_cancelled_event_never_shows_its_classes(
     assert on_sale == [False, False]
 
 
+def test_a_reopened_event_is_published_with_its_classes(organizer: Organizer, platform: FakeProvider) -> None:
+    """A push while the event is cancelled hides nothing on a listing that is not live yet."""
+    _connect(organizer, auto_sync=False)
+    event, _ = _ticketed(organizer)
+    assert _step(organizer, event, "push").status_code == 202
+    organizer.set_status(event, "cancelled")
+    assert _step(organizer, event, "push").status_code == 202
+    organizer.set_status(event, "open")
+
+    assert _step(organizer, event, "publish").status_code == 200
+
+    assert _on_sale(_listing(platform))
+
+
 @pytest.mark.parametrize("change", [{"is_open_ended": True}, {"requires_ticket": False}], ids=["no-end", "no-tickets"])
 def test_a_cancelled_event_that_cannot_be_pushed_stops_selling(
     organizer: Organizer, platform: FakeProvider, change: dict[str, bool]

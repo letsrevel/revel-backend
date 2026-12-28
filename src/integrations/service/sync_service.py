@@ -242,6 +242,8 @@ def push_link(link: EventLink) -> EventLink:
         event,
         remote_paused={tid: tl.remote_paused for tid, tl in existing_links.items()},
         remote_tier_ids={tid: tl.remote_id for tid, tl in existing_links.items()},
+        # This push cancels the listing. The classes are hidden first: the platform can refuse to cancel it.
+        hide_all=event.status == Event.EventStatus.CANCELLED and link.remote_status == EventLink.RemoteStatus.LIVE,
     )
     report = list(mapped.report)
     existed_before = bool(link.remote_id)
