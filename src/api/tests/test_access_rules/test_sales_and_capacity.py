@@ -698,7 +698,7 @@ def test_the_tier_list_and_the_checkout_agree_for_a_person_with_an_offer(
     event_fields: dict[str, t.Any] = {"max_attendees": 2 if group else 1}
     seats: list[str] = []
     if in_a_sector:
-        capacity = {"capacity": 1} if case.endswith("full-sector") or case == "full-sector" else {}
+        capacity = {"capacity": 1} if case.endswith("full-sector") else {}
         hall = organizer.hall(seats=3 if seated else 0, **capacity)
         seats = hall.seat_ids
         event_fields["venue_id"] = hall.venue_id
@@ -723,12 +723,12 @@ def test_the_tier_list_and_the_checkout_agree_for_a_person_with_an_offer(
         _move(event, max_tickets_per_user=1)
     if case == "tier-limit-reached":
         TicketTier.objects.filter(pk=tier.pk).update(max_tickets_per_user=1)
-    state: dict[str, t.Any] = {
+    offer_states: dict[str, dict[str, t.Any]] = {
         "expired": {"expires_at": timezone.now() - timedelta(minutes=1)},
         "revoked": {"status": WaitlistOffer.WaitlistOfferStatus.REVOKED},
         "cutoff": {"is_cutoff_batch": True},
-    }.get(case, {})
-    _offer(event, buyer, **state)
+    }
+    _offer(event, buyer, **offer_states.get(case, {}))
 
     listed = act(buyer, "GET", "tier_list", event_id=event.pk)
     assert listed.status_code == 200, listed.content
