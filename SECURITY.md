@@ -37,7 +37,7 @@ Every pull request and push runs through these gates (see `.github/workflows/`):
 | **Strict type checking** | `mypy --strict --extra-checks --warn-unreachable` | `test.yaml` | every push/PR |
 | **Lint & format** | `ruff` | `test.yaml` | every push/PR |
 | **Migration & i18n integrity** | `manage.py makemigrations --check`, i18n compile check | `test.yaml` | every push/PR |
-| **Test suite** | `pytest` with **90% branch-coverage gate** (4 shards) | `test.yaml` | every push/PR |
+| **Test suite** | `pytest` with **90% branch-coverage gate** | `test.yaml` | every push/PR |
 
 Type strictness and the coverage gate are part of our security posture: they
 keep the auth, permission, and payment paths from regressing silently.

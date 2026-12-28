@@ -94,7 +94,7 @@ jobs:
         run: |
           status=0
           timeout --signal=INT --kill-after=3m 50m uv run --no-sync pytest \
-            -n auto \
+            -n 2 \
             --tb=short \
             -m "not integration and not einvoice_conformance" \
             -W error::DeprecationWarning \
