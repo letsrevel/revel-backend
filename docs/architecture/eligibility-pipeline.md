@@ -288,7 +288,7 @@ The ticket counts as sold. Thus `quantity_sold` can be higher than `total_quanti
 - The list also sets it for the holder of a waitlist offer on a full event, on each sold-out tier on which the checkout still sells them one ticket (see below).
 - `GET /my-status` shows one remaining ticket on such a tier.
 
-**Waitlist offers.** A pending offer (not from the cutoff batch) keeps one place for one ticket. Its holder can buy one ticket when the event maximum is reached, also after an invitee bought over the maximum. The offer does not lift a tier quantity, a sector capacity or a limit for each person. It sells no group ticket. It works on a tier with seats, where the sector capacity does not apply.
+**Waitlist offers.** A pending offer (not from the cutoff batch) keeps one place for one ticket. Its holder can buy one ticket when the event maximum is reached, also after an invitee bought over the maximum. The offer does not lift a tier quantity, a sector capacity or a limit for each person. It sells no group ticket. It works on a tier with seats while the buyer can get a seat; the sector capacity does not apply there.
 
 !!! note "Two-phase capacity check"
     This gate performs a **preliminary** check using prefetched in-memory data (zero DB queries). The final authoritative capacity check happens in `EventManager._assert_capacity()` within a database transaction with row-level locking (`select_for_update`) to prevent race conditions. Both layers apply the same offer-aware arithmetic; see [Advanced Waitlist → Capacity & reservation semantics](waitlist.md#capacity-reservation-semantics).

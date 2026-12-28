@@ -12,7 +12,7 @@ The capacity of a sector always counts. Box office sales and series passes never
 
 A pending waitlist offer also keeps one place: its holder can buy one ticket although the event maximum is reached.
 It lifts nothing else: the tier quantity, the sector capacity and the limits for each person still count. Unlike the
-invitation, it also works on a tier with seats, and for a holder of a ticket.
+invitation, it also works on a tier with seats, while a seat is free, and for a holder of a ticket.
 
 The checkout, the eligibility gate, the user's event status and the public tier list all ask here.
 """
@@ -25,8 +25,10 @@ from django.db.models import Count
 from django.utils import timezone
 
 from accounts.models import RevelUser
-from events.models import Event, EventInvitation, EventToken, Ticket, TicketTier, VenueSector, WaitlistOffer
+from events.models import Event, EventInvitation, EventToken, Ticket, TicketTier, VenueSeat, VenueSector, WaitlistOffer
 from events.service import tier_eligibility
+from events.service.seating.pick import load_taken_seats
+from events.utils.tier_pricing import parse_price_map
 
 
 def tier_takes_waiver(tier: TicketTier) -> bool:
@@ -79,11 +81,41 @@ def _ids_with_room(event: Event, tiers: t.Iterable[TicketTier]) -> set[UUID]:
     return {tier.id for tier in covered if tier.sector_id not in full}
 
 
+def _seated_ids_with_a_seat(event: Event, user: RevelUser, tiers: t.Collection[TicketTier]) -> set[UUID]:
+    """The tiers with seats on which the checkout still finds one seat for the user. At most four queries.
+
+    A seat that the user holds counts as free. A tier with zone prices sells only the seats of its zones and, when
+    the buyer chooses the seat, the seats without a zone. An accessible seat counts, although a best-available buyer
+    must ask for it.
+    """
+    if not tiers:
+        return set()
+    zones_by_sector: dict[UUID, set[UUID | None]] = {}
+    free_seats = VenueSeat.objects.filter(sector_id__in={tier.sector_id for tier in tiers}, is_active=True).exclude(
+        pk__in=load_taken_seats(event, hold_owner_user=user).union()
+    )
+    for sector_id, zone_id in free_seats.order_by().values_list("sector_id", "default_price_category_id").distinct():
+        zones_by_sector.setdefault(sector_id, set()).add(zone_id)
+
+    found = set()
+    for tier in tiers:
+        best_available = tier.seat_assignment_mode == TicketTier.SeatAssignmentMode.BEST_AVAILABLE
+        if tier.sector_id is None or (best_available and event.venue_id is None):
+            continue
+        free_zones = zones_by_sector.get(tier.sector_id, set())
+        sold_zones: set[UUID | None] = set(parse_price_map(tier.category_prices))
+        if sold_zones:
+            free_zones = free_zones & (sold_zones if best_available else sold_zones | {None})
+        if free_zones:
+            found.add(tier.id)
+    return found
+
+
 def _offer_tier_ids(event: Event, user: RevelUser, tiers: t.Iterable[TicketTier]) -> set[UUID]:
     """The tiers of a full event on which the user's waitlist offer still buys one ticket.
 
     The checkout only skips the event maximum, for a cart of one ticket. So the tier needs its own stock, one
-    person per ticket, room within the user's limits and, without seats, room in its sector.
+    person per ticket, room within the user's limits and a free seat or, without seats, room in its sector.
     """
     single = [
         tier
@@ -103,8 +135,10 @@ def _offer_tier_ids(event: Event, user: RevelUser, tiers: t.Iterable[TicketTier]
     within = [
         tier for tier in single if tier.max_tickets_per_user is None or held.get(tier.id, 0) < tier.max_tickets_per_user
     ]
-    full = _full_sector_ids(event, [tier for tier in within if tier_takes_waiver(tier)])
-    return {tier.id for tier in within if not tier_takes_waiver(tier) or tier.sector_id not in full}
+    standing = [tier for tier in within if tier_takes_waiver(tier)]
+    full = _full_sector_ids(event, standing)
+    seated = [tier for tier in within if not tier_takes_waiver(tier)]
+    return {tier.id for tier in standing if tier.sector_id not in full} | _seated_ids_with_a_seat(event, user, seated)
 
 
 def waived_tier_ids(
