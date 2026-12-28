@@ -92,17 +92,18 @@ def end_yes_rsvps(organization_id: UUID, *, user_id: UUID | None = None, entry_i
 
 @transaction.atomic
 def _end_yes_rsvps_in(organization: Organization, targets: list[UUID], event_ids: tuple[UUID, ...]) -> int:
-    """Lock the events, then end the "yes" of the targets who are still banned."""
+    """Lock the events, then end the "yes" of the targets who are still banned, on those that have not started."""
     list(
         Event.objects.select_for_update(of=("self",), no_key=True)
         .filter(pk__in=event_ids)
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    # Read under the locks, in new statements: the ban can be lifted meanwhile.
+    # Read under the locks, in new statements: an event can start and the ban can be lifted meanwhile.
+    upcoming = Event.objects.filter(pk__in=event_ids, start__gt=timezone.now())
     banned = shut_out_user_ids(organization, targets)
     rsvps = list(
-        EventRSVP.objects.filter(event_id__in=event_ids, user_id__in=banned, status=EventRSVP.RsvpStatus.YES)
+        EventRSVP.objects.filter(event__in=upcoming, user_id__in=banned, status=EventRSVP.RsvpStatus.YES)
         .select_related("event__organization", "user")
         .order_by("event_id", "pk")
     )

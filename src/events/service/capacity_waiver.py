@@ -5,7 +5,8 @@ An invitation with ``overrides_max_attendees`` lets its holder buy one ticket al
 
 - the person holds no non-cancelled ticket for the event;
 - the cart is exactly one ticket;
-- the tier has no seat assignment and sells single tickets (``people_per_ticket == 1``).
+- the tier has no seat assignment and sells single tickets (``people_per_ticket == 1``);
+- neither the event nor the tier has a limit of 0 tickets for each person.
 
 The capacity of a sector always counts. Box office sales and series passes never get the extra ticket.
 
@@ -54,7 +55,9 @@ def holds_waitlist_offer(event: Event, user: RevelUser) -> bool:
 
 def _ids_with_room(event: Event, tiers: t.Iterable[TicketTier]) -> set[UUID]:
     """The tiers that take the extra ticket and whose sector is not full. At most two queries."""
-    covered = [tier for tier in tiers if tier_takes_waiver(tier)]
+    if event.max_tickets_per_user == 0:
+        return set()
+    covered = [tier for tier in tiers if tier_takes_waiver(tier) and tier.max_tickets_per_user != 0]
     sector_ids = {tier.sector_id for tier in covered if tier.sector_id}
     if not sector_ids:
         return {tier.id for tier in covered}

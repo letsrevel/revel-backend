@@ -147,7 +147,10 @@ class TicketTierSchema(ModelSchema):
     can_purchase: bool = True
     capacity_waived: bool = Field(
         default=False,
-        description="The tier or the event is sold out, but this viewer can still buy one ticket of this tier.",
+        description=(
+            "The tier or the event is sold out, but this viewer's invitation or invitation link still allows one "
+            "ticket of this tier. A waitlist offer does not set it."
+        ),
     )
     invoicing_available: bool = False
     refund_policy: RefundPolicySchema | None = None

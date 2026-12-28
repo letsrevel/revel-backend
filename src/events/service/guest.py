@@ -21,6 +21,7 @@ from accounts.models import RevelUser
 from accounts.service.account_erasure import lock_account_for_checkout
 from common.exception_logging import error_summary
 from common.keys import decode_jwt, signing_key, verification_keys
+from common.utils import on_commit_independent
 from events import models, schema
 from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, GuestEmailConfirmationRequired
 from events.service.event_manager import EventManager, UserIsIneligibleError, assert_event_takes_rsvps
@@ -340,14 +341,24 @@ def _guest_rsvp_response() -> schema.GuestActionResponseSchema:
 
 
 def _send_guest_rsvp_link(user: RevelUser, event: models.Event, answer: models.EventRSVP.RsvpStatus, note: str) -> None:
-    """Email the link that confirms a guest RSVP, after the commit."""
+    """Email the link that confirms a guest RSVP, after the commit.
+
+    The response to a "no" or "maybe" is the same for every address, and some get no email. So a mail queue
+    error is logged and does not change it.
+    """
     from events.tasks import send_guest_rsvp_confirmation
 
     # Create JWT token for confirmation (convert Status enum to string literal)
     answer_str = t.cast(t.Literal["yes", "no", "maybe"], answer.value)
     token = create_guest_rsvp_token(user, event.id, answer_str, note=note)
 
-    transaction.on_commit(lambda: send_guest_rsvp_confirmation.delay(user.email, token, event.name))
+    def send() -> None:
+        send_guest_rsvp_confirmation.delay(user.email, token, event.name)
+
+    if answer == models.EventRSVP.RsvpStatus.YES:
+        transaction.on_commit(send)
+    else:
+        on_commit_independent(send, "guest_rsvp_dispatch_failed", user_id=str(user.id), event_id=str(event.id))
 
 
 def handle_unreachable_guest_rsvp(

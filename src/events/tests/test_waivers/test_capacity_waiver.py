@@ -204,6 +204,35 @@ def test_a_sold_out_tier_of_an_event_with_room_is_offered_once(organizer: Organi
     assert status["remaining_tickets"] == _one_more(ticket.tier_id)
 
 
+@pytest.mark.parametrize("limited", ["event", "tier"])
+def test_a_personal_limit_of_zero_leaves_no_extra_ticket(organizer: Organizer, limited: str) -> None:
+    """The checkout refuses the ticket, so the list and the status do not offer it."""
+    tier = _full(organizer)
+    TicketTier.objects.filter(pk=tier.pk).update(max_tickets_per_user=0 if limited == "tier" else None)
+    Event.objects.filter(pk=tier.event_id).update(max_tickets_per_user=0 if limited == "event" else None)
+    buyer = _invited(organizer, tier.event)
+
+    assert _listed(buyer, tier.event) == {"Entry": (False, 0)}
+    assert status_of(buyer, tier.event)["allowed"] is False
+    assert buy(buyer, tier).status_code != 200
+
+
+def test_a_sector_that_changed_before_the_lock_is_checked(organizer: Organizer) -> None:
+    """The ticket goes to the sector of the locked tier, so that sector must have room."""
+    hall = organizer.hall(seats=0, capacity=1)
+    event = _event(organizer, venue_id=hall.venue_id)
+    full = organizer.tier(event, name="Full", venue_id=hall.venue_id, sector_id=hall.sector_id)
+    moved = organizer.tier(event, name="Moved")
+    _take(full)
+    as_read = TicketTier.objects.get(pk=moved.pk)
+    TicketTier.objects.filter(pk=moved.pk).update(venue_id=hall.venue_id, sector_id=hall.sector_id)
+
+    with pytest.raises(HttpError) as refusal:
+        BatchTicketService(event, as_read, person("ben")).create_batch(items=[TicketPurchaseItem(guest_name="Holder")])
+
+    assert (refusal.value.status_code, str(refusal.value)) == (429, "This sector is full.")
+
+
 def test_a_full_sector_is_not_waived(organizer: Organizer) -> None:
     hall = organizer.hall(seats=0, capacity=1)
     tier = _full(

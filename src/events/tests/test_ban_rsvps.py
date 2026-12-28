@@ -295,6 +295,34 @@ def test_a_ban_lifted_while_the_task_runs_changes_nothing(org: Organization) -> 
     assert _status(event, banned) == _YES
 
 
+@pytest.mark.parametrize(
+    ("change", "expected"), [({}, _NO), ({"start": timezone.now() - timedelta(hours=1)}, _YES)], ids=["same", "started"]
+)
+def test_an_event_that_starts_while_the_task_runs_keeps_the_yes(
+    org: Organization, change: dict[str, t.Any], expected: str
+) -> None:
+    """The event is upcoming when the task lists it, and has started when the task holds its lock."""
+    banned = _person("ana")
+    event, other = _event(org, "open"), _event(org, "other")
+    _answer(event, banned)
+    _answer(other, banned)
+    Blacklist.objects.bulk_create([Blacklist(organization=org, user=banned)])
+    real = ban_rsvps._end_yes_rsvps_in
+
+    def change_then_run(*args: t.Any) -> int:
+        Event.objects.filter(pk=event.pk).update(**change)
+        return real(*args)
+
+    with (
+        patch.object(ban_rsvps, "_end_yes_rsvps_in", side_effect=change_then_run),
+        patch.object(ban_rsvps, "enqueue_waitlist_processing") as waitlist,
+    ):
+        ban_rsvps.end_yes_rsvps(org.pk, user_id=banned.pk)
+
+    assert (_status(event, banned), _status(other, banned)) == (expected, _NO)
+    assert {c.args[0] for c in waitlist.call_args_list} == ({event.pk, other.pk} if expected == _NO else {other.pk})
+
+
 def test_staff_hear_of_it_once_and_the_banned_person_does_not(
     org: Organization, settings: t.Any, django_capture_on_commit_callbacks: Commits
 ) -> None:

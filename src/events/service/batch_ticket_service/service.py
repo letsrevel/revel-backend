@@ -465,7 +465,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
 
         # ...and each sector's (hard limit - cannot be overridden) against the summed
         # demand of every GA group that touches it.
-        self.assert_sector_capacities(self.groups)
+        self.assert_sector_capacities(locked_groups)  # the locked tier's sector gets the ticket
 
         # Resolve seats for every group in one cross-group pass (single PK-ordered
         # lock over the cart's USER_CHOICE seats — see seats.py).

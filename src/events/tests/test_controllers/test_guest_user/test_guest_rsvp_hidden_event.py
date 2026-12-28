@@ -159,6 +159,27 @@ def test_the_note_is_kept_only_when_the_event_accepts_notes(
     assert getattr(payload, "note") == ("I am ill" if accepts_notes else "")
 
 
+@pytest.mark.parametrize("reachable", [True, False], ids=["refused", "hidden"])
+def test_a_mail_queue_error_does_not_change_the_answer(
+    hidden_event: Event, public_event: Event, ask: t.Callable[..., t.Any], send_mail: Mock, reachable: bool
+) -> None:
+    """The mail of a person who said yes cannot be queued: the response is the one of every other request."""
+    event = public_event if reachable else hidden_event
+    if reachable:  # the request opens the event, and the rules refuse a guest
+        Event.objects.filter(pk=event.pk).update(event_type=Event.EventType.MEMBERS_ONLY)
+    _answered(_account(), event)
+    stranger = ask(event.pk, email="stranger@example.com")
+    send_mail.assert_not_called()
+    send_mail.side_effect = ConnectionError("no broker")
+
+    response = ask(event.pk)
+
+    send_mail.assert_called_once()
+    assert (response.status_code, response.content) == (stranger.status_code, stranger.content) and (
+        response.status_code == 200
+    )
+
+
 def test_a_yes_to_a_hidden_event_is_not_found(
     hidden_event: Event, ask: t.Callable[..., t.Any], send_mail: Mock
 ) -> None:
