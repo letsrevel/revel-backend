@@ -31,6 +31,7 @@ from events.models import (
     OrganizationStaff,
 )
 from events.service import day_membership_service, name_check
+from events.service.ban_rsvps import end_yes_rsvps_on_commit
 from events.service.blacklist_fuzzy import get_fuzzy_match_score
 from events.service.holder_visibility import is_known_holder
 from events.service.waitlist_service import clear_shut_out_from_waitlists_on_commit
@@ -67,6 +68,7 @@ def ban_existing_member(user: RevelUser, organization: Organization) -> None:
             .exclude(status=OrganizationMember.MembershipStatus.BANNED)
         ):
             member.status = OrganizationMember.MembershipStatus.BANNED
+            member.ban_follows_blacklist = True  # type: ignore[attr-defined]  # read by apply_member_ban
             member.save(update_fields=["status", "updated_at"])
             logger.info(
                 "blacklisted_user_membership_status_set_to_banned",
@@ -362,6 +364,9 @@ def _link_candidate_entry(
             raise HttpError(400, str(_("The existing entry for this email has a different phone number.")))
     Blacklist.objects.filter(pk=entry.pk).update(user=user, **fill)
     apply_blacklist_consequences(user, organization)
+    # A newly typed Telegram username or phone number can reach other people too.
+    new_identifiers = fill.keys() - {"reason"}
+    end_yes_rsvps_on_commit(organization.pk, **({"entry_id": entry.pk} if new_identifiers else {"user_id": user.pk}))
     entry.refresh_from_db()
     return entry
 
@@ -843,7 +848,7 @@ def is_email_hard_blacklisted(organization: Organization, email: str | None) -> 
 from events.utils.blacklist import get_hard_blacklisted_org_ids as get_hard_blacklisted_org_ids  # noqa: E402
 
 
-def _link_matching_entries(user: RevelUser, match: Q) -> int:
+def _link_matching_entries(user: RevelUser, match: Q, *, new_match: bool = True) -> int:
     """Link at most one matching unlinked entry per organization to ``user`` and apply the consequences.
 
     A user holds one linked entry per organization (``unique_blacklist_user_per_org``). In each organization
@@ -871,6 +876,7 @@ def _link_matching_entries(user: RevelUser, match: Q) -> int:
     Args:
         user: The user to link an entry for
         match: Filter that selects the entries that match the user's identifiers
+        new_match: False when the entries matched the user before this call. Then a "yes" to an RSVP event stays.
 
     Returns:
         Number of entries linked
@@ -901,12 +907,15 @@ def _link_matching_entries(user: RevelUser, match: Q) -> int:
 
     for org in organizations:
         apply_blacklist_consequences(user, org)
+    # Only a new link starts a ban for this account; the other matched organizations banned it before.
+    for organization_id in to_link if new_match else ():
+        end_yes_rsvps_on_commit(organization_id, user_id=user.pk)
 
     return linked_count
 
 
 @transaction.atomic
-def link_blacklist_entries_for_user(user: RevelUser) -> int:
+def link_blacklist_entries_for_user(user: RevelUser, *, new_match: bool = True) -> int:
     """Link unlinked blacklist entries to a user and apply consequences.
 
     Called after user registration and email verification to link
@@ -920,6 +929,7 @@ def link_blacklist_entries_for_user(user: RevelUser) -> int:
 
     Args:
         user: The user to link entries for
+        new_match: See :func:`_link_matching_entries`
 
     Returns:
         Number of entries linked
@@ -937,7 +947,7 @@ def link_blacklist_entries_for_user(user: RevelUser) -> int:
     if not q:
         return 0
 
-    return _link_matching_entries(user, q)
+    return _link_matching_entries(user, q, new_match=new_match)
 
 
 @transaction.atomic

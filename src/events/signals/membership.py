@@ -27,6 +27,7 @@ from events.service import (
     member_register_service,
     permission_snapshot,
 )
+from events.service.ban_rsvps import end_yes_rsvps_on_commit
 from events.service.blacklist_service import (
     apply_blacklist_consequences,
     check_user_hard_blacklisted,
@@ -191,13 +192,20 @@ def mirror_member_to_register(sender: type[OrganizationMember], instance: Organi
 
 @receiver(post_save, sender=OrganizationMember)
 def apply_member_ban(sender: type[OrganizationMember], instance: OrganizationMember, **kwargs: t.Any) -> None:
-    """A banned person loses their staff role, upcoming day memberships (#1320) and waitlist places."""
+    """A banned person loses their staff role, upcoming day memberships (#1320) and waitlist places.
+
+    A change to BANNED also ends their "yes" on upcoming RSVP events. A flip that follows a blacklist entry
+    does not: the entry hooks do that for the people of a new ban only.
+    """
     if kwargs.get("raw"):
         return
     if instance.status == OrganizationMember.MembershipStatus.BANNED:
         remove_staff_role_on_ban(instance.user_id, instance.organization)
         day_membership_service.revoke_upcoming_for_ban(instance.organization_id, instance.user_id)
         clear_shut_out_from_waitlists_on_commit(instance.organization)
+        was_banned = is_banned_status(getattr(instance, "_old_member_status", None))
+        if not was_banned and not getattr(instance, "ban_follows_blacklist", False):
+            end_yes_rsvps_on_commit(instance.organization_id, user_id=instance.user_id)
 
 
 @receiver(post_save, sender=OrganizationMember)
@@ -282,7 +290,7 @@ def handle_blacklist_user_linked(sender: type[Blacklist], instance: Blacklist, c
 
     When a blacklist entry has a user FK set on creation, we apply the blacklist consequences
     (see ``apply_blacklist_consequences``). An entry without one only clears the waitlists of the
-    people it matches.
+    people it matches. Every new entry ends the "yes" of the people it matches on upcoming RSVP events.
 
     Note: Auto-linking via `link_blacklist_entries_for_user` handles its own
     consequences since .update() doesn't trigger signals.
@@ -290,6 +298,7 @@ def handle_blacklist_user_linked(sender: type[Blacklist], instance: Blacklist, c
     # Only act on creation (updates via link_blacklist_entries_for_user handle their own consequences)
     if not created:
         return
+    end_yes_rsvps_on_commit(instance.organization_id, entry_id=instance.pk)
     if instance.user is None:
         # The entry can match people on a waitlist who are neither staff nor members.
         clear_shut_out_from_waitlists_on_commit(instance.organization)

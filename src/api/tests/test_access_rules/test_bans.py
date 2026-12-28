@@ -26,7 +26,6 @@ from api.tests.helpers.access import (
     places,
     rsvp,
 )
-from api.tests.helpers.gaps import expect_when_built, not_built_yet
 from api.tests.helpers.organizer import Hall, Organizer
 from api.tests.helpers.viewers import person
 from events.models import (
@@ -321,7 +320,6 @@ def test_a36_ban_moves_the_waitlist_offer_to_the_next_person(organizer: Organize
     assert places(second, event) == (0, 1)
 
 
-@not_built_yet
 @pytest.mark.parametrize("how", _BY_ENTRY)
 def test_a38_ban_ends_a_yes_and_the_place_goes_to_the_next_person(organizer: Organizer, how: str) -> None:
     """A ban ends the yes of a person on a full event, and the next person gets the place."""
@@ -333,10 +331,8 @@ def test_a38_ban_ends_a_yes_and_the_place_goes_to_the_next_person(organizer: Org
 
     _ban(organizer, banned, how)
 
-    expect_when_built(
-        places(banned, event) == (0, 0) and _has_offer(next_person, event),
-        "A ban ends the yes and the waitlist moves up.",
-    )
+    assert places(banned, event) == (0, 0)
+    assert _has_offer(next_person, event)
 
 
 @pytest.mark.parametrize("how", _BY_ENTRY)

@@ -141,10 +141,10 @@ class TestRecoverBlacklistLinks:
 
         from events.service.blacklist_service import link_blacklist_entries_for_user as real
 
-        def flaky(user: RevelUser) -> int:
+        def flaky(user: RevelUser, **kwargs: t.Any) -> int:
             if user.pk == bad.pk:
                 raise RuntimeError("boom")
-            return real(user)
+            return real(user, **kwargs)
 
         with patch(LINK, side_effect=flaky):
             result = recover_blacklist_links()
@@ -180,13 +180,13 @@ class TestRecoverBlacklistLinks:
 
         calls: dict[str, int] = {}
 
-        def wrapper(user_id: str) -> t.Any:
+        def wrapper(user_id: str, **kwargs: t.Any) -> t.Any:
             calls[str(user_id)] = calls.get(str(user_id), 0) + 1
             if sum(calls.values()) > 10:
                 raise _RunawaySweep  # a BaseException: the sweep's `except Exception` must not swallow it
             if str(user_id) == str(bad.pk):
                 raise RuntimeError("boom")
-            return real(user_id)
+            return real(user_id, **kwargs)
 
         with (
             patch("events.tasks.blacklist.RECOVERY_CHUNK_SIZE", 2),

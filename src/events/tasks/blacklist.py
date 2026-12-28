@@ -15,11 +15,15 @@ logger = structlog.get_logger(__name__)
 RECOVERY_CHUNK_SIZE = 500
 
 
-def link_after_verification(user_id: str) -> int:
+def link_after_verification(user_id: str, *, new_match: bool = True) -> int:
     """Link the blacklist entries that match an account, unless the account is gone, erased or being deleted.
 
     It locks the account row first (``FOR NO KEY UPDATE``, the order the account deletion uses), so an erasure
     that keeps the entries as unlinked entries cannot commit between this check and the link.
+
+    Args:
+        user_id: The account.
+        new_match: False when the entries matched the account before. Then a "yes" to an RSVP event stays.
 
     Returns:
         The number of entries linked.
@@ -32,7 +36,7 @@ def link_after_verification(user_id: str) -> int:
         )
         if user is None:
             return 0
-        linked_count = link_blacklist_entries_for_user(user)
+        linked_count = link_blacklist_entries_for_user(user, new_match=new_match)
         if linked_count:
             logger.info("blacklist_entries_linked", user_id=user_id, count=linked_count)
         return linked_count
@@ -112,7 +116,8 @@ def recover_blacklist_links() -> dict[str, int]:
             candidates += 1
             try:
                 # Each account loads fresh and re-checks under its row lock; one failure must not stop the sweep.
-                if link_after_verification(user_id):
+                # An entry ends the "yes" of the people it matches when it is added, so this link does not.
+                if link_after_verification(user_id, new_match=False):
                     linked += 1
             except Exception:  # a sweep: the per-account catch is deliberate, the next run retries it
                 logger.exception("blacklist_link_recovery_failed", user_id=user_id)
