@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.36.0] - 2026-12-28
+
 ### Added
 
 - The public ticket tier list has `capacity_waived` on each tier (#2032).
