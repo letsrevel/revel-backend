@@ -5,6 +5,15 @@ from mcp_server.tool import Tool
 
 PUBLIC_TOOLS: tuple[Tool, ...] = (
     read(
+        "explain_access_rules",
+        "Explain the access rules",
+        "Revel's rules on who can see an event, RSVP or get a ticket, in plain words. Pass `topic` to read the "
+        "rules of one topic. Without it, the tool lists the topics. The rules are general: they do not say whether "
+        "a certain person can attend.",
+        "access_rules",
+        anonymous=True,
+    ),
+    read(
         "get_public_event_by_slugs",
         "Get a public event by slugs",
         "Public detail of one event by `org_slug` and `event_slug`.",

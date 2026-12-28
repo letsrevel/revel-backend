@@ -17,6 +17,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "src/events/access_rules.md"
       - "mkdocs.yml"
       - "pyproject.toml"
       - "uv.lock"
@@ -26,6 +27,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "src/events/access_rules.md"
       - "mkdocs.yml"
       - "pyproject.toml"
       - "uv.lock"

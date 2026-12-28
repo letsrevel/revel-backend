@@ -15,6 +15,7 @@ from common.controllers import DistinctSearching
 from common.schema import ErrorDetail, ResponseMessage
 from common.throttling import WriteThrottle
 from events import filters, models, schema
+from events.service import access_rules as access_rules_service
 from events.service import event_service, stripe_service
 from events.service import guest as guest_service
 from events.service import invitations as invitation_service
@@ -76,6 +77,18 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         if order_by == "distance":
             return event_service.order_by_distance(self.user_location(), qs, "start", "id")
         return qs.order_by(order_by, "id")
+
+    @route.get("/access-rules", url_name="access_rules", response=list[schema.AccessRulesSchema], auth=None)
+    def access_rules(
+        self, topic: access_rules_service.AccessRuleTopic | None = None
+    ) -> list[access_rules_service.AccessRules]:
+        """Read, in plain words, who can see an event, RSVP or get a ticket.
+
+        With a topic, returns that topic with its text (Markdown, English only). Without a topic, lists the topics
+        and leaves `text` null. The text explains the rules for every event. It contains no data about an event or
+        a person.
+        """
+        return access_rules_service.get_access_rules(topic)
 
     @route.get("/calendar", url_name="calendar_events", response=list[schema.EventInListSchema])
     def calendar_events(
