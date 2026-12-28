@@ -763,6 +763,17 @@ def test_the_limit_of_one_tier_leaves_the_other_tier_to_the_holder_of_an_offer(o
     assert_accepted(buy(buyer, free, 1))
 
 
+def _price_one_zone(tier: TicketTier, seat: VenueSeat, place: str) -> str:
+    """Give the tier a price for one zone, and put the seat in that zone, in another one or in none."""
+    venue = seat.sector.venue
+    priced = PriceCategory.objects.create(venue=venue, name="Stalls", color="#aa0000")
+    other = PriceCategory.objects.create(venue=venue, name="Balcony", color="#00aa00")
+    zone = {"in-a-priced-zone": priced, "in-an-unpriced-zone": other, "in-no-zone": None}[place]
+    VenueSeat.objects.filter(pk=seat.pk).update(default_price_category=zone)
+    TicketTier.objects.filter(pk=tier.pk).update(category_prices={str(priced.pk): "0"})
+    return str(priced.pk)
+
+
 @pytest.mark.parametrize(
     ("mode", "last_seat", "sells"),
     [
@@ -822,13 +833,9 @@ def test_the_tier_list_and_the_checkout_agree_on_the_last_seat_for_a_person_with
             event=event, seat=last, user=owner, acquired_at=now, expires_at=now + timedelta(minutes=5)
         )
     elif last_seat.endswith("zone"):
-        priced = PriceCategory.objects.create(venue_id=hall.venue_id, name="Stalls", color="#aa0000")
-        other = PriceCategory.objects.create(venue_id=hall.venue_id, name="Balcony", color="#00aa00")
-        zone = {"in-a-priced-zone": priced, "in-an-unpriced-zone": other, "in-no-zone": None}[last_seat]
-        VenueSeat.objects.filter(pk=last.pk).update(default_price_category=zone)
-        TicketTier.objects.filter(pk=tier.pk).update(category_prices={str(priced.pk): "0"})
+        priced_zone = _price_one_zone(tier, last, last_seat)
         if mode == "best_available":
-            group["price_category_id"] = str(priced.pk)
+            group["price_category_id"] = priced_zone
     _offer(event, buyer)
 
     listed = act(buyer, "GET", "tier_list", event_id=event.pk)
