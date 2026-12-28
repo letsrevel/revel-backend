@@ -100,6 +100,20 @@ def _change_unnoticed(event: Event, **fields: t.Any) -> None:
     Event.objects.filter(pk=event.pk).update(**fields)
 
 
+def _change_during(
+    platform: FakeProvider, monkeypatch: pytest.MonkeyPatch, call: str, event: Event, **fields: t.Any
+) -> None:
+    """Change the event, without a signal, while the platform answers the next ``call``."""
+    real = getattr(platform, call)
+
+    def changed_meanwhile(*args: t.Any) -> t.Any:
+        monkeypatch.setattr(platform, call, real)
+        _change_unnoticed(event, **fields)
+        return real(*args)
+
+    monkeypatch.setattr(platform, call, changed_meanwhile)
+
+
 def _assert_stopped(platform: FakeProvider, event: Event, code: Code) -> None:
     assert not _on_sale(_listing(platform))
     assert _codes(event)[:2] == [code.value, Code.SALE_STOPPED.value]
@@ -822,14 +836,7 @@ def test_an_edit_during_a_platform_call_is_caught(
     assert _step(organizer, event, "push").status_code == 202
     if step != "publish":
         assert _step(organizer, event, "publish").status_code == 200
-    real = getattr(platform, call)
-
-    def edited_meanwhile(*args: t.Any) -> t.Any:
-        monkeypatch.setattr(platform, call, real)
-        _change_unnoticed(event, visibility="private")
-        return real(*args)
-
-    monkeypatch.setattr(platform, call, edited_meanwhile)
+    _change_during(platform, monkeypatch, call, event, visibility="private")
 
     assert _step(organizer, event, step).status_code in (200, 202)
 
@@ -846,14 +853,7 @@ def test_a_cancellation_during_a_platform_call_is_caught(
     assert _step(organizer, event, "push").status_code == 202
     if step == "resume":
         assert _step(organizer, event, "publish").status_code == 200
-    real = getattr(platform, call)
-
-    def cancelled_meanwhile(*args: t.Any) -> t.Any:
-        monkeypatch.setattr(platform, call, real)
-        _change_unnoticed(event, status=Event.EventStatus.CANCELLED)
-        return real(*args)
-
-    monkeypatch.setattr(platform, call, cancelled_meanwhile)
+    _change_during(platform, monkeypatch, call, event, status=Event.EventStatus.CANCELLED)
 
     assert _step(organizer, event, step).status_code == 200
 
@@ -871,14 +871,7 @@ def test_the_stop_after_a_request_waits_for_its_commit(
     if step == "resume":
         assert _step(organizer, event, "publish").status_code == 200
     call = "publish_event" if step == "publish" else _PAUSE
-    real = getattr(platform, call)
-
-    def edited_meanwhile(*args: t.Any) -> t.Any:
-        monkeypatch.setattr(platform, call, real)
-        _change_unnoticed(event, visibility="private")
-        return real(*args)
-
-    monkeypatch.setattr(platform, call, edited_meanwhile)
+    _change_during(platform, monkeypatch, call, event, visibility="private")
     event.refresh_from_db()
     platform.calls.clear()
 
@@ -902,14 +895,7 @@ def test_a_stop_reads_the_event_again_before_it_hides(
     event = _live_listing(organizer, platform, auto_sync=False)
     before = _codes(event)
     _change_unnoticed(event, status="closed")
-    real = platform.get_event
-
-    def reopened_meanwhile(*args: t.Any) -> t.Any:
-        if fits:
-            _change_unnoticed(event, status="open")
-        return real(*args)
-
-    monkeypatch.setattr(platform, "get_event", reopened_meanwhile)
+    _change_during(platform, monkeypatch, "get_event", event, status="open" if fits else "closed")
 
     run_job("integrations.stop_outside_sale", str(_link(event).pk))
 
