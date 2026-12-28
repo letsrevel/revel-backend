@@ -1,6 +1,7 @@
 """An event that was imported from an outside platform keeps its sale there when it is published in Revel."""
 
 import typing as t
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -8,6 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.test.client import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from api.tests.helpers.access import act, run_job
 from api.tests.helpers.organizer import Organizer
@@ -55,7 +57,7 @@ def _import(
     remote = RemoteEvent(
         name="Over there",
         start=begins,
-        end=begins.replace(year=begins.year + 1),
+        end=begins + timedelta(days=365),
         timezone="UTC",
         currency="EUR",
         listed=listed,
@@ -132,7 +134,7 @@ def test_an_imported_draft_is_not_public(
 
     def seen() -> dict[str, t.Any]:
         slugs = {"org_slug": organizer.slug, "event_slug": event.slug}
-        start = event.start
+        start = timezone.localtime(event.start)  # the calendar matches local dates
         return {
             "list": _names(viewer, "list_events"),
             "search": _names(viewer, "list_events", search="Over there"),
@@ -197,6 +199,7 @@ def test_a_ticket_type_that_the_import_paused_stays_on_sale_outside(
         door.save()
         door.sales_paused = False  # an old value in memory, which this save does not write
         door.save(update_fields=["quantity_sold"])
+        TicketTier.objects.get(event=event, name="Free").save()  # not paused: it says nothing about "Door"
     for step in ("push", "resume", "push"):
         _step(organizer, event, step)
         assert _hidden(platform) == _ON_SALE, step
@@ -282,13 +285,15 @@ def _codes(event: Event) -> list[str]:
     return [entry["code"] for entry in EventLink.objects.get(event=event).sync_report]
 
 
+@pytest.mark.parametrize("stripe", [True, False], ids=["stripe", "paused-by-import"])
 @pytest.mark.parametrize("sold", [0, 3], ids=["unsold", "sold"])
 @pytest.mark.parametrize("auto_sync", [True, False], ids=["auto", "manual"])
 def test_a_class_without_a_quantity_stays_on_sale_outside(
-    organizer: Organizer, platform: FakeProvider, auto_sync: bool, sold: int
+    organizer: Organizer, platform: FakeProvider, auto_sync: bool, sold: int, stripe: bool
 ) -> None:
     """A push leaves the class as the platform has it. The report still asks for a quantity."""
-    event, _ = _without_quantity(organizer, platform, sold=sold, auto_sync=auto_sync)
+    event, door = _without_quantity(organizer, platform, sold=sold, auto_sync=auto_sync, stripe=stripe)
+    assert door.sales_paused is not stripe
     (listing,) = platform.events.values()
     before = [c.model_copy(deep=True) for c in listing.ticket_classes if c.name == "Door"]
 

@@ -275,7 +275,13 @@ def map_event(
     )
     # Vote only among tiers that are otherwise listable: counting tiers that will be skipped for
     # another reason can elect a currency none of the survivors use, rejecting every tier.
-    listable = [tier for tier in tiers if _tier_skip_before_currency(tier, event) is None]
+    # A tier without a known capacity votes when its class is on the platform, because that class stays there.
+    listable = [
+        tier
+        for tier in tiers
+        if (skip := _tier_skip_before_currency(tier, event)) is None
+        or (skip[0] == IntegrationErrorCode.TIER_NO_CAPACITY and tier.id in remote_tier_ids)
+    ]
     currency = _majority_currency(listable or tiers)
     report: list[SyncReportEntry] = []
     mapped: list[MappedTier] = []
