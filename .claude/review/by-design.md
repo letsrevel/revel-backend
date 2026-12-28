@@ -332,7 +332,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: `docs/architecture/eligibility-pipeline.md` ("One ticket over the limit").
 
 ## A Revel draft neither stops nor starts an outside sale
-- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. To publish it with private visibility stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
+- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
 - boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled or screened by a questionnaire and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
 - reference: ADR-0017 (amendment 2026-12-28).
 

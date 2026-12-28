@@ -42,6 +42,10 @@ Release authors: a release that the previous release's code cannot run against n
   - Tickets stay, and the person gets no message.
   - People who are banned already keep their "yes".
   - Staff can still record a "yes" for a banned person.
+- An event that is imported from an outside platform gets its visibility from there: public when it is listed, unlisted when it is not (#2032).
+  - It was private before.
+  - It is still a draft, so nobody outside the staff sees it before it is published.
+  - The followers of the organization get the notice of a new event when a public one is published.
 - Only an event that is open to everybody can be on sale on an outside platform (#2032).
   - It must be a public event with public or unlisted visibility, not closed or cancelled, and without an admission questionnaire.
   - Revel stops the sale of a live listing that no longer fits, with auto-sync on or off, and tries again every 15 minutes if the platform refuses.
@@ -50,7 +54,7 @@ Release authors: a release that the previous release's code cannot run against n
   - When the platform refuses to cancel a listing, Revel stops its sale.
   - A draft does not stop the sale, and publish and resume accept it.
   - The push of a draft does not start a stopped sale again: the organizer resumes the listing or opens the event.
-  - An imported event that is published in Revel with private visibility stops its outside sale.
+  - When the organizer sets an imported event to private and publishes it, its outside sale stops.
   - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now.
   - Tickets that are sold outside stay.
 

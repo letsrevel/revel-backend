@@ -573,7 +573,7 @@ def _imported(organizer: Organizer, platform: FakeProvider) -> Event:
     platform.publish_event(token, created.remote_id)
     link = import_service.import_remote_event(PlatformConnection.objects.get(), created.remote_id)
     event = link.event
-    assert (event.status, event.visibility) == (Event.EventStatus.DRAFT, Event.Visibility.PRIVATE)
+    assert (event.status, event.visibility) == (Event.EventStatus.DRAFT, Event.Visibility.PUBLIC)
     return event
 
 
@@ -590,15 +590,6 @@ def test_an_imported_event_keeps_its_outside_sale(organizer: Organizer, platform
     assert _on_sale(_listing(platform))
     assert not any(call[0] == _PAUSE for call in platform.calls)
     assert _codes(event) == [Code.IMAGE_MISSING.value, Code.UNPUBLISH_REFUSED.value]
-
-
-def test_an_imported_event_that_opens_while_hidden_stops_selling(organizer: Organizer, platform: FakeProvider) -> None:
-    """Once the event is no draft, the rules apply to it."""
-    event = _imported(organizer, platform)
-
-    organizer.set_status(event, "open")
-
-    _assert_stopped(platform, event, Code.EVENT_HIDDEN)
 
 
 def test_a_private_draft_is_still_pushed_and_published(organizer: Organizer, platform: FakeProvider) -> None:

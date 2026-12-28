@@ -224,6 +224,8 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                     description=markdownify(sanitize_html(description_html)).strip() or None,
                     status=Event.EventStatus.DRAFT,
                     event_type=Event.EventType.PUBLIC,
+                    # Never the model default (private): publishing the draft would then stop the outside sale.
+                    visibility=Event.Visibility.PUBLIC if remote.listed else Event.Visibility.UNLISTED,
                     requires_ticket=True,
                     start=remote.start,
                     end=remote.end,
