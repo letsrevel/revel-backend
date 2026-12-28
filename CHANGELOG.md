@@ -9,6 +9,12 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- A page with all access rules in plain words: who can see an event, RSVP or get a ticket (#2036).
+  - The new public route `GET /events/access-rules` returns the same text by `topic`, and the list of topics without it.
+  - The new read-only MCP tool `explain_access_rules` gives this text to an AI assistant.
+
 ## [3.36.0] - 2026-12-28
 
 ### Added
@@ -18,9 +24,6 @@ Release authors: a release that the previous release's code cannot run against n
 - The staff list of membership requests has `similar_blacklist_entries` (`id` and `name`) on each pending request, and approval stays possible (#2032).
   - The items of this list now use the schema `OrganizationMembershipRequestAdminSchema`.
 - Member register entries have `name_check_pending`, which is true when the name in an unlinked entry is similar to a name on the blacklist (#2032).
-- A page with all access rules in plain words: who can see an event, RSVP or get a ticket (#2036).
-  - The new public route `GET /events/access-rules` returns the same text by `topic`, and the list of topics without it.
-  - The new read-only MCP tool `explain_access_rules` gives this text to an AI assistant.
 - Platform listing reports have the new codes `event_hidden`, `event_closed`, `event_cancelled`, `event_questionnaire`, `sale_stopped` and `sale_stop_failed` (#2032).
 
 ### Changed
