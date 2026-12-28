@@ -176,7 +176,7 @@ coverage.
 
 !!! info "CI Requirement"
 
-    The CI pipeline enforces **90%+ branch coverage** in a combined coverage gate job (`coverage combine` across the 4 test shards, then `coverage report --fail-under=90`). Any drop below this threshold
+    The CI pipeline enforces **90%+ branch coverage** in a combined coverage gate job (`coverage combine` across the 8 test shards, then `coverage report --fail-under=90`). Any drop below this threshold
     will cause the pipeline to fail. Local `make test` generates a coverage report but does **not** enforce
     the threshold. You will only see a failure in CI. Use `# pragma: no cover` sparingly and
     only for genuinely unreachable code paths.

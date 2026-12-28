@@ -39,12 +39,16 @@ The `make check` command runs nine checks in sequence:
 
 ### 2. Tests
 
-CI splits the unit suite into **4 shards** (`pytest-split`, balanced by the committed
+CI splits the unit suite into **8 shards** (`pytest-split`, balanced by the committed
 `.test_durations` file, refreshed weekly). Each shard runs
 `-m "not integration and not einvoice_conformance"` and uploads its coverage data. A separate
 **Combined coverage gate** job then runs `coverage combine` and
 `coverage report --fail-under=90` (branch coverage), so any drop below 90% fails the pipeline.
-No single shard enforces the threshold on its own.
+No single shard enforces the threshold on its own. The gate also fails when a shard fails, is
+cancelled or is skipped.
+
+Each shard runs 2 pytest-xdist workers (`-n auto`). Each worker grows to several GB, and 4
+workers exhaust the 16 GB runner. Measure memory before you raise the worker count.
 
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`

@@ -111,7 +111,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 20  # normal: 5–8 min; see `checks`
+    timeout-minutes: 20  # normal: 7–10 min; see `checks`
     env:
       DB_HOST: postgres
       REDIS_HOST: redis
@@ -164,12 +164,6 @@ jobs:
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: |
-          # TEMP(#2030): memory sampler, remove before review.
-          (while sleep 15; do
-            mem=$(awk '/^(MemTotal|MemAvailable|Shmem):/{printf "%s%d ", $1, $2/1024}' /proc/meminfo)
-            py=$(for f in /proc/[0-9]*/status; do awk '/^Name:/{n=$2} /^VmRSS:/{if (n ~ /python|pytest/) printf "%d\n", $2/1024}' "$f" 2>/dev/null; done | sort -rn | tr '\n' ',')
-            printf '\nMEM %s| py_rss=%s\n' "$mem" "$py"
-          done) &
           uv run pytest \
             -n auto \
             --splits ${{ strategy.job-total }} \
