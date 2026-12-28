@@ -2,6 +2,7 @@
 
 import datetime as dt
 import uuid
+from unittest import mock
 
 import pytest
 from django.utils import timezone
@@ -75,6 +76,24 @@ def test_an_ended_offer_keeps_its_real_end_time(
         assert before <= offer.expires_at <= timezone.now()
     else:
         assert offer.expires_at == end
+
+
+def test_an_offer_that_runs_out_while_the_person_leaves_keeps_its_end(
+    waitlist_event: Event, revel_user_factory: RevelUserFactory
+) -> None:
+    """The time passes the end of the offer between the query and the save."""
+    user = revel_user_factory()
+    EventWaitList.objects.create(event=waitlist_event, user=user)
+    start = timezone.now()
+    end = start + dt.timedelta(seconds=1)
+    offer = WaitlistOffer.objects.create(event=waitlist_event, user=user, expires_at=end, batch_id=uuid.uuid4())
+
+    with mock.patch("events.controllers.event_public.attendance.timezone") as clock:
+        clock.now.side_effect = [start, start + dt.timedelta(seconds=2)]
+        _end("leave", waitlist_event, user)
+
+    offer.refresh_from_db()
+    assert (offer.status, offer.expires_at) == (Status.EXPIRED, end)
 
 
 @pytest.mark.parametrize("state", ["draft", "closed", "cancelled", "finished"])
