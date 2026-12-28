@@ -81,10 +81,10 @@ An invitation never changes a ban or the name check.
 - Paused sales, sales dates and the limit for each person apply to every ticket checkout. They also apply when the owner or staff buy for themselves.
 - A person who said "yes" can change it to "no", also when the event is full or the deadline is over. A guest can do this also after the invitation link has ended.
 - The waitlist opens only when the event is full. A sold-out ticket type alone does not open it.
-- The organizer can set a time window for waitlist offers. Then Revel makes offers when places become free. An offer keeps one place for the person until it ends, and the others wait for their turn.
+- The organizer can set a time window for waitlist offers. Then Revel makes offers when places become free. An offer keeps one place for the person until it ends, and nobody else can take that place.
 - The people who joined the waitlist first get the offers. The organizer can set how many people get an offer at one time. With such a number, the organizer can also choose a lottery, and Revel draws the people.
 - After the cutoff date of the waitlist, everybody on it gets an offer the first time that a place is free. These offers keep no place, and Revel makes no more offers after them.
-- Without a time window, Revel makes no offers itself. When a person gives up a place on a full event, Revel tells the people on the waitlist. The place is not kept for them.
+- Without a time window, Revel makes no offers itself. When the event is full because it reached the maximum that the organizer set, and a person gives up a place, Revel tells the people on the waitlist. The place is not kept for them.
 - For an event with tickets, an offer that keeps a place stays good for one ticket when the organizer lowers the maximum later. So the event can end over its maximum by one ticket for each such offer.
 - The waitlist passes over a person who is banned, who lost a membership that the event needs, or who has no invitation to a private event.
 

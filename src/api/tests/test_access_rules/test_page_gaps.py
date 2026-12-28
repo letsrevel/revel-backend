@@ -412,6 +412,22 @@ def test_a_lottery_draws_the_person_who_gets_the_offer(
     assert list(winners) == [last.pk if drawn else first.pk]
 
 
+@pytest.mark.parametrize(("batch", "offers"), [(1, 1), (0, 2)])
+def test_the_organizer_sets_how_many_people_get_an_offer_at_one_time(
+    organizer: Organizer, batch: int, offers: int
+) -> None:
+    """Two places are free. Without a number there is one offer for each place."""
+    event = organizer.event(max_attendees=1)
+    assert_accepted(rsvp(person("holder"), event))
+    organizer.open_waitlist(event, waitlist_batch_size=batch)
+    for name in ("first", "second", "third"):
+        assert_accepted(join_waitlist(person(name), event))
+
+    organizer.do("PUT", "edit_event", {"max_attendees": 3}, event_id=event.pk)
+
+    assert WaitlistOffer.objects.filter(event=event).count() == offers
+
+
 def _season(organizer: Organizer) -> list[TicketTier]:
     series = organizer.series()
     events = [organizer.event(requires_ticket=True, event_series_id=str(series.pk)) for _ in range(3)]
@@ -458,7 +474,7 @@ def test_an_added_event_gives_no_ticket(organizer: Organizer, why: str) -> None:
     assert places(ana, added.event) == ((1, 0) if why == "similar_name" else (0, 0))
 
 
-@pytest.mark.parametrize("why", ["draft", "closed", "private", "members-only", "started", "open"])
+@pytest.mark.parametrize("why", ["draft", "closed", "private", "members-only", "no-tickets", "started", "open"])
 def test_which_events_can_be_added_to_a_pass(organizer: Organizer, why: str) -> None:
     """Only an open public event can be added. The holder gets its ticket when it has not started."""
     *covered, added = _season(organizer)
@@ -471,6 +487,7 @@ def test_which_events_can_be_added_to_a_pass(organizer: Organizer, why: str) -> 
         "closed": {"status": "closed"},
         "private": {"event_type": "private"},
         "members-only": {"event_type": "members-only"},
+        "no-tickets": {"requires_ticket": False},
         "started": {"start": timezone.now() - timedelta(minutes=5)},
         "open": {"status": "open"},
     }
