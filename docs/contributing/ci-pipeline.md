@@ -73,7 +73,7 @@ dependencies, make sure to run `uv sync` and commit the updated lockfile.
 | `publish.yaml` | GitHub release published | Builds and pushes the multi-arch image (amd64 + best-effort arm64) to GHCR |
 | `release-check.yaml` | PRs from a `release/vX.Y.Z` branch | `release-bump` job: fails a patch release that adds migrations since the previous tag |
 | `release.yaml` | Merge of a `release/vX.Y.Z` PR | Re-checks the bump level, then tags and creates the GitHub release |
-| `docs.yaml` | PRs and pushes touching `docs/**`, `mkdocs.yml`, `pyproject.toml`, `uv.lock`, `.python-version` or the workflow file | Builds the docs with `--strict` from the locked `docs` group in a read-only job; on `main`, a separate deploy job rsyncs the built site and installs no Python packages. |
+| `docs.yaml` | PRs and pushes touching `docs/**`, `src/events/access_rules.md`, `mkdocs.yml`, `pyproject.toml`, `uv.lock`, `.python-version` or the workflow file | Builds the docs with `--strict` from the locked `docs` group in a read-only job; on `main`, a separate deploy job rsyncs the built site and installs no Python packages. |
 
 ---
 

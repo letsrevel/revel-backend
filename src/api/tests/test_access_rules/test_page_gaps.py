@@ -2,6 +2,8 @@
 
 import typing as t
 from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -27,7 +29,9 @@ from api.tests.helpers.access import (
 from api.tests.helpers.http import mailed_token
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person, staff_with
-from events.models import Event, OrganizationMember, Ticket
+from events.models import Event, HeldSeriesPass, OrganizationMember, Ticket, TicketTier, WaitlistOffer
+from notifications.enums import NotificationType
+from notifications.models import Notification
 
 pytestmark = pytest.mark.django_db
 
@@ -115,6 +119,10 @@ def test_an_event_invitation_does_not_skip_the_name_check(organizer: Organizer, 
     member = person("member", first_name="Marlow", last_name="Quillfeather")
     other = person("other")
     organizer.add_member(member)
+    staff = staff_with(organizer.organization)
+    RevelUser.objects.filter(pk__in=[staff.pk, organizer.owner.pk]).update(
+        first_name="Marlow", last_name="Quillfeather"
+    )
     for each in (similar, member, other):
         if way == "personal":
             organizer.invite(event, each.email)
@@ -124,7 +132,8 @@ def test_an_event_invitation_does_not_skip_the_name_check(organizer: Organizer, 
     assert_refused(rsvp(similar, event), "verification_required", "request_whitelist")
     assert_no_place(similar, event)
 
-    for each in (member, other):
+    for each in (member, other, staff, organizer.owner):
+        each.refresh_from_db()
         assert_accepted(rsvp(each, event))
 
 
@@ -154,13 +163,13 @@ def test_no_membership_needed_does_not_open_a_tier_for_one_level(organizer: Orga
     level = organizer.membership_tier("Gold")
     event = organizer.event(requires_ticket=True, event_type="members-only")
     gold = organizer.tier(
-        event, name="Gold", purchasable_by="members", restricted_to_membership_tiers_ids=[str(level.pk)]
+        event, name="Gold", purchasable_by="invited_and_members", restricted_to_membership_tiers_ids=[str(level.pk)]
     )
     plain = organizer.tier(event, name="Plain")
     guest = person("ingrid")
     organizer.invite(event, guest.email, waives_membership_required=True)
 
-    assert buy(guest, gold).status_code == 403
+    assert_refused(buy(guest, gold), "membership_tier_required", "upgrade_membership")
     assert_no_place(guest, event)
 
     assert_accepted(buy(guest, plain))
@@ -254,6 +263,7 @@ def test_a_free_ticket_invitation_does_not_make_a_pass_free(organizer: Organizer
     assert_accepted(buy_pass(ana, priced))
     states = Ticket.objects.filter(user=ana).values_list("status", flat=True)
     assert set(states) == {Ticket.TicketStatus.PENDING}
+    assert HeldSeriesPass.objects.get(user=ana).price_paid == Decimal("40")
 
 
 # ---- register ----
@@ -276,3 +286,170 @@ def test_a_register_entry_does_not_link_an_account_that_is_verified_already(orga
     assert_accepted(act(None, "POST", "verify-email", {"token": mailed_token(rita.email)}))
 
     assert list(OrganizationMember.objects.values_list("user_id", flat=True)) == [rita.pk]
+
+
+# ---- who can open the page ----
+
+
+def _opens(user: RevelUser | None, event: Event) -> bool:
+    response = act(user, "GET", "get_event", event_id=event.pk)
+    assert response.status_code in (200, 404), response.content
+    return bool(response.status_code == 200)
+
+
+@pytest.mark.parametrize(
+    ("visibility", "stranger", "member"),
+    [
+        ("public", True, True),
+        ("unlisted", True, True),
+        ("members-only", False, True),
+        ("private", False, False),
+        ("staff-only", False, False),
+    ],
+)
+def test_the_visibility_says_who_opens_the_page(
+    organizer: Organizer, visibility: str, stranger: bool, member: bool
+) -> None:
+    """The event type is public each time: only the visibility decides."""
+    event = organizer.event(visibility=visibility)
+    active, paused, invited = person("active"), person("paused"), person("invited")
+    organizer.add_member(active)
+    organizer.add_member(paused)
+    organizer.set_member(paused, status="paused")
+    organizer.invite(event, invited.email)
+
+    assert _opens(None, event) is stranger
+    assert _opens(person("stranger"), event) is stranger
+    assert _opens(active, event) is member
+    assert _opens(paused, event) is member
+    for user in (invited, staff_with(organizer.organization), organizer.owner):
+        assert _opens(user, event)
+    listed = act(None, "GET", "list_events").json()["results"]
+    assert (str(event.pk) in [row["id"] for row in listed]) is (visibility == "public")
+
+
+def test_only_the_owner_and_staff_open_a_draft(organizer: Organizer) -> None:
+    """An invitation does not open a draft."""
+    event = organizer.event(status="draft")
+    invited = person("invited")
+    organizer.invite(event, invited.email)
+
+    assert not _opens(invited, event)
+    assert _opens(staff_with(organizer.organization), event)
+    assert _opens(organizer.owner, event)
+    organizer.set_status(event, "open")
+    assert _opens(invited, event)
+
+
+def test_a_yes_can_become_no_on_a_closed_event(organizer: Organizer) -> None:
+    """A closed event takes no new yes, but a person with a yes can give it back."""
+    event = organizer.event()
+    ana, late = person("ana"), person("late")
+    assert_accepted(rsvp(ana, event))
+    organizer.set_status(event, "closed")
+
+    assert rsvp(late, event).status_code == 400
+    assert_accepted(rsvp(ana, event, "no"))
+    assert_no_place(ana, event)
+
+
+def test_an_invitation_does_not_replace_the_full_profile(organizer: Organizer) -> None:
+    """Not even with every extra permission."""
+    gated, plain = organizer.event(requires_full_profile=True), organizer.event()
+    ana = person("ana")
+    waivers = {
+        "waives_questionnaire": True,
+        "waives_membership_required": True,
+        "waives_purchase": True,
+        "waives_rsvp_deadline": True,
+        "waives_apply_deadline": True,
+        "overrides_max_attendees": True,
+    }
+    for event in (gated, plain):
+        organizer.invite(event, ana.email, **waivers)
+
+    assert_refused(rsvp(ana, gated), "requires_full_profile", "complete_profile")
+    assert_no_place(ana, gated)
+    assert_accepted(rsvp(ana, plain))
+
+
+# ---- the waitlist without a time window, and passes ----
+
+
+def test_without_a_time_window_the_free_place_is_not_kept(organizer: Organizer) -> None:
+    """The people on the waitlist are told, there is no offer, and anybody can take the place."""
+    event = organizer.event(max_attendees=1)
+    holder, waiter, stranger = person("holder"), person("waiter"), person("stranger")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event, waitlist_time_window=None)
+    assert_accepted(join_waitlist(waiter, event))
+
+    assert_accepted(rsvp(holder, event, "no"))
+
+    assert not WaitlistOffer.objects.filter(event=event).exists()
+    notices = Notification.objects.filter(notification_type=NotificationType.WAITLIST_SPOT_AVAILABLE)
+    assert list(notices.values_list("user_id", flat=True)) == [waiter.pk]
+    assert_accepted(rsvp(stranger, event))
+
+
+@pytest.mark.parametrize("lottery", [True, False])
+def test_a_lottery_draws_the_person_who_gets_the_offer(organizer: Organizer, lottery: bool) -> None:
+    """Without the lottery the first person gets it. The draw is fixed to the last person here."""
+    event = organizer.event(max_attendees=1)
+    holder, first, last = person("holder"), person("first"), person("last")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event, waitlist_lottery_mode=lottery)
+    for waiter in (first, last):
+        assert_accepted(join_waitlist(waiter, event))
+
+    with patch("events.service.waitlist_service.random.sample", lambda pool, count: pool[-count:]):
+        assert_accepted(rsvp(holder, event, "no"))
+
+    winners = WaitlistOffer.objects.filter(event=event).values_list("user_id", flat=True)
+    assert list(winners) == [last.pk if lottery else first.pk]
+
+
+def _season(organizer: Organizer) -> list[TicketTier]:
+    series = organizer.series()
+    events = [organizer.event(requires_ticket=True, event_series_id=str(series.pk)) for _ in range(3)]
+    return [organizer.tier(event) for event in events]
+
+
+def test_a_pass_stays_on_sale_when_a_covered_ticket_type_is_paused(organizer: Organizer) -> None:
+    """The ticket cannot be bought on its own, and the pass gives it."""
+    *covered, _ = _season(organizer)
+    assert covered[0].event.event_series is not None
+    series_pass = organizer.series_pass(covered[0].event.event_series, covered)
+    TicketTier.objects.filter(pk=covered[0].pk).update(sales_paused=True)
+    ana = person("ana")
+
+    assert buy(ana, covered[0]).status_code == 400
+    assert_accepted(buy_pass(ana, series_pass))
+    assert_active_tickets(ana, covered[0].event)
+
+
+@pytest.mark.parametrize("why", ["type_full", "event_full", "similar_name"])
+def test_an_added_event_gives_no_ticket(organizer: Organizer, why: str) -> None:
+    """A full event or ticket type gives a holder no ticket, and neither does an open name check."""
+    *covered, added = _season(organizer)
+    assert added.event.event_series is not None
+    series_pass = organizer.series_pass(added.event.event_series, covered)
+    ana, ben = person("ana"), person("ben", first_name="Marlow", last_name="Quillfeather")
+    for holder in (ana, ben):
+        assert_accepted(buy_pass(holder, series_pass))
+    if why == "similar_name":
+        _ban_name(organizer)
+    else:
+        assert_accepted(buy(person("first"), added))
+        if why == "type_full":
+            TicketTier.objects.filter(pk=added.pk).update(total_quantity=1)
+        else:
+            Event.objects.filter(pk=added.event_id).update(max_attendees=1)
+
+    link = [{"event_id": str(added.event_id), "tier_id": str(added.pk)}]
+    organizer.do(
+        "POST", "add_series_pass_tier_links", link, series_id=series_pass.event_series_id, pass_id=series_pass.pk
+    )
+
+    assert_no_place(ben, added.event)
+    assert places(ana, added.event) == ((1, 0) if why == "similar_name" else (0, 0))
