@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from django.db.models import prefetch_related_objects
 from django.shortcuts import get_object_or_404
 from ninja_extra import route
 
@@ -11,7 +12,7 @@ from common.schema import ErrorDetail
 from common.throttling import MemberRegisterBulkInviteThrottle, UserDefaultThrottle, WriteThrottle
 from events import models, schema
 from events.controllers.permissions import OrganizationPermission
-from events.service import member_register_linking, member_register_reconciliation
+from events.service import member_register_linking, member_register_reconciliation, name_check
 
 from .base import OrganizationAdminBaseController
 
@@ -51,7 +52,9 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
     )
     def list_possible_duplicates(self, slug: str) -> list[member_register_reconciliation.PossibleDuplicate]:
         """Unlinked entries that may be the same person as a linked open entry (by email, name or collision claim)."""
-        return member_register_reconciliation.possible_duplicates(self.get_one(slug))
+        pairs = member_register_reconciliation.possible_duplicates(self.get_one(slug))
+        prefetch_related_objects([pair.unlinked for pair in pairs], name_check.entries_prefetch())
+        return pairs
 
     # Literal segments above must stay registered before the ``{record_id}`` routes below.
     @route.post(
@@ -125,4 +128,6 @@ class OrganizationAdminMemberRegisterLinkingController(OrganizationAdminBaseCont
             pk=request_id,
             organization=organization,
         )
-        return member_register_reconciliation.register_matches_for_request(membership_request)
+        matches = member_register_reconciliation.register_matches_for_request(membership_request)
+        prefetch_related_objects([match.record for match in matches], name_check.entries_prefetch())
+        return matches

@@ -2,6 +2,7 @@
 
 import html
 import re
+import typing as t
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
@@ -15,7 +16,7 @@ from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from common.sanitizers import render_markdown
-from events.models import Event, TicketTier
+from events.models import Event, OrganizationQuestionnaire, TicketTier
 from geo.models import City
 from integrations.enums import IntegrationErrorCode
 from integrations.providers.base import RemoteEvent, RemoteTicketClass, RemoteVenue
@@ -47,15 +48,55 @@ class MappedTier:
 
 @dataclass(frozen=True)
 class MappedEvent:
-    """The neutral event, its mappable tiers, and the sync report for skipped tiers."""
+    """The neutral event, its mappable tiers, and the sync report for skipped tiers.
+
+    ``no_capacity`` holds the tiers that are skipped only because Revel does not know their capacity, with the
+    answer of ``tier_hidden``. A push does not create, change or delete their class. It only shows or hides it.
+
+    ``has_listable`` is false when no tier can be listed and no class of ``no_capacity`` is on the platform. The
+    currency of ``remote`` then says nothing about the listing, so only a new listing takes it.
+    """
 
     remote: RemoteEvent
     tiers: list[MappedTier]
     report: list[SyncReportEntry]
+    no_capacity: dict[UUID, bool]
+    has_listable: bool
+
+
+def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
+    """Why an event that is no draft is not open to everybody, so an outside platform cannot sell it."""
+    if event.event_type != Event.EventType.PUBLIC:
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_PRIVATE, _("Only public events can be listed on external platforms.")
+        )
+    if event.status == Event.EventStatus.CLOSED:
+        return EventNotEligible(IntegrationErrorCode.EVENT_CLOSED, _("Closed events cannot be listed externally."))
+    if event.visibility not in Event.Visibility.publicly_accessible():
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_HIDDEN, _("Only public or unlisted events can be listed externally.")
+        )
+    if screened is None:
+        screened = (
+            OrganizationQuestionnaire.objects.screening(event=event.pk, series=event.event_series_id)
+            .filter(organization=event.organization_id)
+            .exists()
+        )
+    if screened:
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_QUESTIONNAIRE,
+            _("Events with an admission questionnaire cannot be listed externally."),
+        )
+    return None
 
 
 def check_eligible(event: Event) -> None:
-    """Raise ``EventNotEligible`` unless the event may be pushed."""
+    """Raise ``EventNotEligible`` unless the event may be pushed.
+
+    A draft or cancelled event is not checked for closed status, visibility or questionnaire. The push of a
+    draft with a live listing shows no ticket class that is hidden there, so it does not start a sale again.
+    The push of a cancelled event cancels the listing.
+    """
     if event.event_type != Event.EventType.PUBLIC:
         raise EventNotEligible(
             IntegrationErrorCode.EVENT_PRIVATE, _("Only public events can be listed on external platforms.")
@@ -68,6 +109,27 @@ def check_eligible(event: Event) -> None:
         raise EventNotEligible(
             IntegrationErrorCode.EVENT_NO_TICKETS, _("Only ticketed events can be listed externally.")
         )
+    if event.status in (Event.EventStatus.DRAFT, Event.EventStatus.CANCELLED):
+        return
+    if block := _access_block(event, None):
+        raise block
+
+
+def sale_block(event: Event, *, screened: bool | None = None) -> EventNotEligible | None:
+    """Why the event must not be on sale outside, or ``None``.
+
+    A draft never blocks: an imported event stays a draft while its sale runs on the platform. An event
+    without an end time or without tickets cannot be pushed, but that does not stop a running sale.
+
+    Args:
+        event: The event to check.
+        screened: Whether the event has an admission questionnaire, when the caller already knows.
+    """
+    if event.status == Event.EventStatus.DRAFT:
+        return None
+    if event.status == Event.EventStatus.CANCELLED:
+        return EventNotEligible(IntegrationErrorCode.EVENT_CANCELLED, _("The event is cancelled."))
+    return _access_block(event, screened)
 
 
 def event_timezone(event: Event) -> str:
@@ -128,17 +190,20 @@ def _venue(event: Event) -> RemoteVenue | None:
     )
 
 
-def tier_hidden(tier: TicketTier, remote_paused: bool) -> bool:
+def tier_hidden(tier: TicketTier, remote_paused: bool, *, paused_by_import: bool = False) -> bool:
     """Whether the remote ticket class must be hidden. The single source of this rule.
 
     Read by ``map_event`` on every push and by ``sync_service.set_remote_paused`` on resume, so
     clearing the organizer's remote pause can never un-hide a tier that is unlisted or locally
     ``sales_paused``, or has become limited to members, invitees or non-members (#1332).
+
+    ``paused_by_import`` (``TierLink.paused_by_import``) means that Revel cannot sell the tier, not that the
+    organizer stopped the sale. A pause by the delete of a membership tier still counts: the tier was restricted.
     """
     return (
         tier.visibility != TicketTier.Visibility.PUBLIC
         or tier.purchasable_by != TicketTier.PurchasableBy.PUBLIC
-        or tier.sales_paused
+        or (tier.sales_paused and (not paused_by_import or tier.paused_by_tier_delete))
         or remote_paused
     )
 
@@ -183,13 +248,14 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
 
 def _tier_skip(tier: TicketTier, event: Event, currency: str) -> tuple[IntegrationErrorCode, str] | None:
     skip = _tier_skip_before_currency(tier, event)
-    if skip is not None:
+    # The capacity comes last: ``MappedEvent.no_capacity`` needs the tiers that have no other reason.
+    if skip is not None and skip[0] != IntegrationErrorCode.TIER_NO_CAPACITY:
         return skip
     if tier.currency != currency:
         return IntegrationErrorCode.TIER_CURRENCY_MISMATCH, _(
             "The platform allows one currency per event; this tier uses another."
         )
-    return None
+    return skip
 
 
 def _majority_currency(tiers: list[TicketTier]) -> str:
@@ -200,21 +266,37 @@ def _majority_currency(tiers: list[TicketTier]) -> str:
     return next(tier.currency for tier in tiers if counts[tier.currency] == top)  # first tier wins ties
 
 
-def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids: dict[UUID, str]) -> MappedEvent:
+def map_event(
+    event: Event,
+    *,
+    remote_paused: dict[UUID, bool],
+    remote_tier_ids: dict[UUID, str],
+    paused_by_import: t.Collection[UUID] = (),
+) -> MappedEvent:
     """Build the neutral event and its mappable tiers; unmappable tiers become report entries."""
     tiers = list(
         event.ticket_tiers.prefetch_related("restricted_to_membership_tiers").order_by("display_order", "name")
     )
     # Vote only among tiers that are otherwise listable: counting tiers that will be skipped for
     # another reason can elect a currency none of the survivors use, rejecting every tier.
-    listable = [tier for tier in tiers if _tier_skip_before_currency(tier, event) is None]
+    # A tier without a known capacity votes when its class is on the platform, because that class stays there.
+    listable = [
+        tier
+        for tier in tiers
+        if (skip := _tier_skip_before_currency(tier, event)) is None
+        or (skip[0] == IntegrationErrorCode.TIER_NO_CAPACITY and tier.id in remote_tier_ids)
+    ]
     currency = _majority_currency(listable or tiers)
     report: list[SyncReportEntry] = []
     mapped: list[MappedTier] = []
+    no_capacity: dict[UUID, bool] = {}
     for tier in tiers:
+        hidden = tier_hidden(tier, remote_paused.get(tier.id, False), paused_by_import=tier.id in paused_by_import)
         skip = _tier_skip(tier, event, currency)
         if skip is not None:
             code, detail = skip
+            if code == IntegrationErrorCode.TIER_NO_CAPACITY:
+                no_capacity[tier.id] = hidden
             report.append(SyncReportEntry(scope="tier", tier_id=tier.id, tier_name=tier.name, code=code, detail=detail))
             continue
         quantity = tier.total_quantity if tier.total_quantity is not None else event.max_attendees
@@ -230,7 +312,7 @@ def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids:
                     quantity_total=quantity,
                     sales_start=tier.sales_start_at,
                     sales_end=tier.sales_end_at,
-                    hidden=tier_hidden(tier, remote_paused.get(tier.id, False)),
+                    hidden=hidden,
                     description=tier.description or "",
                 ),
             )
@@ -253,7 +335,7 @@ def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids:
         venue=_venue(event),
         currency=currency,
     )
-    return MappedEvent(remote=remote, tiers=mapped, report=report)
+    return MappedEvent(remote=remote, tiers=mapped, report=report, no_capacity=no_capacity, has_listable=bool(listable))
 
 
 def nearest_city(latitude: float, longitude: float, *, max_km: int = 50) -> City | None:

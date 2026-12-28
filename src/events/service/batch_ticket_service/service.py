@@ -452,17 +452,20 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # pre-lock read above only decides whether VIES is worth a round-trip.
         locked_payment_method = locked_tiers[0].payment_method
 
-        # Check each tier's own capacity against its own group...
-        for group, locked_tier in zip(self.groups, locked_tiers, strict=True):
-            self.assert_tier_capacity(locked_tier, len(group.items))
+        # One ticket of an invitation waiver ignores the tier and event limits, never a sector's. quantity_sold
+        # is still counted, so it can pass total_quantity.
+        if not self.capacity_is_waived(locked_groups, count_held=not only_a_check):
+            # Check each tier's own capacity against its own group...
+            for group, locked_tier in zip(self.groups, locked_tiers, strict=True):
+                self.assert_tier_capacity(locked_tier, len(group.items))
 
-        # ...the event's (effective_capacity - soft limit) against the WHOLE cart —
-        # per-group would let 2 + 2 through a remaining capacity of 3...
-        self.assert_event_capacity(total_count)
+            # ...the event's (effective_capacity - soft limit) against the WHOLE cart —
+            # per-group would let 2 + 2 through a remaining capacity of 3...
+            self.assert_event_capacity(total_count, keep_offer_place=total_count == 1)
 
         # ...and each sector's (hard limit - cannot be overridden) against the summed
         # demand of every GA group that touches it.
-        self.assert_sector_capacities(self.groups)
+        self.assert_sector_capacities(locked_groups)  # the locked tier's sector gets the ticket
 
         # Resolve seats for every group in one cross-group pass (single PK-ordered
         # lock over the cart's USER_CHOICE seats — see seats.py).

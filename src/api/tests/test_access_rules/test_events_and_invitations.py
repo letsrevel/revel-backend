@@ -30,7 +30,6 @@ from api.tests.helpers.access import (
     status_of,
     submit,
 )
-from api.tests.helpers.gaps import expect_when_built, not_built_yet
 from api.tests.helpers.http import mailed_token
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.outside import Outside
@@ -393,7 +392,6 @@ def test_a99_a_guest_can_say_no_with_a_link_that_has_uses_left(organizer: Organi
     assert_no_place("gwen@example.com", event)
 
 
-@not_built_yet
 @pytest.mark.parametrize("ended", ["used_up", "expired"])
 def test_a99_a_guest_can_say_no_after_the_link_has_ended(organizer: Organizer, ended: str) -> None:
     """A guest can still say no when the yes used the link up, or when the link has expired since."""
@@ -401,4 +399,5 @@ def test_a99_a_guest_can_say_no_after_the_link_has_ended(organizer: Organizer, e
     if ended == "expired":
         EventToken.objects.filter(pk=code).update(expires_at=timezone.now() - timedelta(minutes=1))
 
-    expect_when_built(_says_no(event, code), "a guest can take back a yes after the link has ended")
+    assert _says_no(event, code)
+    assert_no_place("gwen@example.com", event)

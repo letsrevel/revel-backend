@@ -41,6 +41,7 @@ from events.models import (
 from events.models.organization import Organization as OrganizationModel
 from events.schema.staff_view_user import member_view_user
 from events.service.attendee_invoice_service import einvoice_missing_fields
+from events.service.name_check import similar_entries_for_request
 from events.service.small_business_scheme_service import live_tiers_charging_vat
 from events.utils import get_organization_timezone
 from events.utils.faq import FaqEntry
@@ -555,6 +556,13 @@ class MembershipTierSchema(ModelSchema):
         fields = ["id", "name", "description", "display_order", "kind"]
 
 
+class SimilarBlacklistEntrySchema(Schema):
+    """A blacklist entry without an account whose name is similar to the applicant's name."""
+
+    id: UUID4
+    name: str
+
+
 class OrganizationMembershipRequestRetrieve(ModelSchema):
     user: MinimalRevelUserSchema
     plan: MembershipRequestPlanSchema | None = None
@@ -590,6 +598,19 @@ class OrganizationMembershipRequestRetrieve(ModelSchema):
             "org_questionnaire_id": org_questionnaire.pk,
             "evaluation_status": evaluation.status if evaluation is not None else None,
         }
+
+
+class OrganizationMembershipRequestAdminSchema(OrganizationMembershipRequestRetrieve):
+    """A membership request as staff read it."""
+
+    similar_blacklist_entries: list[SimilarBlacklistEntrySchema] = Field(
+        description="Similar names on the blacklist, for a pending request. It informs only: approval stays possible."
+    )
+
+    @staticmethod
+    def resolve_similar_blacklist_entries(obj: OrganizationMembershipRequest) -> list[dict[str, t.Any]]:
+        """Read what the staff list prefetched; empty without that prefetch."""
+        return similar_entries_for_request(obj)
 
 
 class AlreadyMemberErrorSchema(Schema):

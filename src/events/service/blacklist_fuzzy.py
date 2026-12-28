@@ -1,6 +1,8 @@
 """Fuzzy name matching between users and unlinked blacklist entries."""
 
-from django.db.models import Q
+import typing as t
+
+from django.db.models import Q, QuerySet
 from rapidfuzz import fuzz
 
 from accounts.models import RevelUser
@@ -60,18 +62,39 @@ def get_fuzzy_match_score(
         user.last_name,
         user.preferred_name,
     )
+    return _best_score(user_variants, entry, threshold)
 
+
+def get_name_match_score(name: str, entry: Blacklist, threshold: int = DEFAULT_FUZZY_MATCH_THRESHOLD) -> int | None:
+    """Calculate fuzzy match score between one name string and a blacklist entry.
+
+    The first and the last word count on their own too, as the first and last name of an account do.
+
+    Args:
+        name: A full name as one string
+        entry: The blacklist entry to match against
+        threshold: Minimum score to consider a match (0-100)
+
+    Returns:
+        Highest match score if above threshold, None otherwise
+    """
+    words = name.lower().split()
+    return _best_score([" ".join(words), words[0], words[-1]] if words else [], entry, threshold)
+
+
+def _best_score(names: list[str], entry: Blacklist, threshold: int) -> int | None:
+    """The best score of ``names`` against the name variants of ``entry``, if it reaches ``threshold``."""
     blacklist_variants = _get_name_variants(
         entry.first_name,
         entry.last_name,
         entry.preferred_name,
     )
 
-    if not user_variants or not blacklist_variants:
+    if not names or not blacklist_variants:
         return None
 
     best_score: float = 0.0
-    for user_name in user_variants:
+    for user_name in names:
         for bl_name in blacklist_variants:
             score = fuzz.ratio(user_name, bl_name)
             best_score = max(best_score, score)
@@ -81,6 +104,23 @@ def get_fuzzy_match_score(
                 return 100
 
     return int(best_score) if best_score >= threshold else None
+
+
+def named_unlinked_entries() -> QuerySet[Blacklist]:
+    """Entries without an account that have a name field. These are the entries that names are matched against."""
+    return Blacklist.objects.filter(user__isnull=True).filter(
+        Q(first_name__isnull=False) | Q(last_name__isnull=False) | Q(preferred_name__isnull=False)
+    )
+
+
+def match_entries(
+    user: RevelUser,
+    entries: t.Iterable[Blacklist],
+    threshold: int = DEFAULT_FUZZY_MATCH_THRESHOLD,
+) -> list[tuple[Blacklist, int]]:
+    """The ``entries`` that fuzzy-match the user's name, with their scores, best first."""
+    matches = [(entry, score) for entry in entries if (score := get_fuzzy_match_score(user, entry, threshold))]
+    return sorted(matches, key=lambda x: x[1], reverse=True)
 
 
 def get_fuzzy_blacklist_matches(
@@ -100,13 +140,4 @@ def get_fuzzy_blacklist_matches(
     Returns:
         List of (Blacklist, score) tuples, sorted by score descending
     """
-    # Only check unlinked entries that have name fields
-    entries = Blacklist.objects.filter(
-        organization=organization,
-        user__isnull=True,
-    ).filter(Q(first_name__isnull=False) | Q(last_name__isnull=False) | Q(preferred_name__isnull=False))
-
-    matches = [(entry, score) for entry in entries if (score := get_fuzzy_match_score(user, entry, threshold))]
-
-    # Sort by score descending
-    return sorted(matches, key=lambda x: x[1], reverse=True)
+    return match_entries(user, named_unlinked_entries().filter(organization=organization), threshold)

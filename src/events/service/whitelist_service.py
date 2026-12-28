@@ -15,6 +15,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from events.models import Blacklist, Organization, WhitelistRequest
+from events.service import name_check
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.enums import NotificationType
 from notifications.signals import notification_requested
@@ -132,6 +133,8 @@ def create_whitelist_request(
 def advance_applications_on_commit(user: RevelUser, organization: Organization) -> None:
     """After the transaction commits, advance the user's PENDING applications to the organization (#1818, #1855).
 
+    A register entry that waited for the name check is linked too (``events.auto_link_member_records``).
+
     An application that waited on a whitelist decision may now wait for staff. Staff hear about it once, without
     the applicant having to read the application. Call this inside the transaction that changes the request.
 
@@ -147,6 +150,7 @@ def advance_applications_on_commit(user: RevelUser, organization: Organization) 
         advance_pending_applications(user, organization)
 
     transaction.on_commit(advance_applications, robust=True)
+    name_check.queue_auto_link_for_user(user, organization)
 
 
 @transaction.atomic

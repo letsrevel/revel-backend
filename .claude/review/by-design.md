@@ -125,8 +125,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: owner decision 2026-11-23 (#1476, PR #1509); the privacy policy update for #1476 names it.
 
 ## Automatic member-register link on a verified email
-- behaviour: when an account verifies an email, every unlinked, started, non-revoked member-register entry with the same email (`iexact`) is linked to it, and an open STANDARD entry gives an ACTIVE membership. Nobody confirms the link. Staff get `staff_member_record_auto_linked`; the person gets `member_record_linked` (one per organization, only when the link leaves an ACTIVE membership; it replaces `membership_granted` on this path). This migrates existing members.
-- boundary: a link for a guest, an unverified email, a revoked or merged entry, a future entry, or a banned or blacklisted person is a valid finding. So is a link that gives an ACTIVE membership with no notification to the person. A link that touches only closed or TEMPORARY entries sends nothing to the person by design.
+- behaviour: when an account verifies an email, every unlinked, started, non-revoked member-register entry with the same email (`iexact`) is linked to it, and an open STANDARD entry gives an ACTIVE membership. The link waits while the name check applies (the account's name is similar to a blacklist entry, the person is not the owner, staff or an active member and has no approved verification). Nobody confirms the link. Staff get `staff_member_record_auto_linked`; the person gets `member_record_linked` (one per organization, only when the link leaves an ACTIVE membership; it replaces `membership_granted` on this path). This migrates existing members.
+- boundary: a link for a guest, an unverified email, a revoked or merged entry, a future entry, a banned or hard-blacklisted person, or an automatic link that skips the name check (other than adoption) is a valid finding. So is a link that gives an ACTIVE membership with no notification to the person. A link that touches only closed or TEMPORARY entries sends nothing to the person by design.
 - reference: owner decision 2026-11-21 (#1495).
 
 ## Docs state functional limits
@@ -140,7 +140,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: owner decision 2026-11-21 (U2).
 
 ## Member-register entries link on email verification
-- behaviour: when an account verifies its email, register entries with that email link to it automatically, and an open STANDARD entry gives an ACTIVE membership. This is intended: it migrates existing members into accounts. The person is notified (#1495) only when the link leaves an ACTIVE membership; a link that touches only closed or TEMPORARY entries sends the person nothing (see "Automatic member-register link on a verified email").
+- behaviour: when an account verifies its email, register entries with that email link to it automatically (after the name check), and an open STANDARD entry gives an ACTIVE membership. This is intended: it migrates existing members into accounts. The person is notified (#1495) only when the link leaves an ACTIVE membership; a link that touches only closed or TEMPORARY entries sends the person nothing (see "Automatic member-register link on a verified email").
 - boundary: a membership created for an invitation before the invitee accepts is still a bug.
 - reference: owner decision 2026-11-21; #1495; `docs/architecture/member-register.md`.
 
@@ -170,7 +170,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: review of #1602 and #1628/#1629 (2026-11-28); owner may veto.
 
 ## A discount on an ONLINE ticket floors at the online minimum
-- behaviour: a discount code that takes a paid ONLINE ticket below 1.00 charges 1.00, in checkout and in both previews (`build_batch_pricing`, `preview_discount_code`). The recorded `discount_amount` is the base price minus 1.00. A discount to exactly 0.00 stays free. The floor never raises a price above its own pre-discount base. The code is not refused (owner decision, #1648). An Eventbrite class below 1.00 imports as a paused tier with a `tier_below_online_minimum` sync report entry, and a pause hides the class on the platform at the next push (ADR-0017 rule; owner accepted 2026-12-06). Event duplication and recurrence keep such a tier paused (#1649). The floor applies to the gross unit price: for a reverse-charge buyer the charged net amount can be below 1.00, the same as for a tier priced 1.00 without a code.
+- behaviour: a discount code that takes a paid ONLINE ticket below 1.00 charges 1.00, in checkout and in both previews (`build_batch_pricing`, `preview_discount_code`). The recorded `discount_amount` is the base price minus 1.00. A discount to exactly 0.00 stays free. The floor never raises a price above its own pre-discount base. The code is not refused (owner decision, #1648). An Eventbrite class below 1.00 imports as a paused tier with a `tier_below_online_minimum` sync report entry, and that pause does not hide the class on the platform (ADR-0017, amendment 2026-12-28). Event duplication and recurrence keep such a tier paused (#1649). The floor applies to the gross unit price: for a reverse-charge buyer the charged net amount can be below 1.00, the same as for a tier priced 1.00 without a code.
 - boundary: a path that prices a paid ONLINE ticket between 0 and 1.00 gross is a valid finding, unless the pre-discount price is itself below 1.00 and the charged price equals it. A path that quotes a different price than checkout charges is a valid finding. A reverse-charge net amount below 1.00 is not.
 - reference: owner decision 2026-12-03 (wave plan Q8) and 2026-12-06 (#1648/#1649 plan).
 
@@ -321,3 +321,35 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: permission checks run on the row the controller or permission class loaded, before the service takes its row lock; the service does not check again under the lock. This is the pattern of every object-permission route. A concurrent change by another permitted user (moving a poll or an announcement to another event) between the check and the lock is not re-checked.
 - behaviour: deleting an event deletes its polls (`Poll.event` cascade, #1816). `delete_event` on the event (from the `default` map or the override) is enough; the owner-only rule applies to the poll delete route only.
 - reference: #1917; owner decision on #1918 (2026-12-17): series pass notices need the permission on every covered event.
+
+## A guest "no" or "maybe" for an event that the request cannot open
+- behaviour: `POST /events/{event_id}/rsvp/{answer}/public` with `no` or `maybe` for an unknown or hidden event (also behind an ended invitation link) answers the same 200 for every such request. Nothing is saved and no link is claimed. The confirmation email goes only to a guest who said yes to that event.
+- boundary: an answer that differs between such requests, an email to anybody else, or a write before the confirmation is a valid finding. A "yes" keeps its 404 and 410.
+
+## One ticket over the limit
+- behaviour: an invitation with `overrides_max_attendees` lets a person without a ticket buy one ticket of a tier with no seat and no group, although the event maximum or the tier quantity is reached. So `quantity_sold` can be higher than `total_quantity`, and the attendee count higher than the maximum. A pending waitlist offer (not cutoff) still lets its holder buy one ticket, so the event can end over its maximum by one ticket for each open offer, also when the organizer lowered the maximum or the venue capacity while offers were open (tickets only).
+- boundary: a second ticket over the limit for one person, a ticket over a sector capacity, a seated or group ticket, or a box office or series pass sale that uses the waiver is a valid finding.
+- reference: `docs/architecture/eligibility-pipeline.md` ("One ticket over the limit").
+
+## A Revel draft neither stops nor starts an outside sale
+- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
+- behaviour: a tier that the import paused (`TierLink.paused_by_import`) stays on sale outside until the organizer pauses the listing, or resumes the tier and pauses it again. A tier that is skipped only for `tier_no_capacity` keeps its class on the platform. A push does not change or delete that class, but it can hide or show it.
+- behaviour: a class that is not free and has no price is not imported. Like every class that Revel does not manage, it stays on sale on the platform after a stop, and the report names it.
+- boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled or screened by a questionnaire and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
+- reference: ADR-0017 (amendment 2026-12-28).
+
+## `name_check_pending` does not read the account
+- behaviour: the register mark compares the name that staff typed into the entry with the blacklist. It can differ from the result of the automatic link when the account has another name.
+- boundary: a register response that tells staff whether an account exists for an entry's email, or that uses the account's name for the mark, is a valid finding.
+- reference: `docs/architecture/member-register.md` ("Name check").
+
+## Register adoption without a name check
+- behaviour: `adopt_unlinked_record` links an entry with the same verified email when the person becomes a member another way. It runs no name check: a member is not asked to verify. A personal invitation claim and an application approval have no name check either.
+- boundary: adoption for a person who is not becoming a member, or an automatic email-verification link without the check, is a valid finding.
+- reference: `docs/architecture/member-register.md` ("Name check").
+
+## A ban ends the "yes" on upcoming RSVP events, not the ticket
+- behaviour: after a new ban commits, a task changes the person's "yes" to "no" on RSVP events that have not started, and the waitlist runs. Tickets stay. A "yes" that staff record after that stays. People who were banned before this rule existed keep their old "yes" (no backfill). The banned person is not told.
+- behaviour: a "yes" that staff record in the seconds before the task runs becomes "no". A second new entry that matches the same person ends the "yes" again. If the task is lost, the "yes" stays until staff change it. A phone number change of an account does not start the task, and neither does a verified email or Telegram connect that matches only an entry linked to another account.
+- boundary: a new ban by one of the two ways (blacklist entry, BANNED on the member page) that does not start the task, a place that is not given to the waitlist, or a person who can say "yes" themselves after the ban is a valid finding.
+- reference: `docs/architecture/waitlist.md` ("After a ban").

@@ -34,13 +34,15 @@ from events.models import (
     MembershipSubscription,
     Organization,
     OrganizationMember,
+    OrganizationStaff,
 )
-from events.service import blacklist_service, member_register_subscriptions
+from events.service import blacklist_fuzzy, blacklist_service, member_register_subscriptions, whitelist_service
 from events.service.invite_budget import charge_cold_invite_budget, raise_over_budget, reserve_cold_invite_budget
 from events.service.user_note_transfer import transfer_record_note
 from events.suppression import is_membership_granted_suppressed, suppress_membership_granted
 from events.utils import format_organization_datetime
 from events.utils.frontend_urls import frontend_base_url_for
+from events.utils.membership_access import is_eligible_status
 from notifications.enums import NotificationType
 from notifications.membership_context_schemas import (
     MemberRecordLinkedContext,
@@ -63,6 +65,7 @@ class LinkOutcome(enum.StrEnum):
     DUPLICATE = "duplicate"
     BANNED = "banned"
     NOT_STARTED = "not_started"
+    NAME_CHECK = "name_check"
 
 
 @dataclass(frozen=True)
@@ -128,6 +131,33 @@ def _make_access_row_agree(
     return member
 
 
+def _refusal(
+    record: MembershipRecord, user: RevelUser, member: OrganizationMember | None, *, automatic: bool
+) -> LinkOutcome | None:
+    """Why a locked, linkable ``record`` cannot go to ``user`` now; None when it can. Writes nothing.
+
+    The name check follows ``BlacklistGate`` and holds for automatic links of every entry: the owner, staff, an
+    active member and a person with an approved verification need none.
+    """
+    if record.valid_until is None and record.kind == MembershipRecord.Kind.STANDARD:
+        if record.valid_from > timezone.now():
+            return LinkOutcome.NOT_STARTED
+        if (member is not None and member.status == Status.BANNED) or blacklist_service.check_user_hard_blacklisted(
+            user, record.organization
+        ):
+            return LinkOutcome.BANNED
+    if (
+        automatic
+        and not (member is not None and is_eligible_status(member.status))
+        and blacklist_fuzzy.get_fuzzy_blacklist_matches(user, record.organization)
+        and not whitelist_service.is_user_whitelisted(user, record.organization)
+        and user.pk != record.organization.owner_id
+        and not OrganizationStaff.objects.filter(organization_id=record.organization_id, user=user).exists()
+    ):
+        return LinkOutcome.NAME_CHECK
+    return None
+
+
 def link_record(
     record: MembershipRecord,
     user: RevelUser,
@@ -143,6 +173,8 @@ def link_record(
     between the caller's lookup and this lock reads as ALREADY_LINKED. With ``require_verified_email``
     (automatic links) the locked user must still be a non-guest holding a verified email equal (``iexact``) to
     the locked record's email, otherwise the call reads as ALREADY_LINKED too (nothing changes).
+    An automatic link also reads NAME_CHECK, and changes nothing, while the account's name needs the check
+    against the blacklist. The owner, staff and an active member are trusted and do not wait.
     """
     with transaction.atomic():
         # NO KEY UPDATE: a plain FOR UPDATE would conflict with the KEY SHARE lock that inserting a record
@@ -191,13 +223,9 @@ def link_record(
         open_standard = locked.valid_until is None and locked.kind == MembershipRecord.Kind.STANDARD
         # Two live subscriptions for one account cannot exist: staff reconcile them (same path as a second entry).
         collision = member_register_subscriptions.collides(locked, user)
+        if refusal := _refusal(locked, user, member, automatic=require_verified_email):
+            return LinkResult(refusal, locked)
         if open_standard:
-            if locked.valid_from > timezone.now():
-                return LinkResult(LinkOutcome.NOT_STARTED, locked)
-            if (member is not None and member.status == Status.BANNED) or blacklist_service.check_user_hard_blacklisted(
-                user, locked.organization
-            ):
-                return LinkResult(LinkOutcome.BANNED, locked)
             collision = collision or (
                 MembershipRecord.objects.open()
                 .filter(organization_id=locked.organization_id, user=user, kind=MembershipRecord.Kind.STANDARD)
@@ -236,6 +264,7 @@ def adopt_unlinked_record(member: OrganizationMember) -> MembershipRecord | None
     matches are only flagged for staff (see ``member_register_reconciliation``). The access row already
     exists, so it is left alone: the caller settles tier and evidence. Staff are told, like for B1's auto-link.
     """
+    # No name check here: the person is a member already, and a member is not asked to verify.
     user = member.user
     if user.guest or not user.email_verified or not user.email:
         return None

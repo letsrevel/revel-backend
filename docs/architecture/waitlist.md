@@ -26,7 +26,7 @@ When `waitlist_time_window` is set, the system layers an **offer model** on top 
    goes out. Offers that staff create or reactivate by hand are not checked.
 2. The Celery task `events.process_waitlist_for_event` locks the event row, computes available capacity (accounting for pending offers), and either creates a fresh batch of `WaitlistOffer` rows or returns a no-op.
 3. Each offer holder receives a `WAITLIST_SPOT_AVAILABLE` notification with an expiry deadline.
-4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool.
+4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool. On a ticketed event, the offer keeps one place for one ticket, also when the event maximum is reached.
 5. On successful registration, the offer is flipped `PENDING → CLAIMED` and the user's `EventWaitList` row is removed.
 6. Unclaimed offers expire on the hourly sweeper or are revoked by an admin; either path enqueues another processing pass so the next batch can go out.
 
@@ -145,7 +145,9 @@ if attendee_count + held >= effective_capacity:
     reject
 ```
 
-Where `attendee_count` is the count of non-cancelled tickets (for ticketed events) or YES RSVPs (for RSVP events) — **unchanged** from the legacy contract. (The non-cancelled count includes PENDING tickets, so an online checkout in flight holds its seat.) An invitation with `overrides_max_attendees` bypasses the RSVP-path checks (`AvailabilityGate`, `EventManager._assert_capacity`), but not `assert_event_capacity`: ticket checkout has no such bypass.
+Where `attendee_count` is the count of non-cancelled tickets (for ticketed events) or YES RSVPs (for RSVP events) — **unchanged** from the legacy contract. (The non-cancelled count includes PENDING tickets, so an online checkout in flight holds its seat.) An invitation with `overrides_max_attendees` bypasses the RSVP-path checks (`AvailabilityGate`, `EventManager._assert_capacity`). On a ticketed event it gives [one ticket over the limit](eligibility-pipeline.md#one-ticket-over-the-limit). That ticket needs no offer, but the purchase claims an open offer of the same person. The ticket counts in `attendee_count`, so `attendee_count` can go over `effective_capacity`.
+
+On a ticketed event, a person with a pending non-cutoff offer can buy a cart of one ticket when the arithmetic above says "full" (`assert_event_capacity` and `AvailabilityGate`). So the event can end over its maximum by one ticket for each open offer. This happens when an invitee buys over the maximum, or when the organizer lowers the maximum or the venue capacity while offers are open: Revel keeps the offers. A tier quantity and a sector capacity still count. While the count is at or over the maximum, a processing run creates no new offers.
 
 ### Why a user's own offer is netted out
 
@@ -227,6 +229,14 @@ The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free 
 
 A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. The step reads the ban again under the locks, so a person who joined again after the ban was lifted keeps the new entry. Reactivating an offer also starts this step after commit. If the step fails, it is logged as `waitlist_shut_out_removal_failed`, and the next run of each event with an active waitlist expires the offer and deletes the entry. A deleted entry no longer makes the person a known holder of the organization (ADR-0020). If the person has no other act toward the organization, a later account deletion adds no phone number or Telegram username to the blacklist entry. The identifiers that the entry already holds stay.
 
+A ban also ends the person's "yes" on RSVP events that have not started. The task `events.end_yes_rsvps_of_banned` changes each "yes" to "no" after commit and enqueues a run for each event that got a place back. Tickets stay, and a lifted ban does not bring the "yes" back.
+
+- It acts only on the people of the new ban: a new blacklist entry (everybody that it matches, guests included), a change to BANNED on the member page, or an existing entry that is linked because the account registers, verifies its email or connects Telegram, or because staff add the person again.
+- Staff can record a "yes" for a banned person after the task ran. Later saves of the member and the link from the 15-minute sweep (`events.recover_blacklist_links`) keep it. A second new entry that matches the person ends it again.
+- The banned person gets no message. Staff get the normal "RSVP updated" notice for each event.
+- A change of the phone number of an account does not start the task. The same applies when an account verifies an email or connects Telegram and matches only an entry that is linked to another account.
+- If the task does not start, the failure is logged as `ban_rsvp_dispatch_failed` and the "yes" stays. Staff can change it.
+
 ### Key invariants
 
 - **Disabled / no-spots short-circuit** before any selection work. Cheap idempotent re-runs are free.
@@ -273,6 +283,7 @@ Every code path that can **free capacity** explicitly calls `enqueue_waitlist_pr
 | Hourly safety net | `tasks/waitlist.py::nudge_open_waitlists_task` | See [Soft-lock defense](#soft-lock-defense) |
 | Admin revokes a pending offer | `controllers/event_admin/waitlist_offers.py::revoke_waitlist_offer` | Returns the seat |
 | Person banned | `service/waitlist_service.py::clear_shut_out_from_waitlists_on_commit` | EXPIRES the offers after commit, then enqueues |
+| Person with a "yes" banned | `service/ban_rsvps.py::end_yes_rsvps` | Changes the "yes" to "no" in a task after commit, then enqueues |
 | `EventWaitList` row deleted | `events/signals/attendance.py::handle_waitlist_entry_deleted` (`post_delete`) | REVOKES the matching PENDING offer and enqueues |
 
 ### Trigger semantics

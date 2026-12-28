@@ -23,7 +23,7 @@ from events.models import (
     WhitelistRequest,
 )
 from events.utils.membership_access import is_banned_status, is_eligible_status
-from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
+from questionnaires.models import QuestionnaireEvaluation, QuestionnaireSubmission
 
 from .gates import ELIGIBILITY_GATES, AvailabilityGate, BaseEligibilityGate
 from .types import EventUserEligibility
@@ -56,14 +56,8 @@ class EligibilityService:
             )
         ).get(pk=user.pk)
 
-        event_link_filter = Q(events=event)
-        if event.event_series_id:  # the id, not the row: a series deleted meanwhile must reach the 404 below (#1864)
-            event_link_filter |= Q(event_series=event.event_series_id)
-
-        questionnaire_filter = event_link_filter & Q(
-            questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-            questionnaire__status=Questionnaire.QuestionnaireStatus.PUBLISHED,
-        )
+        # The series id, not the row: a series deleted meanwhile must reach the 404 below (#1864).
+        screening = OrganizationQuestionnaire.objects.screening(event=event.pk, series=event.event_series_id)
 
         # Now, fetch the event and all its related data in a single, optimized query.
         # An event deleted after the caller loaded it answers 404, not 500 (#1864).
@@ -95,7 +89,7 @@ class EligibilityService:
                     ),
                     Prefetch(
                         "organization__org_questionnaires",
-                        queryset=models.OrganizationQuestionnaire.objects.filter(questionnaire_filter).distinct(),
+                        queryset=screening.distinct(),
                         to_attr="relevant_org_questionnaires",
                     ),
                     Prefetch(

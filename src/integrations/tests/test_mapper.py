@@ -288,6 +288,44 @@ def test_currency_majority_ignores_tiers_that_are_skipped_anyway(clean_event: Ev
     assert not [e for e in mapped.report if e.code == IntegrationErrorCode.TIER_CURRENCY_MISMATCH]
 
 
+def test_only_an_unknown_capacity_leaves_the_class_alone(clean_event: Event) -> None:
+    """A tier with a second reason is skipped for that one."""
+    clean_event.max_attendees = 0
+    # Room for a group. ``save()`` would add the default tier again.
+    Event.objects.filter(pk=clean_event.pk).update(max_tickets_per_user=None)
+    _tier(clean_event, "Sized", currency="EUR", total_quantity=5)
+    unsized = _tier(clean_event, "Unsized", currency="EUR", total_quantity=None)
+    _tier(clean_event, "Dollar", currency="USD", total_quantity=None)
+    _tier(clean_event, "Door", total_quantity=None, payment_method=TicketTier.PaymentMethod.AT_THE_DOOR)
+    _tier(clean_event, "Group", total_quantity=None, people_per_ticket=2)
+
+    mapped = mapper.map_event(clean_event, remote_paused={}, remote_tier_ids={})
+
+    assert mapped.no_capacity == {unsized.id: False}
+    codes = {e.tier_name: e.code for e in mapped.report if e.scope == "tier"}
+    assert codes == {
+        "Unsized": IntegrationErrorCode.TIER_NO_CAPACITY,
+        "Dollar": IntegrationErrorCode.TIER_CURRENCY_MISMATCH,
+        "Door": IntegrationErrorCode.TIER_OFFLINE_PAYMENT,
+        "Group": IntegrationErrorCode.TIER_GROUP,
+    }
+
+
+@pytest.mark.parametrize("on_platform", [True, False])
+def test_classes_without_a_known_capacity_vote_for_the_currency(clean_event: Event, on_platform: bool) -> None:
+    """A new tier in another currency does not outvote the classes that are on the platform."""
+    clean_event.max_attendees = 0
+    listed = [_tier(clean_event, name, currency="GBP", total_quantity=None) for name in ("A", "B")]
+    _tier(clean_event, "New", currency="EUR", total_quantity=5)
+
+    mapped = mapper.map_event(
+        clean_event, remote_paused={}, remote_tier_ids={tier.id: tier.name for tier in listed} if on_platform else {}
+    )
+
+    assert mapped.remote.currency == ("GBP" if on_platform else "EUR")
+    assert mapped.no_capacity == ({tier.id: False for tier in listed} if on_platform else {})
+
+
 def test_tier_hidden_covers_visibility_pause_and_remote_pause(clean_event: Event) -> None:
     """The one rule both the push and the remote resume read."""
     tier = _tier(clean_event, "GA")
@@ -295,6 +333,10 @@ def test_tier_hidden_covers_visibility_pause_and_remote_pause(clean_event: Event
     assert mapper.tier_hidden(tier, True) is True
     tier.sales_paused = True
     assert mapper.tier_hidden(tier, False) is True
+    assert mapper.tier_hidden(tier, False, paused_by_import=True) is False
+    assert mapper.tier_hidden(tier, True, paused_by_import=True) is True
+    tier.paused_by_tier_delete = True  # it was for members only until that membership tier was deleted
+    assert mapper.tier_hidden(tier, False, paused_by_import=True) is True
     tier.sales_paused = False
     tier.visibility = TicketTier.Visibility.UNLISTED
     assert mapper.tier_hidden(tier, False) is True

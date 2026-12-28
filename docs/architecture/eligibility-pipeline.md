@@ -100,7 +100,12 @@ Checks whether the user is blocked from participating in the organization's even
 !!! note
     This gate cannot be waived by invitations. Blacklist checks are absolute.
 
+!!! note "The name check outside the gates"
+    The same name match also shows staff the similar entries on a pending membership request (see [Membership eligibility → Staff approval](membership-eligibility.md#staff-approval)). It holds the automatic link of a member-register entry (see [Member register → Name check](member-register.md#name-check)).
+
 !!! note "The same rule outside the gates"
+    A ban also ends the person's "yes" on upcoming RSVP events (see [Advanced Waitlist → After a ban](waitlist.md#after-a-ban)). `EventManager.rsvp` reads the ban again under the event lock.
+
     `events.utils.visibility.is_shut_out(user, organization)` answers "BANNED or hard-blacklisted" for one person, and `shut_out_user_ids` for many. The organization owner is never shut out. The series pass purchase, the claims of event and organization invitation links and the [waitlist](waitlist.md#who-is-selected) use it. A shut-out person who holds a ticket can still open that event.
 
 **Source:** `events/service/event_manager/gates.py`: `BlacklistGate`
@@ -215,7 +220,7 @@ Checks whether the user has submitted and passed all required admission question
 3. **Failed questionnaires**: Evaluation was `REJECTED`. **Skipped for questionnaires with `requires_evaluation=False`.**
     - If max attempts exceeded, returns `questionnaires_failed` list with no `next_step`.
     - If retake is allowed and cooldown has passed (or `can_retake_after` is `null`/zero for immediate retake), adds to `questionnaires_missing` for resubmission.
-    - If retake is allowed but cooldown has not passed, returns `next_step=WAIT_TO_RETAKE_QUESTIONNAIRE` with `retry_on` datetime.
+    - If retake is allowed but cooldown has not passed, returns `next_step=WAIT_TO_RETAKE_QUESTIONNAIRE` with `retry_on` datetime. The `reason_code` is `questionnaire_failed`.
 
 **Questionnaire scoping:**
 
@@ -247,7 +252,39 @@ Checks whether the event has reached its capacity limit. Uses `event.effective_c
 - **Reservation-driven fullness**: when seats exist on paper but are held by waitlist offers, the gate returns `SPOTS_RESERVED_FOR_WAITLIST` (or `ON_WAITLIST_WAITING_FOR_BATCH` for users already on the queue) instead of plain `EVENT_IS_FULL`.
 
 !!! info "Invitation waiver: `overrides_max_attendees`"
-    This gate **can be bypassed** by an `EventInvitation` with `overrides_max_attendees=True`. Invited users can RSVP even when the event is technically full (`EventManager._assert_capacity` honours it too). Ticket checkout does **not**: its capacity check in `batch_ticket_service/capacity.py` is a hard limit, so a full ticketed event refuses the invitee at checkout.
+    An `EventInvitation` with `overrides_max_attendees=True` works differently for the two kinds of event.
+
+    - **RSVP events**: the gate passes. The invitee can RSVP when the event is full (`EventManager._assert_capacity` uses the waiver too).
+    - **Ticketed events**: the invitee can get **one ticket** over the limit. The rule is below.
+
+#### One ticket over the limit
+
+`events/service/capacity_waiver.py` holds the rule. The checkout, this gate, the user's event status and the public tier list use it.
+
+The checkout ignores the event maximum (`effective_capacity`) and the tier's `total_quantity` when all of these are true:
+
+- The invitation has `overrides_max_attendees` at the time of the checkout.
+- The person holds no non-cancelled ticket for the event. A cancelled ticket makes the waiver usable again.
+- The cart is exactly one ticket.
+- The tier has no seat assignment and is not a group ticket (`people_per_ticket == 1`).
+
+These limits stay:
+
+- The capacity of a sector always counts.
+- Box office sales and series passes do not get the extra ticket.
+- All other checkout rules apply (gates, tier access, sale window, per-user limits).
+
+The ticket counts as sold. Thus `quantity_sold` can be higher than `total_quantity`, and the attendee count can be higher than the event maximum.
+
+**Guests** get the same rule. For an unconfirmed guest cart on a tier that is not online, the first step does not count the tickets that the address holds. The confirmation counts them. An online guest checkout counts them at once.
+
+**What the viewer sees:**
+
+- This gate passes on a full ticketed event only for the holder of a waitlist offer (see below), or when the person has a tier to use the waiver on. That tier has no seat, sells single tickets, has room in its sector, and the person can buy from it now. If there is no such tier, the event is full for the person, and the waitlist accepts them. For a guest, the gate does not look at held tickets.
+- The public tier list sets `capacity_waived: true` on a sold-out tier that the viewer can still buy one ticket of. An anonymous viewer gets it through an invitation link that grants the waiver, on an event that allows guest checkout.
+- `GET /my-status` shows one remaining ticket on such a tier.
+
+**Waitlist offers.** A pending offer (not from the cutoff batch) keeps one place for one ticket. Its holder can buy one ticket when the event maximum is reached, also after an invitee bought over the maximum. The offer does not lift a tier quantity or a sector capacity.
 
 !!! note "Two-phase capacity check"
     This gate performs a **preliminary** check using prefetched in-memory data (zero DB queries). The final authoritative capacity check happens in `EventManager._assert_capacity()` within a database transaction with row-level locking (`select_for_update`) to prevent race conditions. Both layers apply the same offer-aware arithmetic; see [Advanced Waitlist → Capacity & reservation semantics](waitlist.md#capacity-reservation-semantics).
@@ -396,7 +433,7 @@ The gates decide whether a user may reach the event; which **ticket tiers** they
     | MembershipGate | `waives_membership_required` | Non-member can join members-only event |
     | FullProfileGate | None | Cannot be waived |
     | QuestionnaireGate | `waives_questionnaire` | All questionnaire requirements bypassed |
-    | AvailabilityGate | `overrides_max_attendees` | Invited user can join a full event |
+    | AvailabilityGate | `overrides_max_attendees` | RSVP event: invitee can join a full event. Ticketed event: invitee can get [one ticket over the limit](#one-ticket-over-the-limit) |
     | TicketSalesGate | None | Cannot be waived |
 
 Additionally, invitations carry `waives_purchase`. No gate reads it: ticket checkout does (#1961). `BatchTicketService.purchase_is_waived` (in `batch_ticket_service/eligibility.py`) decides it under the checkout's row locks. An invitee with this waiver gets **one complimentary ticket**: the free checkout on the same tier, on every paid payment method (ONLINE, OFFLINE, AT_THE_DOOR), ACTIVE at once, `price_paid` 0.00, no `Payment` row, no Stripe checkout, no invoice. The holder gets the free-ticket notification and staff the new-ticket alert. A FREE tier costs nothing already: the waiver does not apply there, and the cart is a normal free checkout (any quantity the limits allow).
@@ -421,14 +458,14 @@ The waivers live on `AbstractEventInvitation`, so `EventInvitation` and `Pending
 | `waives_membership_required` | Yes | Yes | Yes | n/a | Yes for the event gate. Tier-level member rules still apply (see below) |
 | `waives_rsvp_deadline` | Yes (non-ticket events) | Yes | Yes (non-ticket events) | n/a | n/a (the gate skips ticket events) |
 | `waives_apply_deadline` | Yes (the user still has to apply) | Yes, once the user has applied | Yes, once the user has applied | Yes | Yes, once the user has applied (for example: submits the questionnaire after the deadline, then buys) |
-| `overrides_max_attendees` | Yes | Yes | 409: register directly | n/a | **No**: hard capacity limit |
+| `overrides_max_attendees` | Yes. On a ticketed event only while a tier takes the [extra ticket](#one-ticket-over-the-limit) | Yes | 409: register directly. On a ticketed event with no tier for the extra ticket, the person can join | n/a | **One ticket**, on a tier with no seat and no group. Sector capacity counts. Not for box office or series passes |
 | `waives_purchase` | No (no gate reads it) | No | No | No | **Yes**: one complimentary ticket on every paid tier kind; a FREE tier is a normal free checkout (#1961) |
 
 `waives_membership_required` grants access to the **event**. It does not open member-only **tiers**: `MEMBERS_ONLY` tier visibility, `purchasable_by=MEMBERS` and `restricted_to_membership_tiers` still need a real membership (by design). To sell a specific tier to invited non-members, link the tier to the invitation and set `restrict_purchase_to_linked_invitations` (with `purchasable_by=INVITED`).
 
 Waivers reach an invitation by three paths: the admin direct-invitation endpoint (`update_or_create`, so the admin can also turn a waiver off), a token claim (`invitation_payload`; a claim turns waivers on, never off), and the pending-invitation copy at registration. `approve_invitation_request` uses `get_or_create`: a new invitation has every waiver off, and an invitation the user already holds keeps its waivers.
 
-Tests: `events/tests/test_waivers/`. `test_waiver_gates.py` covers each gate (honoured, not honoured, another user's or another event's invitation, pending invitation before registration, `_assert_capacity`). `test_waivers_attendance_api.py` covers `my-status`, RSVP, waitlist and questionnaire submit. `test_waivers_checkout_api.py` covers checkout per tier kind, the capacity limit, tier-level member rules and one `waives_purchase` end-to-end test (the full matrix is in `test_service/test_complimentary_checkout.py` and `test_controllers/test_complimentary_checkout_api.py`). `test_waivers_propagation.py` covers the admin endpoint, the pending copy, token claims and approved requests.
+Tests: `events/tests/test_waivers/`. `test_waiver_gates.py` covers each gate (honoured, not honoured, another user's or another event's invitation, pending invitation before registration, `_assert_capacity`). `test_waivers_attendance_api.py` covers `my-status`, RSVP, waitlist and questionnaire submit. `test_waivers_checkout_api.py` covers checkout per tier kind, the one ticket over the capacity limit, tier-level member rules and one `waives_purchase` end-to-end test (the full matrix is in `test_service/test_complimentary_checkout.py` and `test_controllers/test_complimentary_checkout_api.py`). `test_waivers_propagation.py` covers the admin endpoint, the pending copy, token claims and approved requests. `test_capacity_waiver.py` covers the one ticket over the limit: its limits, guests, waitlist offers, the status and the tier list.
 
 ---
 
@@ -529,7 +566,7 @@ Reasons are emitted on the wire in two forms:
 | `questionnaire_missing` | "Questionnaire has not been filled." |
 | `questionnaire_pending_review` | "Waiting for questionnaire evaluation." |
 | `questionnaire_failed` | "Questionnaire evaluation was insufficient." |
-| `questionnaire_retake_cooldown` | "Questionnaire evaluation was insufficient. You can try again in {retry_on}." |
+| `questionnaire_retake_cooldown` | "Questionnaire evaluation was insufficient. You can try again in {retry_on}." Events do not send this code: during a cooldown they send `questionnaire_failed` with `next_step=wait_to_retake_questionnaire` and `retry_on`. |
 | `membership_application_pending` | "Your membership application is awaiting approval." |
 | `membership_questionnaire_pending_review` | "Your membership questionnaire is being reviewed." |
 | `event_is_full` | "Event is full." |

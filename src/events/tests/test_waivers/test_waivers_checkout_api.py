@@ -265,21 +265,20 @@ def test_checkout_apply_deadline_waiver_end_to_end(
         _assert_refused(response, event, user, ReasonCode.APPLICATION_DEADLINE_PASSED, invited=True)
 
 
-def test_overrides_max_attendees_does_not_lift_ticket_capacity(
+def test_overrides_max_attendees_lifts_ticket_capacity_for_one_ticket(
     waiver_scenario: WaiverScenarioFactory, organization: Organization
 ) -> None:
-    """By design, overrides_max_attendees is for RSVPs only: a full ticket event refuses checkout anyway.
-
-    See ``BatchTicketService.assert_event_capacity`` (batch_ticket_service/capacity.py) and the
-    ``Event.max_attendees`` docs: ticket checkout has no override bypass.
-    """
+    """On a full ticket event, the invitee buys one ticket, not a second one."""
     scenario, tier = _build(waiver_scenario, organization, "overrides_max_attendees", "free")
     invite(scenario.event, scenario.user, overrides_max_attendees=True)
 
-    response = _checkout(scenario.user, scenario.event, tier)
+    first = _checkout(scenario.user, scenario.event, tier)
+    second = _checkout(scenario.user, scenario.event, tier)
 
-    assert response.status_code == 429, response.content
-    assert not Ticket.objects.filter(event=scenario.event, user=scenario.user).exists()
+    assert first.status_code == 200, first.content
+    assert second.status_code == 400, second.content
+    assert second.json()["reason_code"] == ReasonCode.EVENT_IS_FULL
+    assert Ticket.objects.filter(event=scenario.event, user=scenario.user).count() == 1
 
 
 def test_rsvp_deadline_waiver_has_no_effect_on_ticket_checkout(

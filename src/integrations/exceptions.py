@@ -28,6 +28,10 @@ class BudgetDeferredError(RetryableProviderError):
     """The provider's shared rate budget is below the reserve: try again later, without spending it."""
 
 
+class SaleStopDeferredError(RetryableProviderError):
+    """A transient failure while a sale was being stopped. The link's report already says so."""
+
+
 class IntegrationError(Exception):
     """A request-level failure with a stable code; rendered by ``integrations.exception_handlers``."""
 

@@ -145,6 +145,13 @@ class TicketTierSchema(ModelSchema):
     venue: VenueSchema | None = None
     sector: VenueSectorSchema | None = None
     can_purchase: bool = True
+    capacity_waived: bool = Field(
+        default=False,
+        description=(
+            "The tier or the event is sold out, but this viewer's invitation or invitation link still allows one "
+            "ticket of this tier. A waitlist offer does not set it."
+        ),
+    )
     invoicing_available: bool = False
     refund_policy: RefundPolicySchema | None = None
     seat_pricing: TierSeatPricingSchema | None = None
@@ -189,6 +196,11 @@ class TicketTierSchema(ModelSchema):
         return getattr(obj, "_can_purchase", True)
 
     @staticmethod
+    def resolve_capacity_waived(obj: TicketTier) -> bool:
+        """Resolve from the attribute the public listing sets, False elsewhere."""
+        return getattr(obj, "_capacity_waived", False)
+
+    @staticmethod
     def resolve_total_available(obj: t.Any, context: t.Any) -> int | None:
         """Remaining stock for this tier, gated by the event's ``show_capacity``.
 
@@ -214,15 +226,14 @@ class TicketTierSchema(ModelSchema):
         if not event.can_user_see_capacity(viewer_from_context(context)):
             return None
         remaining = getattr(event, "_remaining_capacity", None)
+        available = _not_negative(obj.total_available)
         if remaining is None:
-            return t.cast(int | None, obj.total_available)
+            return available
         # ponytail: only ``list_tiers`` attaches ``_remaining_capacity``, so a nested TicketTierSchema
         # (ticket details, invitations) keeps the raw tier figure to avoid a per-event query; upgrade
         # path is annotating those querysets. Checkout also excludes the buyer's own pending waitlist
         # offer, which the listing does not, so a waitlisted buyer may see one fewer spot.
-        if obj.total_available is None:
-            return t.cast(int, remaining)
-        return min(t.cast(int, obj.total_available), t.cast(int, remaining))
+        return _clamp_to_event(available, remaining)
 
     @staticmethod
     def resolve_groups_available(obj: t.Any, context: t.Any) -> int | None:
@@ -541,6 +552,11 @@ class ExternalSalesSchema(Schema):
     paused: bool
 
 
+def _not_negative(total_available: int | None) -> int | None:
+    """A tier sold over its quantity (an invitation waiver) has 0 left, not less."""
+    return None if total_available is None else max(total_available, 0)
+
+
 def _clamp_to_event(total_available: int | None, remaining: int | None) -> int | None:
     """Clamp a tier's remaining stock to the event's remaining capacity (``None`` = no limit)."""
     if remaining is None:
@@ -629,7 +645,7 @@ class TicketTierDetailSchema(ModelSchema):
         """
         if isinstance(obj, TicketTierDetailSchema):
             return obj.total_available
-        return _clamp_to_event(obj.total_available, getattr(obj, "event_remaining_capacity", None))
+        return _not_negative(_clamp_to_event(obj.total_available, getattr(obj, "event_remaining_capacity", None)))
 
     @staticmethod
     def resolve_groups_available(obj: t.Any) -> int | None:

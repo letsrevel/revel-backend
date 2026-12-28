@@ -16,6 +16,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from events.models import Event, Ticket, TicketTier, VenueSector, WaitlistOffer
 from events.service.batch_ticket_service.context import BatchTicketContext
+from events.service.capacity_waiver import holds_waitlist_offer
 
 if t.TYPE_CHECKING:
     from events.service.batch_ticket_service.context import CartGroup
@@ -65,17 +66,7 @@ def event_seats_available(
         expires_at__gt=now,
         is_cutoff_batch=False,
     ).count()
-    has_own_offer = (
-        exclude_own_offer
-        and WaitlistOffer.objects.filter(
-            event=locked_event,
-            user=user,
-            status=WaitlistOffer.WaitlistOfferStatus.PENDING,
-            expires_at__gt=now,
-            is_cutoff_batch=False,
-        ).exists()
-    )
-    if has_own_offer:
+    if exclude_own_offer and holds_waitlist_offer(locked_event, user):
         pending_offers = max(0, pending_offers - 1)
 
     return effective_cap - current_count - pending_offers
@@ -106,11 +97,11 @@ class CapacityMixin(BatchTicketContext):
                 str(_("Only {available} ticket(s) remaining for this tier.")).format(available=available),
             )
 
-    def assert_event_capacity(self, count: int) -> None:
+    def assert_event_capacity(self, count: int, *, keep_offer_place: bool = False) -> None:
         """Assert that the event has capacity for the requested tickets.
 
-        Uses effective_capacity (min of max_attendees and venue.capacity) as the limit; unlike RSVPs,
-        ticket checkout has no overrides_max_attendees bypass.
+        Uses effective_capacity (min of max_attendees and venue.capacity) as the limit. The checkout does not
+        call this for the one extra ticket of an invitation waiver (see ``events.service.capacity_waiver``).
         Locks the Event row with select_for_update to prevent race conditions when
         multiple users purchase tickets simultaneously.
 
@@ -121,6 +112,8 @@ class CapacityMixin(BatchTicketContext):
 
         Args:
             count: Number of tickets being requested.
+            keep_offer_place: The buyer's pending waitlist offer lets this cart through although the event
+                is full. The checkout sets it for a cart of one ticket.
 
         Raises:
             HttpError: If the event is full or doesn't have enough capacity.
@@ -135,6 +128,9 @@ class CapacityMixin(BatchTicketContext):
 
         available = event_seats_available(self.event, self.user, effective_cap)
         if available <= 0:
+            # Somebody with a waiver may have bought over the maximum since the offer was made.
+            if keep_offer_place and holds_waitlist_offer(self.event, self.user):
+                return
             raise HttpError(429, str(_("This event is sold out.")))
         if count > available:
             raise HttpError(

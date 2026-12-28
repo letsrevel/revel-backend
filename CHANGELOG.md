@@ -9,6 +9,79 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The public ticket tier list has `capacity_waived` on each tier (#2032).
+  - It is true when the tier or the event is sold out and the viewer can still buy one ticket of this tier.
+- The staff list of membership requests has `similar_blacklist_entries` (`id` and `name`) on each pending request, and approval stays possible (#2032).
+  - The items of this list now use the schema `OrganizationMembershipRequestAdminSchema`.
+- Member register entries have `name_check_pending`, which is true when the name in an unlinked entry is similar to a name on the blacklist (#2032).
+- Platform listing reports have the new codes `event_hidden`, `event_closed`, `event_cancelled`, `event_questionnaire`, `sale_stopped` and `sale_stop_failed` (#2032).
+
+### Changed
+
+- A guest "no" or "maybe" for an event that the request cannot open now answers 200, not 404 or 410 (#2032).
+  - This applies, for example, when the invitation link has ended.
+  - The answer is the same for every such request.
+  - A guest who said yes gets the confirmation email, so the guest can still change the yes.
+- An invitation that may exceed capacity (`overrides_max_attendees`) now also works for tickets: its holder can buy one ticket over the event maximum and the tier quantity (#2032).
+  - The person must hold no ticket for the event.
+  - Seated and group tickets, box office sales and series passes are not covered.
+  - The capacity of a standing area still counts.
+  - The event status, the waitlist and the tier list give the same answer as the checkout.
+  - Guests get the same rule.
+  - A pending waitlist offer still lets its holder buy one ticket.
+  - A tier sold over its quantity shows 0 tickets left.
+- The remaining tickets in a person's event status no longer include places that waitlist offers keep for other people, as in the checkout (#2032).
+- The automatic link of a member register entry waits while the account's name is similar to a blacklist entry and is not verified (#2032).
+  - The owner, staff and active members do not wait.
+  - The link starts again when staff approve the verification, when the person becomes staff or the owner, when the blacklist entry is removed, renamed or linked to an account, or when the name of the account changes.
+  - A personal invitation links without this check.
+- A ban now ends the "yes" of the person on RSVP events that have not started, and the place goes to the waitlist (#2032).
+  - This applies to a blacklist entry and to the "banned" status on the member page.
+  - Tickets stay, and the person gets no message.
+  - People who are banned already keep their "yes".
+  - Staff can still record a "yes" for a banned person.
+- An event that is imported from an outside platform gets its visibility from there: public when it is listed, unlisted when it is not (#2032).
+  - It was private before.
+  - It is still a draft, so nobody outside the staff sees it before it is published.
+  - The followers of the organization get the notice of a new event when a public one is published.
+- An import from an outside platform no longer stops a sale there (#2032).
+  - Without Stripe, or below the online minimum, an imported paid tier is still paused in Revel, but its ticket class stays on sale on the platform.
+  - When the organizer resumes the tier and pauses it again, the class is hidden there.
+  - The pause of the listing also hides it.
+- An import from an outside platform skips a ticket class that is not free and has no price (#2032).
+  - Before, it became an online tier with the price 0.
+  - The import report names the class, and the class does not change on the platform.
+  - It stays on sale there when Revel stops the sale of the listing, like every class that Revel does not manage.
+- The update of a platform listing sends no currency when no ticket tier of the event can be listed (#2032).
+  - A tier without a known quantity that already has a ticket class on the platform still gives its currency.
+- A push keeps the ticket class of a tier that has no quantity on an event without a maximum (#2032).
+  - Before, the push deleted the class on the platform, or hid it when tickets were sold.
+  - The report still asks for a quantity.
+- Only an event that is open to everybody can be on sale on an outside platform (#2032).
+  - It must be a public event with public or unlisted visibility, not closed or cancelled, and without an admission questionnaire.
+  - Revel stops the sale of a live listing that no longer fits, with auto-sync on or off, and tries again every 15 minutes if the platform refuses.
+  - Publish and resume answer 400 for such an event.
+  - Push also answers 400, except for a cancelled event that can be pushed: the push cancels its listing.
+  - When the platform refuses to cancel a listing, Revel stops its sale.
+  - A draft does not stop the sale, and publish and resume accept it.
+  - The push of a draft does not start a stopped sale again: the organizer resumes the listing or opens the event.
+  - When the organizer sets an imported event to private and publishes it, its outside sale stops.
+  - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now.
+  - Tickets that are sold outside stay.
+
+### Fixed
+
+- When a ticket tier moves to a full standing area while a person checks out, the checkout says that the area is full and no longer sells a ticket over its capacity (#2032).
+
+### Deployment
+
+- **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event whose outside sale was stopped (#2032).
+  - The 15-minute job can write these codes soon after the deploy.
+  - After a restore, the older release can put a stopped listing on sale again at its next push.
+  - So check the live listings before you start the older release.
+
 ## [3.35.0] - 2026-12-27
 
 ### Added

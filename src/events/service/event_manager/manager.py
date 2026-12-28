@@ -12,10 +12,12 @@ from common.utils import update_or_create_with_race_protection
 from events import models
 from events.models import (
     EventRSVP,
+    OrganizationStaff,
     Ticket,
     TicketTier,
 )
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.visibility import is_shut_out
 from webhooks.service import org_events
 
 from .enums import NextStep, Reasons
@@ -116,6 +118,9 @@ class EventManager:
         if not eligibility.allowed:
             raise UserIsIneligibleError("The user is not eligible for this event.", eligibility=eligibility)
 
+        if claims_seat and not bypass_eligibility_checks:
+            self._assert_not_banned()
+
         if claims_seat:
             self._assert_capacity(use_tickets=False, tier=None)
 
@@ -137,6 +142,28 @@ class EventManager:
             enqueue_waitlist_processing(self.event.id)
         org_events.emit_rsvp_updated(rsvp, previous_status)
         return rsvp
+
+    def _assert_not_banned(self) -> None:
+        """Read the ban again under the event lock. Owners and staff pass, as in the eligibility gates.
+
+        The eligibility service read the blacklist before the lock. A ban that committed since then has ended
+        the "yes" rows that it saw (``ban_rsvps``), so no new one may follow.
+        """
+        organization = self.event.organization
+        if not is_shut_out(self.user, organization):
+            return
+        if OrganizationStaff.objects.filter(organization=organization, user=self.user).exists():
+            return
+        raise UserIsIneligibleError(
+            "The user is not eligible for this event.",
+            eligibility=EventUserEligibility(
+                allowed=False,
+                event_id=self.event.id,
+                reason=_(Reasons.BLACKLISTED),
+                reason_code=Reasons.BLACKLISTED.code,
+                next_step=None,
+            ),
+        )
 
     def has_yes_rsvp(self) -> bool:
         """Whether the user said yes to the event. Such a user can always change the answer."""

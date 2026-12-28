@@ -174,13 +174,45 @@ def _tier_from_remote(
     )
 
 
+def _import_tier(
+    event: Event, tc: RemoteTicketClass, *, fallback_currency: str, pause: bool, report: list[SyncReportEntry]
+) -> TicketTier | None:
+    """The tier of a remote ticket class, or ``None`` with an entry in ``report`` when the class is skipped."""
+    provider_message = None
+    if not tc.is_free and tc.price <= 0:
+        # As a tier it would have the price 0, and a push would send the class back as a free one.
+        code = IntegrationErrorCode.TIER_VARIABLE_PRICE
+        detail = _(
+            "Ticket class %(name)s has no fixed price, so it was not imported. It does not change on the platform."
+        )
+    else:
+        try:
+            return _tier_from_remote(event, tc, fallback_currency=fallback_currency, pause=pause)
+        except ValidationError as e:
+            logger.warning("integration_import_tier_skipped", remote_id=tc.remote_id, error=error_summary(e))
+            code = IntegrationErrorCode.PROVIDER_REJECTED
+            detail = _("Ticket class %(name)s could not be imported.")
+            provider_message = str(e)
+    report.append(
+        SyncReportEntry(
+            scope="tier",
+            tier_id=None,
+            tier_name=tc.name,
+            code=code,
+            detail=detail % {"name": tc.name},
+            provider_message=provider_message,
+        )
+    )
+    return None
+
+
 def import_remote_event(connection: PlatformConnection, remote_id: str) -> EventLink:
     """Create a Revel draft from a remote event (spec §7.6). The link is written last on purpose.
 
-    Invalid ticket classes are skipped individually (and noted in the link's ``sync_report``)
-    rather than failing the whole import. A race between two callers importing the same
-    ``remote_id`` is resolved by the connection+remote_id uniqueness constraint: the loser's
-    draft is rolled back and it returns the winner's link.
+    Invalid ticket classes, and classes that are not free and have no price, are skipped individually
+    (and noted in the link's ``sync_report``) rather than failing the whole import. A race between two
+    callers importing the same ``remote_id`` is resolved by the connection+remote_id uniqueness
+    constraint: the loser's draft is rolled back and it returns the winner's link.
     """
     existing = EventLink.objects.filter(connection=connection, remote_id=remote_id).first()
     if existing is not None:
@@ -224,6 +256,8 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                     description=markdownify(sanitize_html(description_html)).strip() or None,
                     status=Event.EventStatus.DRAFT,
                     event_type=Event.EventType.PUBLIC,
+                    # Never the model default (private): publishing the draft would then stop the outside sale.
+                    visibility=Event.Visibility.PUBLIC if remote.listed else Event.Visibility.UNLISTED,
                     requires_ticket=True,
                     start=remote.start,
                     end=remote.end,
@@ -243,20 +277,8 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                 method = TicketTier.PaymentMethod.FREE if tc.is_free else TicketTier.PaymentMethod.ONLINE
                 below_minimum = is_below_online_minimum(tc.price, method)
                 pause = not tc.is_free and (not stripe_ready or below_minimum)
-                try:
-                    tier = _tier_from_remote(event, tc, fallback_currency=remote.currency, pause=pause)
-                except ValidationError as e:
-                    logger.warning("integration_import_tier_skipped", remote_id=tc.remote_id, error=error_summary(e))
-                    report.append(
-                        SyncReportEntry(
-                            scope="tier",
-                            tier_id=None,
-                            tier_name=tc.name,
-                            code=IntegrationErrorCode.PROVIDER_REJECTED,
-                            detail=str(_("Ticket class %(name)s could not be imported.") % {"name": tc.name}),
-                            provider_message=str(e),
-                        )
-                    )
+                tier = _import_tier(event, tc, fallback_currency=remote.currency, pause=pause, report=report)
+                if tier is None:
                     continue
                 tiers.append((tier, tc))
                 if below_minimum:
@@ -269,7 +291,7 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                             detail=str(
                                 _(
                                     "Sales are paused because the price is below the online minimum of {}. "
-                                    "The ticket class is also hidden on the platform at the next sync."
+                                    "The ticket class on the platform does not change."
                                 )
                             ).format(ONLINE_MINIMUM),
                             provider_message=None,
@@ -304,6 +326,7 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                         event_link=link,
                         remote_id=t.cast(str, tc.remote_id),
                         remote_quantity_sold=tc.quantity_sold,
+                        paused_by_import=tier.sales_paused,
                     )
                     for tier, tc in tiers
                 ]

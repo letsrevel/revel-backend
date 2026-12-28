@@ -453,6 +453,8 @@ TERMINAL_REJECTION_CODES: t.Final[frozenset[MembershipReasonCode]] = frozenset(
 
 ### Staff approval
 
+The staff list of membership requests adds `similar_blacklist_entries` (`id` and `name`) to each `PENDING` request. These are the blacklist entries without an account whose names are similar to the applicant's name. The list is empty for other statuses and for an applicant with an approved verification request. It informs only: staff can still approve the request.
+
 `approve_membership_request()` (`events/service/organization_service/membership.py`) uses the application's pre-set tier, or requires the staff caller to pass one (tier-less legacy applications):
 
 - **No plan** → row → `COMPLETED`, `OrganizationMember` created/updated `ACTIVE` at the tier, `MEMBERSHIP_REQUEST_APPROVED` notification on commit.

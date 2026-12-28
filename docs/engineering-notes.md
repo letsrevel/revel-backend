@@ -315,6 +315,12 @@ nothing. The data-export task takes the same lock for the whole export.
   `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
   The waitlist cleanup of a ban locks `Event` rows, which come before `MembershipRecord`. So it runs after commit in
   its own transaction (`waitlist_service.clear_shut_out_from_waitlists_on_commit`).
+- The step that ends the "yes" of a banned person (`ban_rsvps.end_yes_rsvps`) also runs after commit, in the task
+  `events.end_yes_rsvps_of_banned`. It locks **all** upcoming RSVP events of the organization, not only those with a
+  "yes": a "yes" that another transaction is saving is not visible yet, and `EventManager.rsvp` holds the event lock
+  while it saves it. The mode is `FOR NO KEY UPDATE`, in pk order, in chunks of 50 with one transaction each. After
+  the locks it reads the ban and the "yes" rows in new statements. `EventManager.rsvp` reads the ban again after its
+  event lock when it claims a place. So either the RSVP commits first and the task changes it, or the RSVP is refused.
 - The lock is on one account: two checkouts of the same buyer wait for each other, and so does the buyer's own
   token refresh. Checkouts of different buyers do not.
 - Not serialized: tickets that a kept series pass gets later (`series_pass_holder_service.materialize_tickets` from a

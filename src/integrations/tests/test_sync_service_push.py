@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 import pytest
+from django.conf import settings
 
 from events.models import Event, TicketTier
 from integrations.enums import IntegrationErrorCode
@@ -350,3 +351,57 @@ def test_push_does_not_clobber_a_status_set_meanwhile(
     link.refresh_from_db()
     assert link.remote_status == EventLink.RemoteStatus.LIVE
     assert link.sync_state == EventLink.SyncState.IN_SYNC
+
+
+@pytest.fixture
+def sent_currencies(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The currency of each update that the platform gets."""
+    sent: list[str] = []
+    update_event = FakeProvider.update_event
+
+    def _record(self: FakeProvider, token: TokenSet, remote_id: str, event: RemoteEvent) -> RemoteEventRef:
+        sent.append(event.currency)
+        return update_event(self, token, remote_id, event)
+
+    monkeypatch.setattr(FakeProvider, "update_event", _record)
+    return sent
+
+
+def test_an_update_sends_a_currency_only_with_a_tier_that_can_be_listed(
+    clean_event: Event, connected: PlatformConnection, fake_provider: FakeProvider, sent_currencies: list[str]
+) -> None:
+    """A new listing always gets one: the default currency when the event has no tier."""
+    clean_event.ticket_tiers.all().delete()
+    link = sync_service.push_link(sync_service.ensure_link(clean_event, connected))
+    assert fake_provider.events[link.remote_id].currency == settings.DEFAULT_CURRENCY
+    assert sent_currencies == []
+
+    sync_service.push_link(link)
+    tier = TicketTier.objects.create(
+        event=clean_event,
+        name="GA",
+        price=Decimal("10"),
+        currency="GBP",
+        total_quantity=5,
+        payment_method=TicketTier.PaymentMethod.OFFLINE,
+    )
+    sync_service.push_link(link)
+    TicketTier.objects.filter(pk=tier.pk).update(payment_method=TicketTier.PaymentMethod.ONLINE)
+    sync_service.push_link(link)
+
+    assert sent_currencies == ["", "", "GBP"]
+
+
+def test_an_update_sends_the_currency_of_a_class_without_a_known_capacity(
+    clean_event: Event, connected: PlatformConnection, fake_provider: FakeProvider, sent_currencies: list[str]
+) -> None:
+    """The class of the only tier stays on the platform, so its currency counts."""
+    clean_event.max_attendees = 0
+    clean_event.ticket_tiers.update(currency="GBP")
+    link = sync_service.push_link(sync_service.ensure_link(clean_event, connected))
+    clean_event.ticket_tiers.update(total_quantity=None)
+
+    link = sync_service.push_link(link)
+
+    assert IntegrationErrorCode.TIER_NO_CAPACITY.value in [row["code"] for row in link.sync_report]
+    assert sent_currencies == ["GBP"]

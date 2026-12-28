@@ -181,6 +181,7 @@ class FakeProvider:
                 "status": current.status,
                 "url": current.url,
                 "ticket_classes": current.ticket_classes,
+                "currency": event.currency or current.currency,
             },
         )
         return RemoteEventRef(remote_id=remote_id, url=current.url, status=current.status)

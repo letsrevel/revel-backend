@@ -527,8 +527,8 @@ class Event(
         Returns the minimum of max_attendees and venue.capacity when both are set,
         or whichever is set if only one exists. Returns 0 (unlimited) if neither is set.
 
-        RSVPs may exceed this via invitations with overrides_max_attendees=True; ticket
-        checkout never does. For hard limits, see sector capacity.
+        An invitation with overrides_max_attendees lets RSVPs exceed this, and lets its holder buy one
+        ticket over it (``events.service.capacity_waiver``). For hard limits, see sector capacity.
 
         Note:
             Ensure the venue is prefetched (via select_related or with_venue())

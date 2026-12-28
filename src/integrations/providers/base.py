@@ -88,7 +88,7 @@ class RemoteEvent(BaseModel):
     is_virtual: bool = False
     listed: bool = True  # discoverable in the platform's own search/listings
     venue: RemoteVenue | None = None
-    currency: str
+    currency: str  # "" in an update: do not send one
     status: RemoteStatus = "draft"
     url: str = ""
     ticket_classes: list[RemoteTicketClass] = Field(default_factory=list)

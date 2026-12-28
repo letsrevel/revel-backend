@@ -1,4 +1,8 @@
-"""Auto-sync: Revel edits schedule a debounced full-state push for opted-in links (spec §7.5)."""
+"""Reactions to Revel edits.
+
+Opted-in links get a debounced full-state push (spec §7.5). A live listing whose event no longer fits an
+outside platform has its sale stopped, with auto-sync on or off.
+"""
 
 import typing as t
 from functools import partial
@@ -7,15 +11,17 @@ from uuid import UUID
 import structlog
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models.signals import post_delete, post_save
+from django.db.models import Q
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
 from common.exception_logging import error_summary
-from events.models import Event, TicketTier
+from events.models import Event, EventSeries, OrganizationQuestionnaire, TicketTier
 from integrations import registry
-from integrations.models import EventLink, PlatformConnection
-from integrations.service import mapper
+from integrations.models import EventLink, PlatformConnection, TierLink
+from integrations.service import mapper, outside_sale
 from integrations.service.mapper import EventNotEligible
+from questionnaires.models import Questionnaire
 
 logger = structlog.get_logger(__name__)
 
@@ -70,19 +76,120 @@ def schedule_auto_push(event_id: UUID) -> int:
 
 
 @receiver(post_save, sender=Event, dispatch_uid="integrations_event_saved")
-def _on_event_saved(sender: type[Event], instance: Event, raw: bool = False, **kwargs: t.Any) -> None:
+def _on_event_saved(
+    sender: type[Event],
+    instance: Event,
+    raw: bool = False,
+    update_fields: frozenset[str] | None = None,
+    **kwargs: t.Any,
+) -> None:
     if raw or instance.is_template:
         return
+    if update_fields is None or not update_fields <= Event.version_exempt_fields:  # counters: every ticket saves one
+        outside_sale.schedule_sale_stop([instance.id])
     schedule_auto_push(instance.id)
 
 
 @receiver(post_save, sender=TicketTier, dispatch_uid="integrations_tier_saved")
-def _on_tier_saved(sender: type[TicketTier], instance: TicketTier, raw: bool = False, **kwargs: t.Any) -> None:
+def _on_tier_saved(
+    sender: type[TicketTier],
+    instance: TicketTier,
+    raw: bool = False,
+    update_fields: frozenset[str] | None = None,
+    **kwargs: t.Any,
+) -> None:
     if raw:
         return
+    # A resume, from any path: a later pause is the organizer's. Only a save that writes the pause decides.
+    if (update_fields is None or "sales_paused" in update_fields) and not instance.sales_paused:
+        TierLink.objects.filter(tier=instance, paused_by_import=True).update(paused_by_import=False)
     schedule_auto_push(instance.event_id)
 
 
 @receiver(post_delete, sender=TicketTier, dispatch_uid="integrations_tier_deleted")
 def _on_tier_deleted(sender: type[TicketTier], instance: TicketTier, **kwargs: t.Any) -> None:
     schedule_auto_push(instance.event_id)
+
+
+def _listing_rules_changed(links: Q) -> None:
+    """Questionnaires changed for these listings: stop what no longer fits, push what fits again."""
+    event_ids = set(EventLink.objects.filter(links).values_list("event_id", flat=True))
+    if not event_ids:
+        return
+    outside_sale.schedule_sale_stop(event_ids)
+    for event_id in event_ids:
+        schedule_auto_push(event_id)
+
+
+@receiver(m2m_changed, sender=OrganizationQuestionnaire.events.through, dispatch_uid="integrations_oq_events")
+def _on_questionnaire_events_changed(
+    sender: type, instance: t.Any, action: str, pk_set: set[UUID] | None, **kwargs: t.Any
+) -> None:
+    if isinstance(instance, Event):  # changed from the event's side
+        if action.startswith("post_"):
+            _listing_rules_changed(Q(event=instance))
+    elif action == "pre_clear":  # the links are gone by post_clear
+        instance._cleared_event_ids = list(instance.events.values_list("id", flat=True))
+    elif action == "post_clear":
+        _listing_rules_changed(Q(event_id__in=instance._cleared_event_ids))
+    elif action in ("post_add", "post_remove"):
+        _listing_rules_changed(Q(event_id__in=pk_set or set()))
+
+
+@receiver(m2m_changed, sender=OrganizationQuestionnaire.event_series.through, dispatch_uid="integrations_oq_series")
+def _on_questionnaire_series_changed(
+    sender: type, instance: t.Any, action: str, pk_set: set[UUID] | None, **kwargs: t.Any
+) -> None:
+    if isinstance(instance, EventSeries):  # changed from the series' side
+        if action.startswith("post_"):
+            _listing_rules_changed(Q(event__event_series=instance))
+    elif action == "pre_clear":
+        instance._cleared_series_ids = list(instance.event_series.values_list("id", flat=True))
+    elif action == "post_clear":
+        _listing_rules_changed(Q(event__event_series_id__in=instance._cleared_series_ids))
+    elif action in ("post_add", "post_remove"):
+        _listing_rules_changed(Q(event__event_series_id__in=pk_set or set()))
+
+
+@receiver(post_save, sender=OrganizationQuestionnaire, dispatch_uid="integrations_oq_saved")
+def _on_org_questionnaire_saved(
+    sender: type[OrganizationQuestionnaire], instance: OrganizationQuestionnaire, raw: bool = False, **kwargs: t.Any
+) -> None:
+    if raw:
+        return
+    _listing_rules_changed(Q(event__org_questionnaires=instance) | Q(event__event_series__org_questionnaires=instance))
+
+
+@receiver(pre_delete, sender=OrganizationQuestionnaire, dispatch_uid="integrations_oq_deleting")
+def _on_org_questionnaire_deleting(
+    sender: type[OrganizationQuestionnaire], instance: OrganizationQuestionnaire, **kwargs: t.Any
+) -> None:
+    """Note the listings: a delete removes the links without an ``m2m_changed`` signal."""
+    instance._listed_event_ids = list(  # type: ignore[attr-defined]
+        EventLink.objects.filter(
+            Q(event__org_questionnaires=instance) | Q(event__event_series__org_questionnaires=instance)
+        ).values_list("event_id", flat=True)
+    )
+
+
+@receiver(post_delete, sender=OrganizationQuestionnaire, dispatch_uid="integrations_oq_deleted")
+def _on_org_questionnaire_deleted(
+    sender: type[OrganizationQuestionnaire], instance: OrganizationQuestionnaire, **kwargs: t.Any
+) -> None:
+    _listing_rules_changed(Q(event_id__in=instance._listed_event_ids))  # type: ignore[attr-defined]
+
+
+@receiver(post_save, sender=Questionnaire, dispatch_uid="integrations_questionnaire_saved")
+def _on_questionnaire_saved(
+    sender: type[Questionnaire],
+    instance: Questionnaire,
+    raw: bool = False,
+    update_fields: frozenset[str] | None = None,
+    **kwargs: t.Any,
+) -> None:
+    if raw or (update_fields is not None and "status" not in update_fields):
+        return
+    _listing_rules_changed(
+        Q(event__org_questionnaires__questionnaire=instance)
+        | Q(event__event_series__org_questionnaires__questionnaire=instance)
+    )

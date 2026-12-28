@@ -14,6 +14,7 @@ from events.models import (
     MembershipRecord,
     PendingEventInvitation,
 )
+from events.service import name_check
 from events.service.blacklist_retention import detach_blacklist_entries_of_account
 from events.service.blacklist_service import (
     link_blacklist_entries_for_user,
@@ -85,19 +86,20 @@ def handle_default_user_pref_save(
     trigger_visibility_flags_for_user(instance.user_id)
 
 
-_LINK_RELEVANT_USER_FIELDS = frozenset({"email", "email_verified", "guest"})
+_NAME_FIELDS = ("first_name", "last_name", "preferred_name")
+_LINK_RELEVANT_USER_FIELDS = frozenset({"email", "email_verified", "guest", *_NAME_FIELDS})
 
 
 @receiver(pre_save, sender=RevelUser)
 def stash_previous_link_state(
     sender: type[RevelUser], instance: RevelUser, update_fields: t.Iterable[str] | None = None, **kwargs: t.Any
 ) -> None:
-    """Remember the old (email, email_verified, guest) so ``post_save`` can tell a link-relevant change (#1319)."""
+    """Remember the old email, state and names so ``post_save`` can tell a link-relevant change (#1319)."""
     if instance._state.adding or (update_fields is not None and not _LINK_RELEVANT_USER_FIELDS & set(update_fields)):
         instance._register_link_prev = None  # type: ignore[attr-defined]
         return
     instance._register_link_prev = (  # type: ignore[attr-defined]
-        RevelUser.objects.filter(pk=instance.pk).values("email", "email_verified", "guest").first()
+        RevelUser.objects.filter(pk=instance.pk).values("email", "email_verified", "guest", *_NAME_FIELDS).first()
     )
 
 
@@ -107,6 +109,14 @@ def _became_verified(instance: RevelUser) -> bool:
     if prev is None:  # save() touched none of the link-relevant fields
         return False
     return not (prev["email_verified"] and not prev["guest"] and prev["email"].casefold() == instance.email.casefold())
+
+
+def _changed_a_name_that_kept_a_link_waiting(instance: RevelUser) -> bool:
+    """Whether this save changed a name for which a register link waits (see ``name_check``)."""
+    prev: dict[str, t.Any] | None = getattr(instance, "_register_link_prev", None)
+    if prev is None or all(prev[field] == getattr(instance, field) for field in _NAME_FIELDS):
+        return False
+    return name_check.name_kept_a_link_waiting({field: prev[field] for field in _NAME_FIELDS}, instance.email)
 
 
 @receiver(post_save, sender=RevelUser)
@@ -149,11 +159,12 @@ def auto_link_member_records_on_verified_email(
     """Link register records to a user who now holds a verified email (#1319).
 
     Fires when the user becomes verified, is created verified (OIDC/social), converts from guest or changes
-    to a different verified email. Guests and unverified emails never link.
+    to a different verified email. Also fires when the old name kept a link waiting for the name check.
+    Guests and unverified emails never link.
     """
     if instance.guest or not instance.email_verified or not instance.email:
         return
-    if not created and not _became_verified(instance):
+    if not created and not _became_verified(instance) and not _changed_a_name_that_kept_a_link_waiting(instance):
         return
     if not MembershipRecord.objects.unlinked().filter(email__iexact=instance.email).exists():
         return
