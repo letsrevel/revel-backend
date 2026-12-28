@@ -52,12 +52,16 @@ class MappedEvent:
 
     ``no_capacity`` holds the tiers that are skipped only because Revel does not know their capacity, with the
     answer of ``tier_hidden``. A push does not create, change or delete their class. It only shows or hides it.
+
+    ``has_listable`` is false when no tier can be listed and no class of ``no_capacity`` is on the platform. The
+    currency of ``remote`` then says nothing about the listing, so only a new listing takes it.
     """
 
     remote: RemoteEvent
     tiers: list[MappedTier]
     report: list[SyncReportEntry]
     no_capacity: dict[UUID, bool]
+    has_listable: bool
 
 
 def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
@@ -331,7 +335,7 @@ def map_event(
         venue=_venue(event),
         currency=currency,
     )
-    return MappedEvent(remote=remote, tiers=mapped, report=report, no_capacity=no_capacity)
+    return MappedEvent(remote=remote, tiers=mapped, report=report, no_capacity=no_capacity, has_listable=bool(listable))
 
 
 def nearest_city(latitude: float, longitude: float, *, max_km: int = 50) -> City | None:

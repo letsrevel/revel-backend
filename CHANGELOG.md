@@ -50,6 +50,11 @@ Release authors: a release that the previous release's code cannot run against n
   - Without Stripe, or below the online minimum, an imported paid tier is still paused in Revel, but its ticket class stays on sale on the platform.
   - When the organizer resumes the tier and pauses it again, the class is hidden there.
   - The pause of the listing also hides it.
+- An import from an outside platform skips a ticket class that is not free and has no price (#2032).
+  - Before, it became an online tier with the price 0.
+  - The import report names the class, and the class does not change on the platform.
+  - It stays on sale there when Revel stops the sale of the listing, like every class that Revel does not manage.
+- The update of a platform listing sends no currency when no ticket tier of the event can be listed (#2032).
 - A push keeps the ticket class of a tier that has no quantity on an event without a maximum (#2032).
   - Before, the push deleted the class on the platform, or hid it when tickets were sold.
   - The report still asks for a quantity.

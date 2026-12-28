@@ -324,8 +324,9 @@ def push_link(link: EventLink) -> EventLink:
     status_changed = False
     try:
         if existed_before:
+            update = mapped.remote if mapped.has_listable else mapped.remote.model_copy(update={"currency": ""})
             try:
-                ref: RemoteEventRef = provider.update_event(token, link.remote_id, mapped.remote)
+                ref: RemoteEventRef = provider.update_event(token, link.remote_id, update)
             except ProviderError as e:
                 if e.code != IntegrationErrorCode.REMOTE_EVENT_MISSING:
                     raise

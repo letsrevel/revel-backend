@@ -55,10 +55,11 @@ def to_eventbrite_event(event: RemoteEvent, *, venue_id: str | None) -> dict[str
         "name": {"html": event.name},
         "start": {"timezone": event.timezone, "utc": iso_z(event.start)},
         "end": {"timezone": event.timezone, "utc": iso_z(event.end)},
-        "currency": event.currency,
         "listed": event.listed,
         "online_event": event.is_virtual,
     }
+    if event.currency:
+        body["currency"] = event.currency
     if event.summary:
         body["summary"] = event.summary
     if venue_id:

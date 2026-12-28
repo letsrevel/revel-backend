@@ -334,6 +334,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 ## A Revel draft neither stops nor starts an outside sale
 - behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
 - behaviour: a tier that the import paused (`TierLink.paused_by_import`) stays on sale outside until the organizer pauses the listing, or resumes the tier and pauses it again. A tier that is skipped only for `tier_no_capacity` keeps its class on the platform as it is.
+- behaviour: a class that is not free and has no price is not imported. Like every class that Revel does not manage, it stays on sale on the platform after a stop, and the report names it.
 - boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled or screened by a questionnaire and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
 - reference: ADR-0017 (amendment 2026-12-28).
 

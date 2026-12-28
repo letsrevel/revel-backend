@@ -45,6 +45,7 @@ def _import(
     price: str = "10",
     quantity: int = 20,
     sold: int = 0,
+    only_door: bool = False,
 ) -> Event:
     """Import an event with a free and a paid ticket class ("Door"), both on sale on the platform."""
     start = connection_service.begin_connect(organizer.organization, organizer.owner, "fake")
@@ -67,7 +68,7 @@ def _import(
         name="Door", price=Decimal(price), currency="EUR", is_free=False, quantity_total=quantity, quantity_sold=sold
     )
     free = RemoteTicketClass(name="Free", price=Decimal("0"), currency="EUR", is_free=True, quantity_total=20)
-    for ticket_class in (door, free):
+    for ticket_class in (door,) if only_door else (door, free):
         platform.upsert_ticket_class(token, remote_id, ticket_class)
     platform.publish_event(token, remote_id)
     return import_service.import_remote_event(PlatformConnection.objects.get(), remote_id).event
@@ -395,3 +396,67 @@ def test_a_tier_without_a_quantity_is_not_created_outside(organizer: Organizer, 
     organizer.do("PUT", "update_ticket_tier", {"total_quantity": 5}, event_id=event.pk, tier_id=door.pk)
     _step(organizer, event, "push")
     assert _hidden(platform) == {"Free": False, "Door": False}
+
+
+# ---- a ticket class without a fixed price ----
+
+
+@pytest.mark.parametrize("stripe", [True, False], ids=["stripe", "no-stripe"])
+def test_a_class_without_a_fixed_price_is_not_imported(
+    organizer: Organizer, platform: FakeProvider, stripe: bool
+) -> None:
+    """It is not free and has no price. Revel makes no tier for it, says so, and leaves it alone on the platform."""
+    event = _import(organizer, platform, price="0", stripe=stripe, auto_sync=False)
+
+    link = EventLink.objects.get(event=event)
+    assert [tier.name for tier in event.ticket_tiers.all()] == ["Free"]
+    assert [tier_link.tier.name for tier_link in link.tier_links.all() if tier_link.tier] == ["Free"]
+    (row,) = link.sync_report
+    assert (row["code"], row["scope"], row["tier_name"], row["tier_id"]) == (
+        Code.TIER_VARIABLE_PRICE.value,
+        "tier",
+        "Door",
+        None,
+    )
+    assert "Door" in row["detail"]
+
+    (listing,) = platform.events.values()
+    (door,) = [c for c in listing.ticket_classes if c.name == "Door"]
+    before = door.model_copy(deep=True)
+    platform.calls.clear()
+    _step(organizer, event, "push")
+    organizer.set_status(event, "open")
+    _step(organizer, event, "push")
+    assert not [call for call in platform.calls if door.remote_id in call]
+    assert Code.REMOTE_ONLY_TIER.value in _codes(event)
+
+    organizer.set_status(event, "closed")
+    assert not [call for call in platform.calls if door.remote_id in call]
+    assert _hidden(platform) == {"Door": False, "Free": True}
+    assert _codes(event) == [Code.EVENT_CLOSED.value, Code.SALE_STOPPED.value, Code.REMOTE_ONLY_TIER.value]
+    (listing,) = platform.events.values()
+    assert [c for c in listing.ticket_classes if c.name == "Door"] == [before]
+
+
+def test_an_event_with_only_such_a_class_is_imported(organizer: Organizer, platform: FakeProvider) -> None:
+    """The event has no tier then, and no default tier either."""
+    event = _import(organizer, platform, price="0", only_door=True)
+
+    assert event.status == "draft" and not event.ticket_tiers.exists()
+    assert _codes(event) == [Code.TIER_VARIABLE_PRICE.value]
+    assert _hidden(platform) == {"Door": False}
+
+
+def test_the_default_tier_does_not_change_the_currency_outside(organizer: Organizer, platform: FakeProvider) -> None:
+    """A save gives the event the default tier. That tier cannot be listed, so its currency does not count."""
+    event = _import(organizer, platform, price="0", only_door=True, auto_sync=False)
+    (listing,) = platform.events.values()
+    listing.currency = "GBP"
+
+    event.save()
+    assert [tier.currency for tier in event.ticket_tiers.all()] == ["EUR"]
+    _step(organizer, event, "push")
+
+    (listing,) = platform.events.values()
+    assert [call for call in platform.calls if call[0] == "update_event"]
+    assert listing.currency == "GBP"

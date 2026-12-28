@@ -3652,6 +3652,14 @@ msgid "The import failed unexpectedly."
 msgstr "Der Import ist unerwartet fehlgeschlagen."
 
 #, python-format
+msgid ""
+"Ticket class %(name)s has no fixed price, so it was not imported. "
+"It does not change on the platform."
+msgstr ""
+"Die Ticketklasse %(name)s hat keinen festen Preis und wurde deshalb "
+"nicht importiert. Auf der Plattform ändert sie sich nicht."
+
+#, python-format
 msgid "Ticket class %(name)s could not be imported."
 msgstr "Die Ticketklasse %(name)s konnte nicht importiert werden."
 

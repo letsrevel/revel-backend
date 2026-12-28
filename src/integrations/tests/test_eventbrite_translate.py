@@ -53,6 +53,11 @@ def test_event_payload_omits_empty_summary_and_venue() -> None:
     assert "summary" not in body and "venue_id" not in body and body["online_event"] is True
 
 
+def test_event_payload_omits_an_empty_currency() -> None:
+    ev = RemoteEvent(name="No tiers", start=START, end=START + timedelta(hours=1), timezone="UTC", currency="")
+    assert "currency" not in tr.to_eventbrite_event(ev, venue_id=None)["event"]
+
+
 def test_ticket_class_paid_and_free() -> None:
     paid = RemoteTicketClass(
         name="Regular",
