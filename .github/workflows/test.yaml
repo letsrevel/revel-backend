@@ -118,7 +118,7 @@ jobs:
     services:
       # Mirrors docker-compose-base.yml (values match .env.example). GitHub
       # services can't take `command:`, so max_connections stays at the default
-      # 100; pytest -n auto on 4 vCPUs holds ~1 connection per worker.
+      # 100; each xdist worker holds ~1 connection.
       postgres:
         image: postgis/postgis:15-3.3
         env:
@@ -157,12 +157,14 @@ jobs:
       # without a report — the `coverage` job combines all shards and enforces
       # the 90% gate. `strategy.job-total` is the GH-provided matrix size, so
       # `--splits` always matches the number of runners.
+      # `-n logical` starts one worker per vCPU (4). `-n auto` counts physical
+      # cores when psutil is installed, which gives only 2 here.
       - name: Run unit tests (shard ${{ matrix.shard }})
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: |
           uv run pytest \
-            -n auto \
+            -n logical \
             --splits ${{ strategy.job-total }} \
             --group ${{ matrix.shard }} \
             --cov=src \
@@ -198,7 +200,7 @@ jobs:
     services:
       # Mirrors docker-compose-base.yml (values match .env.example). GitHub
       # services can't take `command:`, so max_connections stays at the default
-      # 100; pytest -n auto on 4 vCPUs holds ~1 connection per worker.
+      # 100; each xdist worker holds ~1 connection.
       postgres:
         image: postgis/postgis:15-3.3
         env:
@@ -309,7 +311,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: test
+    # Always run: GitHub counts a skipped required check as passed, so a failed,
+    # cancelled or skipped shard must turn this job red, not skip it.
+    if: always()
     steps:
+      - name: Require every shard to pass
+        if: needs.test.result != 'success'
+        env:
+          SHARDS_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "::error::The test shards did not all pass (result: $SHARDS_RESULT)."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install a specific version of uv
