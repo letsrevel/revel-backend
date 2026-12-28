@@ -110,7 +110,7 @@ Policy decisions baked into the protocol and the sync/reconcile services:
     - The stop starts when the event is saved, when a questionnaire is linked, unlinked, changed or published, and when the platform reports the listing as published. A push, publish or resume also checks the event after the platform calls.
     - The 15-minute reconcile stops a listing that still shows a managed class. It covers live listings of events that have not ended, and it respects `INTEGRATIONS_RATE_RESERVE`. It also repeats a stop that the platform refused.
     - The link's sync report shows the reason, then "sales are stopped" (`sale_stopped`) or "tickets are still on sale" (`sale_stop_failed`, with the platform's message), and the classes that exist only on the platform. `sync_state` is `failed`.
-    - **A draft in Revel does not stop the sale.** An imported event starts as a draft with private visibility while its outside sale runs. To publish it in Revel with private visibility stops the outside sale.
+    - **A draft in Revel does not stop the sale.** An imported event starts as a draft with private visibility while its outside sale runs. To publish it in Revel with private visibility stops the outside sale. For the same reason, push, publish and resume accept a draft of any type and visibility.
     - A cancelled event with auto-sync on has its listing cancelled by the push. With auto-sync off, its sale is stopped.
     - When the event fits again, the next push puts the classes back (with auto-sync on, after the next change that schedules a push). With auto-sync off, the organizer pushes or resumes. A class that the organizer paused stays hidden.
 

@@ -34,7 +34,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A tier sold over its quantity shows 0 tickets left.
 - The automatic link of a member register entry waits while the account's name is similar to a blacklist entry and is not verified.
   - An active member does not wait.
-  - The link starts again when staff approve the verification, or remove or rename the blacklist entry, or when the name of the account changes.
+  - The link starts again when staff approve the verification, when the blacklist entry is removed, renamed or linked to an account, or when the name of the account changes.
   - A personal invitation links without this check.
 - A ban now ends the "yes" of the person on RSVP events that have not started, and the place goes to the waitlist.
   - This applies to a blacklist entry and to the "banned" status on the member page.
@@ -46,7 +46,8 @@ Release authors: a release that the previous release's code cannot run against n
   - Revel stops the sale of a live listing that no longer fits, with auto-sync on or off, and tries again every 15 minutes if the platform refuses.
   - Publish and resume answer 400 for such an event.
   - Push also answers 400, except for a cancelled event, where the push cancels the listing.
-  - A draft does not stop the sale, but an imported event that is published with private visibility does.
+  - A draft is not checked: it does not stop the sale, and push, publish and resume accept it.
+  - An imported event that is published in Revel with private visibility stops its outside sale.
   - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now.
   - Tickets that are sold outside stay.
 

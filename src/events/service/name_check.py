@@ -121,8 +121,8 @@ def name_kept_a_link_waiting(names: t.Mapping[str, str], email: str) -> bool:
 def queue_auto_link_for_entries(organization: Organization, entries: t.Sequence[Blacklist]) -> None:
     """Start the automatic link again for the accounts whose names matched ``entries``.
 
-    Call this BEFORE the entries are removed or renamed. Only accounts with a verified email that an unlinked
-    register entry of the organization names are candidates.
+    Call this BEFORE the entries are removed, renamed or linked to an account. Only accounts with a verified
+    email that an unlinked register entry of the organization names are candidates.
     """
     unlinked = [entry for entry in entries if entry.user_id is None]
     if not unlinked:

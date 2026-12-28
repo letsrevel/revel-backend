@@ -196,6 +196,32 @@ def test_renaming_the_entry_links(
     assert _linked(waiting[1])
 
 
+@pytest.mark.parametrize("by", ["registration", "staff"])
+def test_linking_the_entry_to_its_account_links_the_others(
+    entry: Blacklist,
+    organization: Organization,
+    make_record: RecordFactory,
+    django_user_model: type[RevelUser],
+    django_capture_on_commit_callbacks: t.Any,
+    by: str,
+) -> None:
+    """An entry with an account matches no other name, so the person who waited is linked."""
+    record, user = make_record(), _user(django_user_model)
+    assert _outcomes(user) == [LinkOutcome.NAME_CHECK]
+    Blacklist.objects.filter(pk=entry.pk).update(email="other@example.com")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        other = _user(django_user_model, "other@example.com", email_verified=by == "registration")
+        if by == "staff":
+            RevelUser.objects.filter(pk=other.pk).update(email_verified=True)
+            blacklist_service.add_to_blacklist(organization, organization.owner, email="other@example.com")
+
+    entry.refresh_from_db()
+    assert entry.user_id == other.pk
+    assert _linked(record)
+    assert record.user_id == user.pk
+
+
 def test_removing_an_entry_queues_only_the_matching_accounts_that_the_register_names(
     entry: Blacklist,
     waiting: tuple[RevelUser, MembershipRecord],

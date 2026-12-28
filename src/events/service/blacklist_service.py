@@ -362,6 +362,7 @@ def _link_candidate_entry(
             fill["phone_number"] = phone_number
         elif entry.phone_number != phone_number:
             raise HttpError(400, str(_("The existing entry for this email has a different phone number.")))
+    name_check.queue_auto_link_for_entries(organization, [entry])  # a linked entry matches no other name
     Blacklist.objects.filter(pk=entry.pk).update(user=user, **fill)
     apply_blacklist_consequences(user, organization)
     # A newly typed Telegram username or phone number can reach other people too.
@@ -903,6 +904,9 @@ def _link_matching_entries(user: RevelUser, match: Q, *, new_match: bool = True)
         if entry.organization_id not in already_linked:
             to_link.setdefault(entry.organization_id, entry)
 
+    for org in organizations:
+        if org.pk in to_link:  # a linked entry matches no other name
+            name_check.queue_auto_link_for_entries(org, [to_link[org.pk]])
     linked_count = Blacklist.objects.filter(pk__in=[entry.pk for entry in to_link.values()]).update(user=user)
 
     for org in organizations:

@@ -10,11 +10,12 @@ from django.core.cache import cache
 from django.db.models import Exists, F, Min, OuterRef, QuerySet
 from django.utils import timezone
 
+from events.models import OrganizationQuestionnaire
 from integrations import registry
 from integrations.exceptions import BudgetDeferredError, RetryableProviderError
 from integrations.models import EventLink, ImportJob, PlatformConnection, WebhookDelivery
 from integrations.providers.base import ListingProvider, RemoteEvent
-from integrations.service import mapper, outside_sale, sync_service
+from integrations.service import outside_sale, sync_service
 
 logger = structlog.get_logger(__name__)
 
@@ -48,11 +49,9 @@ def links_due_for_reconcile() -> QuerySet[EventLink]:
         .annotate(
             stalest=Min("tier_links__counts_updated_at"),
             screened=Exists(
-                mapper.admission_questionnaires(
-                    organization=OuterRef("event__organization_id"),
-                    event=OuterRef("event_id"),
-                    series=OuterRef("event__event_series_id"),
-                )
+                OrganizationQuestionnaire.objects.screening(
+                    event=OuterRef("event_id"), series=OuterRef("event__event_series_id")
+                ).filter(organization=OuterRef("event__organization_id"))
             ),
         )
         .order_by(F("stalest").asc(nulls_first=True), "id")

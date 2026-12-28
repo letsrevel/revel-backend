@@ -588,6 +588,38 @@ def test_reconcile_stops_what_no_signal_stopped(organizer: Organizer, platform: 
     assert [c[0] for c in platform.calls].count(_PAUSE) == pauses
 
 
+@pytest.mark.parametrize("owner", ["event", "series"])
+def test_reconcile_sees_a_questionnaire_that_no_signal_reported(
+    organizer: Organizer, platform: FakeProvider, owner: str
+) -> None:
+    """The job reads the questionnaires of the event and of its series itself."""
+    event, series = _series_listing(organizer, platform)
+    questionnaire = organizer.questionnaire()
+    if owner == "event":
+        by_event = OrganizationQuestionnaire.events.through
+        by_event.objects.bulk_create([by_event(organizationquestionnaire_id=questionnaire.pk, event_id=event.pk)])
+    else:
+        by_series = OrganizationQuestionnaire.event_series.through
+        by_series.objects.bulk_create(
+            [by_series(organizationquestionnaire_id=questionnaire.pk, eventseries_id=series.pk)]
+        )
+    assert _on_sale(_listing(platform))
+
+    _reconcile()
+
+    _assert_stopped(platform, event, Code.EVENT_QUESTIONNAIRE)
+
+
+def test_reconcile_stops_a_cancelled_event_that_no_push_cancelled(organizer: Organizer, platform: FakeProvider) -> None:
+    """With auto-sync on the push cancels the listing. The job stops the sale when that did not happen."""
+    event = _live_listing(organizer, platform)
+    _change_unnoticed(event, status=Event.EventStatus.CANCELLED)
+
+    _reconcile()
+
+    _assert_stopped(platform, event, Code.EVENT_CANCELLED)
+
+
 def test_reconcile_leaves_the_stop_for_later_when_the_budget_is_low(
     organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch, settings: t.Any
 ) -> None:

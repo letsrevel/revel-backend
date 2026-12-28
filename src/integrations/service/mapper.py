@@ -2,7 +2,6 @@
 
 import html
 import re
-import typing as t
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
@@ -12,7 +11,6 @@ from django.conf import settings
 from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
-from django.db.models import Q, QuerySet
 from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
@@ -22,7 +20,6 @@ from geo.models import City
 from integrations.enums import IntegrationErrorCode
 from integrations.providers.base import RemoteEvent, RemoteTicketClass, RemoteVenue
 from integrations.schema import SyncReportEntry
-from questionnaires.models import Questionnaire
 
 SUMMARY_MAX_CHARS = 140
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
@@ -57,24 +54,6 @@ class MappedEvent:
     report: list[SyncReportEntry]
 
 
-def admission_questionnaires(
-    *, organization: t.Any, event: t.Any, series: t.Any
-) -> QuerySet[OrganizationQuestionnaire]:
-    """Published admission questionnaires of an event or its series, as the eligibility service finds them.
-
-    Takes ids, or ``OuterRef``s to ask for many events in one query.
-    """
-    linked = Q(events=event)
-    if series is not None:
-        linked |= Q(event_series=series)
-    return OrganizationQuestionnaire.objects.filter(
-        linked,
-        organization=organization,
-        questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-        questionnaire__status=Questionnaire.QuestionnaireStatus.PUBLISHED,
-    )
-
-
 def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
     """Why an event that is no draft is not open to everybody, so an outside platform cannot sell it."""
     if event.event_type != Event.EventType.PUBLIC:
@@ -88,9 +67,11 @@ def _access_block(event: Event, screened: bool | None) -> EventNotEligible | Non
             IntegrationErrorCode.EVENT_HIDDEN, _("Only public or unlisted events can be listed externally.")
         )
     if screened is None:
-        screened = admission_questionnaires(
-            organization=event.organization_id, event=event.pk, series=event.event_series_id
-        ).exists()
+        screened = (
+            OrganizationQuestionnaire.objects.screening(event=event.pk, series=event.event_series_id)
+            .filter(organization=event.organization_id)
+            .exists()
+        )
     if screened:
         return EventNotEligible(
             IntegrationErrorCode.EVENT_QUESTIONNAIRE,

@@ -280,7 +280,7 @@ The ticket counts as sold. Thus `quantity_sold` can be higher than `total_quanti
 
 **What the viewer sees:**
 
-- This gate passes on a full ticketed event only when the person has a tier to use the waiver on. That tier has no seat, sells single tickets, has room in its sector, and the person can buy from it now. If there is no such tier, the event is full for the person, and the waitlist accepts them. For a guest, the gate does not look at held tickets.
+- This gate passes on a full ticketed event only for the holder of a waitlist offer (see below), or when the person has a tier to use the waiver on. That tier has no seat, sells single tickets, has room in its sector, and the person can buy from it now. If there is no such tier, the event is full for the person, and the waitlist accepts them. For a guest, the gate does not look at held tickets.
 - The public tier list sets `capacity_waived: true` on a sold-out tier that the viewer can still buy one ticket of. An anonymous viewer gets it through an invitation link that grants the waiver, on an event that allows guest checkout.
 - `GET /my-status` shows one remaining ticket on such a tier.
 

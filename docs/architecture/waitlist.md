@@ -234,7 +234,7 @@ A ban also ends the person's "yes" on RSVP events that have not started. The tas
 - It acts only on the people of the new ban: a new blacklist entry (everybody that it matches, guests included), a change to BANNED on the member page, or an existing entry that is linked because the account registers, verifies its email or connects Telegram, or because staff add the person again.
 - Staff can record a "yes" for a banned person after the task ran. Later saves of the member and the link from the 15-minute sweep (`events.recover_blacklist_links`) keep it. A second new entry that matches the person ends it again.
 - The banned person gets no message. Staff get the normal "RSVP updated" notice for each event.
-- A change of the phone number of an account does not start the task.
+- A change of the phone number of an account does not start the task. The same applies when an account verifies an email or connects Telegram and matches only an entry that is linked to another account.
 - If the task does not start, the failure is logged as `ban_rsvp_dispatch_failed` and the "yes" stays. Staff can change it.
 
 ### Key invariants

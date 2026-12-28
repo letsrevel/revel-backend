@@ -20,7 +20,7 @@ from integrations.providers.base import RemoteEvent
 from integrations.schema import SyncReportEntry
 from integrations.service import connection_service, mapper
 from integrations.service.mapper import EventNotEligible
-from integrations.service.report import break_link, report_entry, write_report
+from integrations.service.report import break_link, remote_only_entry, report_entry, write_report
 from integrations.tasks import stop_outside_sale
 
 logger = structlog.get_logger(__name__)
@@ -155,17 +155,7 @@ def _stop(link: EventLink, block: EventNotEligible, remote: RemoteEvent | None) 
             report_entry(IntegrationErrorCode.SALE_STOPPED, str(_("Ticket sales on the platform are stopped.")))
         )
     ours = {tl.remote_id for tl in managed}
-    entries.extend(
-        SyncReportEntry(
-            scope="tier",
-            tier_id=None,
-            tier_name=c.name,
-            code=IntegrationErrorCode.REMOTE_ONLY_TIER,
-            detail=str(_("This ticket class exists only on the platform and is left untouched.")),
-        )
-        for c in remote.ticket_classes
-        if c.remote_id not in ours
-    )
+    entries.extend(remote_only_entry(c.name) for c in remote.ticket_classes if c.remote_id not in ours)
     write_report(link, entries, EventLink.SyncState.FAILED)
 
 

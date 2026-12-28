@@ -348,6 +348,6 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 
 ## A ban ends the "yes" on upcoming RSVP events, not the ticket
 - behaviour: after a new ban commits, a task changes the person's "yes" to "no" on RSVP events that have not started, and the waitlist runs. Tickets stay. A "yes" that staff record after that stays. People who were banned before this rule existed keep their old "yes" (no backfill). The banned person is not told.
-- behaviour: a "yes" that staff record in the seconds before the task runs becomes "no". A second new entry that matches the same person ends the "yes" again. If the task is lost, the "yes" stays until staff change it. A phone number change of an account does not start the task.
+- behaviour: a "yes" that staff record in the seconds before the task runs becomes "no". A second new entry that matches the same person ends the "yes" again. If the task is lost, the "yes" stays until staff change it. A phone number change of an account does not start the task, and neither does a verified email or Telegram connect that matches only an entry linked to another account.
 - boundary: a new ban by one of the two ways (blacklist entry, BANNED on the member page) that does not start the task, a place that is not given to the waitlist, or a person who can say "yes" themselves after the ban is a valid finding.
 - reference: `docs/architecture/waitlist.md` ("After a ban").

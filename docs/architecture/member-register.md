@@ -92,6 +92,7 @@ The link starts again (`events.auto_link_member_records`) after one of these:
 
 - Staff approve the verification request of the person.
 - Staff remove the blacklist entry, or edit its names.
+- The blacklist entry is linked to an account. A linked entry matches no other name.
 - The account holder changes a name, and the old name made an entry wait.
 
 The register entry shows staff `name_check_pending: true`. It means that the name **typed in the entry** is similar to a blacklist entry. It is `true` only on an unlinked entry that has an email and is not merged or revoked. It reads the entry and the blacklist, not an account. So the mark can differ from the result of the link when the two names differ.

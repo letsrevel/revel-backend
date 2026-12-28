@@ -5,6 +5,7 @@ The rules are in ``events.service.capacity_waiver``.
 
 import concurrent.futures
 import threading
+import time
 import typing as t
 import uuid
 from collections.abc import Iterator
@@ -12,7 +13,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.utils import timezone
 from ninja.errors import HttpError
 
@@ -32,7 +33,7 @@ from api.tests.helpers.access import (
 from api.tests.helpers.http import send_mail_to_real_addresses
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person
-from events.models import Event, EventInvitation, Ticket, TicketTier, WaitlistOffer
+from events.models import Event, Ticket, TicketTier, WaitlistOffer
 from events.schema import TicketPurchaseItem
 from events.service.batch_ticket_service import BatchTicketService
 from events.service.event_manager import EligibilityService
@@ -358,6 +359,16 @@ def test_a_cutoff_offer_keeps_no_place(organizer: Organizer) -> None:
     assert EligibilityService(ben, event).check_eligibility().allowed is False
 
 
+def test_the_invitation_counts_for_its_own_event_only(organizer: Organizer) -> None:
+    buyer = _invited(organizer, _event(organizer))
+    event = _event(organizer, max_attendees=5)
+    tier = organizer.tier(event, total_quantity=1)
+    _take(tier)
+
+    _detail(buy(buyer, tier), 429, TIER_SOLD_OUT)
+    assert _listed(buyer, event) == {"Entry": (False, 0)}
+
+
 # ---- the public list ----
 
 
@@ -435,17 +446,42 @@ def test_two_carts_of_one_invitee_give_one_ticket_over_the_maximum(organizer: Or
     assert Ticket.objects.filter(event=event).count() == 2
 
 
+def _wait_for_a_blocked_checkout() -> None:
+    """Return when another session waits for a row lock."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_stat_clear_snapshot()")  # the view is cached for the whole transaction
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if cursor.fetchone()[0]:
+                return
+        time.sleep(0.02)  # a poll interval; the condition above is the proof
+    raise AssertionError("The second checkout never waited for the first.")
+
+
 @pytest.mark.django_db(transaction=True)
-def test_the_last_place_and_the_waiver_stay_within_one_over(organizer: Organizer) -> None:
-    """Real transactions: two threads must see the row locks of each other.
+@pytest.mark.parametrize("invitee_first", [True, False])
+def test_the_last_place_goes_to_the_first_cart_and_the_waiver_adds_one(
+    organizer: Organizer, invitee_first: bool
+) -> None:
+    """Real transactions: the second cart starts while the first one holds the event lock.
 
-    The invitee always gets a ticket; the other buyer only when they come first.
+    The invitee always gets a ticket. The other buyer gets one only when they come first.
     """
-    event, first, second = _race_event(organizer, places_=2, sold=1)
-    buyer = _invited(organizer, event)
+    event, invitee_tier, other_tier = _race_event(organizer, places_=2, sold=1)
+    invitee, ben = _invited(organizer, event), person("ben")
+    carts = [(invitee, invitee_tier), (ben, other_tier)]
+    first, second = carts if invitee_first else reversed(carts)
 
-    invitee_bought, _other_bought = _race(event, [(buyer, first), (person("ben"), second)])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            BatchTicketService(event, first[1], first[0]).create_batch(items=[TicketPurchaseItem(guest_name="Holder")])
+            waiting = pool.submit(_race, event, [second])
+            _wait_for_a_blocked_checkout()
+        second_bought = waiting.result(timeout=30)
 
-    assert invitee_bought is True
-    assert Ticket.objects.filter(event=event).count() <= 3
-    assert EventInvitation.objects.filter(event=event, user=buyer).exists()
+    assert second_bought == [not invitee_first]
+    assert Ticket.objects.filter(event=event).count() == (2 if invitee_first else 3)
+    assert Ticket.objects.filter(event=event, user=invitee).count() == 1

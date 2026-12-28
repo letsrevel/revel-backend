@@ -22,6 +22,17 @@ def report_entry(
     )
 
 
+def remote_only_entry(name: str) -> SyncReportEntry:
+    """The report row of a ticket class that the organizer made on the platform."""
+    return SyncReportEntry(
+        scope="tier",
+        tier_id=None,
+        tier_name=name,
+        code=IntegrationErrorCode.REMOTE_ONLY_TIER,
+        detail=str(_("This ticket class exists only on the platform and is left untouched.")),
+    )
+
+
 def write_report(link: EventLink, entries: list[SyncReportEntry], state: str) -> EventLink:
     """Replace the link's report and sync state."""
     link.sync_report = [e.model_dump(mode="json") for e in entries]

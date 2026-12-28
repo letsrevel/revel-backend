@@ -34,7 +34,7 @@ from integrations.schema import (
 )
 from integrations.service import connection_service, mapper, outside_sale
 from integrations.service.mapper import EventNotEligible
-from integrations.service.report import break_link, report_entry, write_report
+from integrations.service.report import break_link, remote_only_entry, report_entry, write_report
 
 logger = structlog.get_logger(__name__)
 
@@ -184,15 +184,7 @@ def _reconcile_tiers(
         tl = links_by_remote.get(stale_id)
         if tl is None:
             # Never Revel's: the organizer created this class on the platform. Hands off.
-            report.append(
-                SyncReportEntry(
-                    scope="tier",
-                    tier_id=None,
-                    tier_name=remote_class.name,
-                    code=IntegrationErrorCode.REMOTE_ONLY_TIER,
-                    detail=str(_("This ticket class exists only on the platform and is left untouched.")),
-                )
-            )
+            report.append(remote_only_entry(remote_class.name))
             continue
         # The tier was deleted in Revel (its TierLink survives with tier=None) or became unmappable.
         if max(remote_class.quantity_sold, tl.remote_quantity_sold) == 0:

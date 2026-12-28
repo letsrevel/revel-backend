@@ -69,6 +69,24 @@ class OrganizationQuestionnaireQueryset(models.QuerySet["OrganizationQuestionnai
         admin_org_ids = Organization.objects.filter(models.Q(owner=user) | models.Q(staff_members=user)).values("id")
         return self.get_queryset().filter(organization_id__in=admin_org_ids)
 
+    def screening(self, *, event: t.Any, series: t.Any) -> t.Self:
+        """Published admission questionnaires that screen an event: its own and those of its series.
+
+        A questionnaire that is linked to both comes twice; add ``distinct()`` to list them.
+
+        Args:
+            event: The event id, or an ``OuterRef`` to it.
+            series: The id of the event's series, an ``OuterRef`` to it, or None.
+        """
+        linked = models.Q(events=event)
+        if series is not None:
+            linked |= models.Q(event_series=series)
+        return self.filter(
+            linked,
+            questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
+            questionnaire__status=Questionnaire.QuestionnaireStatus.PUBLISHED,
+        )
+
 
 class OrganizationQuestionnaireManager(models.Manager["OrganizationQuestionnaire"]):
     def get_queryset(self) -> OrganizationQuestionnaireQueryset:
@@ -82,6 +100,10 @@ class OrganizationQuestionnaireManager(models.Manager["OrganizationQuestionnaire
     def for_admin(self, user: RevelUser | AnonymousUser) -> OrganizationQuestionnaireQueryset:
         """Return OrganizationQuestionnaires the user administers (owns or staffs)."""
         return self.get_queryset().for_admin(user)
+
+    def screening(self, *, event: t.Any, series: t.Any) -> OrganizationQuestionnaireQueryset:
+        """Published admission questionnaires that screen an event: its own and those of its series."""
+        return self.get_queryset().screening(event=event, series=series)
 
 
 class OrganizationQuestionnaire(TimeStampedModel):
