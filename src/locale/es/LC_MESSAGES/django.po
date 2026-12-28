@@ -9892,3 +9892,21 @@ msgstr "Este evento está cancelado."
 #: src/events/service/ways_in.py
 msgid "This event has finished."
 msgstr "Este evento ha finalizado."
+
+msgid "Closed events cannot be listed externally."
+msgstr "Los eventos cerrados no pueden publicarse externamente."
+
+msgid "Only public or unlisted events can be listed externally."
+msgstr "Solo los eventos públicos o no listados pueden publicarse externamente."
+
+msgid "Events with an admission questionnaire cannot be listed externally."
+msgstr "Los eventos con un cuestionario de admisión no pueden publicarse externamente."
+
+msgid "The event is cancelled."
+msgstr "El evento está cancelado."
+
+msgid "The sale could not be stopped. Tickets are still on sale on the platform."
+msgstr "No se pudo detener la venta. Las entradas siguen a la venta en la plataforma."
+
+msgid "Ticket sales on the platform are stopped."
+msgstr "La venta de entradas en la plataforma está detenida."
