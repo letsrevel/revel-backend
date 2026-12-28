@@ -1,6 +1,6 @@
 # Advanced Waitlist Management
 
-The advanced waitlist replaces the legacy passive `EventWaitList` queue with a configurable, **batched, time-limited offer** flow. When capacity opens, the system selects a batch of waitlist members (FIFO or lottery), notifies them with an expiry deadline, and **reserves** their seats during the notification window so non-waitlist users can't squeeze in.
+The advanced waitlist replaces the legacy passive `EventWaitList` queue with a configurable, **batched, time-limited offer** flow. When capacity opens, the system selects a batch of waitlist members (by [turn order](#turn-order) or lottery), notifies them with an expiry deadline, and **reserves** their seats during the notification window so non-waitlist users can't squeeze in.
 
 The feature is **opt-in per event**: setting `Event.waitlist_time_window` to a non-null duration turns it on. When it's `NULL`, the event keeps the legacy passive behavior (users join the waitlist but no offers are ever issued).
 
@@ -22,8 +22,8 @@ Events keep this behavior whenever `waitlist_time_window IS NULL`. Migration `00
 When `waitlist_time_window` is set, the system layers an **offer model** on top of the queue:
 
 1. A capacity-freeing event (cancellation, refund, RSVP change, settings update) calls `enqueue_waitlist_processing(event_id)`.
-   For a `CANCELLED` event the run removes shut-out people and then stops (`disabled`) before any offer, and no automatic "spot available" notification
-   goes out. Offers that staff create or reactivate by hand are not checked.
+   For an event that is not `OPEN` or has ended, the run removes shut-out people and then stops (`disabled`) before any offer. For a `CANCELLED` event no
+   automatic "spot available" notification goes out. Offers that staff create or reactivate by hand are not checked.
 2. The Celery task `events.process_waitlist_for_event` locks the event row, computes available capacity (accounting for pending offers), and either creates a fresh batch of `WaitlistOffer` rows or returns a no-op.
 3. Each offer holder receives a `WAITLIST_SPOT_AVAILABLE` notification with an expiry deadline.
 4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool. On a ticketed event, the offer keeps one place for one ticket, also when the event maximum is reached.
@@ -42,7 +42,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 | `waitlist_time_window` | `Duration \| NULL` | **Activates** the advanced waitlist. `NULL` = legacy passive mode. Bounded to `[1h, 7d]`. |
 | `waitlist_batch_size` | `PositiveInt` | Number of users to notify per round. `0` = **open mode** — notify every eligible waitlist member at once, up to `available`. |
 | `waitlist_cutoff_date` | `DateTime \| NULL` | After this datetime, batching stops. One final "all-hands" batch fires (`is_cutoff_batch=True`), then `AvailabilityGate` resumes normal first-come behavior. |
-| `waitlist_lottery_mode` | `bool` | If `True`, randomly sample batch members instead of taking the FIFO head. Cutoff overrides lottery. |
+| `waitlist_lottery_mode` | `bool` | If `True`, randomly sample batch members instead of taking the head of the [turn order](#turn-order). People without an ended offer are drawn first. Cutoff overrides lottery, and batch size `0` ignores it. |
 
 ### Validation rules (`Event.clean()`)
 
@@ -53,7 +53,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 - `waitlist_cutoff_date` is strictly before `event.start`.
 
 !!! note "Editing settings mid-flight is allowed"
-    Settings can be edited while batches are in flight. Existing in-flight offers retain their original `expires_at`. Future batches use the new config. The only special transition is `waitlist_open: True → False`, which proactively REVOKES all pending offers so seats return immediately to the public pool (see `update_waitlist_settings` and `update_event` in `event_admin/`, and `propagate_template_changes` for a series template).
+    Settings can be edited while batches are in flight. Existing in-flight offers retain their original `expires_at`. Future batches use the new config. The only special transition is `waitlist_open: True → False`, which ends all pending offers (EXPIRED) so seats return immediately to the public pool (see `update_waitlist_settings` and `update_event` in `event_admin/`, and `propagate_template_changes` for a series template).
 
 ### Configuration matrix
 
@@ -61,8 +61,8 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 |---|---|---|---|---|
 | `False` | any | any | any | Waitlist closed. Joining returns 400. |
 | `True` | `NULL` | any | `NULL` | **Legacy passive waitlist.** No offers. No notifications. |
-| `True` | `2h` | `0` | `NULL` | **Open active mode.** When seats free, every eligible queue member is notified at once. |
-| `True` | `2h` | `5` | `NULL` | **Batched FIFO.** First 5 in queue get a 2-hour offer each batch. |
+| `True` | `2h` | `0` | `NULL` | **Open active mode.** When seats free, the first people in the [turn order](#turn-order) get an offer at once, one for each free seat. |
+| `True` | `2h` | `5` | `NULL` | **Batched FIFO.** The first 5 in the [turn order](#turn-order) get a 2-hour offer each batch. |
 | `True` | `2h` | `5` | event.start - 6h | **Batched FIFO with cutoff.** Six hours before start, switches to an all-hands batch expiring at `event.start`. |
 | `True` | `2h` | `5` | event.start - 6h, `lottery=True` | Same as above but each batch is sampled at random until cutoff. |
 
@@ -74,7 +74,7 @@ The advanced waitlist uses **two** tables: one for the queue and one for the tim
 
 ### `EventWaitList` — the queue
 
-Unchanged from the legacy design. One row per `(event, user)`. `created_at` defines FIFO ordering.
+Unchanged from the legacy design. One row per `(event, user)`. `created_at` is the join date. The turn order also uses the ended offers of the person (see [Turn order](#turn-order)).
 
 ### `WaitlistOffer` — the reservation
 
@@ -117,7 +117,8 @@ stateDiagram-v2
     PENDING --> EXPIRED: hourly sweeper<br/>(expires_at < now)
     PENDING --> EXPIRED: leave_waitlist (user-initiated)
     PENDING --> EXPIRED: person banned or<br/>can no longer attend
-    PENDING --> REVOKED: organizer revoke<br/>event cancelled<br/>waitlist closed<br/>waitlist entry deleted
+    PENDING --> EXPIRED: event cancelled<br/>waitlist closed<br/>waitlist entry deleted
+    PENDING --> REVOKED: organizer revoke
     CLAIMED --> [*]
     EXPIRED --> PENDING: reactivate_admin_offer
     REVOKED --> PENDING: reactivate_admin_offer
@@ -173,7 +174,7 @@ The denormalized `Event.attendee_count` field still tracks **committed** attende
 | User holds a PENDING unexpired offer | — | allowed; `active_offer_expires_at` populated |
 | Post-cutoff, normal rules | `EVENT_IS_FULL` | (no next step beyond JOIN_WAITLIST) |
 
-`AvailabilityGate.check()` populates `pending_offers_count`, `next_batch_at` (earliest non-cutoff PENDING expiry, resolved into the user's timezone), and `waitlist_position` (1-based FIFO position when on the waitlist).
+`AvailabilityGate.check()` populates `pending_offers_count`, `next_batch_at` (earliest non-cutoff PENDING expiry, resolved into the user's timezone), and `waitlist_position` (1-based place in the [turn order](#turn-order) when on the waitlist).
 
 ---
 
@@ -188,7 +189,7 @@ flowchart TD
     Disabled -->|"No"| OutDisabled([status=disabled])
     Disabled -->|"Yes"| Withdraw[Expire offers of people<br/>who can no longer attend]
     Withdraw --> Drop[Delete entries of people<br/>shut out of the organization]
-    Drop --> Cancelled{"CANCELLED?"}
+    Drop --> Cancelled{"not OPEN<br/>or finished?"}
     Cancelled -->|"Yes"| OutDisabled
     Cancelled -->|"No"| Count[Count PENDING non-cutoff offers]
     Count --> Avail{"effective_capacity<br/>− attendees<br/>− pending<br/>> 0?"}
@@ -200,8 +201,8 @@ flowchart TD
     Cutoff -->|"No"| Mode{"batch_size?"}
     Mode -->|"0 (open)"| OpenBatch[Select head up to 'available'<br/>expires_at = now + window]
     Mode -->|">0"| Sized{"lottery_mode?"}
-    Sized -->|"Yes"| Lottery[random.sample of batch_size]
-    Sized -->|"No"| FIFO[FIFO head batch_size]
+    Sized -->|"Yes"| Lottery[random draw of batch_size<br/>people without an ended offer first]
+    Sized -->|"No"| FIFO[Head of the turn order<br/>batch_size]
     CutoffBatch --> Bulk[bulk_create offers]
     OpenBatch --> Bulk
     Lottery --> Bulk
@@ -223,11 +224,30 @@ flowchart TD
 
 At the start of each run, a PENDING offer of a person who can no longer attend becomes EXPIRED, so it holds no seat. A person whose membership or invitation ended stays in the queue and can be selected again later. The entry of a person who is BANNED or hard-blacklisted is deleted. When nobody in the queue can attend, the result is `no_eligible_users` and the free seats are open to everybody. The number of queries does not depend on the length of the queue. Only the deletion of an entry adds one query for each deleted entry; there is nothing to delete when the step after the ban ran. The filter does not apply the fuzzy name match, the profile and the questionnaires.
 
-The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter.
+The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter. "Full" means `effective_capacity`, the lower of the event maximum and the venue capacity. An event without any maximum sends no such notice. While Revel makes offers (a time window is set and the cutoff date has not passed), only the notice of the offer goes out.
+
+### Turn order
+
+`events.utils.waitlist.in_turn_order(entries, event)` sorts the queue, so everybody gets a turn:
+
+1. People without an ended offer for this event come first, by join date.
+2. The others follow, by the time their last offer ended, oldest first. The turn rotates.
+3. When the times are equal, the join date decides.
+
+An ended offer is an EXPIRED one, and its time is `expires_at`. A CLAIMED offer does not count.
+
+- Every offer that ended unused counts, also when it was not the person's choice: the person left or said "no", could no longer attend for a time, the event was cancelled, or the waitlist was closed. The model does not record the difference. So after an un-cancel these people come behind the people without an ended offer.
+- An offer that the organizer revoked is REVOKED. It keeps the person out of the automatic offers until the organizer reactivates it. A new manual offer is one more offer, but it does not end the block. The person also gets no free place notice while Revel makes offers. Offers that a cancel, a close or a deleted entry set to REVOKED before #2039 stay REVOKED: they look the same as a revoke by the organizer.
+- An offer that ends early gets the time at which it ended as `expires_at` (`waitlist_service.end_offers`).
+- Revel makes no new offers while the event is not OPEN or after it has ended, because nobody could use them. An offer that already runs when the event is closed or set back to draft keeps running, and counts as ended when its time is over. When the event opens, `update_status` enqueues a run.
+- The lottery draws from the first group, and fills the rest of the batch from the second group.
+- The cutoff batch goes to everybody at once, so the order has no effect there.
+
+`waitlist_position` (`turn_position` in the same module) is the place among the people who can get the next offer (`next_in_turn`, the query of the selection). People with a PENDING or REVOKED offer and people who cannot attend do not count. A lottery has no order, so there it is the place by join date. The waitlist page of the organizer and the Django admin list the entries by join date.
 
 ### After a ban
 
-A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED and not REVOKED, so a person who joins again after the ban is lifted can get an offer. The step reads the ban again under the locks, so a person who joined again after the ban was lifted keeps the new entry. Reactivating an offer also starts this step after commit. If the step fails, it is logged as `waitlist_shut_out_removal_failed`, and the next run of each event with an active waitlist expires the offer and deletes the entry. A deleted entry no longer makes the person a known holder of the organization (ADR-0020). If the person has no other act toward the organization, a later account deletion adds no phone number or Telegram username to the blacklist entry. The identifiers that the entry already holds stay.
+A ban (a blacklist entry, or the BANNED status on the member page) takes the person off all the waitlists of the organization. `clear_shut_out_from_waitlists_on_commit` runs after commit: it locks the Event rows in pk order, sets the PENDING offers to EXPIRED, deletes the `EventWaitList` rows and enqueues a run for each event that got a seat back. The status is EXPIRED, so a person who joins again after the ban is lifted can get an offer. The step reads the ban again under the locks, so a person who joined again after the ban was lifted keeps the new entry. Reactivating an offer also starts this step after commit. If the step fails, it is logged as `waitlist_shut_out_removal_failed`, and the next run of each event with an active waitlist expires the offer and deletes the entry. A deleted entry no longer makes the person a known holder of the organization (ADR-0020). If the person has no other act toward the organization, a later account deletion adds no phone number or Telegram username to the blacklist entry. The identifiers that the entry already holds stay.
 
 A ban also ends the person's "yes" on RSVP events that have not started. The task `events.end_yes_rsvps_of_banned` changes each "yes" to "no" after commit and enqueues a run for each event that got a place back. Tickets stay, and a lifted ban does not bring the "yes" back.
 
@@ -240,7 +260,7 @@ A ban also ends the person's "yes" on RSVP events that have not started. The tas
 ### Key invariants
 
 - **Disabled / no-spots short-circuit** before any selection work. Cheap idempotent re-runs are free.
-- **Excludes users with a PENDING or REVOKED offer for this event** (one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user at the front of the FIFO queue would immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must explicitly reactivate the offer or manually issue a new one. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle and they should rotate back into selection.
+- **Excludes users with a PENDING or REVOKED offer for this event** (`next_in_turn`, one `Exists` subquery; offers for other events do not count). PENDING keeps a user from being double-booked (the partial unique index would reject the bulk-create anyway). **REVOKED** is the soft-skip for admin revoke: without this filter, revoke would re-enqueue processing → the same user could immediately get a fresh PENDING offer, visually undoing the revoke. To bring a REVOKED user back, an admin must reactivate that offer. A new manual offer does not end the block. EXPIRED users **stay eligible** — that's the normal batch-timeout lifecycle, and they rotate back into selection after the people who had no turn yet.
 - **Cutoff branch** is one-shot. The second call after cutoff returns `cutoff_already_processed` and lets `AvailabilityGate` take over for the rest of the event lifetime. Cutoff offers expire at **`event.start`**, not at `now + window`.
 - **Notifications fire on `transaction.on_commit`** to avoid sending offers for a rolled-back batch.
 
@@ -275,7 +295,7 @@ Every code path that can **free capacity** explicitly calls `enqueue_waitlist_pr
 | Admin RSVP create/update YES → non-YES | `controllers/event_admin/rsvps.py` | Seat freed |
 | Admin deletes a YES RSVP | `controllers/event_admin/rsvps.py::delete_rsvp` | Seat freed |
 | Capacity increased | `service/event_update_service.py::update_event` | `max_attendees` ↑ or venue capacity ↑ |
-| Event un-cancelled | `service/event_update_service.py::update_status` | `CANCELLED` → other status restores meaningful capacity |
+| Event opened (published, reopened, un-cancelled) | `service/event_update_service.py::update_status` | Any other status → `OPEN`; there are no offers before |
 | Waitlist join (self-heal) | `controllers/event_public/attendance.py::join_waitlist` | Race with concurrent cancellation could leave the joiner first in line with seats already free |
 | Leave-waitlist while holding an offer | `controllers/event_public/attendance.py::leave_waitlist` | EXPIRES the offer, then enqueues |
 | Offer claim (defensive nudge) | `service/event_manager/manager.py::_claim_active_offer` and `service/batch_ticket_service/tickets.py::claim_waitlist_offer_if_any` | Other unclaimed offers in the batch could otherwise strand seats |
@@ -284,7 +304,7 @@ Every code path that can **free capacity** explicitly calls `enqueue_waitlist_pr
 | Admin revokes a pending offer | `controllers/event_admin/waitlist_offers.py::revoke_waitlist_offer` | Returns the seat |
 | Person banned | `service/waitlist_service.py::clear_shut_out_from_waitlists_on_commit` | EXPIRES the offers after commit, then enqueues |
 | Person with a "yes" banned | `service/ban_rsvps.py::end_yes_rsvps` | Changes the "yes" to "no" in a task after commit, then enqueues |
-| `EventWaitList` row deleted | `events/signals/attendance.py::handle_waitlist_entry_deleted` (`post_delete`) | REVOKES the matching PENDING offer and enqueues |
+| `EventWaitList` row deleted | `events/signals/attendance.py::handle_waitlist_entry_deleted` (`post_delete`) | EXPIRES the matching PENDING offer and enqueues |
 
 ### Trigger semantics
 
@@ -324,7 +344,7 @@ Called from `BatchTicketService.create_batch()` once per cart, after every group
 
 ### Post-delete cleanup
 
-When the claim deletes the `EventWaitList` row, the `post_delete` signal on `EventWaitList` (`events/signals/attendance.py::handle_waitlist_entry_deleted`) is **idempotent**: it only revokes PENDING offers via a conditional UPDATE. Since the claim flow flipped status to CLAIMED **before** deleting the row, the signal's UPDATE matches zero rows and is a no-op — no double-bookkeeping. The signal exists because `EventWaitList` rows are also deleted from other paths (admin delete, `leave_waitlist`, ad-hoc ORM filters) where the offer **does** need revoking.
+When the claim deletes the `EventWaitList` row, the `post_delete` signal on `EventWaitList` (`events/signals/attendance.py::handle_waitlist_entry_deleted`) is **idempotent**: it only ends PENDING offers via a conditional UPDATE. Since the claim flow flipped status to CLAIMED **before** deleting the row, the signal's UPDATE matches zero rows and is a no-op — no double-bookkeeping. The signal exists because `EventWaitList` rows are also deleted from other paths (admin delete, `leave_waitlist`, ad-hoc ORM filters) where the offer **does** need to end.
 
 ---
 
@@ -368,10 +388,10 @@ Templates live under `notifications/templates/notifications/{email,in_app,telegr
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | `GET` | `/waitlist-settings` | `manage_event` | Returns `WaitlistSettingsSchema` |
-| `PATCH` | `/waitlist-settings` | `manage_event` | Updates waitlist config. `waitlist_open: True → False` revokes pending offers. |
+| `PATCH` | `/waitlist-settings` | `manage_event` | Updates waitlist config. `waitlist_open: True → False` ends pending offers. |
 | `GET` | `/waitlist-offers` | `invite_to_event` | Paginated `WaitlistOfferSchema`, filterable by status |
 | `POST` | `/waitlist-offers` | `manage_event` | Manually create an offer for an existing `EventWaitList` entry. `expires_at` defaults to `now + event.waitlist_time_window`; when the global window is unset, the payload **must** provide an explicit `expires_at` (otherwise 400). |
-| `POST` | `/waitlist-offers/{offer_id}/revoke` | `manage_event` | Flip a PENDING offer to REVOKED and enqueue the next batch. The revoked user is soft-skipped from future auto-processing until reactivated or manually re-offered. |
+| `POST` | `/waitlist-offers/{offer_id}/revoke` | `manage_event` | Flip a PENDING offer to REVOKED and enqueue the next batch. The revoked user is soft-skipped from future auto-processing until the offer is reactivated. |
 | `POST` | `/waitlist-offers/{offer_id}/reactivate` | `manage_event` | Reopen an EXPIRED or REVOKED offer (capacity-checked). Same `expires_at` precedence as manual create. |
 
 ### Capacity-aware admin overrides
@@ -414,7 +434,7 @@ No new values. When a user holds an active offer, `AvailabilityGate` lets them t
 |---|---|
 | `pending_offers_count` | `AvailabilityGate` returns full — total non-cutoff PENDING offers (excluding user's own) |
 | `next_batch_at` | Earliest non-cutoff PENDING `expires_at`, resolved into user's timezone |
-| `waitlist_position` | User is on the waitlist (1-based FIFO position) |
+| `waitlist_position` | User is on the waitlist (1-based place in the [turn order](#turn-order)) |
 | `active_offer_expires_at` | User holds their own PENDING unexpired offer; populated even on `allowed=True` responses so the frontend can render the countdown |
 
 ### `Event` schema (`events/schema/event.py`)
@@ -555,7 +575,7 @@ If the sweeper run had somehow been missed (broker outage, etc.), the **hourly n
 - The waitlist offers admin endpoint exposes everything an organizer needs to inspect or override the system: list by status, manually create offers from queue entries, revoke pending offers, reactivate expired/revoked offers with a new deadline.
 - `WaitlistSettingsSchema` (`schema/waitlist.py`) is the single source of truth for the configuration form. Updating it via `PATCH` immediately affects future batches; in-flight batches keep their original timing.
 - Capacity-aware overrides: admins are protected from accidentally overcommitting capacity via manual offer creation. The 409 response means "revoke an existing pending offer first."
-- Closing the waitlist (`waitlist_open: True → False`) is explicit and revokes pending offers immediately. The action is logged via the standard admin trail.
+- Closing the waitlist (`waitlist_open: True → False`) is explicit and ends pending offers immediately. The action is logged via the standard admin trail.
 
 ### Attendee view
 
@@ -574,7 +594,7 @@ If the sweeper run had somehow been missed (broker outage, etc.), the **hourly n
 
 ### Leaving the waitlist
 
-`DELETE /events/{id}/waitlist/leave` flips any PENDING unexpired offer to EXPIRED in the same atomic block, then deletes the queue entry. If the user had a held seat, `enqueue_waitlist_processing` runs so the next user gets the seat. The `post_delete` signal's REVOKE is a no-op here because the offer was already EXPIRED before the row deletion.
+`DELETE /events/{id}/waitlist/leave` flips any PENDING unexpired offer to EXPIRED in the same atomic block, then deletes the queue entry. If the user had a held seat, `enqueue_waitlist_processing` runs so the next user gets the seat. The `post_delete` signal then finds nothing to end. It ends only an offer past its `expires_at` that the sweeper has not reached.
 
 ---
 

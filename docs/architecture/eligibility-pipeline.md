@@ -81,6 +81,9 @@ The first gate provides a **fast path** for organization owners and staff. If th
 !!! tip "Why this is first"
     Owners and staff always need access to their own events for management purposes (check-in, monitoring, testing). Placing this gate first avoids unnecessary computation.
 
+!!! note "A \"yes\" on a cancelled or finished event"
+    `EventManager.rsvp` runs `EventStatusGate` again for a new "yes" on a cancelled or finished event, so the owner and staff get the same refusal as other people. They can still answer "no" or "maybe", and say "yes" to a draft or closed event. The eligibility answer itself stays `allowed=True` for them.
+
 **Source:** `events/service/event_manager/gates.py`: `PrivilegedAccessGate`
 
 ---
@@ -349,7 +352,7 @@ class EventUserEligibility(BaseModel):
 | `missing_profile_fields` | `list[str] \| None` | Profile fields that need to be completed (e.g., `profile_picture`, `pronouns`, `name`) |
 | `pending_offers_count` | `int \| None` | `AvailabilityGate` only: pending unexpired waitlist offers currently reserving seats |
 | `next_batch_at` | `AwareDatetime \| None` | `AvailabilityGate` only: earliest expiry among those offers, i.e. when seats may free up (in the user's or event's timezone) |
-| `waitlist_position` | `int \| None` | `AvailabilityGate` only: the caller's place in the queue when already waitlisted |
+| `waitlist_position` | `int \| None` | `AvailabilityGate` only: the caller's place in the [turn order](waitlist.md#turn-order) when already waitlisted |
 | `active_offer_expires_at` | `AwareDatetime \| None` | Set on an **allowed** result when the caller holds an active waitlist offer: when it expires |
 | `event_remaining` | `int \| None` | Event-scoped per-user ticket budget (#901); populated only by the `GET /my-status` path |
 | `questionnaire_events` | `list[SeriesPassQuestionnaireEventSchema] \| None` | Series-pass checkout only (#1175): one `{questionnaire_id, event_id}` per missing questionnaire, naming the event whose questionnaire endpoint accepts it (see [Series Passes](series-passes.md)) |
@@ -494,7 +497,7 @@ def check_eligibility(self, bypass: bool = False) -> EventUserEligibility:
 
 The `EventManager` class (`events/service/event_manager/manager.py`) wraps `EligibilityService` and adds transactional operations:
 
-- **`rsvp()`**: Checks eligibility, then asserts capacity with row-level locking, then creates/updates the RSVP. Users who already have a `YES` RSVP bypass eligibility checks when changing status (to prevent them from being "trapped" if requirements change).
+- **`rsvp()`**: Checks eligibility, refuses a new "yes" on a cancelled or finished event for everybody, then asserts capacity with row-level locking, then creates/updates the RSVP. Users who already have a `YES` RSVP bypass eligibility checks when changing status (to prevent them from being "trapped" if requirements change).
 - **`check_eligibility()`**: Delegates to `EligibilityService.check_eligibility()` with an optional `raise_on_false` parameter that raises `UserIsIneligibleError`.
 
 ### Sequence Diagram

@@ -6,6 +6,7 @@ import structlog
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from common.utils import on_commit_independent
 from events.models import Event, EventRSVP, EventWaitList, Ticket
@@ -101,7 +102,7 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) ->
         event_id: ID of the event to check
         old_count: Previous attendee count (before the change)
     """
-    event = Event.objects.select_related("organization").filter(pk=event_id).first()
+    event = Event.objects.select_related("organization", "venue").filter(pk=event_id).first()
 
     # The ticket/RSVP may have been cascaded away by event.delete(): nothing left to notify (#937)
     if event is None:
@@ -111,12 +112,18 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) ->
     if event.status == Event.EventStatus.CANCELLED:
         return
 
-    # Skip if event has no max attendees (unlimited capacity)
-    if event.max_attendees == 0:
+    # The lower of the event maximum and the venue capacity, as in the checkout; 0 means no maximum
+    capacity = event.effective_capacity
+    if capacity == 0:
         return
 
     # Skip if waitlist is not open
     if not event.waitlist_open:
+        return
+
+    # Until the cutoff date Revel offers the place to one person at a time, and that offer has its own notice
+    cutoff = event.waitlist_cutoff_date
+    if event.waitlist_time_window is not None and (cutoff is None or timezone.now() < cutoff):
         return
 
     # Calculate current attendee count
@@ -124,17 +131,17 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) ->
 
     # If we have old count, check if we went from full to non-full
     if old_count is not None:
-        was_full = old_count >= event.max_attendees
-        is_now_full = current_count >= event.max_attendees
+        was_full = old_count >= capacity
+        is_now_full = current_count >= capacity
 
         # Only notify if we went from full to non-full
         if was_full and not is_now_full:
-            spots_available = event.max_attendees - current_count
+            spots_available = capacity - current_count
             _notify_waitlist(event, spots_available)
     else:
         # If no old count (deletion case), just check if there are spots available now
-        if current_count < event.max_attendees:
-            spots_available = event.max_attendees - current_count
+        if current_count < capacity:
+            spots_available = capacity - current_count
             # Only notify if there are actually people on the waitlist
             if EventWaitList.objects.filter(event=event).exists():
                 _notify_waitlist(event, spots_available)

@@ -8,8 +8,8 @@ Owns the side-effecting workflows for creating and editing an event:
   occurrences as ``is_modified`` when a real field change occurs, and
   triggers waitlist side effects on capacity / waitlist-open transitions.
 - ``update_status``: applies a status transition and dispatches the
-  matching waitlist side effects (revoke pending offers on CANCELLED,
-  re-process waitlist on un-cancel).
+  matching waitlist side effects (end pending offers on CANCELLED,
+  re-process the waitlist when the event becomes OPEN).
 - ``update_slug``: enforces per-organization slug uniqueness and persists
   the new slug.
 - ``upload_event_image`` / ``delete_event_image``: change the logo or cover art under the event lock.
@@ -54,7 +54,7 @@ from events.service.sold_ticket_guard import (
     refuse_delete_with_rsvps,
     refuse_delete_with_sold_tickets,
 )
-from events.service.waitlist_service import enqueue_waitlist_processing, revoke_all_pending_offers
+from events.service.waitlist_service import end_all_pending_offers, enqueue_waitlist_processing
 from events.suppression import suppress_event_notifications_to
 from events.tasks import materialize_series_pass_holders
 from events.utils.schedule import EventScheduleSession
@@ -203,7 +203,7 @@ def update_event(
         modified.
       * If ``effective_capacity`` grew, enqueues a waitlist processing
         pass — newly available seats may unblock waitlisted users.
-      * If ``waitlist_open`` flipped True → False, revokes all pending
+      * If ``waitlist_open`` flipped True → False, ends all pending
         offers — those users would otherwise see ghost offers for a
         closed waitlist.
 
@@ -302,10 +302,10 @@ def update_event(
     if updated_event.effective_capacity > old_effective_capacity:
         enqueue_waitlist_processing(updated_event.id)
 
-    # If the waitlist was just closed, revoke any pending offers — those
+    # If the waitlist was just closed, end any pending offers — those
     # users would otherwise see a "ghost" offer for a now-closed waitlist.
     if was_waitlist_open and not updated_event.waitlist_open:
-        revoke_all_pending_offers(updated_event.id)
+        end_all_pending_offers(updated_event.id)
 
     return updated_event
 
@@ -327,13 +327,19 @@ def _series_pass_materialization(series_pass_id: str, event_id: str) -> t.Callab
     return dispatch_series_pass_materialization
 
 
+def _run_waitlist_when_opened(event: models.Event, old_status: str) -> None:
+    """Enqueue a waitlist run when the event becomes OPEN: there are no offers in any other status."""
+    if event.status == models.Event.EventStatus.OPEN and old_status != models.Event.EventStatus.OPEN:
+        enqueue_waitlist_processing(event.id)
+
+
 def end_open_claims(event_id: UUID, *, refund_tickets: bool) -> None:
     """End what people still hold open on a cancelled event: waitlist offers and unpaid reservations.
 
     Runs on every CANCELLED call, also on an event that is already cancelled. With ``refund_tickets`` the refund
     sweep releases the reservations.
     """
-    revoke_all_pending_offers(event_id)
+    end_all_pending_offers(event_id)
     if not refund_tickets:
         queue_release_of_unpaid_reservations(event_id)
 
@@ -356,15 +362,13 @@ def update_status(
         Event-opening notifications are emitted by the ``post_save`` signal
         in ``events/signals/event.py``; we do not call them directly.
       * On transition to CANCELLED, persists ``cancellation_reason`` (an
-        empty string when none is supplied) and revokes all PENDING
+        empty string when none is supplied) and ends all PENDING
         ``WaitlistOffer``s for this event — outstanding offers are
         meaningless once the event is gone.
       * On every CANCELLED call without ``refund_tickets``, queues the release of
         the unpaid (PENDING) reservations on commit.
       * On transition AWAY from CANCELLED (un-cancel), clears any stale
-        ``cancellation_reason`` (it describes a specific cancellation) and
-        enqueues a waitlist processing pass so the freshly real seats can be
-        taken by waitlisted users. Raises ``EventRefundsStartedError`` if the
+        ``cancellation_reason`` (it describes a specific cancellation). Raises ``EventRefundsStartedError`` if the
         bulk refund sweep already started — that process is irreversible.
         When the event has not started, also dispatches
         ``materialize_series_pass_holders`` (on commit) for every series pass
@@ -374,6 +378,8 @@ def update_status(
         capacity. It gives no ticket for a DRAFT event: the reconcile sweep
         issues it once the event is OPEN or CLOSED (#1645). A transition
         between two other statuses does not dispatch.
+      * On transition to OPEN, from any other status, enqueues a waitlist
+        processing pass: there are no offers while the event is not open.
       * On transition to CANCELLED with ``refund_tickets=True``, ALWAYS
         dispatches the bulk cancel-and-refund sweep on commit —
         ``tickets_refund_started_at`` is stamped only the first time (a no-op
@@ -455,8 +461,8 @@ def update_status(
     if new_status == models.Event.EventStatus.CANCELLED:
         end_open_claims(event.id, refund_tickets=refund_tickets)
     elif old_status == models.Event.EventStatus.CANCELLED:
-        enqueue_waitlist_processing(event.id)
         _dispatch_series_pass_coverage(event)
+    _run_waitlist_when_opened(event, old_status)
 
     if new_status == models.Event.EventStatus.CANCELLED and refund_tickets:
         if event.tickets_refund_started_at is None:

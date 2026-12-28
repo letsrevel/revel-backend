@@ -19,13 +19,13 @@ PUBLISH_NOTICE = (
 UNPUBLISH_NOTICE = "Moves the event back to draft: it disappears for everyone except staff and sales stop."
 CLOSE_NOTICE = "Closes the event: ticket sales and sign-ups stop. The event stays visible."
 CANCEL_NOTICE = (
-    "Cancels the event: participants and staff are notified and pending waitlist offers are revoked. "
+    "Cancels the event: participants and staff are notified and pending waitlist offers end. "
     "Unpaid reservations, online and offline, are cancelled and do not come back when the event is reopened. "
     "This tool never refunds paid tickets."
 )
 UPDATE_NOTICE = (
     "Changes a field that attendees see: staff and participants are notified of the update, and a change of "
-    "`visibility` can expose the event publicly. Closing the waitlist revokes pending waitlist offers. More "
+    "`visibility` can expose the event publicly. Closing the waitlist ends pending waitlist offers. More "
     "capacity (`max_attendees` or `venue_id`) sends offers to people on the waitlist, and `event_type` can open "
     "attendance."
 )
@@ -50,7 +50,7 @@ PASS_LINKS_NOTICE = "Links series passes to this event: pass holders get tickets
 
 WAITLIST_NOTICE = (
     "Changes how the waitlist sends offers. Opening it, or setting a time window, cutoff date or batch size, can "
-    "send offers to people on the waitlist within the hour. Closing it revokes every pending offer."
+    "send offers to people on the waitlist within the hour. Closing it ends every pending offer."
 )
 #: The settings that open, close, start or widen waitlist offers. ``waitlist_lottery_mode`` only changes the order.
 WAITLIST_OFFER_FIELDS = ("waitlist_open", "waitlist_time_window", "waitlist_cutoff_date", "waitlist_batch_size")

@@ -317,7 +317,7 @@ def test_propagation_moves_updated_at(mock_notify: t.Any, active_series: EventSe
 
 
 @freeze_time("2026-04-06 10:00:00")
-@pytest.mark.parametrize("new_value, expected", [(False, "revoked"), (True, "pending")])
+@pytest.mark.parametrize("new_value, expected", [(False, "expired"), (True, "pending")])
 @patch("notifications.service.notification_helpers.notify_series_events_generated")
 def test_propagating_a_closed_waitlist_ends_pending_offers(
     mock_notify: t.Any,

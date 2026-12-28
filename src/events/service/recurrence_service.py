@@ -21,7 +21,7 @@ from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 from events.service import org_visibility
 from events.service.duplication import duplicate_event
 from events.service.event_update_service import end_open_claims
-from events.service.waitlist_service import revoke_all_pending_offers
+from events.service.waitlist_service import end_all_pending_offers
 from events.suppression import suppress_event_notifications
 from events.utils.recurrence_validators import MAX_DTSTART_LOOKBACK_DAYS
 from events.utils.visibility_settings import build_visibility_settings_update
@@ -677,12 +677,12 @@ def _lock_and_check_occurrences(
 
 
 def _end_waitlist_offers(event_ids: list[uuid.UUID]) -> None:
-    """Revoke the pending offers of occurrences whose waitlist just closed (#1803).
+    """End the pending offers of occurrences whose waitlist just closed (#1803).
 
     Call it after the event rows are locked, as the waitlist settings route and the event edit do.
     """
     for event_id in event_ids:
-        revoke_all_pending_offers(event_id)
+        end_all_pending_offers(event_id)
 
 
 @transaction.atomic

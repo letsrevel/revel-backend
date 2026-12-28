@@ -23,6 +23,7 @@ from api.tests.helpers.access import (
     join_waitlist,
     places,
     rsvp,
+    run_job,
     status_of,
 )
 from api.tests.helpers.organizer import Organizer
@@ -35,6 +36,7 @@ from events.models import (
     Payment,
     Ticket,
     TicketTier,
+    Venue,
     WaitlistOffer,
 )
 from events.tests.cart_helpers import to_cart
@@ -655,3 +657,152 @@ def test_a106_staff_offer_a_place_only_to_a_person_who_can_attend(organizer: Org
 
     assert_accepted(offer(member))
     assert _offered(event) == {member.pk}
+
+
+# ---- the turn on the waitlist and the free place notice ----
+
+
+def test_an_unused_offer_goes_to_the_next_person(organizer: Organizer) -> None:
+    """The first person lets the offer end. The second person gets the next one."""
+    event = organizer.event(max_attendees=1)
+    holder, first, second = person("holder"), person("first"), person("second")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event)
+    for waiter in (first, second):
+        assert_accepted(join_waitlist(waiter, event))
+    assert_accepted(rsvp(holder, event, "no"))
+    offers = WaitlistOffer.objects.filter(event=event)
+    assert offers.get().user == first
+
+    offers.update(expires_at=timezone.now() - timedelta(minutes=1))
+    run_job("events.expire_waitlist_offers")
+
+    assert offers.get(status=WaitlistOffer.WaitlistOfferStatus.PENDING).user == second
+
+
+@pytest.mark.parametrize("limit", ["event_maximum", "venue_capacity"])
+def test_the_waitlist_is_told_about_a_free_place(organizer: Organizer, limit: str) -> None:
+    """Without a time window, the notice goes out whatever limit made the event full."""
+    event = organizer.event(max_attendees=1 if limit == "event_maximum" else 0)
+    if limit == "venue_capacity":
+        hall = organizer.hall(0)
+        Venue.objects.filter(pk=hall.venue_id).update(capacity=1)
+        _move(event, venue_id=hall.venue_id)
+        event.refresh_from_db()
+    holder, waiter = person("holder"), person("waiter")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event, waitlist_time_window=None)
+    assert_accepted(join_waitlist(waiter, event))
+
+    assert_accepted(rsvp(holder, event, "no"))
+
+    notices = Notification.objects.filter(user=waiter, notification_type=NotificationType.WAITLIST_SPOT_AVAILABLE)
+    assert notices.count() == 1
+
+
+# ---- an offer that ended comes back in its turn ----
+
+
+def _queue(organizer: Organizer, *names: str, **fields: t.Any) -> tuple[Event, RevelUser, list[RevelUser]]:
+    """A full event with one place, its holder, and people on the waitlist in the order of ``names``."""
+    event = organizer.event(max_attendees=1, **fields)
+    holder = person("holder")
+    assert_accepted(rsvp(holder, event))
+    organizer.open_waitlist(event)
+    waiters = [person(name) for name in names]
+    for waiter in waiters:
+        assert_accepted(join_waitlist(waiter, event))
+    return event, holder, waiters
+
+
+def _let_the_offer_end(event: Event) -> None:
+    pending = WaitlistOffer.objects.filter(event=event, status=WaitlistOffer.WaitlistOfferStatus.PENDING)
+    pending.update(expires_at=timezone.now())  # now, so it ends after the offers that ended before it
+    run_job("events.expire_waitlist_offers")
+
+
+@pytest.mark.parametrize("past", [False, True], ids=["running", "past-not-swept"])
+@pytest.mark.parametrize("way", ["no", "leave"])
+def test_a_person_who_gave_up_an_offer_is_selected_again(organizer: Organizer, way: str, past: bool) -> None:
+    """The person joins again and gets an offer after somebody who had none."""
+    event, holder, (first, second, third) = _queue(organizer, "first", "second", "third")
+    assert_accepted(rsvp(holder, event, "no"))
+    assert _offered(event) == {first.pk}
+    if past:
+        WaitlistOffer.objects.filter(event=event, user=first).update(expires_at=timezone.now() - timedelta(minutes=1))
+
+    if way == "no":
+        assert_accepted(rsvp(first, event, "no"))
+    else:
+        assert_accepted(act(first, "DELETE", "leave_waitlist", event_id=event.pk))
+    assert _offered(event) == {second.pk}
+    assert_accepted(join_waitlist(first, event))
+
+    _let_the_offer_end(event)
+    assert _offered(event) == {third.pk}
+    _let_the_offer_end(event)
+    assert _offered(event) == {first.pk}
+
+
+@pytest.mark.parametrize("stop", ["cancel", "close_waitlist", "cancel_occurrence"])
+def test_an_offer_ended_by_the_organizer_comes_back_in_its_turn(organizer: Organizer, stop: str) -> None:
+    """After the restart the next offer goes to the person without one, then to the former holder."""
+    series = organizer.series() if stop == "cancel_occurrence" else None
+    fields = {"event_series_id": str(series.pk)} if series else {}
+    event, holder, (first, second) = _queue(organizer, "first", "second", **fields)
+    assert_accepted(rsvp(holder, event, "no"))
+    assert _offered(event) == {first.pk}
+
+    if stop == "close_waitlist":
+        organizer.open_waitlist(event, waitlist_open=False)
+    elif series:
+        date = {"occurrence_date": event.start.isoformat()}
+        organizer.do("POST", "cancel_series_occurrence", date, slug=organizer.slug, series_id=series.pk)
+    else:
+        organizer.set_status(event, "cancelled")
+    assert _offered(event) == set()
+
+    if stop == "close_waitlist":
+        organizer.open_waitlist(event)
+        run_job("events.nudge_open_waitlists")
+    else:
+        organizer.set_status(event, "open")
+
+    assert _offered(event) == {second.pk}
+    _let_the_offer_end(event)
+    assert _offered(event) == {first.pk}
+
+
+@pytest.mark.parametrize("state", ["closed", "draft"])
+def test_opening_the_event_makes_the_offer(organizer: Organizer, state: str) -> None:
+    """A place that becomes free while the event is not open is offered when it opens."""
+    event, holder, (first,) = _queue(organizer, "first")
+    organizer.set_status(event, state)
+    answer = EventRSVP.objects.get(event=event, user=holder)
+    # Staff record the "no": the page of a draft event is hidden from the holder.
+    organizer.do("PUT", "update_rsvp", {"status": "no", "note": ""}, event_id=event.pk, rsvp_id=answer.pk)
+    run_job("events.nudge_open_waitlists")
+    assert not WaitlistOffer.objects.filter(event=event).exists()
+
+    organizer.set_status(event, "open")
+
+    assert _offered(event) == {first.pk}
+
+
+def test_a_revoked_person_stays_out_and_counts_for_no_position(organizer: Organizer) -> None:
+    """The revoke excludes the person. The position counts neither that person nor the holder of an offer."""
+    event, holder, (first, second, third) = _queue(organizer, "first", "second", "third")
+    assert_accepted(rsvp(holder, event, "no"))
+    offer = WaitlistOffer.objects.get(event=event)
+    assert status_of(third, event)["waitlist_position"] == 2  # the holder of the offer does not count
+
+    organizer.do("POST", "revoke_waitlist_offer", event_id=event.pk, offer_id=offer.pk)
+
+    assert _offered(event) == {second.pk}
+    assert status_of(third, event)["waitlist_position"] == 1
+    _let_the_offer_end(event)
+    assert _offered(event) == {third.pk}
+    _let_the_offer_end(event)
+    assert _offered(event) == {second.pk}
+    offer.refresh_from_db()
+    assert offer.status == WaitlistOffer.WaitlistOfferStatus.REVOKED

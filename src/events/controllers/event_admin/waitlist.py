@@ -58,7 +58,7 @@ class EventAdminWaitlistController(EventAdminBaseController):
         or if you want to manage the list manually).
 
         Note: A ``post_delete`` signal on ``EventWaitList`` (events/signals/attendance.py)
-        automatically revokes any pending waitlist offer for the same (event, user)
+        automatically ends any pending waitlist offer for the same (event, user)
         and re-enqueues processing. The signal is centralized because rows can be
         deleted from many paths (admin, ``leave_waitlist``, claim hook, manual ORM
         deletes); wiring it inline at every site would be repetitive.

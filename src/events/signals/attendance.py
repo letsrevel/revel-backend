@@ -151,7 +151,9 @@ def handle_invitation_delete(sender: type[EventInvitation], instance: EventInvit
 
 @receiver(post_delete, sender=EventWaitList)
 def handle_waitlist_entry_deleted(sender: type[EventWaitList], instance: EventWaitList, **kwargs: t.Any) -> None:
-    """Revoke any PENDING WaitlistOffer for (event, user) when the entry is removed.
+    """End any PENDING WaitlistOffer for (event, user) when the entry is removed.
+
+    The offer becomes EXPIRED, not REVOKED, so a person who joins again can be selected again.
 
     Policy note: the rest of the advanced-waitlist feature uses **explicit**
     ``enqueue_waitlist_processing(event_id)`` calls at every capacity-freeing
@@ -162,22 +164,24 @@ def handle_waitlist_entry_deleted(sender: type[EventWaitList], instance: EventWa
     ``BatchTicketService.claim_waitlist_offer_if_any``, ad-hoc ORM
     ``.filter().delete()`` calls — and wiring each one inline is repetitive
     and easy to miss. Callers should still document inline that the offer
-    revoke is handled here so future readers don't have to chase it down.
+    end is handled here so future readers don't have to chase it down.
 
     Idempotent: only PENDING offers are affected. CLAIMED offers (deletion happens
     AFTER claim flips status) and EXPIRED offers (leave_waitlist flips status BEFORE
     delete) are not touched.
     """
     from events.models import WaitlistOffer
-    from events.service.waitlist_service import enqueue_waitlist_processing
+    from events.service.waitlist_service import end_offers, enqueue_waitlist_processing
 
     # Use a conditional UPDATE so a concurrent claim/expire flip cannot be
     # silently clobbered: we only enqueue if THIS query actually transitioned
     # a row, and the database — not Python — decides which writer wins.
-    affected = WaitlistOffer.objects.filter(
-        event_id=instance.event_id,
-        user_id=instance.user_id,
-        status=WaitlistOffer.WaitlistOfferStatus.PENDING,
-    ).update(status=WaitlistOffer.WaitlistOfferStatus.REVOKED)
+    affected = end_offers(
+        WaitlistOffer.objects.filter(
+            event_id=instance.event_id,
+            user_id=instance.user_id,
+            status=WaitlistOffer.WaitlistOfferStatus.PENDING,
+        )
+    )
     if affected:
         enqueue_waitlist_processing(instance.event_id)
