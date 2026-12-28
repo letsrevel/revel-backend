@@ -26,7 +26,7 @@ When `waitlist_time_window` is set, the system layers an **offer model** on top 
    automatic "spot available" notification goes out. Offers that staff create or reactivate by hand are not checked.
 2. The Celery task `events.process_waitlist_for_event` locks the event row, computes available capacity (accounting for pending offers), and either creates a fresh batch of `WaitlistOffer` rows or returns a no-op.
 3. Each offer holder receives a `WAITLIST_SPOT_AVAILABLE` notification with an expiry deadline.
-4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool. On a ticketed event, the offer keeps one place for one ticket, also when the event maximum is reached.
+4. Within the window, the offer holder can register normally (RSVP YES or buy a ticket); the existing capacity gates **pass** because their own offer is netted out of the reserved pool. On a ticketed event, the offer keeps one place for one ticket, also when the event maximum is reached. The public tier list says `capacity_waived: true` on each tier where this works.
 5. On successful registration, the offer is flipped `PENDING → CLAIMED` and the user's `EventWaitList` row is removed.
 6. Unclaimed offers expire on the hourly sweeper or are revoked by an admin; either path enqueues another processing pass so the next batch can go out.
 

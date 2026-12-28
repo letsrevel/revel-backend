@@ -61,7 +61,7 @@ class EventPublicTicketsController(EventPublicBaseController):
         Returns ticket types with pricing, availability, and sales windows. Each tier includes
         a `can_purchase` boolean indicating whether the current user is eligible to buy from it.
         `capacity_waived` is true when the tier or the event is sold out and the viewer's invitation (or
-        invitation link) still allows one ticket of this tier.
+        invitation link, or waitlist offer) still allows one ticket of this tier.
         Tiers the user cannot see at all (e.g. STAFF_ONLY) are excluded entirely.
         """
         event = self.get_one(event_id)

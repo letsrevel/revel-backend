@@ -11,6 +11,8 @@ An invitation with ``overrides_max_attendees`` lets its holder buy one ticket al
 The capacity of a sector always counts. Box office sales and series passes never get the extra ticket.
 
 A pending waitlist offer also keeps one place: its holder can buy one ticket although the event maximum is reached.
+It lifts nothing else: the tier quantity, the sector capacity and the limits for each person still count. Unlike the
+invitation, it also works on a tier with seats, and for a holder of a ticket.
 
 The checkout, the eligibility gate, the user's event status and the public tier list all ask here.
 """
@@ -53,14 +55,11 @@ def holds_waitlist_offer(event: Event, user: RevelUser) -> bool:
     ).exists()
 
 
-def _ids_with_room(event: Event, tiers: t.Iterable[TicketTier]) -> set[UUID]:
-    """The tiers that take the extra ticket and whose sector is not full. At most two queries."""
-    if event.max_tickets_per_user == 0:
-        return set()
-    covered = [tier for tier in tiers if tier_takes_waiver(tier) and tier.max_tickets_per_user != 0]
-    sector_ids = {tier.sector_id for tier in covered if tier.sector_id}
+def _full_sector_ids(event: Event, tiers: t.Iterable[TicketTier]) -> set[UUID]:
+    """The sectors of these tiers whose capacity is used up. At most two queries."""
+    sector_ids = {tier.sector_id for tier in tiers if tier.sector_id}
     if not sector_ids:
-        return {tier.id for tier in covered}
+        return set()
     capacities = dict(VenueSector.objects.filter(pk__in=sector_ids, capacity__gt=0).values_list("pk", "capacity"))
     taken = dict(
         Ticket.objects.filter(event=event, sector_id__in=capacities)
@@ -68,8 +67,44 @@ def _ids_with_room(event: Event, tiers: t.Iterable[TicketTier]) -> set[UUID]:
         .values_list("sector_id")
         .annotate(Count("id"))
     )
-    full = {pk for pk, capacity in capacities.items() if taken.get(pk, 0) >= t.cast(int, capacity)}
+    return {pk for pk, capacity in capacities.items() if taken.get(pk, 0) >= t.cast(int, capacity)}
+
+
+def _ids_with_room(event: Event, tiers: t.Iterable[TicketTier]) -> set[UUID]:
+    """The tiers that take the extra ticket and whose sector is not full."""
+    if event.max_tickets_per_user == 0:
+        return set()
+    covered = [tier for tier in tiers if tier_takes_waiver(tier) and tier.max_tickets_per_user != 0]
+    full = _full_sector_ids(event, covered)
     return {tier.id for tier in covered if tier.sector_id not in full}
+
+
+def _offer_tier_ids(event: Event, user: RevelUser, tiers: t.Iterable[TicketTier]) -> set[UUID]:
+    """The tiers of a full event on which the user's waitlist offer still buys one ticket.
+
+    The checkout only skips the event maximum, for a cart of one ticket. So the tier needs its own stock, one
+    person per ticket, room within the user's limits and, without seats, room in its sector.
+    """
+    single = [
+        tier
+        for tier in tiers
+        if tier.people_per_ticket == 1 and (tier.total_available is None or tier.total_available > 0)
+    ]
+    if not single or not holds_waitlist_offer(event, user):
+        return set()
+    held: dict[UUID, int] = dict(
+        Ticket.objects.filter(event=event, user=user)
+        .exclude(status=Ticket.TicketStatus.CANCELLED)
+        .values_list("tier_id")
+        .annotate(Count("id"))
+    )
+    if event.max_tickets_per_user is not None and sum(held.values()) >= event.max_tickets_per_user:
+        return set()
+    within = [
+        tier for tier in single if tier.max_tickets_per_user is None or held.get(tier.id, 0) < tier.max_tickets_per_user
+    ]
+    full = _full_sector_ids(event, [tier for tier in within if tier_takes_waiver(tier)])
+    return {tier.id for tier in within if not tier_takes_waiver(tier) or tier.sector_id not in full}
 
 
 def waived_tier_ids(
@@ -104,6 +139,7 @@ def listing_waived_tier_ids(
 ) -> set[UUID]:
     """The sold out tiers of a public listing that this viewer can still buy one ticket of.
 
+    A signed-in viewer gets it through an invitation or, on a full event, a waitlist offer.
     An anonymous viewer gets the waiver from an invitation link that grants it: guest checkout claims the link.
 
     Args:
@@ -122,7 +158,10 @@ def listing_waived_tier_ids(
     if not at_limit:
         return set()
     if not user.is_anonymous:
-        return waived_tier_ids(event, user, at_limit)
+        waived = waived_tier_ids(event, user, at_limit)
+        if event_is_full:
+            waived |= _offer_tier_ids(event, user, [tier for tier in at_limit if tier.id not in waived])
+        return waived
     link_waives = (
         event.can_attend_without_login
         and event_token is not None

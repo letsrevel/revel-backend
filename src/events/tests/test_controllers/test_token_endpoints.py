@@ -94,6 +94,7 @@ def test_get_event_token_returns_410_for_expired_token(
     data = response.json()
     assert data["reason"] == "expired"
     assert "expired" in data["message"].lower()
+    assert data["event_id"] == str(event.id)
     assert data["event_name"] == event.name
     assert data["event_slug"] == event.slug
     assert data["organization_slug"] == event.organization.slug
@@ -121,6 +122,7 @@ def test_get_event_token_returns_410_for_used_up_token(
     data = response.json()
     assert data["reason"] == "used_up"
     assert "maximum number of uses" in data["message"].lower()
+    assert data["event_id"] == str(event.id)
     assert data["event_name"] == event.name
     assert data["event_slug"] == event.slug
     assert data["organization_slug"] == event.organization.slug

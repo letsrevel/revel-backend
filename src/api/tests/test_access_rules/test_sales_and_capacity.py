@@ -1,6 +1,7 @@
 """Sales windows, limits per person, full events and the waitlist."""
 
 import typing as t
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -657,6 +658,84 @@ def test_a106_staff_offer_a_place_only_to_a_person_who_can_attend(organizer: Org
 
     assert_accepted(offer(member))
     assert _offered(event) == {member.pk}
+
+
+# ---- the tier list of a person with a waitlist offer ----
+
+
+def _offer(event: Event, user: RevelUser, **fields: t.Any) -> None:
+    fields = {"expires_at": timezone.now() + timedelta(days=1), **fields}
+    WaitlistOffer.objects.create(event=event, user=user, batch_id=uuid.uuid4(), **fields)
+
+
+@pytest.mark.parametrize(
+    ("case", "sells"),
+    [
+        ("plain", True),
+        ("holds-a-ticket", True),
+        ("seated", True),
+        ("seated-in-a-full-sector", True),
+        ("invited-and-tier-sold-out", True),
+        ("invited-and-holds-a-ticket", True),
+        ("tier-sold-out", False),
+        ("group", False),
+        ("full-sector", False),
+        ("event-limit-reached", False),
+        ("tier-limit-reached", False),
+        ("expired", False),
+        ("revoked", False),
+        ("cutoff", False),
+    ],
+)
+def test_the_tier_list_and_the_checkout_agree_for_a_person_with_an_offer(
+    organizer: Organizer, case: str, sells: bool
+) -> None:
+    """On a full event the tier list marks a tier exactly when the checkout sells one ticket of it to the holder."""
+    seated = case.startswith("seated")
+    group = case == "group"
+    in_a_sector = seated or case == "full-sector"
+    tier_fields: dict[str, t.Any] = {}
+    event_fields: dict[str, t.Any] = {"max_attendees": 2 if group else 1}
+    seats: list[str] = []
+    if in_a_sector:
+        capacity = {"capacity": 1} if case.endswith("full-sector") or case == "full-sector" else {}
+        hall = organizer.hall(seats=3 if seated else 0, **capacity)
+        seats = hall.seat_ids
+        event_fields["venue_id"] = hall.venue_id
+        tier_fields = {"sector_id": hall.sector_id, "venue_id": hall.venue_id}
+        if seated:
+            tier_fields["seat_assignment_mode"] = "user_choice"
+    if case.endswith("tier-sold-out"):
+        tier_fields["total_quantity"] = 1
+    if group:
+        tier_fields["people_per_ticket"] = 2
+    event = _ticketed(organizer, **event_fields)
+    tier = organizer.tier(event, **tier_fields)
+    first = person("first")
+    assert_accepted(_buy_seat(first, tier, seats[0]) if seated else buy(first, tier, 2 if group else 1))
+
+    buyer = person("holder")
+    if case.startswith("invited"):
+        organizer.invite(event, buyer.email, overrides_max_attendees=True)
+    if case.endswith("holds-a-ticket") or case.endswith("limit-reached"):
+        Ticket.objects.create(event=event, tier=tier, user=buyer, guest_name="Holder")
+    if case == "event-limit-reached":
+        _move(event, max_tickets_per_user=1)
+    if case == "tier-limit-reached":
+        TicketTier.objects.filter(pk=tier.pk).update(max_tickets_per_user=1)
+    state: dict[str, t.Any] = {
+        "expired": {"expires_at": timezone.now() - timedelta(minutes=1)},
+        "revoked": {"status": WaitlistOffer.WaitlistOfferStatus.REVOKED},
+        "cutoff": {"is_cutoff_batch": True},
+    }.get(case, {})
+    _offer(event, buyer, **state)
+
+    listed = act(buyer, "GET", "tier_list", event_id=event.pk)
+    assert listed.status_code == 200, listed.content
+    row = listed.json()[0]
+    response = _buy_seat(buyer, tier, seats[1]) if seated else buy(buyer, tier, 2 if group else 1)
+
+    assert (row["capacity_waived"], response.status_code == 200) == (sells, sells), response.content
 
 
 # ---- the turn on the waitlist and the free place notice ----

@@ -187,6 +187,7 @@ class EventTokenRejectionSchema(Schema):
 
     message: str
     reason: t.Literal["expired", "used_up"]
+    event_id: UUID
     event_name: str
     event_slug: str
     organization_slug: str

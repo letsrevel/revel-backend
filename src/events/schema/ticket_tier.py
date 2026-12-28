@@ -148,8 +148,8 @@ class TicketTierSchema(ModelSchema):
     capacity_waived: bool = Field(
         default=False,
         description=(
-            "The tier or the event is sold out, but this viewer's invitation or invitation link still allows one "
-            "ticket of this tier. A waitlist offer does not set it."
+            "The tier or the event is sold out, but this viewer's invitation, invitation link or waitlist offer "
+            "still allows one ticket of this tier."
         ),
     )
     invoicing_available: bool = False
