@@ -1,6 +1,7 @@
 """Sales windows, limits per person, full events and the waitlist."""
 
 import typing as t
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -31,12 +32,16 @@ from api.tests.helpers.viewers import person
 from events.models import (
     Event,
     EventRSVP,
+    EventSeatOverride,
     EventWaitList,
     OrganizationMember,
     Payment,
+    PriceCategory,
+    SeatHold,
     Ticket,
     TicketTier,
     Venue,
+    VenueSeat,
     WaitlistOffer,
 )
 from events.tests.cart_helpers import to_cart
@@ -657,6 +662,193 @@ def test_a106_staff_offer_a_place_only_to_a_person_who_can_attend(organizer: Org
 
     assert_accepted(offer(member))
     assert _offered(event) == {member.pk}
+
+
+# ---- the tier list of a person with a waitlist offer ----
+
+
+def _offer(event: Event, user: RevelUser, **fields: t.Any) -> None:
+    fields = {"expires_at": timezone.now() + timedelta(days=1), **fields}
+    WaitlistOffer.objects.create(event=event, user=user, batch_id=uuid.uuid4(), **fields)
+
+
+@pytest.mark.parametrize(
+    ("case", "sells"),
+    [
+        ("plain", True),
+        ("holds-a-ticket", True),
+        ("seated", True),
+        ("seated-in-a-full-sector", True),
+        ("invited-and-tier-sold-out", True),
+        ("invited-and-holds-a-ticket", True),
+        ("within-the-limits", True),
+        ("cancelled-ticket-within-the-limits", True),
+        ("tier-sold-out", False),
+        ("group", False),
+        ("full-sector", False),
+        ("event-limit-reached", False),
+        ("tier-limit-reached", False),
+        ("expired", False),
+        ("revoked", False),
+        ("cutoff", False),
+    ],
+)
+def test_the_tier_list_and_the_checkout_agree_for_a_person_with_an_offer(
+    organizer: Organizer, case: str, sells: bool
+) -> None:
+    """On a full event the tier list marks a tier exactly when the checkout sells one ticket of it to the holder."""
+    seated = case.startswith("seated")
+    group = case == "group"
+    in_a_sector = seated or case == "full-sector"
+    tier_fields: dict[str, t.Any] = {}
+    event_fields: dict[str, t.Any] = {"max_attendees": 2 if group else 1}
+    seats: list[str] = []
+    if in_a_sector:
+        capacity = {"capacity": 1} if case.endswith("full-sector") else {}
+        hall = organizer.hall(seats=3 if seated else 0, **capacity)
+        seats = hall.seat_ids
+        event_fields["venue_id"] = hall.venue_id
+        tier_fields = {"sector_id": hall.sector_id, "venue_id": hall.venue_id}
+        if seated:
+            tier_fields["seat_assignment_mode"] = "user_choice"
+    if case.endswith("tier-sold-out"):
+        tier_fields["total_quantity"] = 1
+    if group:
+        tier_fields["people_per_ticket"] = 2
+    event = _ticketed(organizer, **event_fields)
+    tier = organizer.tier(event, **tier_fields)
+    first = person("first")
+    assert_accepted(_buy_seat(first, tier, seats[0]) if seated else buy(first, tier, 2 if group else 1))
+
+    buyer = person("holder")
+    if case.startswith("invited"):
+        organizer.invite(event, buyer.email, overrides_max_attendees=True)
+    if case.endswith("holds-a-ticket") or case.endswith("limit-reached"):
+        Ticket.objects.create(event=event, tier=tier, user=buyer, guest_name="Holder")
+    if case.startswith("cancelled-ticket"):
+        cancelled = Ticket.TicketStatus.CANCELLED
+        Ticket.objects.create(event=event, tier=tier, user=buyer, guest_name="Holder", status=cancelled)
+    if case == "event-limit-reached" or case.endswith("within-the-limits"):
+        _move(event, max_tickets_per_user=1)
+    if case == "tier-limit-reached" or case.endswith("within-the-limits"):
+        TicketTier.objects.filter(pk=tier.pk).update(max_tickets_per_user=1)
+    offer_states: dict[str, dict[str, t.Any]] = {
+        "expired": {"expires_at": timezone.now() - timedelta(minutes=1)},
+        "revoked": {"status": WaitlistOffer.WaitlistOfferStatus.REVOKED},
+        "cutoff": {"is_cutoff_batch": True},
+    }
+    _offer(event, buyer, **offer_states.get(case, {}))
+
+    listed = act(buyer, "GET", "tier_list", event_id=event.pk)
+    assert listed.status_code == 200, listed.content
+    row = listed.json()[0]
+    response = _buy_seat(buyer, tier, seats[1]) if seated else buy(buyer, tier, 2 if group else 1)
+
+    assert (row["capacity_waived"], response.status_code == 200) == (sells, sells), response.content
+
+
+def test_the_limit_of_one_tier_leaves_the_other_tier_to_the_holder_of_an_offer(organizer: Organizer) -> None:
+    """The tickets of a tier count against the limit of that tier only."""
+    event = _ticketed(organizer, max_attendees=1)
+    used, free = organizer.tier(event, name="Used"), organizer.tier(event, name="Free")
+    buyer = person("holder")
+    Ticket.objects.create(event=event, tier=used, user=buyer, guest_name="Holder")
+    TicketTier.objects.filter(event=event).update(max_tickets_per_user=1)
+    _offer(event, buyer)
+
+    listed = act(buyer, "GET", "tier_list", event_id=event.pk).json()
+
+    assert {row["name"]: row["capacity_waived"] for row in listed} == {"Used": False, "Free": True}
+    assert buy(buyer, used, 1).status_code != 200
+    assert_accepted(buy(buyer, free, 1))
+
+
+def _set_seat_state(
+    organizer: Organizer, event: Event, seat: VenueSeat, state: str, *, holder: RevelUser, another: RevelUser
+) -> None:
+    """Block, close or hold the seat, make it accessible, or move the event away from its venue."""
+    if state == "blocked":
+        EventSeatOverride.objects.create(event=event, seat=seat, status=EventSeatOverride.OverrideStatus.KILLED)
+    elif state == "inactive":
+        VenueSeat.objects.filter(pk=seat.pk).update(is_active=False)
+    elif state == "accessible":
+        VenueSeat.objects.filter(pk=seat.pk).update(is_accessible=True)
+    elif state == "free-without-an-event-venue":
+        _move(event, venue=None)
+    elif state == "free-in-a-venue-the-event-left":
+        _move(event, venue_id=organizer.hall().venue_id)
+    elif state.startswith("held"):
+        owner, now = holder if state == "held-by-the-holder" else another, timezone.now()
+        until = now + timedelta(minutes=5)
+        SeatHold.objects.create(event=event, seat=seat, user=owner, acquired_at=now, expires_at=until)
+
+
+def _price_one_zone(tier: TicketTier, seat: VenueSeat, place: str) -> str:
+    """Give the tier a price for one zone, and put the seat in that zone, in another one or in none."""
+    venue = seat.sector.venue
+    priced = PriceCategory.objects.create(venue=venue, name="Stalls", color="#aa0000")
+    other = PriceCategory.objects.create(venue=venue, name="Balcony", color="#00aa00")
+    zone = {"in-a-priced-zone": priced, "in-an-unpriced-zone": other, "in-no-zone": None}[place]
+    VenueSeat.objects.filter(pk=seat.pk).update(default_price_category=zone)
+    TicketTier.objects.filter(pk=tier.pk).update(category_prices={str(priced.pk): "0"})
+    return str(priced.pk)
+
+
+@pytest.mark.parametrize(
+    ("mode", "last_seat", "sells"),
+    [
+        ("user_choice", "sold", False),
+        ("user_choice", "blocked", False),
+        ("user_choice", "inactive", False),
+        ("user_choice", "held-by-another", False),
+        ("user_choice", "held-by-the-holder", True),
+        ("user_choice", "in-a-priced-zone", True),
+        ("user_choice", "in-an-unpriced-zone", False),
+        ("user_choice", "in-no-zone", True),
+        ("user_choice", "free-without-an-event-venue", True),
+        ("user_choice", "free-in-a-venue-the-event-left", True),
+        ("best_available", "free", True),
+        ("best_available", "accessible", True),
+        ("best_available", "sold", False),
+        ("best_available", "blocked", False),
+        ("best_available", "held-by-another", False),
+        ("best_available", "held-by-the-holder", True),
+        ("best_available", "in-a-priced-zone", True),
+        ("best_available", "in-an-unpriced-zone", False),
+        ("best_available", "in-no-zone", False),
+        ("best_available", "free-without-an-event-venue", False),
+        ("best_available", "free-in-a-venue-the-event-left", False),
+    ],
+)
+def test_the_tier_list_and_the_checkout_agree_on_the_last_seat_for_a_person_with_an_offer(
+    organizer: Organizer, mode: str, last_seat: str, sells: bool
+) -> None:
+    """On a full event a tier with seats is marked exactly when the holder can still get a seat of it."""
+    hall = organizer.hall(seats=2)
+    event = _ticketed(organizer, max_attendees=1, venue_id=hall.venue_id)
+    tier = organizer.tier(event, seat_assignment_mode=mode, sector_id=hall.sector_id)
+    first, buyer = person("first"), person("holder")
+    last = VenueSeat.objects.get(pk=hall.seat_ids[1])
+    for seat_id in hall.seat_ids if last_seat == "sold" else hall.seat_ids[:1]:
+        Ticket.objects.create(event=event, tier=tier, user=first, guest_name="First", seat_id=seat_id)
+
+    group: dict[str, t.Any] = {"tickets": [{"guest_name": "Holder"}]}
+    if mode == "user_choice":
+        group["tickets"][0]["seat_id"] = str(last.pk)
+    if last_seat == "accessible":
+        group["accessible_required"] = True
+    _set_seat_state(organizer, event, last, last_seat, holder=buyer, another=first)
+    if last_seat.endswith("zone"):
+        priced_zone = _price_one_zone(tier, last, last_seat)
+        if mode == "best_available":
+            group["price_category_id"] = priced_zone
+    _offer(event, buyer)
+
+    listed = act(buyer, "GET", "tier_list", event_id=event.pk)
+    assert listed.status_code == 200, listed.content
+    response = act(buyer, "POST", "multi_tier_checkout", to_cart(tier, group), event_id=event.pk)
+
+    assert (listed.json()[0]["capacity_waived"], response.status_code == 200) == (sells, sells), response.content
 
 
 # ---- the turn on the waitlist and the free place notice ----

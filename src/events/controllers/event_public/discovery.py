@@ -221,6 +221,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         return 410, schema.EventTokenRejectionSchema(
             message=str(TOKEN_GONE_MESSAGES[rejection.reason]),
             reason=rejection.reason,
+            event_id=event.pk,
             event_name=event.name,
             event_slug=event.slug,
             organization_slug=event.organization.slug,
