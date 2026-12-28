@@ -9,6 +9,7 @@ An event has two separate settings. The visibility says who can open its page. T
 - Private and staff only: nobody else, except the people below.
 - The owner and staff can open every event. A person with an invitation, an event link, a ticket or an RSVP can open the event too, unless it is a draft.
 - Only the owner and staff can open a draft.
+- A person who is not signed in and has no event link cannot open a cancelled event.
 - A banned person can open only an event for which they have a ticket.
 
 **Who can take part**
@@ -27,7 +28,7 @@ An event has two separate settings. The visibility says who can open its page. T
 
 - Only an active member can buy a ticket for members. The owner and staff can buy it too.
 - A member whose membership is paused, cancelled or not yet paid counts as a non-member. This person can buy a ticket for everybody or a ticket for non-members.
-- A ticket can also be for invited people, or for invited people and members. The organizer can limit it to people whose invitation names that ticket type.
+- A ticket can also be for invited people, or for invited people and members. The organizer can limit the invited people to those whose invitation names that ticket type. Members do not need this.
 - A ticket can be for certain membership levels only. A member with another level is refused and sees the option to upgrade.
 - A day membership does not count as a membership for events and tickets.
 - After a failed renewal, the membership still works during the grace period.
@@ -80,10 +81,10 @@ An invitation never changes a ban or the name check.
 - Paused sales, sales dates and the limit for each person apply to every ticket checkout. They also apply when the owner or staff buy for themselves.
 - A person who said "yes" can change it to "no", also when the event is full or the deadline is over. A guest can do this also after the invitation link has ended.
 - The waitlist opens only when the event is full. A sold-out ticket type alone does not open it.
-- The organizer can set a time window for waitlist offers. Then a person on the waitlist gets an offer when a place becomes free. The offer keeps one place for that person until it ends, and the others wait for their turn.
-- The first person on the waitlist gets the offer. If the organizer chose a lottery, Revel draws the person.
-- After the cutoff date of the waitlist, everybody on it gets an offer. These offers keep no place.
-- Without a time window there are no offers. Revel tells the people on the waitlist about the free place, and it is not kept for them.
+- The organizer can set a time window for waitlist offers. Then Revel makes offers when places become free. An offer keeps one place for the person until it ends, and the others wait for their turn.
+- The people who joined the waitlist first get the offers. The organizer can set how many people get an offer at one time. With such a number, the organizer can also choose a lottery, and Revel draws the people.
+- After the cutoff date of the waitlist, everybody on it gets an offer the first time that a place is free. These offers keep no place, and Revel makes no more offers after them.
+- Without a time window, Revel makes no offers itself. When a person gives up a place on a full event, Revel tells the people on the waitlist. The place is not kept for them.
 - For an event with tickets, an offer that keeps a place stays good for one ticket when the organizer lowers the maximum later. So the event can end over its maximum by one ticket for each such offer.
 - The waitlist passes over a person who is banned, who lost a membership that the event needs, or who has no invitation to a private event.
 
@@ -107,9 +108,9 @@ An invitation never changes a ban or the name check.
 
 - The buyer must have passed the questionnaires of the events that the pass covers. The owner and staff do not need to.
 - A pass has its own sales dates and its own rule for who can buy it. When the organizer pauses a ticket type, a pass that covers it stays on sale.
-- When the organizer adds an event to a pass, each holder of an active pass gets a ticket for it, if the event and the ticket type are not full. The questionnaire and the full profile of that event are not checked.
+- When the organizer adds an event to a pass, each holder of an active pass gets a ticket for it. The event must not be a draft or cancelled, and it must not have started. The event and the ticket type must have a free place. The questionnaire and the full profile of that event are not checked.
 - A person who was a member when they bought a pass for members must be an active member to get that ticket. A banned holder gets no new ticket, and a holder with a name similar to a blacklist entry needs the verification first. Tickets that they have already stay.
-- The limit for each person does not count for a series pass.
+- The limit for each person does not stop the purchase of a series pass. The tickets from the pass count when the person buys more tickets.
 
 ## Other ways in {#other-ways-in}
 
@@ -122,6 +123,6 @@ An invitation never changes a ban or the name check.
     - It is not closed or cancelled.
     - It has no admission questionnaire.
 - When one of these changes, Revel stops the outside sale of the ticket types that it manages. If the platform refuses, the organizer sees this in Revel, and Revel tries again.
-- These conditions do not apply to a draft. Changing an event back to a draft neither stops nor starts an outside sale.
+- While an event is a draft, Revel does not stop an outside sale that runs already. Changing an event back to a draft neither stops nor starts an outside sale.
 - An import into Revel does not stop the sale on the platform. The event becomes public or unlisted in Revel, as it is there.
 - A ticket type that the import could not bring into Revel does not change on the platform. It stays on sale there also after a stop, and the import report names it.
