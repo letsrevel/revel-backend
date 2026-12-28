@@ -35,7 +35,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The others follow, by the time their last offer ended, oldest first.
   - The lottery also draws the people without an ended offer first.
   - The last offer to everybody at the cutoff date does not change.
-- Revel makes no waitlist offers for a draft, closed or finished event (#2039).
+- Revel makes no automatic waitlist offers for a draft, closed or finished event (#2039).
   - Nobody could use such an offer.
   - The offers start again when the event opens.
 - `waitlist_position` follows the order of the offers (#2039).

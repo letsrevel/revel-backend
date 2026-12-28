@@ -28,10 +28,12 @@ from events.models import (
     Event,
     EventRSVP,
     EventSeries,
+    EventWaitList,
     OrganizationMember,
     SeriesPass,
     TicketTier,
     VenueSeat,
+    WaitlistOffer,
 )
 
 pytestmark = pytest.mark.django_db
@@ -230,6 +232,33 @@ def test_telegram_refuses_a_yes_of_owner_and_staff_for_a_stopped_event(
     assert len(replies) == 1
     assert f"Reason: {other['reason']}" in replies[0]
     assert_no_place(actor, event)
+
+
+@pytest.mark.parametrize("how", ["new", "reactivated"])
+@pytest.mark.parametrize("state", ["cancelled", "closed", "finished"])
+def test_the_organizer_can_make_an_offer_for_a_stopped_event(organizer: Organizer, state: str, how: str) -> None:
+    """The offer is made, but the person cannot use it."""
+    event, waiter = organizer.event(max_attendees=1), person("waiter")
+    organizer.open_waitlist(event)
+    entry = EventWaitList.objects.create(event=event, user=waiter)
+    if how == "reactivated":
+        run_job("events.process_waitlist_for_event", str(event.pk))
+    if state == "closed":
+        organizer.set_status(event, "closed")
+    else:
+        _stop(organizer, event, state)
+    offers = WaitlistOffer.objects.filter(event=event)
+
+    if how == "new":
+        organizer.do("POST", "create_waitlist_offer", {"waitlist_entry_id": str(entry.pk)}, event_id=event.pk)
+    else:
+        offers.update(status=WaitlistOffer.WaitlistOfferStatus.EXPIRED)
+        organizer.do("POST", "reactivate_waitlist_offer", event_id=event.pk, offer_id=offers.get().pk)
+
+    offer = offers.get()
+    assert (offer.user, offer.status) == (waiter, WaitlistOffer.WaitlistOfferStatus.PENDING)
+    assert rsvp(waiter, event).status_code == 400
+    assert_no_place(waiter, event)
 
 
 # ---- the box office ----

@@ -94,7 +94,7 @@ An invitation never changes a ban or the name check.
 
 - Nobody can buy a ticket for a cancelled event.
 - When an event is cancelled, unpaid reservations end. If an online payment still arrives, Revel refunds it.
-- Revel makes no waitlist offers for a cancelled, closed or finished event. When a cancelled or closed event opens again, the offers start again.
+- Revel makes no automatic waitlist offers for a cancelled, closed or finished event. The organizer can still make or reactivate an offer, but the person cannot use it while the event is not open. When a cancelled or closed event opens again, the offers start again.
 - A person with a reservation can still pay for it after the event is closed or after their membership ends.
 - For a draft or closed event, staff can sell a seat at the box office and record a "yes" for a person. They can do neither for a cancelled or finished event.
 - For a cancelled or finished event, staff can still correct an RSVP to "no" or "maybe".
