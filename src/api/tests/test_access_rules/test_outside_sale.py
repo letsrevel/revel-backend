@@ -232,6 +232,68 @@ def test_a_reopened_event_is_published_with_its_classes(organizer: Organizer, pl
     assert _on_sale(_listing(platform))
 
 
+def _published_outside(organizer: Organizer, platform: FakeProvider) -> tuple[Event, RemoteEvent]:
+    """A cancelled event whose listing Revel knows as a draft."""
+    _connect(organizer)
+    event, _ = _ticketed(organizer)
+    assert _step(organizer, event, "push").status_code == 202
+    _change_unnoticed(event, status=Event.EventStatus.CANCELLED)
+    return event, _listing(platform)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_push_follows_the_status_that_the_platform_reports(
+    organizer: Organizer, platform: FakeProvider, refused: bool
+) -> None:
+    """The listing was published on the platform and no notification came."""
+    event, listing = _published_outside(organizer, platform)
+    listing.status = "live"
+    if refused:
+        platform.fail["cancel_event"] = ProviderError(Code.PROVIDER_REJECTED, "has orders")
+
+    run_job("integrations.push_event_link", str(_link(event).pk))
+
+    assert not _on_sale(_listing(platform))
+    assert _listing(platform).status == ("live" if refused else "cancelled")
+    assert _link(event).remote_status == _listing(platform).status
+
+
+def test_a_publication_during_the_push_of_a_cancelled_event_is_stopped(
+    organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing goes live after the push read its status, so the push cannot cancel it."""
+    event, _ = _published_outside(organizer, platform)
+    real = platform.set_description
+
+    def published_meanwhile(*args: t.Any) -> None:
+        _listing(platform).status = "live"
+        EventLink.objects.filter(event=event).update(remote_status=EventLink.RemoteStatus.LIVE)
+        real(*args)
+
+    monkeypatch.setattr(platform, "set_description", published_meanwhile)
+
+    run_job("integrations.push_event_link", str(_link(event).pk))
+
+    _assert_stopped(platform, event, Code.EVENT_CANCELLED)
+
+
+def test_a_recreated_listing_of_a_reopened_event_has_its_classes(organizer: Organizer, platform: FakeProvider) -> None:
+    """The listing was live, was deleted on the platform, and is made again while the event is cancelled."""
+    _connect(organizer, auto_sync=False)
+    event, _ = _ticketed(organizer)
+    assert _list_outside(organizer, event).status_code == 202
+    platform.events.clear()
+    _step(organizer, event, "push")
+    assert _link(event).sync_state == EventLink.SyncState.BROKEN
+    organizer.set_status(event, "cancelled")
+    _step(organizer, event, "push")
+    organizer.set_status(event, "open")
+
+    assert _step(organizer, event, "publish").status_code == 200
+
+    assert _on_sale(_listing(platform))
+
+
 @pytest.mark.parametrize("change", [{"is_open_ended": True}, {"requires_ticket": False}], ids=["no-end", "no-tickets"])
 def test_a_cancelled_event_that_cannot_be_pushed_stops_selling(
     organizer: Organizer, platform: FakeProvider, change: dict[str, bool]

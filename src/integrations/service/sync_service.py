@@ -152,6 +152,7 @@ def _reconcile_tiers(
     report: list[SyncReportEntry],
     *,
     existed_before: bool,
+    hide_all: bool,
 ) -> None:
     """Upsert every mappable tier; remove or hide the remote classes *Revel created* (spec §7.3 step 3).
 
@@ -170,6 +171,7 @@ def _reconcile_tiers(
         remote = m.remote
         if existed_before and tl is not None and tl.remote_id not in remote_before:
             remote = remote.model_copy(update={"remote_id": None})  # deleted on the platform → recreate it
+        remote = remote.model_copy(update={"hidden": hide_all or remote.hidden})
         remote_id = provider.upsert_ticket_class(token, link.remote_id, remote)
         upserted.add(remote_id)
         if tl is None:
@@ -222,6 +224,13 @@ def _apply_status(link: EventLink, provider: ListingProvider, event: Event, repo
     return False
 
 
+def _follow_publication(link: EventLink, ref: RemoteEventRef) -> None:
+    """Save that the listing is live: it was published on the platform and no notification came (yet)."""
+    if ref.status == "live" and link.remote_status == EventLink.RemoteStatus.DRAFT:
+        link.remote_status = EventLink.RemoteStatus.LIVE
+        link.save(update_fields=["remote_status", "updated_at"])
+
+
 def push_link(link: EventLink) -> EventLink:
     """Full-state push. Safe to retry; writes only to integrations models (never to Event/TicketTier)."""
     event = link.event
@@ -242,8 +251,6 @@ def push_link(link: EventLink) -> EventLink:
         event,
         remote_paused={tid: tl.remote_paused for tid, tl in existing_links.items()},
         remote_tier_ids={tid: tl.remote_id for tid, tl in existing_links.items()},
-        # This push cancels the listing. The classes are hidden first: the platform can refuse to cancel it.
-        hide_all=event.status == Event.EventStatus.CANCELLED and link.remote_status == EventLink.RemoteStatus.LIVE,
     )
     report = list(mapped.report)
     existed_before = bool(link.remote_id)
@@ -256,6 +263,7 @@ def push_link(link: EventLink) -> EventLink:
                 if e.code != IntegrationErrorCode.REMOTE_EVENT_MISSING:
                     raise
                 return break_link(link, e.provider_message, report=report)
+            _follow_publication(link, ref)
         else:
             ref = provider.create_event(token, conn.remote_account_id, mapped.remote)
             link.remote_id, link.remote_url = ref.remote_id, ref.url
@@ -263,7 +271,9 @@ def push_link(link: EventLink) -> EventLink:
             link.save(update_fields=["remote_id", "remote_url", "remote_status", "updated_at"])
         # Sent even when empty: clearing the description in Revel must clear it remotely too.
         provider.set_description(token, link.remote_id, mapped.remote.description_html)
-        _reconcile_tiers(link, provider, mapped, report, existed_before=existed_before)
+        # A live listing of a cancelled event is cancelled below. The platform can refuse that, so hide first.
+        hide_all = event.status == Event.EventStatus.CANCELLED and link.remote_status == EventLink.RemoteStatus.LIVE
+        _reconcile_tiers(link, provider, mapped, report, existed_before=existed_before, hide_all=hide_all)
         status_changed = _apply_status(link, provider, event, report)
     except ProviderError as e:
         if e.retryable:
@@ -284,7 +294,8 @@ def push_link(link: EventLink) -> EventLink:
     link.save(update_fields=fields)
     logger.info("integration_pushed", link_id=str(link.id), provider=conn.provider, remote_id=link.remote_id)
     write_report(link, report, EventLink.SyncState.IN_SYNC)
-    outside_sale.stop_if_needed(link)  # the event may have changed during the platform calls
+    # The event or the listing may have changed during the platform calls.
+    outside_sale.stop_if_needed(link, heal=True)
     return link
 
 

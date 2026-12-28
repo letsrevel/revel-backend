@@ -32,7 +32,7 @@ def must_stop(
     """Why this listing's sale has to be stopped now, or ``None``.
 
     A cancelled event with auto-sync on is left to the push, which cancels the listing, if the event may be
-    pushed. ``heal`` stops that one too. Use it where no such push follows: after a failed push, after a
+    pushed. ``heal`` stops that one too. Use it where no such push follows: at the end of a push, after a
     publication, and in the reconcile sweep.
     """
     block = mapper.sale_block(event, screened=screened)

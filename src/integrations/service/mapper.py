@@ -251,17 +251,8 @@ def _majority_currency(tiers: list[TicketTier]) -> str:
     return next(tier.currency for tier in tiers if counts[tier.currency] == top)  # first tier wins ties
 
 
-def map_event(
-    event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids: dict[UUID, str], hide_all: bool = False
-) -> MappedEvent:
-    """Build the neutral event and its mappable tiers; unmappable tiers become report entries.
-
-    Args:
-        event: The event to list.
-        remote_paused: The tiers that the organizer paused on the platform.
-        remote_tier_ids: The ticket class of each tier that the platform has already.
-        hide_all: Whether to hide every ticket class.
-    """
+def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids: dict[UUID, str]) -> MappedEvent:
+    """Build the neutral event and its mappable tiers; unmappable tiers become report entries."""
     tiers = list(
         event.ticket_tiers.prefetch_related("restricted_to_membership_tiers").order_by("display_order", "name")
     )
@@ -290,7 +281,7 @@ def map_event(
                     quantity_total=quantity,
                     sales_start=tier.sales_start_at,
                     sales_end=tier.sales_end_at,
-                    hidden=hide_all or tier_hidden(tier, remote_paused.get(tier.id, False)),
+                    hidden=tier_hidden(tier, remote_paused.get(tier.id, False)),
                     description=tier.description or "",
                 ),
             )
