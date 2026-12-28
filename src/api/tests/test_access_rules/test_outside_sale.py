@@ -894,6 +894,31 @@ def test_the_stop_after_a_request_waits_for_its_commit(
     _assert_stopped(platform, event, Code.EVENT_HIDDEN)
 
 
+@pytest.mark.parametrize("fits", [True, False])
+def test_a_stop_reads_the_event_again_before_it_hides(
+    organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch, fits: bool
+) -> None:
+    """The event opens again while the stop reads the listing, so the sale goes on."""
+    event = _live_listing(organizer, platform, auto_sync=False)
+    before = _codes(event)
+    _change_unnoticed(event, status="closed")
+    real = platform.get_event
+
+    def reopened_meanwhile(*args: t.Any) -> t.Any:
+        if fits:
+            _change_unnoticed(event, status="open")
+        return real(*args)
+
+    monkeypatch.setattr(platform, "get_event", reopened_meanwhile)
+
+    run_job("integrations.stop_outside_sale", str(_link(event).pk))
+
+    if fits:
+        assert _on_sale(_listing(platform)) and _codes(event) == before
+    else:
+        _assert_stopped(platform, event, Code.EVENT_CLOSED)
+
+
 # ---- the reconcile job ----
 
 

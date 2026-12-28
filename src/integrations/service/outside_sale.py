@@ -91,7 +91,16 @@ def stop_if_needed(
     block = must_stop(link, Event.objects.get(pk=link.event_id), heal=heal)
     if block is None:
         return False
-    _stop(link, block, remote, refusal)
+    entries = [report_entry(block.code, block.detail)] + ([refusal] if refusal else [])
+    if remote is None:
+        remote = _read_listing(link, entries)
+        if remote is None:
+            return True
+        # The event can fit again since the first read: the platform call takes time.
+        if must_stop(link, Event.objects.get(pk=link.event_id), heal=heal) is None:
+            return False
+    logger.info("integration_sale_stop", link_id=str(link.id), code=block.code.value)
+    _stop(link, remote, entries)
     return True
 
 
@@ -157,16 +166,8 @@ def _hide_classes(
     return stopped
 
 
-def _stop(
-    link: EventLink, block: EventNotEligible, remote: RemoteEvent | None, refusal: SyncReportEntry | None
-) -> None:
-    entries = [report_entry(block.code, block.detail)]
-    if refusal is not None:
-        entries.append(refusal)
-    logger.info("integration_sale_stop", link_id=str(link.id), code=block.code.value)
-    remote = remote or _read_listing(link, entries)
-    if remote is None:
-        return
+def _stop(link: EventLink, remote: RemoteEvent, entries: list[SyncReportEntry]) -> None:
+    """Hide the managed classes of the listing just read, and write the report. ``entries`` holds the reason."""
     managed = list(
         TierLink.objects.filter(event_link=link)
         .select_related("tier")
