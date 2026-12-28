@@ -18,7 +18,7 @@ from django.dispatch import receiver
 from common.exception_logging import error_summary
 from events.models import Event, EventSeries, OrganizationQuestionnaire, TicketTier
 from integrations import registry
-from integrations.models import EventLink, PlatformConnection
+from integrations.models import EventLink, PlatformConnection, TierLink
 from integrations.service import mapper, outside_sale
 from integrations.service.mapper import EventNotEligible
 from questionnaires.models import Questionnaire
@@ -91,9 +91,18 @@ def _on_event_saved(
 
 
 @receiver(post_save, sender=TicketTier, dispatch_uid="integrations_tier_saved")
-def _on_tier_saved(sender: type[TicketTier], instance: TicketTier, raw: bool = False, **kwargs: t.Any) -> None:
+def _on_tier_saved(
+    sender: type[TicketTier],
+    instance: TicketTier,
+    raw: bool = False,
+    update_fields: frozenset[str] | None = None,
+    **kwargs: t.Any,
+) -> None:
     if raw:
         return
+    # A resume, from any path: a later pause is the organizer's. Only a save that writes the pause decides.
+    if (update_fields is None or "sales_paused" in update_fields) and not instance.sales_paused:
+        TierLink.objects.filter(tier=instance, paused_by_import=True).update(paused_by_import=False)
     schedule_auto_push(instance.event_id)
 
 

@@ -46,6 +46,13 @@ Release authors: a release that the previous release's code cannot run against n
   - It was private before.
   - It is still a draft, so nobody outside the staff sees it before it is published.
   - The followers of the organization get the notice of a new event when a public one is published.
+- An import from an outside platform no longer stops a sale there (#2032).
+  - Without Stripe, or below the online minimum, an imported paid tier is still paused in Revel, but its ticket class stays on sale on the platform.
+  - When the organizer resumes the tier and pauses it again, the class is hidden there.
+  - The pause of the listing also hides it.
+- A push keeps the ticket class of a tier that has no quantity on an event without a maximum (#2032).
+  - Before, the push deleted the class on the platform, or hid it when tickets were sold.
+  - The report still asks for a quantity.
 - Only an event that is open to everybody can be on sale on an outside platform (#2032).
   - It must be a public event with public or unlisted visibility, not closed or cancelled, and without an admission questionnaire.
   - Revel stops the sale of a live listing that no longer fits, with auto-sync on or off, and tries again every 15 minutes if the platform refuses.

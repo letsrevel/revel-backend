@@ -3663,9 +3663,9 @@ msgstr ""
 #, python-brace-format
 msgid ""
 "Sales are paused because the price is below the online minimum of {}. The "
-"ticket class is also hidden on the platform at the next sync."
+"ticket class on the platform does not change."
 msgstr ""
-"Der Verkauf ist pausiert, weil der Preis unter dem Online-Mindestpreis von {} liegt. Die Ticketklasse wird beim nächsten Abgleich auch auf der Plattform ausgeblendet."
+"Der Verkauf ist pausiert, weil der Preis unter dem Online-Mindestpreis von {} liegt. Die Ticketklasse auf der Plattform ändert sich nicht."
 
 msgid "Only public events can be listed on external platforms."
 msgstr ""

@@ -171,6 +171,30 @@ def _class_to_send(
     return remote.model_copy(update={"remote_id": remote_id, "hidden": hidden})
 
 
+def _sync_no_capacity(
+    link: EventLink,
+    provider: ListingProvider,
+    no_capacity: dict[UUID, bool],
+    listed: dict[str | None, RemoteTicketClass],
+    *,
+    hide_all: bool,
+    keep_hidden: bool,
+) -> dict[str, bool]:
+    """Show or hide the existing classes of ``MappedEvent.no_capacity``; everything else about them stays.
+
+    Returns:
+        The remote id of each such class, and whether it is hidden now.
+    """
+    result: dict[str, bool] = {}
+    for tl in TierLink.objects.filter(event_link=link, tier__in=no_capacity, remote_id__in=[i for i in listed if i]):
+        was_hidden = listed[tl.remote_id].hidden
+        hidden = hide_all or no_capacity[t.cast(UUID, tl.tier_id)] or (keep_hidden and was_hidden)
+        if hidden != was_hidden:
+            provider.set_ticket_class_paused(link.connection.token(), link.remote_id, tl.remote_id, hidden)
+        result[tl.remote_id] = hidden
+    return result
+
+
 def _reconcile_tiers(
     link: EventLink,
     provider: ListingProvider,
@@ -197,8 +221,11 @@ def _reconcile_tiers(
         {c.remote_id: c for c in provider.get_event(token, link.remote_id).ticket_classes} if existed_before else {}
     )
     on_sale = _classes_on_sale(tier_links, remote_before)
-    upserted: set[str] = set()
-    any_visible = False
+    left_alone = _sync_no_capacity(
+        link, provider, mapped.no_capacity, remote_before, hide_all=hide_all, keep_hidden=keep_hidden
+    )
+    upserted: set[str] = set(left_alone)
+    any_visible = not all(left_alone.values())
     for m in mapped.tiers:
         tl = links_by_tier.get(m.tier.id)
         remote = _class_to_send(m.remote, remote_before, on_sale, hide_all=hide_all, keep_hidden=keep_hidden)
@@ -290,6 +317,7 @@ def push_link(link: EventLink) -> EventLink:
         event,
         remote_paused={tid: tl.remote_paused for tid, tl in existing_links.items()},
         remote_tier_ids={tid: tl.remote_id for tid, tl in existing_links.items()},
+        paused_by_import={tid for tid, tl in existing_links.items() if tl.paused_by_import},
     )
     report = list(mapped.report)
     existed_before = bool(link.remote_id)
@@ -516,7 +544,7 @@ def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, 
         # Resuming clears the organizer's remote pause, but the class must stay hidden when the
         # tier is unlisted or locally `sales_paused` — otherwise resume puts a tier on sale
         # externally that nobody can buy on Revel.
-        hidden = mapper.tier_hidden(tier, paused)
+        hidden = mapper.tier_hidden(tier, paused, paused_by_import=tl.paused_by_import)
         try:
             provider.set_ticket_class_paused(token, link.remote_id, tl.remote_id, hidden)
         except ProviderError as e:

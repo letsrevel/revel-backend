@@ -271,7 +271,7 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                             detail=str(
                                 _(
                                     "Sales are paused because the price is below the online minimum of {}. "
-                                    "The ticket class is also hidden on the platform at the next sync."
+                                    "The ticket class on the platform does not change."
                                 )
                             ).format(ONLINE_MINIMUM),
                             provider_message=None,
@@ -306,6 +306,7 @@ def import_remote_event(connection: PlatformConnection, remote_id: str) -> Event
                         event_link=link,
                         remote_id=t.cast(str, tc.remote_id),
                         remote_quantity_sold=tc.quantity_sold,
+                        paused_by_import=tier.sales_paused,
                     )
                     for tier, tc in tiers
                 ]

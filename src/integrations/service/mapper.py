@@ -2,6 +2,7 @@
 
 import html
 import re
+import typing as t
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
@@ -47,11 +48,16 @@ class MappedTier:
 
 @dataclass(frozen=True)
 class MappedEvent:
-    """The neutral event, its mappable tiers, and the sync report for skipped tiers."""
+    """The neutral event, its mappable tiers, and the sync report for skipped tiers.
+
+    ``no_capacity`` holds the tiers that are skipped only because Revel does not know their capacity, with the
+    answer of ``tier_hidden``. A push does not create, change or delete their class. It only shows or hides it.
+    """
 
     remote: RemoteEvent
     tiers: list[MappedTier]
     report: list[SyncReportEntry]
+    no_capacity: dict[UUID, bool]
 
 
 def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
@@ -180,17 +186,20 @@ def _venue(event: Event) -> RemoteVenue | None:
     )
 
 
-def tier_hidden(tier: TicketTier, remote_paused: bool) -> bool:
+def tier_hidden(tier: TicketTier, remote_paused: bool, *, paused_by_import: bool = False) -> bool:
     """Whether the remote ticket class must be hidden. The single source of this rule.
 
     Read by ``map_event`` on every push and by ``sync_service.set_remote_paused`` on resume, so
     clearing the organizer's remote pause can never un-hide a tier that is unlisted or locally
     ``sales_paused``, or has become limited to members, invitees or non-members (#1332).
+
+    ``paused_by_import`` (``TierLink.paused_by_import``) means that Revel cannot sell the tier, not that the
+    organizer stopped the sale. A pause by the delete of a membership tier still counts: the tier was restricted.
     """
     return (
         tier.visibility != TicketTier.Visibility.PUBLIC
         or tier.purchasable_by != TicketTier.PurchasableBy.PUBLIC
-        or tier.sales_paused
+        or (tier.sales_paused and (not paused_by_import or tier.paused_by_tier_delete))
         or remote_paused
     )
 
@@ -235,13 +244,14 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
 
 def _tier_skip(tier: TicketTier, event: Event, currency: str) -> tuple[IntegrationErrorCode, str] | None:
     skip = _tier_skip_before_currency(tier, event)
-    if skip is not None:
+    # The capacity comes last: ``MappedEvent.no_capacity`` needs the tiers that have no other reason.
+    if skip is not None and skip[0] != IntegrationErrorCode.TIER_NO_CAPACITY:
         return skip
     if tier.currency != currency:
         return IntegrationErrorCode.TIER_CURRENCY_MISMATCH, _(
             "The platform allows one currency per event; this tier uses another."
         )
-    return None
+    return skip
 
 
 def _majority_currency(tiers: list[TicketTier]) -> str:
@@ -252,7 +262,13 @@ def _majority_currency(tiers: list[TicketTier]) -> str:
     return next(tier.currency for tier in tiers if counts[tier.currency] == top)  # first tier wins ties
 
 
-def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids: dict[UUID, str]) -> MappedEvent:
+def map_event(
+    event: Event,
+    *,
+    remote_paused: dict[UUID, bool],
+    remote_tier_ids: dict[UUID, str],
+    paused_by_import: t.Collection[UUID] = (),
+) -> MappedEvent:
     """Build the neutral event and its mappable tiers; unmappable tiers become report entries."""
     tiers = list(
         event.ticket_tiers.prefetch_related("restricted_to_membership_tiers").order_by("display_order", "name")
@@ -263,10 +279,14 @@ def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids:
     currency = _majority_currency(listable or tiers)
     report: list[SyncReportEntry] = []
     mapped: list[MappedTier] = []
+    no_capacity: dict[UUID, bool] = {}
     for tier in tiers:
+        hidden = tier_hidden(tier, remote_paused.get(tier.id, False), paused_by_import=tier.id in paused_by_import)
         skip = _tier_skip(tier, event, currency)
         if skip is not None:
             code, detail = skip
+            if code == IntegrationErrorCode.TIER_NO_CAPACITY:
+                no_capacity[tier.id] = hidden
             report.append(SyncReportEntry(scope="tier", tier_id=tier.id, tier_name=tier.name, code=code, detail=detail))
             continue
         quantity = tier.total_quantity if tier.total_quantity is not None else event.max_attendees
@@ -282,7 +302,7 @@ def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids:
                     quantity_total=quantity,
                     sales_start=tier.sales_start_at,
                     sales_end=tier.sales_end_at,
-                    hidden=tier_hidden(tier, remote_paused.get(tier.id, False)),
+                    hidden=hidden,
                     description=tier.description or "",
                 ),
             )
@@ -305,7 +325,7 @@ def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids:
         venue=_venue(event),
         currency=currency,
     )
-    return MappedEvent(remote=remote, tiers=mapped, report=report)
+    return MappedEvent(remote=remote, tiers=mapped, report=report, no_capacity=no_capacity)
 
 
 def nearest_city(latitude: float, longitude: float, *, max_km: int = 50) -> City | None:

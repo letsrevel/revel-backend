@@ -169,6 +169,12 @@ class TierLink(TimeStampedModel):
     remote_paused = models.BooleanField(
         default=False, help_text="What Revel last set; the mapper reads this on every push."
     )
+    # Set by the import, cleared by the ``TicketTier`` receiver in ``integrations.signals`` when the tier is resumed.
+    paused_by_import = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="The import paused the tier because Revel cannot sell it yet. That pause does not hide the class.",
+    )
     last_error = models.JSONField(null=True, blank=True)
 
     class Meta:

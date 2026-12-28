@@ -4,16 +4,19 @@ import typing as t
 from decimal import Decimal
 
 import pytest
+from django.core.cache import cache
+from django.test import TestCase
 from django.test.client import Client
 from django.urls import reverse
 
 from api.tests.helpers.access import act, run_job
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person
-from events.models import Event
+from events.models import Event, TicketTier
 from events.tests.access_helpers import client_for
 from integrations import registry
 from integrations.enums import IntegrationErrorCode as Code
+from integrations.exceptions import ProviderError
 from integrations.models import EventLink, PlatformConnection
 from integrations.providers.base import RemoteEvent, RemoteTicketClass, TokenSet
 from integrations.service import connection_service, import_service
@@ -30,12 +33,23 @@ def platform(monkeypatch: pytest.MonkeyPatch) -> FakeProvider:
     return provider
 
 
-def _import(organizer: Organizer, platform: FakeProvider, *, listed: bool = True, auto_sync: bool = True) -> Event:
-    """Import an event with a free and a paid ticket class, both on sale on the platform."""
+def _import(
+    organizer: Organizer,
+    platform: FakeProvider,
+    *,
+    listed: bool = True,
+    auto_sync: bool = True,
+    stripe: bool = True,
+    price: str = "10",
+    quantity: int = 20,
+    sold: int = 0,
+) -> Event:
+    """Import an event with a free and a paid ticket class ("Door"), both on sale on the platform."""
     start = connection_service.begin_connect(organizer.organization, organizer.owner, "fake")
     connection_service.complete_connect(start.state, "code")
     organizer.do("PATCH", "integration_update", {"auto_sync": auto_sync}, slug=organizer.slug, provider="fake")
-    organizer.take_online_payments()
+    if stripe:
+        organizer.take_online_payments()
     begins = organizer.event().start
     token = TokenSet(access_token="x")
     remote = RemoteEvent(
@@ -47,10 +61,11 @@ def _import(organizer: Organizer, platform: FakeProvider, *, listed: bool = True
         listed=listed,
     )
     remote_id = platform.create_event(token, "acc-1", remote).remote_id
-    for name, price in (("Door", "10"), ("Free", "0")):
-        ticket_class = RemoteTicketClass(
-            name=name, price=Decimal(price), currency="EUR", is_free=price == "0", quantity_total=20
-        )
+    door = RemoteTicketClass(
+        name="Door", price=Decimal(price), currency="EUR", is_free=False, quantity_total=quantity, quantity_sold=sold
+    )
+    free = RemoteTicketClass(name="Free", price=Decimal("0"), currency="EUR", is_free=True, quantity_total=20)
+    for ticket_class in (door, free):
         platform.upsert_ticket_class(token, remote_id, ticket_class)
     platform.publish_event(token, remote_id)
     return import_service.import_remote_event(PlatformConnection.objects.get(), remote_id).event
@@ -137,3 +152,241 @@ def test_an_imported_draft_is_not_public(
     opened = seen()
     assert [event.name in opened[place] for place in ("list", "search", "calendar")] == [listed] * 3
     assert [opened[place] for place in ("by id", "by slug", "tiers", "with a link")] == [200] * 4
+
+
+# ---- a pause that the import sets ----
+
+
+_ON_SALE = {"Door": False, "Free": False}
+_CANNOT_SELL: dict[str, dict[str, t.Any]] = {"no-stripe": {"stripe": False}, "below-minimum": {"price": "0.50"}}
+
+
+def _step(organizer: Organizer, event: Event, step: str, payload: t.Any = None) -> None:
+    cache.clear()  # the debounce: a queued push runs 30 seconds later and reads this change
+    response = act(organizer.owner, "POST", f"event_integration_{step}", payload, event_id=event.pk, provider="fake")
+    assert response.status_code in (200, 202), response.content
+
+
+def _paused_at_import(
+    organizer: Organizer, platform: FakeProvider, why: str, **fields: t.Any
+) -> tuple[Event, TicketTier]:
+    event = _import(organizer, platform, **_CANNOT_SELL[why], **fields)
+    door = TicketTier.objects.get(event=event, name="Door")
+    assert door.sales_paused and _hidden(platform) == _ON_SALE
+    return event, door
+
+
+@pytest.mark.parametrize("auto_sync", [True, False], ids=["auto", "manual"])
+@pytest.mark.parametrize("why", _CANNOT_SELL)
+def test_a_ticket_type_that_the_import_paused_stays_on_sale_outside(
+    organizer: Organizer, platform: FakeProvider, why: str, auto_sync: bool
+) -> None:
+    """Revel cannot sell it. That is no reason to stop the sale on the platform, as a draft or published."""
+    event, door = _paused_at_import(organizer, platform, why, auto_sync=auto_sync)
+
+    organizer.do("PUT", "edit_event", {"name": event.name, "description": "Doors at eight."}, event_id=event.pk)
+    assert _hidden(platform) == _ON_SALE
+    _step(organizer, event, "push")
+    assert _hidden(platform) == _ON_SALE
+    cache.clear()
+    organizer.set_status(event, "open")
+    assert _hidden(platform) == _ON_SALE
+    cache.clear()
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        door.description = "At the door."
+        door.save()
+        door.sales_paused = False  # an old value in memory, which this save does not write
+        door.save(update_fields=["quantity_sold"])
+    for step in ("push", "resume", "push"):
+        _step(organizer, event, step)
+        assert _hidden(platform) == _ON_SALE, step
+    run_job("integrations.reconcile_counts")
+    assert _hidden(platform) == _ON_SALE
+    door.refresh_from_db()
+    assert door.sales_paused
+
+
+def test_a_listing_with_a_ticket_type_that_the_import_paused_is_published(
+    organizer: Organizer, platform: FakeProvider
+) -> None:
+    """The import of a draft listing: publish puts every class on sale."""
+    event, _ = _paused_at_import(organizer, platform, "no-stripe", auto_sync=False)
+    (listing,) = platform.events.values()
+    listing.status = "draft"
+    EventLink.objects.filter(event=event).update(remote_status=EventLink.RemoteStatus.DRAFT)
+
+    _step(organizer, event, "push")
+    _step(organizer, event, "publish")
+
+    assert _hidden(platform) == _ON_SALE
+
+
+@pytest.mark.parametrize("path", ["api", "save", "save-field"])
+@pytest.mark.parametrize("auto_sync", [True, False], ids=["auto", "manual"])
+def test_a_later_pause_by_the_organizer_hides_the_class(
+    organizer: Organizer, platform: FakeProvider, path: str, auto_sync: bool
+) -> None:
+    """The organizer resumes the ticket type and pauses it again: the second pause is theirs, whatever saves it."""
+    event, door = _paused_at_import(organizer, platform, "no-stripe", auto_sync=auto_sync)
+    organizer.take_online_payments()
+
+    def set_paused(paused: bool) -> None:
+        cache.clear()
+        if path == "api":
+            organizer.do("PUT", "update_ticket_tier", {"sales_paused": paused}, event_id=event.pk, tier_id=door.pk)
+            return
+        tier = TicketTier.objects.get(pk=door.pk)
+        tier.sales_paused = paused
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            tier.save(update_fields=["sales_paused"] if path == "save-field" else None)
+
+    set_paused(False)
+    _step(organizer, event, "push")
+    assert _hidden(platform) == _ON_SALE
+
+    set_paused(True)
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": True, "Free": False}
+
+
+@pytest.mark.parametrize("auto_sync", [True, False], ids=["auto", "manual"])
+def test_the_pause_of_the_listing_hides_a_ticket_type_that_the_import_paused(
+    organizer: Organizer, platform: FakeProvider, auto_sync: bool
+) -> None:
+    """The way to stop such a class outside. A push keeps it hidden, and resume puts it back."""
+    event, door = _paused_at_import(organizer, platform, "no-stripe", auto_sync=auto_sync)
+
+    _step(organizer, event, "pause", {"tier_id": str(door.pk)})
+    assert _hidden(platform) == {"Door": True, "Free": False}
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": True, "Free": False}
+
+    _step(organizer, event, "resume")
+    assert _hidden(platform) == _ON_SALE
+
+
+# ---- a ticket class without a quantity ----
+
+
+def _without_quantity(
+    organizer: Organizer, platform: FakeProvider, *, sold: int = 0, **fields: t.Any
+) -> tuple[Event, TicketTier]:
+    """The platform sends no quantity for "Door", so Revel cannot size it. The maximum of the event is not set."""
+    event = _import(organizer, platform, quantity=0, sold=sold, **fields)
+    door = TicketTier.objects.get(event=event, name="Door")
+    assert (door.total_quantity, event.max_attendees) == (None, 0)
+    return event, door
+
+
+def _codes(event: Event) -> list[str]:
+    return [entry["code"] for entry in EventLink.objects.get(event=event).sync_report]
+
+
+@pytest.mark.parametrize("sold", [0, 3], ids=["unsold", "sold"])
+@pytest.mark.parametrize("auto_sync", [True, False], ids=["auto", "manual"])
+def test_a_class_without_a_quantity_stays_on_sale_outside(
+    organizer: Organizer, platform: FakeProvider, auto_sync: bool, sold: int
+) -> None:
+    """A push leaves the class as the platform has it. The report still asks for a quantity."""
+    event, _ = _without_quantity(organizer, platform, sold=sold, auto_sync=auto_sync)
+    (listing,) = platform.events.values()
+    before = [c.model_copy(deep=True) for c in listing.ticket_classes if c.name == "Door"]
+
+    organizer.do("PUT", "edit_event", {"name": event.name, "description": "Doors at eight."}, event_id=event.pk)
+    assert _hidden(platform) == _ON_SALE
+    _step(organizer, event, "push")
+    assert _hidden(platform) == _ON_SALE
+    cache.clear()
+    organizer.set_status(event, "open")
+    _step(organizer, event, "push")
+
+    assert _hidden(platform) == _ON_SALE
+    (listing,) = platform.events.values()
+    assert [c for c in listing.ticket_classes if c.name == "Door"] == before
+    assert Code.TIER_NO_CAPACITY.value in _codes(event)
+
+
+@pytest.mark.parametrize("sold", [0, 3], ids=["unsold", "sold"])
+def test_a_class_without_a_quantity_follows_the_other_rules(
+    organizer: Organizer, platform: FakeProvider, sold: int
+) -> None:
+    """A pause in Revel, a pause of the listing, a stop and a cancelled event hide it. A push or resume shows it."""
+    event, door = _without_quantity(organizer, platform, sold=sold, auto_sync=False)
+    organizer.set_status(event, "open")
+
+    for paused in (True, False):
+        organizer.do("PUT", "update_ticket_tier", {"sales_paused": paused}, event_id=event.pk, tier_id=door.pk)
+        _step(organizer, event, "push")
+        assert _hidden(platform) == {"Door": paused, "Free": False}
+
+    _step(organizer, event, "pause")
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": True, "Free": True}
+    _step(organizer, event, "resume")
+    assert _hidden(platform) == _ON_SALE
+
+    organizer.set_status(event, "closed")
+    assert _hidden(platform) == {"Door": True, "Free": True}
+    organizer.set_status(event, "draft")
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": True, "Free": True}
+    assert Code.SALE_STOPPED.value in _codes(event)
+    _step(organizer, event, "resume")
+    _step(organizer, event, "push")
+    assert _hidden(platform) == _ON_SALE
+    organizer.set_status(event, "closed")
+    organizer.set_status(event, "open")
+    _step(organizer, event, "push")
+    assert _hidden(platform) == _ON_SALE
+
+    platform.fail["cancel_event"] = ProviderError(Code.PROVIDER_REJECTED, "has orders")
+    Event.objects.filter(pk=event.pk).update(status=Event.EventStatus.CANCELLED)
+    platform.calls.clear()
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": True, "Free": True}
+    calls = [call[0] for call in platform.calls]
+    assert calls.index("set_ticket_class_paused") < calls.index("cancel_event")
+
+
+def test_only_a_class_without_a_quantity_is_visible_on_a_draft(organizer: Organizer, platform: FakeProvider) -> None:
+    """It counts as a class on sale: the report does not say that sales are stopped, and a new tier joins it."""
+    event, _ = _without_quantity(organizer, platform, auto_sync=False)
+    (listing,) = platform.events.values()
+    next(c for c in listing.ticket_classes if c.name == "Free").hidden = True
+
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": False, "Free": True}
+    assert Code.SALE_STOPPED.value not in _codes(event)
+
+    organizer.tier(event, name="Late", total_quantity=5)
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Door": False, "Free": True, "Late": False}
+
+
+@pytest.mark.parametrize(("sold", "left"), [(0, {"Free": False}), (3, {"Door": True, "Free": False})])
+def test_a_deleted_tier_without_a_quantity_leaves_the_platform(
+    organizer: Organizer, platform: FakeProvider, sold: int, left: dict[str, bool]
+) -> None:
+    """A tier that is really gone: an unsold class is deleted outside, a sold one is hidden."""
+    event, door = _without_quantity(organizer, platform, sold=sold, auto_sync=False)
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        door.delete()
+    _step(organizer, event, "push")
+
+    assert _hidden(platform) == left
+
+
+def test_a_tier_without_a_quantity_is_not_created_outside(organizer: Organizer, platform: FakeProvider) -> None:
+    """Neither a new tier, nor one whose class was deleted on the platform, until it has a quantity."""
+    event, door = _without_quantity(organizer, platform, auto_sync=False)
+    organizer.tier(event, name="Late")
+    (listing,) = platform.events.values()
+    listing.ticket_classes = [c for c in listing.ticket_classes if c.name != "Door"]
+
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Free": False}
+
+    organizer.do("PUT", "update_ticket_tier", {"total_quantity": 5}, event_id=event.pk, tier_id=door.pk)
+    _step(organizer, event, "push")
+    assert _hidden(platform) == {"Free": False, "Door": False}
