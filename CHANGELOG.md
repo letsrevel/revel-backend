@@ -11,20 +11,20 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- The public ticket tier list has `capacity_waived` on each tier.
+- The public ticket tier list has `capacity_waived` on each tier (#2032).
   - It is true when the tier or the event is sold out and the viewer can still buy one ticket of this tier.
-- The staff list of membership requests has `similar_blacklist_entries` (`id` and `name`) on each pending request, and approval stays possible.
+- The staff list of membership requests has `similar_blacklist_entries` (`id` and `name`) on each pending request, and approval stays possible (#2032).
   - The items of this list now use the schema `OrganizationMembershipRequestAdminSchema`.
-- Member register entries have `name_check_pending`, which is true when the name in an unlinked entry is similar to a name on the blacklist.
-- Platform listing reports have the new codes `event_hidden`, `event_closed`, `event_cancelled`, `event_questionnaire`, `sale_stopped` and `sale_stop_failed`.
+- Member register entries have `name_check_pending`, which is true when the name in an unlinked entry is similar to a name on the blacklist (#2032).
+- Platform listing reports have the new codes `event_hidden`, `event_closed`, `event_cancelled`, `event_questionnaire`, `sale_stopped` and `sale_stop_failed` (#2032).
 
 ### Changed
 
-- A guest "no" or "maybe" for an event that the request cannot open now answers 200, not 404 or 410.
+- A guest "no" or "maybe" for an event that the request cannot open now answers 200, not 404 or 410 (#2032).
   - This applies, for example, when the invitation link has ended.
   - The answer is the same for every such request.
   - A guest who said yes gets the confirmation email, so the guest can still change the yes.
-- An invitation that may exceed capacity (`overrides_max_attendees`) now also works for tickets: its holder can buy one ticket over the event maximum and the tier quantity.
+- An invitation that may exceed capacity (`overrides_max_attendees`) now also works for tickets: its holder can buy one ticket over the event maximum and the tier quantity (#2032).
   - The person must hold no ticket for the event.
   - Seated and group tickets, box office sales and series passes are not covered.
   - The capacity of a standing area still counts.
@@ -32,28 +32,29 @@ Release authors: a release that the previous release's code cannot run against n
   - Guests get the same rule.
   - A pending waitlist offer still lets its holder buy one ticket.
   - A tier sold over its quantity shows 0 tickets left.
-- The automatic link of a member register entry waits while the account's name is similar to a blacklist entry and is not verified.
+- The automatic link of a member register entry waits while the account's name is similar to a blacklist entry and is not verified (#2032).
   - The owner, staff and active members do not wait.
-  - The link starts again when staff approve the verification, when the person becomes staff, when the blacklist entry is removed, renamed or linked to an account, or when the name of the account changes.
+  - The link starts again when staff approve the verification, when the person becomes staff or the owner, when the blacklist entry is removed, renamed or linked to an account, or when the name of the account changes.
   - A personal invitation links without this check.
-- A ban now ends the "yes" of the person on RSVP events that have not started, and the place goes to the waitlist.
+- A ban now ends the "yes" of the person on RSVP events that have not started, and the place goes to the waitlist (#2032).
   - This applies to a blacklist entry and to the "banned" status on the member page.
   - Tickets stay, and the person gets no message.
   - People who are banned already keep their "yes".
   - Staff can still record a "yes" for a banned person.
-- Only an event that is open to everybody can be on sale on an outside platform.
+- Only an event that is open to everybody can be on sale on an outside platform (#2032).
   - It must be a public event with public or unlisted visibility, not closed or cancelled, and without an admission questionnaire.
   - Revel stops the sale of a live listing that no longer fits, with auto-sync on or off, and tries again every 15 minutes if the platform refuses.
   - Publish and resume answer 400 for such an event.
-  - Push also answers 400, except for a cancelled event, where the push cancels the listing.
-  - A draft is not checked: it does not stop the sale, and push, publish and resume accept it.
+  - Push also answers 400, except for a cancelled event that can be pushed: the push cancels its listing.
+  - When the platform refuses to cancel a listing, Revel stops its sale.
+  - A draft does not stop the sale, and publish and resume accept it.
   - An imported event that is published in Revel with private visibility stops its outside sale.
   - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now.
   - Tickets that are sold outside stay.
 
 ### Deployment
 
-- **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event whose outside sale was stopped.
+- **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event whose outside sale was stopped (#2032).
   - The 15-minute job can write these codes soon after the deploy.
 
 ## [3.35.0] - 2026-12-27

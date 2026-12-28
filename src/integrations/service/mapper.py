@@ -281,7 +281,9 @@ def map_event(event: Event, *, remote_paused: dict[UUID, bool], remote_tier_ids:
                     quantity_total=quantity,
                     sales_start=tier.sales_start_at,
                     sales_end=tier.sales_end_at,
-                    hidden=tier_hidden(tier, remote_paused.get(tier.id, False)),
+                    # Hidden before the listing is cancelled: the platform can refuse to cancel it.
+                    hidden=event.status == Event.EventStatus.CANCELLED
+                    or tier_hidden(tier, remote_paused.get(tier.id, False)),
                     description=tier.description or "",
                 ),
             )

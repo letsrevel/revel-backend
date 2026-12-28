@@ -32,7 +32,7 @@ from events.models import (
     OrganizationToken,
     OwnershipTransferStatus,
 )
-from events.service import permission_snapshot
+from events.service import name_check, permission_snapshot
 from events.utils import membership_access
 from events.utils.blacklist import get_hard_blacklisted_user_ids
 
@@ -139,6 +139,7 @@ def apply_ownership_change(
     transfer.save()
 
     permission_snapshot.invalidate_my_permissions(previous_owner_id, recipient.pk)
+    name_check.queue_auto_link_for_user(recipient, organization)  # the owner needs no name check
     transfer_id, org_id = str(transfer.pk), str(organization.pk)
     if transfer.disconnect_integrations:
 

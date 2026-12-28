@@ -31,14 +31,18 @@ def must_stop(
 ) -> EventNotEligible | None:
     """Why this listing's sale has to be stopped now, or ``None``.
 
-    A cancelled event with auto-sync on is left to the push, which cancels the listing. ``heal`` stops that
-    one too. Use it where no such push follows: after a failed push, after a publication, and in the
-    reconcile sweep.
+    A cancelled event with auto-sync on is left to the push, which cancels the listing, if the event may be
+    pushed. ``heal`` stops that one too. Use it where no such push follows: after a failed push, after a
+    publication, and in the reconcile sweep.
     """
     block = mapper.sale_block(event, screened=screened)
     if block is None:
         return None
     if block.code == IntegrationErrorCode.EVENT_CANCELLED and link.effective_auto_sync and not heal:
+        try:
+            mapper.check_eligible(event)
+        except EventNotEligible:
+            return block
         return None
     return block
 
@@ -49,13 +53,20 @@ def has_class_on_sale(link: EventLink, remote: RemoteEvent) -> bool:
     return TierLink.objects.filter(event_link=link, remote_id__in=visible).exists()
 
 
-def stop_if_needed(link: EventLink, remote: RemoteEvent | None = None, *, heal: bool = False) -> bool:
+def stop_if_needed(
+    link: EventLink,
+    remote: RemoteEvent | None = None,
+    *,
+    heal: bool = False,
+    refusal: SyncReportEntry | None = None,
+) -> bool:
     """Read the link and its event again and stop the sale of a live listing that no longer fits.
 
     Args:
         link: The listing; it is refreshed in place.
         remote: The listing as the platform has it, when the caller just read it.
         heal: See ``must_stop``.
+        refusal: The row of the push that the platform refused just now; it stays in the report.
 
     Returns:
         True if a stop ran (the outcome is in the link's report).
@@ -74,7 +85,7 @@ def stop_if_needed(link: EventLink, remote: RemoteEvent | None = None, *, heal: 
     block = must_stop(link, Event.objects.get(pk=link.event_id), heal=heal)
     if block is None:
         return False
-    _stop(link, block, remote)
+    _stop(link, block, remote, refusal)
     return True
 
 
@@ -140,8 +151,12 @@ def _hide_classes(
     return stopped
 
 
-def _stop(link: EventLink, block: EventNotEligible, remote: RemoteEvent | None) -> None:
+def _stop(
+    link: EventLink, block: EventNotEligible, remote: RemoteEvent | None, refusal: SyncReportEntry | None
+) -> None:
     entries = [report_entry(block.code, block.detail)]
+    if refusal is not None:
+        entries.append(refusal)
     logger.info("integration_sale_stop", link_id=str(link.id), code=block.code.value)
     remote = remote or _read_listing(link, entries)
     if remote is None:

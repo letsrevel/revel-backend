@@ -91,7 +91,7 @@ A personal invitation claim and an application approval have no name check: staf
 The link starts again (`events.auto_link_member_records`) after one of these:
 
 - Staff approve the verification request of the person.
-- The person becomes staff.
+- The person becomes staff or the owner.
 - Staff remove the blacklist entry, or edit its names.
 - The blacklist entry is linked to an account. A linked entry matches no other name.
 - The account holder changes a name, and the old name made an entry wait.

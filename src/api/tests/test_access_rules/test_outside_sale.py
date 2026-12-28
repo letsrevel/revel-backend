@@ -195,6 +195,42 @@ def test_a_refused_cancellation_stops_the_sale(organizer: Organizer, platform: F
     organizer.set_status(event, "cancelled")
 
     assert _listing(platform).status == "live"
+    assert not _on_sale(_listing(platform))
+    assert _codes(event) == [Code.EVENT_CANCELLED, Code.PROVIDER_REJECTED, Code.SALE_STOPPED]
+    assert _link(event).sync_report[1]["provider_message"] == "has orders"
+
+
+def test_a_push_of_a_cancelled_event_never_shows_its_classes(
+    organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The classes are hidden before the platform is asked to cancel the listing."""
+    event = _live_listing(organizer, platform)
+    on_sale: list[bool] = []
+
+    def refuse(token: TokenSet, remote_id: str) -> None:
+        on_sale.append(_on_sale(_listing(platform)))
+        raise ProviderError(Code.PROVIDER_REJECTED, "has orders")
+
+    monkeypatch.setattr(platform, "cancel_event", refuse)
+    organizer.set_status(event, "cancelled")
+    run_job("integrations.push_event_link", str(_link(event).pk))
+
+    assert on_sale == [False, False]
+
+
+@pytest.mark.parametrize("change", [{"is_open_ended": True}, {"requires_ticket": False}], ids=["no-end", "no-tickets"])
+def test_a_cancelled_event_that_cannot_be_pushed_stops_selling(
+    organizer: Organizer, platform: FakeProvider, change: dict[str, bool]
+) -> None:
+    """No push cancels the listing of such an event, so its ticket classes are hidden, also with auto-sync on."""
+    event = _live_listing(organizer, platform)
+    _change_unnoticed(event, **change)
+    event.refresh_from_db()
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        event.status = Event.EventStatus.CANCELLED
+        event.save(update_fields=["status"])
+
     _assert_stopped(platform, event, Code.EVENT_CANCELLED)
 
 
@@ -616,6 +652,30 @@ def test_an_edit_during_a_platform_call_is_caught(
     assert _step(organizer, event, step).status_code in (200, 202)
 
     _assert_stopped(platform, event, Code.EVENT_HIDDEN)
+
+
+@pytest.mark.parametrize(("step", "call"), [("publish", "publish_event"), ("resume", _PAUSE)])
+def test_a_cancellation_during_a_platform_call_is_caught(
+    organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch, step: str, call: str
+) -> None:
+    """With auto-sync on too: the push of the cancellation can run before the listing is live."""
+    _connect(organizer)
+    event, _ = _ticketed(organizer)
+    assert _step(organizer, event, "push").status_code == 202
+    if step == "resume":
+        assert _step(organizer, event, "publish").status_code == 200
+    real = getattr(platform, call)
+
+    def cancelled_meanwhile(*args: t.Any) -> t.Any:
+        monkeypatch.setattr(platform, call, real)
+        _change_unnoticed(event, status=Event.EventStatus.CANCELLED)
+        return real(*args)
+
+    monkeypatch.setattr(platform, call, cancelled_meanwhile)
+
+    assert _step(organizer, event, step).status_code == 200
+
+    _assert_stopped(platform, event, Code.EVENT_CANCELLED)
 
 
 # ---- the reconcile job ----

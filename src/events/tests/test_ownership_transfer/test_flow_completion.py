@@ -10,6 +10,8 @@ from django.utils import timezone
 
 from accounts.models import Referral, ReferralCode, RevelUser
 from events.models import (
+    Blacklist,
+    MembershipRecord,
     MembershipTier,
     Organization,
     OrganizationMember,
@@ -18,6 +20,7 @@ from events.models import (
     OrganizationToken,
 )
 from events.models.organization import PermissionMap, PermissionsSchema, _get_default_permissions
+from events.service.member_register_linking import LinkOutcome, auto_link_records_for_user
 from events.service.organization_service import ownership_transfer
 from events.service.organization_service import ownership_transfer_flow as flow
 from events.service.organization_service import tokens as token_service
@@ -69,6 +72,30 @@ def _complete(capture: CaptureOnCommit) -> tuple[int, list[str]]:
     with queued_notices(capture) as kinds:
         done = flow.complete_due_transfers()
     return done, kinds
+
+
+def test_the_register_link_of_the_new_owner_starts_again(
+    org: Organization, recipient: RevelUser, django_capture_on_commit_callbacks: CaptureOnCommit
+) -> None:
+    """The owner needs no name check, so an entry that waited for it is linked."""
+    RevelUser.objects.filter(pk=recipient.pk).update(first_name="Marlow", last_name="Quillfeather", email_verified=True)
+    recipient.refresh_from_db()
+    Blacklist.objects.create(organization=org, first_name="Marlowe", last_name="Quillfeather")
+    record = MembershipRecord.objects.create(
+        organization=org,
+        full_name="Marlow Quillfeather",
+        email=recipient.email,
+        valid_from=timezone.now(),
+        source=MembershipRecord.Source.MANUAL,
+    )
+    assert [r.outcome for r in auto_link_records_for_user(recipient.pk)] == [LinkOutcome.NAME_CHECK]
+    _due(org, recipient)
+
+    with patch(SEND_TASK), django_capture_on_commit_callbacks(execute=True):
+        assert flow.complete_due_transfers() == 1
+
+    record.refresh_from_db()
+    assert record.user_id == recipient.pk
 
 
 # ---------------------------------------------------------------- flag and timing
