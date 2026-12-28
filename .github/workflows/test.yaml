@@ -103,7 +103,7 @@ jobs:
         run: uv run python scripts/check_translations.py
 
   test:
-    name: Tests (shard ${{ matrix.shard }}/4)
+    name: Tests (shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-24.04
     needs: ci-image
     container:
@@ -141,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -157,8 +157,9 @@ jobs:
       # without a report — the `coverage` job combines all shards and enforces
       # the 90% gate. `strategy.job-total` is the GH-provided matrix size, so
       # `--splits` always matches the number of runners.
-      # `-n logical` starts one worker per vCPU (4). `-n auto` counts physical
-      # cores when psutil is installed, which gives only 2 here.
+      # `-n auto` gives 2 workers (psutil counts physical cores). Do not raise it
+      # without measuring memory: each worker grows to several GB, and 4 workers
+      # exhaust the 16 GB runner.
       - name: Run unit tests (shard ${{ matrix.shard }})
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
@@ -170,7 +171,7 @@ jobs:
             printf '\nMEM %s| py_rss=%s\n' "$mem" "$py"
           done) &
           uv run pytest \
-            -n logical \
+            -n auto \
             --splits ${{ strategy.job-total }} \
             --group ${{ matrix.shard }} \
             --cov=src \
