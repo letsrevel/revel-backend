@@ -54,6 +54,10 @@ Release authors: a release that the previous release's code cannot run against n
   - After the deploy, Revel also stops the live listings of events that have not ended and do not fit now.
   - Tickets that are sold outside stay.
 
+### Fixed
+
+- When a ticket tier moves to a full standing area while a person checks out, the checkout says that the area is full and no longer sells a ticket over its capacity (#2032).
+
 ### Deployment
 
 - **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event whose outside sale was stopped (#2032).
@@ -73,7 +77,6 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
-- The capacity check of a standing area at checkout uses the current area of the ticket tier (#2032).
 - A new event and tier pair that is twice in one series pass request creates one link and no longer answers 400 (#1660).
 - A verified account that changes its email gets the referral code of an approved invite for the new address, if the invite is still open (#1468).
   - A person who already has a referral code, active or disabled, keeps it as it is.
