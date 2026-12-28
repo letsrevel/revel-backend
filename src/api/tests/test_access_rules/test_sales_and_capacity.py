@@ -763,6 +763,26 @@ def test_the_limit_of_one_tier_leaves_the_other_tier_to_the_holder_of_an_offer(o
     assert_accepted(buy(buyer, free, 1))
 
 
+def _set_seat_state(
+    organizer: Organizer, event: Event, seat: VenueSeat, state: str, *, holder: RevelUser, another: RevelUser
+) -> None:
+    """Block, close or hold the seat, make it accessible, or move the event away from its venue."""
+    if state == "blocked":
+        EventSeatOverride.objects.create(event=event, seat=seat, status=EventSeatOverride.OverrideStatus.KILLED)
+    elif state == "inactive":
+        VenueSeat.objects.filter(pk=seat.pk).update(is_active=False)
+    elif state == "accessible":
+        VenueSeat.objects.filter(pk=seat.pk).update(is_accessible=True)
+    elif state == "free-without-an-event-venue":
+        _move(event, venue=None)
+    elif state == "free-in-a-venue-the-event-left":
+        _move(event, venue_id=organizer.hall().venue_id)
+    elif state.startswith("held"):
+        owner, now = holder if state == "held-by-the-holder" else another, timezone.now()
+        until = now + timedelta(minutes=5)
+        SeatHold.objects.create(event=event, seat=seat, user=owner, acquired_at=now, expires_at=until)
+
+
 def _price_one_zone(tier: TicketTier, seat: VenueSeat, place: str) -> str:
     """Give the tier a price for one zone, and put the seat in that zone, in another one or in none."""
     venue = seat.sector.venue
@@ -815,24 +835,10 @@ def test_the_tier_list_and_the_checkout_agree_on_the_last_seat_for_a_person_with
     group: dict[str, t.Any] = {"tickets": [{"guest_name": "Holder"}]}
     if mode == "user_choice":
         group["tickets"][0]["seat_id"] = str(last.pk)
-    if last_seat == "blocked":
-        EventSeatOverride.objects.create(event=event, seat=last, status=EventSeatOverride.OverrideStatus.KILLED)
-    elif last_seat == "inactive":
-        VenueSeat.objects.filter(pk=last.pk).update(is_active=False)
-    elif last_seat == "accessible":
-        VenueSeat.objects.filter(pk=last.pk).update(is_accessible=True)
+    if last_seat == "accessible":
         group["accessible_required"] = True
-    elif last_seat == "free-without-an-event-venue":
-        _move(event, venue=None)
-    elif last_seat == "free-in-a-venue-the-event-left":
-        _move(event, venue_id=organizer.hall().venue_id)
-    elif last_seat.startswith("held"):
-        owner = buyer if last_seat == "held-by-the-holder" else first
-        now = timezone.now()
-        SeatHold.objects.create(
-            event=event, seat=last, user=owner, acquired_at=now, expires_at=now + timedelta(minutes=5)
-        )
-    elif last_seat.endswith("zone"):
+    _set_seat_state(organizer, event, last, last_seat, holder=buyer, another=first)
+    if last_seat.endswith("zone"):
         priced_zone = _price_one_zone(tier, last, last_seat)
         if mode == "best_available":
             group["price_category_id"] = priced_zone
