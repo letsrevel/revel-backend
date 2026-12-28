@@ -61,12 +61,21 @@ class EventPublicGuestController(EventPublicBaseController):
         the guest first, exactly as the join page does for a logged-in user — this is how a guest
         passes a private event's invitation gate.
 
+        An unknown or hidden event, also one behind an invitation link that has ended, gives 404 or 410 for
+        "yes". For "no" and "maybe" it gives the same 200 as an accepted request, for every address and with or
+        without a note. The email then goes out only to a guest who said yes to that event.
+
         When bot protection is configured, a valid `turnstile_token` is required (400 otherwise).
         """
         self.ensure_not_authenticated()
-        event = self.get_one(event_id)
+        if answer == models.EventRSVP.RsvpStatus.YES:
+            event: models.Event | None = self.get_one(event_id)
+        else:
+            event = self.get_queryset(include_past=True).with_organization().filter(pk=event_id).first()
         # After the cheap lookups: don't spend a Cloudflare round trip (or the single-use token) on a 404.
         self._verify_turnstile(payload.turnstile_token)
+        if event is None:
+            return guest_service.handle_unreachable_guest_rsvp(event_id, answer, payload.email, note=payload.note)
         return guest_service.handle_guest_rsvp(
             event,
             answer,

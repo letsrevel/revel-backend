@@ -334,6 +334,60 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
     return payload
 
 
+def _guest_rsvp_response() -> schema.GuestActionResponseSchema:
+    """The one answer to a guest RSVP request, so no request can be told from another."""
+    return schema.GuestActionResponseSchema(message=str(_("Please check your email to confirm your RSVP")))
+
+
+def _send_guest_rsvp_link(user: RevelUser, event: models.Event, answer: models.EventRSVP.RsvpStatus, note: str) -> None:
+    """Email the link that confirms a guest RSVP, after the commit."""
+    from events.tasks import send_guest_rsvp_confirmation
+
+    # Create JWT token for confirmation (convert Status enum to string literal)
+    answer_str = t.cast(t.Literal["yes", "no", "maybe"], answer.value)
+    token = create_guest_rsvp_token(user, event.id, answer_str, note=note)
+
+    transaction.on_commit(lambda: send_guest_rsvp_confirmation.delay(user.email, token, event.name))
+
+
+def handle_unreachable_guest_rsvp(
+    event_id: UUID, answer: models.EventRSVP.RsvpStatus, email: str, note: str = ""
+) -> schema.GuestActionResponseSchema:
+    """Answer a guest "no" or "maybe" for an event that the request cannot open.
+
+    The event can be unknown or hidden, for example because the invitation link has ended. The response is the
+    same for every event id and every address. A guest who said yes gets the confirmation email. Nothing is saved,
+    no guest is created and no link is claimed.
+
+    Args:
+        event_id: The event id in the request.
+        answer: "no" or "maybe".
+        email: Guest email.
+        note: Optional RSVP note. It is dropped if the event does not accept notes.
+
+    Returns:
+        The same response as for an accepted RSVP request.
+    """
+    yes = (
+        models.EventRSVP.objects.filter(
+            event_id=event_id,
+            status=models.EventRSVP.RsvpStatus.YES,
+            user__email__iexact=email,
+            user__guest=True,
+            user__is_active=True,
+            event__is_template=False,
+            # The confirmation can only save the answer on an event that takes guest RSVPs.
+            event__can_attend_without_login=True,
+            event__requires_ticket=False,
+        )
+        .select_related("user", "event")
+        .first()
+    )
+    if yes is not None:
+        _send_guest_rsvp_link(yes.user, yes.event, answer, note if yes.event.accept_rsvp_notes else "")
+    return _guest_rsvp_response()
+
+
 @transaction.atomic
 def handle_guest_rsvp(
     event: models.Event,
@@ -369,8 +423,6 @@ def handle_guest_rsvp(
         UserIsIneligibleError: If the event needs a ticket, or the eligibility checks refuse a "yes"
         GuestAccountExistsError: 400 with ``code`` if the email belongs to a non-guest account.
     """
-    from events.tasks import send_guest_rsvp_confirmation
-
     # Check if event allows guest access
     if not event.can_attend_without_login:
         raise HttpError(400, str(_("This event requires login to RSVP.")))
@@ -380,7 +432,7 @@ def handle_guest_rsvp(
 
     assert_event_takes_rsvps(event)
 
-    response = schema.GuestActionResponseSchema(message=str(_("Please check your email to confirm your RSVP")))
+    response = _guest_rsvp_response()
     says_yes = answer == models.EventRSVP.RsvpStatus.YES
     try:
         with transaction.atomic():  # a refusal keeps no guest, invitation or link use
@@ -398,12 +450,7 @@ def handle_guest_rsvp(
         if not manager.has_yes_rsvp():
             return response
 
-    # Create JWT token for confirmation (convert Status enum to string literal)
-    answer_str = t.cast(t.Literal["yes", "no", "maybe"], answer.value)
-    token = create_guest_rsvp_token(user, event.id, answer_str, note=note)
-
-    # Send confirmation email
-    transaction.on_commit(lambda: send_guest_rsvp_confirmation.delay(user.email, token, event.name))
+    _send_guest_rsvp_link(user, event, answer, note)
 
     return response
 
