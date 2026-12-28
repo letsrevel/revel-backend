@@ -172,11 +172,13 @@ def test_a75_a_banned_buyer_gets_no_payment_link(organizer: Organizer, outside: 
 @pytest.mark.parametrize("how", ["blacklist", "member"])
 def test_a75_a_banned_buyer_cannot_resume(organizer: Organizer, outside: Outside, how: str, session_open: bool) -> None:
     """A ban ends the way back to an unfinished payment."""
+    tier = _tier(organizer, _event(organizer))
     buyer = _buyer(organizer, how)
-    purchase = _reserve(_tier(organizer, _event(organizer)), buyer)
+    purchase, other = _reserve(tier, buyer), _reserve(tier, person("hugo"))
     if session_open:
         purchase.open_session()
-    assert_accepted(resume(buyer, purchase.payment.pk))
+        other.open_session()
+    assert bool(purchase.payment.stripe_session_id) is session_open
     created = outside.stripe.create.call_count
     payment_id = purchase.payment.pk
 
@@ -186,6 +188,7 @@ def test_a75_a_banned_buyer_cannot_resume(organizer: Organizer, outside: Outside
     assert response.status_code == 404, response.content
     assert "checkout_url" not in response.json()
     assert outside.stripe.create.call_count == created
+    assert_accepted(resume(other.buyer, other.payment.pk))
 
 
 def test_a76_a_guest_who_is_banned_while_paying_keeps_the_ticket(organizer: Organizer, outside: Outside) -> None:

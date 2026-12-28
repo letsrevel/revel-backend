@@ -14,7 +14,7 @@ from django.urls import reverse
 
 from accounts.models import RevelUser
 from api.tests.helpers.http import mailed_token
-from events.models import Event, EventInvitation, EventRSVP, OrganizationQuestionnaire, Ticket, TicketTier
+from events.models import Event, EventInvitation, EventRSVP, OrganizationQuestionnaire, SeriesPass, Ticket, TicketTier
 from events.tests.access_helpers import client_for
 from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import pay, session_step
@@ -87,19 +87,30 @@ def buy(person: RevelUser, tier: TicketTier, count: int = 1, *, link: str | None
     return act(person, "POST", "multi_tier_checkout", payload, link=link, event_id=tier.event_id)
 
 
-def _guest(email: str) -> dict[str, str]:
-    return {"email": email, "first_name": "Gwen", "last_name": "Guestwright"}
+def buy_pass(person: RevelUser, series_pass: SeriesPass) -> t.Any:
+    """Check out a series pass."""
+    return act(person, "POST", "checkout_series_pass", pass_id=series_pass.pk)
+
+
+def join_waitlist(person: RevelUser, event: Event) -> t.Any:
+    """Join the waitlist of a full event."""
+    return act(person, "POST", "join_waitlist", event_id=event.pk)
+
+
+def guest_details(email: str, **extra: t.Any) -> dict[str, t.Any]:
+    """What a person without an account fills in."""
+    return {"email": email, "first_name": "Gwen", "last_name": "Guestwright", **extra}
 
 
 def guest_rsvp(email: str, event: Event, answer: Answer = "yes", *, link: str | None = None) -> t.Any:
     """Answer an RSVP event without an account; :func:`confirm_from_email` makes it count."""
-    return act(None, "POST", "guest_rsvp", _guest(email), link=link, event_id=event.pk, answer=answer)
+    return act(None, "POST", "guest_rsvp", guest_details(email), link=link, event_id=event.pk, answer=answer)
 
 
 def guest_buy(email: str, tier: TicketTier, count: int = 1, *, link: str | None = None) -> t.Any:
     """Check out without an account; a cart that is not paid online needs :func:`confirm_from_email`."""
     tickets = [{"guest_name": f"Holder {number}"} for number in range(count)]
-    payload = to_cart(tier, {**_guest(email), "tickets": tickets})
+    payload = to_cart(tier, {**guest_details(email), "tickets": tickets})
     return act(None, "POST", "guest_multi_tier_checkout", payload, link=link, event_id=tier.event_id)
 
 

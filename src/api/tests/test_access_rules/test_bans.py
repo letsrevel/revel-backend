@@ -22,6 +22,7 @@ from api.tests.helpers.access import (
     confirm_from_email,
     guest_buy,
     guest_rsvp,
+    join_waitlist,
     places,
     rsvp,
 )
@@ -32,6 +33,7 @@ from events.models import (
     Event,
     EventRSVP,
     EventToken,
+    EventWaitList,
     OrganizationMember,
     OrganizationStaff,
     OrganizationToken,
@@ -292,10 +294,6 @@ def _full_evening(organizer: Organizer, holder: RevelUser) -> Event:
     return event
 
 
-def _join_waitlist(user: RevelUser, event: Event) -> None:
-    assert_accepted(act(user, "POST", "join_waitlist", event_id=event.pk))
-
-
 def _has_offer(user: RevelUser, event: Event) -> bool:
     return WaitlistOffer.objects.filter(event=event, user=user, status=_OFFER_PENDING).exists()
 
@@ -305,8 +303,8 @@ def test_a36_ban_moves_the_waitlist_offer_to_the_next_person(organizer: Organize
     """A ban ends the offer of a waiting person, and the next person can say yes."""
     holder, first, second = person("hal"), person("ana"), person("ben")
     event = _full_evening(organizer, holder)
-    _join_waitlist(first, event)
-    _join_waitlist(second, event)
+    assert_accepted(join_waitlist(first, event))
+    assert_accepted(join_waitlist(second, event))
     assert_accepted(rsvp(holder, event, "no"))
     assert _has_offer(first, event)
     assert rsvp(second, event).status_code == 400
@@ -314,6 +312,7 @@ def test_a36_ban_moves_the_waitlist_offer_to_the_next_person(organizer: Organize
 
     _ban(organizer, first, how)
 
+    assert list(EventWaitList.objects.filter(event=event).values_list("user_id", flat=True)) == [second.pk]
     assert not _has_offer(first, event)
     assert _has_offer(second, event)
     assert rsvp(first, event).status_code == 404
@@ -328,7 +327,7 @@ def test_a38_ban_ends_a_yes_and_the_place_goes_to_the_next_person(organizer: Org
     """A ban ends the yes of a person on a full event, and the next person gets the place."""
     banned, next_person = person("ana"), person("ben")
     event = _full_evening(organizer, banned)
-    _join_waitlist(next_person, event)
+    assert_accepted(join_waitlist(next_person, event))
     assert places(banned, event) == (0, 1)
     assert not _has_offer(next_person, event)
 
@@ -433,23 +432,28 @@ def test_e3_staff_record_a_yes_for_a_banned_person_and_see_a_warning(organizer: 
     assert places(banned, event) == (0, 1)
 
 
-@pytest.mark.parametrize("entry", ["email", "similar_name"])
-def test_e4_door_warns_about_an_unknown_holder_only_by_email(organizer: Organizer, entry: str) -> None:
+@pytest.mark.parametrize(
+    ("entry", "known", "warned"), [("email", False, True), ("phone", False, False), ("phone", True, True)]
+)
+def test_e4_door_warns_about_an_unknown_holder_only_by_email(
+    organizer: Organizer, entry: str, known: bool, warned: bool
+) -> None:
     """For a person the organization does not know, only a blacklisted email address gives the warning."""
     event, hall = _seated_event(organizer)
     tier = organizer.tier(event, payment_method="at_the_door", price="10")
-    email = "walk-in@example.com"
-    sold = _sell(organizer, tier, hall.seat_ids[0], email, first_name="Zebulon", last_name="Quackenbush")
-    assert not OrganizationMember.objects.filter(organization=organizer.organization, user__email=email).exists()
+    phone = "+43660111222"
+    holder = person("zoe", phone_number=phone)
+    sold = _sell(organizer, tier, hall.seat_ids[0], holder.email)
+    if known:  # an own answer to another event makes the person known
+        assert_accepted(rsvp(holder, organizer.event()))
     if entry == "email":
-        organizer.ban(email)
+        organizer.ban(holder.email)
     else:
-        _ban_name(organizer, "Zebulon", "Quakenbush")
+        ban = {"phone_number": phone, "reason": "House rules"}
+        organizer.do("POST", "create_blacklist_entry", ban, slug=organizer.slug)
     _open_the_door(event)
 
-    body = _check_in(organizer, Ticket.objects.get(pk=sold["id"]))
-
-    assert body["holder_banned"] is (entry == "email")
+    assert _check_in(organizer, Ticket.objects.get(pk=sold["id"]))["holder_banned"] is warned
 
 
 @pytest.mark.parametrize("how", _BY_ENTRY)

@@ -23,6 +23,13 @@ def link_telegram(user: RevelUser, telegram_id: int = 4242) -> None:
     TelegramUser.objects.update_or_create(user=user, defaults={"telegram_id": telegram_id})
 
 
+def detach_routers(dispatcher: Dispatcher) -> None:
+    """Free the routers for the next dispatcher: they are module-level and take one parent only."""
+    for router in dispatcher.sub_routers:
+        router._parent_router = None
+    dispatcher.sub_routers.clear()
+
+
 async def _feed(dispatcher: Dispatcher, update: Update) -> list[str]:
     with patch.object(Bot, "__call__", new_callable=AsyncMock) as sent:
         await dispatcher.feed_update(Bot(token="123456:AAHtest-token-value"), update)
@@ -45,7 +52,4 @@ def press(user: RevelUser, data: str) -> list[str]:
         with TestCase.captureOnCommitCallbacks(execute=True):
             return async_to_sync(_feed)(dispatcher, Update(update_id=1, callback_query=query))
     finally:
-        # The routers are module-level and take one parent only: free them for the next dispatcher.
-        for router in dispatcher.sub_routers:
-            router._parent_router = None
-        dispatcher.sub_routers.clear()
+        detach_routers(dispatcher)

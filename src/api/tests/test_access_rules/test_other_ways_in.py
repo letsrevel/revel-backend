@@ -19,7 +19,10 @@ from api.tests.helpers.access import (
     assert_no_place,
     assert_refused,
     buy,
+    buy_pass,
     confirm_from_email,
+    guest_details,
+    join_waitlist,
     places,
     rsvp,
 )
@@ -122,7 +125,7 @@ def test_a84_telegram_waitlist_follows_the_rules(organizer: Organizer) -> None:
     for user in (early, member):
         organizer.add_member(user)
     assert_accepted(rsvp(early, event))
-    web = act(stranger, "POST", "join_waitlist", event_id=event.pk)
+    web = join_waitlist(stranger, event)
     assert web.status_code == 400, web.content
 
     refused = press(stranger, f"join_waitlist:{event.pk}")
@@ -155,7 +158,8 @@ def _on_domain(user: RevelUser | None, url_name: str, payload: t.Any = None, **u
     return response
 
 
-def _activate_domain(organizer: Organizer) -> None:
+def _activate_domain(organizer: Organizer, settings: t.Any) -> None:
+    settings.CORS_ALLOW_ALL_ORIGINS = False  # with DEBUG every origin is allowed, and _on_domain would prove nothing
     organization = organizer.organization
     organization.custom_domain_enabled = True
     organization.save(update_fields=["custom_domain_enabled"])
@@ -164,13 +168,9 @@ def _activate_domain(organizer: Organizer) -> None:
         custom_domain_service.activate_domain(domain)
 
 
-def _guest(email: str, **extra: t.Any) -> dict[str, t.Any]:
-    return {"email": email, "first_name": "Gwen", "last_name": "Guestwright", **extra}
-
-
-def test_a86_a_banned_account_finds_no_event_on_the_domain(organizer: Organizer) -> None:
+def test_a86_a_banned_account_finds_no_event_on_the_domain(organizer: Organizer, settings: t.Any) -> None:
     """A banned account cannot answer or buy on the organization's domain. Somebody else can."""
-    _activate_domain(organizer)
+    _activate_domain(organizer, settings)
     party, concert = organizer.event(), organizer.event(requires_ticket=True)
     tier = organizer.tier(concert)
     banned, welcome = person("ben"), person("ana")
@@ -189,17 +189,17 @@ def test_a86_a_banned_account_finds_no_event_on_the_domain(organizer: Organizer)
     assert_active_tickets(welcome, concert)
 
 
-def test_a86_a_banned_guest_address_is_refused_on_the_domain(organizer: Organizer) -> None:
+def test_a86_a_banned_guest_address_is_refused_on_the_domain(organizer: Organizer, settings: t.Any) -> None:
     """A banned email address cannot answer or buy as a guest on the organization's domain. Another one can."""
-    _activate_domain(organizer)
+    _activate_domain(organizer, settings)
     party = organizer.event(can_attend_without_login=True)
     concert = organizer.event(requires_ticket=True, can_attend_without_login=True)
     tier = organizer.tier(concert)
     banned, welcome = "banned@example.com", "welcome@example.com"
     organizer.ban(banned)
 
-    refused_answer = _on_domain(None, "guest_rsvp", _guest(banned), event_id=party.pk, answer="yes")
-    cart = to_cart(tier, _guest(banned, tickets=[{"guest_name": "Holder"}]))
+    refused_answer = _on_domain(None, "guest_rsvp", guest_details(banned), event_id=party.pk, answer="yes")
+    cart = to_cart(tier, guest_details(banned, tickets=[{"guest_name": "Holder"}]))
     refused_cart = _on_domain(None, "guest_multi_tier_checkout", cart, event_id=concert.pk)
 
     for refused in (refused_answer, refused_cart):
@@ -207,9 +207,9 @@ def test_a86_a_banned_guest_address_is_refused_on_the_domain(organizer: Organize
     assert_guest_left_no_trace(banned, party)
     assert_guest_left_no_trace(banned, concert)
 
-    assert_accepted(_on_domain(None, "guest_rsvp", _guest(welcome), event_id=party.pk, answer="yes"))
+    assert_accepted(_on_domain(None, "guest_rsvp", guest_details(welcome), event_id=party.pk, answer="yes"))
     assert_accepted(confirm_from_email(welcome))
-    cart = to_cart(tier, _guest(welcome, tickets=[{"guest_name": "Holder"}]))
+    cart = to_cart(tier, guest_details(welcome, tickets=[{"guest_name": "Holder"}]))
     assert_accepted(_on_domain(None, "guest_multi_tier_checkout", cart, event_id=concert.pk))
     assert_accepted(confirm_from_email(welcome))
     assert places(welcome, party) == (0, 1)
@@ -232,7 +232,7 @@ def _hold_and_check_out(user: RevelUser | None, tier: TicketTier, seat_id: str) 
     client = client_for(user) if user else Client()
     cart = to_cart(tier, {"tickets": [{"guest_name": "Holder", "seat_id": seat_id}]})
     if user is None:
-        cart |= _guest("guest@example.com")
+        cart |= guest_details("guest@example.com")
     url_name = "multi_tier_checkout" if user else "guest_multi_tier_checkout"
     with TestCase.captureOnCommitCallbacks(execute=True):
         held = client.post(
@@ -334,7 +334,7 @@ def test_a90_the_assistant_gives_pass_tickets_only_after_the_confirmation(
     tiers = [organizer.tier(event) for event in events]
     series_pass = organizer.series_pass(series, tiers[:2])
     ana = person("ana")
-    assert_accepted(act(ana, "POST", "checkout_series_pass", pass_id=series_pass.pk))
+    assert_accepted(buy_pass(ana, series_pass))
     assistant = McpClient(make_token(organizer.owner, oauth_app))
     arguments: dict[str, t.Any] = {
         "event_id": str(events[2].pk),

@@ -7,8 +7,10 @@ import re
 import typing as t
 import zipfile
 from datetime import timedelta
+from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import stripe
 from django.core import mail
 from django.db.models import Model
 from django.test import TestCase
@@ -30,6 +32,21 @@ from events.models import (
 )
 from events.tests.access_helpers import call, client_for
 from polls.models import Poll
+
+STRIPE_ACCOUNT = "acct_test"
+
+
+def stripe_event(event_type: str, obj: dict[str, t.Any], event_id: str) -> None:
+    """Deliver a Stripe event of the connected account to the webhook; only the signature check is faked."""
+    delivery = stripe.Event.construct_from(
+        {"id": event_id, "type": event_type, "account": STRIPE_ACCOUNT, "data": {"object": obj}}, "sk_test"
+    )
+    with patch("events.controllers.stripe_webhook.stripe_webhooks.verify_webhook", return_value=delivery):
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            response = Client().post(
+                reverse("api:handle_webhook"), data="{}", content_type="application/json", HTTP_STRIPE_SIGNATURE="test"
+            )
+    assert response.status_code == 200, response.content
 
 
 def send_mail_to_real_addresses() -> None:

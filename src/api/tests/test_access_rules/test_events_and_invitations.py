@@ -17,6 +17,7 @@ from api.tests.helpers.access import (
     assert_no_place,
     assert_refused,
     buy,
+    buy_pass,
     buy_to_the_end,
     cart_fields,
     claim,
@@ -34,7 +35,7 @@ from api.tests.helpers.http import mailed_token
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.outside import Outside
 from api.tests.helpers.viewers import person
-from events.models import Event, EventInvitation, EventRSVP, Ticket, TicketTier
+from events.models import Event, EventInvitation, EventRSVP, EventToken, Ticket, TicketTier
 from events.tests.payment_step_helpers import guest_session_step, pay
 
 pytestmark = pytest.mark.django_db
@@ -256,9 +257,9 @@ def test_a25_a_late_rsvp_waiver_accepts_an_rsvp_after_the_deadline(organizer: Or
 
 
 def test_a26_a_complimentary_invitation_covers_one_free_ticket(organizer: Organizer) -> None:
-    """A first cart of two is refused; one ticket is free and active."""
+    """A first cart of two is refused; one ticket is free and active; the next one costs the normal price."""
     organizer.take_online_payments()
-    event = organizer.event(requires_ticket=True)
+    event = organizer.event(requires_ticket=True, max_tickets_per_user=None)
     tier = organizer.tier(event, **_PAID_ONLINE)
     ana, ben = person("ana"), person("ben")
     organizer.invite(event, ana.email, waives_purchase=True)
@@ -273,6 +274,7 @@ def test_a26_a_complimentary_invitation_covers_one_free_ticket(organizer: Organi
     assert assert_accepted(buy(ana, tier))["requires_payment"] is False
     assert_active_tickets(ana, event)
     assert _ticket(ana, event).price_paid == Decimal("0")
+    assert assert_accepted(buy(ana, tier))["requires_payment"] is True
 
 
 def test_a27_a_guest_with_a_complimentary_link_pays_the_normal_price(organizer: Organizer, outside: Outside) -> None:
@@ -288,7 +290,6 @@ def test_a27_a_guest_with_a_complimentary_link_pays_the_normal_price(organizer: 
     assert outside.stripe.charged_minor_units() == 2500
     assert pay(url.rsplit("/", 1)[-1], 2500).status_code == 200
     assert_active_tickets("gwen@example.com", event)
-    assert _ticket("gwen@example.com", event).price_paid != Decimal("0")
 
     ana = person("ana")
     assert_accepted(claim(ana, code))
@@ -353,16 +354,13 @@ def test_a31_a_series_pass_still_needs_the_questionnaire_that_an_invitation_waiv
     organizer.invite(event, ana.email, waives_questionnaire=True)
     assert status_of(ana, event)["allowed"] is True
 
-    def buy_pass() -> t.Any:
-        return act(ana, "POST", "checkout_series_pass", pass_id=series_pass.pk)
-
-    assert_refused(buy_pass(), "questionnaire_missing", "complete_questionnaire")
+    assert_refused(buy_pass(ana, series_pass), "questionnaire_missing", "complete_questionnaire")
     assert_no_place(ana, event)
     assert_no_place(ana, other)
 
     assert_accepted(submit(ana, event, screening))
     review(screening, ana, "approved")
-    assert_accepted(buy_pass())
+    assert_accepted(buy_pass(ana, series_pass))
     assert_active_tickets(ana, event)
     assert_active_tickets(ana, other)
 
@@ -377,9 +375,11 @@ def _guest_said_yes_through_a_link(organizer: Organizer, *, uses: int) -> tuple[
 
 
 def _says_no(event: Event, code: str) -> bool:
-    """The guest answers "no" and confirms by mail; ``True`` when the answer is saved."""
-    if guest_rsvp("gwen@example.com", event, "no", link=code).status_code != 200:
+    """The guest answers "no" and confirms by mail. ``False``: the link is refused because it has ended."""
+    response = guest_rsvp("gwen@example.com", event, "no", link=code)
+    if response.status_code == 410:
         return False
+    assert_accepted(response)
     assert_accepted(confirm_from_email("gwen@example.com"))
     answer = EventRSVP.objects.get(event=event, user__email="gwen@example.com")
     return bool(answer.status == EventRSVP.RsvpStatus.NO)
@@ -394,8 +394,11 @@ def test_a99_a_guest_can_say_no_with_a_link_that_has_uses_left(organizer: Organi
 
 
 @not_built_yet
-def test_a99_a_guest_can_say_no_after_the_yes_used_the_link_up(organizer: Organizer) -> None:
-    """A guest who used the last use of a link for the yes can still say no."""
-    event, code = _guest_said_yes_through_a_link(organizer, uses=1)
+@pytest.mark.parametrize("ended", ["used_up", "expired"])
+def test_a99_a_guest_can_say_no_after_the_link_has_ended(organizer: Organizer, ended: str) -> None:
+    """A guest can still say no when the yes used the link up, or when the link has expired since."""
+    event, code = _guest_said_yes_through_a_link(organizer, uses=1 if ended == "used_up" else 2)
+    if ended == "expired":
+        EventToken.objects.filter(pk=code).update(expires_at=timezone.now() - timedelta(minutes=1))
 
-    expect_when_built(_says_no(event, code), "a guest can take back a yes that used up the link")
+    expect_when_built(_says_no(event, code), "a guest can take back a yes after the link has ended")

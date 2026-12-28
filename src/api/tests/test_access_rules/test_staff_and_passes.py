@@ -14,6 +14,7 @@ from api.tests.helpers.access import (
     assert_no_place,
     assert_refused,
     buy,
+    buy_pass,
     places,
     review,
     rsvp,
@@ -99,6 +100,7 @@ def test_a52_owner_and_staff_buy_without_admission_rules(
         ("window", 403, "You're outside of the sale window."),
         ("person_limit", 400, "You can only purchase 1 more ticket"),
         ("capacity", 400, "Only 1 ticket(s) remaining"),
+        ("event_maximum", 400, "Only 1 spot(s) remaining for this event."),
     ],
 )
 def test_a52_sales_rules_apply_to_owner_and_staff(
@@ -106,16 +108,18 @@ def test_a52_sales_rules_apply_to_owner_and_staff(
 ) -> None:
     """Paused sales, the sales dates, the limit per person and the capacity apply to the owner and staff too."""
     limit = 1 if rule == "person_limit" else 5
-    event = organizer.event(requires_ticket=True, max_tickets_per_user=limit)
+    maximum = {"max_attendees": 1} if rule == "event_maximum" else {}
+    event = organizer.event(requires_ticket=True, max_tickets_per_user=limit, **maximum)
     restricted: dict[str, dict[str, t.Any]] = {
         "paused": {"sales_paused": True},
         "window": {"sales_start_at": (timezone.now() + timedelta(days=1)).isoformat()},
         "person_limit": {},
         "capacity": {"total_quantity": 1},
+        "event_maximum": {},
     }
     tier = organizer.tier(event, **restricted[rule])
     actor = _actor(organizer, role)
-    count = 2 if rule in ("person_limit", "capacity") else 1
+    count = 2 if rule in ("person_limit", "capacity", "event_maximum") else 1
 
     refused = buy(actor, tier, count)
 
@@ -226,15 +230,22 @@ def test_e1_door_sale_ignores_the_sales_dates(organizer: Organizer, dates: str) 
     assert_active_tickets(buyer, event)
 
 
-@pytest.mark.parametrize(("quantity", "status"), [(1, 429), (2, 200)])
-def test_e1_door_sale_respects_the_capacity(organizer: Organizer, quantity: int, status: int) -> None:
-    """A door sale is refused when the tier is full."""
-    event, tier = _box_office_event(organizer, tier_fields={"total_quantity": quantity})
+@pytest.mark.parametrize(("places_", "status"), [(1, 429), (2, 200)])
+@pytest.mark.parametrize("full", ["tier", "event"])
+def test_e1_door_sale_respects_the_capacity(organizer: Organizer, full: str, places_: int, status: int) -> None:
+    """A door sale is refused when the tier or the event is full."""
+    if full == "tier":
+        event, tier = _box_office_event(organizer, tier_fields={"total_quantity": places_})
+    else:
+        event, tier = _box_office_event(organizer, max_attendees=places_)
     assert_accepted(_sell(organizer, tier, "first@example.com", "A1"))
 
     response = _sell(organizer, tier, "second@example.com", "A2")
 
     assert response.status_code == status, response.content
+    if status == 429:
+        sold_out = {"tier": "This ticket tier is sold out.", "event": "This event is sold out."}
+        assert response.json()["detail"] == sold_out[full]
     assert places("second@example.com", event) == (1 if status == 200 else 0, 0)
 
 
@@ -350,10 +361,6 @@ def _season(organizer: Organizer, limit: int = 5, **fields: t.Any) -> tuple[Seri
     return organizer.series_pass(series, tiers, **fields), list(events), list(tiers)
 
 
-def _buy_pass(user: RevelUser, series_pass: SeriesPass) -> t.Any:
-    return act(user, "POST", "checkout_series_pass", pass_id=series_pass.pk)
-
-
 def _extend(organizer: Organizer, series_pass: SeriesPass, tier: TicketTier) -> None:
     """Add the event of ``tier`` to the pass."""
     response = act(
@@ -373,7 +380,7 @@ def test_a56_a_pass_waits_for_the_questionnaire_of_a_covered_event(organizer: Or
     screening = organizer.questionnaire(events[1])
     ana = person("ana")
 
-    body = assert_refused(_buy_pass(ana, series_pass), "questionnaire_missing", "complete_questionnaire")
+    body = assert_refused(buy_pass(ana, series_pass), "questionnaire_missing", "complete_questionnaire")
 
     inner = str(screening.questionnaire_id)
     assert body["questionnaires_missing"] == [inner]
@@ -382,7 +389,7 @@ def test_a56_a_pass_waits_for_the_questionnaire_of_a_covered_event(organizer: Or
         assert_no_place(ana, event)
     assert_accepted(submit(ana, events[1], screening))
     review(screening, ana, "approved")
-    assert_accepted(_buy_pass(ana, series_pass))
+    assert_accepted(buy_pass(ana, series_pass))
     for event in events:
         assert_active_tickets(ana, event)
 
@@ -397,7 +404,7 @@ def test_a57_a_pass_gives_one_ticket_over_the_limit_per_person(organizer: Organi
     assert "maximum number of tickets" in over.content.decode().lower()
     assert_active_tickets(ana, events[0])
 
-    assert_accepted(_buy_pass(ana, series_pass))
+    assert_accepted(buy_pass(ana, series_pass))
 
     assert_active_tickets(ana, events[0], 2)
     assert_active_tickets(ana, events[1])
@@ -410,7 +417,7 @@ def test_a58_an_added_event_needs_an_active_membership(organizer: Organizer, cha
     ana, ben = person("ana"), person("ben")
     for user in (ana, ben):
         organizer.add_member(user)
-        assert_accepted(_buy_pass(user, series_pass))
+        assert_accepted(buy_pass(user, series_pass))
     if change == "left":
         response = act(organizer.owner, "DELETE", "remove_organization_member", slug=organizer.slug, user_id=ana.pk)
         assert response.status_code in (200, 204), response.content
@@ -427,11 +434,11 @@ def test_a58_an_added_event_needs_an_active_membership(organizer: Organizer, cha
 
 
 def test_a58_the_ticket_comes_when_the_member_is_active_again(organizer: Organizer) -> None:
-    """The daily job gives a paused member the ticket after the membership is active again."""
+    """The periodic sweep gives a paused member the ticket after the membership is active again."""
     series_pass, _, _ = _season(organizer, purchasable_by="members")
     ana = person("ana")
     organizer.add_member(ana)
-    assert_accepted(_buy_pass(ana, series_pass))
+    assert_accepted(buy_pass(ana, series_pass))
     organizer.set_member(ana, status="paused")
     added, added_tier = _covered(organizer, series_pass.event_series)
     _extend(organizer, series_pass, added_tier)
@@ -454,7 +461,7 @@ def _extend_with_a_banned_holder(organizer: Organizer, ban: str) -> None:
     for user in (ana, ben):
         if ban == "member_status":
             organizer.add_member(user)
-        assert_accepted(_buy_pass(user, series_pass))
+        assert_accepted(buy_pass(user, series_pass))
     if ban == "entry":
         organizer.ban(ana.email)
     else:
@@ -485,7 +492,7 @@ def test_a105_a_public_pass_still_gives_tickets_after_the_membership_ends(organi
     series_pass, _, _ = _season(organizer)
     ana = person("ana")
     organizer.add_member(ana)
-    assert_accepted(_buy_pass(ana, series_pass))
+    assert_accepted(buy_pass(ana, series_pass))
     organizer.set_member(ana, status="cancelled")
     assert OrganizationMember.objects.get(user=ana).status == "cancelled"
     added, added_tier = _covered(organizer, series_pass.event_series)
@@ -499,7 +506,7 @@ def test_e2_an_added_event_asks_the_holder_for_nothing_more(organizer: Organizer
     """A holder gets the ticket without the questionnaire and full profile that a new buyer needs."""
     series_pass, _, _ = _season(organizer)
     ana, ben = person("ana"), person("ben")
-    assert_accepted(_buy_pass(ana, series_pass))
+    assert_accepted(buy_pass(ana, series_pass))
     added, added_tier = _covered(organizer, series_pass.event_series, requires_full_profile=True)
     organizer.questionnaire(added)
 

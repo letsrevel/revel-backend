@@ -4,9 +4,7 @@ import io
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import patch
 
-import stripe
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.test.client import Client
@@ -15,7 +13,8 @@ from django.utils import timezone
 from PIL import Image
 
 from accounts.models import RevelUser
-from api.tests.helpers.http import send_mail_to_real_addresses
+from api.tests.helpers.http import STRIPE_ACCOUNT, send_mail_to_real_addresses
+from api.tests.helpers.http import stripe_event as stripe_event
 from api.tests.helpers.viewers import person, staff_with
 from events.models import (
     DiscountCode,
@@ -35,8 +34,6 @@ from events.models import (
 from events.tests import payment_step_helpers as steps
 from events.tests.access_helpers import call, client_for
 from events.tests.cart_helpers import to_cart
-
-STRIPE_ACCOUNT = "acct_test"
 
 
 def subject() -> RevelUser:
@@ -153,19 +150,6 @@ def cancel_with_refund(ticket: Ticket) -> None:
             event_id=ticket.event_id,
             ticket_id=ticket.pk,
         )
-    assert response.status_code == 200, response.content
-
-
-def stripe_event(event_type: str, obj: dict[str, t.Any], event_id: str) -> None:
-    """Deliver a Stripe event of the connected account to the webhook; only the signature check is faked."""
-    delivery = stripe.Event.construct_from(
-        {"id": event_id, "type": event_type, "account": STRIPE_ACCOUNT, "data": {"object": obj}}, "sk_test"
-    )
-    with patch("events.controllers.stripe_webhook.stripe_webhooks.verify_webhook", return_value=delivery):
-        with TestCase.captureOnCommitCallbacks(execute=True):
-            response = Client().post(
-                reverse("api:handle_webhook"), data="{}", content_type="application/json", HTTP_STRIPE_SIGNATURE="test"
-            )
     assert response.status_code == 200, response.content
 
 

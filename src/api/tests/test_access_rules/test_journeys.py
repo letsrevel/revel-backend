@@ -1,6 +1,8 @@
-"""Whole evenings: several people meet the same rules one after the other, and every step is a request."""
+"""Whole evenings: several people meet the same rules one after the other.
 
-import typing as t
+Every step is a request, except the members at the start, the passing of time, jobs and the signed webhook.
+"""
+
 from datetime import timedelta
 
 import pytest
@@ -16,10 +18,12 @@ from api.tests.helpers.access import (
     assert_no_place,
     assert_refused,
     buy,
+    buy_pass,
     claim,
     confirm_from_email,
     guest_buy,
     guest_rsvp,
+    join_waitlist,
     places,
     review,
     rsvp,
@@ -35,6 +39,7 @@ from events.models import (
     EventInvitation,
     EventRSVP,
     EventToken,
+    EventWaitList,
     OrganizationMember,
     Payment,
     SeriesPass,
@@ -188,7 +193,7 @@ def test_j4_full_house(organizer: Organizer) -> None:
     assert_accepted(rsvp(gia, event))
     for waiting in (kim, hal, ida, joy):
         assert_refused(rsvp(waiting, event), "event_is_full", "join_waitlist")
-        assert_accepted(act(waiting, "POST", "join_waitlist", event_id=event.pk))
+        assert_accepted(join_waitlist(waiting, event))
     organizer.set_member(kim, status="cancelled")
 
     # Kim's membership has ended, so the place goes to Hal.
@@ -200,6 +205,7 @@ def test_j4_full_house(organizer: Organizer) -> None:
 
     # Hal is banned, so the place goes to Ida.
     organizer.ban(hal.email)
+    assert not EventWaitList.objects.filter(event=event, user=hal).exists()
     assert _offered(event) == [ida.first_name]
     assert rsvp(hal, event).status_code == 404
     assert_accepted(rsvp(ida, event))
@@ -277,9 +283,6 @@ def test_j6_season_pass(organizer: Organizer) -> None:
     lea, mo, ned, pia = (person(name) for name in ("lea", "mo", "ned", "pia"))
     for member in (lea, mo, ned, pia):
         organizer.add_member(member)
-
-    def buy_pass(buyer: RevelUser, series_pass: SeriesPass) -> t.Any:
-        return act(buyer, "POST", "checkout_series_pass", pass_id=series_pass.pk)
 
     refusal = assert_refused(buy_pass(lea, members_pass), "questionnaire_missing", "complete_questionnaire")
     assert [place["event_id"] for place in refusal["questionnaire_events"]] == [str(first.pk)]

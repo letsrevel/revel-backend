@@ -1,4 +1,8 @@
-"""An organizer who sets everything up through the API, so a test never starts from a state that the API refuses."""
+"""An organizer who sets up events, tiers, links and passes through the API.
+
+Written directly, as start state: the organization, its payment connection, people who are members already, and the
+removal of the default tier.
+"""
 
 import dataclasses
 import typing as t
@@ -35,7 +39,7 @@ class Organizer:
     """The owner of one public organization."""
 
     def __init__(self, name: str = "House of Rules") -> None:
-        """Create the owner and the organization. Its public visibility is the only field written directly."""
+        """Create the owner and the organization, both written directly."""
         self.owner: RevelUser = person("owner")
         self.organization = Organization.objects.create(
             name=name,

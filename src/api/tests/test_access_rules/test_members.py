@@ -10,9 +10,6 @@ from unittest.mock import patch
 
 import pytest
 import stripe
-from django.test import TestCase
-from django.test.client import Client
-from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -27,7 +24,7 @@ from api.tests.helpers.access import (
     rsvp,
     run_job,
 )
-from api.tests.helpers.http import mailed_token
+from api.tests.helpers.http import mailed_token, stripe_event
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person
 from events.models import (
@@ -450,7 +447,7 @@ def test_a72_cancelled_member_keeps_access_until_the_job_after_the_period(organi
 
 
 def _invoice_event(subscription_id: str, *, paid: bool) -> None:
-    """Deliver the result of the first invoice to the webhook; only the signature check is faked."""
+    """Deliver the result of the first invoice to the webhook."""
     now = int(timezone.now().timestamp())
     end = now + 30 * 24 * 3600
     invoice = {
@@ -464,19 +461,7 @@ def _invoice_event(subscription_id: str, *, paid: bool) -> None:
         "lines": {"data": [{"period": {"start": now, "end": end}}]},
     }
     kind = "invoice.paid" if paid else "invoice.payment_failed"
-    event = stripe.Event.construct_from(
-        {"id": f"evt_{kind}_{subscription_id}", "type": kind, "account": "acct_test", "data": {"object": invoice}},
-        "sk_test",
-    )
-    with patch("events.controllers.stripe_webhook.stripe_webhooks.verify_webhook", return_value=event):
-        with TestCase.captureOnCommitCallbacks(execute=True):
-            response = Client().post(
-                reverse("api:handle_webhook"),
-                data="{}",
-                content_type="application/json",
-                HTTP_STRIPE_SIGNATURE="test",
-            )
-    assert response.status_code == 200, response.content
+    stripe_event(kind, invoice, f"evt_{kind}_{subscription_id}")
 
 
 def _finish_online_checkout(organizer: Organizer, user: RevelUser, plan_id: str, name: str) -> str:

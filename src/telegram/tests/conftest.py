@@ -18,6 +18,7 @@ from aiogram.types import User as AiogramUser
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from api.tests.helpers.telegram import detach_routers
 from events.models import Event, EventInvitation, Organization
 from telegram.bot import get_dispatcher
 from telegram.models import TelegramUser
@@ -44,9 +45,7 @@ def dispatcher(storage: MemoryStorage) -> t.Iterator[Dispatcher]:
     """
     dp = get_dispatcher(storage)
     yield dp
-    for router in dp.sub_routers:
-        router._parent_router = None
-    dp.sub_routers.clear()
+    detach_routers(dp)
 
 
 @pytest.fixture

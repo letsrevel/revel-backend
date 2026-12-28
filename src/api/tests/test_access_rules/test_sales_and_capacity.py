@@ -20,6 +20,7 @@ from api.tests.helpers.access import (
     confirm_from_email,
     guest_buy,
     guest_rsvp,
+    join_waitlist,
     places,
     rsvp,
     status_of,
@@ -63,10 +64,6 @@ def _mails_to(email: str) -> int:
 def _offered(event: Event) -> set[t.Any]:
     pending = WaitlistOffer.objects.filter(event=event, status=WaitlistOffer.WaitlistOfferStatus.PENDING)
     return set(pending.values_list("user_id", flat=True))
-
-
-def _join(person_: RevelUser, event: Event) -> t.Any:
-    return act(person_, "POST", "join_waitlist", event_id=event.pk)
 
 
 def _assert_refused_when_full(response: t.Any, invited: bool) -> None:
@@ -232,10 +229,10 @@ def test_a29_the_status_of_a_full_seated_event_says_full_to_the_invited_person(o
 def test_a29_the_waitlist_of_a_full_seated_event_accepts_the_invited_person(organizer: Organizer) -> None:
     """With only seated tickets, the invited person can join the waitlist."""
     event, _tier, _seats = _seated_event(organizer, places_=1, waitlist_open=True)
-    assert_accepted(_join(person("ben"), event))
+    assert_accepted(join_waitlist(person("ben"), event))
     buyer = _invited(organizer, event)
 
-    response = _join(buyer, event)
+    response = join_waitlist(buyer, event)
 
     expect_when_built(response.status_code == 200, "the waitlist accepts the invited person")
 
@@ -479,7 +476,7 @@ def test_a48_the_waitlist_opens_only_when_the_event_is_full(organizer: Organizer
     assert_accepted(buy(person("first"), tier))
     ben = person("ben")
 
-    response = _join(ben, event)
+    response = join_waitlist(ben, event)
 
     if event_places == 1:
         assert_accepted(response)
@@ -495,7 +492,7 @@ def test_a49_an_offer_holds_one_place_for_one_ticket(organizer: Organizer) -> No
     holder, waiter, stranger = person("holder"), person("waiter"), person("stranger")
     assert_accepted(buy(holder, tier))
     organizer.open_waitlist(event)
-    assert_accepted(_join(waiter, event))
+    assert_accepted(join_waitlist(waiter, event))
     ticket = Ticket.objects.get(user=holder, event=event)
     organizer.do("POST", "cancel_ticket", event_id=event.pk, ticket_id=ticket.pk)
     assert _offered(event) == {waiter.pk}
@@ -515,8 +512,8 @@ def test_a50_a_person_on_the_waitlist_without_an_offer_waits(organizer: Organize
     holder, first, second = person("holder"), person("first"), person("second")
     assert_accepted(rsvp(holder, event))
     organizer.open_waitlist(event)
-    assert_accepted(_join(first, event))
-    assert_accepted(_join(second, event))
+    assert_accepted(join_waitlist(first, event))
+    assert_accepted(join_waitlist(second, event))
     assert_accepted(rsvp(holder, event, "no"))
     assert _offered(event) == {first.pk}
 
@@ -536,8 +533,8 @@ def test_a51_an_ended_membership_passes_the_offer_to_the_next_member(organizer: 
         organizer.add_member(member)
     assert_accepted(rsvp(holder, event))
     organizer.open_waitlist(event)
-    assert_accepted(_join(first, event))
-    assert_accepted(_join(second, event))
+    assert_accepted(join_waitlist(first, event))
+    assert_accepted(join_waitlist(second, event))
     if ended:
         organizer.set_member(first, status=OrganizationMember.MembershipStatus.CANCELLED.value)
 
@@ -629,7 +626,7 @@ def test_a102_a_cancelled_event_offers_no_place(organizer: Organizer, cancelled:
     holder, waiter = person("holder"), person("waiter")
     assert_accepted(rsvp(holder, event))
     organizer.open_waitlist(event)
-    assert_accepted(_join(waiter, event))
+    assert_accepted(join_waitlist(waiter, event))
     if cancelled:
         organizer.set_status(event, "cancelled")
     answer = EventRSVP.objects.get(event=event, user=holder)
@@ -649,8 +646,8 @@ def test_a106_staff_offer_a_place_only_to_a_person_who_can_attend(organizer: Org
         organizer.add_member(user)
     assert_accepted(rsvp(holder, event))
     organizer.open_waitlist(event)
-    assert_accepted(_join(former, event))
-    assert_accepted(_join(member, event))
+    assert_accepted(join_waitlist(former, event))
+    assert_accepted(join_waitlist(member, event))
     # A closed waitlist makes no offer by itself, so the offers below are the only ones.
     organizer.do("PATCH", "update_waitlist_settings", {"waitlist_open": False}, event_id=event.pk)
     organizer.set_member(former, status=OrganizationMember.MembershipStatus.CANCELLED.value)
