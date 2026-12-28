@@ -225,10 +225,16 @@ def _apply_status(link: EventLink, provider: ListingProvider, event: Event, repo
 
 
 def _follow_publication(link: EventLink, ref: RemoteEventRef) -> None:
-    """Save that the listing is live: it was published on the platform and no notification came (yet)."""
-    if ref.status == "live" and link.remote_status == EventLink.RemoteStatus.DRAFT:
-        link.remote_status = EventLink.RemoteStatus.LIVE
-        link.save(update_fields=["remote_status", "updated_at"])
+    """Save that the listing is live: it was published on the platform and no notification came (yet).
+
+    Only a row that is still a draft changes: another push or a notification can have moved it meanwhile.
+    """
+    if ref.status != "live" or link.remote_status != EventLink.RemoteStatus.DRAFT:
+        return
+    EventLink.objects.filter(pk=link.pk, remote_status=EventLink.RemoteStatus.DRAFT).update(
+        remote_status=EventLink.RemoteStatus.LIVE, updated_at=timezone.now()
+    )
+    link.refresh_from_db(fields=["remote_status"])
 
 
 def push_link(link: EventLink) -> EventLink:

@@ -258,6 +258,27 @@ def test_a_push_follows_the_status_that_the_platform_reports(
     assert _link(event).remote_status == _listing(platform).status
 
 
+def test_a_push_keeps_a_cancellation_that_another_push_saved(
+    organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The platform answers "live"; before this push saves that, another push cancels the listing."""
+    event, listing = _published_outside(organizer, platform)
+    listing.status = "live"
+    real = platform.update_event
+
+    def cancelled_meanwhile(*args: t.Any) -> t.Any:
+        answer = real(*args)
+        EventLink.objects.filter(event=event).update(remote_status=EventLink.RemoteStatus.CANCELLED)
+        return answer
+
+    monkeypatch.setattr(platform, "update_event", cancelled_meanwhile)
+
+    run_job("integrations.push_event_link", str(_link(event).pk))
+
+    assert _link(event).remote_status == EventLink.RemoteStatus.CANCELLED
+    assert not any(call[0] == "cancel_event" for call in platform.calls)
+
+
 def test_a_publication_during_the_push_of_a_cancelled_event_is_stopped(
     organizer: Organizer, platform: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
