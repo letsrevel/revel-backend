@@ -47,8 +47,10 @@ CI splits the unit suite into **8 shards** (`pytest-split`, balanced by the comm
 No single shard enforces the threshold on its own. The gate also fails when a shard fails, is
 cancelled or is skipped.
 
-Each shard runs 2 pytest-xdist workers (`-n auto`). Each worker grows to several GB, and 4
-workers exhaust the 16 GB runner. Measure memory before you raise the worker count.
+Each shard runs 2 pytest-xdist workers (`-n 2`, also in the canary and duration-refresh
+workflows). Each worker grows to several GB, and 4 workers exhaust the 16 GB runner. Measure
+memory before you raise the worker count. Do not use `-n auto` there: its result depends on
+whether `psutil` is installed.
 
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`

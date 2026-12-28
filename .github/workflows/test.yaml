@@ -2,7 +2,7 @@ name: Test
 
 on:
   workflow_dispatch: {}
-  # No path filter: all jobs in this workflow are required status checks on
+  # No path filter: this workflow holds required status checks on
   # main, and a path-filtered workflow that doesn't fire leaves its required
   # contexts stuck on "Expected — Waiting for status", blocking the PR.
   # (The old filter also had dead globs — `./**/*.yaml` never matches because
@@ -157,15 +157,15 @@ jobs:
       # without a report — the `coverage` job combines all shards and enforces
       # the 90% gate. `strategy.job-total` is the GH-provided matrix size, so
       # `--splits` always matches the number of runners.
-      # `-n auto` gives 2 workers (psutil counts physical cores). Do not raise it
-      # without measuring memory: each worker grows to several GB, and 4 workers
-      # exhaust the 16 GB runner.
+      # 2 workers, set explicitly: `-n auto` depends on whether psutil is
+      # installed (2 with it, 4 without). Do not raise it without measuring
+      # memory: each worker grows to several GB, and 4 exhaust the 16 GB runner.
       - name: Run unit tests (shard ${{ matrix.shard }})
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: |
           uv run pytest \
-            -n auto \
+            -n 2 \
             --splits ${{ strategy.job-total }} \
             --group ${{ matrix.shard }} \
             --cov=src \
