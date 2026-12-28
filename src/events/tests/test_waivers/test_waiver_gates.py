@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
-from events.models import Event, EventRSVP, Organization
+from events.models import Event, EventRSVP, Organization, TicketTier
 from events.service.event_manager import EligibilityService, EventManager, Reasons
 from events.service.event_manager.types import EventUserEligibility, UserIsIneligibleError
 
@@ -189,11 +189,14 @@ def test_rsvp_yes_refused_on_full_event_without_override(
 
 
 def test_ticket_event_capacity_override_honoured_by_eligibility(waiver_scenario: WaiverScenarioFactory) -> None:
-    """On a full ticketed event, the override lifts the event-level availability rule (the ticket count)."""
+    """On a full ticketed event, the override lets the invitee through while a tier takes the extra ticket."""
     scenario = waiver_scenario("overrides_max_attendees", kind="ticket")
     _assert_blocked(scenario)
     invite(scenario.event, scenario.user, overrides_max_attendees=True)
-    assert _check(scenario.user, scenario.event).reason_code != scenario.reason_code
+    assert _check(scenario.user, scenario.event).allowed
+
+    TicketTier.objects.filter(event=scenario.event).update(seat_assignment_mode="best_available")
+    assert _check(scenario.user, scenario.event).reason_code == scenario.reason_code
 
 
 # --- waivers that do nothing on some events --------------------------------------------------------------------

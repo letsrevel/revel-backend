@@ -16,6 +16,7 @@ from ninja.errors import HttpError
 
 from events.models import Event, EventInvitation, OrganizationMember, Ticket, TicketTier
 from events.service.batch_ticket_service.context import BatchTicketContext, assert_group_names
+from events.service.capacity_waiver import has_capacity_waiver, tier_takes_waiver
 from events.service.event_manager import (
     EventUserEligibility,
     NextStep,
@@ -479,6 +480,28 @@ class PurchaseEligibilityMixin(BatchTicketContext):
                 str(_("A complimentary invitation covers one ticket. Check out your own ticket on its own first.")),
             )
         return True
+
+    def capacity_is_waived(self, groups: "list[CartGroup]", *, count_held: bool = True) -> bool:
+        """Whether this cart is the one ticket that ignores the event maximum and the tier quantity.
+
+        The rules are in ``events.service.capacity_waiver``. The capacity of a sector still counts.
+
+        **Runs under the cart's row locks**, after :meth:`assert_per_user_limits` took the Event row lock, so two
+        carts by the same buyer cannot both read "no ticket held". The invitation is read without a row lock,
+        for the reason given in :meth:`purchase_is_waived`.
+
+        Args:
+            groups: The cart's groups, bound to the locked tiers.
+            count_held: Whether a held ticket takes the waiver away. False checks the cart on its own.
+
+        Returns:
+            True when the event and tier capacity checks do not apply.
+        """
+        if len(groups) != 1 or len(groups[0].items) != 1 or not tier_takes_waiver(groups[0].tier):
+            return False
+        if not has_capacity_waiver(self.event, self.user):
+            return False
+        return not (count_held and self.get_user_ticket_count() > 0)
 
     def assert_ticket_names(self, groups: "list[CartGroup]") -> None:
         """Enforce the holder-name rules: ``Event.require_ticket_names`` and ``TicketTier.require_guest_names``.

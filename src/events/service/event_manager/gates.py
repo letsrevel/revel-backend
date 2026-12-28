@@ -22,6 +22,7 @@ from events.models import (
     Ticket,
     WhitelistRequest,
 )
+from events.service.capacity_waiver import waived_tier_ids
 from events.service.invitations import is_apply_deadline_passed
 from events.utils.membership_access import is_eligible_status
 from questionnaires.models import QuestionnaireSubmission
@@ -441,13 +442,17 @@ class AvailabilityGate(BaseEligibilityGate):
         seat is reserved FOR them, not held FROM them — so they pass capacity.
         """
         effective_cap = self.event.effective_capacity
-        if effective_cap == 0 or self.handler.overrides_max_attendees():
+        # On an RSVP event the invitation waiver lifts the maximum as a whole.
+        if effective_cap == 0 or (not self.event.requires_ticket and self.handler.overrides_max_attendees()):
             return None
 
         attendees = self._get_attendee_count()
         pending = self._pending_offer_count_for_check()
 
         if attendees + pending < effective_cap:
+            return None
+
+        if self.event.requires_ticket and self._has_place_over_the_maximum():
             return None
 
         # Pick reason based on cause of fullness.
@@ -479,6 +484,20 @@ class AvailabilityGate(BaseEligibilityGate):
             next_batch_at=next_batch_at,
             waitlist_position=waitlist_position,
         )
+
+    def _has_place_over_the_maximum(self) -> bool:
+        """Whether this person can still buy one ticket of a full ticket event, as the checkout allows.
+
+        True for the holder of a waitlist offer, and for an invitation waiver when some tier takes the extra
+        ticket. A guest's held tickets are left to the checkout: the first answer to an anonymous buyer does
+        not depend on them.
+        """
+        offer = self.handler.active_waitlist_offer
+        if offer is not None and not offer.is_cutoff_batch:
+            return True
+        if not self.handler.overrides_max_attendees():
+            return False
+        return bool(waived_tier_ids(self.event, self.user, count_held=not self.user.guest))
 
     def _get_next_step(self) -> NextStep | None:
         if not self.event.waitlist_open:

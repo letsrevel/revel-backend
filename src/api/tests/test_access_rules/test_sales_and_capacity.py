@@ -25,7 +25,6 @@ from api.tests.helpers.access import (
     rsvp,
     status_of,
 )
-from api.tests.helpers.gaps import expect_when_built, not_built_yet
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person
 from events.models import (
@@ -168,7 +167,6 @@ def test_a29_the_invitation_gives_no_seat_on_a_full_event(organizer: Organizer, 
         assert_no_place(buyer, event)
 
 
-@not_built_yet
 def test_a29_the_invitation_gives_one_ticket_over_the_event_maximum(organizer: Organizer) -> None:
     """An invited person gets one ticket without a seat on a full event."""
     event, tier = _full_event(organizer)
@@ -177,12 +175,10 @@ def test_a29_the_invitation_gives_one_ticket_over_the_event_maximum(organizer: O
 
     response = buy(buyer, tier)
 
-    expect_when_built(
-        response.status_code == 200 and places(buyer, event) == (1, 0), "one ticket over the event maximum"
-    )
+    assert_accepted(response)
+    assert places(buyer, event) == (1, 0)
 
 
-@not_built_yet
 def test_a29_the_invitation_gives_one_ticket_over_the_tier_quantity(organizer: Organizer) -> None:
     """An invited person gets one ticket without a seat of a sold out ticket type."""
     event = _ticketed(organizer)
@@ -193,12 +189,10 @@ def test_a29_the_invitation_gives_one_ticket_over_the_tier_quantity(organizer: O
 
     response = buy(buyer, tier)
 
-    expect_when_built(
-        response.status_code == 200 and places(buyer, event) == (1, 0), "one ticket over the tier quantity"
-    )
+    assert_accepted(response)
+    assert places(buyer, event) == (1, 0)
 
 
-@not_built_yet
 def test_a29_the_invitation_gives_only_one_ticket_over_the_limit(organizer: Organizer) -> None:
     """After the one ticket over the limit, a second one is refused."""
     event, tier = _full_event(organizer)
@@ -208,10 +202,10 @@ def test_a29_the_invitation_gives_only_one_ticket_over_the_limit(organizer: Orga
     second = buy(buyer, tier)
 
     assert second.status_code in (400, 429), second.content
-    expect_when_built(first.status_code == 200 and places(buyer, event) == (1, 0), "one ticket over the limit")
+    assert_accepted(first)
+    assert places(buyer, event) == (1, 0)
 
 
-@not_built_yet
 def test_a29_the_status_of_a_full_seated_event_says_full_to_the_invited_person(organizer: Organizer) -> None:
     """With only seated tickets, the invited person reads that the event is full."""
     event, _tier, _seats = _seated_event(organizer, places_=1)
@@ -220,12 +214,9 @@ def test_a29_the_status_of_a_full_seated_event_says_full_to_the_invited_person(o
 
     status = status_of(buyer, event)
 
-    expect_when_built(
-        (status["allowed"], status.get("reason_code")) == (False, "event_is_full"), "the status says full"
-    )
+    assert (status["allowed"], status.get("reason_code")) == (False, "event_is_full")
 
 
-@not_built_yet
 def test_a29_the_waitlist_of_a_full_seated_event_accepts_the_invited_person(organizer: Organizer) -> None:
     """With only seated tickets, the invited person can join the waitlist."""
     event, _tier, _seats = _seated_event(organizer, places_=1, waitlist_open=True)
@@ -234,7 +225,7 @@ def test_a29_the_waitlist_of_a_full_seated_event_accepts_the_invited_person(orga
 
     response = join_waitlist(buyer, event)
 
-    expect_when_built(response.status_code == 200, "the waitlist accepts the invited person")
+    assert_accepted(response)
 
 
 # ---- paused and closed sales ----

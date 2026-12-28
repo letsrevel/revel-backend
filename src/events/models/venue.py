@@ -53,8 +53,8 @@ class Venue(SlugFromNameMixin, TimeStampedModel, LocationMixin):
 
     Note:
         The `capacity` field is combined with Event.max_attendees to determine
-        the effective event capacity (min of both). RSVPs may exceed it via
-        invitations with overrides_max_attendees=True; ticket checkout never does.
+        the effective event capacity (min of both). An invitation with overrides_max_attendees lets RSVPs
+        exceed it, and lets its holder buy one ticket over it.
 
         Hard capacity limits are enforced via:
         - VenueSector.capacity for GA tiers (cannot be overridden)

@@ -14,7 +14,13 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import CanPurchaseTicket
-from events.service import discount_code_service, ticket_group, tier_eligibility, waitlist_service
+from events.service import (
+    capacity_waiver,
+    discount_code_service,
+    ticket_group,
+    tier_eligibility,
+    waitlist_service,
+)
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from events.service.event_manager import EventManager, EventUserEligibility
 
@@ -54,6 +60,8 @@ class EventPublicTicketsController(EventPublicBaseController):
 
         Returns ticket types with pricing, availability, and sales windows. Each tier includes
         a `can_purchase` boolean indicating whether the current user is eligible to buy from it.
+        `capacity_waived` is true when the tier or the event is sold out and the viewer's invitation (or
+        invitation link) still allows one ticket of this tier.
         Tiers the user cannot see at all (e.g. STAFF_ONLY) are excluded entirely.
         """
         event = self.get_one(event_id)
@@ -76,9 +84,18 @@ class EventPublicTicketsController(EventPublicBaseController):
                 tier.id for tier in visible_tiers if tier_eligibility.anonymous_can_purchase(tier, event, event_token)
             }
         # Computed once and read by TicketTierSchema.resolve_total_available via the shared event.
-        event._remaining_capacity = waitlist_service.event_remaining_capacity(event)  # type: ignore[attr-defined]
+        remaining = waitlist_service.event_remaining_capacity(event)
+        event._remaining_capacity = remaining  # type: ignore[attr-defined]
+        waived_ids = capacity_waiver.listing_waived_tier_ids(
+            event,
+            user,
+            [tier for tier in visible_tiers if tier.id in eligible_ids],
+            event_is_full=remaining == 0,
+            event_token=event_token,
+        )
         for tier in visible_tiers:
             tier._can_purchase = tier.id in eligible_ids  # type: ignore[attr-defined]
+            tier._capacity_waived = tier.id in waived_ids  # type: ignore[attr-defined]
             # Share the one event instance, so the per-event invoicing flag (#1107) loads the org's
             # and venue's cities once, not per tier, without widening the DISTINCT above (#880).
             tier.event = event

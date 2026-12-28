@@ -35,6 +35,7 @@ from events.models import (
 )
 from events.models.ticket import COMP_SALE_SOURCES, CancellationSource
 from events.service import (
+    capacity_waiver,
     discount_code_service,
     small_business_scheme_service,
     ticket_group,
@@ -170,9 +171,13 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     if (effective_cap := event.effective_capacity) > 0:
         total_sold = Ticket.objects.filter(event=event).exclude(status=Ticket.TicketStatus.CANCELLED).count()
         event_capacity_remaining = max(0, effective_cap - total_sold)
+        if not event_capacity_remaining and capacity_waiver.holds_waitlist_offer(event, user):
+            event_capacity_remaining = 1  # the offer keeps one place
 
     # Get eligible tiers (can purchase) and all visible tiers for this user
-    eligible_tier_ids = {t.id for t in tier_eligibility.get_eligible_tiers(event, user)}
+    eligible_tiers = tier_eligibility.get_eligible_tiers(event, user)
+    eligible_tier_ids = {t.id for t in eligible_tiers}
+    waived = set() if user_event_count else capacity_waiver.waived_tier_ids(event, user, eligible_tiers)
     visible_tiers = list(TicketTier.objects.for_visible_event(event, user))
 
     remaining_list: list[TierRemainingTickets] = []
@@ -180,14 +185,17 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     for tier in visible_tiers:
         is_eligible = tier.id in eligible_tier_ids
         if is_eligible:
+            tier_sold_out = tier.total_quantity is not None and (tier.total_quantity - tier.quantity_sold) <= 0
+            capacity = event_capacity_remaining
+            if tier.id in waived and (tier_sold_out or capacity == 0):
+                capacity, tier_sold_out = 1, False  # the invitation's one ticket over the limit
             service = BatchTicketService(event, tier, user)
             remaining = service.get_remaining_tickets(
                 tier,
-                event_capacity_remaining=event_capacity_remaining,
+                event_capacity_remaining=capacity,
                 user_tier_count=user_ticket_counts.get(tier.id, 0),
                 user_event_count=user_event_count,
             )
-            tier_sold_out = tier.total_quantity is not None and (tier.total_quantity - tier.quantity_sold) <= 0
             remaining_list.append(
                 TierRemainingTickets(tier_id=tier.id, remaining=remaining, sold_out=tier_sold_out, can_purchase=True)
             )
