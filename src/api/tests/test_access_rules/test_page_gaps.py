@@ -458,32 +458,35 @@ def test_an_added_event_gives_no_ticket(organizer: Organizer, why: str) -> None:
     assert places(ana, added.event) == ((1, 0) if why == "similar_name" else (0, 0))
 
 
-@pytest.mark.parametrize("why", ["draft", "started"])
-def test_an_added_event_that_is_a_draft_or_has_started_gives_no_ticket(organizer: Organizer, why: str) -> None:
-    """The holder gets no ticket for it."""
+@pytest.mark.parametrize("why", ["draft", "closed", "private", "members-only", "started", "open"])
+def test_which_events_can_be_added_to_a_pass(organizer: Organizer, why: str) -> None:
+    """Only an open public event can be added. The holder gets its ticket when it has not started."""
     *covered, added = _season(organizer)
     assert added.event.event_series is not None
     series_pass = organizer.series_pass(added.event.event_series, covered)
     ana = person("ana")
     assert_accepted(buy_pass(ana, series_pass))
-    link = [{"event_id": str(added.event_id), "tier_id": str(added.pk)}]
-    if why == "draft":
-        organizer.set_status(added.event, "draft")
-    else:
-        Event.objects.filter(pk=added.event_id).update(start=timezone.now() - timedelta(minutes=5))
+    changes: dict[str, dict[str, t.Any]] = {
+        "draft": {"status": "draft"},
+        "closed": {"status": "closed"},
+        "private": {"event_type": "private"},
+        "members-only": {"event_type": "members-only"},
+        "started": {"start": timezone.now() - timedelta(minutes=5)},
+        "open": {"status": "open"},
+    }
+    Event.objects.filter(pk=added.event_id).update(**changes[why])
 
-    added_link = act(
+    response = act(
         organizer.owner,
         "POST",
         "add_series_pass_tier_links",
-        link,
+        [{"event_id": str(added.event_id), "tier_id": str(added.pk)}],
         series_id=series_pass.event_series_id,
         pass_id=series_pass.pk,
     )
-    assert added_link.status_code == 200, added_link.content
 
-    assert_no_place(ana, added.event)
-    assert_active_tickets(ana, covered[0].event)
+    assert response.status_code == (200 if why in ("started", "open") else 400), response.content
+    assert places(ana, added.event) == ((1, 0) if why == "open" else (0, 0))
 
 
 def test_a_pass_has_its_own_sales_dates(organizer: Organizer) -> None:

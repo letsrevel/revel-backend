@@ -108,7 +108,7 @@ An invitation never changes a ban or the name check.
 
 - The buyer must have passed the questionnaires of the events that the pass covers. The owner and staff do not need to.
 - A pass has its own sales dates and its own rule for who can buy it. When the organizer pauses a ticket type, a pass that covers it stays on sale.
-- When the organizer adds an event to a pass, each holder of an active pass gets a ticket for it. The event must not be a draft or cancelled, and it must not have started. The event and the ticket type must have a free place. The questionnaire and the full profile of that event are not checked.
+- A pass covers only public events with tickets. An event must be open when the organizer adds it to a pass. Each holder of an active pass then gets a ticket for it, if the event has not started and the event and the ticket type have a free place. The questionnaire and the full profile of that event are not checked.
 - A person who was a member when they bought a pass for members must be an active member to get that ticket. A banned holder gets no new ticket, and a holder with a name similar to a blacklist entry needs the verification first. Tickets that they have already stay.
 - The limit for each person does not stop the purchase of a series pass. The tickets from the pass count when the person buys more tickets.
 
