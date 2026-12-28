@@ -472,7 +472,7 @@ def test_an_added_event_that_is_a_draft_or_has_started_gives_no_ticket(organizer
     else:
         Event.objects.filter(pk=added.event_id).update(start=timezone.now() - timedelta(minutes=5))
 
-    act(
+    added_link = act(
         organizer.owner,
         "POST",
         "add_series_pass_tier_links",
@@ -480,6 +480,7 @@ def test_an_added_event_that_is_a_draft_or_has_started_gives_no_ticket(organizer
         series_id=series_pass.event_series_id,
         pass_id=series_pass.pk,
     )
+    assert added_link.status_code == 200, added_link.content
 
     assert_no_place(ana, added.event)
     assert_active_tickets(ana, covered[0].event)
