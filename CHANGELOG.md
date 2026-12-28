@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The answer for an ended invitation link (`410` of `GET /events/tokens/{token}`) has `event_id` (#2047).
+  - A guest can use it to change an RSVP from the page of an ended link.
+- The public ticket tier list says `capacity_waived: true` to a person with a waitlist offer for a full event (#2047).
+  - This applies to each sold-out tier on which the checkout still sells one ticket to this person.
+  - `total_available` does not change.
+
 ## [3.37.0] - 2026-12-28
 
 ### Added
