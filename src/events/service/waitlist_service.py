@@ -23,7 +23,7 @@ from ninja.errors import HttpError
 from common.utils import on_commit_independent
 from events.models import Event, EventRSVP, EventWaitList, Organization, Ticket, WaitlistOffer
 from events.utils.visibility import shut_out_user_ids
-from events.utils.waitlist import able_to_attend
+from events.utils.waitlist import able_to_attend, in_turn_order
 
 
 @dataclasses.dataclass(frozen=True)
@@ -103,8 +103,9 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     # Exclude users who have either a PENDING offer (already holding a seat) or a
     # REVOKED offer (admin explicitly skipped them — only a reactivate or a manual
     # create should bring them back). EXPIRED stays eligible: that's the normal
-    # batch-timeout lifecycle and users should rotate back into selection.
-    waitlist_qs = (
+    # batch-timeout lifecycle and users should rotate back into selection, after the
+    # people who had no turn yet (in_turn_order).
+    waitlist_qs = in_turn_order(
         able_to_attend(EventWaitList.objects.filter(event=event), event)
         .exclude(
             # One subquery: two conditions across the relation could match two different offers.
@@ -116,8 +117,8 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
                 )
             )
         )
-        .select_related("user")
-        .order_by("created_at")
+        .select_related("user"),
+        event,
     )
 
     if past_cutoff:
@@ -131,8 +132,7 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
     else:
         batch_count = min(event.waitlist_batch_size, available)
         if event.waitlist_lottery_mode:
-            pool = list(waitlist_qs)
-            selected = [w.user for w in random.sample(pool, min(batch_count, len(pool)))]
+            selected = [w.user for w in _draw(list(waitlist_qs), batch_count)]
         else:
             selected = [w.user for w in waitlist_qs[:batch_count]]
         expires_at = now + event.waitlist_time_window
@@ -163,6 +163,15 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
         batch_id=batch_id,
         is_cutoff_batch=is_cutoff,
     )
+
+
+def _draw(pool: list[EventWaitList], count: int) -> list[EventWaitList]:
+    """Draw up to ``count`` entries at random: first from the people without an ended offer, then from the others."""
+    drawn: list[EventWaitList] = []
+    for had_a_turn in (False, True):
+        group = [entry for entry in pool if (entry.last_offer_ended is not None) is had_a_turn]  # type: ignore[attr-defined]
+        drawn += random.sample(group, min(count - len(drawn), len(group)))
+    return drawn
 
 
 def _withdraw_unusable_offers(event: Event) -> None:

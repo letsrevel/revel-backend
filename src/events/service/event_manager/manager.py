@@ -21,6 +21,7 @@ from events.utils.visibility import is_shut_out
 from webhooks.service import org_events
 
 from .enums import NextStep, Reasons
+from .gates import EventStatusGate
 from .service import EligibilityService
 from .types import EventUserEligibility, UserIsIneligibleError
 
@@ -119,6 +120,7 @@ class EventManager:
             raise UserIsIneligibleError("The user is not eligible for this event.", eligibility=eligibility)
 
         if claims_seat and not bypass_eligibility_checks:
+            self._assert_not_stopped()
             self._assert_not_banned()
 
         if claims_seat:
@@ -142,6 +144,17 @@ class EventManager:
             enqueue_waitlist_processing(self.event.id)
         org_events.emit_rsvp_updated(rsvp, previous_status)
         return rsvp
+
+    def _assert_not_stopped(self) -> None:
+        """Refuse a new "yes" on a cancelled or finished event, for the owner and staff too.
+
+        ``PrivilegedAccessGate`` lets them pass before ``EventStatusGate``. They may still say yes to an event that
+        is a draft or closed.
+        """
+        if self.event.status != models.Event.EventStatus.CANCELLED and self.event.end >= timezone.now():
+            return
+        if refusal := self.eligibility_service.check_gates((EventStatusGate,)):
+            raise UserIsIneligibleError("The user is not eligible for this event.", eligibility=refusal)
 
     def _assert_not_banned(self) -> None:
         """Read the ban again under the event lock. Owners and staff pass, as in the eligibility gates.

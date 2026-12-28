@@ -25,6 +25,7 @@ from events.models import (
 from events.service.capacity_waiver import waived_tier_ids
 from events.service.invitations import is_apply_deadline_passed
 from events.utils.membership_access import is_eligible_status
+from events.utils.waitlist import turn_position
 from questionnaires.models import QuestionnaireSubmission
 
 from .enums import NextStep, Reasons
@@ -547,22 +548,8 @@ class AvailabilityGate(BaseEligibilityGate):
         )
 
     def _get_waitlist_position(self) -> int | None:
-        """Return the 1-based FIFO position of the current user in the waitlist.
-
-        Computed via two indexed queries (own entry's created_at, then count of
-        earlier entries) instead of materializing all entries in Python.
-        """
-        from events.models import EventWaitList
-
-        own_created_at = (
-            EventWaitList.objects.filter(event=self.event, user=self.handler.user)
-            .values_list("created_at", flat=True)
-            .first()
-        )
-        if own_created_at is None:
-            return None
-        earlier = EventWaitList.objects.filter(event=self.event, created_at__lt=own_created_at).count()
-        return earlier + 1
+        """The place of the current user in the order in which the offers go out."""
+        return turn_position(self.event, self.handler.user)
 
 
 class TicketSalesGate(BaseEligibilityGate):
