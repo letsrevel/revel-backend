@@ -163,6 +163,12 @@ jobs:
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: |
+          # TEMP(#2030): memory sampler, remove before review.
+          (while sleep 15; do
+            mem=$(awk '/^(MemTotal|MemAvailable|Shmem):/{printf "%s%d ", $1, $2/1024}' /proc/meminfo)
+            py=$(for f in /proc/[0-9]*/status; do awk '/^Name:/{n=$2} /^VmRSS:/{if (n ~ /python|pytest/) printf "%d\n", $2/1024}' "$f" 2>/dev/null; done | sort -rn | tr '\n' ',')
+            printf '\nMEM %s| py_rss=%s\n' "$mem" "$py"
+          done) &
           uv run pytest \
             -n logical \
             --splits ${{ strategy.job-total }} \
