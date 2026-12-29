@@ -256,7 +256,7 @@ Two tickets for other people with the same address, event and tier give one regi
 
 **No change of person.** The person of a ticket cannot be changed or corrected. After a deletion the ticket has no person. With a wrong address, the buyer's copy and the name check at the door still work.
 
-**What others see.** The buyer sees what they typed, the state (`waiting`, `deleted`, `checked_in`, `cancelled`) and the email status (`queued`, `sent`, `not_sent`). The buyer sees nothing about an account or a ban. Staff see the name of the person on the ticket list and the ticket detail, not the email. The search of the ticket list finds a waiting person by name and by email. OAuth app tokens see no person. The buyer's data export has only the state of each such ticket. A staff or owner rename of these tickets answers 409.
+**What others see.** The buyer sees what they typed, the state (`waiting`, `deleted`, `checked_in`, `cancelled`) and the email status (`queued`, `sent`, `not_sent`). The buyer sees nothing about an account or a ban. Staff see the name of the person on the ticket list and the ticket detail, not the email. The search of the ticket list finds a waiting person by name, and by the full email address only. OAuth app tokens see no person. The buyer's data export has only the state of each such ticket. A staff or owner rename of these tickets answers 409.
 
 ### Files of the person
 

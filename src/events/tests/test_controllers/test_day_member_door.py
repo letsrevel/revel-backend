@@ -226,6 +226,17 @@ def test_search_finds_the_person_by_email_for_a_session_only(
     assert _search(organization_owner_client, door_event, EMAIL) == []
 
 
+def test_search_by_email_needs_the_full_address(
+    organization_owner_client: Client, door_event: Event, person_ticket: Make
+) -> None:
+    ticket = person_ticket()
+    local, domain = EMAIL.split("@")
+
+    assert _search(organization_owner_client, door_event, EMAIL) == [str(ticket.pk)]
+    for part in (f"{local}@", f"@{domain}", domain, EMAIL[:-1], EMAIL[1:]):
+        assert _search(organization_owner_client, door_event, part) == [], part
+
+
 def test_search_by_email_finds_nothing_after_the_deletion(
     organization_owner_client: Client, door_event: Event, person_ticket: Make
 ) -> None:

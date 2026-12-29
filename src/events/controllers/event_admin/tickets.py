@@ -246,7 +246,7 @@ class EventAdminTicketsController(EventAdminBaseController):
             "guest_name",
             "holder_email",  # an erased holder's kept email (#1476)
             "person_name",  # the other person of a ticket (#2072); both annotated below
-            "person_email",
+            "=person_email",  # the full address only (owner decision)
         ],
     )
     def list_tickets(

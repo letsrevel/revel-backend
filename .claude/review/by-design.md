@@ -377,9 +377,9 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
 
 ## Day memberships for other people: who sees an address
-- behaviour: the ticket search of staff finds a waiting person by email, as it does for the buyer. The answers do not show the address before the check-in (owner decision).
+- behaviour: the ticket search of staff finds a waiting person by the full email address only (upper and lower case ignored), not by a part of it. The search by the buyer's email also matches parts. The answers do not show the address before the check-in (owner decision).
 - behaviour: the email and the page of the person name a guest buyer without a name by their email address, but never in the subject (owner decision). A buyer with an account and without a name is never named by an address.
-- boundary: the person's address in a staff answer, a search with an app token that finds a person, a hit after the deletion or cancellation, or the buyer's address in the subject, on the row or in a log is still a bug.
+- boundary: the person's address in a staff answer, a search with an app token that finds a person, a hit on a part of the person's address, a hit after the deletion or cancellation, or the buyer's address in the subject, on the row or in a log is still a bug.
 - reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
 
 ## Day memberships for other people: cancellation email and saved files

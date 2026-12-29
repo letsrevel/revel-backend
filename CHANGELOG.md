@@ -42,7 +42,7 @@ Release authors: a release that the previous release's code cannot run against n
   - New routes: `GET|DELETE /day-member-pass`, `GET /day-member-pass/pdf`, `GET /day-member-pass/wallet/apple`, `GET /event-admin/{event_id}/day-member-notice`.
   - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers; `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries, `accepted_via` on their checkbox answers.
   - Tier create and update take `day_member_notice_version`, from `GET /event-admin/{event_id}/day-member-notice`.
-  - The staff ticket search finds a person by name and by email, and the answer does not show the email.
+  - The staff ticket search finds a person by name and by full email address, and the answer does not show the email.
   - The check-in takes `confirm_person` and `without_membership`, and accepts the code `guest:<uuid>`.
   - Error codes: `day_member_required`, `day_member_not_allowed`, `day_member_duplicate`, `day_member_is_buyer`, `day_member_declined`, `day_member_refused`, `day_member_limit` (429), `day_member_confirmed`, `day_member_notice_required`, `day_member_contact_required`.
   - Check-in codes (409): `day_member_confirm_person`, `day_member_missing`, `day_member_not_informed`.
