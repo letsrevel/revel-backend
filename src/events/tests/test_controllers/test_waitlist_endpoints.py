@@ -109,6 +109,7 @@ class TestJoinWaitlist:
         with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing") as mocked:
             resp = member_client.post(url)
         assert resp.status_code == 200
+        assert resp.json()["message"] == "Successfully joined the waitlist."
         mocked.assert_called_once_with(public_event.id)
 
     @pytest.mark.parametrize("race_exc", ["integrity", "validation"])
