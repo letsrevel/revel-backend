@@ -48,9 +48,10 @@ No single shard enforces the threshold on its own. The gate also fails when a sh
 cancelled or is skipped.
 
 Each shard runs 2 pytest-xdist workers (`-n 2`, also in the canary and duration-refresh
-workflows). Each worker grows to several GB, and 4 workers exhaust the 16 GB runner. Measure
-memory before you raise the worker count. Do not use `-n auto` there: its result depends on
-whether `psutil` is installed.
+workflows). The limit is memory: with 4 workers, the 16 GB runner ran out when each worker grew
+to several GB. The creation of the test database now peaks at about 1.2 GB (measured on a
+developer machine, not yet on the runner). Measure memory before you raise the worker count. Do
+not use `-n auto` there: its result depends on whether `psutil` is installed.
 
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`
