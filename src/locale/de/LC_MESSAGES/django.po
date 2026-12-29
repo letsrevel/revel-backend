@@ -10007,3 +10007,6 @@ msgstr "Die Kontrollkästchen haben sich geändert. Bitte lade die Seite neu und
 
 msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
 msgstr "Nicht gelistet: Dieses Ticket hat ein erforderliches Kontrollkästchen, das nur auf Revel beantwortet werden kann."
+
+msgid "Events with a required checkbox cannot be listed externally."
+msgstr "Events mit einem erforderlichen Kontrollkästchen können nicht extern gelistet werden."

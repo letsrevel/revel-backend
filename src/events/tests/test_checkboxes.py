@@ -12,7 +12,7 @@ from django.utils import timezone
 from pydantic import ValidationError
 
 from accounts.models import RevelUser
-from events.models import CheckboxAcceptance, Event, TicketTier
+from events.models import CheckboxAcceptance, Event, MembershipRecord, Ticket, TicketTier
 from events.service.duplication import duplicate_event
 from events.utils.checkboxes import MAX_CHECKBOX_TEXT_LENGTH, Checkbox, checkbox_id, validate_checkboxes
 
@@ -49,10 +49,9 @@ class TestCheckbox:
             validate_checkboxes([{"text": "I agree"}, {"text": DIRTY, "required": False}])
 
     def test_the_id_follows_the_text_only(self) -> None:
-        box = Checkbox(text="I agree")
-
-        assert box.id == checkbox_id("I agree") == Checkbox(text="I agree", required=False).id
-        assert box.id != Checkbox(text="I agree.").id
+        # Pinned: clients and the tokens in sent emails carry the ids, so the formula must not change.
+        assert str(checkbox_id("I agree")) == "99955b75-e054-4165-77b8-8fcec811270c"
+        assert checkbox_id("I agree") != checkbox_id("I agree.")
 
 
 @pytest.mark.django_db
@@ -129,6 +128,41 @@ class TestAcceptanceAdmin:
         assert b'name="answers"' not in change.content
         assert admin_client.get(reverse(name.format("add"))).status_code == 403
         assert admin_client.get(reverse(name.format("delete"), args=[acceptance.pk])).status_code == 403
+
+    @pytest.mark.parametrize(
+        "model,field", [("membershiprecord", "accepted_checkboxes"), ("ticket", "checkbox_acceptance")]
+    )
+    def test_the_answers_of_a_ticket_and_a_register_entry_are_read_only(
+        self,
+        admin_client: Client,
+        acceptance: CheckboxAcceptance,
+        event_ticket_tier: TicketTier,
+        model: str,
+        field: str,
+    ) -> None:
+        event, user = event_ticket_tier.event, acceptance.user
+        obj: t.Any
+        if model == "ticket":
+            obj = Ticket.objects.create(
+                event=event, tier=event_ticket_tier, user=user, guest_name="Ann", checkbox_acceptance=acceptance
+            )
+        else:
+            obj = MembershipRecord.objects.create(
+                organization=event.organization,
+                user=user,
+                full_name="Ann",
+                source=MembershipRecord.Source.TICKET,
+                kind=MembershipRecord.Kind.TEMPORARY,
+                valid_from=event.start,
+                valid_until=event.end,
+                accepted_checkboxes=acceptance.answers,
+            )
+
+        page = admin_client.get(reverse(f"admin:events_{model}_change", args=[obj.pk]))
+
+        assert page.status_code == 200
+        assert field in page.context["adminform"].readonly_fields
+        assert field not in page.context["adminform"].form.fields
 
     @pytest.mark.parametrize("owner", ["user", "event"])
     def test_a_cascade_from_the_admin_still_deletes(

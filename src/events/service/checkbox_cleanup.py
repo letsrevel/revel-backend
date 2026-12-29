@@ -1,7 +1,8 @@
 """Delete the checkbox answers of abandoned checkouts, with their PENDING tickets (#2071).
 
-Call ``acceptance_ids`` before the ticket delete and ``delete_orphaned_acceptances`` after it, in the same
-transaction. Neither takes a lock before the ticket delete, so the lock order of the caller stays.
+Use ``delete_abandoned_tickets``. A caller that deletes the tickets in another way calls ``acceptance_ids``
+before the delete and ``delete_orphaned_acceptances`` after it, in the same transaction. Neither takes a lock
+before the ticket delete, so the lock order of the caller stays.
 """
 
 import typing as t
@@ -16,6 +17,17 @@ def acceptance_ids(tickets: QuerySet[Ticket]) -> set[UUID]:
     """The answer rows that the tickets point at (one query)."""
     rows = tickets.filter(checkbox_acceptance__isnull=False).values_list("checkbox_acceptance_id", flat=True)
     return set(rows)
+
+
+def delete_abandoned_tickets(tickets: QuerySet[Ticket]) -> None:
+    """Delete the PENDING tickets of abandoned checkouts, and their answers.
+
+    Args:
+        tickets: The tickets to delete, under the locks of the caller.
+    """
+    answer_ids = acceptance_ids(tickets)
+    tickets.delete()
+    delete_orphaned_acceptances(answer_ids)
 
 
 def delete_orphaned_acceptances(ids: t.Collection[UUID | None]) -> None:

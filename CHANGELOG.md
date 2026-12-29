@@ -25,6 +25,7 @@ Release authors: a release that the previous release's code cannot run against n
   - OAuth apps cannot read the answers.
   - A "yes" in the Telegram bot gets a link to the event page when the event has a required checkbox.
   - A ticket tier with a required checkbox is not listed on other platforms.
+  - An event with a required checkbox cannot be on sale on other platforms, and a live sale there stops.
   - The buyer's data export has the answers.
 
 ### Changed

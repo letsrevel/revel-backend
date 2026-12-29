@@ -1217,8 +1217,8 @@ runs in the same transaction:
    safety net.
 4. Walk every relation to `RevelUser` (`get_candidate_relations_to_delete`, so hidden M2M through rows
    too) and give each the outcome of `user.delete()`: CASCADE rows deleted, SET_NULL columns nulled,
-   PROTECT rows refuse. The exceptions are the kept tickets, passes and their payments, and
-   `NotificationPreference` (kept and **not** silenced: the event-cancel audience skips silenced accounts,
+   PROTECT rows refuse. The exceptions are the kept tickets, passes and their payments, the
+   checkbox answers (`CheckboxAcceptance`) behind a kept ticket or pass, and `NotificationPreference` (kept and **not** silenced: the event-cancel audience skips silenced accounts,
    and the dispatcher already drops every type but the five cancellation and refund emails). Tickets go first because of the `RESTRICT`. If a kept row
    is gone afterwards, the task raises and the transaction rolls back.
 5. Anonymise the row: placeholder `username`/`email` (`erased-<id>@erased.invalid`), names, phone, bio,

@@ -284,6 +284,32 @@ def test_rsvp_confirmation_stores_the_boxes_of_the_request(
     assert _stored(row) == [(None, RULES, True, True), (None, PHOTOS, False, False)]
 
 
+@pytest.mark.parametrize("kind", ["ticket", "rsvp"])
+def test_box_added_after_a_request_without_boxes_does_not_block(
+    guest_event_with_tickets: Event,
+    guest_event: Event,
+    capture: t.Any,
+    ticket_mail: mock.Mock,
+    rsvp_mail: mock.Mock,
+    kind: str,
+) -> None:
+    """Nothing was asked at the request: that is an answer too, and not a token from before the checkboxes."""
+    if kind == "ticket":
+        event, mail = guest_event_with_tickets, ticket_mail
+        response = _checkout(event, [_group(_tier(event, boxes=[]), [])], [], capture)
+    else:
+        event, mail = guest_event, rsvp_mail
+        response = _rsvp(event.pk, "yes", [], capture)
+    assert response.status_code == 200, response.content
+    _set_boxes(event, [_box(NEW)])
+
+    confirmed = _confirm(mail.call_args[0][1])
+
+    assert confirmed.status_code == 200, confirmed.content
+    assert (Ticket if kind == "ticket" else EventRSVP).objects.filter(event=event).count() == 1
+    assert not CheckboxAcceptance.objects.exists()
+
+
 def test_edit_right_after_the_signal_does_not_change_what_is_stored(
     event: Event, capture: t.Any, ticket_mail: mock.Mock
 ) -> None:

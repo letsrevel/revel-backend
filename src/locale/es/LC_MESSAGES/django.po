@@ -9936,3 +9936,6 @@ msgstr "Las casillas han cambiado. Vuelve a cargar la página y revísalas."
 
 msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
 msgstr "No publicada: esta entrada tiene una casilla obligatoria que solo se puede responder en Revel."
+
+msgid "Events with a required checkbox cannot be listed externally."
+msgstr "Los eventos con una casilla obligatoria no pueden publicarse externamente."

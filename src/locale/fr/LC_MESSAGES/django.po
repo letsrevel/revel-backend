@@ -10032,3 +10032,6 @@ msgstr "Les cases à cocher ont changé. Veuillez recharger la page et les véri
 
 msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
 msgstr "Non publié : ce billet a une case à cocher obligatoire, à laquelle on ne peut répondre que sur Revel."
+
+msgid "Events with a required checkbox cannot be listed externally."
+msgstr "Les événements avec une case à cocher obligatoire ne peuvent pas être publiés en externe."

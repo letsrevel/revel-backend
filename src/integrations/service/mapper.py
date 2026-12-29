@@ -64,6 +64,11 @@ class MappedEvent:
     has_listable: bool
 
 
+def has_required_checkbox(obj: Event | TicketTier) -> bool:
+    """Whether the event or tier has a required checkbox (#2071). A sale outside asks none."""
+    return any(box["required"] for box in obj.checkboxes)
+
+
 def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
     """Why an event that is no draft is not open to everybody, so an outside platform cannot sell it."""
     if event.event_type != Event.EventType.PUBLIC:
@@ -75,6 +80,11 @@ def _access_block(event: Event, screened: bool | None) -> EventNotEligible | Non
     if event.visibility not in Event.Visibility.publicly_accessible():
         return EventNotEligible(
             IntegrationErrorCode.EVENT_HIDDEN, _("Only public or unlisted events can be listed externally.")
+        )
+    if has_required_checkbox(event):
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_REQUIRED_CHECKBOX,
+            _("Events with a required checkbox cannot be listed externally."),
         )
     if screened is None:
         screened = (
@@ -214,8 +224,7 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
         return IntegrationErrorCode.TIER_VARIABLE_PRICE, _("Pay-what-you-can tiers cannot be listed externally.")
     # Precedence when several reasons match (first wins): variable price, restricted to membership
     # tiers (tier_members_only), grants a day membership (tier_grants_membership), a required checkbox
-    # (tier_required_checkbox), non-public
-    # purchasable_by (tier_purchase_restricted), then seated / offline / capacity.
+    # (tier_required_checkbox), non-public purchasable_by (tier_purchase_restricted), then seated / offline / capacity.
     # `restricted_to_membership_tiers` is prefetched by map_event()'s queryset, so `.exists()`
     # here reuses that prefetch cache (0 queries per tier) — chaining a `.filter()` on it
     # instead would bypass the cache and reintroduce an N+1 across tiers.
@@ -226,8 +235,8 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
         return IntegrationErrorCode.TIER_GRANTS_MEMBERSHIP, _(
             "Not listed: this tier grants a day membership, which can only be issued through Revel."
         )
-    # A sale on the external platform asks no checkbox, so nobody would give the required answer (#2071).
-    if any(box["required"] for box in [*event.checkboxes, *tier.checkboxes]):
+    # Nobody would give the required answer. The event counts too: a draft has no ``_access_block``.
+    if has_required_checkbox(event) or has_required_checkbox(tier):
         return IntegrationErrorCode.TIER_REQUIRED_CHECKBOX, _(
             "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
         )

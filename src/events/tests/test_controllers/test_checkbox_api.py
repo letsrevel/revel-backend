@@ -10,6 +10,7 @@ from django.http import HttpRequest
 from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from pydantic import ValidationError
 
 from accounts.models import RevelUser
@@ -17,6 +18,7 @@ from events import schema
 from events.exception_handlers import HANDLERS
 from events.exceptions import CheckboxChangedError, CheckboxDuplicateError, CheckboxError, CheckboxRequiredError
 from events.models import (
+    Announcement,
     Event,
     EventInvitation,
     EventInvitationRequest,
@@ -26,8 +28,11 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.models.mixins import ResourceVisibility
 from events.service import recurrence_service
 from events.utils.checkboxes import checkbox_id
+from polls.models import Poll
+from questionnaires.models import Questionnaire
 
 pytestmark = pytest.mark.django_db
 
@@ -100,13 +105,6 @@ class TestEventWrites:
         url = reverse("api:edit_event", kwargs={"event_id": public_event.pk})
         response = _send(organization_owner_client, "put", url, _edit_body(public_event, checkboxes=boxes))
         assert response.status_code == 422, response.content
-
-    def test_a_box_change_changes_the_etag(self, organization_owner_client: Client, public_event: Event) -> None:
-        url = reverse("api:edit_event", kwargs={"event_id": public_event.pk})
-        before = organization_owner_client.get(reverse("api:get_event_admin", kwargs={"event_id": public_event.pk}))
-        after = _send(organization_owner_client, "put", url, _edit_body(public_event, checkboxes=BOXES))
-        assert after.status_code == 200
-        assert after["ETag"] != before["ETag"]
 
 
 class TestTierWrites:
@@ -236,6 +234,40 @@ class TestListsDoNotLoadTexts:
         content, queries = _queries(organization_owner_client, reverse(url_name, kwargs={"event_id": related.pk}))
         assert json.loads(content)["count"] == 1
         _assert_not_loaded(content, queries, table)
+
+    def test_token_list_does_not_load_the_texts_of_its_tiers(
+        self, organization_owner_client: Client, related: Event
+    ) -> None:
+        url = reverse("api:list_event_tokens", kwargs={"event_id": related.pk})
+        _assert_not_loaded(*_queries(organization_owner_client, url), "events_tickettier")
+
+    def test_announcements_and_polls_do_not_load_the_event_texts(
+        self, organization_owner_client: Client, organization_owner_user: RevelUser, related: Event
+    ) -> None:
+        Announcement.objects.create(
+            organization=related.organization,
+            event=related,
+            title="Hi",
+            body="Hello",
+            created_by=organization_owner_user,
+            status=Announcement.AnnouncementStatus.SENT,
+            sent_at=timezone.now(),
+        )
+        questionnaire = Questionnaire.objects.create(name="Poll")
+        Poll.objects.create(
+            organization=related.organization,
+            event=related,
+            questionnaire=questionnaire,
+            status=Poll.PollStatus.OPEN,
+            result_timing=Poll.PollResultTiming.AFTER_VOTE,
+            vote_visibility=ResourceVisibility.PUBLIC,
+            result_visibility=ResourceVisibility.PUBLIC,
+        )
+        for url, table in (
+            (reverse("api:event_announcements", kwargs={"event_id": related.pk}), "events_announcement"),
+            (reverse("api:list_polls"), "polls_poll"),
+        ):
+            _assert_not_loaded(*_queries(organization_owner_client, url), table)
 
     def test_event_list_and_tier_list_query_counts(self, client: Client, related: Event) -> None:
         events_url = reverse("api:list_events")

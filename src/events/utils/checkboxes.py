@@ -32,11 +32,6 @@ class Checkbox(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_CHECKBOX_TEXT_LENGTH)  # rendered as markdown by the frontend
     required: bool = True
 
-    @property
-    def id(self) -> UUID:
-        """``checkbox_id`` of the text. A property, not a field: the stored JSON has no id."""
-        return checkbox_id(self.text)
-
     @field_validator("text", mode="before")
     @classmethod
     def _bleach_text(cls, v: t.Any) -> t.Any:  # noqa: ANN401

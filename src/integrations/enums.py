@@ -48,5 +48,6 @@ class IntegrationErrorCode(StrEnum):
     EVENT_CLOSED = "event_closed"
     EVENT_CANCELLED = "event_cancelled"
     EVENT_QUESTIONNAIRE = "event_questionnaire"
+    EVENT_REQUIRED_CHECKBOX = "event_required_checkbox"
     SALE_STOPPED = "sale_stopped"
     SALE_STOP_FAILED = "sale_stop_failed"

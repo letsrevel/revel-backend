@@ -466,10 +466,9 @@ def _cleanup_expired_batch(payment: Payment) -> None:
     # Clean up the pending tickets and payments in this batch. Non-PENDING
     # tickets (e.g. CANCELLED audit rows, past-event ACTIVE tickets) survive.
     Payment.objects.filter(pk__in=payment_ids).delete()
-    abandoned = Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING)
-    answer_ids = checkbox_cleanup.acceptance_ids(abandoned)
-    abandoned.delete()
-    checkbox_cleanup.delete_orphaned_acceptances(answer_ids)
+    checkbox_cleanup.delete_abandoned_tickets(
+        Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING)
+    )
 
 
 def resume_pending_checkout(
@@ -644,10 +643,9 @@ def cancel_pending_checkout(
     # Delete the pending tickets and payments in this batch. Non-PENDING tickets
     # (e.g. CANCELLED audit rows, past-event ACTIVE tickets) survive.
     Payment.objects.filter(pk__in=payment_ids).delete()
-    abandoned = Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING)
-    answer_ids = checkbox_cleanup.acceptance_ids(abandoned)
-    abandoned.delete()
-    checkbox_cleanup.delete_orphaned_acceptances(answer_ids)
+    checkbox_cleanup.delete_abandoned_tickets(
+        Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING)
+    )
 
     for event_id in event_ids:
         enqueue_waitlist_processing(event_id)

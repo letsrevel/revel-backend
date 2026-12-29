@@ -29,7 +29,9 @@ The client sends `checkboxes: [{id, accepted}]`: the event boxes on the request,
 | An optional box with `accepted: false` | Stored as not accepted |
 | An optional box that is not sent | Passes, and nothing is stored: nothing says that the buyer saw it |
 
-The error body has the ids concerned. The check runs on the locked event and tier rows, before anything is written. The stored text and `required` come from these rows, never from the request.
+The error body has the ids concerned. The stored text and `required` come from the database rows, never from the request.
+
+The check runs on the locked event and tier rows, before anything is written. The guest RSVP request is the exception: it writes no RSVP yet, so it checks the event as read, without a lock. The confirmation stores what this request showed.
 
 ## Stored answers
 
@@ -53,8 +55,8 @@ The error body has the ids concerned. The check runs on the locked event and tie
 | A repeated "yes" with an account, for example a note edit | Passes without answers when the newest stored answers accept every box that is required now |
 | "Yes" after a "no" | Asked again |
 | Telegram bot | It cannot show the boxes. A "yes" to an event with a required box gets a link to the event page |
-| Box office, comps, RSVPs by staff | Not asked: staff cannot tick for somebody |
-| Listings on other platforms | A tier with a required box, or on an event with one, is not listed |
+| Box office sales and comps, RSVPs by staff | Not asked: staff cannot tick for somebody. A free ticket that an invitee checks out is asked |
+| Listings on other platforms | See [Listings on other platforms](#listings-on-other-platforms) |
 
 ### Guests
 
@@ -69,6 +71,14 @@ A cart without a Stripe payment, and every guest RSVP, waits for a click in an e
 
 A paid online cart of a guest has no email step. Its answers are stored at once.
 
+### Listings on other platforms
+
+A sale on another platform asks no checkbox (ADR-0017). Only required boxes matter.
+
+- **A required box on the event** blocks the whole event, like an admission questionnaire. Push, publish and resume answer 400 `event_required_checkbox`, and a live sale stops, also with auto-sync off. A draft event is the exception: it never stops a sale that runs outside.
+- **A required box on a tier** keeps that tier off the listing (`tier_required_checkbox`). A resume does not show its class again.
+- **Limit:** a required box that is added to a tier that is already listed counts from the next push, as for the other tier rules. With auto-sync off, the organizer must push.
+
 ## Lifetime
 
 | Event | Answers |
@@ -76,7 +86,7 @@ A paid online cart of a guest has no email step. Its answers are stored at once.
 | Cancel, refund, a change from "yes" to "no" | Stay |
 | Abandoned checkout | Deleted with the PENDING tickets (`checkbox_cleanup`), when no other ticket points at the row |
 | A box edited or removed, a tier deleted | No change |
-| The event or the RSVP deleted | Deleted |
+| The event or the RSVP deleted | Deleted. The answers of a series pass stay with the pass, also the entries of a deleted event |
 | The account deleted | Deleted, except the rows behind tickets and passes that stay (see the engineering notes, "Account erasure") |
 
 The data export of the buyer has the answers. A ticket that grants a day membership also puts a copy into the member register, see [Member Register](member-register.md#day-memberships).
