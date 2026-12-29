@@ -778,16 +778,12 @@ class Event(
         hides everyone from non-privileged viewers, turning it on reveals nobody
         who has not opted in.
         """
-        from .rsvp import EventRSVP
-        from .ticket import Ticket
+        from events.utils.attendance import attending_user_ids  # it imports the models
 
         # Use .all() to leverage prefetched data when available (from with_organization())
         is_staff_member = any(m.id == viewer.id for m in self.organization.staff_members.all())
         if viewer.is_superuser or viewer.is_staff or self.organization.owner_id == viewer.id or is_staff_member:
-            return RevelUser.objects.filter(
-                Q(tickets__event=self, tickets__status__in=Ticket.ATTENDING_STATUSES)
-                | Q(rsvps__event=self, rsvps__status=EventRSVP.RsvpStatus.YES)
-            ).distinct()
+            return RevelUser.objects.filter(id__in=attending_user_ids(self.pk))
         if not self.can_user_see_attendee_list(viewer):
             return RevelUser.objects.none()
         return RevelUser.objects.filter(

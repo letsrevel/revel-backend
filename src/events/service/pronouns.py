@@ -1,11 +1,12 @@
 """Pronoun distribution aggregation for events."""
 
-from django.db.models import Count, OuterRef, Q
+from django.db.models import Count, OuterRef
 
 from accounts.models import RevelUser
-from events.models import Event, EventRSVP, Ticket
+from events.models import Event
 from events.schema import EventPronounDistributionSchema, PronounCountSchema
 from events.service.holder_visibility import known_holder_q
+from events.utils.attendance import attending_user_ids
 
 
 def get_event_pronoun_distribution(event: Event, viewer: RevelUser) -> EventPronounDistributionSchema:
@@ -40,26 +41,13 @@ def get_event_pronoun_distribution(event: Event, viewer: RevelUser) -> EventPron
             total_attendees=None,
         )
 
-    ticket_filter = Q(
-        tickets__event=event,
-        tickets__status__in=Ticket.ATTENDING_STATUSES,
-    )
-
-    rsvp_filter = Q(rsvps__event=event, rsvps__status=EventRSVP.RsvpStatus.YES)
-
-    # Get distinct attendee IDs first, then aggregate
-    # Note: .distinct() before .values().annotate() doesn't work as expected
-    # because GROUP BY ignores the DISTINCT. We need to filter by IDs instead.
     # Accounts whose only link to the organization is staff-originated are left out.
-    attendee_ids = (
-        RevelUser.objects.filter(ticket_filter | rsvp_filter)
-        .filter(known_holder_q(event.organization_id, OuterRef("pk")))
-        .distinct()
-        .values_list("id", flat=True)
-    )
-
     attendee_qs = (
-        RevelUser.objects.filter(id__in=attendee_ids).values("pronouns").annotate(count=Count("id")).order_by("-count")
+        RevelUser.objects.filter(id__in=attending_user_ids(event.pk))
+        .filter(known_holder_q(event.organization_id, OuterRef("pk")))
+        .values("pronouns")
+        .annotate(count=Count("id"))
+        .order_by("-count")
     )
 
     distribution: list[PronounCountSchema] = []

@@ -23,7 +23,8 @@ from common.keys import decode_jwt, verification_keys
 from common.models import SiteSettings
 from common.tasks import send_email
 from common.utils import on_commit_independent, render_plain_text
-from events.models import AttendeeVisibilityFlag, Event, EventRSVP, Organization, Ticket
+from events.models import AttendeeVisibilityFlag, Event, EventInvitation, EventRSVP, Organization, Ticket
+from events.utils.attendance import attending_user_ids
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.service.org_sender import SENDER_ORG_FIELDS, is_white_label_tenant, org_from_address, org_reply_to
 
@@ -161,16 +162,13 @@ def build_attendee_visibility_flags(event_id: str) -> None:
         context = VisibilityContext.for_event(event, owner_id, staff_ids)
 
         # Users attending the event (for visibility purposes)
+        attendee_ids = attending_user_ids(event.pk)
         # Prefetch general_preferences to avoid N+1 when accessing target.general_preferences
-        attendees_q = Q(
-            tickets__event=event,
-            tickets__status__in=Ticket.ATTENDING_STATUSES,
-        ) | Q(rsvps__event=event, rsvps__status=EventRSVP.RsvpStatus.YES)
+        attendees = list(RevelUser.objects.filter(id__in=attendee_ids).select_related("general_preferences"))
 
-        attendees = list(RevelUser.objects.filter(attendees_q).select_related("general_preferences").distinct())
-
-        # Users invited or attending = potential viewers
-        viewers = list(RevelUser.objects.filter(Q(invitations__event=event) | attendees_q).distinct())
+        # Users invited or attending = potential viewers. One UNION: an OR of two IN scans every user.
+        invited_ids = EventInvitation.objects.filter(event=event).order_by().values_list("user_id", flat=True)
+        viewers = list(RevelUser.objects.filter(id__in=attendee_ids.union(invited_ids)))
 
         flags = []
 
