@@ -52,22 +52,26 @@ the whole suite on one runner and use 2 workers (`-n 2`). Their workers live lon
 measured 3 workers there. Do not use `-n auto`: its result depends on whether `psutil` is
 installed.
 
-Measurements on 2026-12-29 (GitHub `ubuntu-24.04` runner, 4 vCPUs, 16 GB, 8 shards). Times are in
-seconds, summed over the 8 shards unless the column says otherwise:
+Measurements on 2026-12-29 (GitHub `ubuntu-24.04` runner, 4 vCPUs, 16 GB, 8 shards). Each pair
+ran the same code and the same 26539 tests at about the same time. Times are in seconds, as
+"2 workers / 3 workers":
 
-| Workers | Runs | Slowest shard | Startup | Test execution | Lowest available memory |
-|---|---|---|---|---|---|
-| 2 | 4 | 492–560 | 894–1038 | 2268–2752 | not measured |
-| 3 | 2 | 429–479 | 1003–1146 | 1818–2011 | 44% |
-| 4 | 2 | 535–544 | 1396–1433 | 1815–1851 | 33% |
+| Pair | Slowest shard step | Sum of shard steps | Workflow wall time |
+|---|---|---|---|
+| 1 | 525 / 487 | 3173 / 3378 | 679 / 619 |
+| 2 | 503 / 437 | 3244 / 2921 | 1189 / 702 |
+| 3 | 543 / 447 | 3328 / 2728 | 665 / 580 |
+| Median | 525 / 447 | 3244 / 2921 | 679 / 619 |
 
-"Startup" is the time before the first test: each worker collects the tests and creates its own
-database. With 4 workers, the longer startup removes most of the gain: the slowest shard is not
-faster than with 2 workers. Postgres had 12 connections or fewer (limit: 100).
-
-The gain from 3 workers is small and not reliable. A later run with 3 workers and fewer tests
-(26539, not 26844) took 557 s for its slowest shard, which is in the range of the runs with 2
-workers. Runner speed changes from run to run.
+- The slowest shard was faster with 3 workers in all 3 pairs (7%, 13% and 18%).
+- The wall time gain is about 7% to 9%. In pair 2, one job of the 2-worker run stalled for 594 s in
+  the checkout step. With the stall in the data the median gain is 9%, and without it about 7%.
+- Runner speed changes a lot from run to run. An earlier run with 3 workers, not paired, took 557 s
+  for its slowest shard, which is in the range of 2 workers.
+- 4 workers gave no gain for the slowest shard: each worker collects the tests and creates its own
+  database, and that startup time removes most of the faster execution (2 runs, not paired).
+- The lowest available memory was 44% with 3 workers and 33% with 4. Postgres had 12 connections
+  or fewer (limit: 100).
 
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`
