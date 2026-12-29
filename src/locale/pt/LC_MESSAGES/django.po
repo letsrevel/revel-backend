@@ -9691,3 +9691,15 @@ msgstr "Não foi possível parar a venda. Os bilhetes continuam à venda na plat
 
 msgid "Ticket sales on the platform are stopped."
 msgstr "A venda de bilhetes na plataforma está parada."
+
+msgid "A checkbox was sent more than once."
+msgstr "Uma caixa de seleção foi enviada mais de uma vez."
+
+msgid "Checkbox Answers"
+msgstr "Respostas às caixas de seleção"
+
+msgid "Please accept all required checkboxes."
+msgstr "Aceita todas as caixas de seleção obrigatórias."
+
+msgid "The checkboxes have changed. Please load the page again and check them."
+msgstr "As caixas de seleção mudaram. Carrega a página novamente e verifica-as."

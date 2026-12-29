@@ -85,6 +85,7 @@ class EventPublicGuestController(EventPublicBaseController):
             payload.last_name,
             note=payload.note,
             event_token=self.get_event_token(),
+            checkbox_answers=payload.checkboxes,
         )
 
     @route.post(
@@ -157,6 +158,7 @@ class EventPublicGuestController(EventPublicBaseController):
                 pwyc_amount=g.pwyc_amount,
                 price_category_id=g.price_category_id,
                 accessible_required=g.accessible_required,
+                checkboxes=g.checkboxes,
             )
             for g in payload.items
         ]
@@ -174,6 +176,7 @@ class EventPublicGuestController(EventPublicBaseController):
             guest_session=self._resolve_guest_session(),
             event_token=self.get_event_token(),
             attribution=payload.attribution,
+            checkbox_answers=payload.checkboxes,
         )
 
     @route.post(

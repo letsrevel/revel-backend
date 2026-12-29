@@ -16,6 +16,7 @@ from events.schema.checkbox import CheckboxAnswerInput
 
 if t.TYPE_CHECKING:
     from events.service.attendee_vat_service import BuyerVATContext
+    from events.service.checkbox_service import ConfirmedAnswers
 
 
 @dataclasses.dataclass
@@ -206,6 +207,7 @@ class BatchTicketContext:
         attribution: TicketAttribution | None = None,
         unconfirmed_guest: bool = False,
         checkbox_answers: list[CheckboxAnswerInput] | None = None,
+        confirmed_answers: "ConfirmedAnswers | None" = None,
     ) -> None:
         """Initialize the batch ticket service.
 
@@ -236,6 +238,8 @@ class BatchTicketContext:
                 an ONLINE paid one.
             checkbox_answers: The buyer's answers to the boxes of the event (#2071). The answers to the boxes
                 of a tier are on its ``CartGroup``.
+            confirmed_answers: Answers of all boxes, checked at an earlier request (guest confirmation). They
+                are stored as they are: the current boxes are not checked, and the answers above are not read.
 
         Raises:
             TypeError: If ``user`` is missing, or if ``tier``/``groups`` aren't
@@ -268,6 +272,7 @@ class BatchTicketContext:
         self.attribution = attribution
         self.unconfirmed_guest = unconfirmed_guest
         self.checkbox_answers = checkbox_answers or []
+        self.confirmed_answers = confirmed_answers
         # Set by create_batch before it writes the tickets; stays None for a box office sale.
         self.checkbox_acceptance: CheckboxAcceptance | None = None
         self._reserve_buyer_vat: "BuyerVATContext | None" = None

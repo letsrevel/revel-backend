@@ -50,6 +50,14 @@ class AnsweredList:
     scopes: t.Sequence[CheckboxScope]
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ConfirmedAnswers:
+    """Answers that an earlier request checked. They are stored as they are, without a new check."""
+
+    entries: list[CheckboxAnswer]
+    answered_at: datetime
+
+
 def check_answers(lists: t.Sequence[AnsweredList]) -> list[CheckboxAnswer]:
     """Check the answers of one purchase or RSVP against the current boxes, and build the entries to store.
 

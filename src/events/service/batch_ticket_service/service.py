@@ -238,7 +238,9 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         all_lines = [line for rg in resolved for line in rg.pricing.lines]
         return buyer_reduced_price and bool(all_lines) and all(line.unit_price <= 0 for line in all_lines)
 
-    def _assert_guest_cart_is_paid_online(self, payment_method: str, reroutes_to_free: bool) -> None:
+    def _assert_guest_cart_is_paid_online(
+        self, payment_method: str, reroutes_to_free: bool, checkbox_answers: list[CheckboxAnswer]
+    ) -> None:
         """An unconfirmed guest (#1430) may only reach a genuinely paid ONLINE cart, where Stripe vouches for them.
 
         Anything else (a zero-total reroute, or a tier flipped to a non-online method since the caller
@@ -247,12 +249,13 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         Args:
             payment_method: The cart's (uniform, locked) payment method.
             reroutes_to_free: Whether the buyer's input zeroed an ONLINE cart.
+            checkbox_answers: The checked entries, which the signal carries to the email (#2071).
 
         Raises:
             GuestEmailConfirmationRequired: The cart is not a paid ONLINE one.
         """
         if self.unconfirmed_guest and (reroutes_to_free or payment_method != TicketTier.PaymentMethod.ONLINE):
-            raise GuestEmailConfirmationRequired
+            raise GuestEmailConfirmationRequired(checkbox_answers)
 
     def _dispatch_checkout(
         self,
@@ -386,7 +389,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             UserIsIneligibleError: If a tier is gated to membership tiers the buyer
                 does not hold.
             CheckboxError: A required checkbox of the event or of a tier is not accepted, or an answer does
-                not fit the current boxes (nothing is written).
+                not fit the current boxes (nothing is written). Not raised with ``confirmed_answers``.
             CountryComplianceError: If the cart costs anything and the organizer's
                 country blocks paid ticketing.
             GuestEmailConfirmationRequired: ``unconfirmed_guest`` is set and the cart is not a
@@ -475,7 +478,9 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
 
         # The checkboxes of the event and the tiers, on the locked rows (#2071): before any price, discount or
         # waiver effect, before any ticket, and before an unconfirmed guest is sent to the email.
-        checkbox_answers = self._check_checkboxes(locked_groups)
+        # A guest confirmation stores what was checked at the request, and does not check the current boxes.
+        confirmed = self.confirmed_answers
+        checkbox_answers = self._check_checkboxes(locked_groups) if confirmed is None else confirmed.entries
 
         # Complimentary ticket (#1961): decided under the locks above, before pricing. The waiver wins over every
         # price input, so the discount code is dropped for this request: nothing is discounted, no minimum is
@@ -548,10 +553,12 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         reroutes_to_free = self._reroutes_to_free(locked_payment_method, resolved)
         # Raised HERE: still inside this atomic block, so the seat/lock writes above roll back, and before
         # apply_discount / claim_waitlist_offer_if_any below so an unconfirmed attempt consumes neither.
-        self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free)
+        self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free, checkbox_answers)
 
         # One row of answers per purchase, before the tickets that point at it (#2071).
-        self.checkbox_acceptance = checkbox_service.record_acceptance(self.user, checkbox_answers, event=self.event)
+        self.checkbox_acceptance = checkbox_service.record_acceptance(
+            self.user, checkbox_answers, event=self.event, answered_at=confirmed.answered_at if confirmed else None
+        )
 
         # A comp takes the free path on every payment method: ACTIVE, every line 0.00, no Payment row, no Stripe.
         result = self._dispatch_checkout(

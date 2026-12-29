@@ -415,7 +415,7 @@ def test_waitlist_offer_is_asked_and_kept_on_refusal(event: Event, buyer: RevelU
 
 
 def test_unconfirmed_guest_without_answers_is_refused_before_the_email(event: Event, buyer: RevelUser) -> None:
-    """The guest checkout sends no answers yet: a required box refuses, before the confirmation email."""
+    """A required box refuses an unconfirmed guest, before the signal that sends the confirmation email."""
     tier = _tier(event)
     with pytest.raises(CheckboxRequiredError):
         _buy(event, buyer, [tier], event_answers=[], tier_answers=[], unconfirmed_guest=True)

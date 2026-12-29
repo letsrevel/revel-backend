@@ -11,6 +11,7 @@ if t.TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
     from events.models import Organization
+    from events.models.checkbox import CheckboxAnswer
 
 
 class InvalidResourceStateError(DjangoValidationError):
@@ -23,6 +24,11 @@ class GuestEmailConfirmationRequired(Exception):
     Raised inside the checkout's atomic block, so every write the attempt made rolls back. Internal: the guest
     checkout turns it into the ordinary "check your email" response; it never reaches a client.
     """
+
+    def __init__(self, checkbox_answers: list["CheckboxAnswer"]) -> None:
+        """Carry the checkbox entries (#2071), checked under the row locks, for the confirmation token."""
+        self.checkbox_answers = checkbox_answers
+        super().__init__()
 
 
 class AlreadyMemberError(Exception):

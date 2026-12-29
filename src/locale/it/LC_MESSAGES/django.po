@@ -9975,3 +9975,15 @@ msgstr "Non è stato possibile interrompere la vendita. I biglietti sono ancora 
 
 msgid "Ticket sales on the platform are stopped."
 msgstr "La vendita dei biglietti sulla piattaforma è interrotta."
+
+msgid "A checkbox was sent more than once."
+msgstr "Una casella è stata inviata più di una volta."
+
+msgid "Checkbox Answers"
+msgstr "Risposte alle caselle"
+
+msgid "Please accept all required checkboxes."
+msgstr "Accetta tutte le caselle obbligatorie."
+
+msgid "The checkboxes have changed. Please load the page again and check them."
+msgstr "Le caselle sono cambiate. Ricarica la pagina e controllale."

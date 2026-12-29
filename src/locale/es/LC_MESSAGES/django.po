@@ -9921,3 +9921,15 @@ msgstr "No se pudo detener la venta. Las entradas siguen a la venta en la plataf
 
 msgid "Ticket sales on the platform are stopped."
 msgstr "La venta de entradas en la plataforma está detenida."
+
+msgid "A checkbox was sent more than once."
+msgstr "Una casilla se envió más de una vez."
+
+msgid "Checkbox Answers"
+msgstr "Respuestas a las casillas"
+
+msgid "Please accept all required checkboxes."
+msgstr "Acepta todas las casillas obligatorias."
+
+msgid "The checkboxes have changed. Please load the page again and check them."
+msgstr "Las casillas han cambiado. Vuelve a cargar la página y revísalas."
