@@ -13,6 +13,12 @@ inputs:
       Needed by jobs that run the test suite; i18n tests assert translated
       strings.
     default: "false"
+  test-database-template:
+    description: >
+      Apply all migrations to the empty `revel` database once and set
+      TEST_DB_TEMPLATE, so each pytest worker copies it instead of running
+      the migrations itself (src/conftest.py). Needs the postgres service.
+    default: "false"
 
 runs:
   using: composite
@@ -40,8 +46,24 @@ runs:
       working-directory: src
       run: cp geo/fixtures/worldcities.mini.csv geo/data/worldcities.csv
 
-    - name: Compile translations
-      if: ${{ inputs.compile-translations == 'true' }}
+    # The two commands run side by side. `wait` returns the exit code of the
+    # migrations, so a failure stops the job.
+    - name: Compile translations and migrate the template database
+      if: ${{ inputs.compile-translations == 'true' || inputs.test-database-template == 'true' }}
       shell: bash
       working-directory: src
-      run: uv run python manage.py compilemessages
+      env:
+        COMPILE: ${{ inputs.compile-translations }}
+        TEMPLATE: ${{ inputs.test-database-template }}
+      run: |
+        if [ "$TEMPLATE" = true ]; then
+          uv run python manage.py migrate --verbosity 0 &
+          migrate_pid=$!
+        fi
+        if [ "$COMPILE" = true ]; then
+          uv run python manage.py compilemessages
+        fi
+        if [ "$TEMPLATE" = true ]; then
+          wait "$migrate_pid"
+          echo "TEST_DB_TEMPLATE=revel" >> "$GITHUB_ENV"
+        fi

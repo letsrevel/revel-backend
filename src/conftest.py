@@ -9,6 +9,7 @@ import typing as t
 from datetime import datetime, time, timedelta
 
 import pytest
+from django.db import connections
 from django.utils import timezone, translation
 from pytest import MonkeyPatch
 
@@ -23,6 +24,16 @@ os.environ.update(PUSHOVER_APP_TOKEN="", PUSHOVER_USER_KEY="", DISCORD_ADMIN_WEB
 # The test tables have no statistics, so PostgreSQL overestimates the queries with many joins and compiles them (JIT):
 # 0.5 s to read a few rows. libpq reads this variable when it connects.
 os.environ.setdefault("PGOPTIONS", "-c jit=off")
+
+
+@pytest.fixture(scope="session")
+def django_db_modify_db_settings(django_db_modify_db_settings_parallel_suffix: None) -> None:
+    """Copy each test database from the migrated database ``TEST_DB_TEMPLATE``, if it is set (CI, #2068).
+
+    Django still runs ``migrate`` on the copy, so migrations that the template does not have are applied.
+    """
+    if template := os.environ.get("TEST_DB_TEMPLATE"):
+        connections["default"].settings_dict["TEST"]["TEMPLATE"] = template
 
 
 class MockRecord:

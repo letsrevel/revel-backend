@@ -13,7 +13,7 @@ This guide covers how to write, organize, and run tests.
 | `make test-linear` | Run the full test suite sequentially (single process, useful for debugging) |
 | `make test-failed` | Re-run only previously failed tests |
 | `make test-integration` | Run only tests marked `integration` (hit real external services such as an LLM) |
-| `make store-durations` | Refresh `.test_durations`, used by `pytest-split` to balance CI shards (CI also refreshes it weekly) |
+| `make store-durations` | Refresh `.test_durations`, used by `scripts/ci_shards.py` to balance CI shards (CI also refreshes it weekly) |
 
 All of these depend on `make compilemessages`: `.mo` catalogs are not committed, and the i18n tests
 assert translated strings, so they must be compiled before pytest runs. A bare `pytest` skips that
