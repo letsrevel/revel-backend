@@ -23,11 +23,11 @@ def _pin_superuser_identity(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_bootstrap_superuser_is_verified() -> None:
-    """``bootstrap`` creates the default superuser verified (events seeding is stubbed out)."""
+    """``bootstrap`` creates the default superuser verified (event and persona seeding are stubbed out)."""
     real_call_command = call_command
 
     def fake(name: str, *args: object, **kwargs: object) -> object:
-        if name == "bootstrap_events":
+        if name in {"bootstrap_events", "bootstrap_demo_personas"}:
             return None
         return real_call_command(name, *args, **kwargs)
 
