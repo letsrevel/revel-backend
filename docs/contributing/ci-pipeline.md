@@ -62,8 +62,8 @@ seconds, summed over the 8 shards unless the column says otherwise:
 | 4 | 2 | 535–544 | 1396–1433 | 1815–1851 | 33% |
 
 "Startup" is the time before the first test: each worker collects the tests and creates its own
-database. With 4 workers, the longer startup cancels the faster execution. Postgres had 12
-connections or fewer (limit: 100).
+database. With 4 workers, the longer startup removes most of the gain: the slowest shard is not
+faster than with 2 workers. Postgres had 12 connections or fewer (limit: 100).
 
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`

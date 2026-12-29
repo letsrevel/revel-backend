@@ -158,9 +158,10 @@ jobs:
       # the 90% gate. `strategy.job-total` is the GH-provided matrix size, so
       # `--splits` always matches the number of runners.
       # 3 workers, set explicitly: `-n auto` depends on whether psutil is
-      # installed. 4 workers are not faster than 2: each worker collects the
-      # tests and creates its own database on the same 4 vCPUs. Measure before
-      # you change the count (docs/contributing/ci-pipeline.md).
+      # installed. 4 workers do not shorten the slowest shard compared with 2:
+      # each worker collects the tests and creates its own database on the same
+      # 4 vCPUs. Measure before you change the count
+      # (docs/contributing/ci-pipeline.md).
       - name: Run unit tests (shard ${{ matrix.shard }})
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
