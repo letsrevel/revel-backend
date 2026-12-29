@@ -301,8 +301,8 @@ def test_reset_events_moves_the_account_only_with_the_flag(
 ) -> None:
     """Real seeds and resets. Bootstrap and a plain reset leave Alpha connected; two resets with the flag agree.
 
-    Only the venue persona is seeded: the move touches Alpha and the venue only. The reset of all personas over the
-    rows of an earlier reset is in ``test_bootstrap_demo_personas.py``.
+    The first seed has all personas, so they are seeded next to the ``bootstrap_events`` data. The resets seed the
+    venue persona only: the move touches Alpha and the venue only.
     """
     monkeypatch.setenv("CONNECTED_TEST_STRIPE_ID", ACCOUNT)  # bootstrap_events reads the environment
 
@@ -320,11 +320,11 @@ def test_reset_events_moves_the_account_only_with_the_flag(
         assert Organization.objects.get(slug=VENUE_SLUG).pk != old_venue  # the reset seeded the venue again
 
     venue_only = [persona for persona in PERSONAS if persona.key == "venue"]
-    with patch("events.management.commands.bootstrap_demo_personas.PERSONAS", venue_only):
-        call_command("bootstrap_events")
-        call_command("bootstrap_demo_personas", stdout=StringIO())
-        assert Organization.objects.get(slug=ALPHA_SLUG).stripe_account_id == ACCOUNT
+    call_command("bootstrap_events")
+    call_command("bootstrap_demo_personas", stdout=StringIO())
+    assert Organization.objects.get(slug=ALPHA_SLUG).stripe_account_id == ACCOUNT
 
+    with patch("events.management.commands.bootstrap_demo_personas.PERSONAS", venue_only):
         reset()
         assert Organization.objects.get(stripe_account_id=ACCOUNT).slug == ALPHA_SLUG
 

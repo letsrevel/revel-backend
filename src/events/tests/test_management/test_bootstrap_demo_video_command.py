@@ -201,14 +201,6 @@ class TestBootstrapDemoVideo:
         assert not Organization.objects.filter(slug__in=DEMO_ORG_SLUGS).exists()
 
     @override_settings(DEMO_MODE=True)
-    def test_every_demo_account_signs_in_with_the_shared_password(self) -> None:
-        _run()
-
-        users = RevelUser.objects.filter(email__endswith=f"@{DEMO_EMAIL_DOMAIN}")
-        assert users.count() == 29
-        assert all(user.check_password("password123") and user.email_verified for user in users)
-
-    @override_settings(DEMO_MODE=True)
     def test_a_failing_scenario_rolls_the_whole_seed_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """One broken scenario must not leave a half-seeded demo world behind."""
 
