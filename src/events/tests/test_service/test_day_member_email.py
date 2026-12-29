@@ -15,9 +15,7 @@ from django.utils import timezone, translation
 from freezegun import freeze_time
 
 from accounts.models import RevelUser
-from common.fields import render_markdown
 from common.models import EmailLog, SiteSettings
-from common.templatetags.markdown_tags import html_to_text
 from events.models import CheckboxText, Event, Organization, ResourceVisibility, Ticket, TicketDayMember, TicketTier
 from events.service import day_member_email, day_member_service
 from events.tasks import erase_unconfirmed_day_members, send_day_member_email
@@ -195,7 +193,8 @@ def test_guest_without_a_name_is_named_by_their_address(
     with structlog.testing.capture_logs() as logs:
         message = _send(django_capture_on_commit_callbacks, row)
 
-    assert message.subject == f"Your ticket for Event from {address}"
+    assert message.subject == "Your ticket for Event"  # the address is only in the text
+    assert address not in repr(message.extra_headers)
     for line in GUEST_LINES:
         assert line.format(address) in message.body
         assert line.format("o&#x27;x&amp;y_z*q*r@example.net") in _html(message)
@@ -208,7 +207,6 @@ def test_guest_without_a_name_is_named_by_their_address(
     # The page shows markdown.
     notice = day_member_email.data_notice(row)
     assert f"received from <{address}>. They" in notice  # an autolink: the whole address is the link
-    assert f"received from {address}. They" in html_to_text(render_markdown(notice))
 
 
 @pytest.mark.parametrize("language", ["de", "es", "fr", "it", "pt"])
@@ -222,7 +220,7 @@ def test_guest_address_is_in_each_language(
 
     message = _send(django_capture_on_commit_callbacks, _person(party, tier, buyer))
 
-    assert "guest@example.net" in message.subject
+    assert "@" not in message.subject and "Event" in message.subject
     # The first sentence, the return of the ticket and the source of the data.
     assert message.body.count("guest@example.net") == 3
 

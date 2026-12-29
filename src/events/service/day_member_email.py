@@ -159,12 +159,17 @@ def contact_email_for(organization: Organization) -> str | None:
 
 
 def _buyer_name(buyer: RevelUser) -> str:
-    """Who bought the ticket, as the person sees it: the buyer's name when it is a name.
+    """The buyer's name when it is a name, else "". Never the email or the username. The subject uses only this."""
+    return safe_person_name(buyer.preferred_name) or safe_person_name(buyer.get_full_name())
 
-    A guest without one is named by their email address (owner decision). It is read at each use and never stored.
-    An account without one gives "", and an erased account has only a placeholder address.
+
+def _buyer_label(buyer: RevelUser) -> str:
+    """Who bought the ticket, for the text of the email and for the page: the name, else the address of a guest.
+
+    The address is an owner decision. It is read at each use and never stored. An account without a name gives "",
+    and an erased account has only a placeholder address.
     """
-    name = safe_person_name(buyer.preferred_name) or safe_person_name(buyer.get_full_name())
+    name = _buyer_name(buyer)
     if name or not buyer.guest or buyer.erased_at is not None:
         return name
     return buyer.email
@@ -188,7 +193,7 @@ def data_values(row: TicketDayMember) -> dict[str, str]:
     return {
         "controller": controller,
         "organizer": name,
-        "buyer": _buyer_name(row.ticket.user) or str(copy.EMAIL_UNNAMED_BUYER_INLINE),
+        "buyer": _buyer_label(row.ticket.user) or str(copy.EMAIL_UNNAMED_BUYER_INLINE),
         "record": str(copy.EMAIL_RECORD_WITH_TEXTS if row.shown_texts else copy.EMAIL_RECORD_NO_TEXTS),
     }
 
@@ -226,16 +231,16 @@ def render_person_email(row: TicketDayMember) -> Message:
     """
     event = row.ticket.event
     organization = event.organization
-    buyer = _buyer_name(row.ticket.user)
+    buyer_name = _buyer_name(row.ticket.user)
     pass_url = f"{frontend_base_url_for(organization)}/day-member-pass?token={day_member_service.make_token(row)}"
     texts = day_member_texts.shown(row)
     full = sum(map(len, texts)) <= MAX_FULL_TEXT_CHARS
     date = format_event_datetime(event.start, event)
     details = ", ".join(filter(None, [date, _place(event)]))
-    intro_values = {"buyer": buyer or str(copy.EMAIL_UNNAMED_BUYER), "details": details}
+    intro_values = {"buyer": _buyer_label(row.ticket.user) or str(copy.EMAIL_UNNAMED_BUYER), "details": details}
     data = data_values(row)
     privacy_url = _privacy_url()
-    subject = copy.EMAIL_SUBJECT if buyer else copy.EMAIL_SUBJECT_UNNAMED_BUYER
+    subject = copy.EMAIL_SUBJECT if buyer_name else copy.EMAIL_SUBJECT_UNNAMED_BUYER
     context: dict[str, t.Any] = {
         "frontend_base_url": SiteSettings.get_solo().frontend_base_url.rstrip("/"),
         "pass_url": pass_url,
@@ -271,7 +276,7 @@ def render_person_email(row: TicketDayMember) -> Message:
         "data_html": format_html(str(copy.EMAIL_DATA), privacy_url=_link(privacy_url), **data),
     }
     return Message(
-        subject=" ".join(str(subject).format(event=event.name, buyer=buyer).split()),
+        subject=" ".join(str(subject).format(event=event.name, buyer=buyer_name).split()),
         body=render_plain_text("events/emails/day_member_ticket_body.txt", context),
         html_body=render_to_string("events/emails/day_member_ticket_body.html", html_context),
     )

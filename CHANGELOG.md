@@ -33,7 +33,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A limit above 1 needs a confirmed organizer notice and a verified contact email.
   - A cart item takes `day_member: {full_name, email}`, with an account or as a guest.
   - Each person gets an email with their own QR code, PDF, wallet passes, the required checkbox texts and a delete link.
-  - The email names the buyer, and a guest without a name is named by their email address.
+  - The email names the buyer, and a guest without a name is named by their email address (not in the subject).
   - The person gets an email when their ticket or the event is cancelled, and their data is then deleted.
   - The checkout refuses a person who could not buy their own ticket (`day_member_refused`).
   - A person becomes a day member only at the check-in.

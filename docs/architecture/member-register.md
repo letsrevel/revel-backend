@@ -244,7 +244,7 @@ The row stays after a deletion, without name and email. It marks the ticket as "
 2. **One own ticket.** The buyer can hold at most one ticket without a person on the tier. Series pass tickets do not count.
 3. **Email.** The task `events.send_day_member_email` sends it when the ticket is ACTIVE. That is after the online payment, after staff confirm an offline payment, or after a guest confirms. A PENDING ticket sends nothing.
 4. **Frozen texts.** The queueing step stores the required boxes of the event and the tier. A later edit changes nothing for this person. Optional boxes are not shown and not recorded.
-   - The email and the page name the buyer. A guest without a name is named by their email address. It is read from the account each time and not stored on the row. An account without a name, or an erased account, is "the person who bought the ticket".
+   - The email and the page name the buyer. A guest without a name is named by their email address, but not in the subject. It is read from the account each time and not stored on the row. An account without a name, or an erased account, is "the person who bought the ticket".
    - The PDF, the passes and the cancellation email do not name the buyer.
 5. **Page.** The email links to `/day-member-pass?token=`. `GET /day-member-pass` shows the QR code, the data and the texts. It changes nothing, so a mail scanner can open it.
 6. **Check-in.** The check-in writes the `MembershipRecord` and removes the name and email from the row. The record has no account and nothing of the buyer.
