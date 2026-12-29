@@ -47,6 +47,8 @@ test-failed: compilemessages
 # CI refreshes it weekly (refresh-test-durations.yaml); use this for a manual
 # refresh. Staleness degrades gracefully — a test file without durations
 # counts as an average one.
+# Prefer the workflow (`gh workflow run refresh-test-durations.yaml`): here, each
+# worker runs the migrations, and its first test is charged for them.
 .PHONY: store-durations
 store-durations: compilemessages
 	uv run pytest -n auto --store-durations --clean-durations src/
