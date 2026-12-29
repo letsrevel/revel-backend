@@ -325,6 +325,35 @@ class TestAttendeeExportAttendees:
         assert len(rows) == 1
         assert rows[0][-4:] == ("newsletter", None, "spring", None)
 
+    def test_ticket_row_content(
+        self,
+        export_user: RevelUser,
+        att_event: Event,
+        active_ticket: Ticket,
+        ticket_user: RevelUser,
+    ) -> None:
+        """A ticket with no sale source and no membership: the row shows the name and the pronouns."""
+        export = _create_attendee_export(export_user, att_event)
+
+        generate_attendee_export(export.id)
+
+        wb = _load_workbook_from_export(export)
+        ws_att = wb["Attendees"]
+        rows = list(ws_att.iter_rows(min_row=2, values_only=True))
+
+        assert len(rows) == 1
+        row = rows[0]
+
+        # Name, email, pronouns
+        assert "Alice" in str(row[0])  # Name
+        assert row[1] == "ticket@example.com"  # Email
+        assert row[2] == "she/her"  # Pronouns
+        assert row[3] == "Ticket"  # Type
+        assert row[5] == "Free Tier"  # Ticket Tier
+        assert row[6] == "Active"  # Ticket Status
+        assert row[7] == "No"  # Checked In
+        assert row[9] == "Alice Ticker"  # Guest Name
+
     def test_checked_in_ticket_row(
         self,
         export_user: RevelUser,

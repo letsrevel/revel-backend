@@ -14,10 +14,7 @@ from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 
 from accounts.models import RevelUser
-from events.models import (
-    Event,
-    Organization,
-)
+from events.models import AttendeeVisibilityFlag, Event, EventRSVP, Organization
 from events.schema import EventEditSchema
 from events.schema.recurring_event import TemplateEditSchema
 from events.service.duplication import duplicate_event
@@ -190,6 +187,23 @@ class TestIsFull:
         event.attendee_count = 999
 
         assert event.is_full is False
+
+
+class TestAttendeeList:
+    """The event toggle and the choice of each attendee."""
+
+    def test_opt_in_plus_event_hide_is_hidden(
+        self, public_event: Event, nonmember_user: RevelUser, member_user: RevelUser
+    ) -> None:
+        """The event toggle hides an attendee by RSVP who agreed to be listed."""
+        EventRSVP.objects.create(user=member_user, event=public_event, status=EventRSVP.RsvpStatus.YES)
+        AttendeeVisibilityFlag.objects.create(
+            user=nonmember_user, event=public_event, target=member_user, is_visible=True
+        )
+        assert list(public_event.attendees(nonmember_user)) == [member_user]
+        public_event.visibility_settings = {"show_attendee_list": False}
+
+        assert list(public_event.attendees(nonmember_user)) == []
 
 
 class TestOccurrenceCopy:
