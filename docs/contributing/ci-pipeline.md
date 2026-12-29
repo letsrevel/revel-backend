@@ -39,20 +39,32 @@ The `make check` command runs nine checks in sequence:
 
 ### 2. Tests
 
-CI splits the unit suite into **8 shards** (`pytest-split`, balanced by the committed
-`.test_durations` file, refreshed weekly). Each shard runs
+CI splits the unit suite into **8 shards**. `scripts/ci_shards.py` gives each shard whole test
+files, balanced by the committed `.test_durations` file (refreshed weekly). A new file counts as an
+average one. Each shard runs
 `-m "not integration and not einvoice_conformance"` and uploads its coverage data. A separate
 **Combined coverage gate** job then runs `coverage combine` and
 `coverage report --fail-under=90` (branch coverage), so any drop below 90% fails the pipeline.
 No single shard enforces the threshold on its own. The gate also fails when a shard fails, is
 cancelled or is skipped.
 
+Two steps keep the startup of a shard short:
+
+- **Collection**: a shard imports only its own test files (`--ci-shard 3/8`).
+- **Database**: the setup action applies the migrations once, to the `revel` database, while the
+  translations compile. Each worker then copies that database: `TEST_DB_TEMPLATE` sets Django's
+  `TEST["TEMPLATE"]` in `src/conftest.py`. Django still runs `migrate` on the copy. Nothing is
+  cached between runs. Without the variable (local runs), each worker runs the migrations.
+
+Each shard records the tests that it ran. The **Test collection** job lists the full suite without
+the split. The coverage gate compares the two, and fails when a test did not run or ran more than once.
+
 Each shard runs 3 pytest-xdist workers (`-n 3`). The canary and duration-refresh workflows run
 the whole suite on one runner and use 2 workers (`-n 2`). Their workers live longer, and nobody
 measured 3 workers there. Do not use `-n auto`: its result depends on whether `psutil` is
 installed.
 
-Measurements on 2026-12-29 (GitHub `ubuntu-24.04` runner, 4 vCPUs, 16 GB, 8 shards). Each pair
+Measurements of the worker count on 2026-12-29, before the two startup steps above (GitHub `ubuntu-24.04` runner, 4 vCPUs, 16 GB, 8 shards). Each pair
 ran the same code and the same 26539 tests at about the same time. Times are in seconds, as
 "2 workers / 3 workers":
 

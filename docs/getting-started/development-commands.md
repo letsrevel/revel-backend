@@ -140,7 +140,7 @@ To test with real async processing, set `CELERY_TASK_ALWAYS_EAGER=False` in your
 | `make test-linear` | Run the full test suite sequentially (single process, useful for debugging) |
 | `make test-failed` | Re-run only tests that failed in the previous run |
 | `make test-integration` | Run only tests marked with `@pytest.mark.integration` |
-| `make store-durations` | Refresh `.test_durations`, which `pytest-split` uses to balance CI shards (also refreshed weekly by CI) |
+| `make store-durations` | Refresh `.test_durations`, which `scripts/ci_shards.py` uses to balance CI shards (also refreshed weekly by CI) |
 
 All test targets depend on `make compilemessages`, because the i18n tests assert translated strings.
 

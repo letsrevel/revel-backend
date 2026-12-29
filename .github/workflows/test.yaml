@@ -217,8 +217,13 @@ jobs:
         env:
           PYTHONPATH: scripts
         run: |
+          # The output lists every test: show its end only when the collection fails.
           uv run pytest -p ci_shards --collect-only -qq --ci-record collected.json \
-            -m "$UNIT_TEST_MARKERS" "$UNIT_TEST_PATH" > /dev/null
+            -m "$UNIT_TEST_MARKERS" "$UNIT_TEST_PATH" > collection.log || {
+            status=$?
+            tail -n 200 collection.log
+            exit "$status"
+          }
 
       - name: Upload the list
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
