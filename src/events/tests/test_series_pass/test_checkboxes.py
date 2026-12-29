@@ -30,7 +30,13 @@ from events.models import (
     TicketTier,
 )
 from events.schema.checkbox import CheckboxAnswerInput
-from events.service import pending_checkout, series_pass_event_checks, series_pass_service, ticket_service
+from events.service import (
+    pending_checkout,
+    series_pass_event_checks,
+    series_pass_service,
+    ticket_service,
+    ticket_tier_deletion_service,
+)
 from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.tasks.payments import cleanup_expired_payments
 from events.tasks.series_pass import materialize_series_pass_holders, reconcile_series_pass_tickets
@@ -441,6 +447,24 @@ def test_abandoned_pass_checkout_takes_its_answers(
 
     second = _purchase(series_pass, buyer)
     assert CheckboxAcceptance.objects.get().held_pass_id == second.pk
+
+
+@pytest.mark.parametrize("abandon", [_expire_task, _expire_batch, _buyer_cancels])
+def test_abandoned_pass_checkout_takes_its_answers_after_the_answered_tiers_are_deleted(
+    series_pass: SeriesPass, covered: Covered, buyer: RevelUser, abandon: t.Callable[[RevelUser], None]
+) -> None:
+    """The ticket that is left has no boxes, so only the pass leads to the answers."""
+    _pay_by(series_pass, PM.ONLINE)
+    _purchase(series_pass, buyer)
+    for _, tier in covered[:2]:
+        ticket_tier_deletion_service.delete_ticket_tier(tier)
+    assert Ticket.objects.get().checkbox_acceptance_id is None
+    assert CheckboxAcceptance.objects.count() == 1  # the pass is still PENDING
+
+    abandon(buyer)
+
+    assert not Ticket.objects.exists()
+    assert not CheckboxAcceptance.objects.exists()
 
 
 def test_pending_pass_keeps_its_answers_when_staff_delete_its_tickets(

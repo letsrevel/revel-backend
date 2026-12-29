@@ -14,9 +14,24 @@ from events.models import CheckboxAcceptance, HeldSeriesPass, Ticket
 
 
 def acceptance_ids(tickets: QuerySet[Ticket]) -> set[UUID]:
-    """The answer rows that the tickets point at (one query)."""
-    rows = tickets.filter(checkbox_acceptance__isnull=False).values_list("checkbox_acceptance_id", flat=True)
-    return set(rows)
+    """The answer rows that the tickets point at, and those of their series passes.
+
+    The pass counts too: when the tickets that point at its answers were deleted earlier, only the pass leads
+    to them. One query, and one more when there are pass tickets.
+    """
+    rows = tickets.filter(Q(checkbox_acceptance__isnull=False) | Q(held_pass__isnull=False)).values_list(
+        "checkbox_acceptance_id", "held_pass_id"
+    )
+    ids: set[UUID] = set()
+    pass_ids: set[UUID] = set()
+    for answer_id, pass_id in rows:
+        if answer_id:
+            ids.add(answer_id)
+        if pass_id:
+            pass_ids.add(pass_id)
+    if pass_ids:
+        ids.update(CheckboxAcceptance.objects.filter(held_pass__in=pass_ids).values_list("pk", flat=True))
+    return ids
 
 
 def delete_abandoned_tickets(tickets: QuerySet[Ticket]) -> None:
