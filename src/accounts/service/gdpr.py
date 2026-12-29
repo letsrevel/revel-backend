@@ -610,6 +610,8 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "payments": ExportRule(include=True),
     "rsvps": ExportRule(include=True),
     "checkbox_acceptances": ExportRule(include=True, exclude_fields=("user",)),
+    # The organizer notices that the user confirmed for a ticket tier (#2072).
+    "day_member_notice_confirmations": ExportRule(include=True, exclude_fields=("user",)),
     "invitations": ExportRule(include=True),
     "event_questionnaire_submissions": ExportRule(include=True),
     "event_bookmarks": ExportRule(include=True),
