@@ -9,8 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.38.1] - 2026-12-29
+
 ### Fixed
 
+- Event notifications and attendee lists of large events need much less database time (#2052, #2053).
+  - The queries multiplied rows when an event had many tickets, RSVPs and invitations.
+  - The people in the results do not change.
 - The `migrate` command needs about 3 GB less memory (#2057).
   - On an empty database, the measured peak went down from 4.0 GB to 1.2 GB.
 
