@@ -191,6 +191,88 @@ class TestShouldSendDigestNow:
         # Assert - Should be false (not Monday)
         assert result is False
 
+    @patch("notifications.service.digest.timezone")
+    def test_hourly_digest_ignores_send_time(
+        self,
+        mock_timezone: MagicMock,
+        regular_user: RevelUser,
+    ) -> None:
+        """Hourly digests fire on every sweep regardless of digest_send_time."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.HOURLY
+        prefs.digest_send_time = time(9, 0)
+        prefs.save()
+
+        base = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        for hour in range(24):
+            mock_now = base + timedelta(hours=hour)
+            mock_timezone.now.return_value = mock_now
+            mock_timezone.localtime.return_value = mock_now
+            assert should_send_digest_now(regular_user) is True
+
+    @patch("notifications.service.digest.timezone")
+    @pytest.mark.parametrize(
+        ("send_time", "expected_hours"),
+        [
+            (time(23, 45), [0]),
+            (time(0, 15), [0]),
+        ],
+    )
+    def test_daily_digest_near_midnight_fires_once_per_day(
+        self,
+        mock_timezone: MagicMock,
+        regular_user: RevelUser,
+        send_time: time,
+        expected_hours: list[int],
+    ) -> None:
+        """Daily send times near midnight wrap cleanly and match once per day."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
+        prefs.digest_send_time = send_time
+        prefs.save()
+
+        base = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        hits = []
+        for hour in range(24):
+            mock_now = base + timedelta(hours=hour)
+            mock_timezone.now.return_value = mock_now
+            mock_timezone.localtime.return_value = mock_now
+            if should_send_digest_now(regular_user):
+                hits.append(hour)
+        assert hits == expected_hours
+
+    @patch("notifications.service.digest.timezone")
+    @pytest.mark.parametrize(
+        ("send_time", "expected_slots"),
+        [
+            (time(23, 45), [(1, 0)]),  # Tuesday 00:00 wraps to Monday 23:45 window
+            (time(0, 15), [(0, 0)]),  # Monday 00:00
+        ],
+    )
+    def test_weekly_digest_near_midnight_fires_once_per_week(
+        self,
+        mock_timezone: MagicMock,
+        regular_user: RevelUser,
+        send_time: time,
+        expected_slots: list[tuple[int, int]],
+    ) -> None:
+        """Weekly send times near midnight still match once per week."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.WEEKLY
+        prefs.digest_send_time = send_time
+        prefs.save()
+
+        now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        monday = now - timedelta(days=now.weekday())
+        hits = []
+        for offset in range(7 * 24):
+            mock_now = monday + timedelta(hours=offset)
+            mock_timezone.now.return_value = mock_now
+            mock_timezone.localtime.return_value = mock_now
+            if should_send_digest_now(regular_user):
+                hits.append((mock_now.weekday(), mock_now.hour))
+        assert hits == expected_slots
+
 
 class TestNotificationDigest:
     """Test digest building and sending."""
