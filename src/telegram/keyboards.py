@@ -33,6 +33,25 @@ def get_broadcast_confirmation_keyboard() -> InlineKeyboardMarkup:  # NEW
     return builder.as_markup()
 
 
+def _event_details_builder(event: Event) -> InlineKeyboardBuilder:
+    """Start an event keyboard with the "Event details" button."""
+    url = f"{SiteSettings.get_solo().frontend_base_url}/events/{event.id}"
+    builder = InlineKeyboardBuilder()
+    builder.button(text="🎉 Event details", web_app=WebAppInfo(url=url))
+    builder.adjust(1, 1)
+    return builder
+
+
+def get_event_place_keyboard(event: Event, *, can_cancel_rsvp: bool) -> InlineKeyboardMarkup:
+    """Keyboard for a user who already has a place: details, plus the ways to give up a YES RSVP."""
+    builder = _event_details_builder(event)
+    if can_cancel_rsvp:
+        builder.button(text="❌ Not Going", callback_data=f"rsvp:{event.id}:no")
+        builder.button(text="🤔 Maybe", callback_data=f"rsvp:{event.id}:maybe")
+        builder.adjust(1, 2)
+    return builder.as_markup()
+
+
 class EventKeyboardHandler:
     def __init__(self, event: Event, eligibility: EventUserEligibility, user: RevelUser) -> None:
         """This class handles the creation of keyboards for a specific event.
@@ -42,11 +61,7 @@ class EventKeyboardHandler:
         self.event = event
         self.user = user
         self.eligibility = eligibility
-        self.site_settings = SiteSettings.get_solo()
-        self.frontend_url = f"{self.site_settings.frontend_base_url}/events/{self.event.id}"
-        self.builder = InlineKeyboardBuilder()
-        self.builder.button(text="🎉 Event details", web_app=WebAppInfo(url=self.frontend_url))
-        self.builder.adjust(1, 1)
+        self.builder = _event_details_builder(event)
 
     def get_eligible_keyboard(self) -> InlineKeyboardMarkup:
         """Get the eligible keyboard."""

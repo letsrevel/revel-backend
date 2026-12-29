@@ -9,6 +9,25 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- A notification digest delays only the email (#2077).
+  - Telegram and in-app notifications go out at once.
+  - Before, a person with a digest got no Telegram messages, except for the types that never wait for a digest.
+- Event reminders, event cancellations, event changes and waitlist offers never wait for a digest, on any channel (#2077).
+  - Each person can still turn these types off.
+- A person who already has a place at an event cannot join its waitlist (#2078).
+  - A place is a "yes", or a ticket that is not cancelled.
+  - An unpaid ticket counts while it is held.
+  - The access rules (`GET /events/access-rules`) say this too.
+  - `POST /events/{event_id}/waitlist/join` answers `400` with a `detail`.
+
+### Fixed
+
+- An email that was sent at once does not come again in the digest while its delivery is pending or failed (#2077).
+- Telegram notifications show no waitlist or sign-up buttons to a person who already has a place (#2078).
+  - A "yes" on an event without tickets gets the buttons "Not Going" and "Maybe".
+
 ## [3.38.1] - 2026-12-29
 
 ### Fixed

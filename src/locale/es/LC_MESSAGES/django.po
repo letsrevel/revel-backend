@@ -1412,6 +1412,9 @@ msgstr "Este evento no tiene una lista de espera abierta."
 msgid "You are already on the waitlist for this event."
 msgstr "Ya estás en la lista de espera de este evento."
 
+msgid "You are already attending this event."
+msgstr "Ya asistes a este evento."
+
 msgid "Event has available capacity. Please refresh and register directly."
 msgstr ""
 "El evento tiene plazas disponibles. Actualiza la página e inscríbete "

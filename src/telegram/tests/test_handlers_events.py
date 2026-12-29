@@ -1,10 +1,21 @@
 # src/telegram/tests/test_handlers_events.py
+import typing as t
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from accounts.models import RevelUser
-from events.models import Blacklist, Event, EventInvitationRequest, EventWaitList, Organization, WhitelistRequest
+from events.models import (
+    Blacklist,
+    Event,
+    EventInvitationRequest,
+    EventRSVP,
+    EventWaitList,
+    Organization,
+    Ticket,
+    TicketTier,
+    WhitelistRequest,
+)
 from events.service.event_manager import EventUserEligibility, NextStep, UserIsIneligibleError
 from events.service.membership_manager import MembershipApplicationIneligibleError
 from events.service.membership_manager.enums import MembershipNextStep, MembershipReasonCode
@@ -578,6 +589,87 @@ class TestHandleJoinWaitlist:
         assert "not available" in text.lower()
         assert not await EventWaitList.objects.filter(event=private_event, user=django_user).aexists()
         mock_callback_query.answer.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("kind", "has_place"),
+        [
+            (EventRSVP.RsvpStatus.YES, True),
+            (Ticket.TicketStatus.ACTIVE, True),
+            (Ticket.TicketStatus.PENDING, True),
+            (EventRSVP.RsvpStatus.MAYBE, False),
+            (EventRSVP.RsvpStatus.NO, False),
+            (Ticket.TicketStatus.CANCELLED, False),
+        ],
+    )
+    async def test_join_depends_on_having_a_place(
+        self,
+        mock_callback_query: AsyncMock,
+        django_user: RevelUser,
+        private_event: Event,
+        kind: str,
+        has_place: bool,
+    ) -> None:
+        """A person with a place gets no waitlist entry."""
+        tg_user = await _get_tg_user(django_user)
+        await _make_event_visible(private_event, waitlist_open=True)
+        if kind in EventRSVP.RsvpStatus.values:
+            await EventRSVP.objects.acreate(event=private_event, user=django_user, status=kind)
+        else:
+            tier = await TicketTier.objects.acreate(event=private_event, name="Place")
+            await Ticket.objects.acreate(
+                event=private_event, user=django_user, tier=tier, guest_name="Guest", status=kind
+            )
+        eligibility = EventUserEligibility(
+            allowed=False, event_id=private_event.id, reason="Event is full", next_step=NextStep.JOIN_WAITLIST
+        )
+        mock_callback_query.data = f"join_waitlist:{private_event.id}"
+
+        with (
+            patch("telegram.routers.events.EligibilityService") as mock_eligibility_service,
+            patch("telegram.routers.events.enqueue_waitlist_processing") as mock_enqueue,
+        ):
+            mock_eligibility_service.return_value.check_eligibility.return_value = eligibility
+            await cb_handle_join_waitlist(mock_callback_query, user=django_user, tg_user=tg_user)
+
+        text = mock_callback_query.message.answer.call_args.args[0]
+        joined = await EventWaitList.objects.filter(event=private_event, user=django_user).aexists()
+        assert joined is not has_place
+        assert ("already attending <b>Test Event</b>" in text) is has_place
+        assert mock_enqueue.called is not has_place
+        mock_callback_query.answer.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("eligibility_fields", "answer"),
+        [
+            ({"allowed": True}, "already attending"),
+            ({"allowed": False, "reason": "Blocked by a gate", "next_step": None}, "Blocked by a gate"),
+        ],
+        ids=["free_places", "other_gate"],
+    )
+    async def test_answer_to_a_person_with_a_place(
+        self,
+        mock_callback_query: AsyncMock,
+        django_user: RevelUser,
+        private_event: Event,
+        eligibility_fields: dict[str, t.Any],
+        answer: str,
+    ) -> None:
+        """The place answers before "register directly", and a gate that blocks the person before the place."""
+        tg_user = await _get_tg_user(django_user)
+        await _make_event_visible(private_event, waitlist_open=True)
+        await EventRSVP.objects.acreate(event=private_event, user=django_user, status=EventRSVP.RsvpStatus.YES)
+        mock_callback_query.data = f"join_waitlist:{private_event.id}"
+
+        with patch("telegram.routers.events.EligibilityService") as mock_eligibility_service:
+            mock_eligibility_service.return_value.check_eligibility.return_value = EventUserEligibility(
+                event_id=private_event.id, **eligibility_fields
+            )
+            await cb_handle_join_waitlist(mock_callback_query, user=django_user, tg_user=tg_user)
+
+        assert answer in mock_callback_query.message.answer.call_args.args[0]
+        assert not await EventWaitList.objects.filter(event=private_event, user=django_user).aexists()
 
 
 # ── cb_handle_invitation_request_accept ──────────────────────────────

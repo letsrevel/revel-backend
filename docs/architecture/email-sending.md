@@ -156,7 +156,8 @@ email anyway, so the email delivery is marked failed and the in-app notification
 | `system_announcement` | Terms of service, privacy policy and platform-wide notices |
 
 `TRANSACTIONAL_TYPES` is a wider set: it also holds the opt-out-able `staff_*` alert types, the
-custom-domain owner types, `staff_payment_disputed` and `staff_banned_buyer_paid`. Those skip the digest but are **not**
+custom-domain owner types, `staff_payment_disputed`, `staff_banned_buyer_paid`, and the types with a deadline
+(`event_reminder`, `event_cancelled`, `event_updated`, `waitlist_spot_available`). Those skip the digest but are **not**
 mandatory. Mandatory types get the preferences-page `List-Unsubscribe` with no one-click header.
 
 !!! danger "`system_announcement` is never promotional"
@@ -179,7 +180,10 @@ which the dispatcher, the email channel and the digest all use.
   copies the submitted channels onto every type, which used to make a later re-enable ineffective.
   Migration `0028_unpin_unsubscribe_overrides` undoes those old per-type pins.
 - **Digest**: on an hourly, daily or weekly digest, types that are neither mandatory nor
-  transactional create the in-app notification now and their email waits for the digest. The digest only contains types the user
+  transactional go out by in-app and Telegram now and their email waits for the digest. When the email channel is off,
+  there is no digest, so an email that a per-type override asks for goes out at once. The digest leaves out every
+  notification that already has an email delivery, whatever its status: a failed one belongs to
+  `retry_failed_deliveries`. The digest only contains types the user
   may still be emailed, and skips users who silenced everything, turned email off, or whose
   address is suppressed. Mandatory and transactional types (`MANDATORY_TYPES | TRANSACTIONAL_TYPES`) never wait for the digest.
 
