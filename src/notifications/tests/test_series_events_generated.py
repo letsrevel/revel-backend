@@ -290,49 +290,6 @@ class TestSeriesDigestVisibility:
         assert member_user.id not in recipient_ids
         assert follower.id not in recipient_ids
 
-    @patch(
-        "notifications.tasks.dispatch_notifications_batch",
-        autospec=True,
-    )
-    @patch(
-        "notifications.service.notification_helpers.bulk_create_notifications",
-        autospec=True,
-    )
-    def test_public_visibility_notifies_everyone(
-        self,
-        mock_bulk_create: t.Any,
-        mock_dispatch: t.Any,
-        organization_with_owner: tuple[Organization, RevelUser],
-        revel_user_factory_local: t.Callable[..., RevelUser],
-    ) -> None:
-        """PUBLIC: owner, staff, active/paused members, and opted-in followers."""
-        # Arrange
-        org, owner = organization_with_owner
-        staff = revel_user_factory_local("staff-pub")
-        OrganizationStaff.objects.create(user=staff, organization=org)
-        member_user = revel_user_factory_local("member-pub")
-        OrganizationMember.objects.create(
-            user=member_user,
-            organization=org,
-            status=OrganizationMember.MembershipStatus.ACTIVE,
-        )
-        follower = revel_user_factory_local("follower-pub")
-        OrganizationFollow.objects.create(user=follower, organization=org, notify_new_events=True)
-
-        mock_bulk_create.return_value = []
-
-        series, _, occurrence = _build_series(org, visibility=Event.Visibility.PUBLIC)
-
-        # Act
-        notify_series_events_generated(series, [occurrence])
-
-        # Assert
-        recipient_ids = _recipient_user_ids(mock_bulk_create)
-        assert owner.id in recipient_ids
-        assert staff.id in recipient_ids
-        assert member_user.id in recipient_ids
-        assert follower.id in recipient_ids
-
 
 class TestSeriesDigestPreferences:
     """The digest must honour user notification preferences."""

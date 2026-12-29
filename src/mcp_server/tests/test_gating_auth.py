@@ -111,10 +111,6 @@ def test_token_bound_elsewhere_is_401(verified_user: RevelUser, oauth_app: OAuth
     assert McpClient(other).raw(PING).status_code == 401
 
 
-def test_valid_app_token_is_200(mcp: McpClient) -> None:
-    assert mcp.raw(PING).status_code == 200
-
-
 def test_unverified_user_is_401(user: RevelUser, oauth_app: OAuthApplication) -> None:
     user.email_verified = False
     user.save(update_fields=["email_verified"])

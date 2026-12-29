@@ -32,7 +32,7 @@ from mcp_server import dispatch as mcp_dispatch
 from mcp_server import tools
 from mcp_server.catalog.base import COMMON_DROP, DROP_PREFIXES
 from mcp_server.dispatch import DispatchResult
-from mcp_server.tests.catalog_delete_cases import DELETE_CASES
+from mcp_server.tests.catalog_delete_cases import DELETE_CASES, GONE
 from mcp_server.tests.catalog_world import NEAR_UNTIL, START, WEEKLY, World, ok, snapshot
 from mcp_server.tests.conftest import ALL_SCOPES, McpClient, make_token
 from mcp_server.tool import Tool
@@ -357,6 +357,9 @@ def test_every_confirm_tool_has_a_case() -> None:
 @pytest.mark.parametrize("name", sorted(CONFIRM_CASES))
 def test_confirm_gate(name: str, world: World, django_capture_on_commit_callbacks: t.Any) -> None:
     args = CONFIRM_CASES[name](world)
+    rows = GONE[name](world, args) if name in GONE else None
+    if rows is not None:
+        assert rows.exists(), f"{name}: the case built nothing to delete"
     sent: list[t.Any] = []
 
     def spy(sender: t.Any, **kwargs: t.Any) -> None:
@@ -373,11 +376,15 @@ def test_confirm_gate(name: str, world: World, django_capture_on_commit_callback
         assert out["tool"] == name
         assert snapshot() == before, f"{name}: the preview changed the database"
         assert sent == [], f"{name}: the preview dispatched a notification"
+        if rows is not None:
+            assert rows.exists(), f"{name}: the preview deleted something"
         with django_capture_on_commit_callbacks(execute=True):
             done = world.mcp.call(name, {**args, "confirm": True})
         assert "isError" not in done, f"{name}: {done['structuredContent']}"
         assert done["structuredContent"]["did"], f"{name}: no `did` notice"
         assert snapshot() != before, f"{name}: confirmed call changed nothing"
+        if rows is not None:
+            assert not rows.exists(), f"{name}: the confirmed call left the row"
     finally:
         notification_requested.disconnect(spy)
 

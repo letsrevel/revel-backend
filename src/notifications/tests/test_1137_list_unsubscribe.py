@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import jwt
 import pytest
 from django.core import mail
+from django.db import transaction
 from django.test import Client
 
 from accounts.models import RevelUser
@@ -45,19 +46,24 @@ def _token(header: str) -> str:
     return header.split("token=", 1)[1].rstrip(">")
 
 
-@pytest.mark.parametrize("notification_type", list(NotificationType))
-def test_every_type_gets_a_revel_list_unsubscribe(regular_user: RevelUser, notification_type: str) -> None:
-    _from, _reply_to, headers = _envelope(regular_user, notification_type)
+def test_every_type_gets_a_revel_list_unsubscribe(regular_user: RevelUser, subtests: pytest.Subtests) -> None:
+    notification_types = list(NotificationType)
+    assert notification_types
+    for notification_type in notification_types:
+        with subtests.test(notification_type=notification_type.value), transaction.atomic():
+            mail.outbox.clear()
+            _from, _reply_to, headers = _envelope(regular_user, notification_type)
 
-    if notification_type in MANDATORY_TYPES:
-        frontend = SiteSettings.get_solo().frontend_base_url
-        assert headers["List-Unsubscribe"].startswith(f"<{frontend}/unsubscribe?token=")
-        assert "List-Unsubscribe-Post" not in headers
-    else:
-        assert headers["List-Unsubscribe"].startswith(f"<{ONE_CLICK}")
-        assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
-    payload = jwt.decode(_token(headers["List-Unsubscribe"]), options={"verify_signature": False})
-    assert payload["notification_type"] == notification_type
+            if notification_type in MANDATORY_TYPES:
+                frontend = SiteSettings.get_solo().frontend_base_url
+                assert headers["List-Unsubscribe"].startswith(f"<{frontend}/unsubscribe?token=")
+                assert "List-Unsubscribe-Post" not in headers
+            else:
+                assert headers["List-Unsubscribe"].startswith(f"<{ONE_CLICK}")
+                assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+            payload = jwt.decode(_token(headers["List-Unsubscribe"]), options={"verify_signature": False})
+            assert payload["notification_type"] == notification_type
+            transaction.set_rollback(True)
 
 
 def test_org_sender_type_without_resolvable_org_gets_typed_one_click(regular_user: RevelUser) -> None:

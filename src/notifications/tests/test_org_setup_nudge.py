@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core import mail
 from django.core.management import CommandError, call_command
+from django.db import transaction
 from django.utils import timezone, translation
 
 from accounts.models import RevelUser
@@ -39,25 +40,30 @@ def _nudge(user: RevelUser, trigger: str, **extra: t.Any) -> Notification:
     return Notification.objects.create(notification_type=NotificationType.ORG_SETUP_NUDGE, user=user, context=context)
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("trigger", [t.value for t in Trigger])
-def test_every_trigger_renders_in_every_language(regular_user: RevelUser, trigger: str, language: str) -> None:
-    regular_user.language = language
-    regular_user.save(update_fields=["language"])
-    notification = _nudge(regular_user, trigger)
-    template = get_template(NotificationType.ORG_SETUP_NUDGE)
+def test_every_trigger_renders_in_every_language(
+    regular_user: RevelUser, trigger: str, subtests: pytest.Subtests
+) -> None:
+    assert LANGUAGES
+    for language in LANGUAGES:
+        with subtests.test(language=language), transaction.atomic():
+            regular_user.language = language
+            regular_user.save(update_fields=["language"])
+            notification = _nudge(regular_user, trigger)
+            template = get_template(NotificationType.ORG_SETUP_NUDGE)
 
-    with translation.override(language):
-        subject = template.get_email_subject(notification)
-        text = template.get_email_text_body(notification)
-        in_app = template.get_in_app_body(notification)
+            with translation.override(language):
+                subject = template.get_email_subject(notification)
+                text = template.get_email_text_body(notification)
+                in_app = template.get_in_app_body(notification)
 
-    assert "Night Owls" in subject or "Summer party" in subject
-    assert "%(" not in subject
-    assert text.strip() and in_app.strip()
-    assert "—" not in subject + text + in_app  # humanized copy: no em dashes
-    if trigger != Trigger.CHECK_IN:
-        assert notification.context["action_url"] in text
+            assert "Night Owls" in subject or "Summer party" in subject
+            assert "%(" not in subject
+            assert text.strip() and in_app.strip()
+            assert "—" not in subject + text + in_app  # humanized copy: no em dashes
+            if trigger != Trigger.CHECK_IN:
+                assert notification.context["action_url"] in text
+            transaction.set_rollback(True)
 
 
 def test_copy_is_translated(regular_user: RevelUser) -> None:

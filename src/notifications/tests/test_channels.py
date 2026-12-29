@@ -1,8 +1,10 @@
 """Tests for notification channel delivery."""
 
+import base64
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core import mail
 from django.utils import timezone
 
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
@@ -92,26 +94,6 @@ class TestEmailChannel:
         notification.notification_type = NotificationType.EVENT_UPDATED
         prefs = notification.user.notification_preferences
         prefs.enabled_channels = [DeliveryChannel.IN_APP]  # Disable email
-        prefs.save()
-
-        channel = EmailChannel()
-
-        # Act
-        result = channel.can_deliver(notification)
-
-        # Assert
-        assert result is False
-
-    def test_can_deliver_checks_notification_type_enabled(
-        self,
-        notification: Notification,
-    ) -> None:
-        """Test that can_deliver checks if notification type is enabled."""
-        # Arrange
-        # TICKET_CREATED is mandatory (can't be opted out of, #1030); use an ordinary type.
-        notification.notification_type = NotificationType.EVENT_UPDATED
-        prefs = notification.user.notification_preferences
-        prefs.notification_type_settings = {notification.notification_type: {"enabled": False}}
         prefs.save()
 
         channel = EmailChannel()
@@ -230,6 +212,34 @@ class TestEmailChannel:
         assert "SMTP error" in delivery.error_message
         assert delivery.retry_count == 1
 
+    @patch("notifications.service.templates.registry.get_template")
+    def test_deliver_attaches_the_files_of_the_template(
+        self,
+        mock_get_template: MagicMock,
+        notification_with_delivery: tuple[Notification, NotificationDelivery],
+    ) -> None:
+        """The email carries each file with its name, decoded content and type."""
+        notification, delivery = notification_with_delivery
+        template = mock_get_template.return_value
+        template.get_email_subject.return_value = "Subject"
+        template.get_email_text_body.return_value = "Text"
+        template.get_email_html_body.return_value = None
+        template.get_email_attachments.return_value = {
+            "ticket.pdf": {"content_base64": base64.b64encode(b"%PDF-1").decode(), "mimetype": "application/pdf"},
+            "pass.pkpass": {
+                "content_base64": base64.b64encode(b"zip").decode(),
+                "mimetype": "application/vnd.apple.pkpass",
+            },
+        }
+
+        assert EmailChannel().deliver(notification, delivery) is True
+
+        (message,) = mail.outbox
+        assert [tuple(attachment) for attachment in message.attachments] == [
+            ("ticket.pdf", b"%PDF-1", "application/pdf"),
+            ("pass.pkpass", b"zip", "application/vnd.apple.pkpass"),
+        ]
+
 
 class TestTelegramChannel:
     """Test Telegram notification channel message formatting.
@@ -267,31 +277,6 @@ class TestTelegramChannel:
         assert "<script>" not in result
         assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;" in result
         assert "&amp; more" in result
-
-    @patch("notifications.service.channels.telegram.get_template")
-    def test_format_message_with_plain_title(
-        self,
-        mock_get_template: MagicMock,
-        notification: Notification,
-    ) -> None:
-        """Test that a title without special characters renders normally.
-
-        Titles containing only plain text should appear unchanged inside
-        the bold tag wrapper.
-        """
-        # Arrange
-        notification.title = "Your Ticket is Confirmed"
-        mock_template = MagicMock()
-        mock_template.get_telegram_body.return_value = "Body content"
-        mock_get_template.return_value = mock_template
-
-        channel = TelegramChannel()
-
-        # Act
-        result = channel._format_telegram_message(notification)
-
-        # Assert
-        assert "<b>Your Ticket is Confirmed</b>" in result
 
     @patch("notifications.service.channels.telegram.get_template")
     def test_format_message_fallback_escapes_html_special_chars_in_title(

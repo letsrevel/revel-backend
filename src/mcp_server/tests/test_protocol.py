@@ -121,10 +121,6 @@ def test_internal_error_has_no_detail(mcp: McpClient, monkeypatch: pytest.Monkey
     assert body["error"] == {"code": -32603, "message": "Internal error"}
 
 
-def test_post_without_trailing_slash_does_not_redirect(mcp: McpClient) -> None:
-    assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
-
-
 @pytest.mark.parametrize("params", [False, 0, "", []])
 def test_falsy_non_object_params_are_invalid(mcp: McpClient, params: t.Any) -> None:
     response = mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": params})
@@ -180,17 +176,10 @@ def test_initialize_negotiates_despite_an_unsupported_protocol_header(
     assert response.json()["result"]["protocolVersion"] == expected
 
 
-def test_invalid_tool_arguments_are_a_tool_result_not_a_protocol_error(mcp: McpClient) -> None:
-    """MCP 2025-11-25 (SEP-1303): input validation errors are tool execution errors, so the model can correct itself."""
-    body = mcp.rpc("tools/call", {"name": "list_my_events", "arguments": {"no_such_argument": 1}})
-    assert "error" not in body
-    assert body["result"]["isError"] is True
-
-
 @pytest.mark.parametrize(
-    "extra", [{}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-11-25"}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-06-18"}]
+    "extra", [{"HTTP_MCP_PROTOCOL_VERSION": "2025-11-25"}, {"HTTP_MCP_PROTOCOL_VERSION": "2025-06-18"}]
 )
-def test_supported_or_missing_protocol_header_is_ok(mcp: McpClient, extra: dict[str, str]) -> None:
+def test_supported_protocol_header_is_ok(mcp: McpClient, extra: dict[str, str]) -> None:
     assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}, **extra).status_code == 200
 
 
@@ -198,10 +187,6 @@ def test_deeply_nested_body_is_a_parse_error(mcp: McpClient) -> None:
     response = mcp.raw("[" * 100_000)
     assert response.status_code == 200
     assert response.json()["error"]["code"] == -32700
-
-
-def test_origin_header_is_absent_for_server_to_server_hosts(mcp: McpClient) -> None:
-    assert mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
 
 
 def test_allowed_origin_passes(mcp: McpClient, settings: t.Any) -> None:

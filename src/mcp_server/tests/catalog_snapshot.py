@@ -3,6 +3,10 @@
 A rename or a new tool changes this file on purpose: the change is visible in review.
 """
 
+from mcp_server import tools
+from mcp_server.catalog import AREAS
+from mcp_server.tool import Tool
+
 SNAPSHOT: dict[str, tuple[str, ...]] = {
     "add_and_claim_potluck_item": ("confirm", "event_id", "item_type", "name", "note", "quantity"),
     "add_event_series_tags": ("series_id", "tags"),
@@ -847,3 +851,12 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "waitlist_time_window",
     ),
 }
+
+
+def every_tool() -> tuple[Tool, ...]:
+    """The catalog for a loop over all tools. It asserts that no tool can drop out of the loop."""
+    names = sorted(tool.name for tool in tools.TOOLS)
+    assert names, "the catalog is empty"
+    assert names == sorted(tool.name for area in AREAS.values() for tool in area), "TOOLS differs from AREAS"
+    assert names == sorted(SNAPSHOT), "TOOLS differs from the pinned SNAPSHOT"
+    return tools.TOOLS

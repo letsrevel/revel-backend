@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core import mail
-from django.db import connection
+from django.core.cache import cache
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 
 from accounts.models import RevelUser
@@ -66,6 +67,7 @@ def _envelope(
 
 
 TENANT_TYPES = sorted(TENANT_ORG_SENDER_TYPES)
+OTHER_TYPES = sorted(set(NotificationType) - ORG_SENDER_TYPES - TENANT_ORG_SENDER_TYPES)
 
 
 def test_tenant_types_are_disjoint_from_org_sender_types_and_staff_facing_types() -> None:
@@ -98,32 +100,44 @@ def test_staff_facing_types_stay_on_platform_sender_for_tenant(
     assert "Feedback-ID" not in headers
 
 
-@pytest.mark.parametrize("notification_type", TENANT_TYPES)
 def test_tenant_org_uses_org_sender_and_verified_reply_to(
-    regular_user: RevelUser, tenant_org: Organization, notification_type: str
+    regular_user: RevelUser, tenant_org: Organization, subtests: pytest.Subtests
 ) -> None:
-    sender, reply_to, headers = _envelope(regular_user, notification_type, {"organization_id": str(tenant_org.id)})
+    assert TENANT_TYPES
+    for notification_type in TENANT_TYPES:
+        with subtests.test(notification_type=str(notification_type)), transaction.atomic():
+            cache.clear()
+            sender, reply_to, headers = _envelope(
+                regular_user, notification_type, {"organization_id": str(tenant_org.id)}
+            )
 
-    assert sender == ORG_FROM
-    assert reply_to == ["hello@org.example"]
-    assert headers["Feedback-ID"] == f"test-org:{notification_type}:revel"
-    assert headers["X-Mailin-custom"].endswith(f"|org:{tenant_org.id}")
+            assert sender == ORG_FROM
+            assert reply_to == ["hello@org.example"]
+            assert headers["Feedback-ID"] == f"test-org:{notification_type}:revel"
+            assert headers["X-Mailin-custom"].endswith(f"|org:{tenant_org.id}")
+            transaction.set_rollback(True)
 
 
-@pytest.mark.parametrize("notification_type", TENANT_TYPES)
 def test_tenant_org_keeps_platform_list_unsubscribe(
-    regular_user: RevelUser, tenant_org: Organization, notification_type: str
+    regular_user: RevelUser, tenant_org: Organization, subtests: pytest.Subtests
 ) -> None:
-    _sender, _reply_to, headers = _envelope(regular_user, notification_type, {"organization_id": str(tenant_org.id)})
+    assert TENANT_TYPES
+    for notification_type in TENANT_TYPES:
+        with subtests.test(notification_type=str(notification_type)), transaction.atomic():
+            cache.clear()
+            _sender, _reply_to, headers = _envelope(
+                regular_user, notification_type, {"organization_id": str(tenant_org.id)}
+            )
 
-    unsubscribe = headers["List-Unsubscribe"]
-    assert HOST not in unsubscribe
-    if notification_type in MANDATORY_TYPES:
-        assert unsubscribe.startswith(f"<{FRONTEND}/unsubscribe?token=")
-        assert "List-Unsubscribe-Post" not in headers
-    else:
-        assert unsubscribe.startswith(f"<{ONE_CLICK}")
-        assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+            unsubscribe = headers["List-Unsubscribe"]
+            assert HOST not in unsubscribe
+            if notification_type in MANDATORY_TYPES:
+                assert unsubscribe.startswith(f"<{FRONTEND}/unsubscribe?token=")
+                assert "List-Unsubscribe-Post" not in headers
+            else:
+                assert unsubscribe.startswith(f"<{ONE_CLICK}")
+                assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+            transaction.set_rollback(True)
 
 
 def test_tenant_reply_to_omitted_when_contact_email_unverified(
@@ -160,32 +174,42 @@ def test_role_slug_tenant_falls_back_to_platform_sender(regular_user: RevelUser,
     assert sender == DEFAULT_FROM
 
 
-@pytest.mark.parametrize("notification_type", TENANT_TYPES)
 def test_non_tenant_org_keeps_platform_sender(
-    regular_user: RevelUser, organization: Organization, notification_type: str
+    regular_user: RevelUser, organization: Organization, subtests: pytest.Subtests
 ) -> None:
     Organization.objects.filter(pk=organization.pk).update(
         contact_email="hello@org.example", contact_email_verified=True
     )
+    assert TENANT_TYPES
+    for notification_type in TENANT_TYPES:
+        with subtests.test(notification_type=str(notification_type)), transaction.atomic():
+            cache.clear()
+            sender, reply_to, headers = _envelope(
+                regular_user, notification_type, {"organization_id": str(organization.id)}
+            )
 
-    sender, reply_to, headers = _envelope(regular_user, notification_type, {"organization_id": str(organization.id)})
+            assert sender == DEFAULT_FROM
+            assert reply_to == []
+            assert "Feedback-ID" not in headers
+            assert headers["X-Mailin-custom"].startswith("delivery:") and "|org:" not in headers["X-Mailin-custom"]
+            transaction.set_rollback(True)
 
-    assert sender == DEFAULT_FROM
-    assert reply_to == []
-    assert "Feedback-ID" not in headers
-    assert headers["X-Mailin-custom"].startswith("delivery:") and "|org:" not in headers["X-Mailin-custom"]
 
-
-@pytest.mark.parametrize("notification_type", TENANT_TYPES)
 def test_kill_switch_off_keeps_platform_sender(
-    regular_user: RevelUser, tenant_org: Organization, notification_type: str
+    regular_user: RevelUser, tenant_org: Organization, subtests: pytest.Subtests
 ) -> None:
     Organization.objects.filter(pk=tenant_org.pk).update(custom_domain_enabled=False)
+    assert TENANT_TYPES
+    for notification_type in TENANT_TYPES:
+        with subtests.test(notification_type=str(notification_type)), transaction.atomic():
+            cache.clear()
+            sender, reply_to, _headers = _envelope(
+                regular_user, notification_type, {"organization_id": str(tenant_org.id)}
+            )
 
-    sender, reply_to, _headers = _envelope(regular_user, notification_type, {"organization_id": str(tenant_org.id)})
-
-    assert sender == DEFAULT_FROM
-    assert reply_to == []
+            assert sender == DEFAULT_FROM
+            assert reply_to == []
+            transaction.set_rollback(True)
 
 
 def test_domain_enabled_but_not_active_keeps_platform_sender(regular_user: RevelUser, tenant_org: Organization) -> None:
@@ -225,16 +249,20 @@ def test_existing_org_sender_types_unchanged_for_tenant_and_non_tenant(
         assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
 
 
-@pytest.mark.parametrize(
-    "notification_type", sorted(set(NotificationType) - ORG_SENDER_TYPES - TENANT_ORG_SENDER_TYPES)
-)
 def test_other_types_stay_on_platform_sender_even_for_tenant(
-    regular_user: RevelUser, tenant_org: Organization, notification_type: str
+    regular_user: RevelUser, tenant_org: Organization, subtests: pytest.Subtests
 ) -> None:
-    sender, reply_to, _headers = _envelope(regular_user, notification_type, {"organization_id": str(tenant_org.id)})
+    assert OTHER_TYPES
+    for notification_type in OTHER_TYPES:
+        with subtests.test(notification_type=str(notification_type)), transaction.atomic():
+            cache.clear()
+            sender, reply_to, _headers = _envelope(
+                regular_user, notification_type, {"organization_id": str(tenant_org.id)}
+            )
 
-    assert sender == DEFAULT_FROM
-    assert reply_to == []
+            assert sender == DEFAULT_FROM
+            assert reply_to == []
+            transaction.set_rollback(True)
 
 
 def test_is_white_label_tenant(organization: Organization) -> None:
@@ -246,25 +274,29 @@ def test_is_white_label_tenant(organization: Organization) -> None:
     assert not is_white_label_tenant(organization)
 
 
-@pytest.mark.parametrize("notification_type", TENANT_TYPES)
 def test_non_tenant_envelope_costs_one_org_lookup(
-    regular_user: RevelUser, organization: Organization, notification_type: str
+    regular_user: RevelUser, organization: Organization, subtests: pytest.Subtests
 ) -> None:
     """Non-tenant orgs pay the same single org lookup: the gate needs the org to decide."""
-    notification = Notification.objects.create(
-        notification_type=notification_type,
-        user=regular_user,
-        context={"organization_id": str(organization.id)},
-    )
-    delivery = NotificationDelivery.objects.create(
-        notification=notification, channel=DeliveryChannel.EMAIL, status=DeliveryStatus.PENDING
-    )
-    SiteSettings.get_solo()
+    assert TENANT_TYPES
+    for notification_type in TENANT_TYPES:
+        with subtests.test(notification_type=str(notification_type)), transaction.atomic():
+            cache.clear()
+            notification = Notification.objects.create(
+                notification_type=notification_type,
+                user=regular_user,
+                context={"organization_id": str(organization.id)},
+            )
+            delivery = NotificationDelivery.objects.create(
+                notification=notification, channel=DeliveryChannel.EMAIL, status=DeliveryStatus.PENDING
+            )
+            SiteSettings.get_solo()
 
-    with CaptureQueriesContext(connection) as queries:
-        EmailChannel._envelope(notification, delivery)
+            with CaptureQueriesContext(connection) as queries:
+                EmailChannel._envelope(notification, delivery)
 
-    assert len(queries.captured_queries) == 1
+            assert len(queries.captured_queries) == 1
+            transaction.set_rollback(True)
 
 
 def test_tenant_envelope_costs_one_org_query(regular_user: RevelUser, tenant_org: Organization) -> None:

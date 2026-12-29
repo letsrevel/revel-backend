@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import jwt
 import pytest
 from django.core import mail
+from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -157,54 +158,61 @@ def test_build_list_unsubscribe_headers() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("notification_type", list(NotificationType))
 @patch("notifications.service.templates.registry.get_template")
 def test_deliver_sender_by_type(
     mock_get_template: MagicMock,
-    notification_type: NotificationType,
     regular_user: RevelUser,
     organization: Organization,
+    subtests: pytest.Subtests,
 ) -> None:
     """Org sender types go out as the org with List-Unsubscribe; everything else as Revel."""
-    mock_get_template.return_value = _mock_template()
     organization.contact_email = "hello@org.example"
     organization.contact_email_verified = True
     organization.save()
-    notif = _make_notification(regular_user, notification_type, {"organization_id": str(organization.id)})
-    delivery = _make_delivery(notif)
+    notification_types = list(NotificationType)
+    assert notification_types
+    for notification_type in notification_types:
+        with subtests.test(notification_type=notification_type.value), transaction.atomic():
+            mail.outbox.clear()
+            mock_get_template.reset_mock()
+            mock_get_template.return_value = _mock_template()
+            notif = _make_notification(regular_user, notification_type, {"organization_id": str(organization.id)})
+            delivery = _make_delivery(notif)
 
-    assert EmailChannel().deliver(notif, delivery) is True
+            assert EmailChannel().deliver(notif, delivery) is True
 
-    msg = mail.outbox[-1]
-    headers = msg.extra_headers
-    if notification_type in ORG_SENDER_TYPES:
-        assert msg.from_email == "Test Org via Revel <test-org@letsrevel.io>"
-        assert msg.reply_to == ["hello@org.example"]
-        assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
-        assert headers["List-Unsubscribe"].startswith(
-            "<https://api.example.test/api/notification-preferences/one-click?token="
-        )
-        token = headers["List-Unsubscribe"].split("token=", 1)[1].rstrip(">")
-        payload = _decode(token)
-        assert payload["type"] == "unsubscribe"
-        assert payload["notification_type"] == notification_type
-        assert payload["organization_id"] == str(organization.id)
-        assert headers["Feedback-ID"] == f"test-org:{notification_type}:revel"
-        assert headers["X-Mailin-custom"] == f"delivery:{delivery.id}|org:{organization.id}"
-    elif notification_type in PLATFORM_LIST_UNSUBSCRIBE_TYPES:
-        assert msg.from_email == DEFAULT_FROM
-        assert msg.reply_to == []  # ORG_NUDGE_REPLY_TO unset
-        assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
-        payload = _decode(headers["List-Unsubscribe"].split("token=", 1)[1].rstrip(">"))
-        assert payload["notification_type"] == notification_type
-        assert payload["organization_id"] is None
-        assert "Feedback-ID" not in headers
-    else:
-        assert msg.from_email == DEFAULT_FROM
-        assert msg.reply_to == []
-        assert "List-Unsubscribe" in headers  # every email carries a Revel header (#1137)
-        assert "Feedback-ID" not in headers
-        assert headers["X-Mailin-custom"] == f"delivery:{delivery.id}"
+            assert len(mail.outbox) == 1
+            msg = mail.outbox[-1]
+            headers = msg.extra_headers
+            if notification_type in ORG_SENDER_TYPES:
+                assert msg.from_email == "Test Org via Revel <test-org@letsrevel.io>"
+                assert msg.reply_to == ["hello@org.example"]
+                assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+                assert headers["List-Unsubscribe"].startswith(
+                    "<https://api.example.test/api/notification-preferences/one-click?token="
+                )
+                token = headers["List-Unsubscribe"].split("token=", 1)[1].rstrip(">")
+                payload = _decode(token)
+                assert payload["type"] == "unsubscribe"
+                assert payload["notification_type"] == notification_type
+                assert payload["organization_id"] == str(organization.id)
+                assert headers["Feedback-ID"] == f"test-org:{notification_type}:revel"
+                assert headers["X-Mailin-custom"] == f"delivery:{delivery.id}|org:{organization.id}"
+            elif notification_type in PLATFORM_LIST_UNSUBSCRIBE_TYPES:
+                assert msg.from_email == DEFAULT_FROM
+                assert msg.reply_to == []  # ORG_NUDGE_REPLY_TO unset
+                assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+                payload = _decode(headers["List-Unsubscribe"].split("token=", 1)[1].rstrip(">"))
+                assert payload["notification_type"] == notification_type
+                assert payload["organization_id"] is None
+                assert "Feedback-ID" not in headers
+            else:
+                assert msg.from_email == DEFAULT_FROM
+                assert msg.reply_to == []
+                assert "List-Unsubscribe" in headers  # every email carries a Revel header (#1137)
+                assert "Feedback-ID" not in headers
+                assert headers["X-Mailin-custom"] == f"delivery:{delivery.id}"
+            transaction.set_rollback(True)
 
 
 @patch("notifications.service.templates.registry.get_template")

@@ -1,5 +1,8 @@
 """Tests for mandatory-type channels, disable_email_for_type and enable_channel (#1030)."""
 
+import copy
+import typing as t
+
 import pytest
 
 from accounts.models import RevelUser
@@ -18,6 +21,15 @@ def prefs(user: RevelUser) -> NotificationPreference:
     p = NotificationPreference.objects.get(user=user)
     p.enabled_channels = [IN_APP, EMAIL]
     return p
+
+
+def _field_values(prefs: NotificationPreference) -> dict[str, t.Any]:
+    return copy.deepcopy({field.attname: getattr(prefs, field.attname) for field in prefs._meta.concrete_fields})
+
+
+def _restore(prefs: NotificationPreference, values: dict[str, t.Any]) -> None:
+    for name, value in copy.deepcopy(values).items():
+        setattr(prefs, name, value)
 
 
 def test_mandatory_types_contents() -> None:
@@ -49,20 +61,35 @@ def test_mandatory_types_contents() -> None:
 
 
 class TestMandatoryTypeChannels:
-    @pytest.mark.parametrize("notification_type", sorted(MANDATORY_TYPES))
-    def test_silence_does_not_block(self, prefs: NotificationPreference, notification_type: str) -> None:
-        prefs.silence_all_notifications = True
-        assert prefs.get_channels_for_notification_type(notification_type) == [IN_APP, EMAIL]
+    def test_silence_does_not_block(self, prefs: NotificationPreference, subtests: pytest.Subtests) -> None:
+        notification_types = sorted(MANDATORY_TYPES)
+        assert notification_types
+        untouched = _field_values(prefs)
+        for notification_type in notification_types:
+            with subtests.test(notification_type=str(notification_type)):
+                _restore(prefs, untouched)
+                prefs.silence_all_notifications = True
+                assert prefs.get_channels_for_notification_type(notification_type) == [IN_APP, EMAIL]
 
-    @pytest.mark.parametrize("notification_type", sorted(MANDATORY_TYPES))
-    def test_email_off_globally_still_emails(self, prefs: NotificationPreference, notification_type: str) -> None:
-        prefs.enabled_channels = []
-        assert prefs.get_channels_for_notification_type(notification_type) == [IN_APP, EMAIL]
+    def test_email_off_globally_still_emails(self, prefs: NotificationPreference, subtests: pytest.Subtests) -> None:
+        notification_types = sorted(MANDATORY_TYPES)
+        assert notification_types
+        untouched = _field_values(prefs)
+        for notification_type in notification_types:
+            with subtests.test(notification_type=str(notification_type)):
+                _restore(prefs, untouched)
+                prefs.enabled_channels = []
+                assert prefs.get_channels_for_notification_type(notification_type) == [IN_APP, EMAIL]
 
-    @pytest.mark.parametrize("notification_type", sorted(MANDATORY_TYPES))
-    def test_type_disabled_still_delivers(self, prefs: NotificationPreference, notification_type: str) -> None:
-        prefs.notification_type_settings[notification_type] = {"enabled": False, "channels": [IN_APP]}
-        assert prefs.get_channels_for_notification_type(notification_type) == [IN_APP, EMAIL]
+    def test_type_disabled_still_delivers(self, prefs: NotificationPreference, subtests: pytest.Subtests) -> None:
+        notification_types = sorted(MANDATORY_TYPES)
+        assert notification_types
+        untouched = _field_values(prefs)
+        for notification_type in notification_types:
+            with subtests.test(notification_type=str(notification_type)):
+                _restore(prefs, untouched)
+                prefs.notification_type_settings[notification_type] = {"enabled": False, "channels": [IN_APP]}
+                assert prefs.get_channels_for_notification_type(notification_type) == [IN_APP, EMAIL]
 
     def test_keeps_base_channels_without_duplicates(self, prefs: NotificationPreference) -> None:
         prefs.enabled_channels = [TELEGRAM, EMAIL]

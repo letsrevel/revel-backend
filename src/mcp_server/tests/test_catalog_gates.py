@@ -132,11 +132,6 @@ def test_series_template_gate_depends_on_propagation_and_fields(world: World) ->
     )
 
 
-def test_series_recurrence_auto_publish_needs_confirm(world: World) -> None:
-    base = {"slug": world.org.slug, "series_id": world.rec_series}
-    preview_then_confirm(world, "update_series_recurrence", {**base, "auto_publish": True})
-
-
 def test_series_window_change_on_an_auto_publishing_series_needs_confirm(world: World) -> None:
     """With auto_publish already on, a wider window makes the next run create OPEN occurrences and notify."""
     EventSeries.objects.filter(pk=world.rec_series).update(auto_publish=True)

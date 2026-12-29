@@ -53,7 +53,10 @@ def _make_staff(
 def test_org_wide_notice_follows_default_map_not_overrides(
     organization: Organization, public_event: Event, notification_type: NotificationType
 ) -> None:
-    """Granted by default -> included; revoked by default -> excluded; event overrides change neither."""
+    """Granted by default -> included; revoked by default -> excluded; event overrides change neither.
+
+    A type without a required permission fails the lookup below: it never falls back to "all staff".
+    """
     permission = NOTIFICATION_REQUIRED_PERMISSIONS[notification_type]
     granted = _make_staff(organization, "granted@example.com", {permission: True})
     revoked = _make_staff(organization, "revoked@example.com", {permission: False})
@@ -71,12 +74,6 @@ def test_org_wide_notice_follows_default_map_not_overrides(
     assert granted_override_off.id in recipients
     assert revoked.id not in recipients
     assert revoked_override_on.id not in recipients
-
-
-def test_org_wide_types_are_permission_gated() -> None:
-    """Every type above needs a permission, so the test above cannot pass by "all staff" fallback."""
-    for notification_type in ORG_WIDE_TYPES:
-        assert notification_type in NOTIFICATION_REQUIRED_PERMISSIONS
 
 
 def _resolver_spy() -> t.Any:

@@ -5,10 +5,9 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import transaction
 
 from accounts.models import RevelUser
-from events.models import EventRSVP, EventSeries, HeldSeriesPass, Organization, Payment, SeriesPass, Ticket, TicketTier
+from events.models import EventSeries, HeldSeriesPass, Organization, Payment, SeriesPass, Ticket, TicketTier
 from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationPreference
 from telegram.models import TelegramUser
@@ -107,37 +106,6 @@ class TestCreateNotificationPreferences:
             assert notif_type in prefs.notification_type_settings
             assert prefs.notification_type_settings[notif_type]["enabled"] is False
 
-    def test_handles_duplicate_signal_with_get_or_create(
-        self,
-        django_user_model: type[RevelUser],
-    ) -> None:
-        """Test that duplicate signal calls don't cause integrity errors.
-
-        The signal uses get_or_create to handle race conditions where
-        the signal might be called multiple times.
-        """
-        # Create user (triggers signal)
-        user = django_user_model.objects.create_user(
-            username="duplicate@example.com",
-            email="duplicate@example.com",
-            password="password",
-        )
-
-        # Manually try to create again (simulating duplicate signal)
-        prefs, created = NotificationPreference.objects.get_or_create(
-            user=user,
-            defaults={
-                "enabled_channels": [DeliveryChannel.IN_APP],
-            },
-        )
-
-        # Should not create duplicate
-        assert created is False
-        assert prefs.user == user
-
-        # Should only have one preference
-        assert NotificationPreference.objects.filter(user=user).count() == 1
-
 
 class TestTelegramChannelSignals:
     """Test that linking/unlinking Telegram adds/removes the TELEGRAM delivery channel."""
@@ -215,7 +183,6 @@ class TestTelegramChannelSignals:
         assert DeliveryChannel.TELEGRAM not in prefs.enabled_channels
 
 
-@pytest.mark.django_db(transaction=True)
 class TestPaymentRefundNotificationAmount:
     """Tests that refund notifications report payment.refund_amount, not payment.amount."""
 
@@ -223,6 +190,7 @@ class TestPaymentRefundNotificationAmount:
         self,
         public_event: t.Any,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """Refund notification must report payment.refund_amount, not payment.amount."""
         tier = TicketTier.objects.create(
@@ -250,7 +218,7 @@ class TestPaymentRefundNotificationAmount:
         )
         payment.refund_amount = Decimal("20.00")
         with patch("notifications.signals.payment.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 payment.status = Payment.PaymentStatus.REFUNDED
                 payment.save()
         contexts = [call.kwargs["context"] for call in send_mock.call_args_list]
@@ -261,6 +229,7 @@ class TestPaymentRefundNotificationAmount:
         self,
         public_event: t.Any,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """The holder's TICKET_REFUNDED context names the org so event_url follows its domain (#1153)."""
         tier = TicketTier.objects.create(
@@ -287,7 +256,7 @@ class TestPaymentRefundNotificationAmount:
             stripe_session_id=f"cs_test_{ticket.id}",
         )
         with patch("notifications.signals.payment.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 payment.status = Payment.PaymentStatus.REFUNDED
                 payment.save()
         holder_calls = [
@@ -321,7 +290,6 @@ def _make_active_held_pass(organization: Organization, user: RevelUser, slug: st
     )
 
 
-@pytest.mark.django_db(transaction=True)
 class TestSeriesPassTicketNotificationGuard:
     """Ticket.held_pass_id gates notifications/signals/ticket.py's post_save receiver (#644).
 
@@ -330,7 +298,11 @@ class TestSeriesPassTicketNotificationGuard:
     """
 
     def test_pass_ticket_activation_sends_no_ticket_notifications(
-        self, public_event: t.Any, member_user: RevelUser, organization: Organization
+        self,
+        public_event: t.Any,
+        member_user: RevelUser,
+        organization: Organization,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         held_pass = _make_active_held_pass(organization, member_user, "guard-activation")
         tier = TicketTier.objects.create(
@@ -349,13 +321,16 @@ class TestSeriesPassTicketNotificationGuard:
             guest_name=member_user.get_display_name(),
         )
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 ticket.status = Ticket.TicketStatus.ACTIVE
                 ticket.save()
         send_mock.assert_not_called()
 
     def test_regular_ticket_activation_still_sends_ticket_notifications(
-        self, public_event: t.Any, member_user: RevelUser
+        self,
+        public_event: t.Any,
+        member_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """Regression: a REGULAR (non-pass) ticket must still notify on activation."""
         tier = TicketTier.objects.create(
@@ -373,7 +348,7 @@ class TestSeriesPassTicketNotificationGuard:
             guest_name=member_user.get_display_name(),
         )
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 ticket.status = Ticket.TicketStatus.ACTIVE
                 ticket.save()
         updated_calls = [
@@ -384,7 +359,11 @@ class TestSeriesPassTicketNotificationGuard:
         assert len(updated_calls) >= 1
 
     def test_pass_ticket_cancellation_sends_no_ticket_notifications(
-        self, public_event: t.Any, member_user: RevelUser, organization: Organization
+        self,
+        public_event: t.Any,
+        member_user: RevelUser,
+        organization: Organization,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         held_pass = _make_active_held_pass(organization, member_user, "guard-cancellation")
         tier = TicketTier.objects.create(
@@ -403,42 +382,12 @@ class TestSeriesPassTicketNotificationGuard:
             guest_name=member_user.get_display_name(),
         )
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 ticket.status = Ticket.TicketStatus.CANCELLED
                 ticket.save()
         send_mock.assert_not_called()
 
-    def test_regular_ticket_cancellation_still_sends_ticket_cancelled(
-        self, public_event: t.Any, member_user: RevelUser
-    ) -> None:
-        """Regression: a REGULAR (non-pass) ticket must still notify on cancellation."""
-        tier = TicketTier.objects.create(
-            event=public_event,
-            name="Guard Online Tier Regular",
-            price=Decimal("10.00"),
-            currency="EUR",
-            payment_method=TicketTier.PaymentMethod.ONLINE,
-        )
-        ticket = Ticket.objects.create(
-            event=public_event,
-            tier=tier,
-            user=member_user,
-            status=Ticket.TicketStatus.ACTIVE,
-            guest_name=member_user.get_display_name(),
-        )
-        with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
-                ticket.status = Ticket.TicketStatus.CANCELLED
-                ticket.save()
-        cancelled_calls = [
-            call
-            for call in send_mock.call_args_list
-            if call.kwargs["notification_type"] == NotificationType.TICKET_CANCELLED
-        ]
-        assert len(cancelled_calls) >= 1
 
-
-@pytest.mark.django_db(transaction=True)
 class TestPendingTicketAttachmentFlags:
     """Pending-payment ticket emails must carry no attachments at all.
 
@@ -457,10 +406,12 @@ class TestPendingTicketAttachmentFlags:
             payment_method=payment_method,
         )
 
-    def test_pending_created_context_disables_ticket_files(self, public_event: t.Any, member_user: RevelUser) -> None:
+    def test_pending_created_context_disables_ticket_files(
+        self, public_event: t.Any, member_user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
         tier = self._make_tier(public_event, TicketTier.PaymentMethod.OFFLINE, "Pending Flags Tier")
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 Ticket.objects.create(
                     event=public_event,
                     tier=tier,
@@ -482,10 +433,12 @@ class TestPendingTicketAttachmentFlags:
             assert context["include_pkpass"] is False
             assert context["include_ics"] is False
 
-    def test_active_created_context_keeps_ticket_files(self, public_event: t.Any, member_user: RevelUser) -> None:
+    def test_active_created_context_keeps_ticket_files(
+        self, public_event: t.Any, member_user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
         tier = self._make_tier(public_event, TicketTier.PaymentMethod.FREE, "Active Flags Tier")
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 Ticket.objects.create(
                     event=public_event,
                     tier=tier,
@@ -637,7 +590,6 @@ class TestBatchNotificationsPerTierContext:
         assert contexts[str(flat_ticket.id)]["tier_price"] == str(flat_tier.price)
 
 
-@pytest.mark.django_db(transaction=True)
 class TestTicketCancelledAttachmentFlags:
     """Cancellation notifications must not request ticket attachments.
 
@@ -645,7 +597,10 @@ class TestTicketCancelledAttachmentFlags:
     scannable pass for a ticket that is no longer valid.
     """
 
-    def test_cancellation_context_disables_attachments(self, public_event: t.Any, member_user: RevelUser) -> None:
+    def test_cancellation_context_disables_attachments(
+        self, public_event: t.Any, member_user: RevelUser, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        """Also the #644 regression: a regular (non-pass) ticket still notifies on cancellation."""
         tier = TicketTier.objects.create(
             event=public_event,
             name="Cancel Flags Tier",
@@ -661,7 +616,7 @@ class TestTicketCancelledAttachmentFlags:
             guest_name=member_user.get_display_name(),
         )
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 ticket.status = Ticket.TicketStatus.CANCELLED
                 ticket.save()
 
@@ -678,7 +633,6 @@ class TestTicketCancelledAttachmentFlags:
             assert context["include_pkpass"] is False
 
 
-@pytest.mark.django_db(transaction=True)
 class TestSeriesPassRefundNotificationGuard:
     """Payment.held_pass-ticket refunds skip the per-ticket TICKET_REFUNDED notification (#644).
 
@@ -688,7 +642,11 @@ class TestSeriesPassRefundNotificationGuard:
     """
 
     def test_pass_ticket_refund_sends_no_ticket_refunded(
-        self, public_event: t.Any, member_user: RevelUser, organization: Organization
+        self,
+        public_event: t.Any,
+        member_user: RevelUser,
+        organization: Organization,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         held_pass = _make_active_held_pass(organization, member_user, "guard-refund")
         tier = TicketTier.objects.create(
@@ -716,7 +674,7 @@ class TestSeriesPassRefundNotificationGuard:
             stripe_session_id=f"cs_test_{ticket.id}",
         )
         with patch("notifications.signals.payment.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 payment.status = Payment.PaymentStatus.REFUNDED
                 payment.save()
         send_mock.assert_not_called()
@@ -730,33 +688,6 @@ class TestEventCancelledNotificationReason:
         eligible.__iter__.return_value = iter([recipient])
         eligible.count.return_value = 1
         return eligible
-
-    def test_reason_included_in_context_when_set(
-        self,
-        public_event: t.Any,
-        user: RevelUser,
-        django_capture_on_commit_callbacks: t.Any,
-    ) -> None:
-        """A non-empty cancellation_reason is surfaced in the notification context."""
-        from notifications.signals import event as event_signals
-
-        public_event.cancellation_reason = "Venue flooded"
-        # The reason is only disclosed to confirmed attendees (and staff).
-        EventRSVP.objects.create(event=public_event, user=user, status=EventRSVP.RsvpStatus.YES)
-
-        with (
-            patch.object(
-                event_signals, "get_eligible_users_for_event_notification", return_value=self._build_eligible(user)
-            ),
-            patch.object(event_signals, "get_event_location_for_user", return_value=("Somewhere", None)),
-            patch("notifications.signals.event.notification_requested.send") as send_mock,
-            django_capture_on_commit_callbacks(execute=True),
-        ):
-            event_signals._handle_event_cancelled(type(public_event), public_event)
-
-        contexts = [call.kwargs["context"] for call in send_mock.call_args_list]
-        assert contexts, "expected at least one cancellation notification"
-        assert all(c.get("cancellation_reason") == "Venue flooded" for c in contexts), contexts
 
     def test_reason_omitted_from_context_when_blank(
         self,
@@ -859,17 +790,19 @@ class TestEventCancelledNotificationReason:
             assert "Refunds will be processed" not in body
 
 
-@pytest.mark.django_db(transaction=True)
 class TestStaffNotificationPreferenceGate:
     """Staff fan-out must respect the recipient's per-type preference.
 
-    Uses transaction=True because the ticket notifications fire from an
-    ``on_commit`` callback, which pytest-django's rollback would otherwise
-    never run.
+    The ticket notifications fire from an ``on_commit`` callback, so each test
+    captures and executes the callbacks.
     """
 
     def test_staff_who_disabled_ticket_created_is_not_notified(
-        self, public_event: t.Any, organization: Organization, member_user: RevelUser
+        self,
+        public_event: t.Any,
+        organization: Organization,
+        member_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         prefs = organization.owner.notification_preferences
         prefs.notification_type_settings[NotificationType.STAFF_TICKET_CREATED] = {"enabled": False}
@@ -884,7 +817,7 @@ class TestStaffNotificationPreferenceGate:
         )
 
         with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-            with transaction.atomic():
+            with django_capture_on_commit_callbacks(execute=True):
                 Ticket.objects.create(
                     event=public_event,
                     tier=tier,

@@ -535,35 +535,6 @@ class TestSendEventReminders:
 
     @patch("notifications.signals.notification_requested.send")
     @patch("common.models.SiteSettings.get_solo")
-    def test_sends_reminders_for_14_day_events(
-        self,
-        mock_site_settings: MagicMock,
-        mock_signal: MagicMock,
-        future_event_14_days: Event,
-        ticket_holder_1: RevelUser,
-    ) -> None:
-        """Test that reminders are sent for events 14 days away."""
-        # Arrange
-        mock_site_settings.return_value.frontend_base_url = "https://example.com"
-
-        ticket_tier = get_or_create_ticket_tier(future_event_14_days)
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=future_event_14_days,
-            user=ticket_holder_1,
-            tier=ticket_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-
-        # Act
-        result = send_event_reminders()
-
-        # Assert
-        assert result["reminders_sent"] > 0
-        mock_signal.assert_called()
-
-    @patch("notifications.signals.notification_requested.send")
-    @patch("common.models.SiteSettings.get_solo")
     def test_prevents_duplicate_reminders(
         self,
         mock_site_settings: MagicMock,

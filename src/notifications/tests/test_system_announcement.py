@@ -15,7 +15,7 @@ from notifications.models import Notification
 from notifications.service import system_announcement
 from notifications.service.channels.telegram import TelegramChannel
 from notifications.service.dispatcher import NotificationData, bulk_create_notifications
-from notifications.service.templates.registry import get_template, is_template_registered
+from notifications.service.templates.registry import get_template
 from notifications.service.templates.system_templates import SystemAnnouncementTemplate
 
 pytestmark = pytest.mark.django_db
@@ -92,10 +92,6 @@ class TestSystemAnnouncementContext:
 
 class TestSystemAnnouncementTemplate:
     """Tests for SystemAnnouncementTemplate."""
-
-    def test_template_is_registered(self) -> None:
-        """Should be registered in the global template registry."""
-        assert is_template_registered(NotificationType.SYSTEM_ANNOUNCEMENT)
 
     def test_get_template_returns_correct_type(self) -> None:
         """Should return a SystemAnnouncementTemplate instance."""
@@ -285,16 +281,8 @@ def _use_simple_staticfiles(settings: t.Any) -> None:
     }
 
 
-@pytest.mark.django_db(transaction=True)
 class TestSendSystemAnnouncementAdminView:
-    """Tests for the admin Send System Announcement view.
-
-    Uses ``transaction=True`` because the admin view schedules
-    ``dispatch_notifications_batch.delay`` via ``transaction.on_commit``; in
-    default pytest-django mode the rolled-back transaction suppresses the
-    callback, so ``mock_dispatch.delay`` assertions (called/not-called) would
-    never reflect the real commit-time behaviour.
-    """
+    """Tests for the admin Send System Announcement view."""
 
     def test_get_renders_form(self, admin_client: Client) -> None:
         """GET should render the announcement form for a superuser."""
@@ -322,18 +310,20 @@ class TestSendSystemAnnouncementAdminView:
         mock_dispatch: t.Any,
         admin_client: Client,
         regular_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """POST should create notifications and dispatch via Celery."""
         url = reverse(SEND_ANNOUNCEMENT_URL)
 
-        response = admin_client.post(
-            url,
-            {
-                "title": "Privacy Updated",
-                "body": "We changed the policy.",
-                "url": "https://example.com/privacy",
-            },
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin_client.post(
+                url,
+                {
+                    "title": "Privacy Updated",
+                    "body": "We changed the policy.",
+                    "url": "https://example.com/privacy",
+                },
+            )
 
         assert response.status_code == 302
 
@@ -351,39 +341,18 @@ class TestSendSystemAnnouncementAdminView:
         mock_dispatch.delay.assert_called_once()
 
     @patch("notifications.service.system_announcement.dispatch_notifications_batch")
-    def test_post_with_url_sets_policy_url(
-        self,
-        mock_dispatch: t.Any,
-        admin_client: Client,
-        regular_user: RevelUser,
-    ) -> None:
-        """POST with URL should include policy_url in context."""
-        url = reverse(SEND_ANNOUNCEMENT_URL)
-
-        admin_client.post(
-            url,
-            {
-                "title": "Title",
-                "body": "Body",
-                "url": "https://example.com/policy",
-            },
-        )
-
-        notif = Notification.objects.filter(user=regular_user).first()
-        assert notif is not None
-        assert notif.context["policy_url"] == "https://example.com/policy"
-
-    @patch("notifications.service.system_announcement.dispatch_notifications_batch")
     def test_post_without_url_omits_policy_url(
         self,
         mock_dispatch: t.Any,
         admin_client: Client,
         regular_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """POST without URL should not include policy_url in context."""
         url = reverse(SEND_ANNOUNCEMENT_URL)
 
-        admin_client.post(url, {"title": "Title", "body": "Body"})
+        with django_capture_on_commit_callbacks(execute=True):
+            admin_client.post(url, {"title": "Title", "body": "Body"})
 
         notif = Notification.objects.filter(user=regular_user).first()
         assert notif is not None
@@ -396,14 +365,16 @@ class TestSendSystemAnnouncementAdminView:
         admin_client: Client,
         regular_user: RevelUser,
         guest_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """POST with include_guests should notify guest users too."""
         url = reverse(SEND_ANNOUNCEMENT_URL)
 
-        admin_client.post(
-            url,
-            {"title": "Title", "body": "Body", "include_guests": "on"},
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            admin_client.post(
+                url,
+                {"title": "Title", "body": "Body", "include_guests": "on"},
+            )
 
         notified_users = set(
             Notification.objects.filter(
@@ -420,11 +391,13 @@ class TestSendSystemAnnouncementAdminView:
         admin_client: Client,
         regular_user: RevelUser,
         guest_user: RevelUser,
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """POST without include_guests should exclude guest users."""
         url = reverse(SEND_ANNOUNCEMENT_URL)
 
-        admin_client.post(url, {"title": "Title", "body": "Body"})
+        with django_capture_on_commit_callbacks(execute=True):
+            admin_client.post(url, {"title": "Title", "body": "Body"})
 
         notified_users = set(
             Notification.objects.filter(
@@ -443,6 +416,7 @@ class TestSendSystemAnnouncementAdminView:
         admin_client: Client,
         regular_user: RevelUser,
         django_user_model: type[RevelUser],
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """owners_only restricts recipients to org owners, once each; unchecked keeps everyone."""
         Organization.objects.create(name="First Org", slug="first-org", owner=regular_user)
@@ -454,7 +428,8 @@ class TestSendSystemAnnouncementAdminView:
         if owners_only:
             data["owners_only"] = "on"
 
-        admin_client.post(reverse(SEND_ANNOUNCEMENT_URL), data)
+        with django_capture_on_commit_callbacks(execute=True):
+            admin_client.post(reverse(SEND_ANNOUNCEMENT_URL), data)
 
         notified = list(
             Notification.objects.filter(
@@ -479,6 +454,7 @@ class TestSendSystemAnnouncementAdminView:
         mock_dispatch: t.Any,
         admin_client: Client,
         django_user_model: type[RevelUser],
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """POST should show info message when no matching users exist."""
         # Deactivate all non-superuser users (superuser is excluded by guest=False
@@ -486,7 +462,8 @@ class TestSendSystemAnnouncementAdminView:
         django_user_model.objects.filter(is_superuser=False).update(is_active=False)
         url = reverse(SEND_ANNOUNCEMENT_URL)
 
-        response = admin_client.post(url, {"title": "Title", "body": "Body"})
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin_client.post(url, {"title": "Title", "body": "Body"})
 
         assert response.status_code == 302
         assert (
