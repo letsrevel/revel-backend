@@ -2,6 +2,7 @@ from .announcement import Announcement
 from .attendee_invoice import AttendeeInvoice, AttendeeInvoiceCreditNote, AttendeeInvoiceStatus
 from .blacklist import Blacklist, WhitelistRequest
 from .bookmark import EventBookmark
+from .checkbox import CheckboxAcceptance, CheckboxAnswer, CheckboxText
 from .discount_code import DiscountCode
 from .dispute import Dispute
 from .event import (
@@ -116,6 +117,10 @@ __all__ = [
     # Blacklist
     "Blacklist",
     "CancellationSource",
+    # Checkboxes
+    "CheckboxAcceptance",
+    "CheckboxAnswer",
+    "CheckboxText",
     # Subscriptions
     "CustomerProfile",
     # Discount codes

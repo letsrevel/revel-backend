@@ -52,6 +52,7 @@ EXPECTED: dict[str, str] = {
     "events.AttendeeVisibilityFlag.user": DELETED,
     "events.Blacklist.created_by": NULLED,
     "events.Blacklist.user": NULLED,
+    "events.CheckboxAcceptance.user": KEPT_IF_HELD,  # the answers behind a kept ticket or pass
     "events.CustomerProfile.user": DELETED,
     "events.EventBookmark.user": DELETED,
     "events.EventInvitation.user": DELETED,

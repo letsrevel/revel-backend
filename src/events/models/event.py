@@ -20,6 +20,7 @@ from events.utils.check_in_window import (
     MAX_CHECK_IN_LEAD_MINUTES,
     assert_event_change_keeps_check_in_open,
 )
+from events.utils.checkboxes import clean_checkboxes
 from events.utils.faq import clean_faq
 from events.utils.membership_access import visible_memberships
 from events.utils.schedule import validate_schedule
@@ -314,6 +315,12 @@ class Event(
         blank=True,
         db_default=Value([], output_field=models.JSONField()),
         help_text="Ordered list of FAQ entries (question, markdown answer). Public, like the description.",
+    )
+    checkboxes = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=Value([], output_field=models.JSONField()),
+        help_text="Up to 3 checkboxes ({text, required}) that a buyer or RSVP answers. Public, markdown text.",
     )
     visibility_settings = models.JSONField(
         default=dict,
@@ -833,6 +840,7 @@ class Event(
         except PydanticValidationError as exc:
             raise DjangoValidationError({"schedule": str(exc)}) from exc
         self.faq = clean_faq(self.faq)
+        self.checkboxes = clean_checkboxes(self.checkboxes)
 
         # Validate the visibility toggles (also guards the admin raw-JSON widget).
         try:

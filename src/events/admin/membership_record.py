@@ -40,7 +40,7 @@ class MembershipRecordAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[
         "duplicate_claimant",
     ]
     exclude = ["invite_token"]  # a bearer secret: never shown or editable
-    readonly_fields = ["created_at", "updated_at"]
+    readonly_fields = ["accepted_checkboxes", "created_at", "updated_at"]  # the buyer's answers: never edited
 
     def get_readonly_fields(self, request: HttpRequest, obj: models.MembershipRecord | None = None) -> t.Any:
         """Lock the account link on an existing entry: linking moves the subscription and the note (service only)."""
