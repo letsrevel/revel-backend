@@ -353,3 +353,12 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a "yes" that staff record in the seconds before the task runs becomes "no". A second new entry that matches the same person ends the "yes" again. If the task is lost, the "yes" stays until staff change it. A phone number change of an account does not start the task, and neither does a verified email or Telegram connect that matches only an entry linked to another account.
 - boundary: a new ban by one of the two ways (blacklist entry, BANNED on the member page) that does not start the task, a place that is not given to the waitlist, or a person who can say "yes" themselves after the ban is a valid finding.
 - reference: `docs/architecture/waitlist.md` ("After a ban").
+
+## Checkbox answers: who is asked, and when
+- behaviour: a guest confirmation by email stores the answers of the request and does not check the current checkboxes. A box that was added, edited or made required in the hour of the link does not block it. A token from before #2071 has no answers, so a required box refuses it.
+- behaviour: staff sales, comps, staff RSVPs and pass tickets issued after the purchase have no answers and are never refused for a required box. An optional box that the client does not send passes and is not stored.
+- behaviour: a repeated "yes" with an account needs no answers when the newest stored ones accept every box required now. A guest "yes" is always asked.
+- behaviour: OAuth apps with the scope of the route see `has_checkbox_answers` on tickets and RSVPs. The answers are `null` for them.
+- behaviour: register copies of the answers stay after the ticket, the event or the account is deleted, like the other acceptance evidence.
+- boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in a list, an app token response or an MCP tool is a valid finding.
+- reference: `docs/architecture/checkboxes.md`.

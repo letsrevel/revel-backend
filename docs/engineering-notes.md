@@ -566,6 +566,16 @@ A group ticket is N `Ticket` rows with one `group_id` (the lead's id). See
 - A new ticket-cancel path must cascade with `ticket_group.cancel_companions` under the group lock (`ticket_group.lock_group`), before the lead's save.
 - The group lock follows the global order: `Payment` rows of all members, then `TicketTier`, then `Ticket` rows of all members, each in pk order.
 
+## Checkboxes: the text comes from the server (#2071)
+
+See [Checkboxes](architecture/checkboxes.md).
+
+- A new path that sells a ticket or records a "yes" for the person themselves must call `checkbox_service.check_answers` on the locked rows and store the result with `record_acceptance`. Without answers a required box refuses: that is the safe default.
+- Never build a stored answer from request text. The request has only ids and ticks.
+- `Event.checkboxes`, `TicketTier.checkboxes` and `MembershipRecord.accepted_checkboxes` can be long. A query for a list must `defer` them, also through a join. Do not save an instance that was loaded without them: `clean()` reads the column.
+- Insert `CheckboxText` rows in id order (`store_shown_texts`), so that two checkouts cannot deadlock on the unique index.
+- A bulk writer of tickets sets `checkbox_acceptance` before `bulk_create`: `on_tickets_issued` copies the answers from it to the member register.
+
 ## Row locks across Stripe calls (refund paths)
 
 Unlike the reserve/session split above, the single-refund paths deliberately do **not**
