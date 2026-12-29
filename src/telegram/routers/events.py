@@ -11,6 +11,7 @@ from asgiref.sync import sync_to_async
 
 from accounts.models import RevelUser
 from common.exception_logging import error_summary, traceback_without_text
+from events.exceptions import CheckboxError
 from events.models import (
     Event,
     EventInvitationRequest,
@@ -23,6 +24,7 @@ from events.service.event_manager import EligibilityService, EventManager, NextS
 from events.service.membership_manager import MembershipApplicationIneligibleError
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.attendance import has_place
+from events.utils.frontend_urls import frontend_base_url_for
 from telegram.keyboards import PENDING_STATUS_CALLBACK, get_event_eligible_keyboard
 from telegram.middleware import AuthorizationMiddleware
 from telegram.models import TelegramUser
@@ -88,6 +90,17 @@ async def cb_handle_rsvp(callback: CallbackQuery, user: RevelUser, tg_user: Tele
         await callback.message.answer(
             f"❌ Sorry, you are not eligible to RSVP for <b>{escape(event.name)}</b>.\n\n"
             f"Reason: {e.eligibility.reason}",
+            parse_mode="HTML",
+        )
+        await callback.answer()
+        return
+    except CheckboxError:
+        # The bot cannot show the checkboxes of the event (#2071): only a "yes" gets here.
+        # The platform origin, as for the links of the keyboards.
+        url = f"{await sync_to_async(frontend_base_url_for)(None)}/events/{event.id}"
+        await callback.message.answer(
+            f"☑️ <b>{escape(event.name)}</b> asks you to accept something before you say yes.\n\n"
+            f'Please <a href="{escape(url)}">RSVP on the event page</a>.',
             parse_mode="HTML",
         )
         await callback.answer()

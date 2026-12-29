@@ -46,6 +46,7 @@ from events.models import (
 from events.models.mixins import ResourceVisibility
 from events.tests.access_helpers import client_for, make_free_tier
 from events.tests.payment_step_helpers import make_series_pass, make_stripe_ready
+from events.utils.checkboxes import checkbox_id
 from notifications.models import EmailSuppression, Notification
 from oauth.models import OAuthApplication
 from polls.models import Poll
@@ -186,13 +187,24 @@ def attendance(build: Build) -> None:
     """An RSVP, invitations, a waitlist place and offer, a seat hold and a questionnaire."""
     shop = build.organizations["shop"]
     staff = make_staff(build, shop, "invite_to_event", "manage_event", "evaluate_questionnaire", "manage_tickets")
-    evening = stages.event(shop, requires_ticket=False, accept_rsvp_notes=True)
+    evening = stages.event(
+        shop,
+        requires_ticket=False,
+        accept_rsvp_notes=True,
+        checkboxes=[{"text": "mk-box-rules", "required": True}, {"text": "mk-box-photos", "required": False}],
+    )
     build.events["rsvp"] = evening
     build.http(
         build.user,
         "POST",
         "rsvp_event",
-        {"note": build.mine("me-rsvp-note")},
+        {
+            "note": build.mine("me-rsvp-note"),
+            "checkboxes": [
+                {"id": str(checkbox_id("mk-box-rules")), "accepted": True},
+                {"id": str(checkbox_id("mk-box-photos")), "accepted": False},
+            ],
+        },
         event_id=evening.pk,
         answer="yes",
     )

@@ -205,6 +205,36 @@ class TestHandleRsvp:
         assert "You must be a member" in text
         mock_callback_query.answer.assert_awaited_once()
 
+    @pytest.mark.parametrize("answer", ["yes", "no", "maybe"])
+    @pytest.mark.asyncio
+    async def test_rsvp_event_with_a_required_checkbox(
+        self,
+        mock_callback_query: AsyncMock,
+        django_user: RevelUser,
+        private_event: Event,
+        answer: str,
+    ) -> None:
+        """The bot cannot show the boxes (#2071): a "yes" gets a link to the event page, "no"/"maybe" pass."""
+        tg_user = await _get_tg_user(django_user)
+        private_event.checkboxes = [{"text": "I accept the rules.", "required": True}]
+        private_event.event_type = Event.EventType.PUBLIC
+        private_event.requires_ticket = False
+        await private_event.asave(update_fields=["checkboxes", "event_type", "requires_ticket"])
+        await _make_event_visible(private_event, waitlist_open=False)
+        mock_callback_query.data = f"rsvp:{private_event.id}:{answer}"
+
+        await cb_handle_rsvp(mock_callback_query, user=django_user, tg_user=tg_user)
+
+        text = mock_callback_query.message.answer.call_args.args[0]
+        rsvp = await EventRSVP.objects.filter(event=private_event, user=django_user).afirst()
+        if answer == "yes":
+            assert rsvp is None
+            assert f'/events/{private_event.id}"' in text
+        else:
+            assert rsvp is not None and rsvp.status == answer
+            assert "/events/" not in text
+        mock_callback_query.answer.assert_awaited_once()
+
     @pytest.mark.asyncio
     async def test_rsvp_invisible_event(
         self,

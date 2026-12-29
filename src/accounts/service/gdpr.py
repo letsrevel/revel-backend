@@ -609,6 +609,7 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "tickets": ExportRule(include=True, serializer=_serialize_tickets),
     "payments": ExportRule(include=True),
     "rsvps": ExportRule(include=True),
+    "checkbox_acceptances": ExportRule(include=True, exclude_fields=("user",)),
     "invitations": ExportRule(include=True),
     "event_questionnaire_submissions": ExportRule(include=True),
     "event_bookmarks": ExportRule(include=True),

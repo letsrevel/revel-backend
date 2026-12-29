@@ -15,6 +15,7 @@ from ninja.errors import HttpError
 
 from common.utils import on_commit_independent
 from events.models import (
+    CheckboxAcceptance,
     EventWaitList,
     HeldSeriesPass,
     SeriesPassTierLink,
@@ -23,6 +24,7 @@ from events.models import (
     TicketTier,
 )
 from events.service import (
+    checkbox_service,
     day_membership_service,
     reservation_release,
     series_pass_event_checks,
@@ -43,6 +45,7 @@ def materialize_tickets(
     links: t.Sequence[SeriesPassTierLink],
     status: Ticket.TicketStatus,
     price_paid: Decimal | None = None,
+    checkbox_acceptance: CheckboxAcceptance | None = None,
 ) -> list[Ticket]:
     """bulk_create one ticket per link, skipping events already ticketed for this pass.
 
@@ -58,6 +61,8 @@ def materialize_tickets(
             Leave ``None`` (the default) when the price isn't settled yet — an OFFLINE
             purchase fills it in per-ticket in ``confirm_held_pass_payment``, and an
             ONLINE purchase never sets it, since ``Payment.amount`` is authoritative.
+        checkbox_acceptance: The buyer's answers of the purchase (#2071). A ticket points at them only when
+            they say something about its event or tier. Leave ``None`` for tickets issued later.
 
     Returns:
         The created Ticket instances (excludes any skipped as already-ticketed).
@@ -85,6 +90,11 @@ def materialize_tickets(
             # extensions never see a checkout payload.
             attribution=held_pass.attribution,
             sale_source=TicketSaleSource.SERIES_PASS,
+            # Before bulk_create: the day-membership grant copies the answers to the member register.
+            checkbox_acceptance=checkbox_acceptance
+            if checkbox_acceptance
+            and checkbox_service.answers_for_ticket(checkbox_acceptance.answers, link.event_id, link.tier_id)
+            else None,
         )
         for link in links
         if link.event_id not in existing_event_ids
@@ -175,6 +185,7 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
         .exclude(event__status__in=series_pass_event_checks.NO_HOLDER_TICKET_STATUSES)  # #1494, #1645
         .exclude(event_id__in=ticketed_event_ids)
         .select_related("event")
+        .defer("event__checkboxes")
     )
     if not missing_links:
         return []
@@ -186,6 +197,7 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     locked = {
         tier.pk: tier
         for tier in TicketTier.objects.select_for_update()
+        .defer("checkboxes")
         .filter(pk__in=[link.tier_id for link in missing_links])
         .order_by("pk")
     }
