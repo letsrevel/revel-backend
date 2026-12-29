@@ -5,9 +5,6 @@ Load the row with ``select_related("day_member")`` (``Ticket.objects.full()`` do
 
 import typing as t
 
-from django.conf import settings
-from django.utils import timezone
-
 from events.models import Ticket, TicketDayMember
 from events.schema.day_member import (
     BuyerDayMemberSchema,
@@ -30,7 +27,7 @@ def _buyer_state(ticket: Ticket, row: TicketDayMember) -> BuyerDayMemberState:
         return BuyerDayMemberState.CANCELLED
     if ticket.status == Ticket.TicketStatus.CHECKED_IN or row.state == _State.CONFIRMED:
         return BuyerDayMemberState.CHECKED_IN
-    return BuyerDayMemberState.WAITING if row.state == _State.WAITING else BuyerDayMemberState.NEEDS_PERSON
+    return BuyerDayMemberState.WAITING if row.state == _State.WAITING else BuyerDayMemberState.DELETED
 
 
 def _email_status(row: TicketDayMember) -> DayMemberEmailStatus | None:
@@ -47,16 +44,11 @@ def for_buyer(ticket: Ticket) -> BuyerDayMemberSchema | None:
     if row is None:
         return None
     state = _buyer_state(ticket, row)
-    changes_left = max(settings.DAY_MEMBER_MAX_CHANGES_PER_TICKET - row.changes, 0)
     return BuyerDayMemberSchema(
         state=state,
         full_name=row.full_name or None,
         email=row.email or None,
         email_status=_email_status(row),
-        can_change=state in (BuyerDayMemberState.WAITING, BuyerDayMemberState.NEEDS_PERSON)
-        and changes_left > 0
-        and ticket.event.end > timezone.now(),
-        changes_left=changes_left,
     )
 
 

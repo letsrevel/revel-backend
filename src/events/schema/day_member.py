@@ -19,6 +19,7 @@ class DayMemberErrorCode(str, enum.Enum):
     DUPLICATE = "day_member_duplicate"
     IS_BUYER = "day_member_is_buyer"
     DECLINED = "day_member_declined"
+    REFUSED = "day_member_refused"
     LIMIT = "day_member_limit"
     CONFIRMED = "day_member_confirmed"
     MISSING = "day_member_missing"
@@ -59,7 +60,7 @@ class BuyerDayMemberState(str, enum.Enum):
     """The state of the person of a ticket, as the buyer sees it."""
 
     WAITING = "waiting"
-    NEEDS_PERSON = "needs_person"
+    DELETED = "deleted"
     CHECKED_IN = "checked_in"
     CANCELLED = "cancelled"
 
@@ -71,27 +72,6 @@ class BuyerDayMemberSchema(Schema):
     full_name: str | None = None
     email: str | None = None
     email_status: DayMemberEmailStatus | None = None
-    can_change: bool
-    changes_left: int
-
-
-class DayMemberTicketSchema(Schema):
-    """One ticket on the page of a buyer without a login."""
-
-    ticket_id: UUID
-    tier_name: str
-    day_member: BuyerDayMemberSchema
-
-
-class DayMemberTicketsSchema(Schema):
-    """The tickets for other people of a buyer without a login."""
-
-    event_name: str
-    event_start: AwareDatetime
-    event_timezone: str
-    organization_name: str
-    organization_slug: str
-    tickets: list[DayMemberTicketSchema]
 
 
 class DayMemberPassState(str, enum.Enum):
@@ -122,6 +102,9 @@ class DayMemberPassSchema(Schema):
     texts: list[str] = Field(default_factory=list, description="Markdown texts that a check-in accepts")
     data_notice: str | None = Field(default=None, description="Markdown")
     delete_after: AwareDatetime | None = None
+    pdf_url: str | None = Field(default=None, description="The ticket as a PDF. The link needs no login")
+    apple_wallet_url: str | None = Field(default=None, description="Null when Apple Wallet is not set up")
+    google_wallet_url: str | None = Field(default=None, description="Null when Google Wallet is not set up")
 
 
 class DayMemberNoticeSchema(Schema):

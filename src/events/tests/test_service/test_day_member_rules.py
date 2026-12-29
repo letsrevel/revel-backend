@@ -33,7 +33,7 @@ def buyer(django_user_model: type[RevelUser]) -> RevelUser:
 @pytest.fixture
 def held(event: Event, buyer: RevelUser, event_ticket_tier: TicketTier) -> Ticket:
     ticket = Ticket.objects.create(event=event, user=buyer, tier=event_ticket_tier)
-    day_member_service.set_person(ticket, "Held Person", "held@example.org")
+    day_member_service.add_person(ticket, "Held Person", "held@example.org")
     return ticket
 
 
@@ -70,9 +70,7 @@ def test_address_already_on_a_ticket(event: Event, buyer: RevelUser, held: Ticke
         rules.check_persons(buyer, event, _people("Held@example.org"))
 
 
-def test_the_replaced_ticket_and_cancelled_tickets_do_not_count(event: Event, buyer: RevelUser, held: Ticket) -> None:
-    rules.check_persons(buyer, event, _people("held@example.org"), exclude_ticket_id=held.pk)
-
+def test_cancelled_tickets_do_not_count(event: Event, buyer: RevelUser, held: Ticket) -> None:
     Ticket.objects.filter(pk=held.pk).update(status=Ticket.TicketStatus.CANCELLED)
     rules.check_persons(buyer, event, _people("held@example.org"))
 

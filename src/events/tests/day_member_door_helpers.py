@@ -99,7 +99,7 @@ def person_ticket(make_ticket: t.Callable[..., Ticket]) -> t.Callable[..., Ticke
         **kwargs: t.Any,
     ) -> Ticket:
         ticket = make_ticket(status, **kwargs)
-        row, _changed = day_member_service.set_person(ticket, name, email)
+        row = day_member_service.add_person(ticket, name, email)
         if emailed:
             day_member_texts.freeze(row, ticket.event, ticket.tier)
             row.emailed_at = timezone.now()

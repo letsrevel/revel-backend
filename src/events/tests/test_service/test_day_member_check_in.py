@@ -371,15 +371,12 @@ def test_two_tickets_of_one_person_give_one_entry(person_ticket: Make, organizat
 # --- The person's own code under the lock ---
 
 
-def test_the_old_code_after_a_change_of_person_is_not_found(
-    person_ticket: Make, organization_owner_user: RevelUser
-) -> None:
+def test_the_code_after_a_deletion_is_not_found(person_ticket: Make, organization_owner_user: RevelUser) -> None:
     ticket = person_ticket()
     old = own_code(ticket)
     resolved = check_in_service.resolve_check_in_ticket_id(ticket.event, old)
-    # The buyer changes the person between the resolve and the lock.
-    row, _changed = day_member_service.set_person(ticket, "Other Human", "other@example.org")
-    TicketDayMember.objects.filter(pk=row.pk).update(emailed_at=timezone.now())
+    # The person deletes their data between the resolve and the lock.
+    day_member_service.erase_by_token(day_member_service.make_token(row_of(ticket)))
     before = written_state(ticket)
 
     with pytest.raises(Http404):

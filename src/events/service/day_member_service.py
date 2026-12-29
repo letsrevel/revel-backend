@@ -17,7 +17,7 @@ from django.db.models import Q
 from django.utils.crypto import salted_hmac
 
 from accounts.utils.email_normalization import normalize_email_for_matching
-from events.day_member_errors import DayMemberConfirmedError, DayMemberDeclinedError, DayMemberLimitError
+from events.day_member_errors import DayMemberConfirmedError, DayMemberLimitError
 from events.models import Ticket, TicketDayMember, TicketDayMemberErasedReason
 
 _TOKEN_SALT = "events.day_member.link"
@@ -27,8 +27,8 @@ _LIMIT_WINDOW_SECONDS = 24 * 3600
 
 
 def make_token(row: TicketDayMember) -> str:
-    """The signed token of the person's link. It has no expiry; a new person ends it."""
-    return signing.dumps([str(row.pk), row.generation], salt=_TOKEN_SALT)
+    """The signed token of the person's link. It has no expiry."""
+    return signing.dumps(str(row.pk), salt=_TOKEN_SALT)
 
 
 def resolve_token(token: str) -> TicketDayMember | None:
@@ -39,13 +39,13 @@ def resolve_token(token: str) -> TicketDayMember | None:
 
     Returns:
         The row, also when it is erased or its ticket is cancelled. None when the token is not valid,
-        another person was entered, or the ticket is gone.
+        or the ticket is gone.
     """
     try:
-        row_id, generation = signing.loads(token, salt=_TOKEN_SALT)
-    except signing.BadSignature, ValueError:
+        row_id = UUID(signing.loads(token, salt=_TOKEN_SALT))
+    except signing.BadSignature, ValueError, TypeError, AttributeError:
         return None
-    return TicketDayMember.objects.select_related("ticket__event").filter(pk=row_id, generation=generation).first()
+    return TicketDayMember.objects.select_related("ticket__event").filter(pk=row_id).first()
 
 
 def _declined_hash(event_id: UUID, email: str) -> str:
@@ -67,53 +67,21 @@ def is_declined(buyer_id: UUID, event_id: UUID, email: str) -> bool:
     ).exists()
 
 
-def set_person(ticket: Ticket, full_name: str, email: str) -> tuple[TicketDayMember, bool]:
-    """Enter the person of a ticket, or replace them. A new person gets a new code and a new link.
+def add_person(ticket: Ticket, full_name: str, email: str) -> TicketDayMember:
+    """Store the person of a new ticket. The person of a ticket never changes.
 
-    The same name with the same email address (in any case) changes nothing and counts no change.
-
-    The caller must hold the row lock of the ticket. The caller also validates the name and the email, runs
-    the checkout rules (``day_member_rules.check_persons``). The 24 h limits are counted when the email is queued.
+    The caller validates the name and the address and runs the checkout rules (``day_member_rules.check_persons``).
+    The 24 h limits are counted when the email is queued.
 
     Args:
-        ticket: The locked ticket.
+        ticket: The new ticket.
         full_name: The cleaned name.
         email: The email address.
 
     Returns:
-        The row, in state ``waiting``, and whether the person changed. Send an email only then.
-
-    Raises:
-        DayMemberDeclinedError: The address deleted its data.
-        DayMemberConfirmedError: The person checked in.
-        DayMemberLimitError: The ticket has no changes left.
+        The row, in state ``waiting``.
     """
-    row = TicketDayMember.objects.select_for_update().filter(ticket=ticket).first()
-    if row is not None:
-        if row.state == TicketDayMember.State.CONFIRMED:
-            raise DayMemberConfirmedError()
-        # An erased row has no name and no address, so it never matches.
-        if row.full_name == full_name and row.email.casefold() == email.casefold():
-            return row, False
-        if row.changes >= settings.DAY_MEMBER_MAX_CHANGES_PER_TICKET:
-            raise DayMemberLimitError()
-    if is_declined(ticket.user_id, ticket.event_id, email):
-        raise DayMemberDeclinedError()
-    if row is None:
-        row = TicketDayMember(ticket=ticket)
-    else:
-        row.generation += 1
-        row.changes += 1
-    row.full_name = full_name
-    row.email = email
-    row.code = uuid4()
-    row.state = TicketDayMember.State.WAITING
-    row.erased_reason = ""
-    row.shown_texts = []
-    row.emailed_at = None
-    row.email_failed_at = None
-    row.save()
-    return row, True
+    return TicketDayMember.objects.create(ticket=ticket, full_name=full_name, email=email, code=uuid4())
 
 
 def erase(row: TicketDayMember, reason: TicketDayMemberErasedReason) -> None:
@@ -185,7 +153,7 @@ def erase_by_token(token: str) -> TicketDayMember | None:
         return None
     # A check-in locks the ticket first, so the two cannot cross.
     list(Ticket.objects.select_for_update().filter(pk=found.ticket_id).values_list("pk", flat=True))
-    row = TicketDayMember.objects.select_for_update().filter(pk=found.pk, generation=found.generation).first()
+    row = TicketDayMember.objects.select_for_update().filter(pk=found.pk).first()
     if row is None:
         return None
     erase(row, TicketDayMember.ErasedReason.PERSON)
@@ -206,7 +174,7 @@ def _email_key(email: str) -> str:
 
 
 def assert_within_limits(buyer_id: UUID, emails: t.Sequence[str]) -> None:
-    """Check the 24 h limits for the persons of one purchase or change. Reads only.
+    """Check the 24 h limits for the persons of one purchase. Reads only.
 
     Args:
         buyer_id: The buyer.

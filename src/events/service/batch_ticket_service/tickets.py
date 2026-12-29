@@ -146,7 +146,7 @@ class TicketWriterMixin(BatchTicketContext):
         for ticket, item in zip(created, items, strict=True):
             if item.day_member is not None:
                 person = day_member_rules.clean_person(item.day_member.full_name, item.day_member.email)
-                day_member_service.set_person(ticket, *person)
+                day_member_service.add_person(ticket, *person)
         # bulk_create skips post_save, so number the tickets issued right away (free / reroute).
         # Lock order: ... Ticket -> MembershipRecord -> TicketNumberSequence, so grant before numbering.
         day_membership_service.on_tickets_issued(created)  # ...and the day-membership grant (ACTIVE only)

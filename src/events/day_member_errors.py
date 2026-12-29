@@ -69,6 +69,15 @@ class DayMemberDeclinedError(DayMemberError):
     default_message = _("This email address cannot be entered again for this event.")
 
 
+class DayMemberRefusedError(DayMemberError):
+    """The person could not buy their own ticket either. The answer does not say why."""
+
+    code = DayMemberErrorCode.REFUSED
+    default_message = _(
+        "This ticket cannot be bought for this person. They can contact the organizer or buy their own ticket."
+    )
+
+
 class DayMemberLimitError(DayMemberError):
     """A limit is reached. The message does not say which one."""
 

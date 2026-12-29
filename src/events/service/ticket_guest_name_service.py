@@ -25,9 +25,9 @@ def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
         HttpError: 409 for checked-in/cancelled tickets and tickets for another person; 400 when clearing the
             name on an event that requires names.
     """
-    # The person of such a ticket is in ``TicketDayMember`` only (#2072); the buyer changes them there.
+    # The person of such a ticket is in ``TicketDayMember`` only (#2072).
     if TicketDayMember.objects.filter(ticket_id=ticket.pk).exists():
-        raise HttpError(409, str(_("This ticket is for another person. Change the person instead.")))
+        raise HttpError(409, str(_("This ticket is for another person. It cannot be renamed.")))
     name = guest_name.strip()
     if ticket.status in (Ticket.TicketStatus.CHECKED_IN, Ticket.TicketStatus.CANCELLED):
         raise HttpError(409, str(_("This ticket can no longer be renamed.")))

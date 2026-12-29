@@ -1,7 +1,7 @@
 """The emails about tickets for other people (#2072).
 
 This module queues the emails and renders them. ``events.tasks.day_members`` sends them. The email to the person
-holds their data: only row ids and the generation go to the broker and the logs.
+holds their data: only row ids go to the broker and the logs.
 """
 
 import dataclasses
@@ -40,8 +40,6 @@ MAX_FULL_TEXT_CHARS = 5_000
 _TEXT_TITLE_CHARS = 80
 # How long one queued email blocks a second dispatch. It is far longer than all retries of the task.
 _QUEUED_SECONDS = 3600
-# One purchase can issue several tickets at once: they give one email to the buyer.
-_BUYER_LINK_SECONDS = 60
 # Never MEMBERS_ONLY or STAFF_ONLY: the person is neither.
 PLACE_SHOWN_TO = (
     ResourceVisibility.PUBLIC,
@@ -63,9 +61,9 @@ class Message:
 # --- Queueing ---
 
 
-def queued_key(row_id: UUID | str, generation: int) -> str:
+def queued_key(row_id: UUID | str) -> str:
     """The cache key that marks the email of a person as queued."""
-    return f"day-member-email-queued:{row_id}:{generation}"
+    return f"day-member-email-queued:{row_id}"
 
 
 def _has_no_person_loaded(ticket: Ticket) -> bool:
@@ -76,7 +74,7 @@ def _has_no_person_loaded(ticket: Ticket) -> bool:
 def queue_for_tickets(tickets: Sequence[Ticket]) -> None:
     """Queue the email to the person of each ticket that is now ACTIVE and whose person waits for one.
 
-    Call it in the transaction that makes the tickets ACTIVE, or that changes a person. It locks the rows, freezes
+    Call it in the transaction that makes the tickets ACTIVE. It locks the rows, freezes
     the texts, counts the limits and dispatches after the commit. Tickets without a person are ignored. A row that
     has ``emailed_at`` or ``email_failed_at`` is not queued again.
     """
@@ -109,20 +107,20 @@ def queue_for_tickets(tickets: Sequence[Ticket]) -> None:
             row.updated_at = now
         TicketDayMember.objects.bulk_update(rows, ["shown_texts", "updated_at"])
         for row in rows:
-            _dispatch_after_commit(row.pk, row.generation, row.ticket.user_id, row.email)
+            _dispatch_after_commit(row.pk, row.ticket.user_id, row.email)
 
 
-def _dispatch_after_commit(row_id: UUID, generation: int, buyer_id: UUID, email: str) -> None:
+def _dispatch_after_commit(row_id: UUID, buyer_id: UUID, email: str) -> None:
     def dispatch() -> None:
         from events.tasks.day_members import send_day_member_email  # noqa: PLC0415  (the tasks import this module)
 
-        key = queued_key(row_id, generation)
+        key = queued_key(row_id)
         # Claimed after the commit, so that a rollback leaves no mark. A second call sends nothing.
         if not cache.add(key, 1, timeout=_QUEUED_SECONDS):
             return
         try:
             day_member_service.charge(buyer_id, email)
-            send_day_member_email.delay(str(row_id), generation)
+            send_day_member_email.delay(str(row_id))
         except Exception as exc:
             cache.delete(key)
             logger.error(
@@ -154,39 +152,6 @@ def requeue_lost(now: datetime) -> int:
     )
     queue_for_tickets(tickets)
     return len(tickets)
-
-
-def queue_guest_buyer_link(row: TicketDayMember) -> None:
-    """Queue the email with the signed page link to a buyer who has no login. Does nothing for a full account.
-
-    The text depends on the row: a person who deleted their data, else a purchase. Calls for one buyer, event and
-    text within a minute give one email.
-    """
-    ticket = row.ticket
-    if not ticket.user.guest:
-        return
-    buyer_id, event_id = ticket.user_id, ticket.event_id
-    deleted = row.state == TicketDayMember.State.ERASED and row.erased_reason == TicketDayMember.ErasedReason.PERSON
-
-    def dispatch() -> None:
-        from events.tasks.day_members import send_day_member_buyer_link  # noqa: PLC0415  (the tasks import this module)
-
-        key = f"day-member-buyer-link:{buyer_id}:{event_id}:{int(deleted)}"
-        if not cache.add(key, 1, timeout=_BUYER_LINK_SECONDS):
-            return
-        try:
-            send_day_member_buyer_link.delay(str(buyer_id), str(event_id), deleted)
-        except Exception as exc:
-            cache.delete(key)
-            logger.error(
-                "day_member_buyer_link_dispatch_failed",
-                buyer_id=str(buyer_id),
-                event_id=str(event_id),
-                error=error_summary(exc),
-                exception=traceback_without_text(exc),
-            )
-
-    transaction.on_commit(dispatch, robust=True)
 
 
 # --- Rendering. Call inside ``translation.override``. ---
@@ -303,21 +268,3 @@ def render_person_email(row: TicketDayMember) -> Message:
 
 def _link(url: str) -> SafeString:
     return format_html('<a href="{}">{}</a>', url, url)
-
-
-def render_buyer_email(event: Event, page_url: str, *, deleted: bool) -> Message:
-    """The email to a buyer without a login. It names no person."""
-    subject = str(copy.BUYER_SUBJECT).format(event=event.name)
-    context = {
-        "frontend_base_url": SiteSettings.get_solo().frontend_base_url.rstrip("/"),
-        "subject": subject,
-        "intro": str(copy.BUYER_INTRO_DELETED if deleted else copy.BUYER_INTRO_PURCHASE).format(event=event.name),
-        "page_url": page_url,
-        "open_page": copy.BUYER_OPEN,
-        "note": copy.BUYER_NOTE,
-    }
-    return Message(
-        subject=" ".join(subject.split()),
-        body=render_plain_text("events/emails/day_member_buyer_body.txt", context),
-        html_body=render_to_string("events/emails/day_member_buyer_body.html", context),
-    )

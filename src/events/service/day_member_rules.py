@@ -1,4 +1,4 @@
-"""The rules for the person of a ticket (#2072), for the checkout and for a change of person.
+"""The checkout rules for the persons of tickets for other people (#2072).
 
 No rule looks up an account or a ban of the person's address: the answer must show neither.
 """
@@ -25,10 +25,10 @@ from events.utils.day_member_names import clean_person_name
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class PersonPosition:
-    """One person of a purchase. ``tier_id`` and ``index`` are None outside a checkout."""
+    """One person of a purchase, and their position in the cart."""
 
-    tier_id: UUID | None
-    index: int | None
+    tier_id: UUID
+    index: int
     email: str
 
 
@@ -60,7 +60,6 @@ def check_persons(
     event: Event,
     persons: Sequence[PersonPosition],
     *,
-    exclude_ticket_id: UUID | None = None,
     count_held: bool = True,
     unconfirmed_guest: bool = False,
 ) -> None:
@@ -70,7 +69,6 @@ def check_persons(
         buyer: The buyer.
         event: The event.
         persons: The persons, in the order of the cart.
-        exclude_ticket_id: The ticket whose person is replaced.
         count_held: False checks the persons on their own, without the buyer's stored tickets and declined
             addresses. For an anonymous caller, who must not learn them.
         unconfirmed_guest: The buyer pays online and did not prove their address. A held address passes (the
@@ -96,8 +94,6 @@ def check_persons(
         others = TicketDayMember.objects.filter(ticket__user_id=buyer.pk, ticket__event_id=event.pk).exclude(
             ticket__status=Ticket.TicketStatus.CANCELLED
         )
-        if exclude_ticket_id is not None:
-            others = others.exclude(ticket_id=exclude_ticket_id)
         taken = {_mailbox(email) for email in others.values_list("email", flat=True) if email}
     own = _mailbox(buyer.email)
     for person in persons:

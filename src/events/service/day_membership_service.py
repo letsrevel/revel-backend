@@ -350,8 +350,6 @@ def on_ticket_status_change(ticket: Ticket, old_status: str | None, *, revoke_ig
         if _has_person(ticket):
             if ticket.status == Ticket.TicketStatus.ACTIVE:
                 day_member_email.queue_for_tickets([ticket])
-                rows = TicketDayMember.objects.select_related("ticket__user")
-                day_member_email.queue_guest_buyer_link(rows.get(ticket_id=ticket.pk))
         elif granted is not None:
             _grant(ticket, granted, ticket.event)
     elif was_attending and ticket.status not in _ATTENDING and old_status != Ticket.TicketStatus.CHECKED_IN:
@@ -361,20 +359,16 @@ def on_ticket_status_change(ticket: Ticket, old_status: str | None, *, revoke_ig
 def _without_persons(tickets: list[Ticket]) -> list[Ticket]:
     """The tickets that the holder uses. One query at most.
 
-    For the others that are ACTIVE it queues the email to the person, and the page link of a buyer without a login.
+    For the others that are ACTIVE it queues the email to the person.
     """
     ids = [ticket.pk for ticket in tickets if ticket.held_pass_id is None]
     if not ids:
         return tickets
-    rows = TicketDayMember.objects.filter(ticket_id__in=ids).select_related("ticket__user")
-    persons = {row.ticket_id: row for row in rows}
+    persons = set(TicketDayMember.objects.filter(ticket_id__in=ids).values_list("ticket_id", flat=True))
     if not persons:
         return tickets
     active = [x for x in tickets if x.pk in persons and x.status == Ticket.TicketStatus.ACTIVE]
     day_member_email.queue_for_tickets(active)
-    # One link for each buyer and event.
-    for row in {(x.user_id, x.event_id): persons[x.pk] for x in active}.values():
-        day_member_email.queue_guest_buyer_link(row)
     return [ticket for ticket in tickets if ticket.pk not in persons]
 
 

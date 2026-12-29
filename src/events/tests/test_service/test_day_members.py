@@ -19,7 +19,7 @@ from django_celery_beat.models import PeriodicTask
 
 from accounts.models import RevelUser
 from accounts.service import gdpr
-from events.day_member_errors import DayMemberConfirmedError, DayMemberDeclinedError, DayMemberLimitError
+from events.day_member_errors import DayMemberConfirmedError, DayMemberLimitError
 from events.models import (
     DayMemberNoticeConfirmation,
     Event,
@@ -53,7 +53,7 @@ def held(event: Event, member_user: RevelUser, event_ticket_tier: TicketTier) ->
 
 @pytest.fixture
 def row(held: Ticket) -> TicketDayMember:
-    return service.set_person(held, NAME, EMAIL)[0]
+    return service.add_person(held, NAME, EMAIL)
 
 
 def _assert_no_personal_data(row: TicketDayMember, *extra: str) -> None:
@@ -146,60 +146,16 @@ def test_name_of_100_characters_is_accepted() -> None:
 
 
 def test_new_person_gets_a_code(row: TicketDayMember) -> None:
-    assert (row.state, row.generation, row.changes) == (State.WAITING, 1, 0)
+    assert row.state == State.WAITING
     assert (row.full_name, row.email) == (NAME, EMAIL)
     assert row.code is not None
     assert str(row) == str(row.pk)
 
 
-def test_replacing_a_person_ends_the_old_code_and_link(row: TicketDayMember, held: Ticket) -> None:
-    old_token, old_code = service.make_token(row), row.code
-    now = timezone.now()
-    TicketDayMember.objects.filter(pk=row.pk).update(
-        emailed_at=now, email_failed_at=now, shown_texts=[{"scope": "event"}]
-    )
-
-    new, changed = service.set_person(held, "Ada", "ada@example.org")
-
-    assert changed and new.pk == row.pk
-    assert new.email_failed_at is None
-    assert (new.generation, new.changes, new.emailed_at, new.shown_texts) == (2, 1, None, [])
-    assert new.code != old_code
-    assert service.resolve_token(old_token) is None
-    assert service.resolve_token(service.make_token(new)) == new
-
-
-def test_the_same_person_again_changes_nothing(row: TicketDayMember, held: Ticket, settings: t.Any) -> None:
-    settings.DAY_MEMBER_MAX_CHANGES_PER_TICKET = 0
-    TicketDayMember.objects.filter(pk=row.pk).update(emailed_at=timezone.now())
-
-    same, changed = service.set_person(held, NAME, EMAIL.swapcase())
-
-    assert not changed
-    assert (same.code, same.generation, same.changes, same.email) == (row.code, 1, 0, EMAIL)
-    assert same.emailed_at is not None
-
-
-@pytest.mark.parametrize(("name", "email"), [("Ada", EMAIL), (NAME, "ada@example.org")])
-def test_another_name_or_address_is_a_change(row: TicketDayMember, held: Ticket, name: str, email: str) -> None:
-    new, changed = service.set_person(held, name, email)
-
-    assert changed and new.changes == 1 and new.code != row.code
-
-
-def test_change_limit(row: TicketDayMember, held: Ticket, settings: t.Any) -> None:
-    for i in range(settings.DAY_MEMBER_MAX_CHANGES_PER_TICKET):
-        service.set_person(held, "Ada", f"ada{i}@example.org")
-    with pytest.raises(DayMemberLimitError):
-        service.set_person(held, "Ada", "late@example.org")
-
-
-def test_confirmed_person_cannot_be_replaced_or_erased(row: TicketDayMember, held: Ticket) -> None:
+def test_confirmed_person_cannot_be_erased(row: TicketDayMember) -> None:
     TicketDayMember.objects.filter(pk=row.pk).update(state=State.CONFIRMED, full_name="", email="", code=None)
     row.refresh_from_db()
 
-    with pytest.raises(DayMemberConfirmedError):
-        service.set_person(held, "Ada", "ada@example.org")
     with pytest.raises(DayMemberConfirmedError):
         service.erase(row, Reason.CANCELLED)
     with pytest.raises(DayMemberConfirmedError):
@@ -222,7 +178,7 @@ def test_malformed_token_gives_none(token: str) -> None:
 
 
 def test_token_of_another_salt_or_a_changed_token_gives_none(row: TicketDayMember) -> None:
-    other = signing.dumps([str(row.pk), row.generation], salt="other")
+    other = signing.dumps(str(row.pk), salt="other")
     assert service.resolve_token(other) is None
     assert service.resolve_token(service.make_token(row) + "x") is None
 
@@ -245,7 +201,7 @@ def test_erase_leaves_no_personal_data(row: TicketDayMember, reason: TicketDayMe
 
     _assert_no_personal_data(row, code)
     row.refresh_from_db()
-    assert (row.state, row.erased_reason, row.generation) == (State.ERASED, reason, 1)
+    assert (row.state, row.erased_reason) == (State.ERASED, reason)
     assert len(row.declined_email_hashes) == (1 if reason == Reason.PERSON else 0)
 
 
@@ -271,17 +227,6 @@ def test_erase_by_token_locks_the_ticket_before_the_row(row: TicketDayMember) ->
     _assert_no_personal_data(row)
 
 
-def test_erase_by_token_checks_the_generation_again_under_the_lock(row: TicketDayMember, held: Ticket) -> None:
-    stale = TicketDayMember.objects.get(pk=row.pk)
-    token = service.make_token(stale)
-    service.set_person(held, "Ada", "ada@example.org")
-
-    with mock.patch.object(service, "resolve_token", return_value=stale):
-        assert service.erase_by_token(token) is None
-
-    assert TicketDayMember.objects.get(pk=row.pk).full_name == "Ada"
-
-
 def test_declined_address_is_blocked_for_the_same_buyer_and_event_only(
     row: TicketDayMember,
     held: Ticket,
@@ -292,18 +237,11 @@ def test_declined_address_is_blocked_for_the_same_buyer_and_event_only(
     member_user: RevelUser,
 ) -> None:
     service.erase_by_token(service.make_token(row))
-    second = _ticket(event, member_user, event_ticket_tier)
 
-    for ticket in (held, second):
-        with pytest.raises(DayMemberDeclinedError):
-            service.set_person(ticket, NAME, f" {EMAIL.upper()} ")
-    assert service.is_declined(member_user.pk, event.pk, EMAIL.lower())
+    assert service.is_declined(member_user.pk, event.pk, f" {EMAIL.upper()} ")
+    assert service.is_declined(member_user.pk, event.pk, EMAIL.replace("@", "+again@"))
     assert not service.is_declined(public_user.pk, event.pk, EMAIL)
     assert not service.is_declined(member_user.pk, public_event.pk, EMAIL)
-    other = service.set_person(_ticket(event, public_user, event_ticket_tier), NAME, EMAIL)
-    assert other[0].email == EMAIL
-    # The list of declined addresses survives a new person on the same ticket.
-    assert len(service.set_person(held, "Ada", "ada@example.org")[0].declined_email_hashes) == 1
 
 
 # --- Limits ---
@@ -380,19 +318,6 @@ def test_erase_due_follows_a_moved_event_date(row: TicketDayMember, event: Event
     assert service.erase_due(now) == [row.pk]
 
 
-def test_erase_due_erases_a_cancelled_ticket_at_once_but_keeps_the_declined_hashes(
-    row: TicketDayMember, held: Ticket
-) -> None:
-    service.erase(row, Reason.PERSON)
-    service.set_person(held, "Ada", "ada@example.org")
-    Ticket.objects.filter(pk=held.pk).update(status=Ticket.TicketStatus.CANCELLED)
-
-    assert service.erase_due(timezone.now()) == [row.pk]
-
-    stored = TicketDayMember.objects.get(pk=row.pk)
-    assert (stored.erased_reason, stored.full_name, len(stored.declined_email_hashes)) == (Reason.CANCELLED, "", 1)
-
-
 @pytest.mark.parametrize("state", [State.ERASED, State.CONFIRMED])
 def test_erase_due_removes_the_declined_hashes_after_the_event(row: TicketDayMember, event: Event, state: str) -> None:
     service.erase(row, Reason.PERSON)
@@ -422,7 +347,7 @@ def test_command_cleans_one_event_only(
     row: TicketDayMember, event: Event, public_event: Event, public_user: RevelUser
 ) -> None:
     tier = TicketTier.objects.create(event=public_event, name="Other", price=0)
-    other, _ = service.set_person(_ticket(public_event, public_user, tier), "Ada", "ada@example.org")
+    other = service.add_person(_ticket(public_event, public_user, tier), "Ada", "ada@example.org")
 
     call_command("erase_day_members", "--event", str(event.pk), stdout=StringIO())
     assert _state(row) == State.WAITING  # not over yet
@@ -486,3 +411,12 @@ def test_notice_states_the_promised_hours(settings: t.Any) -> None:
 
     assert "within 72 hours after the event ends, or after check-in closes if that is later" in text
     assert "{" not in text
+
+
+def test_erase_due_erases_a_cancelled_ticket_at_once(row: TicketDayMember, held: Ticket) -> None:
+    Ticket.objects.filter(pk=held.pk).update(status=Ticket.TicketStatus.CANCELLED)
+
+    assert service.erase_due(timezone.now()) == [row.pk]
+
+    stored = TicketDayMember.objects.get(pk=row.pk)
+    assert (stored.erased_reason, stored.full_name, stored.email) == (Reason.CANCELLED, "", "")

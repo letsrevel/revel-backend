@@ -363,3 +363,28 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a required checkbox that is added to a tier with a live outside listing counts from the next push. With auto-sync off, the class stays on sale until the organizer pushes, as for the other tier-level listing rules. A required checkbox on the event stops the sale at once.
 - boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in a list, an app token response or an MCP tool is a valid finding.
 - reference: `docs/architecture/checkboxes.md`.
+
+## Day memberships for other people: no account or ban lookup at the checkout
+- behaviour: the checkout never looks up an account or a ban for the person's address. A banned person gets the same email and the buyer sees the same states. At the check-in a banned person is let in without a membership, and staff see `banned`.
+- boundary: a register record for a banned person, a buyer-facing answer, timing or state that shows an account or a ban, or a ban flag for an OAuth app token is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: what stays on the row
+- behaviour: a `TicketDayMember` row stays after a deletion, without personal data: it marks the ticket as "for another person". Keyed hashes of declined addresses stay until the clean-up. A confirmed row keeps its random `code`, so that a second scan says "already checked in".
+- boundary: a name or email on an `erased` or `confirmed` row, a hash that survives the clean-up, or a way to turn such a ticket into the buyer's own is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: suppressed and failed emails look the same
+- behaviour: `events.send_day_member_email` sets only `email_failed_at` for a suppressed address and for a send that failed all retries. The buyer sees `not_sent` for both.
+- boundary: any answer that tells the two apart, or a send to a suppressed address, is still a bug.
+- reference: `docs/architecture/email-sending.md` (Emails that are not logged); #2072.
+
+## Day memberships for other people: neutral answer for a declined address
+- behaviour: an unconfirmed guest who pays online and enters an address that declined gets `day_member_limit`, not `day_member_declined`. The caller did not prove their address.
+- boundary: the address must still be refused. An answer that tells an anonymous caller what another address holds is still a bug.
+- reference: `events/service/day_member_rules.py`; #2072.
+
+## Day memberships for other people: the organizer notice on copies and new versions
+- behaviour: a copied tier (duplicate, recurring occurrence) gets the confirmation of its source within the same organization, with the same user, time and version. A new notice version does not stop tiers that are on sale; it is asked at the next change that needs a confirmation.
+- boundary: a confirmation that moves to another organization, a tier without any confirmation that takes a person, or an app token that confirms is still a bug.
+- reference: `events/service/day_member_notice.py`; #2072.

@@ -17,8 +17,9 @@ _NOTICE_BULLETS = (
         "controller of this data. Revel processes it for you under Section 14.4 of the Terms."
     ),
     _(
-        "We email each person once, in your organization's name. The email has their ticket, who entered their "
-        "data, your contact address, the required texts of the event and the tier, and a link to delete their data."
+        "We email each person their ticket, in your organization's name, and one message if the ticket is cancelled. "
+        "The ticket email says who entered their data. It has your contact address, the required texts of the event "
+        "and the tier, and a link to delete their data."
     ),
     _(
         "We delete the data of a person who does not check in within {hours} hours after the event ends, or after "
@@ -27,8 +28,7 @@ _NOTICE_BULLETS = (
     ),
     _(
         "A person becomes a day member only at the check-in. The check-in counts as their joining and as acceptance "
-        "of the required texts. **You confirm that your statutes or rules allow a membership that starts this way "
-        "and ends after the event.** Revel cannot check this for you."
+        "of the required texts."
     ),
     _(
         "A check-in cannot give consent, for example for photos or a newsletter. Do not put a consent in a required "
@@ -89,24 +89,29 @@ EMAIL_RECORD_NO_TEXTS = _("with the time of the check-in")
 EMAIL_DATA = _(
     "{controller} is responsible for your data. Revel (letsrevel.io) stores it and sends this "
     "email for {organizer}. We hold your name and email address, which we received from {buyer}. They are used "
-    "only to send you this ticket, to admit you, and, if you check in, to enter your day membership in "
-    "{organizer}'s member register {record}. The legal basis is the legitimate interest "
+    "only to send you this ticket, to tell you if it is cancelled, to admit you, and, if you check in, to enter "
+    "your day membership in {organizer}'s member register {record}. The legal basis is the legitimate interest "
     "in delivering a ticket that was ordered for you (Art. 6(1)(f) GDPR) and, after the check-in, your "
     "membership. {organizer}'s staff and our hosting and email providers can see the data. After a check-in the "
     "register entry stays with {organizer}. You can ask {organizer} for access, correction or deletion, you can "
     "object, and you can complain to a data protection authority (in Austria: dsb.gv.at). Details: {privacy_url}."
 )
-EMAIL_SERVICE_NOTE = _("This is a one-time service message about your ticket. You will receive no advertising.")
+EMAIL_SERVICE_NOTE = _(
+    "This is a service message about your ticket. You get another one only if your ticket is cancelled. "
+    "You will receive no advertising."
+)
+# About the PDF and the wallet passes. The email and the page show it.
+EMAIL_FILES = _(
+    "A ticket that you downloaded or added to a wallet stays there. Its code stops working when your data is deleted "
+    "or the ticket is cancelled."
+)
 
-# The email to a buyer without a login, with the link to the page of their tickets for other people.
-BUYER_SUBJECT = _("Your tickets for other people: {event}")
-BUYER_INTRO_PURCHASE = _(
-    "You bought tickets for other people for {event}. On your page you can see them and correct a name or an "
-    "email address."
+# The email to the person when their ticket is cancelled. The data is erased right after it.
+CANCEL_SUBJECT = _("Your ticket for {event} is cancelled")
+CANCEL_INTRO = _("Your ticket for {event} ({date}) is cancelled. You cannot check in with it any more.")
+CANCEL_INTRO_EVENT = _("{event} ({date}) is cancelled. Your ticket is not valid any more.")
+CANCEL_NO_MEMBER = _("You did not become a member of {organizer} through this ticket.")
+CANCEL_DELETED = _(
+    "We delete your name and email address from this ticket right after this email. You get no further email about it."
 )
-BUYER_INTRO_DELETED = _(
-    "A person deleted their data from a ticket that you bought for {event}. The ticket is still yours. On your "
-    "page you can enter another person until the event ends."
-)
-BUYER_OPEN = _("Open my page")
-BUYER_NOTE = _("Do not forward this email: everyone with this link can see and change these tickets.")
+CANCEL_CONTACT = _("Do you have a question? Contact {controller}.")

@@ -253,6 +253,12 @@ One global order, everywhere a transaction locks more than one of these:
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
+`TicketDayMember` (#2072) comes after its `Ticket`: lock the ticket, then the row. The check-in takes `Payment`, tier,
+`Ticket`, `TicketDayMember`, `Event`, `MembershipRecord`. Its `Event` lock after the ticket is the same as in the
+day-membership grant on a ticket save. The delete link and the clean-up take `Ticket`, then the
+row. The clean-up skips a locked ticket (`SKIP LOCKED`). `day_member_email.queue_for_tickets` locks only rows, in pk
+order. See [member-register](architecture/member-register.md#day-memberships-for-other-people).
+
 The skipped-fiscal-document digest (`notify_skipped_documents`, #1913) locks the `Organization` row (`FOR NO KEY UPDATE`), then the organization's unnotified `SkippedFiscalDocument` rows (`FOR UPDATE SKIP LOCKED`). An organization delete takes the same order. The digest's `Notification` inserts take `FOR KEY SHARE` on the recipient `RevelUser` rows at commit; that mode does not conflict with the account lock (`FOR NO KEY UPDATE`).
 
 The register transfer lock (#1950) is a transaction-scoped advisory lock on (organization, account). It comes after the `RevelUser` row and before the subscription, member and record rows. See `member_register_subscriptions.lock_register_transfer` and [member-register](architecture/member-register.md#subscriptions-on-entries-without-an-account).

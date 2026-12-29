@@ -1,6 +1,0 @@
-{% autoescape off %}{{ intro }}
-
-{{ open_page }}: {{ page_url }}
-
-{{ note }}
-{% endautoescape %}

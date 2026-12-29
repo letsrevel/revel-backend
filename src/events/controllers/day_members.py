@@ -1,4 +1,4 @@
-"""Day memberships for other people: the pages behind the emailed links and the organizer notice (#2072)."""
+"""Day memberships for other people: the page behind the emailed link and the organizer notice (#2072)."""
 
 import functools
 import typing as t
@@ -17,17 +17,14 @@ from events.controllers.event_admin.base import EventAdminBaseController
 from events.controllers.permissions import EventPermission
 from events.schema.day_member import (
     DayMemberErrorSchema,
-    DayMemberInput,
     DayMemberNoticeSchema,
     DayMemberPassSchema,
-    DayMemberTicketSchema,
-    DayMemberTicketsSchema,
 )
 from events.service import day_member_copy, day_member_page
 
 
 def _no_store(view: t.Callable[..., HttpResponseBase]) -> t.Callable[..., HttpResponseBase]:
-    """No cache keeps an answer of the link pages. It wraps the whole operation, so errors get it too."""
+    """No cache keeps an answer of the link page. It wraps the whole operation, so errors get it too."""
 
     @functools.wraps(view)
     def wrapped(request: HttpRequest, **kwargs: t.Any) -> HttpResponseBase:
@@ -64,39 +61,6 @@ class DayMemberPassController(UserAwareController):
         """Delete the person's name and email. Also 204 when they are already deleted; 409 after the check-in."""
         day_member_page.delete_by_link(token)
         return 204, None
-
-
-@api_controller("/day-member-tickets", auth=None, tags=["Day Members"])
-class DayMemberTicketsController(UserAwareController):
-    """The page of a buyer without a login. The signed token is the only access."""
-
-    @route.get(
-        "",
-        url_name="get_day_member_tickets",
-        response={200: DayMemberTicketsSchema, 404: ErrorDetail},
-        throttle=DayMemberPageThrottle(),
-    )
-    @decorate_view(_no_store)
-    def get_tickets(self, token: str) -> DayMemberTicketsSchema:
-        """List the buyer's tickets for other people of one event."""
-        return day_member_page.buyer_page(token)
-
-    @route.put(
-        "/{ticket_id}",
-        url_name="set_day_member_by_token",
-        response={
-            200: DayMemberTicketSchema,
-            400: DayMemberErrorSchema,
-            404: ErrorDetail,
-            409: DayMemberErrorSchema,
-            429: DayMemberErrorSchema,
-        },
-        throttle=WriteThrottle(),
-    )
-    @decorate_view(_no_store)
-    def set_person(self, ticket_id: UUID, token: str, payload: DayMemberInput) -> DayMemberTicketSchema:
-        """Enter another person, or correct the data. A new name or email sends one new email."""
-        return day_member_page.change_person_by_link(token, ticket_id, payload.full_name, payload.email)
 
 
 @api_controller(

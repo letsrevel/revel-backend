@@ -25,7 +25,6 @@ from common.throttling import AnonDefaultThrottle, UserDefaultThrottle
 from events.controllers.dashboard import DashboardController
 from events.controllers.day_members import (
     DayMemberPassController,
-    DayMemberTicketsController,
     EventAdminDayMembersController,
 )
 from events.controllers.event_admin import EVENT_ADMIN_CONTROLLERS
@@ -214,7 +213,6 @@ api.register_controllers(
     MeMembershipQuestionnaireController,
     MemberRegisterInvitesController,
     DayMemberPassController,
-    DayMemberTicketsController,
     EventAdminDayMembersController,
     OwnershipTransfersController,
     StripeWebhookController,

@@ -11,6 +11,7 @@ import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
+from uuid import uuid4
 
 import pytest
 from django.core.files.base import ContentFile
@@ -29,6 +30,7 @@ from conftest import RevelUserFactory
 from events.models import (
     AttendeeInvoice,
     AttendeeInvoiceCreditNote,
+    DayMemberNoticeConfirmation,
     Event,
     MembershipPayment,
     MembershipSubscription,
@@ -40,6 +42,7 @@ from events.models import (
     OrganizationToken,
     SkippedFiscalDocument,
     Ticket,
+    TicketDayMember,
     TicketTier,
 )
 from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
@@ -577,3 +580,48 @@ def test_organization_invitations_exported_without_claim_secret_or_issuer(
     assert entry["accepted"] is False
     assert str(token.pk) not in raw
     assert str(user.id) not in raw
+
+
+@pytest.mark.django_db
+def test_export_of_the_buyer_has_only_the_state_of_a_ticket_for_another_person(
+    user: RevelUser, organization: Organization
+) -> None:
+    """The person's name, email, code and declined hashes are data of a third person (#2072)."""
+    start = timezone.now() + timedelta(days=7)
+    event = Event.objects.create(
+        organization=organization, name="Day Event", slug="day-event", start=start, end=start + timedelta(hours=2)
+    )
+    tier = TicketTier.objects.create(event=event, name="Day Tier", price=0)
+    ticket = Ticket.objects.create(event=event, tier=tier, user=user, guest_name="")
+    day_member = TicketDayMember.objects.create(
+        ticket=ticket,
+        full_name="Priyanka Person",
+        email="priyanka.person@example.com",
+        code=uuid4(),
+        declined_email_hashes=["declinedhash0123456789"],
+    )
+
+    data, raw = _export(user)
+
+    assert [row["day_member_state"] for row in data["tickets"]] == ["waiting"]
+    for secret in ("Priyanka", "priyanka.person@example.com", str(day_member.code), "declinedhash"):
+        assert secret not in raw
+
+
+@pytest.mark.django_db
+def test_export_of_staff_has_their_notice_confirmation(user: RevelUser, organization: Organization) -> None:
+    confirmation = DayMemberNoticeConfirmation.objects.create(
+        organization=organization,
+        tier_name="Day Tier",
+        user=user,
+        user_email=user.email,
+        version="2026-12",
+        confirmed_at=timezone.now(),
+    )
+
+    data, _ = _export(user)
+
+    rows = data["day_member_notice_confirmations"]
+    assert [(row["id"], row["tier_name"], row["version"]) for row in rows] == [
+        (str(confirmation.pk), "Day Tier", "2026-12")
+    ]

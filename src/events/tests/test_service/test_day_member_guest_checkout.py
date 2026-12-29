@@ -10,14 +10,12 @@ from django.core.cache import cache
 from ninja.errors import HttpError
 
 from events import schema
-from events.models import Event, MembershipTier, Ticket, TicketTier
 from events.schema.day_member import DayMemberInput
-from events.service import day_member_email, day_member_guest_store, day_member_service, day_membership_service
+from events.service import day_member_guest_store
 
 pytestmark = pytest.mark.django_db
 
 Capture = t.Callable[..., AbstractContextManager[list[t.Any]]]
-LINK = "events.tasks.day_members.send_day_member_buyer_link.delay"
 
 
 def _item(name: str | None = None) -> schema.TicketPurchaseItem:
@@ -109,78 +107,3 @@ def test_persons_that_do_not_fit_the_cart_refuse(change: str) -> None:
 
     with pytest.raises(HttpError):
         day_member_guest_store.load(key, groups)
-
-
-@pytest.fixture
-def guest_tickets(
-    event: Event, event_ticket_tier: TicketTier, organization_owner_user: t.Any
-) -> t.Callable[..., list[Ticket]]:
-    """Active tickets of a guest buyer for other people, written without signals."""
-
-    def _make(count: int = 2, guest: bool = True, status: str = Ticket.TicketStatus.ACTIVE) -> list[Ticket]:
-        granted = MembershipTier.objects.create(
-            organization=event.organization, name="Day", kind=MembershipTier.Kind.TEMPORARY
-        )
-        TicketTier.objects.filter(pk=event_ticket_tier.pk).update(grants_membership_tier=granted)
-        event_ticket_tier.refresh_from_db()
-        organization_owner_user.guest = guest
-        organization_owner_user.save(update_fields=["guest"])
-        tickets = Ticket.objects.bulk_create(
-            [
-                Ticket(event=event, user=organization_owner_user, tier=event_ticket_tier, status=status)
-                for _ in range(count)
-            ]
-        )
-        for index, ticket in enumerate(tickets):
-            day_member_service.set_person(ticket, "Ada Person", f"ada{index}@example.org")
-        return tickets
-
-    return _make
-
-
-@pytest.mark.parametrize("guest", [True, False])
-def test_issued_tickets_queue_one_page_link_for_a_buyer_without_login(
-    guest_tickets: t.Callable[..., list[Ticket]], django_capture_on_commit_callbacks: Capture, guest: bool
-) -> None:
-    tickets = guest_tickets(guest=guest)
-
-    with (
-        mock.patch.object(day_member_email, "queue_for_tickets"),
-        mock.patch.object(
-            day_member_email, "queue_guest_buyer_link", wraps=day_member_email.queue_guest_buyer_link
-        ) as queue,
-        mock.patch(LINK) as send,
-        django_capture_on_commit_callbacks(execute=True),
-    ):
-        day_membership_service.on_tickets_issued(tickets)
-
-    assert queue.call_count == 1  # once for one buyer and event
-    assert send.call_count == (1 if guest else 0)
-
-
-def test_pending_tickets_queue_no_page_link(
-    guest_tickets: t.Callable[..., list[Ticket]], django_capture_on_commit_callbacks: Capture
-) -> None:
-    tickets = guest_tickets(status=Ticket.TicketStatus.PENDING)
-
-    with mock.patch(LINK) as send, django_capture_on_commit_callbacks(execute=True):
-        day_membership_service.on_tickets_issued(tickets)
-
-    send.assert_not_called()
-
-
-def test_confirmed_payments_queue_the_page_link_once(
-    guest_tickets: t.Callable[..., list[Ticket]], django_capture_on_commit_callbacks: Capture
-) -> None:
-    tickets = guest_tickets(status=Ticket.TicketStatus.PENDING)
-
-    with (
-        mock.patch.object(day_member_email, "queue_for_tickets"),
-        mock.patch(LINK) as send,
-        django_capture_on_commit_callbacks(execute=True),
-    ):
-        for ticket in tickets:
-            ticket.status = Ticket.TicketStatus.ACTIVE
-            day_membership_service.on_ticket_status_change(ticket, Ticket.TicketStatus.PENDING)
-
-    send.assert_called_once_with(str(tickets[0].user_id), str(tickets[0].event_id), False)

@@ -18,7 +18,6 @@ from accounts.models import RevelUser
 from common.models import EmailLog, SiteSettings
 from events.models import CheckboxText, Event, Organization, ResourceVisibility, Ticket, TicketDayMember, TicketTier
 from events.service import day_member_email, day_member_service
-from events.service.day_member_buyer_token import make_buyer_token, resolve_buyer_token
 from events.tasks import erase_unconfirmed_day_members, send_day_member_email
 from notifications.models import EmailSuppression
 from notifications.service.email_policy import suppress
@@ -79,7 +78,7 @@ def _person(
     status: str = Ticket.TicketStatus.ACTIVE,
 ) -> TicketDayMember:
     ticket = Ticket.objects.create(event=party, user=buyer, tier=tier, status=status)
-    return day_member_service.set_person(ticket, name, email)[0]
+    return day_member_service.add_person(ticket, name, email)
 
 
 def _queue(capture: Capture, *tickets: Ticket) -> None:
@@ -280,7 +279,7 @@ def test_nothing_of_the_person_is_stored_or_logged(
     ):
         _send(django_capture_on_commit_callbacks, row)
 
-    delay.assert_called_once_with(str(row.pk), 1)
+    delay.assert_called_once_with(str(row.pk))
     assert send_day_member_email.ignore_result is True
     assert not EmailLog.objects.exists()
     assert not TaskResult.objects.exists()
@@ -303,8 +302,8 @@ def test_one_email_for_repeated_calls(
     delay.assert_called_once()
     charge.assert_called_once_with(buyer.pk, EMAIL)
 
-    send_day_member_email.delay(str(row.pk), 1)
-    send_day_member_email.delay(str(row.pk), 1)  # a duplicate message
+    send_day_member_email.delay(str(row.pk))
+    send_day_member_email.delay(str(row.pk))  # a duplicate message
     _queue(django_capture_on_commit_callbacks, row.ticket)
 
     assert len(mail.outbox) == 1
@@ -332,39 +331,13 @@ def test_unconfirmed_before_the_task_then_confirmed_again(
     with mock.patch.object(send_day_member_email, "delay"):
         _queue(django_capture_on_commit_callbacks, row.ticket)
     Ticket.objects.filter(pk=row.ticket_id).update(status=Ticket.TicketStatus.PENDING)
-    send_day_member_email.delay(str(row.pk), 1)
+    send_day_member_email.delay(str(row.pk))
     assert not mail.outbox
 
     Ticket.objects.filter(pk=row.ticket_id).update(status=Ticket.TicketStatus.ACTIVE)
     _queue(django_capture_on_commit_callbacks, row.ticket)
 
     assert len(mail.outbox) == 1
-
-
-def test_stale_task_after_a_change_of_person(
-    party: Event, tier: TicketTier, buyer: RevelUser, django_capture_on_commit_callbacks: Capture
-) -> None:
-    row = _person(party, tier, buyer)
-    day_member_service.set_person(row.ticket, "Ada Lovelace", "ada@example.org")
-    before = TicketDayMember.objects.values().get(pk=row.pk)
-
-    send_day_member_email.delay(str(row.pk), 1)
-
-    assert not mail.outbox
-    assert TicketDayMember.objects.values().get(pk=row.pk) == before
-
-
-def test_change_during_the_send_marks_nothing(party: Event, tier: TicketTier, buyer: RevelUser) -> None:
-    row = _person(party, tier, buyer)
-
-    def change(**kwargs: t.Any) -> None:
-        day_member_service.set_person(row.ticket, "Ada Lovelace", "ada@example.org")
-
-    with mock.patch("events.tasks.day_members.send_email", side_effect=change):
-        send_day_member_email.delay(str(row.pk), 1)
-
-    row.refresh_from_db()
-    assert row.emailed_at is None and row.email_failed_at is None
 
 
 @pytest.mark.parametrize("state", ["cancelled_ticket", "cancelled_event", "erased"])
@@ -377,7 +350,7 @@ def test_task_sends_nothing_when_no_longer_due(party: Event, tier: TicketTier, b
     else:
         day_member_service.erase(row, TicketDayMember.ErasedReason.PERSON)
 
-    send_day_member_email.delay(str(row.pk), 1)
+    send_day_member_email.delay(str(row.pk))
 
     assert not mail.outbox
 
@@ -391,7 +364,7 @@ def test_edit_of_the_texts_after_queueing(
     party.checkboxes = [{"text": "A new rule", "required": True}]
     party.save()
 
-    send_day_member_email.delay(str(row.pk), 1)
+    send_day_member_email.delay(str(row.pk))
 
     assert "House rules" in mail.outbox[0].body
     assert "A new rule" not in mail.outbox[0].body
@@ -415,9 +388,9 @@ def test_suppression_and_final_failure_look_the_same(party: Event, tier: TicketT
         structlog.testing.capture_logs() as logs,
         mock.patch("django.core.mail.EmailMultiAlternatives.send", side_effect=error) as send,
     ):
-        send_day_member_email.apply(args=(str(refused.pk), 1))
+        send_day_member_email.apply(args=(str(refused.pk),))
         assert send.call_count == 4  # one try and 3 retries
-        send_day_member_email.apply(args=(str(suppressed.pk), 1))
+        send_day_member_email.apply(args=(str(suppressed.pk),))
         assert send.call_count == 4  # the suppressed address is not tried
 
     snapshots = []
@@ -425,7 +398,7 @@ def test_suppression_and_final_failure_look_the_same(party: Event, tier: TicketT
         row.refresh_from_db()
         assert row.email_failed_at is not None
         assert row.emailed_at is None
-        snapshots.append((row.state, row.generation, row.changes, row.erased_reason))
+        snapshots.append((row.state, row.erased_reason))
     assert snapshots[0] == snapshots[1]
     assert not EmailLog.objects.exists()
     dumped = repr(logs)
@@ -439,7 +412,7 @@ def test_a_later_try_succeeds(party: Event, tier: TicketTier, buyer: RevelUser) 
     row = _person(party, tier, buyer)
 
     with mock.patch("django.core.mail.EmailMultiAlternatives.send", side_effect=[OSError(), 1]):
-        send_day_member_email.apply(args=(str(row.pk), 1))
+        send_day_member_email.apply(args=(str(row.pk),))
 
     row.refresh_from_db()
     assert row.emailed_at is not None and row.email_failed_at is None
@@ -499,7 +472,7 @@ def test_rollback_leaves_no_mark(
     with django_capture_on_commit_callbacks(execute=False):
         day_member_email.queue_for_tickets([row.ticket])
 
-    assert cache.get(day_member_email.queued_key(row.pk, 1)) is None
+    assert cache.get(day_member_email.queued_key(row.pk)) is None
 
 
 # --- The buyer without a login ---
@@ -510,55 +483,3 @@ def guest(buyer: RevelUser) -> RevelUser:
     buyer.guest = True
     buyer.save()
     return buyer
-
-
-def test_guest_buyer_gets_one_link_without_names(
-    party: Event, tier: TicketTier, guest: RevelUser, django_capture_on_commit_callbacks: Capture
-) -> None:
-    rows = [_person(party, tier, guest), _person(party, tier, guest, "Ada Lovelace", "ada@example.org")]
-
-    with django_capture_on_commit_callbacks(execute=True):
-        for row in rows:
-            day_member_email.queue_guest_buyer_link(row)
-
-    assert len(mail.outbox) == 1
-    message = t.cast(mail.EmailMultiAlternatives, mail.outbox[0])
-    url = f"https://revel.example.test/day-member-tickets?token={make_buyer_token(guest.pk, party.pk)}"
-    assert message.to == [guest.email]
-    for part in (message.subject, message.body, _html(message)):
-        assert "Zoraide" not in part and "Ada" not in part and "example.org" not in part.replace("club.", "")
-    assert url in message.body and url in _html(message)
-    assert "You bought tickets for other people for Event" in message.body
-
-
-def test_guest_buyer_is_told_of_a_deletion(
-    party: Event, tier: TicketTier, guest: RevelUser, django_capture_on_commit_callbacks: Capture
-) -> None:
-    row = _person(party, tier, guest)
-    day_member_service.erase(row, TicketDayMember.ErasedReason.PERSON)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        day_member_email.queue_guest_buyer_link(row)
-
-    assert "A person deleted their data" in mail.outbox[0].body
-    assert NAME not in mail.outbox[0].body
-
-
-def test_full_account_gets_no_link(
-    party: Event, tier: TicketTier, buyer: RevelUser, django_capture_on_commit_callbacks: Capture
-) -> None:
-    row = _person(party, tier, buyer)
-
-    with django_capture_on_commit_callbacks(execute=True):
-        day_member_email.queue_guest_buyer_link(row)
-
-    assert not mail.outbox
-
-
-def test_buyer_token() -> None:
-    buyer_id, event_id = uuid4(), uuid4()
-    token = make_buyer_token(buyer_id, event_id)
-
-    assert resolve_buyer_token(token) == (buyer_id, event_id)
-    for bad in ("", "junk", token + "x", "é:é"):
-        assert resolve_buyer_token(bad) is None

@@ -178,10 +178,6 @@ def _issued() -> list[tuple[str, str, str]]:
 EXPECTED = [("Early", "", OWN), ("Early", ADA, ""), ("Late", BEA, ""), ("Late", CID, "")]
 
 
-def _page_link_emails() -> list[mail.EmailMessage]:
-    return [m for m in mail.outbox if "day-member-tickets?token=" in str(m.body)]
-
-
 @pytest.mark.parametrize("way", NO_CONFIRMATION_WAYS)
 def test_journey_of_a_cart_that_is_confirmed_by_email(
     party: Event,
@@ -205,11 +201,9 @@ def test_journey_of_a_cart_that_is_confirmed_by_email(
     )
     pending = list(Ticket.objects.filter(status=Ticket.TicketStatus.PENDING).select_related("tier"))
     assert bool(pending) == (way == "offline")
-    assert len(_page_link_emails()) == (0 if pending else 1)
     with django_capture_on_commit_callbacks(execute=True):
         for ticket in pending:
             ticket_service.confirm_ticket_payment(ticket)
-    assert len(_page_link_emails()) == 1
     for name in PEOPLE:
         assert [m.to for m in mail.outbox if m.to == [_email(name)]] == [[_email(name)]]
 
@@ -247,7 +241,7 @@ def test_nothing_of_the_person_leaves_the_cache(
 
     assert dispatched.call_count >= 3
     others = [m for m in mail.outbox if m.to[0] == BUYER]
-    assert len(confirmation) == 1 and len(others) >= 2  # the confirmation link and the page link
+    assert len(confirmation) == 1 and others
     dumped = {
         "token": json.dumps(_claims(token)),
         "url": token,
@@ -289,7 +283,7 @@ def test_token_without_persons_is_as_before(
     claims = _claims(token)
     assert "persons_key" not in claims and "persons" not in claims["groups"][0]
     assert _confirm(token, django_capture_on_commit_callbacks).status_code == 200
-    assert not TicketDayMember.objects.exists() and not _page_link_emails()
+    assert not TicketDayMember.objects.exists()
 
 
 def _assert_nothing_taken(response: t.Any) -> None:
@@ -345,7 +339,7 @@ def test_refused_confirmation_keeps_the_persons_for_a_retry_and_a_second_click_a
     held = Ticket.objects.bulk_create(
         [Ticket(event=party, user=buyer, tier=tiers[0], status=Ticket.TicketStatus.ACTIVE, guest_name="")]
     )[0]
-    day_member_service.set_person(held, "Held Before", _email(BEA))
+    day_member_service.add_person(held, "Held Before", _email(BEA))
 
     refused = _confirm(token, django_capture_on_commit_callbacks)
 
@@ -395,8 +389,8 @@ def test_request_answers_the_same_for_an_email_with_held_tickets(
             for _ in range(3)
         ]
     )
-    day_member_service.set_person(other, BEA, _email(BEA))
-    row, _changed = day_member_service.set_person(declined, CID, _email(CID))
+    day_member_service.add_person(other, BEA, _email(BEA))
+    row = day_member_service.add_person(declined, CID, _email(CID))
     day_member_service.erase(row, TicketDayMember.ErasedReason.PERSON)
     assert day_member_service.is_declined(held_buyer.pk, party.pk, _email(CID))
     items = _mixed_cart(tiers)  # an own ticket, and both stored addresses
@@ -424,8 +418,8 @@ def test_online_tier_request_shows_no_stored_person(
             for _ in range(2)
         ]
     )
-    day_member_service.set_person(other, BEA, _email(BEA))
-    row, _changed = day_member_service.set_person(declined, CID, _email(CID))
+    day_member_service.add_person(other, BEA, _email(BEA))
+    row = day_member_service.add_person(declined, CID, _email(CID))
     day_member_service.erase(row, TicketDayMember.ErasedReason.PERSON)
     extra = {"discount_code": "FREE100"} if way == "code" else {}
 

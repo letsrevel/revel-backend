@@ -7444,9 +7444,6 @@ msgstr "Durch Tickets kann nur eine temporäre Stufe vergeben werden."
 msgid "A ticket tier that grants a membership cannot be restricted to members."
 msgstr "Eine Ticketkategorie, die eine Mitgliedschaft vergibt, kann nicht auf Mitglieder beschränkt werden."
 
-msgid "A ticket tier that grants a membership must be limited to one ticket per person."
-msgstr "Eine Ticketkategorie, die eine Mitgliedschaft vergibt, muss auf ein Ticket pro Person begrenzt sein."
-
 msgid "Temporary tiers are day memberships granted by tickets; they cannot be held or applied for."
 msgstr "Temporäre Stufen sind Tagesmitgliedschaften, die durch Tickets vergeben werden; sie können weder gehalten noch beantragt werden."
 
@@ -10010,3 +10007,334 @@ msgstr "Nicht gelistet: Dieses Ticket hat ein erforderliches Kontrollkästchen, 
 
 msgid "Events with a required checkbox cannot be listed externally."
 msgstr "Events mit einem erforderlichen Kontrollkästchen können nicht extern gelistet werden."
+
+#: events/day_member_errors.py:41
+msgid "Enter a name and an email address for each additional ticket."
+msgstr "Gib für jedes zusätzliche Ticket einen Namen und eine E-Mail-Adresse ein."
+
+#: events/day_member_errors.py:48
+msgid "This ticket cannot be bought for another person."
+msgstr "Dieses Ticket kann nicht für eine andere Person gekauft werden."
+
+#: events/day_member_errors.py:55
+msgid "Each person needs a different email address."
+msgstr "Jede Person braucht eine andere E-Mail-Adresse."
+
+#: events/day_member_errors.py:62
+msgid "Do not enter your own email address for another person."
+msgstr "Gib für eine andere Person nicht deine eigene E-Mail-Adresse ein."
+
+#: events/day_member_errors.py:69
+msgid "This email address cannot be entered again for this event."
+msgstr "Diese E-Mail-Adresse kann für dieses Event nicht erneut eingegeben werden."
+
+#: events/day_member_errors.py:76
+msgid "You cannot enter more people at the moment. Try again later."
+msgstr "Du kannst derzeit keine weiteren Personen eingeben. Versuche es später erneut."
+
+#: events/day_member_errors.py:83
+msgid "The membership is confirmed. Contact the organizer."
+msgstr "Die Mitgliedschaft ist bestätigt. Wende dich an die Veranstaltenden."
+
+#: events/day_member_errors.py:90
+msgid "This ticket has no person."
+msgstr "Zu diesem Ticket gibt es keine Person."
+
+#: events/day_member_errors.py:97
+msgid "The email to this person was not sent yet."
+msgstr "Die E-Mail an diese Person wurde noch nicht gesendet."
+
+#: events/day_member_errors.py:104
+msgid "Check that this person is there."
+msgstr "Prüfe, ob diese Person da ist."
+
+#: events/day_member_errors.py:135
+msgid "Confirm the notice about buying for other people."
+msgstr "Bestätige den Hinweis zum Kauf für andere Personen."
+
+#: events/day_member_errors.py:142
+msgid "Add and verify a contact email address for your organization first."
+msgstr "Füge zuerst eine Kontakt-E-Mail-Adresse für deine Organisation hinzu und verifiziere sie."
+
+#: events/models/membership_record.py:63
+msgid "Check-in"
+msgstr "Check-in"
+
+#: events/models/membership_record.py:64
+msgid "Check-in confirmed by staff"
+msgstr "Vom Team bestätigter Check-in"
+
+#: events/models/ticket.py:466
+#, python-brace-format
+msgid ""
+"A ticket tier that grants a membership must allow 1 to {} tickets per person."
+msgstr "Eine Ticketkategorie, die eine Mitgliedschaft vergibt, muss 1 bis {} Tickets pro Person erlauben."
+
+#: events/models/ticket_day_member.py:13
+msgid "Waiting"
+msgstr "Wartet"
+
+#: events/models/ticket_day_member.py:14
+msgid "Confirmed"
+msgstr "Bestätigt"
+
+#: events/models/ticket_day_member.py:19
+msgid "Deleted by the person"
+msgstr "Von der Person gelöscht"
+
+#: events/models/ticket_day_member.py:20
+msgid "Event over"
+msgstr "Event beendet"
+
+#: events/models/ticket_day_member.py:22
+msgid "Admitted without membership"
+msgstr "Ohne Mitgliedschaft eingelassen"
+
+#: events/schema/checkout.py:59
+msgid "Do not send a holder name for a ticket with another person."
+msgstr "Sende für ein Ticket mit einer anderen Person keinen Namen für die Ticketinhaberschaft."
+
+#: events/service/day_member_copy.py:13
+msgid "**Day memberships for other people**"
+msgstr "**Tagesmitgliedschaften für andere Personen**"
+
+#: events/service/day_member_copy.py:16
+msgid ""
+"Buyers will enter the name and email address of the people they buy for. "
+"Your organization is the controller of this data. Revel processes it for you "
+"under Section 14.4 of the Terms."
+msgstr "Kaufende geben den Namen und die E-Mail-Adresse der Personen ein, für die sie kaufen. Deine Organisation ist die Verantwortliche für diese Daten. Revel verarbeitet sie für dich gemäß Abschnitt 14.4 der Nutzungsbedingungen."
+
+#: events/service/day_member_copy.py:20
+msgid ""
+"We email each person their ticket, in your organization's name, and one "
+"message if the ticket is cancelled. The ticket email says who entered their "
+"data. It has your contact address, the required texts of the event and the "
+"tier, and a link to delete their data."
+msgstr "Wir senden jeder Person ihr Ticket per E-Mail im Namen deiner Organisation und eine Nachricht, wenn das Ticket storniert wird. Die Ticket-E-Mail nennt, wer ihre Daten eingegeben hat. Sie enthält deine Kontaktadresse, die erforderlichen Texte des Events und der Ticketkategorie und einen Link zum Löschen ihrer Daten."
+
+#: events/service/day_member_copy.py:24
+#, python-brace-format
+msgid ""
+"We delete the data of a person who does not check in within {hours} hours "
+"after the event ends, or after check-in closes if that is later. We delete "
+"it at once when they ask, or when the ticket is cancelled or refunded."
+msgstr "Wir löschen die Daten einer Person, die nicht eincheckt, innerhalb von {hours} Stunden nach dem Ende des Events oder nach dem Ende des Check-ins, falls dieser später endet. Wir löschen sie sofort, wenn die Person darum bittet oder wenn das Ticket storniert oder erstattet wird."
+
+#: events/service/day_member_copy.py:30
+msgid ""
+"A person becomes a day member only at the check-in. The check-in counts as "
+"their joining and as acceptance of the required texts."
+msgstr "Eine Person wird erst beim Check-in Tagesmitglied. Der Check-in gilt als ihr Beitritt und als Annahme der erforderlichen Texte."
+
+#: events/service/day_member_copy.py:34
+msgid ""
+"A check-in cannot give consent, for example for photos or a newsletter. Do "
+"not put a consent in a required checkbox. Optional checkboxes are not shown "
+"to these people."
+msgstr "Mit einem Check-in kann man keine Einwilligung geben, zum Beispiel für Fotos oder einen Newsletter. Setze keine Einwilligung in ein erforderliches Kontrollkästchen. Optionale Kontrollkästchen werden diesen Personen nicht angezeigt."
+
+#: events/service/day_member_copy.py:38
+msgid ""
+"If staff scan the buyer's copy of a ticket, they confirm the person's name "
+"and tell the person that the check-in makes them a day member."
+msgstr "Wenn das Team das Ticketexemplar der kaufenden Person scannt, bestätigt es den Namen der Person und sagt ihr, dass der Check-in sie zum Tagesmitglied macht."
+
+#: events/service/day_member_copy.py:41
+msgid "Your own privacy notice covers this processing."
+msgstr "Deine eigene Datenschutzerklärung deckt diese Verarbeitung ab."
+
+#: events/service/day_member_copy.py:54
+#, python-brace-format
+msgid "Your ticket for {event} from {buyer}"
+msgstr "Dein Ticket für {event} von {buyer}"
+
+#: events/service/day_member_copy.py:55
+#, python-brace-format
+msgid "Your ticket for {event}"
+msgstr "Dein Ticket für {event}"
+
+#: events/service/day_member_copy.py:57
+msgid "Someone who bought tickets"
+msgstr "Eine kaufende Person"
+
+#: events/service/day_member_copy.py:58
+msgid "the person who bought the ticket"
+msgstr "die kaufende Person"
+
+#: events/service/day_member_copy.py:60
+#, python-brace-format
+msgid ""
+"{buyer} bought a ticket for you for {event} ({details}) and gave us your "
+"name and email address so that we can send it to you."
+msgstr "{buyer} hat ein Ticket für {event} ({details}) für dich gekauft und uns deinen Namen und deine E-Mail-Adresse gegeben, damit wir es dir senden können."
+
+#: events/service/day_member_copy.py:63
+msgid "Open my ticket"
+msgstr "Mein Ticket öffnen"
+
+#: events/service/day_member_copy.py:64
+msgid "Day membership."
+msgstr "Tagesmitgliedschaft."
+
+#: events/service/day_member_copy.py:66
+#, python-brace-format
+msgid ""
+"This ticket includes a day membership in {organizer}. You become a day "
+"member only when you check in at the event. By checking in, you join "
+"{organizer} for this event and accept the texts below. We record the time of "
+"the check-in."
+msgstr "Dieses Ticket enthält eine Tagesmitgliedschaft bei {organizer}. Tagesmitglied wirst du erst, wenn du beim Event eincheckst. Mit dem Check-in trittst du {organizer} für dieses Event bei und akzeptierst die folgenden Texte. Wir speichern den Zeitpunkt des Check-ins."
+
+#: events/service/day_member_copy.py:71
+#, python-brace-format
+msgid ""
+"If you do not check in, you do not become a member, and your name and email "
+"address are deleted within {hours} hours after the event ends, or after "
+"check-in closes if that is later."
+msgstr "Wenn du nicht eincheckst, wirst du nicht Mitglied, und dein Name und deine E-Mail-Adresse werden innerhalb von {hours} Stunden nach dem Ende des Events oder nach dem Ende des Check-ins gelöscht, falls dieser später endet."
+
+#: events/service/day_member_copy.py:74
+msgid "You do not want this?"
+msgstr "Du möchtest das nicht?"
+
+#: events/service/day_member_copy.py:75
+msgid "Delete my data now"
+msgstr "Meine Daten jetzt löschen"
+
+#: events/service/day_member_copy.py:76
+#, python-brace-format
+msgid ""
+"The ticket goes back to {buyer}, and you get no further email about this "
+"ticket."
+msgstr "Das Ticket geht zurück an {buyer}, und du bekommst keine weitere E-Mail zu diesem Ticket."
+
+#: events/service/day_member_copy.py:77
+msgid "Texts you accept at the check-in"
+msgstr "Texte, die du beim Check-in akzeptierst"
+
+#: events/service/day_member_copy.py:78
+msgid "Your data."
+msgstr "Deine Daten."
+
+#: events/service/day_member_copy.py:80
+#, python-brace-format
+msgid ""
+"This ticket includes a day membership in {organizer}. You become a day "
+"member only when you check in at the event. By checking in, you join "
+"{organizer} for this event. We record the time of the check-in."
+msgstr "Dieses Ticket enthält eine Tagesmitgliedschaft bei {organizer}. Tagesmitglied wirst du erst, wenn du beim Event eincheckst. Mit dem Check-in trittst du {organizer} für dieses Event bei. Wir speichern den Zeitpunkt des Check-ins."
+
+#: events/service/day_member_copy.py:84
+#, python-brace-format
+msgid "{organizer} ({contact})"
+msgstr "{organizer} ({contact})"
+
+#: events/service/day_member_copy.py:85
+#, python-brace-format
+msgid "{email}, for {organizer}"
+msgstr "{email} (im Auftrag von {organizer})"
+
+#: events/service/day_member_copy.py:87
+msgid "with the texts above and the time"
+msgstr "mit den obigen Texten und dem Zeitpunkt"
+
+#: events/service/day_member_copy.py:88
+msgid "with the time of the check-in"
+msgstr "mit dem Zeitpunkt des Check-ins"
+
+#: events/service/day_member_copy.py:90
+#, python-brace-format
+msgid ""
+"{controller} is responsible for your data. Revel (letsrevel.io) stores it "
+"and sends this email for {organizer}. We hold your name and email address, "
+"which we received from {buyer}. They are used only to send you this ticket, "
+"to tell you if it is cancelled, to admit you, and, if you check in, to enter"
+" your day membership in {organizer}'s member register {record}. The legal "
+"basis is the legitimate interest in delivering a ticket that was ordered for"
+" you (Art. 6(1)(f) GDPR) and, after the check-in, your membership. "
+"{organizer}'s staff and our hosting and email providers can see the data. "
+"After a check-in the register entry stays with {organizer}. You can ask "
+"{organizer} for access, correction or deletion, you can object, and you can "
+"complain to a data protection authority (in Austria: dsb.gv.at). Details: "
+"{privacy_url}."
+msgstr "{controller} ist für deine Daten verantwortlich. Revel (letsrevel.io) speichert sie und versendet diese E-Mail für {organizer}. Wir haben deinen Namen und deine E-Mail-Adresse; mitgeteilt hat sie uns {buyer}. Sie werden nur verwendet, um dir dieses Ticket zu senden, um dir mitzuteilen, falls es storniert wird, um dich einzulassen und, wenn du eincheckst, um deine Tagesmitgliedschaft {record} in das Mitgliederregister von {organizer} einzutragen. Rechtsgrundlage ist das berechtigte Interesse an der Zustellung eines Tickets, das für dich bestellt wurde (Art. 6 Abs. 1 lit. f DSGVO), und nach dem Check-in deine Mitgliedschaft. Das Team von {organizer} sowie unsere Hosting- und E-Mail-Anbieter können die Daten sehen. Nach einem Check-in bleibt der Registereintrag bei {organizer}. Du kannst bei {organizer} Auskunft, Berichtigung oder Löschung verlangen, du kannst widersprechen, und du kannst dich bei einer Datenschutzbehörde beschweren (in Österreich: dsb.gv.at). Details: {privacy_url}."
+
+#: events/service/day_member_guest_store.py:77
+msgid ""
+"The details of the other people are no longer available. Please start the "
+"purchase again."
+msgstr "Die Angaben zu den anderen Personen sind nicht mehr verfügbar. Bitte starte den Kauf erneut."
+
+#: events/service/day_member_rules.py:90
+msgid "Verify your email address before you buy a ticket for another person."
+msgstr "Verifiziere deine E-Mail-Adresse, bevor du ein Ticket für eine andere Person kaufst."
+
+#: events/utils/day_member_names.py:37
+msgid "Enter a name: letters, spaces, periods, apostrophes and hyphens only."
+msgstr "Gib einen Namen ein: nur Buchstaben, Leerzeichen, Punkte, Apostrophe und Bindestriche."
+
+#: events/utils/day_member_names.py:39
+msgid "Put a space after each period, for example “J. Smith”."
+msgstr "Setze nach jedem Punkt ein Leerzeichen, zum Beispiel „J. Smith“."
+
+#: events/utils/day_member_names.py:41
+msgid "The name is too long."
+msgstr "Der Name ist zu lang."
+
+#: revel/settings/unfold.py:270
+msgid "Tickets For Other People"
+msgstr "Tickets für andere Personen"
+
+#: revel/settings/unfold.py:275
+msgid "Day Member Notices"
+msgstr "Hinweise zu Tagesmitgliedern"
+
+#: events/service/day_member_copy.py:110
+#, python-brace-format
+msgid "Your ticket for {event} is cancelled"
+msgstr "Dein Ticket für {event} ist storniert"
+
+#: events/service/day_member_copy.py:111
+#, python-brace-format
+msgid ""
+"Your ticket for {event} ({date}) is cancelled. You cannot check in with it "
+"any more."
+msgstr "Dein Ticket für {event} ({date}) ist storniert. Du kannst damit nicht mehr einchecken."
+
+#: events/service/day_member_copy.py:112
+#, python-brace-format
+msgid "{event} ({date}) is cancelled. Your ticket is not valid any more."
+msgstr "{event} ({date}) wurde abgesagt. Dein Ticket ist nicht mehr gültig."
+
+#: events/service/day_member_copy.py:113
+#, python-brace-format
+msgid "You did not become a member of {organizer} through this ticket."
+msgstr "Durch dieses Ticket bist du nicht Mitglied von {organizer} geworden."
+
+#: events/service/day_member_copy.py:115
+msgid ""
+"We delete your name and email address from this ticket right after this "
+"email. You get no further email about it."
+msgstr "Wir löschen deinen Namen und deine E-Mail-Adresse direkt nach dieser E-Mail von diesem Ticket. Du bekommst keine weitere E-Mail dazu."
+
+#: events/service/day_member_copy.py:117
+#, python-brace-format
+msgid "Do you have a question? Contact {controller}."
+msgstr "Hast du eine Frage? Wende dich an {controller}."
+
+#: events/service/day_member_copy.py
+msgid "This is a service message about your ticket. You get another one only if your ticket is cancelled. You will receive no advertising."
+msgstr "Dies ist eine Servicenachricht zu deinem Ticket. Eine weitere bekommst du nur, wenn dein Ticket storniert wird. Du erhältst keine Werbung."
+
+#: events/service/ticket_guest_name_service.py
+msgid "This ticket is for another person. It cannot be renamed."
+msgstr "Dieses Ticket ist für eine andere Person. Es kann nicht umbenannt werden."
+
+#: events/service/day_member_copy.py
+msgid "A ticket that you downloaded or added to a wallet stays there. Its code stops working when your data is deleted or the ticket is cancelled."
+msgstr "Ein Ticket, das du heruntergeladen oder zu einem Wallet hinzugefügt hast, bleibt dort. Sein Code funktioniert nicht mehr, wenn deine Daten gelöscht werden oder das Ticket storniert wird."
+
+#: events/day_member_errors.py
+msgid "This ticket cannot be bought for this person. They can contact the organizer or buy their own ticket."
+msgstr "Dieses Ticket kann für diese Person nicht gekauft werden. Sie kann die Veranstaltenden kontaktieren oder selbst ein Ticket kaufen."
