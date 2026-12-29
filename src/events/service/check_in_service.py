@@ -34,7 +34,7 @@ from events.models import (
 )
 from events.models.ticket import COMP_SALE_SOURCES
 from events.models.ticket_day_member import DAY_MEMBER_QR_PREFIX
-from events.service import day_membership_service, ticket_group
+from events.service import day_member_check_in, day_membership_service, ticket_group
 from events.service.banned_buyers import with_holder_banned
 from events.service.holder_visibility import annotate_holder_known
 from events.service.seating.pricing import price_paid_is_admin_entered
@@ -306,6 +306,10 @@ def check_in_ticket(
     *,
     include_note: bool = False,
     force: bool = False,
+    code: str | None = None,
+    confirm_person: bool = False,
+    without_membership: bool = False,
+    show_person: bool = False,
 ) -> Ticket:
     """Check in an attendee by scanning their ticket.
 
@@ -322,6 +326,11 @@ def check_in_ticket(
             OAuth app tokens, which never read private notes.
         force: Check in outside the check-in window. Covers the window only: event status,
             ticket status and the price rules still apply. The override is logged.
+        code: The scanned string. It tells whether the person of a ticket showed their own code (#2072).
+        confirm_person: Staff checked that the person of the ticket is there.
+        without_membership: Let the person of the ticket in without a membership.
+        show_person: Put the person of the ticket in the answer and in a refusal. Callers must pass
+            ``False`` for OAuth app tokens.
 
     Note:
         price_paid is intentionally not validated against the tier's pwyc_min/pwyc_max
@@ -342,6 +351,7 @@ def check_in_ticket(
             "held_pass__series_pass",
             "seat",
             "sector",
+            "day_member",
         )
         .prefetch_related("tier__restricted_to_membership_tiers", "tier__excluded_membership_tiers")
     )
@@ -393,6 +403,16 @@ def check_in_ticket(
         companions = _lock_for_check_in(ticket)
         _ensure_status_allows_check_in(ticket)
         was_pending = ticket.status == Ticket.TicketStatus.PENDING
+        now = timezone.now()
+        person = day_member_check_in.admit(  # for another person (#2072): refuses before any write
+            ticket,
+            event,
+            now,
+            code=code,
+            confirm_person=confirm_person,
+            without_membership=without_membership,
+            show_person=show_person,
+        )
 
         if was_pending and ticket.group_id is not None:
             # A PENDING group confirms as one first, as the organizer's confirm does, decided from the LOCKED
@@ -410,7 +430,6 @@ def check_in_ticket(
             ticket.price_paid = recorded
             update_fields.append("price_paid")
 
-        now = timezone.now()
         ticket.status = Ticket.TicketStatus.CHECKED_IN
         ticket.checked_in_at = now
         ticket.checked_in_by = checked_in_by
@@ -423,6 +442,23 @@ def check_in_ticket(
     # scan, or a request that rolls back after this point, leaves no record.
     transaction.on_commit(lambda: _log_window_override(window_overridden, event, ticket, checked_in_by))
 
+    return _with_door_standing(ticket, event, person, show_person=show_person)
+
+
+def _with_door_standing(
+    ticket: Ticket, event: Event, person: day_member_check_in.Admission | None, *, show_person: bool
+) -> Ticket:
+    """Set what the door shows about the standing of the one who came in.
+
+    For a ticket of another person (#2072) nothing may describe the buyer.
+    """
+    if person is not None:
+        ticket.membership = person.membership  # type: ignore[attr-defined]
+        ticket.private_note = None  # type: ignore[attr-defined]
+        ticket.holder_banned = False  # type: ignore[attr-defined]  # ``day_member.banned`` is about the person
+        if show_person:
+            ticket.door_day_member = person.person  # type: ignore[attr-defined]
+        return ticket
     # After the transition, so a PENDING -> CHECKED_IN day-membership grant is already visible. Read by
     # ``CheckInResponseSchema.membership``.
     ticket.membership = day_membership_service.membership_summary(  # type: ignore[attr-defined]

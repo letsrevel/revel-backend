@@ -1,7 +1,7 @@
 import typing as t
 from uuid import UUID
 
-from django.db.models import Exists, IntegerField, OuterRef, Q, QuerySet, Value
+from django.db.models import Exists, F, IntegerField, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -22,6 +22,8 @@ from events.service import (
     banned_buyers,
     check_in_service,
     checkbox_staff_view,
+    day_member_check_in,
+    day_member_view,
     member_scan_service,
     refund_service,
     revenue_aggregation,
@@ -157,7 +159,7 @@ class EventAdminTicketsController(EventAdminBaseController):
             models.TicketTier.objects.with_venue_and_sector()
             .with_event_compliance()
             .defer("event__checkboxes")
-            .prefetch_related("platform_links__event_link__connection")
+            .prefetch_related("platform_links__event_link__connection", "day_member_notice_confirmations")
             .filter(event_id=event_id)
             .annotate(event_remaining_capacity=Value(remaining, output_field=IntegerField()))
         )
@@ -181,7 +183,8 @@ class EventAdminTicketsController(EventAdminBaseController):
         """Create a new ticket tier for an event."""
         event = self.get_one(event_id)
         assert_event_sells_tickets(event)  # 400 for RSVP-only events
-        return ticket_service.create_ticket_tier(event, payload)
+        user = None if controller_uses_app_token(self) else self.user()  # an app cannot confirm the notice
+        return ticket_service.create_ticket_tier(event, payload, confirming_user=user)
 
     @route.put(
         "/ticket-tier/{tier_id}",
@@ -200,7 +203,8 @@ class EventAdminTicketsController(EventAdminBaseController):
         """Update a ticket tier."""
         event = self.get_one(event_id)
         tier = get_object_or_404(models.TicketTier, pk=tier_id, event=event)
-        return ticket_service.update_ticket_tier(tier, payload)
+        user = None if controller_uses_app_token(self) else self.user()  # an app cannot confirm the notice
+        return ticket_service.update_ticket_tier(tier, payload, confirming_user=user)
 
     @route.delete(
         "/ticket-tier/{tier_id}",
@@ -241,6 +245,7 @@ class EventAdminTicketsController(EventAdminBaseController):
             "tier__name",
             "guest_name",
             "holder_email",  # an erased holder's kept email (#1476)
+            "person_name",  # the other person of a ticket (#2072); annotated below
         ],
     )
     def list_tickets(
@@ -280,6 +285,9 @@ class EventAdminTicketsController(EventAdminBaseController):
             .annotate(invoice_skipped=skipped_fiscal_document_service.invoice_skipped_annotation()),
             event.organization_id,
         )
+        # App tokens never see the person of a ticket, so their search must not find one by name either.
+        app_token = controller_uses_app_token(self)
+        qs = qs.annotate(person_name=Value("") if app_token else F("day_member__full_name"))
         if source is not None:
             qs = qs.filter(held_pass__isnull=(source == "direct"))
         qs = params.filter(qs).annotate(effective_price_paid=EFFECTIVE_PRICE_PAID)
@@ -338,8 +346,13 @@ class EventAdminTicketsController(EventAdminBaseController):
         # A group is one ticket (#1770): a companion id gets the lead, with the group's size and names.
         if ticket.is_group_companion:
             ticket = get_object_or_404(tickets, pk=ticket.group_id, event=event)
+        if day_member_view.person_of(ticket) is not None:
+            ticket.private_note = None  # type: ignore[attr-defined]  # about the buyer, not the person at the door
         if not controller_uses_app_token(self):
             checkbox_staff_view.attach_ticket_answers(ticket)
+            ticket.door_day_member = day_member_check_in.door_view(  # type: ignore[attr-defined]
+                ticket, event.organization
+            )
         return ticket
 
     @route.patch(
@@ -565,6 +578,9 @@ class EventAdminTicketsController(EventAdminBaseController):
 
         Outside the check-in window the answer is a 400 with a ``code`` and the window times.
         Send ``force=true`` to check in anyway; it covers the window only.
+
+        A ticket for another person answers 409 when staff must act first: see ``confirm_person`` and
+        ``without_membership``.
         """
         event = self.get_one(event_id)
         price_paid = payload.price_paid if payload else None
@@ -583,7 +599,16 @@ class EventAdminTicketsController(EventAdminBaseController):
             return schema.MemberScanResponseSchema.from_result(result)
         ticket_id = check_in_service.resolve_check_in_ticket_id(event, code)
         return check_in_service.check_in_ticket(
-            event, ticket_id, self.user(), price_paid=price_paid, include_note=include_note, force=force
+            event,
+            ticket_id,
+            self.user(),
+            price_paid=price_paid,
+            include_note=include_note,
+            force=force,
+            code=code,
+            confirm_person=payload.confirm_person if payload else False,
+            without_membership=payload.without_membership if payload else False,
+            show_person=include_note,  # app tokens see neither
         )
 
     @route.get(

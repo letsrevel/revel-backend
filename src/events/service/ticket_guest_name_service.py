@@ -8,7 +8,7 @@ rules are cohesive enough to stand alone — see issue #845.
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
-from events.models import Ticket
+from events.models import Ticket, TicketDayMember
 
 
 def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
@@ -22,9 +22,12 @@ def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
         The saved ticket.
 
     Raises:
-        HttpError: 409 for checked-in/cancelled tickets; 400 when clearing the
+        HttpError: 409 for checked-in/cancelled tickets and tickets for another person; 400 when clearing the
             name on an event that requires names.
     """
+    # The person of such a ticket is in ``TicketDayMember`` only (#2072); the buyer changes them there.
+    if TicketDayMember.objects.filter(ticket_id=ticket.pk).exists():
+        raise HttpError(409, str(_("This ticket is for another person. Change the person instead.")))
     name = guest_name.strip()
     if ticket.status in (Ticket.TicketStatus.CHECKED_IN, Ticket.TicketStatus.CANCELLED):
         raise HttpError(409, str(_("This ticket can no longer be renamed.")))
