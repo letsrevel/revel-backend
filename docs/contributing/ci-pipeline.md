@@ -47,11 +47,23 @@ CI splits the unit suite into **8 shards** (`pytest-split`, balanced by the comm
 No single shard enforces the threshold on its own. The gate also fails when a shard fails, is
 cancelled or is skipped.
 
-Each shard runs 2 pytest-xdist workers (`-n 2`, also in the canary and duration-refresh
-workflows). The limit is memory: with 4 workers, the 16 GB runner ran out when each worker grew
-to several GB. The creation of the test database now peaks at about 1.2 GB (measured on a
-developer machine, not yet on the runner). Measure memory before you raise the worker count. Do
-not use `-n auto` there: its result depends on whether `psutil` is installed.
+Each shard runs 3 pytest-xdist workers (`-n 3`). The canary and duration-refresh workflows run
+the whole suite on one runner and use 2 workers (`-n 2`). Their workers live longer, and nobody
+measured 3 workers there. Do not use `-n auto`: its result depends on whether `psutil` is
+installed.
+
+Measurements on 2026-12-29 (GitHub `ubuntu-24.04` runner, 4 vCPUs, 16 GB, 8 shards). Times are in
+seconds, summed over the 8 shards unless the column says otherwise:
+
+| Workers | Runs | Slowest shard | Startup | Test execution | Lowest available memory |
+|---|---|---|---|---|---|
+| 2 | 4 | 492–560 | 894–1038 | 2268–2752 | not measured |
+| 3 | 2 | 429–479 | 1003–1146 | 1818–2011 | 44% |
+| 4 | 2 | 535–544 | 1396–1433 | 1815–1851 | 33% |
+
+"Startup" is the time before the first test: each worker collects the tests and creates its own
+database. With 4 workers, the longer startup cancels the faster execution. Postgres had 12
+connections or fewer (limit: 100).
 
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`
