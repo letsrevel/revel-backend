@@ -127,7 +127,7 @@ class TestDigestSweep:
         prefs = regular_user.notification_preferences
         prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
         prefs.save()
-        _notify(regular_user, NotificationType.EVENT_UPDATED)
+        _notify(regular_user, NotificationType.ORG_ANNOUNCEMENT)
         _notify(regular_user, NotificationType.EVENT_OPEN)
         return regular_user
 
@@ -159,13 +159,13 @@ class TestDigestSweep:
             digest_cls.return_value.send_digest_email.return_value = True
             send_notification_digests()
         (_, pending), _ = digest_cls.call_args
-        assert {n.notification_type for n in pending} == {NotificationType.EVENT_UPDATED}
+        assert {n.notification_type for n in pending} == {NotificationType.ORG_ANNOUNCEMENT}
 
     def test_only_disabled_types_pending_sends_nothing(
         self, send: MagicMock, _now: MagicMock, digest_user: RevelUser
     ) -> None:
         prefs = digest_user.notification_preferences
-        for notification_type in (NotificationType.EVENT_OPEN, NotificationType.EVENT_UPDATED):
+        for notification_type in (NotificationType.EVENT_OPEN, NotificationType.ORG_ANNOUNCEMENT):
             prefs.notification_type_settings[notification_type] = {"enabled": False}
         prefs.save()
         assert send_notification_digests()["digests_sent"] == 0

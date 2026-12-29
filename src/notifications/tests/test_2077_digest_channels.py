@@ -151,6 +151,17 @@ class TestDigestQuery:
         since = timezone.now() - timedelta(hours=1)
         assert not get_pending_notifications_for_digest(regular_user, since).exists()
 
+    @pytest.mark.parametrize("notification_type", [*TIME_BOUND_TYPES, NotificationType.TICKET_CREATED])
+    @pytest.mark.parametrize(("age", "included"), [(timedelta(minutes=5), False), (timedelta(hours=2), True)])
+    def test_immediate_type_without_email_delivery(
+        self, regular_user: RevelUser, notification_type: NotificationType, age: timedelta, included: bool
+    ) -> None:
+        """A fresh one waits for its own email; an old one that never got an email is not lost."""
+        notification = _notify(regular_user, notification_type)
+        Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - age)
+        since = timezone.now() - timedelta(days=1)
+        assert get_pending_notifications_for_digest(regular_user, since).exists() is included
+
     def test_other_channel_deliveries_do_not_exclude(self, regular_user: RevelUser) -> None:
         notification = _notify(regular_user, NotificationType.EVENT_OPEN)
         _deliver(notification, IN_APP)

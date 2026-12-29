@@ -68,7 +68,13 @@ class TestJoinWaitlistWithAPlace:
 
     @pytest.mark.parametrize("full", [True, False])
     @pytest.mark.parametrize(
-        "kind", [EventRSVP.RsvpStatus.YES, Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.PENDING]
+        "kind",
+        [
+            EventRSVP.RsvpStatus.YES,
+            Ticket.TicketStatus.ACTIVE,
+            Ticket.TicketStatus.CHECKED_IN,
+            Ticket.TicketStatus.PENDING,
+        ],
     )
     def test_person_with_a_place_is_rejected(
         self,
@@ -107,6 +113,24 @@ class TestJoinWaitlistWithAPlace:
 
         assert resp.status_code == 200
         assert EventWaitList.objects.filter(event=public_event, user=member_user).exists()
+
+    @pytest.mark.parametrize("kind", [EventRSVP.RsvpStatus.YES, Ticket.TicketStatus.ACTIVE])
+    def test_place_at_another_event_does_not_count(
+        self,
+        member_client: Client,
+        member_user: RevelUser,
+        nonmember_user: RevelUser,
+        public_event: Event,
+        private_event: Event,
+        kind: str,
+    ) -> None:
+        url = self._setup(public_event, member_user, nonmember_user, EventRSVP.RsvpStatus.NO, full=True)
+        _give(private_event, member_user, kind)
+
+        with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing"):
+            resp = member_client.post(url)
+
+        assert resp.status_code == 200
 
     def test_person_already_on_the_waitlist_keeps_the_idempotent_answer(
         self, member_client: Client, member_user: RevelUser, nonmember_user: RevelUser, public_event: Event

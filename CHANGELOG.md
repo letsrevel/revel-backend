@@ -24,6 +24,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Fixed
 
+- A person with a digest and with email turned off gets the emails that a per-type setting asks for (#2077).
+  - They go out at once, because this person gets no digest email.
 - An email that was sent at once does not come again in the digest while its delivery is pending or failed (#2077).
 - Telegram notifications show no waitlist or sign-up buttons to a person who already has a place (#2078).
   - A "yes" on an event without tickets gets the buttons "Not Going" and "Maybe".

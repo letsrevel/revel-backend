@@ -129,7 +129,7 @@ See [Email Sending & Opt-Out Policy](email-sending.md#mail-users-cant-opt-out-of
 honours the user's digest setting: the digest delays only the email. In-app and Telegram go out at once, and
 the email waits for the next digest sweep.
 
-The `staff_*` alert types, the two `org_custom_domain_*` owner types, the two `webhook_destination_*` owner types,
+The `staff_*` alert types, `refund_failed`, the two `org_custom_domain_*` owner types, the two `webhook_destination_*` owner types,
 `membership_invitation_received`, the three `event_*` types above and `waitlist_spot_available` are transactional (they
 skip the digest) but **not** mandatory: the recipient can opt out of them.
 

@@ -13,12 +13,15 @@ from django.utils.translation import ngettext
 
 from accounts.models import RevelUser
 from common.utils import render_plain_text
-from notifications.enums import DeliveryChannel, NotificationType
+from notifications.enums import MANDATORY_TYPES, TRANSACTIONAL_TYPES, DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
 from notifications.utils import drop_gfm_tilde_escape, map_outside_code_spans
 
 logger = structlog.get_logger(__name__)
+
+# How long the dispatcher has to record the email of a type that never waits for the digest.
+_IMMEDIATE_EMAIL_GRACE = timedelta(hours=1)
 
 
 class DigestNotification(t.TypedDict):
@@ -264,7 +267,8 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
 
     Only returns notifications that:
     - Were created since `since` timestamp
-    - Have no email delivery in any status (a pending or failed one belongs to the delivery retry)
+    - Have no email delivery in any status (that email is on its way, or ``retry_failed_deliveries`` owns it)
+    - Are not a fresh notification of a type that never waits: its own email may not be recorded yet
     - User hasn't marked as read
 
     Args:
@@ -277,6 +281,10 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     return (
         Notification.objects.filter(user=user, created_at__gte=since, read_at__isnull=True)
         .exclude(deliveries__channel=DeliveryChannel.EMAIL)
+        .exclude(
+            notification_type__in=MANDATORY_TYPES | TRANSACTIONAL_TYPES,
+            created_at__gt=timezone.now() - _IMMEDIATE_EMAIL_GRACE,
+        )
         .order_by("created_at")
     )
 
