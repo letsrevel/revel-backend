@@ -547,12 +547,12 @@ def test_markdown_registry_has_every_real_model() -> None:
     expected = {
         model: names
         for model in apps.get_models()
-        if (names := [f.name for f in model._meta.local_fields if isinstance(f, MarkdownField)])
+        if (names := {f.name for f in model._meta.local_fields if isinstance(f, MarkdownField)})
     }
     registry = get_markdown_field_registry()
 
     assert Event in expected
-    assert {model: registry[model] for model in expected} == expected
+    assert {model: set(registry[model]) for model in expected} == expected
 
 
 def test_markdown_registry_leaves_out_migration_state_models() -> None:
