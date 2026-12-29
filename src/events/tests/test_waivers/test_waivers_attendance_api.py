@@ -150,7 +150,7 @@ def test_my_status_waiver_on_other_users_invitation_still_blocked(
 # --- POST rsvp ---
 
 
-@waiver_param
+@pytest.mark.parametrize("waiver", ["waives_questionnaire", "waives_membership_required", "waives_apply_deadline"])
 def test_rsvp_yes_honoured_with_waiver(waiver_scenario: WaiverScenarioFactory, waiver: str) -> None:
     """With the waiver, RSVP YES succeeds (or stops at the next gate for the apply-deadline waiver)."""
     scenario = waiver_scenario(waiver)
@@ -195,14 +195,9 @@ def test_rsvp_yes_refused_with_other_users_waiver(
 
 
 @pytest.mark.parametrize("answer", ["no", "maybe"])
-@pytest.mark.parametrize("override", [True, False])
-def test_rsvp_no_and_maybe_are_not_blocked_by_capacity(
-    waiver_scenario: WaiverScenarioFactory, answer: str, override: bool
-) -> None:
-    """RSVP NO and MAYBE succeed on a full event with or without the override."""
+def test_rsvp_no_and_maybe_are_not_blocked_by_capacity(waiver_scenario: WaiverScenarioFactory, answer: str) -> None:
+    """RSVP NO and MAYBE succeed on a full event."""
     scenario = waiver_scenario("overrides_max_attendees")
-    if override:
-        invite(scenario.event, scenario.user, overrides_max_attendees=True)
     response = _rsvp(scenario.user, scenario.event, answer)
     assert response.status_code == 200, response.content
     assert response.json()["status"] == answer

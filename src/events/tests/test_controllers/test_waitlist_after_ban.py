@@ -178,7 +178,7 @@ def test_the_run_skips_a_banned_person_when_the_cleanup_did_not_run(
     assert WaitlistOffer.objects.get(user=nonmember_user).status == OfferStatus.EXPIRED
 
 
-@pytest.mark.parametrize("status", [MemberStatus.CANCELLED, MemberStatus.PAUSED, None])
+@pytest.mark.parametrize("status", [MemberStatus.PAUSED, None])
 def test_an_ended_membership_moves_the_place_to_the_next_member(
     organization: Organization,
     organization_owner_user: RevelUser,

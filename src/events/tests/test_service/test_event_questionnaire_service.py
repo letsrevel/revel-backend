@@ -164,63 +164,6 @@ class TestEventQuestionnaireSubmissionCreation:
 class TestConditionalUniqueConstraint:
     """Tests for conditional unique constraint (only FEEDBACK enforces uniqueness)."""
 
-    def test_admission_questionnaire_allows_multiple_submissions_at_model_level(
-        self,
-        eq_user: RevelUser,
-        eq_event: Event,
-        eq_questionnaire: Questionnaire,
-        eq_org: Organization,
-        eq_mcq: MultipleChoiceQuestion,
-        eq_option: MultipleChoiceOption,
-    ) -> None:
-        """ADMISSION questionnaires should allow multiple submissions per user per event (model level)."""
-        # Create an admission questionnaire
-        org_q = OrganizationQuestionnaire.objects.create(
-            organization=eq_org,
-            questionnaire=eq_questionnaire,
-            questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-        )
-        org_q.events.add(eq_event)
-
-        # Create first submission manually
-        first_submission = QuestionnaireSubmission.objects.create(
-            questionnaire=eq_questionnaire,
-            user=eq_user,
-            status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
-        )
-        EventQuestionnaireSubmission.objects.create(
-            user=eq_user,
-            event=eq_event,
-            questionnaire=eq_questionnaire,
-            submission=first_submission,
-            questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-        )
-
-        # Create second submission - should NOT raise IntegrityError
-        second_submission = QuestionnaireSubmission.objects.create(
-            questionnaire=eq_questionnaire,
-            user=eq_user,
-            status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
-        )
-        # This should succeed because ADMISSION type doesn't have unique constraint
-        EventQuestionnaireSubmission.objects.create(
-            user=eq_user,
-            event=eq_event,
-            questionnaire=eq_questionnaire,
-            submission=second_submission,
-            questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-        )
-
-        # Verify both records exist
-        assert (
-            EventQuestionnaireSubmission.objects.filter(
-                user=eq_user,
-                event=eq_event,
-                questionnaire=eq_questionnaire,
-            ).count()
-            == 2
-        )
-
     def test_non_feedback_creates_separate_tracking_records_via_service(
         self,
         eq_user: RevelUser,

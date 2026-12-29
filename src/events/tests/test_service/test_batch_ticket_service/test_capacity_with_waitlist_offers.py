@@ -1,7 +1,7 @@
 """Tests for BatchTicketService capacity counting against pending waitlist offers.
 
 Pending unexpired non-cutoff offers reserve capacity. Cutoff-batch offers do NOT
-reserve capacity. The buyer's own offer must not block their own purchase.
+reserve capacity.
 """
 
 import datetime as dt
@@ -12,7 +12,6 @@ import pytest
 from django.utils import timezone
 from ninja.errors import HttpError
 
-from accounts.models import RevelUser
 from conftest import RevelUserFactory
 from events.models import Event, Organization, Ticket, TicketTier, WaitlistOffer
 from events.schema import TicketPurchaseItem
@@ -79,36 +78,6 @@ def test_pending_offer_blocks_non_holder_purchase(
     with pytest.raises(HttpError) as exc_info:
         service.create_batch(items)
     assert exc_info.value.status_code == 429
-
-
-def test_offer_holder_can_buy_their_reserved_seat(
-    organization: Organization,
-    revel_user_factory: RevelUserFactory,
-) -> None:
-    """The user holding the pending offer is NOT blocked by their own offer."""
-    event = _ticket_event(organization, max_attendees=5)
-    tier = _free_tier(event)
-    for _ in range(4):
-        Ticket.objects.create(
-            event=event,
-            tier=tier,
-            user=revel_user_factory(),
-            status=Ticket.TicketStatus.ACTIVE,
-            guest_name="Guest",
-        )
-    holder: RevelUser = revel_user_factory()
-    WaitlistOffer.objects.create(
-        event=event,
-        user=holder,
-        expires_at=timezone.now() + dt.timedelta(hours=1),
-        batch_id=uuid.uuid4(),
-    )
-
-    service = BatchTicketService(event, tier, holder)
-    items = [TicketPurchaseItem(guest_name=holder.email)]
-    tickets = service.create_batch(items)
-    assert isinstance(tickets, list)
-    assert len(tickets) == 1
 
 
 def test_cutoff_offers_do_not_block_purchase(

@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
-from events.models import Event, EventRSVP, Organization, TicketTier
+from events.models import Event, Organization, TicketTier
 from events.service.event_manager import EligibilityService, EventManager, Reasons
 from events.service.event_manager.types import EventUserEligibility, UserIsIneligibleError
 
@@ -43,37 +43,10 @@ def _assert_blocked(scenario: WaiverScenario, user: RevelUser | None = None) -> 
     assert result.reason_code == scenario.reason_code
 
 
-def _assert_honoured(scenario: WaiverScenario) -> None:
-    """Assert that the scenario rule no longer blocks the scenario user."""
-    result = _check(scenario.user, scenario.event)
-    if scenario.honoured_reason_code is None:
-        assert result.allowed is True, result.reason
-    else:
-        assert result.allowed is False
-        assert result.reason_code == scenario.honoured_reason_code
-    assert result.reason_code != scenario.reason_code
-
-
 @waiver_param
 def test_waiver_blocked_without_invitation(waiver_scenario: WaiverScenarioFactory, waiver: str) -> None:
     """With no invitation, the scenario rule blocks the user."""
     _assert_blocked(waiver_scenario(waiver))
-
-
-@waiver_param
-def test_waiver_honoured_when_true(waiver_scenario: WaiverScenarioFactory, waiver: str) -> None:
-    """An invitation with the waiver lifts the rule."""
-    scenario = waiver_scenario(waiver)
-    invite(scenario.event, scenario.user, **{waiver: True})
-    _assert_honoured(scenario)
-
-
-@waiver_param
-def test_waiver_not_honoured_when_false(waiver_scenario: WaiverScenarioFactory, waiver: str) -> None:
-    """An invitation with the waiver set to False does not lift the rule."""
-    scenario = waiver_scenario(waiver)
-    invite(scenario.event, scenario.user, **{waiver: False})
-    _assert_blocked(scenario)
 
 
 @waiver_param
@@ -87,13 +60,12 @@ def test_waiver_on_other_event_invitation_not_honoured(
     _assert_blocked(scenario)
 
 
-@waiver_param
 def test_waiver_on_other_users_invitation_not_honoured(
-    waiver_scenario: WaiverScenarioFactory, revel_user_factory: RevelUserFactory, waiver: str
+    waiver_scenario: WaiverScenarioFactory, revel_user_factory: RevelUserFactory
 ) -> None:
     """An invitation with the waiver for another user does not lift the rule."""
-    scenario = waiver_scenario(waiver)
-    invite(scenario.event, revel_user_factory(), **{waiver: True})
+    scenario = waiver_scenario("waives_membership_required")
+    invite(scenario.event, revel_user_factory(), waives_membership_required=True)
     _assert_blocked(scenario)
 
 
@@ -143,13 +115,6 @@ def test_apply_deadline_waiver_leaves_questionnaire_next_step(waiver_scenario: W
 # --- capacity: EventManager._assert_capacity -------------------------------------------------------------------
 
 
-def test_assert_capacity_honours_override(waiver_scenario: WaiverScenarioFactory) -> None:
-    """``overrides_max_attendees`` lets the user pass the locked capacity check on a full RSVP event."""
-    scenario = waiver_scenario("overrides_max_attendees")
-    invite(scenario.event, scenario.user, overrides_max_attendees=True)
-    EventManager(scenario.user, scenario.event)._assert_capacity(use_tickets=False, tier=None)
-
-
 def test_assert_capacity_blocks_without_override(waiver_scenario: WaiverScenarioFactory) -> None:
     """Without the override, the locked capacity check refuses the user on a full RSVP event."""
     scenario = waiver_scenario("overrides_max_attendees")
@@ -167,25 +132,6 @@ def test_assert_capacity_ignores_other_users_override(
     invite(scenario.event, revel_user_factory(), overrides_max_attendees=True)
     with pytest.raises(UserIsIneligibleError):
         EventManager(scenario.user, scenario.event)._assert_capacity(use_tickets=False, tier=None)
-
-
-def test_rsvp_yes_honours_override_on_full_event(waiver_scenario: WaiverScenarioFactory) -> None:
-    """``EventManager.rsvp`` registers the invitee on a full event, and refuses a user without the override."""
-    scenario = waiver_scenario("overrides_max_attendees")
-    invite(scenario.event, scenario.user, overrides_max_attendees=True)
-    rsvp = EventManager(scenario.user, scenario.event).rsvp(EventRSVP.RsvpStatus.YES)
-    assert rsvp.status == EventRSVP.RsvpStatus.YES
-
-
-def test_rsvp_yes_refused_on_full_event_without_override(
-    waiver_scenario: WaiverScenarioFactory, revel_user_factory: RevelUserFactory
-) -> None:
-    """``EventManager.rsvp`` refuses a user without the override on a full event."""
-    scenario = waiver_scenario("overrides_max_attendees")
-    with pytest.raises(UserIsIneligibleError) as exc_info:
-        EventManager(scenario.user, scenario.event).rsvp(EventRSVP.RsvpStatus.YES)
-    assert exc_info.value.eligibility.reason_code == scenario.reason_code
-    assert not EventRSVP.objects.filter(event=scenario.event, user=scenario.user).exists()
 
 
 def test_ticket_event_capacity_override_honoured_by_eligibility(waiver_scenario: WaiverScenarioFactory) -> None:

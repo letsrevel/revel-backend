@@ -597,3 +597,26 @@ def test_a_ticket_can_need_an_invitation_that_names_it(organizer: Organizer, buy
     assert_no_place(plain, event)
     assert_accepted(buy(named, tier))
     assert buy(member, tier).status_code == (200 if buyers == "invited_and_members" else 403)
+
+
+# ---- sales windows ----
+
+
+@pytest.mark.parametrize("starts_in", [-1, 1], ids=["started-yesterday", "starts-tomorrow"])
+def test_a_ticket_with_only_a_start_date_is_on_sale_before_the_event(organizer: Organizer, starts_in: int) -> None:
+    """Before the event starts, the sales start date alone decides. No other ticket type is on the event."""
+    event = organizer.event(requires_ticket=True)
+    starts = timezone.now() + timedelta(days=starts_in)
+    tier = organizer.tier(event, sales_start_at=starts.isoformat())
+    assert list(TicketTier.objects.filter(event=event)) == [tier]
+    assert tier.sales_end_at is None
+    ana = person("ana")
+
+    response = buy(ana, tier)
+
+    if starts_in < 0:
+        assert_accepted(response)
+        assert_active_tickets(ana, event)
+    else:
+        assert_refused(response, "no_tickets_on_sale")
+        assert_no_place(ana, event)

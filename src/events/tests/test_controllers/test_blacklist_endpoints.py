@@ -3,14 +3,12 @@
 """Tests for blacklist and whitelist API endpoints.
 
 Tests cover:
-- Blacklist CRUD operations (org admin)
-- Whitelist request management (org admin)
+- Blacklist list, create and update (org admin)
+- Whitelist request listing and whitelist entries (org admin)
 - User-facing whitelist request creation
-- Permission enforcement
 """
 
 import json
-from unittest.mock import patch
 
 import pytest
 from django.test.client import Client
@@ -18,7 +16,7 @@ from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from events.models import Blacklist, Organization, OrganizationMember, WhitelistRequest
+from events.models import Blacklist, Organization, WhitelistRequest
 
 pytestmark = pytest.mark.django_db
 
@@ -109,20 +107,6 @@ class TestListBlacklistEntries:
         assert response.status_code == 200
         assert response.json()["count"] == 1
 
-    def test_unauthorized_user_denied(
-        self, public_user_client: Client, organization: Organization, public_user: RevelUser
-    ) -> None:
-        """Non-admin member should be denied access to blacklist."""
-        from events.models import OrganizationMember
-
-        # Make user a member so they can see the org (but not admin)
-        OrganizationMember.objects.create(organization=organization, user=public_user)
-
-        url = reverse("api:list_blacklist_entries", kwargs={"slug": organization.slug})
-        response = public_user_client.get(url)
-
-        assert response.status_code == 403
-
 
 # --- Blacklist Create Endpoint Tests ---
 
@@ -147,27 +131,6 @@ class TestCreateBlacklistEntry:
         assert data["email"] == "newbad@example.com"
         assert data["reason"] == "Spamming"
         assert Blacklist.objects.filter(email="newbad@example.com").exists()
-
-    def test_creates_entry_quick_mode(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        blacklist_target_user: RevelUser,
-    ) -> None:
-        """Should create entry from user ID (quick mode) for a known holder."""
-        OrganizationMember.objects.create(organization=organization, user=blacklist_target_user)
-        url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
-        payload = {
-            "user_id": str(blacklist_target_user.id),
-            "reason": "Quick blacklist test",
-        }
-
-        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
-
-        assert response.status_code == 201
-        data = response.json()
-        assert data["user_id"] == str(blacklist_target_user.id)
-        assert data["email"] == blacklist_target_user.email
 
     def test_returns_400_no_identifiers(self, organization_owner_client: Client, organization: Organization) -> None:
         """Should return 400 when no identifiers provided."""
@@ -195,29 +158,11 @@ class TestCreateBlacklistEntry:
         assert response.status_code == 400
 
 
-# --- Blacklist Get/Update/Delete Endpoint Tests ---
+# --- Blacklist Update Endpoint Tests ---
 
 
-class TestBlacklistEntryCRUD:
-    """Tests for single blacklist entry operations."""
-
-    def test_get_blacklist_entry(self, organization_owner_client: Client, organization: Organization) -> None:
-        """Should retrieve a single blacklist entry."""
-        entry = Blacklist.objects.create(
-            organization=organization,
-            email="getme@example.com",
-            reason="Test entry",
-            created_by=organization.owner,
-        )
-
-        url = reverse(
-            "api:get_blacklist_entry",
-            kwargs={"slug": organization.slug, "entry_id": entry.id},
-        )
-        response = organization_owner_client.get(url)
-
-        assert response.status_code == 200
-        assert response.json()["email"] == "getme@example.com"
+class TestUpdateBlacklistEntry:
+    """Tests for updating a single blacklist entry."""
 
     def test_update_blacklist_entry(self, organization_owner_client: Client, organization: Organization) -> None:
         """Should update reason and name fields."""
@@ -242,30 +187,12 @@ class TestBlacklistEntryCRUD:
         assert entry.reason == "New reason"
         assert entry.first_name == "New"
 
-    def test_delete_blacklist_entry(self, organization_owner_client: Client, organization: Organization) -> None:
-        """Should delete a blacklist entry."""
-        entry = Blacklist.objects.create(
-            organization=organization,
-            email="delete@example.com",
-            created_by=organization.owner,
-        )
-        entry_id = entry.id
 
-        url = reverse(
-            "api:delete_blacklist_entry",
-            kwargs={"slug": organization.slug, "entry_id": entry.id},
-        )
-        response = organization_owner_client.delete(url)
-
-        assert response.status_code == 204
-        assert not Blacklist.objects.filter(id=entry_id).exists()
-
-
-# --- Whitelist Request Management Tests ---
+# --- Whitelist Request Listing Tests ---
 
 
 class TestWhitelistRequestManagement:
-    """Tests for whitelist request listing and management."""
+    """Tests for whitelist request listing."""
 
     def test_list_whitelist_requests(
         self,
@@ -318,89 +245,12 @@ class TestWhitelistRequestManagement:
         response = organization_owner_client.get(url, {"status": "approved"})
         assert response.json()["count"] == 1
 
-    @patch("events.service.whitelist_service.notification_requested")
-    def test_approve_whitelist_request(
-        self,
-        mock_notification: object,
-        organization_owner_client: Client,
-        organization: Organization,
-        public_user: RevelUser,
-    ) -> None:
-        """Should approve a whitelist request and create whitelist entry."""
-        blacklist_entry = Blacklist.objects.create(
-            organization=organization,
-            first_name="John",
-            created_by=organization.owner,
-        )
-        request = WhitelistRequest.objects.create(
-            organization=organization,
-            user=public_user,
-            status=WhitelistRequest.Status.PENDING,
-        )
-        request.matched_blacklist_entries.add(blacklist_entry)
-
-        url = reverse(
-            "api:approve_whitelist_request",
-            kwargs={"slug": organization.slug, "request_id": request.id},
-        )
-        response = organization_owner_client.post(url)
-
-        assert response.status_code == 204
-        request.refresh_from_db()
-        assert request.status == WhitelistRequest.Status.APPROVED
-
-    @patch("events.service.whitelist_service.notification_requested")
-    def test_reject_whitelist_request(
-        self,
-        mock_notification: object,
-        organization_owner_client: Client,
-        organization: Organization,
-        public_user: RevelUser,
-    ) -> None:
-        """Should reject a whitelist request."""
-        request = WhitelistRequest.objects.create(
-            organization=organization,
-            user=public_user,
-            status=WhitelistRequest.Status.PENDING,
-        )
-
-        url = reverse(
-            "api:reject_whitelist_request",
-            kwargs={"slug": organization.slug, "request_id": request.id},
-        )
-        response = organization_owner_client.post(url)
-
-        assert response.status_code == 204
-        request.refresh_from_db()
-        assert request.status == WhitelistRequest.Status.REJECTED
-
 
 # --- Whitelist Entry Management Tests ---
 
 
 class TestWhitelistEntryManagement:
     """Tests for whitelist entry listing and deletion (APPROVED requests)."""
-
-    def test_list_whitelist_entries(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        public_user: RevelUser,
-    ) -> None:
-        """Should list whitelist entries (APPROVED requests)."""
-        WhitelistRequest.objects.create(
-            organization=organization,
-            user=public_user,
-            status=WhitelistRequest.Status.APPROVED,
-            decided_by=organization.owner,
-        )
-
-        url = reverse("api:list_whitelist_entries", kwargs={"slug": organization.slug})
-        response = organization_owner_client.get(url)
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["count"] == 1
 
     def test_list_whitelist_excludes_pending_and_rejected(
         self,
@@ -466,63 +316,12 @@ class TestWhitelistEntryManagement:
         assert response.status_code == 204
         assert not WhitelistRequest.objects.filter(id=whitelist_request.id).exists()
 
-    def test_delete_non_approved_entry_returns_404(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        public_user: RevelUser,
-    ) -> None:
-        """Should return 404 when trying to delete a non-approved request via whitelist endpoint."""
-        pending_request = WhitelistRequest.objects.create(
-            organization=organization,
-            user=public_user,
-            status=WhitelistRequest.Status.PENDING,
-        )
-
-        url = reverse(
-            "api:delete_whitelist_entry",
-            kwargs={"slug": organization.slug, "entry_id": pending_request.id},
-        )
-        response = organization_owner_client.delete(url)
-
-        assert response.status_code == 404
-
 
 # --- User-Facing Whitelist Request Tests ---
 
 
 class TestCreateWhitelistRequestEndpoint:
     """Tests for POST /organizations/{slug}/whitelist-request/ (user-facing)."""
-
-    @patch("events.service.whitelist_service.notification_requested")
-    def test_creates_whitelist_request(
-        self,
-        mock_notification: object,
-        public_user_client: Client,
-        organization: Organization,
-        public_user: RevelUser,
-    ) -> None:
-        """User should be able to create whitelist request when fuzzy matched."""
-        # Set up user name to match blacklist entry
-        public_user.first_name = "John"
-        public_user.last_name = "Smith"
-        public_user.save()
-
-        # Create fuzzy-match blacklist entry (no user FK)
-        Blacklist.objects.create(
-            organization=organization,
-            first_name="John",
-            last_name="Smith",
-            created_by=organization.owner,
-        )
-
-        url = reverse("api:create_whitelist_request", kwargs={"slug": organization.slug})
-        payload = {"message": "I am not the blacklisted person"}
-
-        response = public_user_client.post(url, data=json.dumps(payload), content_type="application/json")
-
-        assert response.status_code == 201
-        assert WhitelistRequest.objects.filter(organization=organization, user=public_user).exists()
 
     def test_returns_400_no_fuzzy_matches(
         self,

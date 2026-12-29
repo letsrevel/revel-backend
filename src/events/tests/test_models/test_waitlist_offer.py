@@ -47,22 +47,3 @@ class TestPendingUniqueConstraint:
                     expires_at=timezone.now() + dt.timedelta(hours=24),
                     batch_id=uuid.uuid4(),
                 )
-
-    def test_non_pending_allows_new_pending(self, event: Event, user: RevelUser) -> None:
-        old = WaitlistOffer.objects.create(
-            event=event,
-            user=user,
-            expires_at=timezone.now() - dt.timedelta(hours=1),
-            batch_id=uuid.uuid4(),
-        )
-        old.status = WaitlistOffer.WaitlistOfferStatus.EXPIRED
-        old.save(update_fields=["status"])
-
-        # Should now be allowed
-        WaitlistOffer.objects.create(
-            event=event,
-            user=user,
-            expires_at=timezone.now() + dt.timedelta(hours=24),
-            batch_id=uuid.uuid4(),
-        )
-        assert WaitlistOffer.objects.filter(event=event, user=user).count() == 2

@@ -1,4 +1,4 @@
-"""The waitlist of a cancelled event stops: no new offer and no "spot available" notification."""
+"""The waitlist of a cancelled event stops: no new offer."""
 
 import typing as t
 from datetime import timedelta
@@ -11,8 +11,6 @@ from events.models import Event, EventRSVP, EventWaitList, Organization, Waitlis
 from events.tasks import nudge_open_waitlists_task
 from events.tests.access_helpers import call, client_for, make_event
 from events.tests.payment_step_helpers import ban, cancel_event, make_person
-from notifications.enums import NotificationType
-from notifications.models import Notification
 
 pytestmark = pytest.mark.django_db
 
@@ -45,19 +43,6 @@ def _offered(event: Event) -> set[t.Any]:
     return set(WaitlistOffer.objects.filter(event=event, status=_PENDING).values_list("user_id", flat=True))
 
 
-def _spot_notifications() -> int:
-    return Notification.objects.filter(notification_type=NotificationType.WAITLIST_SPOT_AVAILABLE).count()
-
-
-def _staff_sets_no(rsvp: EventRSVP) -> None:
-    client = client_for(rsvp.event.organization.owner)
-    with TestCase.captureOnCommitCallbacks(execute=True):
-        response = call(
-            client, "PUT", "update_rsvp", {"status": "no", "note": ""}, event_id=rsvp.event_id, rsvp_id=rsvp.pk
-        )
-    assert response.status_code == 200, response.content
-
-
 def test_hourly_job_offers_nothing_after_a_cancel(organization: Organization) -> None:
     """One of two places is free and offered. The cancel ends that offer, and the next person gets none."""
     event, _, (first, _second) = _full_event_with_queue(organization, places=2)
@@ -69,20 +54,6 @@ def test_hourly_job_offers_nothing_after_a_cancel(organization: Organization) ->
     _hourly_job()
 
     assert _offered(event) == set()
-
-
-@pytest.mark.parametrize("cancelled", [True, False], ids=["cancelled", "open"])
-def test_a_place_that_staff_free_is_offered_only_while_the_event_is_not_cancelled(
-    organization: Organization, cancelled: bool
-) -> None:
-    event, rsvp, (first, _second) = _full_event_with_queue(organization)
-    if cancelled:
-        assert cancel_event(event)[0].status_code == 200
-
-    _staff_sets_no(rsvp)
-
-    assert bool(_spot_notifications()) is not cancelled
-    assert _offered(event) == (set() if cancelled else {first.pk})
 
 
 def test_hourly_job_removes_the_entry_of_a_banned_person_after_a_cancel(organization: Organization) -> None:

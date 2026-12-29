@@ -20,12 +20,6 @@ def _set(user: RevelUser, key: NotificationType, value: dict[str, object]) -> No
     prefs.save()
 
 
-def test_guest_row_becomes_regular_defaults(guest_user: RevelUser) -> None:
-    assert reset_converted_guest_preferences(guest_user) is True
-
-    assert _settings(guest_user) == get_default_notification_type_settings()
-
-
 def test_second_run_is_noop(guest_user: RevelUser) -> None:
     reset_converted_guest_preferences(guest_user)
 

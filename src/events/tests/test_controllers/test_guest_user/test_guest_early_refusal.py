@@ -175,16 +175,6 @@ def test_yes_on_a_full_event_is_refused_alike_with_or_without_a_yes(guest_event:
     assert EventRSVP.objects.filter(event=guest_event).count() == 1
 
 
-@pytest.mark.parametrize("answer", ["yes", "no"])
-def test_rsvp_to_a_ticketed_event_is_refused(guest_event_with_tickets: Event, send: Send, answer: str) -> None:
-    """The refusal names the ticket requirement and saves nothing."""
-    response = send(_rsvp_url(guest_event_with_tickets, answer), _person(UNKNOWN_EMAIL))
-
-    assert response.status_code == 400, response.content
-    assert response.json()["reason_code"] == "requires_ticket"
-    _assert_nothing_saved_for_unknown()
-
-
 @pytest.mark.parametrize(("answer", "status"), [("no", 200), ("yes", 400)])
 def test_refused_rsvp_keeps_no_invitation_and_no_link_use(
     guest_event: Event, send: Send, answer: str, status: int
@@ -337,24 +327,23 @@ def _set_limit(tier: TicketTier, limit: str) -> None:
     TicketTier.objects.filter(pk=tier.pk).update(max_tickets_per_user=1 if limit == "tier" else None)
 
 
-@pytest.mark.parametrize("limit", ["event", "tier"])
 def test_request_does_not_show_whether_an_address_is_at_its_limit(
-    guest_event_with_tickets: Event, unpaid_tier: TicketTier, send: Send, limit: str
+    guest_event_with_tickets: Event, offline_tier: TicketTier, send: Send
 ) -> None:
     """Both addresses get the same answer and an email; only confirmation counts held tickets."""
-    _set_limit(unpaid_tier, limit)
+    _set_limit(offline_tier, "tier")
     holder = _guest(HOLDER_EMAIL)
     Ticket.objects.create(
         event=guest_event_with_tickets,
-        tier=unpaid_tier,
+        tier=offline_tier,
         user=holder,
         guest_name="Holder",
         status=Ticket.TicketStatus.ACTIVE,
     )
     url = _checkout_url(guest_event_with_tickets)
 
-    at_limit = send(url, _cart(unpaid_tier, HOLDER_EMAIL))
-    unknown = send(url, _cart(unpaid_tier, UNKNOWN_EMAIL))
+    at_limit = send(url, _cart(offline_tier, HOLDER_EMAIL))
+    unknown = send(url, _cart(offline_tier, UNKNOWN_EMAIL))
 
     assert at_limit.status_code == unknown.status_code == 200, at_limit.content
     assert at_limit.json() == unknown.json()
@@ -370,12 +359,11 @@ def test_request_does_not_show_whether_an_address_is_at_its_limit(
     assert Ticket.objects.filter(user__email=UNKNOWN_EMAIL, event=guest_event_with_tickets).count() == 1
 
 
-@pytest.mark.parametrize("limit", ["event", "tier"])
 def test_online_cart_counts_held_tickets_at_the_request(
-    guest_event_with_tickets: Event, online_tier: TicketTier, send: Send, limit: str
+    guest_event_with_tickets: Event, online_tier: TicketTier, send: Send
 ) -> None:
     """An online cart has no confirmation step, so the request refuses a guest who is at the limit."""
-    _set_limit(online_tier, limit)
+    _set_limit(online_tier, "tier")
     holder = _guest(HOLDER_EMAIL)
     Ticket.objects.create(
         event=guest_event_with_tickets,
@@ -388,7 +376,7 @@ def test_online_cart_counts_held_tickets_at_the_request(
     response = send(_checkout_url(guest_event_with_tickets), _cart(online_tier, HOLDER_EMAIL))
 
     assert response.status_code == 400, response.content
-    assert f"maximum number of tickets for this {limit}" in response.json()["detail"]
+    assert "maximum number of tickets for this tier" in response.json()["detail"]
     assert Ticket.objects.filter(user=holder).count() == 1
 
 

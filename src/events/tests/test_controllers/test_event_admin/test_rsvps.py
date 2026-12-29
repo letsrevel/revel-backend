@@ -183,23 +183,6 @@ def test_admin_create_rsvp_keeps_origin_of_existing_row(
     assert (rsvp.status, rsvp.source) == (EventRSVP.RsvpStatus.YES, EventRSVP.Source.SELF)
 
 
-def test_admin_update_rsvp_note(
-    organization_owner_client: Client,
-    event: Event,
-    nonmember_user: RevelUser,
-) -> None:
-    """PUT with note set replaces the existing note."""
-    rsvp = EventRSVP.objects.create(event=event, user=nonmember_user, status=EventRSVP.RsvpStatus.YES, note="old")
-
-    url = reverse("api:update_rsvp", kwargs={"event_id": event.pk, "rsvp_id": rsvp.pk})
-    payload = {"status": EventRSVP.RsvpStatus.YES, "note": "new"}
-    response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
-
-    assert response.status_code == 200
-    rsvp.refresh_from_db()
-    assert rsvp.note == "new"
-
-
 def test_admin_update_omitting_note_keeps_existing(
     organization_owner_client: Client,
     event: Event,

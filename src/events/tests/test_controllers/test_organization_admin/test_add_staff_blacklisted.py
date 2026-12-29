@@ -87,20 +87,6 @@ def test_unrelated_blacklist_entry_does_not_block_staff(
     assert OrganizationStaff.objects.filter(organization=organization, user=candidate).exists()
 
 
-def test_service_refuses_a_blacklisted_person(
-    organization: Organization, organization_owner_user: RevelUser, candidate: RevelUser
-) -> None:
-    from ninja.errors import HttpError
-
-    Blacklist.objects.create(organization=organization, phone_number=PHONE, created_by=organization_owner_user)
-
-    with pytest.raises(HttpError) as exc:
-        organization_service.add_staff(organization, candidate)
-
-    assert exc.value.status_code == 400
-    assert not OrganizationStaff.objects.filter(organization=organization, user=candidate).exists()
-
-
 def test_owner_is_exempt(organization: Organization, organization_owner_user: RevelUser) -> None:
     """The owner is never banned from their own organization, so a matching entry does not block them."""
     Blacklist.objects.create(

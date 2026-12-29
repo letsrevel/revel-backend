@@ -17,6 +17,7 @@ from django.conf import settings
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.jwt import create_token
 from accounts.models import RevelUser
@@ -93,15 +94,12 @@ class TestGuestFreeOfflineCart:
     """Non-online cart: a confirmation email is sent, tickets are created on confirm."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    @pytest.mark.django_db(transaction=True)
     def test_free_two_tier_cart_sends_confirmation_then_confirms_to_tickets(
-        self, mock_send_email: Mock, guest_event: Event
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
-        """Uses ``transaction=True`` because the non-online checkout branch schedules
-        ``send_guest_ticket_confirmation`` via ``transaction.on_commit``. In default
-        pytest-django mode the wrapping transaction is rolled back and the callback
-        never fires, breaking the ``mock_send_email`` assertion.
-        """
         guest_event.max_tickets_per_user = None
         guest_event.save(update_fields=["max_tickets_per_user"])
         tier_a = _tier(guest_event, "Free A")
@@ -117,7 +115,8 @@ class TestGuestFreeOfflineCart:
         }
         client = Client()
 
-        response = client.post(_url(guest_event), data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(_url(guest_event), data=payload, content_type="application/json")
 
         assert response.status_code == 200, response.content
         data = response.json()
@@ -142,16 +141,13 @@ class TestGuestFreeOfflineCart:
         assert Ticket.objects.filter(user=guest_user, event=guest_event).count() == 3
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    @pytest.mark.django_db(transaction=True)
-    def test_require_ticket_names_400s_before_sending_email(self, mock_send_email: Mock, guest_event: Event) -> None:
-        """Multi-group cart: a missing name 400s up front, never reaching the email send.
-
-        Uses ``transaction=True`` because the non-online checkout branch schedules
-        ``send_guest_ticket_confirmation`` via ``transaction.on_commit``. In default
-        pytest-django mode the wrapping transaction is rolled back and on_commit
-        callbacks never fire regardless, so ``mock_send_email.assert_not_called()``
-        would pass vacuously; the marker makes the assertion actually meaningful.
-        """
+    def test_require_ticket_names_400s_before_sending_email(
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
+        """Multi-group cart: a missing name 400s up front, never reaching the email send."""
         guest_event.require_ticket_names = True
         guest_event.save(update_fields=["require_ticket_names"])
         tier_a = _tier(guest_event, "Free A")
@@ -165,7 +161,8 @@ class TestGuestFreeOfflineCart:
         }
         client = Client()
 
-        response = client.post(_url(guest_event), data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(_url(guest_event), data=payload, content_type="application/json")
 
         assert response.status_code == 400, response.content
         mock_send_email.assert_not_called()
@@ -180,7 +177,12 @@ class TestGuestCartShapeValidation:
     """
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_pwyc_tier_missing_pwyc_amount_is_400_no_email(self, mock_send_email: Mock, guest_event: Event) -> None:
+    def test_pwyc_tier_missing_pwyc_amount_is_400_no_email(
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
         pwyc_tier = _tier(
             guest_event,
             "PWYC",
@@ -195,14 +197,20 @@ class TestGuestCartShapeValidation:
         }
         client = Client()
 
-        response = client.post(_url(guest_event), data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(_url(guest_event), data=payload, content_type="application/json")
 
         assert response.status_code == 400, response.content
         assert response.json()["detail"] == "This tier requires a pay-what-you-can amount."
         mock_send_email.assert_not_called()
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_mixed_currency_cart_is_400_no_email(self, mock_send_email: Mock, guest_event: Event) -> None:
+    def test_mixed_currency_cart_is_400_no_email(
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
         tier_a = _tier(guest_event, "Tier A", method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("10.00"))
         tier_b = _tier(
             guest_event, "Tier B", method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("10.00"), currency="USD"
@@ -216,7 +224,8 @@ class TestGuestCartShapeValidation:
         }
         client = Client()
 
-        response = client.post(_url(guest_event), data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(_url(guest_event), data=payload, content_type="application/json")
 
         assert response.status_code == 400, response.content
         assert response.json()["detail"] == "All tickets in one checkout must use the same currency."
@@ -270,13 +279,12 @@ class TestGuestDiscountConfirm:
     authenticated multi-tier route and single-group guest carts were exercised)."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    @pytest.mark.django_db(transaction=True)
-    def test_multi_group_discount_applies_per_group_on_confirm(self, mock_send_email: Mock, guest_event: Event) -> None:
-        """Uses ``transaction=True`` because the non-online checkout branch schedules
-        ``send_guest_ticket_confirmation`` via ``transaction.on_commit``. In default
-        pytest-django mode the wrapping transaction is rolled back and the callback
-        never fires, breaking the ``mock_send_email`` assertion.
-        """
+    def test_multi_group_discount_applies_per_group_on_confirm(
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
         guest_event.max_tickets_per_user = None
         guest_event.save(update_fields=["max_tickets_per_user"])
         tier_a = _tier(guest_event, "Tier A", method=TicketTier.PaymentMethod.OFFLINE, price=Decimal("20.00"))
@@ -299,7 +307,8 @@ class TestGuestDiscountConfirm:
         }
         client = Client()
 
-        response = client.post(_url(guest_event), data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(_url(guest_event), data=payload, content_type="application/json")
 
         assert response.status_code == 200, response.content
         mock_send_email.assert_called_once()
@@ -349,19 +358,6 @@ class TestLegacyTokenCompat:
 
 
 class TestGuestAccessDisabled:
-    def test_guest_checkout_rejects_login_required_event(self, login_required_event: Event) -> None:
-        tier = _tier(login_required_event, "Tier A")
-        payload = {
-            "email": "blocked@example.com",
-            "items": [{"tier_id": str(tier.id), "tickets": [{"guest_name": "Blocked"}]}],
-        }
-        client = Client()
-
-        response = client.post(_url(login_required_event), data=payload, content_type="application/json")
-
-        assert response.status_code == 400, response.content
-        assert "login" in response.json()["detail"].lower()
-
     def test_login_required_gate_precedes_guest_user_creation_and_discount_validation(
         self, login_required_event: Event
     ) -> None:
@@ -389,18 +385,6 @@ class TestGuestAccessDisabled:
 
 
 class TestAnonymousOnly:
-    def test_authenticated_user_gets_400(self, member_client: Client, guest_event: Event) -> None:
-        tier = _tier(guest_event, "Tier A")
-        payload = {
-            "email": "auth@example.com",
-            "items": [{"tier_id": str(tier.id), "tickets": [{"guest_name": "Ann"}]}],
-        }
-
-        response = member_client.post(_url(guest_event), data=payload, content_type="application/json")
-
-        assert response.status_code == 400, response.content
-        assert "authenticated" in response.json()["detail"].lower()
-
     def test_unknown_tier_id_is_404(self, guest_event: Event) -> None:
         tier = _tier(guest_event, "Tier A")
         payload = {

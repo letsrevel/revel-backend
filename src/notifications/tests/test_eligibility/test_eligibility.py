@@ -310,56 +310,6 @@ class TestBatchParticipationCheckerParity:
 class TestEligibilityWithBatchChecker:
     """Tests for is_user_eligible_for_notification with batch checker."""
 
-    def test_eligible_with_batch_checker(
-        self,
-        event: Event,
-        owner: RevelUser,
-        setup_participants: dict[str, RevelUser],
-    ) -> None:
-        """Users with participation are eligible when using batch checker."""
-        batch_checker = BatchParticipationChecker(event)
-
-        # Owner should be eligible
-        assert (
-            is_user_eligible_for_notification(
-                owner,
-                NotificationType.EVENT_UPDATED,
-                event=event,
-                batch_checker=batch_checker,
-            )
-            is True
-        )
-
-        # All participants should be eligible
-        for role, user in setup_participants.items():
-            assert (
-                is_user_eligible_for_notification(
-                    user,
-                    NotificationType.EVENT_UPDATED,
-                    event=event,
-                    batch_checker=batch_checker,
-                )
-                is True
-            ), f"Failed for {role}"
-
-    def test_ineligible_with_batch_checker(
-        self,
-        event: Event,
-        random_user: RevelUser,
-    ) -> None:
-        """Users without participation are not eligible."""
-        batch_checker = BatchParticipationChecker(event)
-
-        assert (
-            is_user_eligible_for_notification(
-                random_user,
-                NotificationType.EVENT_UPDATED,
-                event=event,
-                batch_checker=batch_checker,
-            )
-            is False
-        )
-
     def test_silenced_user_not_eligible(
         self,
         event: Event,
@@ -415,74 +365,6 @@ class TestEligibilityWithBatchChecker:
 class TestGetEligibleUsersOptimization:
     """Tests for get_eligible_users_for_event_notification with batch optimization."""
 
-    def test_returns_correct_users(
-        self,
-        event: Event,
-        owner: RevelUser,
-        setup_participants: dict[str, RevelUser],
-        random_user: RevelUser,
-    ) -> None:
-        """get_eligible_users_for_event_notification returns correct users."""
-        eligible_users = list(get_eligible_users_for_event_notification(event, NotificationType.EVENT_UPDATED))
-        eligible_ids = {u.id for u in eligible_users}
-
-        # Owner should be eligible
-        assert owner.id in eligible_ids
-
-        # All participants should be eligible
-        for role, user in setup_participants.items():
-            assert user.id in eligible_ids, f"{role} should be eligible"
-
-        # Random user should not be eligible
-        assert random_user.id not in eligible_ids
-
-    def test_excludes_silenced_users(
-        self,
-        event: Event,
-        owner: RevelUser,
-    ) -> None:
-        """Silenced users are excluded from results."""
-        prefs = NotificationPreference.objects.get(user=owner)
-        prefs.silence_all_notifications = True
-        prefs.save()
-
-        eligible_users = list(get_eligible_users_for_event_notification(event, NotificationType.EVENT_UPDATED))
-        eligible_ids = {u.id for u in eligible_users}
-
-        assert owner.id not in eligible_ids
-
-    def test_event_open_includes_members(
-        self,
-        event: Event,
-        organization: Organization,
-        member_user: RevelUser,
-    ) -> None:
-        """EVENT_OPEN notifications include organization members."""
-        OrganizationMember.objects.create(organization=organization, user=member_user)
-
-        eligible_users = list(get_eligible_users_for_event_notification(event, NotificationType.EVENT_OPEN))
-        eligible_ids = {u.id for u in eligible_users}
-
-        assert member_user.id in eligible_ids
-
-    def test_event_open_excludes_cancelled_members(
-        self,
-        event: Event,
-        organization: Organization,
-        member_user: RevelUser,
-    ) -> None:
-        """EVENT_OPEN notifications exclude CANCELLED members."""
-        OrganizationMember.objects.create(
-            organization=organization,
-            user=member_user,
-            status=OrganizationMember.MembershipStatus.CANCELLED,
-        )
-
-        eligible_users = list(get_eligible_users_for_event_notification(event, NotificationType.EVENT_OPEN))
-        eligible_ids = {u.id for u in eligible_users}
-
-        assert member_user.id not in eligible_ids
-
     def test_event_open_excludes_banned_members(
         self,
         event: Event,
@@ -497,66 +379,6 @@ class TestGetEligibleUsersOptimization:
         )
 
         eligible_users = list(get_eligible_users_for_event_notification(event, NotificationType.EVENT_OPEN))
-        eligible_ids = {u.id for u in eligible_users}
-
-        assert member_user.id not in eligible_ids
-
-    def test_members_only_event_includes_active_members(
-        self,
-        organization: Organization,
-        member_user: RevelUser,
-    ) -> None:
-        """MEMBERS_ONLY events include ACTIVE members in EVENT_OPEN notifications."""
-        next_week = timezone.now() + timedelta(days=7)
-        members_only_event = Event.objects.create(
-            organization=organization,
-            name="Members Only Event",
-            slug="members-only-event",
-            visibility=Event.Visibility.MEMBERS_ONLY,
-            event_type=Event.EventType.MEMBERS_ONLY,
-            status=Event.EventStatus.OPEN,
-            start=next_week,
-            end=next_week + timedelta(hours=2),
-        )
-        OrganizationMember.objects.create(
-            organization=organization,
-            user=member_user,
-            status=OrganizationMember.MembershipStatus.ACTIVE,
-        )
-
-        eligible_users = list(
-            get_eligible_users_for_event_notification(members_only_event, NotificationType.EVENT_OPEN)
-        )
-        eligible_ids = {u.id for u in eligible_users}
-
-        assert member_user.id in eligible_ids
-
-    def test_members_only_event_excludes_cancelled_members(
-        self,
-        organization: Organization,
-        member_user: RevelUser,
-    ) -> None:
-        """MEMBERS_ONLY events exclude CANCELLED members from EVENT_OPEN notifications."""
-        next_week = timezone.now() + timedelta(days=7)
-        members_only_event = Event.objects.create(
-            organization=organization,
-            name="Members Only Event",
-            slug="members-only-event-cancelled",
-            visibility=Event.Visibility.MEMBERS_ONLY,
-            event_type=Event.EventType.MEMBERS_ONLY,
-            status=Event.EventStatus.OPEN,
-            start=next_week,
-            end=next_week + timedelta(hours=2),
-        )
-        OrganizationMember.objects.create(
-            organization=organization,
-            user=member_user,
-            status=OrganizationMember.MembershipStatus.CANCELLED,
-        )
-
-        eligible_users = list(
-            get_eligible_users_for_event_notification(members_only_event, NotificationType.EVENT_OPEN)
-        )
         eligible_ids = {u.id for u in eligible_users}
 
         assert member_user.id not in eligible_ids

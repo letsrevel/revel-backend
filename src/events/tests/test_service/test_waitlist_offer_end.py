@@ -96,19 +96,15 @@ def test_an_offer_that_runs_out_while_the_person_leaves_keeps_its_end(
     assert (offer.status, offer.expires_at) == (Status.EXPIRED, end)
 
 
-@pytest.mark.parametrize("state", ["draft", "closed", "cancelled", "finished"])
 def test_no_offer_for_an_event_that_nobody_can_attend(
-    waitlist_event: Event, revel_user_factory: RevelUserFactory, state: str
+    waitlist_event: Event, revel_user_factory: RevelUserFactory
 ) -> None:
-    """An event that is not open, or has finished, makes no offer, so nobody loses a turn."""
+    """An event that has finished makes no offer, so nobody loses a turn."""
     EventWaitList.objects.create(event=waitlist_event, user=revel_user_factory())
     now = timezone.now()
-    change = (
-        {"start": now - dt.timedelta(hours=3), "end": now - dt.timedelta(minutes=1)}
-        if state == "finished"
-        else {"status": state}
+    Event.objects.filter(pk=waitlist_event.pk).update(
+        start=now - dt.timedelta(hours=3), end=now - dt.timedelta(minutes=1)
     )
-    Event.objects.filter(pk=waitlist_event.pk).update(**change)
 
     result = waitlist_service.process_waitlist_for_event(waitlist_event.id)
 

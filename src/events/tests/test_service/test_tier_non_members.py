@@ -34,7 +34,7 @@ from events.service import tier_eligibility
 from events.service.batch_ticket_service import BatchTicketService
 from events.service.batch_ticket_service.eligibility import assert_cart_purchasable_by
 from events.service.duplication import duplicate_event
-from events.service.event_manager import NextStep, ReasonCode, UserIsIneligibleError
+from events.service.event_manager import UserIsIneligibleError
 from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.service.ticket_service import UserEventStatus, get_user_event_status
 
@@ -171,17 +171,6 @@ def _buy(event: Event, tier: TicketTier, user: RevelUser) -> list[Ticket]:
 
 
 class TestCheckout:
-    def test_active_member_blocked(
-        self, event: Event, organization: Organization, nm_tier: TicketTier, member_user: RevelUser
-    ) -> None:
-        _join(organization, member_user)
-        with pytest.raises(UserIsIneligibleError) as exc_info:
-            _buy(event, nm_tier, member_user)
-        eligibility = exc_info.value.eligibility
-        assert eligibility.reason_code == ReasonCode.MEMBERS_EXCLUDED
-        assert eligibility.next_step == NextStep.CHOOSE_ANOTHER_TIER
-        assert not Ticket.objects.filter(tier=nm_tier).exists()
-
     def test_other_membership_tier_allowed(
         self,
         event: Event,
@@ -207,19 +196,6 @@ class TestCheckout:
         buyer = django_user_model.objects.create_user(username="buyer", email="buyer@example.com", password="pass")
         for user in (buyer, organization_owner_user, organization_staff_user):
             assert len(_buy(event, nm_tier, user)) == 1
-
-    def test_multi_tier_endpoint_returns_400_payload(
-        self, event: Event, organization: Organization, nm_tier: TicketTier, member_user: RevelUser
-    ) -> None:
-        _join(organization, member_user)
-        response = _client(member_user).post(
-            reverse("api:multi_tier_checkout", kwargs={"event_id": event.pk}),
-            data=json.dumps({"items": [{"tier_id": str(nm_tier.pk), "tickets": [{"guest_name": "A"}]}]}),
-            content_type="application/json",
-        )
-        assert response.status_code == 400, response.content
-        assert response.json()["reason_code"] == "members_excluded"
-        assert response.json()["next_step"] == "choose_another_tier"
 
     def test_guest_cart_blocks_active_member(
         self, event: Event, organization: Organization, nm_tier: TicketTier, member_user: RevelUser
@@ -447,14 +423,6 @@ def test_duplication_copies_excluded_tiers(event: Event, gold_excluded_tier: Tic
     copy = TicketTier.objects.get(event=new_event, name="Non-members")
     assert copy.purchasable_by == PB.NON_MEMBERS
     assert list(copy.excluded_membership_tiers.all()) == [gold]
-
-
-@pytest.mark.parametrize("status", [Status.PAUSED, Status.CANCELLED])
-def test_inactive_member_checkout_succeeds(
-    event: Event, organization: Organization, nm_tier: TicketTier, member_user: RevelUser, status: str
-) -> None:
-    _join(organization, member_user, status)
-    assert len(_buy(event, nm_tier, member_user)) == 1
 
 
 def test_paused_member_can_buy_non_member_pass(

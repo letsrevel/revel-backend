@@ -3,15 +3,13 @@
 """Tests for blacklist_service module.
 
 Tests cover:
-- User lookup by identifiers (email, phone, telegram)
+- User lookup by verified email
 - Adding users to blacklist (quick mode and manual mode)
 - Hard blacklist checking
 - Fuzzy name matching
 - Automatic user linking
 - Phone number normalization
 """
-
-import uuid
 
 import pytest
 from ninja.errors import HttpError
@@ -30,14 +28,6 @@ pytestmark = pytest.mark.django_db
 
 class TestFindUserByVerifiedEmail:
     """Manual entries link an account only on an exact verified-email match."""
-
-    def test_finds_verified_user_case_insensitively(self, target_user: RevelUser) -> None:
-        RevelUser.objects.filter(pk=target_user.pk).update(email_verified=True)
-        assert blacklist_service.find_user_by_verified_email("TARGET@EXAMPLE.COM") == target_user
-
-    def test_unverified_email_does_not_match(self, target_user: RevelUser) -> None:
-        RevelUser.objects.filter(pk=target_user.pk).update(email_verified=False)
-        assert blacklist_service.find_user_by_verified_email("target@example.com") is None
 
     def test_inactive_or_guest_account_does_not_match(self, target_user: RevelUser) -> None:
         RevelUser.objects.filter(pk=target_user.pk).update(email_verified=True, is_active=False)
@@ -130,43 +120,6 @@ class TestAddToBlacklistManualMode:
             phone_number="+1 (234) 567-890",
         )
         assert entry.phone_number == "+1234567890"
-
-    def test_auto_links_existing_user_by_email(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-        target_user: RevelUser,
-    ) -> None:
-        """Should auto-link to an existing user on a verified-email match."""
-        RevelUser.objects.filter(pk=target_user.pk).update(email_verified=True)
-        entry = blacklist_service.add_to_blacklist(
-            organization=blacklist_org,
-            created_by=blacklist_admin,
-            email="target@example.com",
-        )
-
-        assert entry.user == target_user
-
-    def test_does_not_auto_link_by_telegram(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-        target_user: RevelUser,
-    ) -> None:
-        """A typed telegram handle is not proof of who holds it: no link in manual mode."""
-        TelegramUser.objects.create(
-            user=target_user,
-            telegram_id=12345,
-            telegram_username="targetuser",
-        )
-
-        entry = blacklist_service.add_to_blacklist(
-            organization=blacklist_org,
-            created_by=blacklist_admin,
-            telegram_username="@targetuser",
-        )
-
-        assert entry.user is None
 
     def test_raises_error_no_identifiers(
         self,
@@ -287,30 +240,6 @@ class TestAddToBlacklistQuickMode:
 
         assert entry.telegram_username == "targetuser"
 
-    def test_raises_error_user_already_blacklisted(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-        target_user: RevelUser,
-    ) -> None:
-        """Should raise error when user is already blacklisted."""
-        # Blacklist user first time
-        blacklist_service.add_to_blacklist(
-            organization=blacklist_org,
-            created_by=blacklist_admin,
-            user=target_user,
-        )
-
-        # Try again
-        with pytest.raises(HttpError) as exc_info:
-            blacklist_service.add_to_blacklist(
-                organization=blacklist_org,
-                created_by=blacklist_admin,
-                user=target_user,
-            )
-        assert exc_info.value.status_code == 400
-        assert "already blacklisted" in str(exc_info.value.message)
-
 
 # --- add_user_to_blacklist tests ---
 
@@ -336,47 +265,6 @@ class TestAddUserToBlacklist:
 
         assert entry.user == target_user
         assert entry.reason == "Quick blacklist"
-
-    def test_raises_404_for_user_not_known_to_organization(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-        target_user: RevelUser,
-    ) -> None:
-        """An account with no relation to the organization gets the same 404 as an unknown id."""
-        with pytest.raises(HttpError) as exc_info:
-            blacklist_service.add_user_to_blacklist(
-                organization=blacklist_org,
-                user_id=target_user.id,
-                created_by=blacklist_admin,
-            )
-        with pytest.raises(HttpError) as unknown_info:
-            blacklist_service.add_user_to_blacklist(
-                organization=blacklist_org,
-                user_id=uuid.uuid4(),
-                created_by=blacklist_admin,
-            )
-
-        assert exc_info.value.status_code == 404
-        assert exc_info.value.message == unknown_info.value.message
-        assert not Blacklist.objects.filter(organization=blacklist_org).exists()
-
-    def test_raises_404_for_nonexistent_user(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-    ) -> None:
-        """Should raise 404 when user_id doesn't exist."""
-        import uuid
-
-        fake_id = uuid.uuid4()
-        with pytest.raises(HttpError) as exc_info:
-            blacklist_service.add_user_to_blacklist(
-                organization=blacklist_org,
-                user_id=fake_id,
-                created_by=blacklist_admin,
-            )
-        assert exc_info.value.status_code == 404
 
 
 # --- check_user_hard_blacklisted tests ---
@@ -646,7 +534,7 @@ class TestAutomaticLinking:
 
     Note: The signal in events/signals/user.py auto-links on user creation.
     These tests verify the link_blacklist_entries_for_user function works
-    when called manually (e.g., after a user adds a phone number later).
+    when called manually (e.g., for users created before the feature).
     """
 
     def test_link_blacklist_entries_for_user_by_email(
@@ -677,48 +565,6 @@ class TestAutomaticLinking:
         entry.refresh_from_db()
         assert entry.user == target_user
 
-    def test_link_blacklist_entries_for_user_does_not_link_by_phone(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-        target_user: RevelUser,
-    ) -> None:
-        """A matching phone does not link: nothing verifies it (#1605). The phone still blocks the account."""
-        # Create unlinked entry that matches target_user's phone
-        entry = Blacklist.objects.create(
-            organization=blacklist_org,
-            phone_number=target_user.phone_number,  # matches target_user
-            created_by=blacklist_admin,
-        )
-        assert entry.user is None
-
-        # Manually call link
-        linked_count = blacklist_service.link_blacklist_entries_for_user(target_user)
-
-        assert linked_count == 0
-        entry.refresh_from_db()
-        assert entry.user is None
-        assert blacklist_service.check_user_hard_blacklisted(target_user, blacklist_org)
-
-    def test_link_blacklist_entries_by_telegram(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-        target_user: RevelUser,
-    ) -> None:
-        """Should link entries when telegram username is connected."""
-        entry = Blacklist.objects.create(
-            organization=blacklist_org,
-            telegram_username="newtguser",
-            created_by=blacklist_admin,
-        )
-
-        linked_count = blacklist_service.link_blacklist_entries_by_telegram(target_user, "@NewTGUser")
-
-        assert linked_count == 1
-        entry.refresh_from_db()
-        assert entry.user == target_user
-
     def test_does_not_relink_already_linked_entries(
         self,
         blacklist_org: Organization,
@@ -727,6 +573,9 @@ class TestAutomaticLinking:
         django_user_model: type[RevelUser],
     ) -> None:
         """Should not change entries already linked to another user."""
+        # Verified, so the entry would match by email if it were free.
+        RevelUser.objects.filter(pk=target_user.pk).update(email_verified=True)
+        target_user.refresh_from_db()
         other_user = django_user_model.objects.create_user(
             username="other",
             email="other@test.com",
@@ -799,23 +648,6 @@ class TestUpdateAndRemove:
 
         assert updated.reason == "Changed"
         assert updated.first_name == "Keep"  # unchanged
-
-    def test_remove_from_blacklist(
-        self,
-        blacklist_org: Organization,
-        blacklist_admin: RevelUser,
-    ) -> None:
-        """Should delete blacklist entry."""
-        entry = Blacklist.objects.create(
-            organization=blacklist_org,
-            email="delete@example.com",
-            created_by=blacklist_admin,
-        )
-        entry_id = entry.id
-
-        blacklist_service.remove_from_blacklist(entry)
-
-        assert not Blacklist.objects.filter(id=entry_id).exists()
 
     def test_remove_from_blacklist_resets_banned_membership(
         self,

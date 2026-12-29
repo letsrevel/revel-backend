@@ -57,35 +57,6 @@ class TestJoinWaitlist:
         event.save()
         EventRSVP.objects.create(event=event, user=other_user, status=EventRSVP.RsvpStatus.YES)
 
-    def test_join_waitlist_success(
-        self,
-        member_client: Client,
-        member_user: RevelUser,
-        nonmember_user: RevelUser,
-        public_event: Event,
-    ) -> None:
-        """Test successfully joining a full event's waitlist.
-
-        When a user joins a waitlist for a full event with an open waitlist,
-        they should be added to the waitlist and receive a success message.
-        """
-        # Arrange — make event full so eligibility next_step == JOIN_WAITLIST
-        self._make_event_full(public_event, other_user=nonmember_user)
-
-        url = reverse("api:join_waitlist", kwargs={"event_id": public_event.pk})
-
-        # Act
-        with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing"):
-            response = member_client.post(url)
-
-        # Assert
-        assert response.status_code == 200
-        data = response.json()
-        assert data["message"] == "Successfully joined the waitlist."
-
-        # Verify database state
-        assert EventWaitList.objects.filter(event=public_event, user=member_user).exists()
-
     def test_join_waitlist_returns_409_when_event_has_capacity(
         self,
         member_client: Client,
@@ -138,6 +109,7 @@ class TestJoinWaitlist:
         with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing") as mocked:
             resp = member_client.post(url)
         assert resp.status_code == 200
+        assert resp.json()["message"] == "Successfully joined the waitlist."
         mocked.assert_called_once_with(public_event.id)
 
     @pytest.mark.parametrize("race_exc", ["integrity", "validation"])

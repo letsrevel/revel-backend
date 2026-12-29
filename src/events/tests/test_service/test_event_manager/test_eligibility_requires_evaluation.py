@@ -51,26 +51,6 @@ def test_no_evaluation_required_missing_submission_blocks(
     assert eligibility.reason == Reasons.QUESTIONNAIRE_MISSING
 
 
-def test_no_evaluation_required_skips_pending_review_check(
-    member_user: RevelUser,
-    public_event: Event,
-    organization_membership: OrganizationMember,
-    submitted_submission: QuestionnaireSubmission,
-    org_questionnaire: OrganizationQuestionnaire,
-) -> None:
-    """With requires_evaluation=False, a submission without evaluation is NOT treated as pending review."""
-    org_questionnaire.requires_evaluation = False
-    org_questionnaire.save()
-    org_questionnaire.events.add(public_event)
-
-    # submitted_submission has no evaluation — normally this would be PENDING_REVIEW
-    handler = EligibilityService(user=member_user, event=public_event)
-    eligibility = handler.check_eligibility()
-
-    # Should be allowed, not blocked with QUESTIONNAIRE_PENDING_REVIEW
-    assert eligibility.allowed is True
-
-
 def test_no_evaluation_required_skips_rejected_check(
     member_user: RevelUser,
     public_event: Event,

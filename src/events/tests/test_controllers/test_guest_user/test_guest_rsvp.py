@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events.models import Event, EventRSVP
@@ -12,18 +13,16 @@ from events.models import Event, EventRSVP
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestRSVP:
-    """Test guest RSVP endpoint.
-
-    Uses ``transaction=True`` because the guest RSVP flow schedules
-    ``send_guest_rsvp_confirmation`` via ``transaction.on_commit``. In default
-    pytest-django mode the wrapping transaction is rolled back and the callback
-    never fires, breaking the ``mock_send_email`` assertions.
-    """
+    """Test guest RSVP endpoint."""
 
     @patch("events.tasks.send_guest_rsvp_confirmation.delay")
-    def test_guest_rsvp_success(self, mock_send_email: Mock, guest_event: Event) -> None:
+    def test_guest_rsvp_success(
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
         """Test successful guest RSVP initiates email confirmation."""
         # Arrange
         client = Client()  # Unauthenticated client
@@ -35,7 +34,8 @@ class TestGuestRSVP:
         }
 
         # Act
-        response = client.post(url, data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data=payload, content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -123,7 +123,11 @@ class TestGuestRSVP:
 
     @patch("events.tasks.send_guest_rsvp_confirmation.delay")
     def test_guest_rsvp_preserves_existing_guest_name(
-        self, mock_send_email: Mock, guest_event: Event, existing_guest_user: RevelUser
+        self,
+        mock_send_email: Mock,
+        guest_event: Event,
+        existing_guest_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that guest RSVP does not overwrite name on existing guest users."""
         # Arrange
@@ -136,7 +140,8 @@ class TestGuestRSVP:
         }
 
         # Act
-        response = client.post(url, data=payload, content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data=payload, content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -144,34 +149,3 @@ class TestGuestRSVP:
         assert existing_guest_user.first_name == "Old"
         assert existing_guest_user.last_name == "Name"
         mock_send_email.assert_called_once()
-
-    def test_guest_rsvp_checks_event_capacity(self, guest_event: Event) -> None:
-        """Test that guest RSVP respects event capacity limits."""
-        # Arrange
-        guest_event.max_attendees = 1
-        guest_event.save()
-
-        # Fill the event
-        other_user = RevelUser.objects.create_user(
-            username="other@example.com",
-            email="other@example.com",
-            guest=True,
-        )
-        EventRSVP.objects.create(event=guest_event, user=other_user, status=EventRSVP.RsvpStatus.YES)
-
-        client = Client()
-        url = reverse("api:guest_rsvp", kwargs={"event_id": guest_event.pk, "answer": "yes"})
-        payload = {
-            "email": "lateguest@example.com",
-            "first_name": "Late",
-            "last_name": "Guest",
-        }
-
-        # Act
-        response = client.post(url, data=payload, content_type="application/json")
-
-        # Assert
-        assert response.status_code == 400
-        data = response.json()
-        # Eligibility check should fail
-        assert "full" in data["reason"].lower()

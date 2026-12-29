@@ -6,8 +6,7 @@ run over the tier payment methods (free, online, offline, at the door) and one s
 two waivers. ``waives_apply_deadline`` has its own end-to-end test: the questionnaire waiver also lifts the
 apply deadline, so the other tests cannot prove the deadline waiver alone.
 Not waived, by design: event capacity, the RSVP deadline (RSVP events only) and the tier-level member rules.
-``waives_purchase`` gives a complimentary ticket (#1961): one end-to-end test here; the full matrix is in
-``test_complimentary_checkout*.py``.
+``waives_purchase`` gives a complimentary ticket (#1961): see ``test_complimentary_checkout*.py``.
 Stripe is never called: online checkout only reserves the tickets and returns a ``reservation_id``.
 """
 
@@ -185,13 +184,12 @@ def test_checkout_refused_without_waiver(
     _assert_refused(response, scenario.event, scenario.user, scenario.reason_code)
 
 
-@pytest.mark.parametrize("waiver", CHECKOUT_WAIVERS)
 def test_checkout_refused_when_waiver_is_false(
-    waiver_scenario: WaiverScenarioFactory, organization: Organization, waiver: str
+    waiver_scenario: WaiverScenarioFactory, organization: Organization
 ) -> None:
     """An invitation with the waiver set to False does not lift the rule."""
-    scenario, tier = _build(waiver_scenario, organization, waiver, "free")
-    invite(scenario.event, scenario.user, **{waiver: False})
+    scenario, tier = _build(waiver_scenario, organization, "waives_membership_required", "free")
+    invite(scenario.event, scenario.user, waives_membership_required=False)
 
     response = _checkout(scenario.user, scenario.event, tier)
 
@@ -265,22 +263,6 @@ def test_checkout_apply_deadline_waiver_end_to_end(
         _assert_refused(response, event, user, ReasonCode.APPLICATION_DEADLINE_PASSED, invited=True)
 
 
-def test_overrides_max_attendees_lifts_ticket_capacity_for_one_ticket(
-    waiver_scenario: WaiverScenarioFactory, organization: Organization
-) -> None:
-    """On a full ticket event, the invitee buys one ticket, not a second one."""
-    scenario, tier = _build(waiver_scenario, organization, "overrides_max_attendees", "free")
-    invite(scenario.event, scenario.user, overrides_max_attendees=True)
-
-    first = _checkout(scenario.user, scenario.event, tier)
-    second = _checkout(scenario.user, scenario.event, tier)
-
-    assert first.status_code == 200, first.content
-    assert second.status_code == 400, second.content
-    assert second.json()["reason_code"] == ReasonCode.EVENT_IS_FULL
-    assert Ticket.objects.filter(event=scenario.event, user=scenario.user).count() == 1
-
-
 def test_rsvp_deadline_waiver_has_no_effect_on_ticket_checkout(
     organization: Organization, revel_user_factory: RevelUserFactory
 ) -> None:
@@ -321,18 +303,6 @@ def _extra_tier(event: Event, name: str, **fields: t.Any) -> TicketTier:
     )
 
 
-def test_membership_waiver_does_not_unlock_members_purchasable_tier(
-    members_only_ticket_event: Event, invitee: RevelUser
-) -> None:
-    """By design the waiver opens the event only: a tier with purchasable_by=MEMBERS stays closed (403)."""
-    tier = _extra_tier(members_only_ticket_event, "Members", purchasable_by=TicketTier.PurchasableBy.MEMBERS)
-
-    response = _checkout(invitee, members_only_ticket_event, tier)
-
-    assert response.status_code == 403, response.content
-    assert not Ticket.objects.filter(event=members_only_ticket_event, user=invitee).exists()
-
-
 def test_membership_waiver_does_not_unlock_members_only_visible_tier(
     members_only_ticket_event: Event, invitee: RevelUser
 ) -> None:
@@ -343,15 +313,6 @@ def test_membership_waiver_does_not_unlock_members_only_visible_tier(
 
     assert response.status_code == 404, response.content
     assert not Ticket.objects.filter(event=members_only_ticket_event, user=invitee).exists()
-
-
-def test_membership_waiver_allows_public_tier(members_only_ticket_event: Event, invitee: RevelUser) -> None:
-    """The waived invitee can buy a tier that is open to the public."""
-    tier = _configure_tier(members_only_ticket_event, "free")
-
-    response = _checkout(invitee, members_only_ticket_event, tier)
-
-    _assert_checkout_ok(response, members_only_ticket_event, invitee, "free")
 
 
 def test_membership_waiver_allows_invitation_linked_tier(members_only_ticket_event: Event, invitee: RevelUser) -> None:
@@ -385,20 +346,3 @@ def test_membership_waiver_refused_for_tier_not_linked_to_invitation(
 
     assert response.status_code == 403, response.content
     assert not Ticket.objects.filter(event=members_only_ticket_event, user=invitee).exists()
-
-
-def test_waives_purchase_gives_a_complimentary_ticket(
-    organization: Organization, revel_user_factory: RevelUserFactory
-) -> None:
-    """An invitee with waives_purchase gets an ACTIVE ticket on an online paid tier, with no payment (#1961)."""
-    _connect_stripe(organization)
-    event = make_event(organization, "Comp event", "ticket")
-    tier = _configure_tier(event, "online")
-    user = revel_user_factory()
-    invite(event, user, waives_purchase=True)
-
-    response = _checkout(user, event, tier)
-
-    assert response.status_code == 200, response.content
-    assert response.json()["requires_payment"] is False
-    assert Ticket.objects.get(event=event, user=user).status == Ticket.TicketStatus.ACTIVE

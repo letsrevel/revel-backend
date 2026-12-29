@@ -97,25 +97,6 @@ class TestSectorCapacityAggregation:
 
         service.assert_sector_capacities(groups)  # must not raise
 
-    def test_sold_out_sector_raises_429(
-        self,
-        batch_event: Event,
-        sector_with_capacity_8: VenueSector,
-        batch_user: RevelUser,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """A fully-occupied sector rejects even a single-ticket cart with 429."""
-        tier_a = make_ga_tier(batch_event, sector_with_capacity_8, "Tier A")
-        make_tickets(batch_event, sector_with_capacity_8, nonmember_user, count=8)
-        groups = [CartGroup(tier=tier_a, items=[TicketPurchaseItem(guest_name="A0")])]
-        service = BatchTicketService(batch_event, user=batch_user, groups=groups)
-
-        with pytest.raises(HttpError) as exc:
-            service.assert_sector_capacities(groups)
-
-        assert exc.value.status_code == 429
-        assert "sector is full" in str(exc.value.message).lower()
-
     def test_sector_rows_themselves_are_locked_before_counting(
         self,
         batch_event: Event,

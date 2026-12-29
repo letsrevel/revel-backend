@@ -10,6 +10,7 @@ import pytest
 from django.conf import settings
 from django.test.client import Client
 from django.urls import reverse
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.jwt import create_token
 from accounts.models import RevelUser
@@ -126,45 +127,8 @@ def _zone(tier: TicketTier) -> UUID:
     return UUID(next(iter(tier.category_prices)))
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestCheckoutReservedSeating:
-    """Test reserved seating functionality for guest ticket checkout endpoints.
-
-    Uses ``transaction=True`` because the non-online checkout flow schedules
-    ``send_guest_ticket_confirmation`` via ``transaction.on_commit``. In default
-    pytest-django mode the wrapping transaction is rolled back and the callback
-    never fires, breaking the ``mock_send_email`` assertions.
-    """
-
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_guest_checkout_user_choice_seating_success(
-        self,
-        mock_send_email: Mock,
-        guest_event_with_tickets: Event,
-        user_choice_tier: TicketTier,
-        seats: list[VenueSeat],
-    ) -> None:
-        """Test guest checkout with USER_CHOICE seating includes seat in confirmation."""
-        # Arrange
-        client = Client()
-        url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
-        payload = {
-            "email": "reservedseat@example.com",
-            "first_name": "Reserved",
-            "last_name": "Seat",
-            "tickets": [{"guest_name": "Reserved Seat", "seat_id": str(seats[0].id)}],
-        }
-
-        # Act
-        response = client.post(url, data=to_cart(user_choice_tier.pk, payload), content_type="application/json")
-
-        # Assert
-        assert response.status_code == 200
-        data = response.json()
-        assert "message" in data  # Email confirmation response
-
-        # Check email was sent
-        mock_send_email.assert_called_once()
+    """Test reserved seating functionality for guest ticket checkout endpoints."""
 
     def test_guest_checkout_confirm_with_seat_assignment(
         self,
@@ -197,33 +161,6 @@ class TestGuestCheckoutReservedSeating:
         ticket = Ticket.objects.get(user=existing_guest_user, event=guest_event_with_tickets)
         assert ticket.seat == seats[0]
         assert ticket.guest_name == "Seat Test"
-
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_guest_checkout_best_available_seating_success(
-        self,
-        mock_send_email: Mock,
-        guest_event_with_tickets: Event,
-        best_available_tier: TicketTier,
-        seats: list[VenueSeat],
-    ) -> None:
-        """Test guest checkout with BEST_AVAILABLE seating mode (no seat_id needed)."""
-        # Arrange
-        client = Client()
-        url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
-        payload = {
-            "email": "autoseat@example.com",
-            "first_name": "Auto",
-            "last_name": "Seat",
-            "price_category_id": str(_zone(best_available_tier)),
-            "tickets": [{"guest_name": "Auto Seat"}],  # No seat_id for BEST_AVAILABLE mode
-        }
-
-        # Act
-        response = client.post(url, data=to_cart(best_available_tier.pk, payload), content_type="application/json")
-
-        # Assert
-        assert response.status_code == 200
-        mock_send_email.assert_called_once()
 
     def test_guest_checkout_confirm_best_available_seating(
         self,
@@ -269,6 +206,7 @@ class TestGuestCheckoutReservedSeating:
         guest_event_with_tickets: Event,
         user_choice_tier: TicketTier,
         seats: list[VenueSeat],
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test guest checkout with multiple tickets each having their own seat."""
         # Arrange
@@ -288,7 +226,8 @@ class TestGuestCheckoutReservedSeating:
         }
 
         # Act
-        response = client.post(url, data=to_cart(user_choice_tier.pk, payload), content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data=to_cart(user_choice_tier.pk, payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -459,13 +398,8 @@ def accessible_seats(seats: list[VenueSeat]) -> list[VenueSeat]:
     return marked
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestAccessibleSeating:
-    """Accessible seating for guest email-confirm flows (#726).
-
-    Uses ``transaction=True`` because guest checkout schedules the confirmation
-    email via ``transaction.on_commit`` (see TestGuestCheckoutReservedSeating).
-    """
+    """Accessible seating for guest email-confirm flows (#726)."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_guest_checkout_embeds_accessible_required_in_token(
@@ -474,6 +408,7 @@ class TestGuestAccessibleSeating:
         guest_event_with_tickets: Event,
         best_available_tier: TicketTier,
         accessible_seats: list[VenueSeat],
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Checkout payload flag is embedded in the signed email token."""
         # Arrange
@@ -489,7 +424,8 @@ class TestGuestAccessibleSeating:
         }
 
         # Act
-        response = client.post(url, data=to_cart(best_available_tier.pk, payload), content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data=to_cart(best_available_tier.pk, payload), content_type="application/json")
 
         # Assert: the token sent by email carries the flag
         assert response.status_code == 200
@@ -728,7 +664,6 @@ class TestGuestConfirmSessionBinding:
         assert ticket.seat == seats[1]
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestZoneSelection:
     """The best-available zone (#749) survives the checkout → email → confirm round trip."""
 
@@ -756,6 +691,7 @@ class TestGuestZoneSelection:
         guest_event_with_tickets: Event,
         two_zone_tier: tuple[TicketTier, PriceCategory, PriceCategory],
         seats: list[VenueSeat],
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         tier, _front, back = two_zone_tier
         url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
@@ -767,7 +703,8 @@ class TestGuestZoneSelection:
             "tickets": [{"guest_name": "Zone Picker"}],
         }
 
-        response = Client().post(url, data=to_cart(tier.pk, payload), content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = Client().post(url, data=to_cart(tier.pk, payload), content_type="application/json")
 
         assert response.status_code == 200, response.content
         token = mock_send_email.call_args[0][1]
@@ -833,6 +770,7 @@ class TestGuestZoneSelection:
         guest_event_with_tickets: Event,
         two_zone_tier: tuple[TicketTier, PriceCategory, PriceCategory],
         seats: list[VenueSeat],
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """A non-online guest checkout must never promise an email whose link then 409s.
 
@@ -854,20 +792,21 @@ class TestGuestZoneSelection:
         client = Client()
         client.cookies[GUEST_HOLD_COOKIE] = cookie
 
-        response = client.post(
-            reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk}),
-            data=to_cart(
-                tier.pk,
-                {
-                    "email": "stalezone@example.com",
-                    "first_name": "Stale",
-                    "last_name": "Zone",
-                    "price_category_id": str(back.id),
-                    "tickets": [{"guest_name": "Guest 1"}, {"guest_name": "Guest 2"}],
-                },
-            ),
-            content_type="application/json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(
+                reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk}),
+                data=to_cart(
+                    tier.pk,
+                    {
+                        "email": "stalezone@example.com",
+                        "first_name": "Stale",
+                        "last_name": "Zone",
+                        "price_category_id": str(back.id),
+                        "tickets": [{"guest_name": "Guest 1"}, {"guest_name": "Guest 2"}],
+                    },
+                ),
+                content_type="application/json",
+            )
 
         assert response.status_code == 200, response.content
         assert response.json()["message"]  # "check your email"

@@ -430,11 +430,11 @@ def test_a46_a_guest_yes_can_change_when_rsvps_are_closed(
         _move(event, rsvp_before=timezone.now() - timedelta(hours=1))
     reason = "event_is_full" if closed == "full" else "rsvp_deadline_passed"
     refused = guest_rsvp(OTHER_GUEST, event)
-    assert refused.status_code == 400, refused.content
-    assert refused.json()["reason_code"] == reason
+    assert (refused.status_code, refused.json()["reason_code"]) == (400, reason), refused.content
     assert_guest_left_no_trace(OTHER_GUEST, event)
 
     assert_accepted(guest_rsvp(GUEST, event, answer))
+    assert EventRSVP.objects.get(event=event, user__email=GUEST).status == "yes"
     assert_accepted(confirm_from_email(GUEST))
 
     assert EventRSVP.objects.get(event=event, user__email=GUEST).status == answer

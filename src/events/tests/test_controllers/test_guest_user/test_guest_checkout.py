@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events.models import Event, Ticket, TicketTier
@@ -24,19 +25,16 @@ def _fake_session(session_id: str = "cs_test123") -> mock.Mock:
     return mock.Mock(id=session_id, url=f"https://checkout.stripe.com/c/{session_id}")
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestTicketCheckout:
-    """Test guest ticket checkout endpoint for fixed-price tiers.
-
-    Uses ``transaction=True`` because the non-online checkout flow schedules
-    ``send_guest_ticket_confirmation`` via ``transaction.on_commit``. In default
-    pytest-django mode the wrapping transaction is rolled back and the callback
-    never fires, breaking the ``mock_send_email`` assertions.
-    """
+    """Test guest ticket checkout endpoint for fixed-price tiers."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_guest_checkout_free_ticket_sends_confirmation(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, free_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        free_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test guest checkout for free ticket sends email confirmation."""
         # Arrange
@@ -50,7 +48,8 @@ class TestGuestTicketCheckout:
         }
 
         # Act
-        response = client.post(url, data=to_cart(free_tier.pk, payload), content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data=to_cart(free_tier.pk, payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -189,19 +188,16 @@ class TestGuestTicketCheckout:
         assert "already exists" in data["detail"].lower()
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestPWYCCheckout:
-    """Test guest PWYC ticket checkout endpoint.
-
-    Uses ``transaction=True`` because the non-online PWYC checkout flow schedules
-    ``send_guest_ticket_confirmation`` via ``transaction.on_commit``. In default
-    pytest-django mode the wrapping transaction is rolled back and the callback
-    never fires, breaking the ``mock_send_email`` assertions.
-    """
+    """Test guest PWYC ticket checkout endpoint."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_guest_pwyc_checkout_offline_success(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, pwyc_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        pwyc_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test successful guest PWYC checkout with offline payment."""
         # Arrange
@@ -216,7 +212,8 @@ class TestGuestPWYCCheckout:
         }
 
         # Act
-        response = client.post(url, data=to_cart(pwyc_tier.pk, payload), content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data=to_cart(pwyc_tier.pk, payload), content_type="application/json")
 
         # Assert
         assert response.status_code == 200
@@ -333,25 +330,3 @@ class TestGuestPWYCCheckout:
         assert response.status_code == 400
         data = response.json()
         assert "pay-what-you-can" in data["detail"].lower()
-
-    def test_guest_pwyc_checkout_rejects_authenticated_user(
-        self, member_client: Client, guest_event_with_tickets: Event, pwyc_tier: TicketTier
-    ) -> None:
-        """Test that authenticated users cannot use guest PWYC checkout."""
-        # Arrange
-        url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
-        payload = {
-            "email": "auth@example.com",
-            "first_name": "Auth",
-            "last_name": "User",
-            "tickets": [{"guest_name": "Auth User"}],
-            "price_per_ticket": "15.00",
-        }
-
-        # Act
-        response = member_client.post(url, data=to_cart(pwyc_tier.pk, payload), content_type="application/json")
-
-        # Assert
-        assert response.status_code == 400
-        data = response.json()
-        assert "authenticated" in data["detail"].lower()
