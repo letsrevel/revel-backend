@@ -141,9 +141,10 @@ def mcp(token: str) -> McpClient:
 
 # --- the shared world -------------------------------------------------------------------------------------------
 #
-# The world costs 16 tool calls (0.8 s), so it is built once per worker, in a transaction that stays open for the
-# whole package. Each test runs in a savepoint of that transaction and rolls its own changes back. The fixture is
-# autouse, so every test of the package starts from the same rows, whichever tests ran before it.
+# The world costs 16 tool calls (0.8 s), so it is built once for the package, in a transaction that stays open. (A
+# worker can build it a second time: pytest-django moves the tests without a database behind those of all packages.)
+# Each test runs in a savepoint of that transaction and rolls its own changes back. The fixture is autouse, so every
+# test of the package starts from the same rows, whichever tests ran before it.
 
 
 #: The configured database (the development one on a laptop). Read at import, before pytest-django switches the name.
@@ -236,6 +237,15 @@ def _shared_world(
         with django_db_blocker.block():
             yield shared, raw
         transaction.set_rollback(True)
+
+
+@pytest.fixture(autouse=True)
+def _world_survives(_shared_world: tuple["World", str] | None) -> t.Iterator[None]:
+    """Fail the test that closes the connection. Without this it passes, and every later test of the package fails."""
+    yield
+    raw = connection.connection
+    if _shared_world is not None and (connection.closed_in_transaction or raw is None or raw.closed):
+        pytest.fail("This test closed the database connection, and the shared MCP world with it.", pytrace=False)
 
 
 def _uses_world(request: pytest.FixtureRequest) -> bool:

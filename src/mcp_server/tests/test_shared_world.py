@@ -51,3 +51,15 @@ def test_a_test_that_would_destroy_the_world_is_refused(item: t.Any) -> None:
 def test_a_normal_test_is_not_refused() -> None:
     conftest.pytest_runtest_setup(_item(pytest.mark.django_db))
     conftest.pytest_runtest_setup(_item())
+
+
+@pytest.mark.django_db
+def test_a_test_that_closes_the_connection_fails_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixture = t.cast(t.Any, conftest._world_survives).__wrapped__
+    check = fixture(mock.Mock())
+    next(check)
+    monkeypatch.setattr(connection, "closed_in_transaction", True)
+    with pytest.raises(pytest.fail.Exception, match="closed the database connection"):
+        next(check)
+    monkeypatch.undo()
+    assert list(fixture(mock.Mock())) == [None]
