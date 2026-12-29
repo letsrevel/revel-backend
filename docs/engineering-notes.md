@@ -542,6 +542,19 @@ pending tickets, both in `confirm_held_pass_payment` and in the Stripe
 `checkout.session.completed` handler (`_activate_series_passes` runs before the
 payments loop). Reversing either would let two transactions wait on each other.
 
+A path that issues several tickets **one `save()` at a time** (the `checkout.session.completed` handler) first calls
+`ticket_number_service.lock_parents_before_issue` (#2072): the `TicketTier` rows (`FOR KEY SHARE`), then the `Event`
+rows (`FOR NO KEY UPDATE`), both in pk order and before the `Ticket` locks. There are two reasons:
+
+- The receivers keep the order for one ticket only. The second ticket would lock its event for the day membership
+  after the first ticket took the sequence.
+- An issued ticket is updated twice in one transaction (status, then number). At the second update Postgres queues
+  the foreign-key checks of the row again, although no key changed, because this transaction wrote the old version.
+  At the commit they take `KEY SHARE` on the tier and the event, while the sequence is still held. A checkout
+  locks tier, event and sequence in that order `FOR UPDATE`, so the two could wait on each other.
+
+For the same reason the day-membership grant locks the event `FOR NO KEY UPDATE`, which does not block `KEY SHARE`.
+
 `DiscountCode` rows are locked **after the tiers**: `apply_discount` runs after the tier lock and
 the ticket inserts in checkout, so every path that gives uses back
 (`discount_code_service.release_discount_uses`: cancel/expiry of an unfinished checkout) must lock

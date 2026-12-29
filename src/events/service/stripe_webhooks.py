@@ -33,7 +33,13 @@ from events.models import (
     Ticket,
     TicketTier,
 )
-from events.service import banned_buyers, discount_code_service, refund_service, reservation_release
+from events.service import (
+    banned_buyers,
+    discount_code_service,
+    refund_service,
+    reservation_release,
+    ticket_number_service,
+)
 from events.service.stripe_incidents import record_paid_session_without_payments, record_session_total_mismatch
 from events.service.stripe_webhook_disputes import DisputeHandlersMixin
 from events.service.stripe_webhook_refunds import TicketRefundHandlersMixin, is_refund_failure_delivery
@@ -452,8 +458,10 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         # (docs/engineering-notes.md), so tiers must be locked before any numbering.
         activated_passes = self._activate_series_passes(session_id)
 
-        # Re-read the tickets under a row lock (pk order, after the backfill above has locked
-        # the tiers): the cancelled-ticket skip below must see the committed status.
+        ticket_number_service.lock_parents_before_issue([p.ticket_id for p in payments])
+
+        # Re-read the tickets under a row lock (pk order, after the tier and event locks
+        # above): the cancelled-ticket skip below must see the committed status.
         tickets_by_id = {
             ticket.pk: ticket
             for ticket in Ticket.objects.select_for_update(of=("self",))

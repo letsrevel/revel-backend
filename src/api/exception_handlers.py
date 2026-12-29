@@ -3,7 +3,6 @@
 import json
 import traceback
 import typing as t
-from copy import deepcopy
 
 import structlog
 from django.conf import settings
@@ -163,13 +162,18 @@ SENSITIVE_KEYS = {
     "refresh_token",
     "access",
     "access_token",
+    "day_member",  # name and email of the other person of a ticket (#2072)
 }
 
 
+def _mask(value: t.Any) -> t.Any:
+    if isinstance(value, dict):
+        return obfuscate(value)
+    if isinstance(value, list):
+        return [_mask(item) for item in value]
+    return value
+
+
 def obfuscate(data: dict[str, t.Any]) -> dict[str, t.Any]:
-    """Obfuscate sensitive data in payloads and headers."""
-    new_data = deepcopy(data)
-    for key in data.keys():
-        if key.lower() in SENSITIVE_KEYS:
-            new_data[key] = "********"
-    return new_data
+    """Obfuscate sensitive data in payloads and headers, at every depth. The input does not change."""
+    return {key: "********" if key.lower() in SENSITIVE_KEYS else _mask(value) for key, value in data.items()}

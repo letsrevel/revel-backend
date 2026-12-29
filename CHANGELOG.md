@@ -73,6 +73,8 @@ Release authors: a release that the previous release's code cannot run against n
 - An email that was sent at once does not come again in the digest while its delivery is pending or failed (#2077).
 - Telegram notifications show no waitlist or sign-up buttons to a person who already has a place (#2078).
   - A "yes" on an event without tickets gets the buttons "Not Going" and "Maybe".
+- Two online payments for the same event that complete at the same moment no longer block each other (#2072).
+  - Before, the tickets of one payment could stay pending until Stripe sent the event again.
 
 ### Deployment
 

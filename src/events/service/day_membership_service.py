@@ -187,9 +187,17 @@ def _sync_locked_windows(events: Iterable[Event]) -> None:
 
     A grant that read the event before the edit committed would otherwise write a record with the old window
     after ``resync_event_window`` already ran. Locking the event row first matches the edit path's lock order.
+
+    ``NO KEY``: a transaction that numbered a ticket takes ``KEY SHARE`` on the event at its commit, while it holds
+    the number sequence that this caller locks next. ``FOR UPDATE`` would deadlock with it.
     """
     by_id = {event.pk: event for event in events}
-    rows = Event.objects.select_for_update().filter(pk__in=by_id).order_by("pk").values_list("pk", "start", "end")
+    rows = (
+        Event.objects.select_for_update(no_key=True)
+        .filter(pk__in=by_id)
+        .order_by("pk")
+        .values_list("pk", "start", "end")
+    )
     for pk, start, end in rows:
         by_id[pk].start, by_id[pk].end = start, end
 

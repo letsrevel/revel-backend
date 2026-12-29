@@ -409,7 +409,7 @@ def test_check_in_and_link_take_the_same_lock_order(person_ticket: Make, organiz
         _first(sqls, 'FROM "events_tickettier"', "FOR UPDATE"),
         _first(sqls, 'FROM "events_ticket"', "FOR UPDATE"),
         _first(sqls, 'FROM "events_ticketdaymember"', "FOR UPDATE"),
-        _first(sqls, 'FROM "events_event"', "FOR UPDATE"),
+        _first(sqls, 'FROM "events_event"', "FOR NO KEY UPDATE"),
         _first(sqls, 'INSERT INTO "events_membershiprecord"'),
         _first(sqls, "ticketnumbersequence", "FOR UPDATE"),
     ]

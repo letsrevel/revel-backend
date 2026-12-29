@@ -382,7 +382,7 @@ A guest who pays online gets PENDING tickets and rows at once. A declined addres
 
 - The task argument is the row id. The task keeps no result.
 - The two emails to the person have `send_email(log=False)`: no `EmailLog` row and no subject in the logs. See [Email sending](email-sending.md#emails-that-are-not-logged).
-- No log line of this feature carries the name or the address of a person.
+- No log line of this feature carries the name or the address of a person. The log of an unhandled error masks `day_member` in the request body.
 - The Django admin shows the state only. It never shows the name, email, code or hashes.
 
 ### Known limits
