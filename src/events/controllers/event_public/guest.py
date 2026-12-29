@@ -38,7 +38,8 @@ class EventPublicGuestController(EventPublicBaseController):
         url_name="guest_rsvp",
         response={
             200: schema.GuestActionResponseSchema,
-            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema | schema.CheckboxErrorSchema,
+            409: schema.CheckboxErrorSchema,
         },
         throttle=WriteThrottle(),
     )
@@ -91,9 +92,10 @@ class EventPublicGuestController(EventPublicBaseController):
         url_name="guest_multi_tier_checkout",
         response={
             200: schema.GuestCheckoutResponseSchema,
-            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema | schema.CheckboxErrorSchema,
             404: ErrorDetail,
-            409: ErrorDetail,  # a cart sector deleted during the checkout (#1810)
+            # A cart sector deleted during the checkout (#1810), or a changed checkbox.
+            409: schema.CheckboxErrorSchema | ErrorDetail,
             422: ErrorDetail,
         },
         throttle=WriteThrottle(),

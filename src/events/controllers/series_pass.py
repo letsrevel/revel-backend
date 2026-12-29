@@ -91,7 +91,7 @@ class SeriesPassController(UserAwareController):
         return models.HeldSeriesPass.objects.select_related("series_pass__event_series__organization").prefetch_related(
             Prefetch(
                 "series_pass__tier_links",
-                queryset=models.SeriesPassTierLink.objects.select_related("event"),
+                queryset=models.SeriesPassTierLink.objects.select_related("event").defer("event__checkboxes"),
             )
         )
 
@@ -146,9 +146,9 @@ class SeriesPassController(UserAwareController):
         url_name="checkout_series_pass",
         response={
             200: schema.SeriesPassCheckoutResponseSchema,
-            400: EventUserEligibility,
+            400: EventUserEligibility | schema.CheckboxErrorSchema,
             404: ErrorDetail,
-            409: ErrorDetail,
+            409: schema.CheckboxErrorSchema | ErrorDetail,
             422: ErrorDetail,
             429: ErrorDetail,
         },

@@ -129,7 +129,11 @@ class EventPublicAttendanceController(EventPublicBaseController):
     @route.post(
         "/{uuid:event_id}/rsvp/{answer}",
         url_name="rsvp_event",
-        response={200: schema.EventRSVPSchema, 400: EventUserEligibility | ErrorDetail},
+        response={
+            200: schema.EventRSVPSchema,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
+            409: schema.CheckboxErrorSchema,
+        },
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),
     )

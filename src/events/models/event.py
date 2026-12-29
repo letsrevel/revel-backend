@@ -67,6 +67,10 @@ class EventQuerySet(models.QuerySet["Event"]):
         """
         return self.filter(is_template=False, occurrence_index__isnull=True)
 
+    def without_checkboxes(self) -> t.Self:
+        """Do not load the checkbox texts, for lists. Do not save such an instance: ``clean()`` reads them."""
+        return self.defer("checkboxes")
+
     def with_tags(self) -> t.Self:
         """Prefetch tags and related tag objects for max performance."""
         return self.prefetch_related(

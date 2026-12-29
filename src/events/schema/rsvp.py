@@ -10,6 +10,7 @@ from accounts.schema import MinimalRevelUserSchema
 from events import models
 from events.models import EventRSVP, WaitlistOffer
 
+from .checkbox import CheckboxAnswers
 from .event import MinimalEventSchema
 from .organization import MinimalOrganizationMemberSchema
 from .staff_view_user import StaffViewUserSchema, resolve_staff_view_user
@@ -23,12 +24,14 @@ class RSVPNoteSchema(Schema):
     """Optional JSON body for the RSVP endpoint."""
 
     note: RSVPNoteField = ""
+    checkboxes: CheckboxAnswers = []
 
 
 class GuestRSVPRequestSchema(GuestUserDataSchema):
     """Guest RSVP payload: guest identity plus optional note."""
 
     note: RSVPNoteField = ""
+    checkboxes: CheckboxAnswers = []
 
 
 class EventRSVPSchema(ModelSchema):

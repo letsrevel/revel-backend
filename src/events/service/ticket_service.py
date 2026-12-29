@@ -137,7 +137,11 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     # Get all user's tickets for this event using the optimized full() queryset. Every row counts toward the
     # limits (a group holds N places); only ``tickets``, without the companions, is returned (#1770).
     all_tickets = list(
-        Ticket.objects.full().with_group_members().filter(event=event, user_id=user.id).order_by("-created_at")
+        Ticket.objects.full()
+        .without_checkboxes()
+        .with_group_members()
+        .filter(event=event, user_id=user.id)
+        .order_by("-created_at")
     )
     tickets = [tk for tk in all_tickets if not tk.is_group_companion]  # the user sees a group as one ticket
 

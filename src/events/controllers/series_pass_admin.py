@@ -58,7 +58,9 @@ class SeriesPassAdminController(UserAwareController):
             .prefetch_related(
                 Prefetch(
                     "tier_links",
-                    queryset=models.SeriesPassTierLink.objects.select_related("event", "tier").order_by("event__start"),
+                    queryset=models.SeriesPassTierLink.objects.select_related("event", "tier")
+                    .defer("event__checkboxes", "tier__checkboxes")
+                    .order_by("event__start"),
                 )
             )
             .annotate(

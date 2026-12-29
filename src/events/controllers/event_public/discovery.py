@@ -72,7 +72,12 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         event_ids = list(filtered_qs.values_list("id", flat=True).distinct())
 
         # Build simple queryset with IN clause - pagination COUNT is now fast
-        qs = models.Event.objects.full().filter(id__in=event_ids).with_user_bookmark(self.maybe_user())
+        qs = (
+            models.Event.objects.full()
+            .without_checkboxes()
+            .filter(id__in=event_ids)
+            .with_user_bookmark(self.maybe_user())
+        )
 
         if order_by == "distance":
             return event_service.order_by_distance(self.user_location(), qs, "start", "id")
@@ -272,7 +277,8 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         url_name="confirm_guest_action",
         response={
             200: schema.EventRSVPSchema | schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
+            409: schema.CheckboxErrorSchema,
             422: ErrorDetail,
         },
         throttle=WriteThrottle(),

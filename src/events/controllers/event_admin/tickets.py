@@ -149,6 +149,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         return (
             models.TicketTier.objects.with_venue_and_sector()
             .with_event_compliance()
+            .defer("event__checkboxes")
             .prefetch_related("platform_links__event_link__connection")
             .filter(event_id=event_id)
             .annotate(event_remaining_capacity=Value(remaining, output_field=IntegerField()))
@@ -263,6 +264,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         # with_org_membership() prefetches user's membership for "Make Member" feature
         qs = annotate_holder_known(
             models.Ticket.objects.full()
+            .without_checkboxes()
             .with_org_membership(event.organization_id)
             .with_membership_record()
             .user_facing()

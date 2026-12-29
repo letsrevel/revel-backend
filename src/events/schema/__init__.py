@@ -10,6 +10,13 @@ All schemas are re-exported here for backward compatibility.
 # Access rules
 from .access_rules import AccessRulesSchema
 
+# Checkboxes
+from .checkbox import (
+    CheckboxAnswerInput,
+    CheckboxErrorSchema,
+    CheckboxSchema,
+)
+
 # Announcement schemas
 from .announcement import (
     AnnouncementCreateSchema,
@@ -80,6 +87,7 @@ from .event import (
     EventComplianceSchema,
     EventCreateSchema,
     EventDetailSchema,
+    GeneratedEventSchema,
     EventDuplicateSchema,
     EventEditSchema,
     EventEditSlugSchema,
@@ -468,6 +476,7 @@ from .ticket import (
     TicketRefundSchema,
     TicketSeriesPassSchema,
     TicketTierCreateSchema,
+    EventTicketTierSchema,
     TicketTierDetailSchema,
     TicketTierSchema,
     TicketTierUpdateSchema,
@@ -527,6 +536,9 @@ from .waitlist import (
 )
 
 __all__ = [
+    "CheckboxAnswerInput",
+    "CheckboxErrorSchema",
+    "CheckboxSchema",
     "AccessRulesSchema",
     "AdditionalResourceCreateSchema",
     "AdditionalResourceSchema",
@@ -604,6 +616,7 @@ __all__ = [
     "EventComplianceSchema",
     "EventCreateSchema",
     "EventDetailSchema",
+    "GeneratedEventSchema",
     "EventDietarySummarySchema",
     "EventDuplicateSchema",
     "EventEditSchema",
@@ -869,6 +882,7 @@ __all__ = [
     "TicketRefundSchema",
     "TicketSeriesPassSchema",
     "TicketTierCreateSchema",
+    "EventTicketTierSchema",
     "TicketTierDetailSchema",
     "TicketTierSchema",
     "TicketTierUpdateSchema",

@@ -13,6 +13,7 @@ from events.exceptions import GuestActionErrorCode
 from events.models import TicketAttribution
 
 from .attribution import AttributionPayloadMixin
+from .checkbox import CheckboxAnswers
 from .checkout import BuyerBillingInfoSchema, CheckoutGroupSchema
 from .ticket_detail import UserTicketSchema
 
@@ -38,6 +39,7 @@ class GuestMultiTierCheckoutPayload(GuestUserDataSchema, AttributionPayloadMixin
     items: list[CheckoutGroupSchema] = Field(..., min_length=1, max_length=20)
     discount_code: str | None = Field(default=None, max_length=64, description="Optional discount code")
     billing_info: BuyerBillingInfoSchema | None = Field(default=None, description="Optional billing info for invoicing")
+    checkboxes: CheckboxAnswers = []  # the boxes of the event
 
 
 class GuestActionResponseSchema(Schema):

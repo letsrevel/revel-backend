@@ -29,6 +29,7 @@ from events.utils.refund_policy import (
 )
 from events.utils.tier_pricing import painted_categories, parse_price_map, unsellable_zone_ids
 
+from .checkbox import CheckboxesEditSchema, CheckboxSchema
 from .organization import MembershipTierSchema
 from .venue import TierPricingGapSchema, TierUnsellableZoneSchema, VenueSchema, VenueSectorSchema
 
@@ -333,6 +334,12 @@ class TicketTierSchema(ModelSchema):
         )
 
 
+class EventTicketTierSchema(TicketTierSchema):
+    """A tier in the tier list of ONE event. Nested and cross-event tiers never carry the checkbox texts."""
+
+    checkboxes: list[CheckboxSchema] = []
+
+
 # ---- TicketTier Schemas for Admin CRUD ----
 
 # The per-seat-category price map (``{price_category_id: decimal-string}``).
@@ -359,7 +366,7 @@ class TicketTierPriceValidationMixin(Schema):
         return self
 
 
-class TicketTierCreateSchema(TicketTierPriceValidationMixin):
+class TicketTierCreateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema):
     name: OneToOneFiftyString
     description: StrippedString | None = None
     visibility: TicketTier.Visibility = TicketTier.Visibility.PUBLIC
@@ -452,7 +459,7 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
         return self
 
 
-class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
+class TicketTierUpdateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema):
     name: OneToOneFiftyString | None = None
     description: StrippedString | None = None
     visibility: TicketTier.Visibility | None = None
@@ -588,6 +595,7 @@ class TicketTierDetailSchema(ModelSchema):
     pricing_gaps: list[TierPricingGapSchema] = Field(default_factory=list)
     unsellable_zones: list[TierUnsellableZoneSchema] = Field(default_factory=list)
     external_sales: list[ExternalSalesSchema] = Field(default_factory=list)
+    checkboxes: list[CheckboxSchema] = []
 
     class Meta:
         model = TicketTier

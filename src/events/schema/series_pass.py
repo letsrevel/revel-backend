@@ -15,6 +15,7 @@ from events.compliance import PaymentChannelCapability
 from events.models import Event, HeldSeriesPass, SeriesPass
 from events.models.ticket import TicketTier
 from events.schema.attribution import AttributionPayloadMixin
+from events.schema.checkbox import PassCheckboxAnswers
 from events.schema.checkout import BuyerBillingInfoSchema
 from events.schema.staff_view_user import member_view_user
 from events.schema.ticket import Currencies
@@ -217,6 +218,7 @@ class SeriesPassCheckoutPayload(AttributionPayloadMixin):
     model_config = ConfigDict(extra="forbid")
 
     billing_info: BuyerBillingInfoSchema | None = Field(default=None, description="Optional billing info for invoicing")
+    checkboxes: PassCheckboxAnswers = []  # one list for all covered events and tiers
 
 
 class SeriesPassCheckoutResponseSchema(Schema):
