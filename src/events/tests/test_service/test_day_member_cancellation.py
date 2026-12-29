@@ -550,7 +550,10 @@ def test_buyer_and_staff_see_no_name_while_the_email_is_due(
     Event.objects.filter(pk=door_event.pk).update(status=Event.EventStatus.CANCELLED)
     day_member_cancellation.cancel_for_event(str(door_event.pk))
 
-    for held, state in ((ticket, "cancelled"), (other, "cancelled")):
+    erased = person_ticket(email="third@example.org")
+    day_member_service.erase(row_of(erased), Reason.CANCELLED)  # as after the send
+
+    for held, state in ((ticket, "cancelled"), (other, "cancelled"), (erased, "cancelled")):
         fresh = Ticket.objects.select_related("day_member").get(pk=held.pk)
         seen = day_member_view.for_buyer(fresh)
         assert seen is not None

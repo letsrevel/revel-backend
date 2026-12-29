@@ -35,7 +35,7 @@ _client_address: ContextVar[str] = ContextVar("day_member_client_address", defau
 
 @contextlib.contextmanager
 def from_client(address: str) -> t.Iterator[None]:
-    """Name the client address of an anonymous checkout, so that its refusals are counted on it too."""
+    """Name the client address of an anonymous checkout, so that its refusals are counted on it."""
     token = _client_address.set(address)
     try:
         yield
@@ -135,17 +135,17 @@ def _network(address: str) -> str:
     return address
 
 
-def _refusal_keys(buyer: RevelUser, anonymous: bool) -> list[str]:
-    """The counters of one checkout. Keyed hashes: no address in the cache."""
-    # Two counters: whoever only types an address must not use up the tries of its owner.
-    proof = "typed" if anonymous else "proved"
-    idents = [f"{proof}:{normalize_email_for_matching(buyer.email)}"]
-    # An anonymous caller can invent a new buyer address for each try.
+def _refusal_key(buyer: RevelUser, anonymous: bool) -> str:
+    """The counter of one checkout. A keyed hash: no address in the cache.
+
+    An anonymous caller counts on the client address. The typed buyer address proves nothing: a new one can be
+    invented for each try, and its owner must not lose their tries to a stranger.
+    """
     if anonymous and (address := _client_address.get()):
-        idents.append(f"ip:{_network(address)}")
-    return [
-        "day-member-refusal:" + salted_hmac(_REFUSAL_SALT, ident, algorithm="sha256").hexdigest() for ident in idents
-    ]
+        ident = f"ip:{_network(address)}"
+    else:
+        ident = f"{'typed' if anonymous else 'proved'}:{normalize_email_for_matching(buyer.email)}"
+    return "day-member-refusal:" + salted_hmac(_REFUSAL_SALT, ident, algorithm="sha256").hexdigest()
 
 
 def _count(key: str) -> int:
@@ -157,10 +157,9 @@ def _count(key: str) -> int:
         return 1
 
 
-def _give_back(keys: list[str]) -> None:
-    for key in keys:
-        with contextlib.suppress(ValueError):  # expired
-            cache.decr(key)
+def _give_back(key: str) -> None:
+    with contextlib.suppress(ValueError):  # expired
+        cache.decr(key)
 
 
 def first_refused_within_limit(
@@ -175,7 +174,7 @@ def first_refused_within_limit(
         buyer: The buyer.
         organization: The organization of the event.
         persons: As for :func:`_first_refused`.
-        anonymous: The buyer did not prove their address: the client address is counted too.
+        anonymous: The buyer did not prove their address: the client address is counted instead.
 
     Returns:
         The position of the first refused person, or None.
@@ -183,12 +182,11 @@ def first_refused_within_limit(
     Raises:
         DayMemberLimitError: The limit is reached. No lookup of a ban ran.
     """
-    keys = _refusal_keys(buyer, anonymous)
-    counts = [_count(key) for key in keys]
-    if max(counts) > settings.DAY_MEMBER_MAX_REFUSALS_DAILY:
-        _give_back(keys)
+    key = _refusal_key(buyer, anonymous)
+    if _count(key) > settings.DAY_MEMBER_MAX_REFUSALS_DAILY:
+        _give_back(key)
         raise DayMemberLimitError()
     index = _first_refused(organization, persons)
     if index is None:
-        _give_back(keys)
+        _give_back(key)
     return index

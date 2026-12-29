@@ -250,7 +250,7 @@ The row stays after a deletion, without name and email. It marks the ticket as "
 
 The record has `acceptance_method`, `accepted_at` (the check-in time) and a copy of the frozen texts. The register shows **no questionnaire answers** for the other people. Only the buyer answers a questionnaire. Use a required checkbox if the persons must accept something.
 
-One person with two checked-in tickets for one event and tier gets one register entry. The entry of the person's own ticket that is not checked in does not count: a later cancellation can still revoke it.
+Two tickets for other people with the same address, event and tier give one register entry. The entry of a ticket that the person bought does not count, because a cancellation can still revoke it.
 
 **No change of person.** The person of a ticket cannot be changed or corrected. After a deletion the ticket has no person. With a wrong address, the buyer's copy and the name check at the door still work.
 
@@ -333,7 +333,7 @@ All settings are in `src/revel/settings/day_members.py`.
 - A reached limit answers 429 `day_member_limit`. The message does not say which limit.
 - The checkout checks the limits. The count rises when an email is queued. After a payment, nothing is refused.
 - Parallel checkouts can pass the limits of persons and emails by one cart.
-- Refused checkouts count for the buyer's address. For an unconfirmed guest they count apart from the proved owner of that address, and for the client address too (an IPv6 /64 is one client). The place is taken before the lookup, so parallel tries cannot pass this limit.
+- Refused checkouts count for the buyer's address. For an unconfirmed guest they count for the client address instead (an IPv6 /64 is one client). The place is taken before the lookup, so parallel tries cannot pass this limit.
 - The cancellation email does not count for these limits.
 - A name has letters, marks, spaces, periods, apostrophes and hyphens, at most 100 characters. A period before two or more letters is refused.
 
@@ -443,7 +443,9 @@ Tiers: `GET /membership-tiers` accepts `?kind=standard|temporary`, and tier sche
 | `events.auto_link_member_records` | On commit after email verification, and after the changes in [Name check](#name-check) | Links entries matching the verified email |
 | `events.tasks.generate_member_register_export_task` | `POST /member-register/export` | Builds the xlsx |
 | `events.send_day_member_email` | On commit, when a ticket for another person is ACTIVE | Emails the person |
-| `events.erase_unconfirmed_day_members` | Each hour | [Clean-up](#deletion), and queues lost emails again |
+| `events.cancel_day_members_of_event` | On commit, when an event is cancelled | [Cancels](#cancellation) the people of its tickets |
+| `events.send_day_member_cancelled_email` | On commit, when a person's ticket or event is cancelled | Emails the person, then deletes their data |
+| `events.erase_unconfirmed_day_members` | Each hour | [Clean-up](#deletion). It also queues lost ticket emails and finishes cancelled events |
 
 ---
 

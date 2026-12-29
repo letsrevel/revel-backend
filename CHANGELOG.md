@@ -39,9 +39,10 @@ Release authors: a release that the previous release's code cannot run against n
   - The data of a person who does not check in is deleted within 48 hours after the event, or after check-in closes if that is later.
   - The buyer cannot change a person after the purchase.
   - New routes: `GET|DELETE /day-member-pass`, `GET /day-member-pass/pdf`, `GET /day-member-pass/wallet/apple`, `GET /event-admin/{event_id}/day-member-notice`.
-  - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers; `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries.
+  - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers; `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries, `accepted_via` on their checkbox answers.
+  - Tier create and update take `day_member_notice_version`, from `GET /event-admin/{event_id}/day-member-notice`.
   - The check-in takes `confirm_person` and `without_membership`, and accepts the code `guest:<uuid>`.
-  - Error codes: `day_member_required`, `day_member_not_allowed`, `day_member_duplicate`, `day_member_is_buyer`, `day_member_declined`, `day_member_limit` (429), `day_member_confirmed`, `day_member_notice_required`, `day_member_contact_required`.
+  - Error codes: `day_member_required`, `day_member_not_allowed`, `day_member_duplicate`, `day_member_is_buyer`, `day_member_declined`, `day_member_refused`, `day_member_limit` (429), `day_member_confirmed`, `day_member_notice_required`, `day_member_contact_required`.
   - Check-in codes (409): `day_member_confirm_person`, `day_member_missing`, `day_member_not_informed`.
   - OAuth apps see no person, and no MCP tool takes or returns one.
   - The data export has the notices that the user confirmed, and only the state of each ticket for another person.
@@ -93,9 +94,9 @@ Release authors: a release that the previous release's code cannot run against n
   - A check-in shows the buyer, not the person.
   - The person's QR code and links do not work, and the clean-up does not run.
   - Older code can fail to delete a ticket, tier, event or account that has these rows.
-  - Before a rollback, set the limit of these tiers back to 1.
-  - This stops new sales only.
-  - Then check the unpaid tickets for other people: do not confirm them under older code.
+  - Before a rollback, set the limit of these tiers back to 1, which stops new sales.
+  - Then wait one hour, so that open guest links and unpaid online checkouts end: older code would give the buyer these tickets.
+  - Then cancel the pending tickets that have a person, before the older code runs.
 
 ## [3.38.1] - 2026-12-29
 

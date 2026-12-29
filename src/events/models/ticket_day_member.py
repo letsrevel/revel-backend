@@ -28,7 +28,7 @@ class TicketDayMember(TimeStampedModel):
     """The person of one ticket. Their name and email are stored here and nowhere else.
 
     The row stays after a deletion, without personal data: it marks the ticket as "for another person".
-    All writes are in ``events.service.day_member_service``.
+    All writes of these data are in ``events.service.day_member_service``.
     """
 
     State = TicketDayMemberState

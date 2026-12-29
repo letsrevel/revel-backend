@@ -23,8 +23,8 @@ _NOTICE_BULLETS = (
     ),
     _(
         "We delete the data of a person who does not check in within {hours} hours after the event ends, or after "
-        "check-in closes if that is later. We delete it at once when they ask, or when the ticket is cancelled "
-        "or refunded."
+        "check-in closes if that is later. We delete it at once when they ask. If the ticket is cancelled, we "
+        "tell them and then delete it."
     ),
     _(
         "A person becomes a day member only at the check-in. The check-in counts as their joining and as acceptance "

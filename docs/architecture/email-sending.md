@@ -39,9 +39,9 @@ Use it when the address or the text must not be stored. The only users are the t
 
 These tasks also differ from other direct emails:
 
-- It checks the [suppression list](#suppression-list), invitation opt-outs included, before it sends.
-- A suppressed address and a send that failed 3 retries set only `email_failed_at`. The buyer sees `not_sent` for both.
-- `List-Unsubscribe` of the ticket email points at the person's own page. In the cancellation email it is the contact address of the organizer.
+- They check the [suppression list](#suppression-list), invitation opt-outs included, before they send.
+- For the ticket email, a suppressed address and a send that failed 3 retries set only `email_failed_at`. The buyer sees `not_sent` for both. The cancellation email deletes the data in both cases.
+- `List-Unsubscribe` of the ticket email points at the person's own page. In the cancellation email it is the contact address of the organizer, else the support address of the platform, else the privacy page.
 - The ticket email attaches files made in memory (`send_email(attachments=…)`). Use this only in a direct call: bytes cannot go through the broker.
 
 ## Sender identity

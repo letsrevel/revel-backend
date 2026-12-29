@@ -573,7 +573,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         code: t.Annotated[str, Path(..., min_length=36, max_length=43, pattern=CHECK_IN_CODE_PATTERN)],
         payload: t.Annotated[schema.CheckInPayloadSchema | None, Body(None)] = None,
     ) -> models.Ticket | schema.MemberScanResponseSchema:
-        """Check in a scanned code: ticket UUID, series pass, or membership card.
+        """Check in a scanned code: ticket UUID, series pass, person of a ticket (`guest:<uuid>`), or membership card.
 
         Membership cards are report-only unless the member holds exactly one
         non-cancelled ticket for this event, in which case it is checked in.

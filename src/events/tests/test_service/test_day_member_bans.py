@@ -375,6 +375,19 @@ def test_anonymous_refusals_do_not_use_up_the_tries_of_the_owner_of_the_address(
     assert refused_index(buyer, party, ("A B", BEN)) is None
 
 
+def test_a_stranger_does_not_use_up_the_tries_of_a_guest(
+    organization: Organization, party: Event, settings: t.Any
+) -> None:
+    settings.DAY_MEMBER_MAX_REFUSALS_DAILY = 1
+    entry(organization, email=EVIL)
+    guest = account("g@example.net", guest=True)
+    with day_member_bans.from_client("203.0.113.7"):
+        assert refused_index(guest, party, ("A B", EVIL), unconfirmed_guest=True) == 0
+
+    with day_member_bans.from_client("203.0.113.8"):
+        assert refused_index(guest, party, ("A B", BEN), unconfirmed_guest=True) is None
+
+
 def test_one_ipv6_network_is_one_client(organization: Organization, party: Event, settings: t.Any) -> None:
     settings.DAY_MEMBER_MAX_REFUSALS_DAILY = 1
     entry(organization, email=EVIL)

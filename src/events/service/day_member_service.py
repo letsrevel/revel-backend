@@ -1,6 +1,6 @@
 """The person of a ticket that another person will use (#2072).
 
-All writes of ``TicketDayMember`` data go through here. Lock order: the ticket first, then this row.
+All writes of the person's data (name, email, code, state) go through here. Lock order: the ticket first, then this row.
 """
 
 import dataclasses
@@ -97,7 +97,7 @@ def add_person(ticket: Ticket, full_name: str, email: str) -> TicketDayMember:
 
 
 def erase(row: TicketDayMember, reason: TicketDayMemberErasedReason) -> None:
-    """Remove the person's data from a row. This is the only place that does it.
+    """Remove the person's data from a row. ``confirm`` is the only other place that blanks it.
 
     The caller must hold the row locks of the ticket and of the row. An erased row stays as it is.
 
