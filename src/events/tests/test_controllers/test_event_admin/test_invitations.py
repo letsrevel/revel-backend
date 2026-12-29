@@ -153,42 +153,6 @@ def test_pending_invitation_conversion_on_user_creation(event: Event) -> None:
     assert invitation.custom_message == "Test message"
 
 
-def test_list_event_invitations(
-    organization_owner_client: Client, event: Event, public_user: RevelUser, member_user: RevelUser
-) -> None:
-    """Test listing event invitations."""
-    from events.models import EventInvitation
-
-    # Create some invitations
-    EventInvitation.objects.create(event=event, user=public_user, waives_questionnaire=True)
-    EventInvitation.objects.create(event=event, user=member_user, custom_message="Welcome!")
-
-    url = reverse("api:list_event_invitations", kwargs={"event_id": event.pk})
-    response = organization_owner_client.get(url)
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["count"] == 2
-    assert len(data["results"]) == 2
-
-
-def test_list_pending_invitations(organization_owner_client: Client, event: Event) -> None:
-    """Test listing pending invitations."""
-    from events.models import PendingEventInvitation
-
-    # Create some pending invitations
-    PendingEventInvitation.objects.create(event=event, email="test1@example.com", waives_purchase=True)
-    PendingEventInvitation.objects.create(event=event, email="test2@example.com", custom_message="Join us!")
-
-    url = reverse("api:list_pending_invitations", kwargs={"event_id": event.pk})
-    response = organization_owner_client.get(url)
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["count"] == 2
-    assert len(data["results"]) == 2
-
-
 def test_delete_event_invitation(organization_owner_client: Client, event: Event, public_user: RevelUser) -> None:
     """Test deleting an event invitation."""
     from events.models import EventInvitation

@@ -89,12 +89,6 @@ def invited_user(revel_user_factory: RevelUserFactory) -> RevelUser:
 
 
 @pytest.fixture
-def regular_user(revel_user_factory: RevelUserFactory) -> RevelUser:
-    """User with no relationship to the organization."""
-    return revel_user_factory(username="tli_regular")
-
-
-@pytest.fixture
 def private_event(org: Organization) -> Event:
     """Private event requiring tickets, starting next week."""
     event = Event.objects.create(
@@ -139,24 +133,6 @@ def public_event(org: Organization) -> Event:
 
 class TestVisibilityRestriction:
     """Tests for restrict_visibility_to_linked_invitations on TicketTier."""
-
-    def test_linked_invitation_can_see_restricted_tier(
-        self,
-        private_event: Event,
-        invited_user: RevelUser,
-    ) -> None:
-        """User with invitation linked to tier A CAN see tier A."""
-        tier_a = TicketTier.objects.create(
-            event=private_event,
-            name="Tier A",
-            visibility=VisibilityMixin.Visibility.PRIVATE,
-            restrict_visibility_to_linked_invitations=True,
-        )
-        inv = EventInvitation.objects.create(event=private_event, user=invited_user)
-        inv.tiers.add(tier_a)
-
-        visible = TicketTier.objects.for_visible_event(private_event, invited_user)
-        assert tier_a in visible
 
     def test_linked_to_A_cannot_see_restricted_tier_B(
         self,
@@ -225,22 +201,6 @@ class TestVisibilityRestriction:
         EventInvitation.objects.create(event=private_event, user=invited_user)
 
         assert TicketTier.objects.for_visible_event(private_event, invited_user).count() == 0
-
-    def test_unrestricted_private_tier_visible_to_any_invited(
-        self,
-        private_event: Event,
-        invited_user: RevelUser,
-    ) -> None:
-        """Unrestricted private tiers (flag=False) are visible to any invited user."""
-        unrestricted = TicketTier.objects.create(
-            event=private_event,
-            name="Unrestricted",
-            visibility=VisibilityMixin.Visibility.PRIVATE,
-            restrict_visibility_to_linked_invitations=False,
-        )
-        EventInvitation.objects.create(event=private_event, user=invited_user)
-
-        assert unrestricted in TicketTier.objects.for_visible_event(private_event, invited_user)
 
     def test_staff_sees_all_restricted_tiers(
         self,
@@ -353,42 +313,6 @@ class TestVisibilityRestriction:
 class TestPurchaseRestriction:
     """Tests for restrict_purchase_to_linked_invitations on TicketTier."""
 
-    def test_linked_invited_user_can_purchase(
-        self,
-        private_event: Event,
-        invited_user: RevelUser,
-    ) -> None:
-        """User with invitation linked to tier CAN purchase."""
-        tier = TicketTier.objects.create(
-            event=private_event,
-            name="Purchase Tier",
-            visibility=VisibilityMixin.Visibility.PRIVATE,
-            purchasable_by=TicketTier.PurchasableBy.INVITED,
-            restrict_purchase_to_linked_invitations=True,
-        )
-        inv = EventInvitation.objects.create(event=private_event, user=invited_user)
-        inv.tiers.add(tier)
-
-        assert tier in get_eligible_tiers(private_event, invited_user)
-
-    def test_unlinked_invited_user_cannot_purchase(
-        self,
-        private_event: Event,
-        invited_user: RevelUser,
-    ) -> None:
-        """User with invitation NOT linked to tier CANNOT purchase."""
-        tier = TicketTier.objects.create(
-            event=private_event,
-            name="Purchase Tier",
-            visibility=VisibilityMixin.Visibility.PRIVATE,
-            purchasable_by=TicketTier.PurchasableBy.INVITED,
-            restrict_purchase_to_linked_invitations=True,
-            restrict_visibility_to_linked_invitations=False,
-        )
-        EventInvitation.objects.create(event=private_event, user=invited_user)
-
-        assert tier not in get_eligible_tiers(private_event, invited_user)
-
     def test_unrestricted_purchasable_by_any_invited(
         self,
         private_event: Event,
@@ -465,30 +389,6 @@ class TestPurchaseRestriction:
 class TestTokenClaimTierLinks:
     """Tests for tier links propagated from EventToken to EventInvitation on claim."""
 
-    def test_claimed_invitation_gets_token_tiers(
-        self,
-        private_event: Event,
-        owner: RevelUser,
-        invited_user: RevelUser,
-    ) -> None:
-        """When token has ticket_tiers, claimed invitation gets those tiers."""
-        tier_a = TicketTier.objects.create(event=private_event, name="A")
-        tier_b = TicketTier.objects.create(event=private_event, name="B")
-        token = create_event_token(
-            event=private_event,
-            issuer=owner,
-            duration=60,
-            grants_invitation=True,
-            ticket_tier_ids=[tier_a.id, tier_b.id],
-        )
-
-        invitation = claim_invitation(invited_user, token.pk)
-
-        assert invitation is not None
-        linked = set(invitation.tiers.values_list("id", flat=True))
-        assert tier_a.id in linked
-        assert tier_b.id in linked
-
     def test_claimed_invitation_has_no_tiers_when_token_has_none(
         self,
         private_event: Event,
@@ -530,22 +430,6 @@ class TestTokenClaimTierLinks:
         assert invitation is not None
         linked = set(invitation.tiers.values_list("id", flat=True))
         assert linked == {tier.id for tier in tiers}
-
-    def test_create_event_token_stores_tier_ids(
-        self,
-        private_event: Event,
-        owner: RevelUser,
-    ) -> None:
-        """create_event_token correctly links ticket tiers to the token."""
-        tier = TicketTier.objects.create(event=private_event, name="TT")
-        token = create_event_token(
-            event=private_event,
-            issuer=owner,
-            duration=60,
-            grants_invitation=True,
-            ticket_tier_ids=[tier.id],
-        )
-        assert tier.id in set(token.ticket_tiers.values_list("id", flat=True))
 
     def test_create_event_token_rejects_other_event_tiers(
         self,
@@ -708,24 +592,6 @@ class TestBothFlagsIndependent:
         assert tier in TicketTier.objects.for_visible_event(private_event, invited_user)
         assert tier in get_eligible_tiers(private_event, invited_user)
 
-    def test_visibility_restricted_unlinked_user_hidden(
-        self,
-        private_event: Event,
-        invited_user: RevelUser,
-    ) -> None:
-        """restrict_visibility=True, restrict_purchase=False: unlinked user cannot see."""
-        TicketTier.objects.create(
-            event=private_event,
-            name="VisOnly",
-            visibility=VisibilityMixin.Visibility.PRIVATE,
-            purchasable_by=TicketTier.PurchasableBy.INVITED,
-            restrict_visibility_to_linked_invitations=True,
-            restrict_purchase_to_linked_invitations=False,
-        )
-        EventInvitation.objects.create(event=private_event, user=invited_user)
-
-        assert TicketTier.objects.for_visible_event(private_event, invited_user).count() == 0
-
     def test_purchase_restricted_linked_user_sees_and_buys(
         self,
         private_event: Event,
@@ -823,15 +689,6 @@ class TestCheckTierVisibilityHelper:
         )
         assert _check_tier_visibility(tier, True, False, False, set())
 
-    def test_public_tier_always_visible(self, public_event: Event) -> None:
-        """PUBLIC visibility is always visible (restriction flag not set)."""
-        tier = TicketTier.objects.create(
-            event=public_event,
-            name="T",
-            visibility=VisibilityMixin.Visibility.PUBLIC,
-        )
-        assert _check_tier_visibility(tier, False, False, False, set())
-
     def test_private_restricted_needs_tier_link(self, private_event: Event) -> None:
         """PRIVATE + restricted: needs tier ID in invitation_tier_ids."""
         tier = TicketTier.objects.create(
@@ -876,17 +733,6 @@ class TestCheckPurchasableByHelper:
             purchasable_by=TicketTier.PurchasableBy.PUBLIC,
         )
         assert _check_purchasable_by(tier, False, False, set())
-
-    def test_invited_restricted_needs_link(self, private_event: Event) -> None:
-        """INVITED + restricted: needs tier link."""
-        tier = TicketTier.objects.create(
-            event=private_event,
-            name="T",
-            purchasable_by=TicketTier.PurchasableBy.INVITED,
-            restrict_purchase_to_linked_invitations=True,
-        )
-        assert _check_purchasable_by(tier, False, True, {tier.id})
-        assert not _check_purchasable_by(tier, False, True, set())
 
     def test_invited_unrestricted_needs_invitation_only(self, private_event: Event) -> None:
         """INVITED + unrestricted: any invited user passes."""

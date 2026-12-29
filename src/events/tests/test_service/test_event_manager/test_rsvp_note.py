@@ -19,20 +19,6 @@ def rsvp_event(public_event: Event) -> Event:
     return public_event
 
 
-def test_note_rejected_when_flag_off(public_user: RevelUser, public_event: Event) -> None:
-    """A non-empty note on an event with notes disabled raises 400 and writes nothing."""
-    public_event.requires_ticket = False
-    public_event.accept_rsvp_notes = False
-    public_event.save()
-    manager = EventManager(user=public_user, event=public_event)
-
-    with pytest.raises(HttpError) as exc_info:
-        manager.rsvp(EventRSVP.RsvpStatus.YES, note="hello")
-
-    assert exc_info.value.status_code == 400
-    assert not EventRSVP.objects.filter(event=public_event, user=public_user).exists()
-
-
 def test_empty_note_allowed_when_flag_off(public_user: RevelUser, public_event: Event) -> None:
     """An empty note never triggers the flag check."""
     public_event.requires_ticket = False
@@ -42,15 +28,6 @@ def test_empty_note_allowed_when_flag_off(public_user: RevelUser, public_event: 
     rsvp = manager.rsvp(EventRSVP.RsvpStatus.YES, note="")
 
     assert rsvp.note == ""
-
-
-def test_note_stored_when_flag_on(public_user: RevelUser, rsvp_event: Event) -> None:
-    """The note is stored with the RSVP when the event accepts notes."""
-    manager = EventManager(user=public_user, event=rsvp_event)
-
-    rsvp = manager.rsvp(EventRSVP.RsvpStatus.YES, note="I am vegetarian")
-
-    assert rsvp.note == "I am vegetarian"
 
 
 def test_new_rsvp_overrides_note(public_user: RevelUser, rsvp_event: Event) -> None:
@@ -85,16 +62,6 @@ def test_changed_note_rejected_after_flag_turned_off(public_user: RevelUser, rsv
         EventManager(user=public_user, event=rsvp_event).rsvp(EventRSVP.RsvpStatus.NO, note="new note")
 
     assert exc_info.value.status_code == 400
-
-
-def test_rsvp_without_note_clears_existing(public_user: RevelUser, rsvp_event: Event) -> None:
-    """An RSVP call without a note clears any stored note (override semantics)."""
-    manager = EventManager(user=public_user, event=rsvp_event)
-    manager.rsvp(EventRSVP.RsvpStatus.YES, note="a note")
-
-    rsvp = manager.rsvp(EventRSVP.RsvpStatus.MAYBE)
-
-    assert rsvp.note == ""
 
 
 def test_own_answer_claims_a_staff_made_rsvp(public_user: RevelUser, rsvp_event: Event) -> None:

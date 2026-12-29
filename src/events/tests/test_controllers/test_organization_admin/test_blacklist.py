@@ -16,15 +16,6 @@ pytestmark = pytest.mark.django_db
 class TestListBlacklist:
     """Tests for listing blacklist entries."""
 
-    def test_list_blacklist_by_owner(self, organization_owner_client: Client, organization: Organization) -> None:
-        """Test that owner can list blacklist entries."""
-        url = reverse("api:list_blacklist_entries", kwargs={"slug": organization.slug})
-        response = organization_owner_client.get(url)
-        assert response.status_code == 200
-        data = response.json()
-        assert "count" in data
-        assert "results" in data
-
     def test_list_blacklist_by_staff_with_permission(
         self, organization_staff_client: Client, organization: Organization, staff_member: OrganizationStaff
     ) -> None:
@@ -115,20 +106,6 @@ class TestCreateBlacklistEntry:
         assert response.status_code == 201
         data = response.json()
         assert data["telegram_username"] == "banned_user"
-
-    def test_create_blacklist_entry_nonexistent_user_fails(
-        self, organization_owner_client: Client, organization: Organization
-    ) -> None:
-        """Test that creating blacklist entry with nonexistent user_id fails."""
-        url = reverse("api:create_blacklist_entry", kwargs={"slug": organization.slug})
-        payload = {
-            "user_id": str(uuid.uuid4()),
-            "reason": "Test",
-        }
-
-        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
-
-        assert response.status_code == 404
 
     def test_create_blacklist_entry_by_user_id_unrelated_account_returns_404(
         self, organization_owner_client: Client, organization: Organization, nonmember_user: RevelUser

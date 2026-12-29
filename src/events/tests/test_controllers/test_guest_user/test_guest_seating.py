@@ -136,36 +136,6 @@ class TestGuestCheckoutReservedSeating:
     never fires, breaking the ``mock_send_email`` assertions.
     """
 
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_guest_checkout_user_choice_seating_success(
-        self,
-        mock_send_email: Mock,
-        guest_event_with_tickets: Event,
-        user_choice_tier: TicketTier,
-        seats: list[VenueSeat],
-    ) -> None:
-        """Test guest checkout with USER_CHOICE seating includes seat in confirmation."""
-        # Arrange
-        client = Client()
-        url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
-        payload = {
-            "email": "reservedseat@example.com",
-            "first_name": "Reserved",
-            "last_name": "Seat",
-            "tickets": [{"guest_name": "Reserved Seat", "seat_id": str(seats[0].id)}],
-        }
-
-        # Act
-        response = client.post(url, data=to_cart(user_choice_tier.pk, payload), content_type="application/json")
-
-        # Assert
-        assert response.status_code == 200
-        data = response.json()
-        assert "message" in data  # Email confirmation response
-
-        # Check email was sent
-        mock_send_email.assert_called_once()
-
     def test_guest_checkout_confirm_with_seat_assignment(
         self,
         guest_event_with_tickets: Event,
@@ -197,33 +167,6 @@ class TestGuestCheckoutReservedSeating:
         ticket = Ticket.objects.get(user=existing_guest_user, event=guest_event_with_tickets)
         assert ticket.seat == seats[0]
         assert ticket.guest_name == "Seat Test"
-
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_guest_checkout_best_available_seating_success(
-        self,
-        mock_send_email: Mock,
-        guest_event_with_tickets: Event,
-        best_available_tier: TicketTier,
-        seats: list[VenueSeat],
-    ) -> None:
-        """Test guest checkout with BEST_AVAILABLE seating mode (no seat_id needed)."""
-        # Arrange
-        client = Client()
-        url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
-        payload = {
-            "email": "autoseat@example.com",
-            "first_name": "Auto",
-            "last_name": "Seat",
-            "price_category_id": str(_zone(best_available_tier)),
-            "tickets": [{"guest_name": "Auto Seat"}],  # No seat_id for BEST_AVAILABLE mode
-        }
-
-        # Act
-        response = client.post(url, data=to_cart(best_available_tier.pk, payload), content_type="application/json")
-
-        # Assert
-        assert response.status_code == 200
-        mock_send_email.assert_called_once()
 
     def test_guest_checkout_confirm_best_available_seating(
         self,

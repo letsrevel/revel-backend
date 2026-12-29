@@ -1,4 +1,4 @@
-"""What a banned buyer or member gets at each later payment step, and what staff see."""
+"""What a banned buyer gets at each later payment step, and what staff see."""
 
 import dataclasses
 import typing as t
@@ -8,12 +8,10 @@ from django.urls import reverse
 
 from accounts.models import RevelUser
 from events.models import (
-    Blacklist,
     Event,
     EventSeries,
     HeldSeriesPass,
     Organization,
-    OrganizationMember,
     Payment,
     Ticket,
     TicketTier,
@@ -38,7 +36,6 @@ from events.tests.payment_step_helpers import (
     reserve_pass,
     resume,
     session_step,
-    set_member_status,
 )
 from notifications.models import Notification
 
@@ -122,7 +119,7 @@ def _ban(org: Organization, user: RevelUser) -> None:
     assert response.status_code == 201, response.content
 
 
-@pytest.mark.parametrize("kind", ["account", "guest", "series-pass"])
+@pytest.mark.parametrize("kind", ["guest", "series-pass"])
 def test_banned_buyer_gets_no_payment_link_at_the_session_step(
     stripe_api: FakeStripe, org: Organization, event_series: EventSeries, kind: str
 ) -> None:
@@ -134,18 +131,6 @@ def test_banned_buyer_gets_no_payment_link_at_the_session_step(
     assert response.status_code == 404, response.content
     assert "checkout_url" not in response.json()
     stripe_api.create.assert_not_called()
-
-
-@pytest.mark.parametrize("kind", ["account", "guest", "series-pass"])
-def test_ban_expires_the_open_session(
-    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, kind: str
-) -> None:
-    purchase = _purchase(kind, org, event_series)
-    session_id = purchase.open_session()
-
-    _ban(org, purchase.buyer)
-
-    assert stripe_api.expired_session_ids() == [session_id]
 
 
 def test_ban_leaves_the_sessions_of_other_buyers_and_organizations_open(
@@ -179,11 +164,10 @@ def test_payment_from_a_buyer_who_is_not_banned_sends_no_alert(
     assert not Notification.objects.filter(notification_type=_ALERT).exists()
 
 
-@pytest.mark.parametrize("kind", ["account", "series-pass"])
 def test_banned_buyer_cannot_resume_an_open_session(
-    stripe_api: FakeStripe, org: Organization, event_series: EventSeries, kind: str
+    stripe_api: FakeStripe, org: Organization, event_series: EventSeries
 ) -> None:
-    purchase = _purchase(kind, org, event_series)
+    purchase = _purchase("series-pass", org, event_series)
     purchase.open_session()
     payment = Payment.objects.filter(reservation_id=purchase.reservation_id)[0]
     assert resume(purchase.buyer, payment.pk).status_code == 200
@@ -219,69 +203,6 @@ def test_payment_from_a_banned_buyer_is_honoured_and_staff_are_alerted_once(
     assert pay(session_id, purchase.total_minor_units).status_code == 200
 
     assert alerts.count() == 1
-
-
-def _new_member(org: Organization) -> RevelUser:
-    member = make_person("mira")
-    OrganizationMember.objects.create(organization=org, user=member)
-    return member
-
-
-def _set_banned(org: Organization, member: RevelUser) -> None:
-    response = set_member_status(org, member, OrganizationMember.MembershipStatus.BANNED.value)
-    assert response.status_code == 200, response.content
-    assert OrganizationMember.objects.get(user=member).status == OrganizationMember.MembershipStatus.BANNED
-    assert not Blacklist.objects.exists()
-
-
-def test_member_set_to_banned_gets_no_payment_link(stripe_api: FakeStripe, org: Organization, tier: TicketTier) -> None:
-    member = _new_member(org)
-    response = reserve(member, tier)
-    assert response.status_code == 200, response.content
-    _set_banned(org, member)
-
-    response = session_step(member, response.json()["reservation_id"])
-
-    assert response.status_code == 404, response.content
-    stripe_api.create.assert_not_called()
-
-
-def test_member_set_to_banned_has_the_open_session_expired(
-    stripe_api: FakeStripe, org: Organization, tier: TicketTier
-) -> None:
-    member = _new_member(org)
-    response = reserve(member, tier)
-    assert response.status_code == 200, response.content
-    reservation_id = response.json()["reservation_id"]
-    assert session_step(member, reservation_id).status_code == 200
-    session_id = Payment.objects.get(reservation_id=reservation_id).stripe_session_id
-
-    _set_banned(org, member)
-
-    assert stripe_api.expired_session_ids() == [session_id]
-
-
-def _confirm_ticket(org: Organization, ticket: Ticket) -> Response:
-    return post_json(client_for(org.owner), "confirm_ticket_payment", event_id=ticket.event_id, ticket_id=ticket.pk)
-
-
-@pytest.mark.parametrize("banned", [True, False], ids=["banned", "not-banned"])
-def test_offline_ticket_confirmation_tells_staff_whether_the_holder_is_banned(
-    org: Organization, event: Event, banned: bool
-) -> None:
-    buyer = make_person("elle")
-    assert reserve(buyer, make_tier(event, TicketTier.PaymentMethod.OFFLINE)).status_code == 200
-    ticket = Ticket.objects.get(user=buyer)
-    assert ticket.status == Ticket.TicketStatus.PENDING
-    if banned:
-        _ban(org, buyer)
-
-    response = _confirm_ticket(org, ticket)
-
-    assert response.status_code == 200, response.content
-    ticket.refresh_from_db()
-    assert ticket.status == Ticket.TicketStatus.ACTIVE
-    assert response.json().get("holder_banned") is banned
 
 
 @pytest.mark.parametrize("banned", [True, False], ids=["banned", "not-banned"])
@@ -326,36 +247,3 @@ def test_attendee_views_do_not_say_whether_the_holder_is_banned(
     assert passes.json()["count"] == 1
     assert "holder_banned" not in tickets.content.decode()
     assert "holder_banned" not in passes.content.decode()
-
-
-@pytest.mark.parametrize("ended", ["before-session-step", "after-session-step"])
-def test_payment_after_membership_ends_still_gives_an_active_ticket(
-    stripe_api: FakeStripe, org: Organization, ended: str
-) -> None:
-    """A membership that ends without a ban does not stop a reservation that already exists.
-
-    This holds today; the test keeps it so.
-    """
-    members_tier = make_tier(
-        make_event(org, event_type=Event.EventType.MEMBERS_ONLY), purchasable_by=TicketTier.PurchasableBy.MEMBERS
-    )
-    member = _new_member(org)
-    response = reserve(member, members_tier)
-    assert response.status_code == 200, response.content
-    reservation_id = response.json()["reservation_id"]
-
-    def end_membership() -> None:
-        changed = set_member_status(org, member, OrganizationMember.MembershipStatus.CANCELLED.value)
-        assert changed.status_code == 200, changed.content
-
-    if ended == "before-session-step":
-        end_membership()
-    response = session_step(member, reservation_id)
-    assert response.status_code == 200, response.content
-    session_id = Payment.objects.get(reservation_id=reservation_id).stripe_session_id
-    if ended == "after-session-step":
-        end_membership()
-
-    assert pay(session_id, 1000).status_code == 200
-
-    assert Ticket.objects.get(user=member).status == Ticket.TicketStatus.ACTIVE

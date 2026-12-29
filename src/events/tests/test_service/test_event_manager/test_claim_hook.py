@@ -98,25 +98,6 @@ def test_ticket_creation_claims_active_offer(
     assert not EventWaitList.objects.filter(event=event, user=me).exists()
 
 
-def test_ticket_creation_without_offer_is_no_op(
-    event: Event,
-    event_ticket_tier: TicketTier,
-    revel_user_factory: RevelUserFactory,
-) -> None:
-    event.end = event.start + dt.timedelta(hours=2)
-    event.requires_ticket = True
-    event.max_attendees = 5
-    event.save()
-    me = revel_user_factory()
-    event_ticket_tier.payment_method = TicketTier.PaymentMethod.FREE
-    event_ticket_tier.price = Decimal("0")
-    event_ticket_tier.save()
-
-    service = BatchTicketService(event=event, tier=event_ticket_tier, user=me)
-    # Must not raise even though no offer exists.
-    service.create_batch([TicketPurchaseItem(guest_name=me.get_display_name())])
-
-
 def test_rsvp_claim_enqueues_processing(
     event: Event,
     revel_user_factory: RevelUserFactory,

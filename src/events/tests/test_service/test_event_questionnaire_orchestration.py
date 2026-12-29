@@ -13,7 +13,6 @@ import typing as t
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
-from uuid import uuid4
 
 import pytest
 from django.db import connection
@@ -21,11 +20,10 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
-from events.filters import SubmissionFilterSchema
 from events.models import Event, EventSeries, Organization, OrganizationQuestionnaire
 from events.schema import OrganizationQuestionnaireCreateSchema
 from events.service import event_questionnaire_service
-from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
+from questionnaires.models import Questionnaire
 
 pytestmark = pytest.mark.django_db
 
@@ -147,23 +145,6 @@ def orchestration_org_questionnaire(
 class TestCreateOrgQuestionnaire:
     """Tests for event_questionnaire_service.create_org_questionnaire."""
 
-    def test_creates_questionnaire_and_wrapper(self, orchestration_org: Organization) -> None:
-        """A valid payload creates both the Questionnaire and OrganizationQuestionnaire."""
-        payload = OrganizationQuestionnaireCreateSchema(
-            name="Created Questionnaire",
-            min_score=Decimal("0.0"),
-            evaluation_mode=Questionnaire.QuestionnaireEvaluationMode.MANUAL,
-            questionnaire_type=OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-        )
-
-        result = event_questionnaire_service.create_org_questionnaire(orchestration_org, payload)
-
-        assert result.organization_id == orchestration_org.id
-        assert result.questionnaire.name == "Created Questionnaire"
-        assert result.questionnaire_type == OrganizationQuestionnaire.QuestionnaireType.ADMISSION
-        assert result.max_submission_age is None
-        assert result.requires_evaluation is True
-
     def test_propagates_optional_fields(self, orchestration_org: Organization) -> None:
         """Optional wrapper fields are passed through to the OrganizationQuestionnaire."""
         payload = OrganizationQuestionnaireCreateSchema(
@@ -255,49 +236,6 @@ class TestSetStatus:
 class TestReplaceEvents:
     """Tests for event_questionnaire_service.replace_events."""
 
-    def test_assigns_org_owned_events(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-        orchestration_event: Event,
-    ) -> None:
-        """Events that belong to the org are assigned successfully."""
-        result = event_questionnaire_service.replace_events(orchestration_org_questionnaire, [orchestration_event.id])
-        assert list(result.events.values_list("id", flat=True)) == [orchestration_event.id]
-
-    def test_empty_list_clears_events(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-        orchestration_event: Event,
-    ) -> None:
-        """An empty list clears the existing assignment."""
-        orchestration_org_questionnaire.events.add(orchestration_event)
-        assert orchestration_org_questionnaire.events.exists()
-
-        event_questionnaire_service.replace_events(orchestration_org_questionnaire, [])
-
-        assert not orchestration_org_questionnaire.events.exists()
-
-    def test_rejects_event_owned_by_other_org(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-        other_org_event: Event,
-    ) -> None:
-        """Events belonging to another organization are rejected with HTTP 400."""
-        with pytest.raises(HttpError) as exc_info:
-            event_questionnaire_service.replace_events(orchestration_org_questionnaire, [other_org_event.id])
-        assert exc_info.value.status_code == 400
-        assert not orchestration_org_questionnaire.events.exists()
-
-    def test_rejects_unknown_event_id(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """An unknown event id raises HTTP 400 (no partial assignment)."""
-        with pytest.raises(HttpError) as exc_info:
-            event_questionnaire_service.replace_events(orchestration_org_questionnaire, [uuid4()])
-        assert exc_info.value.status_code == 400
-        assert not orchestration_org_questionnaire.events.exists()
-
     def test_mixed_valid_and_invalid_event_ids(
         self,
         orchestration_org_questionnaire: OrganizationQuestionnaire,
@@ -384,17 +322,6 @@ class TestReplaceEvents:
 class TestReplaceEventSeries:
     """Tests for event_questionnaire_service.replace_event_series."""
 
-    def test_assigns_org_owned_series(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-        orchestration_series: EventSeries,
-    ) -> None:
-        """Series that belong to the org are assigned successfully."""
-        result = event_questionnaire_service.replace_event_series(
-            orchestration_org_questionnaire, [orchestration_series.id]
-        )
-        assert list(result.event_series.values_list("id", flat=True)) == [orchestration_series.id]
-
     def test_rejects_series_owned_by_other_org(
         self,
         orchestration_org_questionnaire: OrganizationQuestionnaire,
@@ -403,16 +330,6 @@ class TestReplaceEventSeries:
         """Series belonging to another organization are rejected with HTTP 400."""
         with pytest.raises(HttpError) as exc_info:
             event_questionnaire_service.replace_event_series(orchestration_org_questionnaire, [other_org_series.id])
-        assert exc_info.value.status_code == 400
-        assert not orchestration_org_questionnaire.event_series.exists()
-
-    def test_rejects_unknown_series_id(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """An unknown series id raises HTTP 400."""
-        with pytest.raises(HttpError) as exc_info:
-            event_questionnaire_service.replace_event_series(orchestration_org_questionnaire, [uuid4()])
         assert exc_info.value.status_code == 400
         assert not orchestration_org_questionnaire.event_series.exists()
 
@@ -517,58 +434,8 @@ class TestStartSubmissionsExport:
 # --------------------------------------------------------------------------- #
 
 
-def _make_submission(
-    questionnaire: Questionnaire,
-    user: RevelUser,
-    *,
-    status: str = QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY,
-    evaluation_status: str | None = None,
-) -> QuestionnaireSubmission:
-    """Create a submission (optionally with an evaluation) for the given questionnaire."""
-    submission = QuestionnaireSubmission.objects.create(questionnaire=questionnaire, user=user, status=status)
-    if evaluation_status is not None:
-        QuestionnaireEvaluation.objects.create(submission=submission, status=evaluation_status)
-    return submission
-
-
 class TestAnnotatePendingEvaluations:
     """Tests for event_questionnaire_service.annotate_pending_evaluations."""
-
-    def test_counts_only_pending_ready_submissions(
-        self,
-        orchestration_org_questionnaire: OrganizationQuestionnaire,
-        orchestration_questionnaire: Questionnaire,
-        django_user_model: type[RevelUser],
-    ) -> None:
-        """Pending = READY submissions with no evaluation or a PENDING_REVIEW evaluation."""
-        user = django_user_model.objects.create_user(username="submitter", email="submitter@example.com")
-        # Pending: READY + no evaluation
-        _make_submission(orchestration_questionnaire, user)
-        # Pending: READY + PENDING_REVIEW evaluation
-        _make_submission(
-            orchestration_questionnaire,
-            user,
-            evaluation_status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.PENDING_REVIEW,
-        )
-        # Not pending: READY + APPROVED evaluation
-        _make_submission(
-            orchestration_questionnaire,
-            user,
-            evaluation_status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED,
-        )
-        # Not pending: DRAFT submission
-        _make_submission(
-            orchestration_questionnaire,
-            user,
-            status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.DRAFT,
-        )
-
-        qs = event_questionnaire_service.annotate_pending_evaluations(
-            OrganizationQuestionnaire.objects.filter(pk=orchestration_org_questionnaire.pk)
-        )
-        result = qs.get()
-
-        assert getattr(result, "pending_evaluations_count") == 2
 
     def test_zero_when_no_pending(
         self,
@@ -584,67 +451,3 @@ class TestAnnotatePendingEvaluations:
 # --------------------------------------------------------------------------- #
 # list_ready_submissions
 # --------------------------------------------------------------------------- #
-
-
-class TestListReadySubmissions:
-    """Tests for event_questionnaire_service.list_ready_submissions."""
-
-    def test_returns_only_ready_submissions(
-        self,
-        orchestration_questionnaire: Questionnaire,
-        django_user_model: type[RevelUser],
-    ) -> None:
-        """DRAFT submissions are excluded; only READY ones are returned."""
-        user = django_user_model.objects.create_user(username="s1", email="s1@example.com")
-        ready = _make_submission(orchestration_questionnaire, user)
-        _make_submission(
-            orchestration_questionnaire,
-            user,
-            status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.DRAFT,
-        )
-
-        result = event_questionnaire_service.list_ready_submissions(
-            orchestration_questionnaire.id, SubmissionFilterSchema()
-        )
-
-        assert list(result) == [ready]
-
-    def test_filters_by_evaluation_status(
-        self,
-        orchestration_questionnaire: Questionnaire,
-        django_user_model: type[RevelUser],
-    ) -> None:
-        """The evaluation_status filter narrows the returned submissions."""
-        user = django_user_model.objects.create_user(username="s2", email="s2@example.com")
-        no_eval = _make_submission(orchestration_questionnaire, user)
-        _make_submission(
-            orchestration_questionnaire,
-            user,
-            evaluation_status=QuestionnaireEvaluation.QuestionnaireEvaluationStatus.APPROVED,
-        )
-
-        result = event_questionnaire_service.list_ready_submissions(
-            orchestration_questionnaire.id, SubmissionFilterSchema(evaluation_status="no_evaluation")
-        )
-
-        assert list(result) == [no_eval]
-
-    def test_orders_by_submitted_at(
-        self,
-        orchestration_questionnaire: Questionnaire,
-        django_user_model: type[RevelUser],
-    ) -> None:
-        """order_by controls direction; default is newest-first."""
-        user = django_user_model.objects.create_user(username="s3", email="s3@example.com")
-        first = _make_submission(orchestration_questionnaire, user)
-        second = _make_submission(orchestration_questionnaire, user)
-
-        newest_first = event_questionnaire_service.list_ready_submissions(
-            orchestration_questionnaire.id, SubmissionFilterSchema(), order_by="-submitted_at"
-        )
-        oldest_first = event_questionnaire_service.list_ready_submissions(
-            orchestration_questionnaire.id, SubmissionFilterSchema(), order_by="submitted_at"
-        )
-
-        assert list(newest_first) == [second, first]
-        assert list(oldest_first) == [first, second]

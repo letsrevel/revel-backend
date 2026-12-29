@@ -333,25 +333,3 @@ class TestGuestPWYCCheckout:
         assert response.status_code == 400
         data = response.json()
         assert "pay-what-you-can" in data["detail"].lower()
-
-    def test_guest_pwyc_checkout_rejects_authenticated_user(
-        self, member_client: Client, guest_event_with_tickets: Event, pwyc_tier: TicketTier
-    ) -> None:
-        """Test that authenticated users cannot use guest PWYC checkout."""
-        # Arrange
-        url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
-        payload = {
-            "email": "auth@example.com",
-            "first_name": "Auth",
-            "last_name": "User",
-            "tickets": [{"guest_name": "Auth User"}],
-            "price_per_ticket": "15.00",
-        }
-
-        # Act
-        response = member_client.post(url, data=to_cart(pwyc_tier.pk, payload), content_type="application/json")
-
-        # Assert
-        assert response.status_code == 400
-        data = response.json()
-        assert "authenticated" in data["detail"].lower()

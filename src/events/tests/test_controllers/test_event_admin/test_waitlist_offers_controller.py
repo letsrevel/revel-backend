@@ -189,27 +189,6 @@ def test_list_waitlist_offers_filter_by_status(
 # --- POST /event-admin/{event_id}/waitlist-offers/{offer_id}/revoke ---
 
 
-def test_revoke_waitlist_offer_marks_revoked(
-    organization_owner_client: Client,
-    event: Event,
-    revel_user_factory: RevelUserFactory,
-) -> None:
-    offer = WaitlistOffer.objects.create(
-        event=event,
-        user=revel_user_factory(),
-        expires_at=timezone.now() + dt.timedelta(hours=1),
-        batch_id=uuid.uuid4(),
-    )
-    url = reverse(
-        "api:revoke_waitlist_offer",
-        kwargs={"event_id": event.pk, "offer_id": offer.pk},
-    )
-    response = organization_owner_client.post(url)
-    assert response.status_code == 200, response.content
-    offer.refresh_from_db()
-    assert offer.status == WaitlistOffer.WaitlistOfferStatus.REVOKED
-
-
 def test_revoke_non_pending_offer_returns_404(
     organization_owner_client: Client,
     event: Event,

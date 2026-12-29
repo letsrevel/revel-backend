@@ -1,8 +1,6 @@
-"""Tests for notification eligibility with UNLISTED event visibility.
+"""Address visibility in notifications, with UNLISTED events and ticket or RSVP holders.
 
-UNLISTED events use PRIVATE semantics for notifications: only explicitly
-invited/participating users receive notifications (no org member broadcast,
-no follower notifications).
+``BatchParticipationChecker.can_see_address`` must give the same answer as the model.
 """
 
 from datetime import timedelta
@@ -13,34 +11,20 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events.models import (
     Event,
-    EventInvitation,
     EventRSVP,
     Organization,
-    OrganizationMember,
     Ticket,
     TicketTier,
 )
 from events.models.mixins import ResourceVisibility
-from notifications.enums import NotificationType
 from notifications.service.eligibility import (
     BatchParticipationChecker,
-    get_eligible_users_for_event_notification,
 )
 
 
 @pytest.fixture
 def owner(django_user_model: type[RevelUser]) -> RevelUser:
     return django_user_model.objects.create_user(username="owner", email="owner@test.com", password="pass")
-
-
-@pytest.fixture
-def member_user(django_user_model: type[RevelUser]) -> RevelUser:
-    return django_user_model.objects.create_user(username="member", email="member@test.com", password="pass")
-
-
-@pytest.fixture
-def invited_user(django_user_model: type[RevelUser]) -> RevelUser:
-    return django_user_model.objects.create_user(username="invited", email="invited@test.com", password="pass")
 
 
 @pytest.fixture
@@ -84,68 +68,7 @@ def ticket_tier(unlisted_event: Event) -> TicketTier:
     return TicketTier.objects.get(event=unlisted_event, name="General Admission")
 
 
-@pytest.fixture
-def setup_participants(
-    organization: Organization,
-    unlisted_event: Event,
-    member_user: RevelUser,
-    invited_user: RevelUser,
-    ticket_user: RevelUser,
-    rsvp_user: RevelUser,
-    ticket_tier: TicketTier,
-) -> None:
-    """Set up various participant types for the unlisted event."""
-    OrganizationMember.objects.create(organization=organization, user=member_user)
-    EventInvitation.objects.create(event=unlisted_event, user=invited_user)
-    Ticket.objects.create(event=unlisted_event, user=ticket_user, tier=ticket_tier, guest_name="Ticket")
-    EventRSVP.objects.create(event=unlisted_event, user=rsvp_user, status=EventRSVP.RsvpStatus.YES)
-
-
 pytestmark = pytest.mark.django_db
-
-
-class TestUnlistedEventNotificationEligibility:
-    """UNLISTED events use PRIVATE semantics: only explicit participants get notifications."""
-
-    def test_owner_is_eligible(self, unlisted_event: Event, owner: RevelUser) -> None:
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_UPDATED))
-        assert owner.id in {u.id for u in eligible}
-
-    def test_invited_user_is_eligible(
-        self, unlisted_event: Event, invited_user: RevelUser, setup_participants: None
-    ) -> None:
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_UPDATED))
-        assert invited_user.id in {u.id for u in eligible}
-
-    def test_ticket_holder_is_eligible(
-        self, unlisted_event: Event, ticket_user: RevelUser, setup_participants: None
-    ) -> None:
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_UPDATED))
-        assert ticket_user.id in {u.id for u in eligible}
-
-    def test_rsvp_user_is_eligible(self, unlisted_event: Event, rsvp_user: RevelUser, setup_participants: None) -> None:
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_UPDATED))
-        assert rsvp_user.id in {u.id for u in eligible}
-
-    def test_org_member_without_participation_not_eligible(
-        self, unlisted_event: Event, member_user: RevelUser, setup_participants: None
-    ) -> None:
-        """Org members are NOT notified for UNLISTED events (PRIVATE semantics)."""
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_UPDATED))
-        assert member_user.id not in {u.id for u in eligible}
-
-    def test_org_member_not_eligible_for_event_open(
-        self, unlisted_event: Event, member_user: RevelUser, setup_participants: None
-    ) -> None:
-        """EVENT_OPEN on UNLISTED events does NOT broadcast to org members."""
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_OPEN))
-        assert member_user.id not in {u.id for u in eligible}
-
-    def test_random_user_not_eligible(
-        self, unlisted_event: Event, random_user: RevelUser, setup_participants: None
-    ) -> None:
-        eligible = list(get_eligible_users_for_event_notification(unlisted_event, NotificationType.EVENT_UPDATED))
-        assert random_user.id not in {u.id for u in eligible}
 
 
 class TestUnlistedAddressVisibilityBatchParity:

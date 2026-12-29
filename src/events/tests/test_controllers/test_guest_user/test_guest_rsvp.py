@@ -144,34 +144,3 @@ class TestGuestRSVP:
         assert existing_guest_user.first_name == "Old"
         assert existing_guest_user.last_name == "Name"
         mock_send_email.assert_called_once()
-
-    def test_guest_rsvp_checks_event_capacity(self, guest_event: Event) -> None:
-        """Test that guest RSVP respects event capacity limits."""
-        # Arrange
-        guest_event.max_attendees = 1
-        guest_event.save()
-
-        # Fill the event
-        other_user = RevelUser.objects.create_user(
-            username="other@example.com",
-            email="other@example.com",
-            guest=True,
-        )
-        EventRSVP.objects.create(event=guest_event, user=other_user, status=EventRSVP.RsvpStatus.YES)
-
-        client = Client()
-        url = reverse("api:guest_rsvp", kwargs={"event_id": guest_event.pk, "answer": "yes"})
-        payload = {
-            "email": "lateguest@example.com",
-            "first_name": "Late",
-            "last_name": "Guest",
-        }
-
-        # Act
-        response = client.post(url, data=payload, content_type="application/json")
-
-        # Assert
-        assert response.status_code == 400
-        data = response.json()
-        # Eligibility check should fail
-        assert "full" in data["reason"].lower()

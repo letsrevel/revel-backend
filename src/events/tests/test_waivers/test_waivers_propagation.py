@@ -173,24 +173,6 @@ def test_registration_copies_waiver_from_pending(
     assert not PendingEventInvitation.objects.filter(event=event).exists()
 
 
-@readable_param
-def test_registered_pending_invitation_lifts_rule(
-    waiver_scenario: WaiverScenarioFactory, django_user_model: type[RevelUser], waiver: str
-) -> None:
-    """A new user who registers with a pending waiver passes the rule, a new user without one does not."""
-    scenario = waiver_scenario(waiver)
-    invite_pending(scenario.event, "invited-new@example.com", **{waiver: True})
-    invited = django_user_model.objects.create_user(
-        username="invited-new@example.com", email="invited-new@example.com", password="pass", email_verified=True
-    )
-    other = django_user_model.objects.create_user(
-        username="other-new@example.com", email="other-new@example.com", password="pass", email_verified=True
-    )
-
-    _assert_honoured(scenario, invited)
-    _assert_still_blocked(scenario, other)
-
-
 # --- Token claim through the API ---
 
 

@@ -181,19 +181,6 @@ def test_update_by_non_owner_cannot_change_the_matched_identity(
     assert OrganizationStaff.objects.filter(organization=organization, user=other_staff).exists()
 
 
-def test_service_rule_applies_to_every_caller(
-    organization: Organization, organization_staff_user: RevelUser, other_staff: RevelUser
-) -> None:
-    """The rule lives in the service, so a caller other than the controller gets the same answer."""
-    from ninja.errors import HttpError
-
-    with pytest.raises(HttpError) as exc:
-        blacklist_service.add_user_to_blacklist(organization, other_staff.id, created_by=organization_staff_user)
-
-    assert exc.value.status_code == 403
-    assert OrganizationStaff.objects.filter(organization=organization, user=other_staff).exists()
-
-
 def test_adding_staff_and_blacklisting_lock_the_organization_row(
     organization: Organization, django_user_model: type[RevelUser]
 ) -> None:

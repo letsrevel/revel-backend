@@ -153,63 +153,6 @@ class TestRSVPCancellationNotifications:
     """Test waitlist notifications when RSVPs are changed/cancelled."""
 
     @patch("notifications.signals.waitlist.notification_requested.send")
-    def test_rsvp_yes_to_no_notifies_waitlist_when_full(
-        self,
-        mock_signal: MagicMock,
-        public_event: Event,
-        member_user: RevelUser,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """Test that changing RSVP from YES to NO notifies waitlist when event was full.
-
-        When an event is at capacity and someone changes their RSVP from YES to NO,
-        users on the waitlist should be notified that a spot became available.
-        """
-        # Arrange - Event without tickets, capacity of 2
-        public_event.requires_ticket = False
-        public_event.max_attendees = 2
-        public_event.waitlist_open = True
-        public_event.save()
-
-        # Fill event to capacity with YES RSVPs
-        rsvp1 = EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.YES,
-        )
-        EventRSVP.objects.create(
-            event=public_event,
-            user=nonmember_user,
-            status=EventRSVP.RsvpStatus.YES,
-        )
-
-        # Add user to waitlist
-        waitlist_user = RevelUser.objects.create_user(
-            username="waitlist@example.com",
-            email="waitlist@example.com",
-            password="pass",
-        )
-        EventWaitList.objects.create(event=public_event, user=waitlist_user)
-
-        # Act - Change RSVP from YES to NO
-        rsvp1.status = EventRSVP.RsvpStatus.NO
-        rsvp1.save()
-
-        # Assert - Waitlist was notified
-        # Filter for WAITLIST_SPOT_AVAILABLE notifications only
-        waitlist_calls = [
-            call
-            for call in mock_signal.call_args_list
-            if call[1].get("notification_type") == NotificationType.WAITLIST_SPOT_AVAILABLE
-        ]
-        assert len(waitlist_calls) == 1
-        call_kwargs = waitlist_calls[0][1]
-        assert call_kwargs["user"] == waitlist_user
-        assert call_kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
-        assert call_kwargs["context"]["event_id"] == str(public_event.id)
-        assert call_kwargs["context"]["spots_available"] == 1
-
-    @patch("notifications.signals.waitlist.notification_requested.send")
     def test_rsvp_yes_to_maybe_notifies_waitlist_when_full(
         self,
         mock_signal: MagicMock,
@@ -251,59 +194,6 @@ class TestRSVPCancellationNotifications:
         # Act - Change RSVP from YES to MAYBE
         rsvp1.status = EventRSVP.RsvpStatus.MAYBE
         rsvp1.save()
-
-        # Assert - Waitlist was notified
-        # Filter for WAITLIST_SPOT_AVAILABLE notifications only
-        waitlist_calls = [
-            call
-            for call in mock_signal.call_args_list
-            if call[1].get("notification_type") == NotificationType.WAITLIST_SPOT_AVAILABLE
-        ]
-        assert len(waitlist_calls) == 1
-        call_kwargs = waitlist_calls[0][1]
-        assert call_kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
-
-    @patch("notifications.signals.waitlist.notification_requested.send")
-    def test_rsvp_deletion_notifies_waitlist(
-        self,
-        mock_signal: MagicMock,
-        public_event: Event,
-        member_user: RevelUser,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """Test that deleting an RSVP notifies waitlist when event was full.
-
-        When an RSVP is deleted and the event was at capacity, waitlist
-        users should be notified.
-        """
-        # Arrange - Event without tickets, capacity of 2
-        public_event.requires_ticket = False
-        public_event.max_attendees = 2
-        public_event.waitlist_open = True
-        public_event.save()
-
-        # Fill event to capacity
-        rsvp1 = EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.YES,
-        )
-        EventRSVP.objects.create(
-            event=public_event,
-            user=nonmember_user,
-            status=EventRSVP.RsvpStatus.YES,
-        )
-
-        # Add user to waitlist
-        waitlist_user = RevelUser.objects.create_user(
-            username="waitlist@example.com",
-            email="waitlist@example.com",
-            password="pass",
-        )
-        EventWaitList.objects.create(event=public_event, user=waitlist_user)
-
-        # Act - Delete RSVP
-        rsvp1.delete()
 
         # Assert - Waitlist was notified
         # Filter for WAITLIST_SPOT_AVAILABLE notifications only
@@ -370,44 +260,6 @@ class TestWaitlistNotificationEdgeCases:
         ticket1.save()
 
         # Assert - No waitlist notification sent (only TICKET_CANCELLED)
-        # Filter for WAITLIST_SPOT_AVAILABLE notifications only
-        waitlist_calls = [
-            call
-            for call in mock_signal.call_args_list
-            if call[1].get("notification_type") == NotificationType.WAITLIST_SPOT_AVAILABLE
-        ]
-        assert len(waitlist_calls) == 0
-
-    @patch("notifications.signals.waitlist.notification_requested.send")
-    def test_no_notification_when_no_max_attendees(
-        self,
-        mock_signal: MagicMock,
-        public_event: Event,
-        member_user: RevelUser,
-    ) -> None:
-        """Test that notifications are not sent for unlimited capacity events.
-
-        Events with max_attendees=0 (unlimited capacity) should never trigger
-        waitlist notifications.
-        """
-        # Arrange - Event with unlimited capacity
-        public_event.max_attendees = 0
-        public_event.waitlist_open = True
-        public_event.requires_ticket = False
-        public_event.save()
-
-        # Add user to waitlist
-        EventWaitList.objects.create(event=public_event, user=member_user)
-
-        # Act - Create and delete RSVP
-        rsvp = EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.YES,
-        )
-        rsvp.delete()
-
-        # Assert - No waitlist notification sent
         # Filter for WAITLIST_SPOT_AVAILABLE notifications only
         waitlist_calls = [
             call

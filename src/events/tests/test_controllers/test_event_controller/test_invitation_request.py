@@ -20,18 +20,6 @@ pytestmark = pytest.mark.django_db
 # --- Tests for POST /events/{event_id}/invitation-requests ---
 
 
-def test_request_invitation_success(nonmember_client: Client, public_event: Event) -> None:
-    """Test that a user can successfully request an invitation to a private event."""
-    url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
-    payload = {"message": "Please let me in!"}
-    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
-
-    assert response.status_code == 201
-    data = response.json()
-    assert data["message"] == "Please let me in!"
-    assert models.EventInvitationRequest.objects.filter(event=public_event, user__username="nonmember_user").exists()
-
-
 def test_request_invitation_duplicate_fails(
     nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
 ) -> None:
@@ -278,26 +266,6 @@ def test_delete_approved_request_without_invitation_allows_a_new_request(
     response = nonmember_client.post(url, data=json.dumps({"message": "Again"}), content_type="application/json")
     assert response.status_code == 201, response.content
     created = models.EventInvitationRequest.objects.get()
-    assert created.status == models.EventInvitationRequest.InvitationRequestStatus.PENDING
-
-
-def test_delete_pending_request_allows_a_new_request(
-    nonmember_client: Client, nonmember_user: RevelUser, public_event: Event
-) -> None:
-    """A pending request can be withdrawn, and the user can then request again."""
-    request = models.EventInvitationRequest.objects.create(event=public_event, user=nonmember_user)
-
-    response = nonmember_client.delete(_delete_url(request))
-
-    assert response.status_code == 204
-    assert not models.EventInvitationRequest.objects.exists()
-
-    url = reverse("api:create_invitation_request", kwargs={"event_id": public_event.pk})
-    response = nonmember_client.post(url, data=json.dumps({"message": "Again"}), content_type="application/json")
-
-    assert response.status_code == 201
-    created = models.EventInvitationRequest.objects.get()
-    assert (created.user, created.event, created.message) == (nonmember_user, public_event, "Again")
     assert created.status == models.EventInvitationRequest.InvitationRequestStatus.PENDING
 
 

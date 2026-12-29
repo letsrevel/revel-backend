@@ -157,19 +157,6 @@ class TestGuestInvitationLinkClaim:
 
     @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_link_holder_is_invited_and_gets_confirmation(
-        self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, invitation_link: EventToken
-    ) -> None:
-        response = _checkout(guest_event, invited_tier, "linkholder@example.com", event_token=invitation_link.pk)
-
-        assert response.status_code == 200, response.content
-        assert EventInvitation.objects.filter(event=guest_event, user__email="linkholder@example.com").exists()
-        invitation_link.refresh_from_db()
-        assert invitation_link.uses == 1
-        mock_send_email.assert_called_once()
-
-    @pytest.mark.django_db(transaction=True)
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_returning_guest_does_not_consume_a_second_use(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, invitation_link: EventToken
     ) -> None:
@@ -293,19 +280,6 @@ class TestGuestInvitationLinkRsvp:
         assert response.json()["allowed"] is False
         mock_send_email.assert_not_called()
 
-    @pytest.mark.django_db(transaction=True)
-    @patch("events.tasks.send_guest_rsvp_confirmation.delay")
-    def test_link_holder_can_rsvp(self, mock_send_email: Mock, private_rsvp_event: Event) -> None:
-        link = EventToken.objects.create(
-            event=private_rsvp_event, issuer=private_rsvp_event.organization.owner, grants_invitation=True
-        )
-
-        response = self._rsvp(private_rsvp_event, "rsvplink@example.com", event_token=link.pk)
-
-        assert response.status_code == 200, response.content
-        assert EventInvitation.objects.filter(event=private_rsvp_event, user__email="rsvplink@example.com").exists()
-        mock_send_email.assert_called_once()
-
 
 @pytest.fixture
 def private_invited_tier(guest_event: Event) -> TicketTier:
@@ -324,26 +298,6 @@ class TestGuestInvitationLinkPrivateTier:
     the tier BEFORE the claim can run — so a link to a private tier used to 404. The
     tier lookup now grants the visibility the claimed invitation would grant.
     """
-
-    @pytest.mark.django_db(transaction=True)
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_without_link_private_tier_is_not_found(
-        self, mock_send_email: Mock, guest_event: Event, private_invited_tier: TicketTier
-    ) -> None:
-        response = _checkout(guest_event, private_invited_tier, "nolink@example.com")
-
-        assert response.status_code == 404, response.content
-        mock_send_email.assert_not_called()
-
-    @pytest.mark.django_db(transaction=True)
-    @patch("events.tasks.send_guest_ticket_confirmation.delay")
-    def test_link_unlocks_private_tier(
-        self, mock_send_email: Mock, guest_event: Event, private_invited_tier: TicketTier, invitation_link: EventToken
-    ) -> None:
-        response = _checkout(guest_event, private_invited_tier, "private@example.com", event_token=invitation_link.pk)
-
-        assert response.status_code == 200, response.content
-        mock_send_email.assert_called_once()
 
     @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")

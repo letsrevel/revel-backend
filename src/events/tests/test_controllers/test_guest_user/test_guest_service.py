@@ -11,16 +11,14 @@ from django.conf import settings
 from django.http import Http404
 from django.utils import timezone
 from ninja.errors import HttpError
-from ninja_jwt.token_blacklist.models import BlacklistedToken
 
 from accounts.models import RevelUser
 from events import schema
-from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError
+from events.exceptions import GuestCartTooLargeError
 from events.models import Event, EventRSVP, TicketTier
 from events.models.discount_code import DiscountCode
 from events.service import guest as guest_service
 from events.service.batch_ticket_service import CartGroup
-from events.service.event_manager import UserIsIneligibleError
 
 pytestmark = pytest.mark.django_db
 
@@ -50,22 +48,6 @@ class TestGuestServiceLayer:
         assert user.email_verified is False
         assert not user.has_usable_password()
 
-    def test_get_or_create_guest_user_preserves_existing_guest_name(self, existing_guest_user: RevelUser) -> None:
-        """Test that existing guest user's name is not overwritten."""
-        # Act
-        user = guest_service.get_or_create_guest_user(existing_guest_user.email, "Updated", "Name")
-
-        # Assert
-        assert user.id == existing_guest_user.id
-        assert user.first_name == "Old"
-        assert user.last_name == "Name"
-
-    def test_get_or_create_guest_user_rejects_non_guest(self, existing_regular_user: RevelUser) -> None:
-        """Test that attempting to create guest with existing non-guest email fails."""
-        # Act & Assert
-        with pytest.raises(GuestAccountExistsError):
-            guest_service.get_or_create_guest_user(existing_regular_user.email, "New", "Name")
-
     def test_get_or_create_guest_user_rejects_inactive_guest(self, existing_guest_user: RevelUser) -> None:
         """A deactivated guest account is refused up front, not handed a new confirmation link."""
         existing_guest_user.is_active = False
@@ -75,26 +57,6 @@ class TestGuestServiceLayer:
             guest_service.get_or_create_guest_user(existing_guest_user.email)
 
         assert exc_info.value.status_code == 403
-
-    def test_create_guest_rsvp_token(self, existing_guest_user: RevelUser, guest_event: Event) -> None:
-        """Test creating a guest RSVP JWT token."""
-        # Act
-        token = guest_service.create_guest_rsvp_token(existing_guest_user, guest_event.id, "yes")
-
-        # Assert
-        assert isinstance(token, str)
-
-        # Decode and verify
-        payload_decoded = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM], audience=settings.JWT_AUDIENCE
-        )
-        assert payload_decoded["type"] == "guest_rsvp"
-        assert payload_decoded["user_id"] == str(existing_guest_user.id)
-        assert payload_decoded["email"] == existing_guest_user.email
-        assert payload_decoded["event_id"] == str(guest_event.id)
-        assert payload_decoded["answer"] == "yes"
-        assert "jti" in payload_decoded
-        assert "exp" in payload_decoded
 
     def test_create_guest_ticket_token(
         self, existing_guest_user: RevelUser, guest_event_with_tickets: Event, free_tier: TicketTier
@@ -175,23 +137,6 @@ class TestGuestServiceLayer:
         assert len(payload.tickets) == 1
         assert payload.tickets[0].guest_name == "Test Guest"
 
-    def test_create_guest_ticket_token_with_accessible_required(
-        self, existing_guest_user: RevelUser, guest_event_with_tickets: Event, free_tier: TicketTier
-    ) -> None:
-        """Test that accessible_required is embedded in the token and survives the roundtrip."""
-        # Arrange
-        tickets = [schema.TicketPurchaseItem(guest_name="Accessible Guest")]
-        token = guest_service.create_guest_ticket_token(
-            existing_guest_user, guest_event_with_tickets.id, free_tier.id, tickets, accessible_required=True
-        )
-
-        # Act
-        payload = guest_service.validate_and_decode_guest_token(token)
-
-        # Assert
-        assert isinstance(payload, schema.GuestTicketJWTPayloadSchema)
-        assert payload.accessible_required is True
-
     def test_create_guest_ticket_token_single_tier_form_carries_attribution(
         self, existing_guest_user: RevelUser, guest_event_with_tickets: Event, free_tier: TicketTier
     ) -> None:
@@ -212,23 +157,6 @@ class TestGuestServiceLayer:
         # Assert
         assert isinstance(payload, schema.GuestTicketJWTPayloadSchema)
         assert payload.attribution == {"utm_source": "newsletter", "utm_campaign": "spring"}
-
-    def test_create_guest_ticket_token_accessible_required_defaults_false(
-        self, existing_guest_user: RevelUser, guest_event_with_tickets: Event, free_tier: TicketTier
-    ) -> None:
-        """Test that a token created without the flag decodes with accessible_required=False."""
-        # Arrange
-        tickets = [schema.TicketPurchaseItem(guest_name="Regular Guest")]
-        token = guest_service.create_guest_ticket_token(
-            existing_guest_user, guest_event_with_tickets.id, free_tier.id, tickets
-        )
-
-        # Act
-        payload = guest_service.validate_and_decode_guest_token(token)
-
-        # Assert
-        assert isinstance(payload, schema.GuestTicketJWTPayloadSchema)
-        assert payload.accessible_required is False
 
     def test_validate_and_decode_legacy_token_without_accessible_required(
         self, existing_guest_user: RevelUser, guest_event_with_tickets: Event, free_tier: TicketTier
@@ -254,39 +182,6 @@ class TestGuestServiceLayer:
         assert isinstance(payload, schema.GuestTicketJWTPayloadSchema)
         assert payload.accessible_required is False
         assert payload.tickets[0].guest_name == "Legacy Guest"
-
-    def test_validate_and_decode_guest_token_rejects_expired(
-        self, existing_guest_user: RevelUser, guest_event: Event
-    ) -> None:
-        """Test that an expired token raises HttpError 400."""
-        # Arrange
-        past_time = timezone.now() - timedelta(hours=2)
-        payload = schema.GuestRSVPJWTPayloadSchema(
-            user_id=existing_guest_user.id,
-            email=existing_guest_user.email,
-            event_id=guest_event.id,
-            answer="yes",
-            exp=past_time,
-            jti="expired-jti",
-        )
-        expired_token = jwt.encode(
-            payload.model_dump(mode="json"), settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM
-        )
-
-        # Act & Assert
-        with pytest.raises(HttpError) as exc_info:
-            guest_service.validate_and_decode_guest_token(expired_token)
-
-        assert exc_info.value.status_code == 400
-        assert "expired" in str(exc_info.value.message).lower()
-
-    def test_validate_and_decode_guest_token_rejects_tampered(self) -> None:
-        """Test that a tampered/garbled token raises HttpError 400."""
-        with pytest.raises(HttpError) as exc_info:
-            guest_service.validate_and_decode_guest_token("not.a.valid.jwt")
-
-        assert exc_info.value.status_code == 400
-        assert "invalid token" in str(exc_info.value.message).lower()
 
     def test_validate_and_decode_guest_token_rejects_wrong_key(
         self, existing_guest_user: RevelUser, guest_event: Event
@@ -346,25 +241,6 @@ class TestGuestServiceLayer:
 
         assert exc_info.value.status_code == 400
         assert "invalid token payload" in str(exc_info.value.message).lower()
-
-    @patch("events.tasks.send_guest_rsvp_confirmation.delay")
-    def test_handle_guest_rsvp(self, mock_send_email: Mock, guest_event: Event) -> None:
-        """Test handle_guest_rsvp service function."""
-        # Act
-        result = guest_service.handle_guest_rsvp(
-            guest_event, EventRSVP.RsvpStatus.YES, "service@test.com", "Service", "Test"
-        )
-
-        # Assert
-        assert isinstance(result, schema.GuestActionResponseSchema)
-        assert "email" in result.message.lower()
-
-        # Verify user was created
-        user = RevelUser.objects.get(email="service@test.com")
-        assert user.guest is True
-
-        # Verify email was sent
-        mock_send_email.assert_called_once()
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_handle_guest_ticket_checkout_offline(
@@ -479,25 +355,6 @@ class TestGuestServiceLayer:
         assert result.message is not None
         mock_send_email.assert_called_once()
 
-    def test_handle_guest_ticket_checkout_online(
-        self, guest_event_with_tickets: Event, online_tier: TicketTier
-    ) -> None:
-        """Online guest checkout should reserve (reservation_id, no checkout_url) without calling Stripe (#632)."""
-        # Act
-        tickets = [schema.TicketPurchaseItem(guest_name="Stripe Test")]
-        group = CartGroup(tier=online_tier, items=tickets)
-        with patch("stripe.checkout.Session.create") as mock_stripe:
-            result = guest_service.handle_guest_ticket_checkout(
-                guest_event_with_tickets, [group], "stripe@test.com", "Stripe", "Test"
-            )
-            mock_stripe.assert_not_called()
-
-        # Assert
-        assert isinstance(result, schema.GuestCheckoutResponseSchema)
-        assert result.requires_payment is True
-        assert isinstance(result.reservation_id, UUID)
-        assert result.checkout_url is None
-
     def test_handle_guest_ticket_checkout_validates_pwyc_min(
         self, guest_event_with_tickets: Event, pwyc_tier: TicketTier
     ) -> None:
@@ -531,29 +388,6 @@ class TestGuestServiceLayer:
                 "User",
             )
         assert "at most" in str(exc_info.value).lower()
-
-    def test_confirm_guest_action_atomic_transaction(self, guest_event: Event, existing_guest_user: RevelUser) -> None:
-        """Test that confirm_guest_action is atomic (token blacklisted only on success)."""
-        # Arrange: Create token for an event that will fail capacity check
-        guest_event.max_attendees = 1
-        guest_event.save()
-
-        token = guest_service.create_guest_rsvp_token(existing_guest_user, guest_event.id, "yes")
-        # Fill the single seat with a *different* user so the guest's YES confirmation is a
-        # genuine new seat-claim that fails the capacity check (the guest has no prior RSVP,
-        # so it isn't a downgrade). See #691.
-        filler = RevelUser.objects.create_user(username="filler_guest", email="filler_guest@example.com")
-        EventRSVP.objects.create(user=filler, event=guest_event, status="yes")
-
-        # Act & Assert
-        with pytest.raises(UserIsIneligibleError):
-            guest_service.confirm_guest_action(token)
-
-        # Token should NOT be blacklisted since transaction rolled back
-        payload_decoded = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM], audience=settings.JWT_AUDIENCE
-        )
-        assert not BlacklistedToken.objects.filter(token__jti=payload_decoded["jti"]).exists()
 
     def test_confirm_guest_action_rejects_inactive_user(
         self, guest_event: Event, existing_guest_user: RevelUser

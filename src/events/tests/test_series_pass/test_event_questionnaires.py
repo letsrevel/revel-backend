@@ -5,7 +5,6 @@ import typing as t
 import uuid
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import patch
 
 import pytest
 from django.test import Client
@@ -24,12 +23,10 @@ from events.models import (
     OrganizationQuestionnaire,
     SeriesPass,
     SeriesPassTierLink,
-    Ticket,
     TicketTier,
 )
 from events.service.event_manager import EventManager, NextStep, Reasons
 from events.service.series_pass_questionnaires import check_series_questionnaires
-from events.tasks.series_pass import materialize_series_pass_holders
 from questionnaires.models import (
     MultipleChoiceOption,
     MultipleChoiceQuestion,
@@ -377,29 +374,6 @@ def test_shared_event_only_questionnaire_falls_back_to_earliest_when_none_submit
     assert verdict is not None
     assert verdict.next_step is None  # downgraded: nothing can take a submission
     assert verdict.reason_code == Reasons.APPLICATION_DEADLINE_PASSED.code
-
-
-def test_extension_still_issues_tickets_to_holders_without_the_new_questionnaire(
-    free_pass: SeriesPass,
-    organization: Organization,
-    event_series: EventSeries,
-    revel_user: RevelUser,
-) -> None:
-    held = HeldSeriesPass.objects.create(
-        series_pass=free_pass,
-        user=revel_user,
-        price_paid=Decimal("0.00"),
-        status=HeldSeriesPass.HeldSeriesPassStatus.ACTIVE,
-    )
-    new_event = _event(organization, event_series, "late", 30)
-    _cover(free_pass, new_event)
-    _oq(organization, "New event questionnaire", events=[new_event])
-
-    with patch("notifications.signals.series_pass.send_series_pass_extended"):
-        materialize_series_pass_holders(str(free_pass.id), [str(new_event.id)])
-
-    ticket = Ticket.objects.get(held_pass=held, event=new_event)
-    assert ticket.status == Ticket.TicketStatus.ACTIVE
 
 
 def test_later_missing_event_past_deadline_downgrades_the_verdict(

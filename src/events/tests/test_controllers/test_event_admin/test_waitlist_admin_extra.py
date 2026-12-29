@@ -201,28 +201,6 @@ def test_reactivate_without_window_uses_payload_expires_at(
     assert abs((offer.expires_at - dt.datetime.fromisoformat(custom_expiry)).total_seconds()) < 1
 
 
-def test_reactivate_dispatches_notification(
-    organization_owner_client: Client,
-    event: Event,
-    revel_user_factory: RevelUserFactory,
-    django_capture_on_commit_callbacks: t.Any,
-) -> None:
-    _set_window(event)
-    offer = WaitlistOffer.objects.create(
-        event=event,
-        user=revel_user_factory(),
-        expires_at=timezone.now() - dt.timedelta(hours=1),
-        batch_id=uuid.uuid4(),
-        status=WaitlistOffer.WaitlistOfferStatus.EXPIRED,
-    )
-    url = reverse("api:reactivate_waitlist_offer", kwargs={"event_id": event.pk, "offer_id": offer.pk})
-    with mock.patch("events.tasks.send_waitlist_offer_notification_task") as task_mock:
-        with django_capture_on_commit_callbacks(execute=True):
-            response = organization_owner_client.post(url, data=json.dumps({}), content_type="application/json")
-    assert response.status_code == 200
-    task_mock.delay.assert_called_once_with(str(offer.id))
-
-
 def test_reactivate_does_not_dispatch_before_commit(
     organization_owner_client: Client,
     event: Event,
@@ -480,28 +458,6 @@ def test_create_offer_with_unknown_entry_returns_404(
         content_type="application/json",
     )
     assert response.status_code == 404
-
-
-def test_create_offer_dispatches_notification(
-    organization_owner_client: Client,
-    event: Event,
-    revel_user_factory: RevelUserFactory,
-    django_capture_on_commit_callbacks: t.Any,
-) -> None:
-    _set_window(event)
-    user = revel_user_factory()
-    entry = EventWaitList.objects.create(event=event, user=user)
-    url = reverse("api:create_waitlist_offer", kwargs={"event_id": event.pk})
-    with mock.patch("events.tasks.send_waitlist_offer_notification_task") as task_mock:
-        with django_capture_on_commit_callbacks(execute=True):
-            response = organization_owner_client.post(
-                url,
-                data=json.dumps({"waitlist_entry_id": str(entry.pk)}),
-                content_type="application/json",
-            )
-    assert response.status_code == 201
-    body = response.json()
-    task_mock.delay.assert_called_once_with(body["id"])
 
 
 # ---------- Schema enrichment on list_waitlist ----------

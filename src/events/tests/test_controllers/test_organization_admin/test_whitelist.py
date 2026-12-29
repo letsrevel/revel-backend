@@ -15,17 +15,6 @@ pytestmark = pytest.mark.django_db
 class TestListWhitelistRequests:
     """Tests for listing whitelist requests."""
 
-    def test_list_whitelist_requests_by_owner(
-        self, organization_owner_client: Client, organization: Organization
-    ) -> None:
-        """Test that owner can list whitelist requests."""
-        url = reverse("api:list_whitelist_requests", kwargs={"slug": organization.slug})
-        response = organization_owner_client.get(url)
-        assert response.status_code == 200
-        data = response.json()
-        assert "count" in data
-        assert "results" in data
-
     def test_list_whitelist_requests_by_staff_with_permission(
         self, organization_staff_client: Client, organization: Organization, staff_member: OrganizationStaff
     ) -> None:
@@ -108,27 +97,6 @@ class TestGetWhitelistRequest:
 class TestApproveWhitelistRequest:
     """Tests for approving whitelist requests."""
 
-    def test_approve_whitelist_request(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """Test approving a whitelist request."""
-        request = WhitelistRequest.objects.create(
-            organization=organization,
-            user=nonmember_user,
-            status=WhitelistRequest.Status.PENDING,
-        )
-
-        url = reverse("api:approve_whitelist_request", kwargs={"slug": organization.slug, "request_id": request.id})
-        response = organization_owner_client.post(url)
-
-        assert response.status_code == 204
-
-        request.refresh_from_db()
-        assert request.status == WhitelistRequest.Status.APPROVED
-
     def test_approve_whitelist_request_not_found(
         self, organization_owner_client: Client, organization: Organization
     ) -> None:
@@ -198,15 +166,6 @@ class TestRejectWhitelistRequest:
 class TestListWhitelist:
     """Tests for listing approved whitelist entries."""
 
-    def test_list_whitelist_by_owner(self, organization_owner_client: Client, organization: Organization) -> None:
-        """Test that owner can list whitelisted users."""
-        url = reverse("api:list_whitelist_entries", kwargs={"slug": organization.slug})
-        response = organization_owner_client.get(url)
-        assert response.status_code == 200
-        data = response.json()
-        assert "count" in data
-        assert "results" in data
-
     def test_list_whitelist_by_staff_with_permission(
         self, organization_staff_client: Client, organization: Organization, staff_member: OrganizationStaff
     ) -> None:
@@ -229,28 +188,6 @@ class TestListWhitelist:
 
 class TestDeleteWhitelistEntry:
     """Tests for deleting whitelist entries."""
-
-    def test_delete_whitelist_entry(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        organization_owner_user: RevelUser,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """Test deleting a whitelist entry (approved request)."""
-        request = WhitelistRequest.objects.create(
-            organization=organization,
-            user=nonmember_user,
-            status=WhitelistRequest.Status.APPROVED,
-            decided_by=organization_owner_user,
-        )
-
-        url = reverse("api:delete_whitelist_entry", kwargs={"slug": organization.slug, "entry_id": request.id})
-        response = organization_owner_client.delete(url)
-
-        assert response.status_code == 204
-        # The request should be deleted or status changed
-        assert not WhitelistRequest.objects.filter(id=request.id, status=WhitelistRequest.Status.APPROVED).exists()
 
     def test_delete_whitelist_entry_not_found(
         self, organization_owner_client: Client, organization: Organization

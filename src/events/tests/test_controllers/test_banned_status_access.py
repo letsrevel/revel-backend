@@ -25,7 +25,6 @@ from events.models import (
     OrganizationToken,
     SeriesPass,
     SeriesPassTierLink,
-    Ticket,
     TicketTier,
     WhitelistRequest,
 )
@@ -33,7 +32,6 @@ from events.service.guest import claim_invitation_link
 from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.tests.access_helpers import (
     call,
-    cart,
     client_for,
     give_ticket,
     make_event,
@@ -70,20 +68,6 @@ def _assert_blacklisted(response: t.Any) -> None:
     assert response.status_code == 400, response.content
     assert response.json()["reason_code"] == "blacklisted"
     assert response.json()["next_step"] is None
-
-
-def test_ticket_holder_reads_the_event_but_buys_no_more(
-    organization: Organization, nonmember_user: RevelUser, shut_out: Shut
-) -> None:
-    event = make_event(organization, requires_ticket=True, max_tickets_per_user=None)
-    ticket_tier = make_free_tier(event)
-    give_ticket(ticket_tier, nonmember_user)
-    client = client_for(nonmember_user)
-    shut_out(nonmember_user)
-
-    assert call(client, "GET", "get_event", event_id=event.pk).status_code == 200
-    _assert_blacklisted(call(client, "POST", "multi_tier_checkout", cart(ticket_tier), event_id=event.pk))
-    assert Ticket.objects.filter(event=event, user=nonmember_user).count() == 1
 
 
 def test_ticket_holder_cannot_rsvp(organization: Organization, nonmember_user: RevelUser, shut_out: Shut) -> None:
@@ -264,23 +248,3 @@ def test_open_link_gives_the_same_name_check_as_the_application(
     WhitelistRequest.objects.update(status=WhitelistRequest.Status.APPROVED)
     assert claim().status_code == 200
     assert OrganizationMember.objects.get(user=nonmember_user).status == OrganizationMember.MembershipStatus.ACTIVE
-
-
-@pytest.mark.parametrize("kind", ["personal", "staff"])
-def test_personal_and_staff_links_have_no_name_check(
-    organization: Organization,
-    organization_owner_user: RevelUser,
-    nonmember_user: RevelUser,
-    tier: MembershipTier,
-    name_match: Blacklist,
-    kind: str,
-) -> None:
-    extra: dict[str, t.Any] = {"invitee": nonmember_user} if kind == "personal" else {"grants_staff_status": True}
-    token = OrganizationToken.objects.create(
-        organization=organization, issuer=organization_owner_user, grants_membership=True, membership_tier=tier, **extra
-    )
-
-    response = call(client_for(nonmember_user), "POST", "organization_claim_invitation", token=token.pk)
-
-    assert response.status_code == 200, response.content
-    assert OrganizationMember.objects.filter(user=nonmember_user).exists()

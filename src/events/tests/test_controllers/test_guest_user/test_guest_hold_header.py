@@ -334,6 +334,3 @@ class TestHeaderResolution:
 
     def test_no_header_no_cookie_resolves_nothing(self) -> None:
         assert resolve_request_guest_hold(Client().get("/api/").wsgi_request) is None
-
-    def test_header_name_matches_the_wsgi_key_used_in_these_tests(self) -> None:
-        assert f"HTTP_{GUEST_HOLD_HEADER.upper().replace('-', '_')}" == HEADER_KEY

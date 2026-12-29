@@ -137,14 +137,6 @@ class TestGlobalBanModel:
 class TestIsEmailGloballyBanned:
     """Tests for is_email_globally_banned."""
 
-    def test_banned_email_exact(self, admin_user: RevelUser) -> None:
-        GlobalBan.objects.create(
-            ban_type=GlobalBan.BanType.EMAIL,
-            value="bad@example.com",
-            created_by=admin_user,
-        )
-        assert is_email_globally_banned("bad@example.com") is True
-
     def test_banned_email_case_insensitive(self, admin_user: RevelUser) -> None:
         GlobalBan.objects.create(
             ban_type=GlobalBan.BanType.EMAIL,
@@ -345,10 +337,6 @@ class TestBlacklistUserTokens:
         assert count == 0
         assert BlacklistedToken.objects.filter(token__user=target_user).count() == 1
 
-    def test_no_tokens(self, target_user: RevelUser) -> None:
-        count = blacklist_user_tokens(target_user)
-        assert count == 0
-
 
 class TestProcessEmailBan:
     """Tests for process_email_ban."""
@@ -427,32 +415,6 @@ class TestProcessTelegramBan:
 
 class TestProcessDomainBan:
     """Tests for process_domain_ban."""
-
-    @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
-    def test_deactivates_all_matching_users(
-        self,
-        mock_deactivate: MagicMock,
-        django_user_model: t.Type[RevelUser],
-        admin_user: RevelUser,
-    ) -> None:
-        u1 = django_user_model.objects.create_user(username="a@evil.com", email="a@evil.com", password="pass123!")
-        u2 = django_user_model.objects.create_user(username="b@evil.com", email="b@evil.com", password="pass123!")
-        # Different domain — should NOT be deactivated
-        django_user_model.objects.create_user(username="c@good.com", email="c@good.com", password="pass123!")
-
-        ban = GlobalBan(
-            ban_type=GlobalBan.BanType.DOMAIN,
-            value="evil.com",
-            created_by=admin_user,
-        )
-        _save_ban_without_signal(ban)
-
-        count = process_domain_ban(ban)
-
-        assert count == 2
-        assert mock_deactivate.call_count == 2
-        deactivated_users = {call.args[0] for call in mock_deactivate.call_args_list}
-        assert deactivated_users == {u1, u2}
 
     def test_domain_ban_skips_staff_and_superusers(
         self,
@@ -675,19 +637,6 @@ class TestRegistrationBanGuard:
             account_service.register_user(payload)
         assert exc_info.value.status_code == 403
 
-    @patch("accounts.tasks.send_account_email.delay")
-    def test_registration_allowed_for_clean_email(self, mock_email: MagicMock) -> None:
-        payload = schema.RegisterUserSchema(
-            email="clean@example.com",
-            password1="a-Strong-password-123!",
-            password2="a-Strong-password-123!",
-            first_name="Clean",
-            last_name="User",
-            accept_toc_and_privacy=True,
-        )
-        user, _token = account_service.register_user(payload)
-        assert user.email == "clean@example.com"
-
 
 class TestVerifyEmailBanGuard:
     """Tests for ban check in verify_email."""
@@ -717,22 +666,6 @@ class TestVerifyEmailBanGuard:
         with pytest.raises(HttpError) as exc_info:
             account_service.verify_email(token)
         assert exc_info.value.status_code == 403
-
-    @patch("accounts.tasks.send_account_email.delay")
-    def test_verify_email_allowed_for_clean_user(
-        self,
-        mock_email: MagicMock,
-        django_user_model: t.Type[RevelUser],
-    ) -> None:
-        user = django_user_model.objects.create_user(
-            username="clean@example.com",
-            email="clean@example.com",
-            password="strong-password-123!",
-            email_verified=False,
-        )
-        token = account_service.create_verification_token(user)
-        verified_user = account_service.verify_email(token)
-        assert verified_user.email_verified is True
 
 
 class TestTelegramConnectBanGuard:

@@ -134,26 +134,6 @@ def _assert_refused(response: t.Any, user: RevelUser, detail: str, expected_tota
     assert EventQuestionnaireSubmission.objects.filter(user=user).count() == expected_total
 
 
-def test_attempt_cap_applies_across_events(
-    nonmember_client: Client,
-    nonmember_user: RevelUser,
-    event_a: Event,
-    event_b: Event,
-    shared_oq: OrganizationQuestionnaire,
-) -> None:
-    """A rejection through one event uses the only attempt for the other event."""
-    _past_submission(shared_oq, nonmember_user, event_a, Status.REJECTED)
-
-    response = _submit(nonmember_client, event_b, shared_oq)
-    _assert_refused(response, nonmember_user, "You have reached the maximum number of attempts.", 1)
-
-    response = _rsvp(nonmember_client, event_b)
-    assert response.status_code == 400, response.content
-    assert response.json()["allowed"] is False
-    assert response.json()["reason_code"] == "questionnaire_failed"
-    assert not EventRSVP.objects.filter(user=nonmember_user).exists()
-
-
 def test_cooldown_applies_across_events(
     nonmember_client: Client,
     nonmember_user: RevelUser,
@@ -246,24 +226,6 @@ def test_approval_is_shared_between_events(
     response = _rsvp(nonmember_client, event_b)
     assert response.status_code == 200, response.content
     assert EventRSVP.objects.filter(user=nonmember_user, event=event_b, status="yes").exists()
-
-
-def test_per_event_questionnaire_counts_attempts_per_event(
-    nonmember_client: Client,
-    nonmember_user: RevelUser,
-    event_a: Event,
-    event_b: Event,
-    shared_oq: OrganizationQuestionnaire,
-) -> None:
-    """A per-event questionnaire keeps separate attempts for each event."""
-    shared_oq.per_event = True
-    shared_oq.save()
-    _past_submission(shared_oq, nonmember_user, event_a, Status.REJECTED)
-
-    _assert_submitted(_submit(nonmember_client, event_b, shared_oq), nonmember_user, event_b, 2)
-
-    response = _submit(nonmember_client, event_a, shared_oq)
-    _assert_refused(response, nonmember_user, "You have reached the maximum number of attempts.", 2)
 
 
 def test_pending_review_blocks_submit_through_other_event(

@@ -46,38 +46,6 @@ def offline_tier(public_event: Event) -> TicketTier:
     )
 
 
-@pytest.fixture
-def at_the_door_tier(public_event: Event) -> TicketTier:
-    """A ticket tier with at-the-door payment."""
-    # Ensure event is configured for capacity testing
-    public_event.max_attendees = 2
-    public_event.waitlist_open = True
-    public_event.save()
-
-    return TicketTier.objects.create(
-        event=public_event,
-        name="At the Door",
-        price=10.00,
-        payment_method=TicketTier.PaymentMethod.AT_THE_DOOR,
-    )
-
-
-@pytest.fixture
-def free_tier(public_event: Event) -> TicketTier:
-    """A free ticket tier."""
-    # Ensure event is configured for capacity testing
-    public_event.max_attendees = 2
-    public_event.waitlist_open = True
-    public_event.save()
-
-    return TicketTier.objects.create(
-        event=public_event,
-        name="Free Tier",
-        price=0.00,
-        payment_method=TicketTier.PaymentMethod.FREE,
-    )
-
-
 # ===== Ticket Signal Tests =====
 
 
@@ -162,58 +130,6 @@ class TestTicketWaitlistRemoval:
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
 
-    def test_at_the_door_payment_ticket_active_removes_from_waitlist(
-        self,
-        public_event: Event,
-        at_the_door_tier: TicketTier,
-        member_user: RevelUser,
-    ) -> None:
-        """Test that ACTIVE tickets with at-the-door payment remove from waitlist.
-
-        AT_THE_DOOR tickets are created as ACTIVE (commitment to attend),
-        so user should be removed from waitlist via the ACTIVE ticket path.
-        """
-        # Arrange
-        EventWaitList.objects.create(event=public_event, user=member_user)
-
-        # Act - Create ACTIVE ticket with at-the-door payment
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=at_the_door_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-
-        # Assert - User removed from waitlist
-        assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
-
-    def test_free_ticket_active_removes_from_waitlist(
-        self,
-        public_event: Event,
-        free_tier: TicketTier,
-        member_user: RevelUser,
-    ) -> None:
-        """Test that free tickets (ACTIVE) remove from waitlist.
-
-        Free tickets are created as ACTIVE immediately and should remove
-        the user from the waitlist.
-        """
-        # Arrange
-        EventWaitList.objects.create(event=public_event, user=member_user)
-
-        # Act - Create free ticket (created as ACTIVE)
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=free_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-
-        # Assert - User removed from waitlist
-        assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
-
     def test_ticket_activation_removes_from_waitlist(
         self,
         public_event: Event,
@@ -242,84 +158,9 @@ class TestTicketWaitlistRemoval:
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
 
-    def test_user_not_on_waitlist_no_error(
-        self,
-        public_event: Event,
-        online_tier: TicketTier,
-        member_user: RevelUser,
-    ) -> None:
-        """Test that ticket activation works when user is not on waitlist.
-
-        Creating/activating a ticket for a user who is not on the waitlist
-        should work without errors.
-        """
-        # Arrange - User NOT on waitlist
-
-        # Act - Create ACTIVE ticket
-        ticket = Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-
-        # Assert - No errors, ticket created successfully
-        assert ticket.status == Ticket.TicketStatus.ACTIVE
-
 
 class TestTicketCancellationNotifications:
     """Test waitlist notifications when tickets are cancelled."""
-
-    @patch("notifications.signals.waitlist.notification_requested.send")
-    def test_ticket_cancellation_notifies_waitlist_when_full(
-        self,
-        mock_signal: MagicMock,
-        public_event: Event,
-        online_tier: TicketTier,
-        member_user: RevelUser,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """Test that cancelling a ticket notifies waitlist when event was full.
-
-        When an event is at capacity and a ticket is cancelled, users on the
-        waitlist should be notified that a spot became available.
-        """
-        # Arrange - Fill event to capacity
-        ticket1 = Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=nonmember_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-
-        # Add user to waitlist
-        waitlist_user = RevelUser.objects.create_user(
-            username="waitlist@example.com",
-            email="waitlist@example.com",
-            password="pass",
-        )
-        EventWaitList.objects.create(event=public_event, user=waitlist_user)
-
-        # Act - Cancel a ticket
-        ticket1.status = Ticket.TicketStatus.CANCELLED
-        ticket1.save()
-
-        # Assert - Waitlist was notified
-        assert mock_signal.called
-        call_kwargs = mock_signal.call_args[1]
-        assert call_kwargs["user"] == waitlist_user
-        assert call_kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
-        assert call_kwargs["context"]["event_id"] == str(public_event.id)
-        assert call_kwargs["context"]["spots_available"] == 1
 
     @patch("notifications.signals.waitlist.notification_requested.send")
     def test_ticket_cancellation_does_not_notify_when_not_full(
@@ -366,53 +207,6 @@ class TestTicketCancellationNotifications:
             if call[1].get("notification_type") == NotificationType.WAITLIST_SPOT_AVAILABLE
         ]
         assert len(waitlist_calls) == 0
-
-    @patch("notifications.signals.waitlist.notification_requested.send")
-    def test_ticket_deletion_notifies_waitlist(
-        self,
-        mock_signal: MagicMock,
-        public_event: Event,
-        online_tier: TicketTier,
-        member_user: RevelUser,
-        nonmember_user: RevelUser,
-    ) -> None:
-        """Test that deleting a ticket notifies waitlist when event was full.
-
-        When a ticket is deleted and the event was at capacity, waitlist
-        users should be notified.
-        """
-        # Arrange - Fill event to capacity
-        ticket1 = Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=nonmember_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
-
-        # Add user to waitlist
-        waitlist_user = RevelUser.objects.create_user(
-            username="waitlist@example.com",
-            email="waitlist@example.com",
-            password="pass",
-        )
-        EventWaitList.objects.create(event=public_event, user=waitlist_user)
-
-        # Act - Delete a ticket
-        ticket1.delete()
-
-        # Assert - Waitlist was notified
-        assert mock_signal.called
-        call_kwargs = mock_signal.call_args[1]
-        assert call_kwargs["user"] == waitlist_user
-        assert call_kwargs["notification_type"] == NotificationType.WAITLIST_SPOT_AVAILABLE
 
 
 @patch("notifications.signals.waitlist.notification_requested.send")

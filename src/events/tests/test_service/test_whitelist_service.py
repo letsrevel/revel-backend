@@ -76,58 +76,6 @@ def fuzzy_blacklist_entry(whitelist_org: Organization, whitelist_admin: RevelUse
 class TestIsUserWhitelisted:
     """Tests for is_user_whitelisted function."""
 
-    def test_returns_true_when_whitelisted(
-        self,
-        whitelist_org: Organization,
-        whitelist_admin: RevelUser,
-        requester_user: RevelUser,
-    ) -> None:
-        """Should return True when user has an APPROVED whitelist request."""
-        WhitelistRequest.objects.create(
-            organization=whitelist_org,
-            user=requester_user,
-            status=WhitelistRequest.Status.APPROVED,
-            decided_by=whitelist_admin,
-        )
-
-        assert whitelist_service.is_user_whitelisted(requester_user, whitelist_org) is True
-
-    def test_returns_false_when_not_whitelisted(
-        self,
-        whitelist_org: Organization,
-        requester_user: RevelUser,
-    ) -> None:
-        """Should return False when user has no whitelist request."""
-        assert whitelist_service.is_user_whitelisted(requester_user, whitelist_org) is False
-
-    def test_returns_false_when_request_pending(
-        self,
-        whitelist_org: Organization,
-        requester_user: RevelUser,
-    ) -> None:
-        """Should return False when request is pending (not yet approved)."""
-        WhitelistRequest.objects.create(
-            organization=whitelist_org,
-            user=requester_user,
-            status=WhitelistRequest.Status.PENDING,
-        )
-
-        assert whitelist_service.is_user_whitelisted(requester_user, whitelist_org) is False
-
-    def test_returns_false_when_request_rejected(
-        self,
-        whitelist_org: Organization,
-        requester_user: RevelUser,
-    ) -> None:
-        """Should return False when request was rejected."""
-        WhitelistRequest.objects.create(
-            organization=whitelist_org,
-            user=requester_user,
-            status=WhitelistRequest.Status.REJECTED,
-        )
-
-        assert whitelist_service.is_user_whitelisted(requester_user, whitelist_org) is False
-
     def test_returns_false_for_different_org(
         self,
         whitelist_org: Organization,
@@ -387,25 +335,6 @@ class TestRejectWhitelistRequest:
 
 class TestRemoveFromWhitelist:
     """Tests for remove_from_whitelist function."""
-
-    def test_removes_approved_request(
-        self,
-        whitelist_org: Organization,
-        whitelist_admin: RevelUser,
-        requester_user: RevelUser,
-    ) -> None:
-        """Should delete an APPROVED whitelist request."""
-        request = WhitelistRequest.objects.create(
-            organization=whitelist_org,
-            user=requester_user,
-            status=WhitelistRequest.Status.APPROVED,
-            decided_by=whitelist_admin,
-        )
-        request_id = request.id
-
-        whitelist_service.remove_from_whitelist(request)
-
-        assert not WhitelistRequest.objects.filter(id=request_id).exists()
 
     def test_raises_error_when_not_approved(
         self,

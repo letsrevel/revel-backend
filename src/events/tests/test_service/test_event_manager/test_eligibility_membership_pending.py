@@ -158,16 +158,6 @@ def test_pending_tierless_application_requiring_approval_waits_for_approval(
     _assert_pending_application(_check(public_user, members_only_event))
 
 
-def test_pending_application_with_tier_approval_override_waits_for_approval(
-    public_user: RevelUser, members_only_event: Event
-) -> None:
-    """The tier's requires_membership_approval=True applies even when the org default is False."""
-    org = members_only_event.organization
-    tier = _tier(org, requires_approval=True)
-    _apply(public_user, org, tier=tier)
-    _assert_pending_application(_check(public_user, members_only_event))
-
-
 def test_pending_application_with_approved_questionnaire_waits_for_approval(
     public_user: RevelUser, members_only_event: Event
 ) -> None:

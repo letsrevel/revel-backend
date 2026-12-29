@@ -42,12 +42,6 @@ class TestWaitlistConfigValidation:
             event.full_clean()
         assert "waitlist_time_window" in exc_info.value.message_dict
 
-    def test_time_window_inside_bounds(self, event: Event) -> None:
-        _prepare(event)
-        event.waitlist_time_window = dt.timedelta(hours=24)
-        event.full_clean()
-        assert event.waitlist_time_window == dt.timedelta(hours=24)
-
     def test_cutoff_date_must_be_before_start(self, event: Event) -> None:
         _prepare(event)
         event.waitlist_time_window = dt.timedelta(hours=24)

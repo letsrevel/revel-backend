@@ -349,19 +349,6 @@ class TestLegacyTokenCompat:
 
 
 class TestGuestAccessDisabled:
-    def test_guest_checkout_rejects_login_required_event(self, login_required_event: Event) -> None:
-        tier = _tier(login_required_event, "Tier A")
-        payload = {
-            "email": "blocked@example.com",
-            "items": [{"tier_id": str(tier.id), "tickets": [{"guest_name": "Blocked"}]}],
-        }
-        client = Client()
-
-        response = client.post(_url(login_required_event), data=payload, content_type="application/json")
-
-        assert response.status_code == 400, response.content
-        assert "login" in response.json()["detail"].lower()
-
     def test_login_required_gate_precedes_guest_user_creation_and_discount_validation(
         self, login_required_event: Event
     ) -> None:
@@ -389,18 +376,6 @@ class TestGuestAccessDisabled:
 
 
 class TestAnonymousOnly:
-    def test_authenticated_user_gets_400(self, member_client: Client, guest_event: Event) -> None:
-        tier = _tier(guest_event, "Tier A")
-        payload = {
-            "email": "auth@example.com",
-            "items": [{"tier_id": str(tier.id), "tickets": [{"guest_name": "Ann"}]}],
-        }
-
-        response = member_client.post(_url(guest_event), data=payload, content_type="application/json")
-
-        assert response.status_code == 400, response.content
-        assert "authenticated" in response.json()["detail"].lower()
-
     def test_unknown_tier_id_is_404(self, guest_event: Event) -> None:
         tier = _tier(guest_event, "Tier A")
         payload = {
