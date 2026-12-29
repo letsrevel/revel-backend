@@ -3,15 +3,19 @@
 import typing as t
 
 import pytest
+from django.apps import apps
 from django.db import models
+from django.db.migrations.state import ModelState, ProjectState
 from django.test import TestCase
 
 from accounts.models import RevelUser
 from common.fields import (
     PROTECTED_PREFIX,
+    MarkdownField,
     ProtectedFileField,
     ProtectedImageField,
     ProtectedUploadTo,
+    get_markdown_field_registry,
     sanitize_html,
     sanitize_markdown,
 )
@@ -537,3 +541,27 @@ def test_render_markdown_renders_normal_table() -> None:
     from common.sanitizers import render_markdown
 
     assert "<table>" in render_markdown("| a | b |\n|---|---|\n| 1 | 2 |")
+
+
+def test_markdown_registry_has_every_real_model() -> None:
+    expected = {
+        model: names
+        for model in apps.get_models()
+        if (names := [f.name for f in model._meta.local_fields if isinstance(f, MarkdownField)])
+    }
+    registry = get_markdown_field_registry()
+
+    assert Event in expected
+    assert {model: registry[model] for model in expected} == expected
+
+
+def test_markdown_registry_leaves_out_migration_state_models() -> None:
+    """A registered copy would keep the whole app registry of its migration state in memory."""
+    state = ProjectState()
+    state.add_model(
+        ModelState("common", "StateCopy", [("id", models.AutoField(primary_key=True)), ("body", MarkdownField())])
+    )
+    copy = state.apps.get_model("common", "StateCopy")
+
+    assert isinstance(copy._meta.get_field("body"), MarkdownField)
+    assert copy not in get_markdown_field_registry()

@@ -9,6 +9,7 @@ import os
 import typing as t
 import uuid
 
+from django.apps import apps as global_apps
 from django.contrib.gis.db import models
 from django.core.exceptions import ValidationError
 from django.core.files.base import File
@@ -255,7 +256,7 @@ class ProtectedImageField(models.ImageField):
         )
 
 
-# Registry of all models using MarkdownField
+# Registry of all models using MarkdownField, without the copies that migration states build
 # Format: {model_class: [field_name1, field_name2, ...]}
 _markdown_field_registry: dict[type[models.Model], list[str]] = {}
 
@@ -350,7 +351,11 @@ else:
             """
             super().contribute_to_class(cls, name, private_only)
 
-            # Register this model/field combination
+            # A migration state builds its own copy of every model, in its own app registry. A reference to one
+            # copy keeps that whole registry in memory, so only models of the global registry are recorded.
+            if cls._meta.apps is not global_apps:
+                return
+
             if cls not in _markdown_field_registry:
                 _markdown_field_registry[cls] = []
             if name not in _markdown_field_registry[cls]:
