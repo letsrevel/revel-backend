@@ -9,6 +9,11 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- The `migrate` command needs about 3 GB less memory (#2057).
+  - On an empty database, the measured peak went down from 4.0 GB to 1.2 GB.
+
 ## [3.38.0] - 2026-12-28
 
 ### Added
