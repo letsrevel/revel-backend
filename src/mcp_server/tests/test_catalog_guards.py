@@ -14,7 +14,7 @@ from mcp_server import tools
 from mcp_server.catalog import AREAS
 from mcp_server.catalog.base import DROP_PREFIXES, KEEP_KEYS
 from mcp_server.dispatch import operation_id, path_view_for
-from mcp_server.tests.catalog_snapshot import SNAPSHOT
+from mcp_server.tests.catalog_snapshot import SNAPSHOT, every_tool
 from mcp_server.tool import Tool
 from mcp_server.tools import drop_keys
 from oauth.permissions import RequireScope
@@ -180,6 +180,42 @@ PREVIEW_URL_NAMES: frozenset[str] = frozenset(
     }
 )
 
+#: The tools whose confirmation preview reads a route: pinned, so no preview drops out of the guard.
+PREVIEW_TOOLS: frozenset[str] = frozenset(
+    {
+        "clear_event_tags",
+        "delete_announcement",
+        "delete_discount_code",
+        "delete_event",
+        "delete_membership_plan",
+        "delete_membership_tier",
+        "delete_organization_resource",
+        "delete_potluck_item",
+        "delete_questionnaire",
+        "delete_questionnaire_ft_question",
+        "delete_questionnaire_fu_question",
+        "delete_questionnaire_mc_option",
+        "delete_questionnaire_mc_question",
+        "delete_questionnaire_section",
+        "delete_series_pass",
+        "delete_ticket_tier",
+        "delete_venue",
+        "delete_venue_price_category",
+        "delete_venue_seats",
+        "delete_venue_sector",
+        "remove_event_cover_art",
+        "remove_event_logo",
+        "remove_series_pass_tier_link",
+        "schedule_announcement",
+        "send_announcement",
+        "set_questionnaire_events",
+        "set_questionnaire_series",
+        "unassign_questionnaire_from_event",
+        "unassign_questionnaire_from_series",
+        "update_announcement",
+    }
+)
+
 #: Input properties that can make something public or start a send. A write tool that takes one needs a gate,
 #: unless it is listed (with the reason) in ``VISIBILITY_GATE_EXEMPT``.
 EXPOSING_PROPERTIES: frozenset[str] = frozenset(
@@ -232,25 +268,28 @@ def test_areas_cover_the_catalog() -> None:
     assert sum(len(v) for v in AREAS.values()) == len(_ALL)
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_route_auth_and_permissions(tool: Tool) -> None:
-    op, _handler, perms = _handler_and_permissions(tool)
-    assert tool.method in op.methods, f"{tool.name}: ninja route has no {tool.method}"
-    operation_id(tool.url_name, tool.method)  # raises when absent
-    # Routes that share a path share a PathView: the tool must name the url of its own method's operation.
-    assert op.url_name == tool.url_name, f"{tool.name}: {tool.method} on this path is api:{op.url_name}"
-    auth = op.auth_callbacks[0] if op.auth_callbacks else None
-    if tool.anonymous:
-        assert auth is None or isinstance(auth, OptionalAuth), f"{tool.name}: anonymous tool on an authed route"
-        assert not tool.write, f"{tool.name}: an anonymous tool must be read-only"
-    else:
-        from common.authentication import ScopedJWTAuth
+def test_route_auth_and_permissions(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            op, _handler, perms = _handler_and_permissions(tool)
+            assert tool.method in op.methods, f"{tool.name}: ninja route has no {tool.method}"
+            operation_id(tool.url_name, tool.method)  # raises when absent
+            # Routes that share a path share a PathView: the tool must name the url of its own method's operation.
+            assert op.url_name == tool.url_name, f"{tool.name}: {tool.method} on this path is api:{op.url_name}"
+            auth = op.auth_callbacks[0] if op.auth_callbacks else None
+            if tool.anonymous:
+                assert auth is None or isinstance(auth, OptionalAuth), f"{tool.name}: anonymous tool on an authed route"
+                assert not tool.write, f"{tool.name}: an anonymous tool must be read-only"
+            else:
+                from common.authentication import ScopedJWTAuth
 
-        assert isinstance(auth, ScopedJWTAuth), f"{tool.name}: route auth is {type(auth).__name__}, not ScopedJWTAuth"
-    assert not any("NotImpersonated" in _perm_name(p) for p in perms), f"{tool.name}: route has NotImpersonated"
-    for perm in perms:
-        if isinstance(perm, RequireScope):
-            assert perm.scope in SCOPES, f"{tool.name}: unknown scope {perm.scope}"
+                assert isinstance(auth, ScopedJWTAuth), (
+                    f"{tool.name}: route auth is {type(auth).__name__}, not ScopedJWTAuth"
+                )
+            assert not any("NotImpersonated" in _perm_name(p) for p in perms), f"{tool.name}: route has NotImpersonated"
+            for perm in perms:
+                if isinstance(perm, RequireScope):
+                    assert perm.scope in SCOPES, f"{tool.name}: unknown scope {perm.scope}"
 
 
 # --- (b) person data ------------------------------------------------------------------------------------------
@@ -309,11 +348,12 @@ def _walk_output(node: t.Any, drop: frozenset[str], path: str, seen: tuple[str, 
                 _walk_output(value, drop, path, seen, found)
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_no_person_data_in_output(tool: Tool) -> None:
-    found: list[str] = []
-    _walk_output(_response_schema(tool), tool.drop, "", (), found)
-    assert not found, f"{tool.name}: person data reachable in the output: {sorted(set(found))}"
+def test_no_person_data_in_output(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            found: list[str] = []
+            _walk_output(_response_schema(tool), tool.drop, "", (), found)
+            assert not found, f"{tool.name}: person data reachable in the output: {sorted(set(found))}"
 
 
 def _reachable_properties(node: t.Any, seen: tuple[str, ...], out: set[str]) -> None:
@@ -341,15 +381,16 @@ def _financial_properties(url_name: str, method: str) -> set[str]:
     return {n for n in names if n.startswith(DROP_PREFIXES) and n not in KEEP_KEYS}
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_no_financial_identity_in_output(tool: Tool) -> None:
+def test_no_financial_identity_in_output(subtests: pytest.Subtests) -> None:
     """A billing_/vat_/tax_/stripe_ property reachable in the output must be removed by the runtime drop."""
-    leaked = sorted(
-        name
-        for name in _financial_properties(tool.url_name, tool.method)
-        if name not in tool.drop and name not in tool.keep and drop_keys({name: 1}, tool.drop, tool.keep) != {}
-    )
-    assert not leaked, f"{tool.name}: financial identity reachable in the output and not dropped: {leaked}"
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            leaked = sorted(
+                name
+                for name in _financial_properties(tool.url_name, tool.method)
+                if name not in tool.drop and name not in tool.keep and drop_keys({name: 1}, tool.drop, tool.keep) != {}
+            )
+            assert not leaked, f"{tool.name}: financial identity reachable in the output and not dropped: {leaked}"
 
 
 #: Drops that are owner decisions but match no person or financial guard pattern: pinned here so removing one fails.
@@ -466,25 +507,37 @@ def test_the_organization_profile_tool_runs_the_app_token_safe_route() -> None:
     assert (tool.url_name, tool.method) == ("update_organization_profile", "PATCH")
 
 
-@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.write], ids=_ids)
-def test_write_tools_that_expose_things_have_a_confirm_gate(tool: Tool) -> None:
-    names: set[str] = set()
-    _property_names(tool.listing()["inputSchema"], names)
-    exposing = sorted(names & EXPOSING_PROPERTIES)
-    if exposing and tool.name not in VISIBILITY_GATE_EXEMPT:
-        assert tool.confirm is not None, f"{tool.name}: takes {exposing} but has no confirm gate"
+def test_write_tools_that_expose_things_have_a_confirm_gate(subtests: pytest.Subtests) -> None:
+    write_tools = [tl for tl in every_tool() if tl.write]
+    assert write_tools
+    assert {tl.name for tl in write_tools} == {tl.name for tl in every_tool() if tl.method != "GET"}
+    for tool in write_tools:
+        with subtests.test(tool=tool.name):
+            names: set[str] = set()
+            _property_names(tool.listing()["inputSchema"], names)
+            exposing = sorted(names & EXPOSING_PROPERTIES)
+            if exposing and tool.name not in VISIBILITY_GATE_EXEMPT:
+                assert tool.confirm is not None, f"{tool.name}: takes {exposing} but has no confirm gate"
 
 
-@pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.preview], ids=_ids)
-def test_preview_reads_are_allow_listed_and_person_free(tool: Tool) -> None:
-    found: list[str] = []
-    for url_name, _names in tool.preview:
-        assert url_name in PREVIEW_URL_NAMES, f"{tool.name}: preview route {url_name} is not allow-listed"
-        reader = Tool(
-            name=f"{tool.name}:preview", title="x", description="x", url_name=url_name, method="GET", drop=tool.drop
-        )
-        _walk_output(_response_schema(reader), reader.drop, "", (), found)
-    assert not found, f"{tool.name}: person data reachable in the preview read: {sorted(set(found))}"
+def test_preview_reads_are_allow_listed_and_person_free(subtests: pytest.Subtests) -> None:
+    previewing = [tl for tl in every_tool() if tl.preview]
+    assert {tl.name for tl in previewing} == PREVIEW_TOOLS
+    for tool in previewing:
+        with subtests.test(tool=tool.name):
+            found: list[str] = []
+            for url_name, _names in tool.preview:
+                assert url_name in PREVIEW_URL_NAMES, f"{tool.name}: preview route {url_name} is not allow-listed"
+                reader = Tool(
+                    name=f"{tool.name}:preview",
+                    title="x",
+                    description="x",
+                    url_name=url_name,
+                    method="GET",
+                    drop=tool.drop,
+                )
+                _walk_output(_response_schema(reader), reader.drop, "", (), found)
+            assert not found, f"{tool.name}: person data reachable in the preview read: {sorted(set(found))}"
 
 
 def test_the_person_guard_catches_a_leak() -> None:
@@ -509,15 +562,16 @@ def _property_names(node: t.Any, out: set[str]) -> None:
             _property_names(item, out)
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_no_questionnaire_evaluation(tool: Tool) -> None:
-    assert tool.url_name not in EVAL_URL_NAMES, f"{tool.name}: maps to an evaluation route"
-    names: set[str] = set()
-    _property_names(tool.listing()["inputSchema"], names)
-    output: set[str] = set()
-    _property_names(tools.output_schema(tool), output)
-    names |= output - tool.drop  # a field the tool drops from every result is not exposed
-    assert not names & EVAL_PROPERTIES, f"{tool.name}: evaluation fields {sorted(names & EVAL_PROPERTIES)}"
+def test_no_questionnaire_evaluation(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            assert tool.url_name not in EVAL_URL_NAMES, f"{tool.name}: maps to an evaluation route"
+            names: set[str] = set()
+            _property_names(tool.listing()["inputSchema"], names)
+            output: set[str] = set()
+            _property_names(tools.output_schema(tool), output)
+            names |= output - tool.drop  # a field the tool drops from every result is not exposed
+            assert not names & EVAL_PROPERTIES, f"{tool.name}: evaluation fields {sorted(names & EVAL_PROPERTIES)}"
 
 
 #: Owner rule 2026-12-10 (#1822): answering a questionnaire is a human-in-the-browser action behind Turnstile.
@@ -532,11 +586,14 @@ ANSWER_WORDING = re.compile(
 )
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_no_tool_answers_a_questionnaire(tool: Tool) -> None:
-    assert tool.url_name not in ANSWER_URL_NAMES, f"{tool.name}: maps to a questionnaire answer route"
-    for text in (tool.name.replace("_", " "), tool.title, tool.description):
-        assert not ANSWER_WORDING.search(text), f"{tool.name}: describes answering or submitting a questionnaire"
+def test_no_tool_answers_a_questionnaire(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            assert tool.url_name not in ANSWER_URL_NAMES, f"{tool.name}: maps to a questionnaire answer route"
+            for text in (tool.name.replace("_", " "), tool.title, tool.description):
+                assert not ANSWER_WORDING.search(text), (
+                    f"{tool.name}: describes answering or submitting a questionnaire"
+                )
 
 
 def test_the_answer_guard_catches_wording() -> None:
@@ -611,27 +668,29 @@ def test_every_delete_tool_is_in_the_expected_set() -> None:
     assert found - REVERSIBLE_REMOVE_TOOLS == DELETE_TOOLS
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_deletes_and_flags(tool: Tool) -> None:
-    _op, _handler, _perms = _handler_and_permissions(tool)
-    _assert_delete_is_gated(tool)
-    assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
-    if tool.method == "GET":
-        assert not tool.destructive and tool.idempotent, f"{tool.name}: a read tool must be idempotent"
+def test_deletes_and_flags(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            _op, _handler, _perms = _handler_and_permissions(tool)
+            _assert_delete_is_gated(tool)
+            assert tool.write == (tool.method != "GET"), f"{tool.name}: write flag does not match {tool.method}"
+            if tool.method == "GET":
+                assert not tool.destructive and tool.idempotent, f"{tool.name}: a read tool must be idempotent"
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_annotations(tool: Tool) -> None:
-    ann = tool.listing()["annotations"]
-    assert ann["readOnlyHint"] == (not tool.write), f"{tool.name}: readOnlyHint"
-    assert ann["destructiveHint"] == (tool.name in DESTRUCTIVE_TOOLS), f"{tool.name}: destructiveHint"
-    assert ann["openWorldHint"] is False, f"{tool.name}: openWorldHint"
-    if tool.name in NOTIFYING_UPDATES:
-        assert ann["idempotentHint"] is False, f"{tool.name}: a retry notifies again"
-    elif tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
-        assert ann["idempotentHint"] is True, f"{tool.name}: idempotentHint on {tool.method}"
-    if tool.url_name == "update_event_status":
-        assert ann["idempotentHint"] is True, f"{tool.name}: a status route is idempotent"
+def test_annotations(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            ann = tool.listing()["annotations"]
+            assert ann["readOnlyHint"] == (not tool.write), f"{tool.name}: readOnlyHint"
+            assert ann["destructiveHint"] == (tool.name in DESTRUCTIVE_TOOLS), f"{tool.name}: destructiveHint"
+            assert ann["openWorldHint"] is False, f"{tool.name}: openWorldHint"
+            if tool.name in NOTIFYING_UPDATES:
+                assert ann["idempotentHint"] is False, f"{tool.name}: a retry notifies again"
+            elif tool.method in {"GET", "PUT", "PATCH", "DELETE"}:
+                assert ann["idempotentHint"] is True, f"{tool.name}: idempotentHint on {tool.method}"
+            if tool.url_name == "update_event_status":
+                assert ann["idempotentHint"] is True, f"{tool.name}: a status route is idempotent"
 
 
 def test_status_tools_force_status_and_never_refund() -> None:
@@ -687,19 +746,24 @@ def _refs(node: t.Any) -> set[str]:
     return set()
 
 
-@pytest.mark.parametrize("tool", _ALL, ids=_ids)
-def test_input_schema_is_a_json_schema_object(tool: Tool) -> None:
-    schema = tool.listing()["inputSchema"]
-    assert schema["type"] == "object", f"{tool.name}: inputSchema is not an object"
-    assert isinstance(schema["properties"], dict), f"{tool.name}: properties is not an object"
-    assert all(isinstance(p, dict) for p in schema["properties"].values()), f"{tool.name}: a property is not a schema"
-    refs = _refs(schema)
-    assert all(r.startswith("#/$defs/") and r[8:] in schema.get("$defs", {}) for r in refs), (
-        f"{tool.name}: dangling $ref"
-    )
-    assert set(schema.get("required", [])) <= set(schema["properties"]), f"{tool.name}: required not in properties"
-    assert 1 <= len(tool.description) <= 600, f"{tool.name}: description length"
-    assert tool.description.count(". ") <= 5, f"{tool.name}: description is too long"
+def test_input_schema_is_a_json_schema_object(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            schema = tool.listing()["inputSchema"]
+            assert schema["type"] == "object", f"{tool.name}: inputSchema is not an object"
+            assert isinstance(schema["properties"], dict), f"{tool.name}: properties is not an object"
+            assert all(isinstance(p, dict) for p in schema["properties"].values()), (
+                f"{tool.name}: a property is not a schema"
+            )
+            refs = _refs(schema)
+            assert all(r.startswith("#/$defs/") and r[8:] in schema.get("$defs", {}) for r in refs), (
+                f"{tool.name}: dangling $ref"
+            )
+            assert set(schema.get("required", [])) <= set(schema["properties"]), (
+                f"{tool.name}: required not in properties"
+            )
+            assert 1 <= len(tool.description) <= 600, f"{tool.name}: description length"
+            assert tool.description.count(". ") <= 5, f"{tool.name}: description is too long"
 
 
 @pytest.mark.parametrize("tool", [tl for tl in _ALL if tl.require_body], ids=_ids)

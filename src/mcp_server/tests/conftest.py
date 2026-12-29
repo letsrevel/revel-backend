@@ -146,6 +146,10 @@ def mcp(token: str) -> McpClient:
 # autouse, so every test of the package starts from the same rows, whichever tests ran before it.
 
 
+#: The configured database (the development one on a laptop). Read at import, before pytest-django switches the name.
+CONFIGURED_DATABASE = connection.settings_dict["NAME"]
+
+
 def _world_settings(signing_key: str, signing_key_path: str) -> dict[str, t.Any]:
     """The settings that the function-scoped autouse fixtures give to a test (root and OAuth conftest, and this one)."""
     return {
@@ -199,8 +203,13 @@ def _shared_world(
     django_db_blocker: DjangoDbBlocker,
     rsa_private_key_pem: str,  # noqa: F811
     tmp_path_factory: pytest.TempPathFactory,
-) -> t.Iterator[tuple["World", str]]:
+) -> t.Iterator[tuple["World", str] | None]:
     """The one world of this package, and the raw token of its owner. Use ``world`` in a test."""
+    if connection.settings_dict["NAME"] == CONFIGURED_DATABASE:
+        # No selected test uses the database, so pytest-django created no test database: never write to the real one.
+        yield None
+        return
+
     from mcp_server.tests.catalog_world import build_world  # deferred: catalog_world imports McpClient from here
 
     key_path = tmp_path_factory.mktemp("mcp-world") / "oidc.pem"
@@ -250,8 +259,9 @@ def organization(request: pytest.FixtureRequest, user: RevelUser) -> Organizatio
 
 
 @pytest.fixture
-def world(_shared_world: tuple["World", str], db: None) -> "World":
+def world(_shared_world: tuple["World", str] | None, db: None) -> "World":
     """A minimal organization built through the tools themselves. The changes of a test are rolled back after it."""
+    assert _shared_world is not None, "no test database"
     shared, raw = _shared_world
     org = Organization.objects.select_related("owner").get(pk=shared.org.pk)
     return dataclasses.replace(shared, mcp=McpClient(raw), org=org)

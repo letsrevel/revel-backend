@@ -1,100 +1,22 @@
 """Delete tools (#1762, PR-C): preview first, the row goes only after confirm, route refusals reach the model."""
 
-import typing as t
-
 import pytest
 
-from common.models.tags import TagAssignment
 from events.models import (
-    Announcement,
     Event,
     EventSeries,
-    MembershipSubscriptionPlan,
-    MembershipTier,
-    Organization,
-    OrganizationQuestionnaire,
     PotluckItem,
     PriceCategory,
-    SeriesPass,
-    SeriesPassTierLink,
     TicketTier,
-    Venue,
-    VenueSeat,
-    VenueSector,
 )
-from events.models.discount_code import DiscountCode
-from events.models.misc import AdditionalResource
 from mcp_server import tools
-from mcp_server.tests.catalog_delete_cases import DELETE_CASES
-from mcp_server.tests.catalog_world import World, ok, snapshot
+from mcp_server.tests.catalog_delete_cases import DELETE_CASES, GONE
+from mcp_server.tests.catalog_world import World, ok
 from questionnaires.models import (
-    FileUploadQuestion,
-    FreeTextQuestion,
-    MultipleChoiceOption,
-    MultipleChoiceQuestion,
     QuestionnaireSection,
 )
 
 pytestmark = pytest.mark.django_db
-
-#: tool -> (model, key of the argument that names the row, or a callable giving the queryset to count).
-GONE: dict[str, t.Callable[[World, dict[str, t.Any]], t.Any]] = {
-    "delete_ticket_tier": lambda w, a: TicketTier.objects.filter(pk=a["tier_id"]),
-    "delete_series_pass": lambda w, a: SeriesPass.objects.filter(pk=a["pass_id"]),
-    "remove_series_pass_tier_link": lambda w, a: SeriesPassTierLink.objects.filter(series_pass_id=a["pass_id"]),
-    "delete_event": lambda w, a: Event.objects.filter(pk=a["event_id"]),
-    "delete_event_series": lambda w, a: EventSeries.objects.filter(pk=a["series_id"]),
-    "delete_announcement": lambda w, a: Announcement.objects.filter(pk=a["announcement_id"]),
-    "delete_venue": lambda w, a: Venue.objects.filter(pk=a["venue_id"]),
-    "delete_venue_sector": lambda w, a: VenueSector.objects.filter(pk=a["sector_id"]),
-    "delete_venue_price_category": lambda w, a: PriceCategory.objects.filter(pk=a["category_id"]),
-    "delete_venue_seats": lambda w, a: VenueSeat.objects.filter(sector_id=a["sector_id"], label__in=a["labels"]),
-    "delete_discount_code": lambda w, a: DiscountCode.objects.filter(pk=a["code_id"]),
-    "delete_membership_plan": lambda w, a: MembershipSubscriptionPlan.objects.filter(pk=a["plan_id"]),
-    "delete_membership_tier": lambda w, a: MembershipTier.objects.filter(pk=a["tier_id"]),
-    "delete_organization_resource": lambda w, a: AdditionalResource.objects.filter(pk=a["resource_id"]),
-    "delete_questionnaire": lambda w, a: OrganizationQuestionnaire.objects.filter(pk=a["org_questionnaire_id"]),
-    "delete_questionnaire_section": lambda w, a: QuestionnaireSection.objects.filter(pk=a["section_id"]),
-    "delete_questionnaire_mc_question": lambda w, a: MultipleChoiceQuestion.objects.filter(pk=a["question_id"]),
-    "delete_questionnaire_ft_question": lambda w, a: FreeTextQuestion.objects.filter(pk=a["question_id"]),
-    "delete_questionnaire_mc_option": lambda w, a: MultipleChoiceOption.objects.filter(pk=a["option_id"]),
-    "delete_potluck_item": lambda w, a: PotluckItem.objects.filter(pk=a["item_id"]),
-    "clear_event_tags": lambda w, a: TagAssignment.objects.filter(object_id=a["event_id"]),
-    "clear_organization_tags": lambda w, a: TagAssignment.objects.filter(object_id=str(w.org.pk)),
-    "clear_event_series_tags": lambda w, a: TagAssignment.objects.filter(object_id=a["series_id"]),
-    "delete_questionnaire_fu_question": lambda w, a: FileUploadQuestion.objects.filter(pk=a["question_id"]),
-    "unassign_questionnaire_from_event": lambda w, a: OrganizationQuestionnaire.objects.filter(
-        pk=a["org_questionnaire_id"], events=a["event_id"]
-    ),
-    "unassign_questionnaire_from_series": lambda w, a: OrganizationQuestionnaire.objects.filter(
-        pk=a["org_questionnaire_id"], event_series=a["series_id"]
-    ),
-    # The image cases store "<field>/test.png"; the row matches until the image is removed.
-    "remove_event_logo": lambda w, a: Event.objects.filter(pk=a["event_id"], logo="logo/test.png"),
-    "remove_event_cover_art": lambda w, a: Event.objects.filter(pk=a["event_id"], cover_art="cover_art/test.png"),
-    "remove_series_logo": lambda w, a: EventSeries.objects.filter(pk=a["series_id"], logo="logo/test.png"),
-    "remove_series_cover_art": lambda w, a: EventSeries.objects.filter(
-        pk=a["series_id"], cover_art="cover_art/test.png"
-    ),
-    "remove_organization_logo": lambda w, a: Organization.objects.filter(pk=w.org.pk, logo="logo/test.png"),
-    "remove_organization_cover_art": lambda w, a: Organization.objects.filter(
-        pk=w.org.pk, cover_art="cover_art/test.png"
-    ),
-}
-
-
-@pytest.mark.parametrize("name", sorted(GONE))
-def test_nothing_is_deleted_until_the_user_confirms(name: str, world: World) -> None:
-    args = DELETE_CASES[name](world)
-    rows = GONE[name](world, args)
-    assert rows.exists(), f"{name}: the case built nothing to delete"
-    before = snapshot()
-    preview = ok(world.mcp, name, args)
-    assert preview["preview"] is True and preview["will_happen"], name
-    assert rows.exists() and snapshot() == before, f"{name}: the preview deleted something"
-    done = ok(world.mcp, name, {**args, "confirm": True})
-    assert done["did"], name
-    assert not rows.exists(), f"{name}: the confirmed call left the row"
 
 
 def test_deleting_a_tier_with_a_sold_ticket_is_refused_with_the_route_error(world: World) -> None:
@@ -185,6 +107,7 @@ def test_every_delete_tool_has_a_case() -> None:
     from mcp_server.catalog import AREAS
 
     assert set(DELETE_CASES) == {tool.name for tool in AREAS["deletes"]}
+    assert set(GONE) == set(DELETE_CASES), "a delete tool without a row check in test_confirm_gate"
     # A notice-only preview is allowed where no scoped READ route exists (series and organization tags and images).
     assert all(tools.BY_NAME[name].confirm is not None for name in DELETE_CASES), "a delete tool without a notice"
 

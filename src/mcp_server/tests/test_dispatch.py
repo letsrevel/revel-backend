@@ -17,8 +17,8 @@ from accounts.models import RevelUser
 from events.models import Event, Organization
 from mcp_server import budget, dispatch, tools
 from mcp_server.catalog.events import PUBLISH_NOTICE
+from mcp_server.tests.catalog_snapshot import every_tool
 from mcp_server.tests.conftest import McpClient, make_token
-from mcp_server.tool import Tool
 from oauth.models import OAuthApplication
 
 pytestmark = pytest.mark.django_db
@@ -70,6 +70,7 @@ def test_arguments_reach_the_route(mcp: McpClient, organization: Organization) -
 
 
 def test_unknown_and_hidden_arguments_are_refused(mcp: McpClient) -> None:
+    """MCP 2025-11-25 (SEP-1303): bad input is a tool result, not a protocol error, so the model can correct itself."""
     result = mcp.call("list_my_organizations", {"bogus": 1})
     assert result["isError"] is True
     assert "bogus" in result["structuredContent"]["detail"]
@@ -198,19 +199,21 @@ def test_write_tools_switch(settings: Settings, mcp: McpClient, draft_event: Eve
 # --- tool table consistency ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tool", tools.TOOLS, ids=lambda tl: tl.name)
-def test_tool_method_agrees_with_ninja(tool: Tool) -> None:
-    assert dispatch.route_methods(tool.url_name) >= {tool.method}
+def test_tool_method_agrees_with_ninja(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            assert dispatch.route_methods(tool.url_name) >= {tool.method}
 
 
-@pytest.mark.parametrize("tool", tools.TOOLS, ids=lambda tl: tl.name)
-def test_schemas_are_generated(tool: Tool) -> None:
-    schema = tool.listing()["inputSchema"]
-    assert "#/components" not in str(schema)
-    for name in tool.fixed:
-        assert name not in schema["properties"]
-    if not tool.write:
-        assert tools.output_schema(tool), f"{tool.name}: a read tool needs a response schema"
+def test_schemas_are_generated(subtests: pytest.Subtests) -> None:
+    for tool in every_tool():
+        with subtests.test(tool=tool.name):
+            schema = tool.listing()["inputSchema"]
+            assert "#/components" not in str(schema)
+            for name in tool.fixed:
+                assert name not in schema["properties"]
+            if not tool.write:
+                assert tools.output_schema(tool), f"{tool.name}: a read tool needs a response schema"
 
 
 # --- auth seam ----------------------------------------------------------------------------------------------

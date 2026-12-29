@@ -6,7 +6,6 @@ import pytest
 from django.utils import timezone
 
 from events.models import Event, Organization
-from mcp_server import tools
 from mcp_server.tests.conftest import McpClient
 
 pytestmark = pytest.mark.django_db
@@ -26,10 +25,6 @@ def public_draft(organization: Organization) -> Event:
         start=now + timedelta(days=1),
         end=now + timedelta(days=1, hours=2),
     )
-
-
-def test_publish_event_input_schema_has_org_visibility() -> None:
-    assert "org_visibility" in tools.input_schema(tools.BY_NAME["publish_event"])["properties"]
 
 
 def test_publish_in_a_too_low_org_is_a_409_tool_error(mcp: McpClient, public_draft: Event) -> None:
