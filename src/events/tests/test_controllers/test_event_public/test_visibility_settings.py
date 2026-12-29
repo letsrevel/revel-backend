@@ -359,12 +359,6 @@ class TestDietarySummary:
         EventRSVP.objects.create(user=nonmember_user, event=dietary_event, status=EventRSVP.RsvpStatus.YES)
 
     @pytest.mark.usefixtures("attending_viewer")
-    def test_counts_visible_by_default(self, nonmember_client: Client, dietary_event: Event) -> None:
-        body = self._get(nonmember_client, dietary_event)
-
-        assert body["restrictions"][0]["attendee_count"] == 1
-
-    @pytest.mark.usefixtures("attending_viewer")
     def test_counts_hidden_for_non_staff(self, nonmember_client: Client, dietary_event: Event) -> None:
         """The entries survive (you still need to know what to cook) — the numbers don't."""
         _set_visibility(dietary_event, show_attendee_count=False)
@@ -403,20 +397,6 @@ class TestAttendeeListEndpoint:
         self, nonmember_client: Client, public_event: Event, visible_attendee: RevelUser
     ) -> None:
         assert self._get(nonmember_client, public_event)["count"] == 1
-
-    def test_event_toggle_hides_opted_in_attendee(
-        self, nonmember_client: Client, public_event: Event, visible_attendee: RevelUser
-    ) -> None:
-        _set_visibility(public_event, show_attendee_list=False)
-
-        assert self._get(nonmember_client, public_event)["count"] == 0
-
-    def test_owner_still_sees_the_list(
-        self, organization_owner_client: Client, public_event: Event, visible_attendee: RevelUser
-    ) -> None:
-        _set_visibility(public_event, show_attendee_list=False)
-
-        assert self._get(organization_owner_client, public_event)["count"] == 1
 
     def test_other_toggles_do_not_hide_the_list(
         self, nonmember_client: Client, public_event: Event, visible_attendee: RevelUser

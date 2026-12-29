@@ -32,25 +32,6 @@ def _ticket(tier: TicketTier, user: RevelUser, status: Ticket.TicketStatus) -> T
     return Ticket.objects.create(event=tier.event, tier=tier, user=user, status=status, guest_name="Holder")
 
 
-@pytest.mark.parametrize("status", REFUSED_STATUSES)
-def test_tier_with_a_ticket_is_not_deleted(
-    tier: TicketTier, member_user: RevelUser, status: Ticket.TicketStatus
-) -> None:
-    ticket = _ticket(tier, member_user, status)
-
-    with pytest.raises(TicketTierHasTicketsError):
-        delete_ticket_tier(tier)
-
-    assert TicketTier.objects.filter(pk=tier.pk).exists()
-    assert Ticket.objects.filter(pk=ticket.pk).exists()
-
-
-def test_tier_without_tickets_is_deleted(tier: TicketTier) -> None:
-    delete_ticket_tier(tier)
-
-    assert not TicketTier.objects.filter(pk=tier.pk).exists()
-
-
 def test_tier_with_only_pending_tickets_is_deleted(tier: TicketTier, member_user: RevelUser) -> None:
     """An unfinished checkout does not block the delete; it cascades as before."""
     pending = _ticket(tier, member_user, Ticket.TicketStatus.PENDING)

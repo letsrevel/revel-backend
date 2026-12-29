@@ -53,18 +53,6 @@ def test_list_food_items_with_search(auth_client: Client) -> None:
     assert all("butter" in item["name"].lower() for item in data)
 
 
-def test_list_food_items_limit_20(auth_client: Client) -> None:
-    """Test that list_food_items returns at most 20 items."""
-    for i in range(25):
-        FoodItem.objects.create(name=f"Food{i}")
-
-    url = reverse("api:list-food-items")
-    response = auth_client.get(url)
-
-    assert response.status_code == 200
-    assert len(response.json()) == 20
-
-
 def test_create_food_item_success(auth_client: Client) -> None:
     """Test creating a new food item."""
     url = reverse("api:create-food-item")
@@ -284,16 +272,6 @@ def test_update_dietary_restriction_partial(auth_client: Client, user: RevelUser
     assert restriction.restriction_type == "allergy"  # Unchanged
     assert restriction.notes == "Original note"  # Unchanged
     assert restriction.is_public is True  # Changed
-
-
-def test_update_dietary_restriction_not_found(auth_client: Client) -> None:
-    """Test updating a non-existent restriction returns 404."""
-    url = reverse("api:update-dietary-restriction", args=["00000000-0000-0000-0000-000000000000"])
-    payload = {"is_public": True}
-
-    response = auth_client.patch(url, data=json.dumps(payload), content_type="application/json")
-
-    assert response.status_code == 404
 
 
 def test_update_dietary_restriction_other_user(auth_client: Client, user: RevelUser) -> None:

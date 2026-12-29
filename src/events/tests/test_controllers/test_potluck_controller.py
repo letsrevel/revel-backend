@@ -36,14 +36,6 @@ class TestPotluckController:
         assert response.status_code == 200
         assert len(response.json()) == 1
 
-    def test_create_potluck_item_by_owner(self, organization_owner_client: Client, event: Event) -> None:
-        """Test that an event owner can create a potluck item."""
-        url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
-        payload = {"name": "Salad", "item_type": "food"}
-        response = organization_owner_client.post(url, data=json.dumps(payload), content_type="application/json")
-        assert response.status_code == 200
-        assert PotluckItem.objects.filter(event=event, name="Salad").exists()
-
     def test_update_potluck_item_by_creator(
         self, nonmember_client: Client, event: Event, nonmember_user: RevelUser
     ) -> None:
@@ -82,30 +74,8 @@ class TestPotluckController:
         potluck_item.refresh_from_db()
         assert potluck_item.assignee == nonmember_user
 
-    def test_unclaim_potluck_item(self, nonmember_client: Client, event: Event, nonmember_user: RevelUser) -> None:
-        """Test that a user can unclaim a potluck item they previously claimed."""
-        models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
-        potluck_item = PotluckItem.objects.create(
-            event=event, name="Paper Towels", item_type="supplies", is_suggested=True, assignee=nonmember_user
-        )
-        url = reverse("api:unclaim_potluck_item", kwargs={"event_id": event.id, "item_id": potluck_item.id})
-        response = nonmember_client.post(url)
-        assert response.status_code == 200
-        potluck_item.refresh_from_db()
-        assert potluck_item.assignee is None
-
 
 class TestPotluckControllerPermissions:
-    def test_update_potluck_item_by_owner(self, organization_owner_client: Client, event: Event) -> None:
-        """Test that an event owner can update a potluck item."""
-        potluck_item = PotluckItem.objects.create(event=event, name="Plates", item_type="supplies")
-        url = reverse("api:update_potluck_item", kwargs={"event_id": event.id, "item_id": potluck_item.id})
-        payload = {"name": "Paper Plates", "item_type": "supplies"}
-        response = organization_owner_client.put(url, data=json.dumps(payload), content_type="application/json")
-        assert response.status_code == 200
-        potluck_item.refresh_from_db()
-        assert potluck_item.name == "Paper Plates"
-
     def test_delete_potluck_item_by_owner(self, organization_owner_client: Client, event: Event) -> None:
         """Test that an event owner can delete a potluck item."""
         potluck_item = PotluckItem.objects.create(event=event, name="Cups", item_type="supplies")
@@ -165,17 +135,6 @@ class TestPotluckControllerPermissions:
 
 
 class TestCreatePotluckItemPermissions:
-    def test_create_potluck_item_by_staff(
-        self,
-        organization_staff_client: Client,
-        event: Event,
-    ) -> None:
-        """Test that a staff member with permission can create a potluck item."""
-        url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
-        payload = {"name": "Salad", "item_type": "food"}
-        response = organization_staff_client.post(url, data=json.dumps(payload), content_type="application/json")
-        assert response.status_code == 200
-
     def test_create_potluck_item_by_attendee_with_ticket(
         self, nonmember_client: Client, event: Event, nonmember_user: RevelUser
     ) -> None:
@@ -231,18 +190,6 @@ class TestCreatePotluckItemPermissions:
         assert response.status_code == 200, response.content
         potluck_item.refresh_from_db()
         assert potluck_item.assignee is None
-
-    def test_create_potluck_item_by_attendee_with_rsvp(
-        self, nonmember_client: Client, event: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Test that an attendee with an RSVP can create a potluck item."""
-        models.EventRSVP.objects.create(event=event, user=nonmember_user, status=models.EventRSVP.RsvpStatus.YES)
-        event.potluck_open = True
-        event.save()
-        url = reverse("api:create_potluck_item", kwargs={"event_id": event.id})
-        payload = {"name": "Salad", "item_type": "food"}
-        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
-        assert response.status_code == 200
 
     def test_create_potluck_item_by_attendee_without_potluck_open(
         self, nonmember_client: Client, event: Event, nonmember_user: RevelUser

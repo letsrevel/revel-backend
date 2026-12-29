@@ -19,6 +19,7 @@ polls) — see the ``for_user`` docstring.
 
 import typing as t
 from dataclasses import dataclass
+from itertools import product
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -167,29 +168,34 @@ def _annotate(poll: Poll, user: UserLike) -> Poll:
 
 
 @pytest.mark.parametrize("visibility", list(ResourceVisibility))
-@pytest.mark.parametrize("user_key", USER_STATES)
-@pytest.mark.parametrize("tier_restricted", [False, True])
-def test_passes_visibility_parity(
-    world: World,
-    visibility: ResourceVisibility,
-    user_key: str,
-    tier_restricted: bool,
-) -> None:
+def test_passes_visibility_parity(world: World, visibility: ResourceVisibility) -> None:
     """``_passes_visibility`` and ``passes_visibility_from_annotations`` must agree."""
-    poll = _make_poll(world, vote_visibility=visibility)
-    if tier_restricted:
-        poll.vote_membership_tiers.add(world.tier_a)
+    mismatches: list[str] = []
+    answers: set[bool] = set()
 
-    user = world.users[user_key]
-    tier_ids = list(poll.vote_membership_tiers.values_list("id", flat=True))
+    for tier_restricted in (False, True):
+        poll = _make_poll(world, vote_visibility=visibility)
+        if tier_restricted:
+            poll.vote_membership_tiers.add(world.tier_a)
+        tier_ids = list(poll.vote_membership_tiers.values_list("id", flat=True))
 
-    from_instance = eligibility._passes_visibility(user, poll, visibility, poll.vote_membership_tiers.all())
-    from_annotations = eligibility.passes_visibility_from_annotations(user, _annotate(poll, user), visibility, tier_ids)
+        for user_key in USER_STATES:
+            user = world.users[user_key]
+            from_instance = eligibility._passes_visibility(user, poll, visibility, poll.vote_membership_tiers.all())
+            from_annotations = eligibility.passes_visibility_from_annotations(
+                user, _annotate(poll, user), visibility, tier_ids
+            )
+            answers.add(from_instance)
+            if from_annotations != from_instance:
+                mismatches.append(
+                    f"user={user_key} tier_restricted={tier_restricted}: "
+                    f"instance={from_instance} annotations={from_annotations}"
+                )
 
-    assert from_annotations == from_instance, (
-        f"visibility={visibility} user={user_key} tier_restricted={tier_restricted}: "
-        f"instance={from_instance} annotations={from_annotations}"
-    )
+    assert not mismatches, "\n".join(mismatches)
+    # A restricted visibility must allow some users and refuse others, or the comparison proves nothing.
+    if visibility not in (ResourceVisibility.PUBLIC, ResourceVisibility.UNLISTED):
+        assert answers == {True, False}
 
 
 # The user states that matter for the results gate: one from each side of the audience
@@ -213,23 +219,18 @@ RESULT_AUDIENCES: list[tuple[ResourceVisibility, bool]] = [
 
 
 @pytest.mark.parametrize("result_timing", list(Poll.PollResultTiming))
-@pytest.mark.parametrize("has_voted", [False, True])
-@pytest.mark.parametrize("is_closed", [False, True])
-def test_can_see_results_parity(
-    world: World,
-    result_timing: Poll.PollResultTiming,
-    has_voted: bool,
-    is_closed: bool,
-) -> None:
+def test_can_see_results_parity(world: World, result_timing: Poll.PollResultTiming) -> None:
     """``can_see_results`` and ``can_see_results_from_annotations`` must agree."""
-    status = Poll.PollStatus.CLOSED if is_closed else Poll.PollStatus.OPEN
+    mismatches: list[str] = []
 
-    for result_visibility, tier_restricted in RESULT_AUDIENCES:
+    for is_closed, has_voted, (result_visibility, tier_restricted) in product(
+        (False, True), (False, True), RESULT_AUDIENCES
+    ):
         poll = _make_poll(
             world,
             result_visibility=result_visibility,
             result_timing=result_timing,
-            status=status,
+            status=Poll.PollStatus.CLOSED if is_closed else Poll.PollStatus.OPEN,
         )
         if tier_restricted:
             poll.result_membership_tiers.add(world.tier_a)
@@ -251,8 +252,10 @@ def test_can_see_results_parity(
             user = world.users[key]
             from_instance = eligibility.can_see_results(user, poll)
             from_annotations = eligibility.can_see_results_from_annotations(user, _annotate(poll, user), tier_ids)
-            assert from_annotations == from_instance, (
-                f"timing={result_timing} visibility={result_visibility} user={key} "
-                f"voted={has_voted} closed={is_closed}: "
-                f"instance={from_instance} annotations={from_annotations}"
-            )
+            if from_annotations != from_instance:
+                mismatches.append(
+                    f"visibility={result_visibility} user={key} voted={has_voted} closed={is_closed}: "
+                    f"instance={from_instance} annotations={from_annotations}"
+                )
+
+    assert not mismatches, "\n".join(mismatches)

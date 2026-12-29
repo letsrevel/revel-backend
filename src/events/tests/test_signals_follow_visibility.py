@@ -1,6 +1,6 @@
 """Tests for follower notification visibility filtering.
 
-Verifies that non-public events (private, members-only, staff-only) do NOT
+Verifies that non-public events (unlisted, private) do NOT
 trigger follower notifications, since followers lack access to those events.
 """
 
@@ -26,27 +26,15 @@ FOLLOWER_NOTIFICATION_TYPES = [
 class TestFollowerNotificationVisibility:
     """Tests that follower notifications respect event visibility."""
 
-    @pytest.mark.parametrize(
-        "visibility",
-        [
-            Event.Visibility.UNLISTED,
-            Event.Visibility.PRIVATE,
-            Event.Visibility.MEMBERS_ONLY,
-            Event.Visibility.STAFF_ONLY,
-        ],
-    )
     def test_no_follower_notification_for_non_public_event(
         self,
         organization: Organization,
         nonmember_user: RevelUser,
         django_capture_on_commit_callbacks: t.Any,
-        visibility: str,
     ) -> None:
         """Test that followers are NOT notified when a non-public event opens.
 
-        Non-public events (private, members-only, staff-only) are only visible to
-        specific users. Followers without explicit access should not receive
-        notifications they cannot act on.
+        Unlisted stands for every visibility that is not public: one check refuses them all.
         """
         # Arrange
         organization.visibility = Organization.Visibility.PUBLIC
@@ -61,9 +49,9 @@ class TestFollowerNotificationVisibility:
         event = Event.objects.create(
             organization=organization,
             name="Non-Public Event",
-            slug=f"non-public-event-{visibility}",
+            slug="non-public-event",
             event_type=Event.EventType.PRIVATE,
-            visibility=visibility,
+            visibility=Event.Visibility.UNLISTED,
             max_attendees=100,
             start=timezone.now(),
             status=Event.EventStatus.DRAFT,

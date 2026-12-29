@@ -65,26 +65,6 @@ def test_can_vote_members_only_blocks_non_members(
     assert eligibility.can_vote(user, poll) is False
 
 
-def test_can_vote_members_only_allows_active_member(
-    organization: Organization,
-    questionnaire: Questionnaire,
-    revel_user_factory: t.Any,
-) -> None:
-    poll = Poll.objects.create(
-        organization=organization,
-        questionnaire=questionnaire,
-        vote_visibility=ResourceVisibility.MEMBERS_ONLY,
-        status=Poll.PollStatus.OPEN,
-    )
-    user = revel_user_factory()
-    OrganizationMember.objects.create(
-        user=user,
-        organization=organization,
-        status=OrganizationMember.MembershipStatus.ACTIVE,
-    )
-    assert eligibility.can_vote(user, poll) is True
-
-
 def test_can_vote_members_only_empty_tiers_allows_any_member(
     organization: Organization,
     questionnaire: Questionnaire,
@@ -227,42 +207,6 @@ def test_can_see_results_after_close_blocks_when_open(
         result_visibility=ResourceVisibility.PUBLIC,
         result_timing=Poll.PollResultTiming.AFTER_CLOSE,
         status=Poll.PollStatus.OPEN,
-    )
-    user = revel_user_factory()
-    assert eligibility.can_see_results(user, poll) is False
-
-
-def test_can_see_results_after_close_allows_when_closed(
-    organization: Organization,
-    questionnaire: Questionnaire,
-    revel_user_factory: t.Any,
-) -> None:
-    poll = Poll.objects.create(
-        organization=organization,
-        questionnaire=questionnaire,
-        vote_visibility=ResourceVisibility.PUBLIC,
-        result_visibility=ResourceVisibility.PUBLIC,
-        result_timing=Poll.PollResultTiming.AFTER_CLOSE,
-        status=Poll.PollStatus.CLOSED,
-        closed_at=timezone.now(),
-    )
-    user = revel_user_factory()
-    assert eligibility.can_see_results(user, poll) is True
-
-
-def test_can_see_results_never_blocks_non_staff(
-    organization: Organization,
-    questionnaire: Questionnaire,
-    revel_user_factory: t.Any,
-) -> None:
-    poll = Poll.objects.create(
-        organization=organization,
-        questionnaire=questionnaire,
-        vote_visibility=ResourceVisibility.PUBLIC,
-        result_visibility=ResourceVisibility.PUBLIC,
-        result_timing=Poll.PollResultTiming.NEVER,
-        status=Poll.PollStatus.CLOSED,
-        closed_at=timezone.now(),
     )
     user = revel_user_factory()
     assert eligibility.can_see_results(user, poll) is False

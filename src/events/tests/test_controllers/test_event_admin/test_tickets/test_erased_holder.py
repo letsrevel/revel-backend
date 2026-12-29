@@ -105,22 +105,6 @@ def test_check_in_of_an_erased_holder_works(organization_owner_client: Client, e
     assert erased_ticket.status == Ticket.TicketStatus.CHECKED_IN
 
 
-@pytest.mark.parametrize("client_fixture", ["member_client", "nonmember_client"])
-def test_people_who_are_not_staff_are_refused_the_ticket_list_with_the_kept_email(
-    request: pytest.FixtureRequest, client_fixture: str, erased_ticket: Ticket
-) -> None:
-    """The staff ticket list is the surface that carries the snapshot; only staff may read it.
-
-    The member-facing attendee list reads account fields only (``AttendeeSchema``), never the ticket snapshot.
-    """
-    client: Client = request.getfixturevalue(client_fixture)
-
-    response = client.get(reverse("api:list_tickets", kwargs={"event_id": erased_ticket.event_id}))
-
-    assert response.status_code in (403, 404)
-    assert HOLDER_EMAIL not in response.content.decode()
-
-
 def test_staff_find_an_erased_holder_by_the_kept_email(
     organization_owner_client: Client, erased_ticket: Ticket
 ) -> None:

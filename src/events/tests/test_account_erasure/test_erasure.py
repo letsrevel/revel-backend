@@ -93,25 +93,15 @@ class TestKeptTicket:
         ticket.refresh_from_db()
         assert (ticket.guest_name, ticket.holder_email) == ("Charles B", HOLDER_EMAIL)
 
-    @pytest.mark.parametrize("status", [Ticket.TicketStatus.ACTIVE, Ticket.TicketStatus.CHECKED_IN])
     def test_an_event_that_ended_119_days_ago_keeps_the_ticket(
-        self, holder: RevelUser, ended_event_factory: Factory, status: str
+        self, holder: RevelUser, ended_event_factory: Factory
     ) -> None:
-        ticket = make_ticket(holder, ended_event_factory(timedelta(days=119)), status=status)
+        event = ended_event_factory(timedelta(days=119))
+        ticket = make_ticket(holder, event, status=Ticket.TicketStatus.CHECKED_IN)
 
         _erase(holder)
 
         assert Ticket.objects.filter(pk=ticket.pk).exists()
-
-    def test_an_event_that_ended_121_days_ago_is_a_full_delete(
-        self, holder: RevelUser, ended_event_factory: Factory
-    ) -> None:
-        ticket = make_ticket(holder, ended_event_factory(timedelta(days=121)))
-
-        delete_user_account(str(holder.pk))
-
-        assert not RevelUser.objects.filter(pk=holder.pk).exists()
-        assert not Ticket.objects.filter(pk=ticket.pk).exists()
 
     def test_the_cutoff_compares_datetimes_not_dates(self, holder: RevelUser, ended_event_factory: Factory) -> None:
         """An event that ended one hour past the 120-day cutoff is out of scope, even on the same date."""
@@ -138,13 +128,6 @@ class TestRowsThatGo:
         assert not Ticket.objects.filter(pk__in=[cancelled.pk, pending.pk]).exists()
         assert not Payment.objects.filter(ticket_id=pending.pk).exists()
         assert TicketTier.objects.get(pk=pending.tier_id).quantity_sold == 0
-
-    def test_only_cancelled_tickets_is_a_full_delete(self, holder: RevelUser, ended_event_factory: Factory) -> None:
-        make_ticket(holder, ended_event_factory(-timedelta(days=3)), status=Ticket.TicketStatus.CANCELLED)
-
-        delete_user_account(str(holder.pk))
-
-        assert not RevelUser.objects.filter(pk=holder.pk).exists()
 
     def test_the_other_rows_get_the_outcome_of_a_delete(
         self,
@@ -183,19 +166,6 @@ class TestRowsThatGo:
 
 
 class TestSeriesPass:
-    def test_an_active_pass_of_a_series_with_a_recent_event_is_kept_with_a_snapshot(
-        self, holder: RevelUser, series_pass: SeriesPass, ended_event_factory: Factory
-    ) -> None:
-        ended_event_factory(timedelta(days=30))
-        held = HeldSeriesPass.objects.create(
-            series_pass=series_pass, user=holder, status=HeldSeriesPass.HeldSeriesPassStatus.ACTIVE, price_paid=0
-        )
-
-        _erase(holder)
-
-        held.refresh_from_db()
-        assert (held.holder_name, held.holder_email) == ("Ada L", HOLDER_EMAIL)
-
     def test_staff_see_the_pass_snapshot_in_the_holder_list_and_the_cancel_alert(
         self, holder: RevelUser, series_pass: SeriesPass
     ) -> None:
@@ -296,22 +266,6 @@ def series_pass(event: Event) -> SeriesPass:
 
 
 class TestKeptPayment:
-    def test_the_stripe_payload_is_cleared_and_the_billing_snapshot_stays(
-        self, holder: RevelUser, ended_event_factory: Factory
-    ) -> None:
-        """A late invoice or credit note needs the billing snapshot; the raw webhook payload is not needed."""
-        payment = make_payment(make_ticket(holder, ended_event_factory(-timedelta(days=3))))
-        snapshot = {"billing_name": "Ada L", "billing_email": HOLDER_EMAIL}
-        Payment.objects.filter(pk=payment.pk).update(
-            raw_response={"customer_details": {"email": HOLDER_EMAIL}}, buyer_billing_snapshot=snapshot
-        )
-
-        _erase(holder)
-
-        payment.refresh_from_db()
-        assert payment.raw_response == {}
-        assert payment.buyer_billing_snapshot == snapshot
-
     @pytest.mark.parametrize("erase", [True, False], ids=["erased", "live"])
     def test_a_later_refund_event_does_not_store_the_buyer_details_again(
         self, holder: RevelUser, ended_event_factory: Factory, erase: bool

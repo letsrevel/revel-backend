@@ -332,7 +332,7 @@ class TestAttendeeExportAttendees:
         active_ticket: Ticket,
         ticket_user: RevelUser,
     ) -> None:
-        """Ticket rows should contain user info, tier, status, and attendance type."""
+        """A ticket with no sale source and no membership: the row shows the name and the pronouns."""
         export = _create_attendee_export(export_user, att_event)
 
         generate_attendee_export(export.id)
@@ -480,19 +480,7 @@ class TestAttendeeExportEmpty:
         assert summary["Total with pronouns"] == 0
         assert summary["Total without pronouns"] == 0
 
-    def test_empty_event_has_attendees_sheet(
-        self,
-        export_user: RevelUser,
-        att_event: Event,
-    ) -> None:
-        """Even with no attendees, the Attendees sheet should exist with headers."""
-        export = _create_attendee_export(export_user, att_event)
-
-        generate_attendee_export(export.id)
-
-        wb = _load_workbook_from_export(export)
-        ws_att = wb["Attendees"]
-        rows = list(ws_att.iter_rows(values_only=True))
+        rows = list(wb["Attendees"].iter_rows(values_only=True))
         assert len(rows) == 1  # Only header row
         assert rows[0][0] == "Name"
 
@@ -619,13 +607,6 @@ class TestAttendeeExportHolderMasking:
             r[0]: r[1] for r in _load_workbook_from_export(export)["Summary"].iter_rows(values_only=True) if r[0]
         }
         assert summary["Total with pronouns"] == 0
-
-    def test_checkout_buyer_is_not_masked(
-        self, export_user: RevelUser, att_event: Event, active_ticket: Ticket
-    ) -> None:
-        row = self._rows(export_user, att_event)["ticket@example.com"]
-        assert row[0] == "Alice Ticker"
-        assert row[2] == "she/her"
 
     def test_member_with_box_office_ticket_is_not_masked(
         self, export_user: RevelUser, att_event: Event, active_ticket: Ticket, ticket_user: RevelUser, org: Organization

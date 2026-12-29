@@ -88,8 +88,8 @@ def client_for(user: RevelUser) -> Client:
 def delete_through_api(user: RevelUser) -> None:
     """Confirm the account deletion through the API.
 
-    The background task and its after-commit steps run in the request (eager Celery), so the test needs
-    ``@pytest.mark.django_db(transaction=True)``: without a real commit they never run.
+    The background task and its after-commit steps run at the commit of the request (eager Celery). So the test
+    needs ``@pytest.mark.django_db(transaction=True)``, or ``captureOnCommitCallbacks(execute=True)`` around the call.
     """
     response = Client().post(
         reverse("api:delete-account-confirm"),

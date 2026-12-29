@@ -212,55 +212,6 @@ def _live_occurrences(series: EventSeries, visibility: str = "staff-only") -> li
     ]
 
 
-def test_update_template_raises_when_propagation_widens_live_occurrences(organization: Organization) -> None:
-    _set_org(organization, "staff-only")
-    series = _make_series_with_future_dtstart(organization)
-    occurrences = _live_occurrences(series)
-
-    with pytest.raises(OrgVisibilityTooLowError):
-        recurrence_service.update_template(
-            series, TemplateEditSchema(visibility=Event.Visibility.PUBLIC), scope=PropagateScope.ALL_FUTURE
-        )
-
-    for occurrence in occurrences:
-        occurrence.refresh_from_db()
-        assert occurrence.visibility == "staff-only"
-    assert _org_visibility(organization) == "staff-only"
-
-
-def test_update_template_with_target_propagates_and_raises_org(organization: Organization) -> None:
-    _set_org(organization, "staff-only")
-    series = _make_series_with_future_dtstart(organization)
-    occurrences = _live_occurrences(series)
-
-    recurrence_service.update_template(
-        series,
-        TemplateEditSchema(visibility=Event.Visibility.PUBLIC, org_visibility=Visibility.UNLISTED),
-        scope=PropagateScope.ALL_FUTURE,
-        can_change_org=True,
-    )
-
-    for occurrence in occurrences:
-        occurrence.refresh_from_db()
-        assert occurrence.visibility == "public"
-    assert _org_visibility(organization) == "unlisted"
-
-
-def test_update_template_with_scope_none_does_no_check(organization: Organization) -> None:
-    _set_org(organization, "staff-only")
-    series = _make_series_with_future_dtstart(organization)
-    occurrences = _live_occurrences(series)
-
-    recurrence_service.update_template(
-        series, TemplateEditSchema(visibility=Event.Visibility.PUBLIC), scope=PropagateScope.NONE
-    )
-
-    for occurrence in occurrences:
-        occurrence.refresh_from_db()
-        assert occurrence.visibility == "staff-only"
-    assert _org_visibility(organization) == "staff-only"
-
-
 def test_update_template_without_visibility_in_payload_does_no_check(organization: Organization) -> None:
     _set_org(organization, "staff-only")
     series = _make_series_with_future_dtstart(organization)

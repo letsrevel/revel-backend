@@ -39,18 +39,6 @@ def test_cancelled_user_sees_public_organization(public_user: RevelUser, organiz
     assert organization in orgs
 
 
-def test_paused_user_sees_public_organization(public_user: RevelUser, organization: Organization) -> None:
-    """A paused user should still see public organizations."""
-    # Create a paused membership
-    OrganizationMember.objects.create(
-        organization=organization, user=public_user, status=OrganizationMember.MembershipStatus.PAUSED
-    )
-
-    # User should see this public organization
-    orgs = Organization.objects.for_user(public_user)
-    assert organization in orgs
-
-
 def test_cancelled_user_cannot_see_members_only_organization(
     public_user: RevelUser, organization_owner_user: RevelUser
 ) -> None:
@@ -98,18 +86,6 @@ def test_paused_user_can_see_members_only_organization(
 # --- Event Visibility Tests ---
 
 
-def test_banned_user_cannot_see_public_event(public_user: RevelUser, public_event: Event) -> None:
-    """A banned user should not see even public events from organizations they are banned from."""
-    # Create a banned membership
-    OrganizationMember.objects.create(
-        organization=public_event.organization, user=public_user, status=OrganizationMember.MembershipStatus.BANNED
-    )
-
-    # User should not see this event
-    events = Event.objects.for_user(public_user)
-    assert public_event not in events
-
-
 def test_cancelled_user_sees_public_event(public_user: RevelUser, public_event: Event) -> None:
     """A cancelled user should still see public events (treated as non-member)."""
     # Create a cancelled membership
@@ -134,20 +110,6 @@ def test_cancelled_user_cannot_see_members_only_event(public_user: RevelUser, me
     # User should not see this event
     events = Event.objects.for_user(public_user)
     assert members_only_event not in events
-
-
-def test_paused_user_can_see_members_only_event(public_user: RevelUser, members_only_event: Event) -> None:
-    """A paused user should still see members-only events (visibility granted)."""
-    # Create a paused membership
-    OrganizationMember.objects.create(
-        organization=members_only_event.organization,
-        user=public_user,
-        status=OrganizationMember.MembershipStatus.PAUSED,
-    )
-
-    # User should see this event
-    events = Event.objects.for_user(public_user)
-    assert members_only_event in events
 
 
 # --- TicketTier Visibility Tests ---

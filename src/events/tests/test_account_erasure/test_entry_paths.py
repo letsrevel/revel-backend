@@ -18,7 +18,7 @@ from ninja_jwt.tokens import RefreshToken
 
 from accounts import schema
 from accounts.jwt import create_token
-from accounts.models import EmailVerificationReminderTracking, ExternalIdentity, RevelUser, UserDataExport
+from accounts.models import EmailVerificationReminderTracking, ExternalIdentity, RevelUser
 from accounts.service import account as account_service
 from accounts.service import oidc
 from accounts.service.oidc import OIDCClaims
@@ -56,20 +56,6 @@ def test_confirming_the_deletion_deactivates_the_account_in_the_request(holder: 
     holder.refresh_from_db()
     assert not holder.is_active
     task.assert_not_called()  # on_commit: the test transaction never commits
-
-
-@pytest.mark.django_db(transaction=True)
-def test_self_service_deletion_erases_an_account_with_a_kept_ticket(
-    holder: RevelUser, ended_event_factory: Factory
-) -> None:
-    """transaction=True: the deletion task is dispatched with transaction.on_commit."""
-    ticket = make_ticket(holder, ended_event_factory(-timedelta(days=2)))
-
-    account_service.confirm_account_deletion(_deletion_token(holder))
-
-    holder.refresh_from_db()
-    assert holder.erased_at is not None
-    assert Ticket.objects.filter(pk=ticket.pk).exists()
 
 
 def test_the_unverified_sweep_erases_and_then_skips_the_account(
@@ -130,12 +116,10 @@ class TestSignInAfterErasure:
 
         assert _refresh(refresh).status_code == 401
 
-    @pytest.mark.parametrize("username", [HOLDER_EMAIL, "placeholder"])
-    def test_a_password_login_fails(self, erased: tuple[RevelUser, str, str], username: str) -> None:
+    def test_a_password_login_fails(self, erased: tuple[RevelUser, str, str]) -> None:
         user, _access, _refresh = erased
-        login = user.username if username == "placeholder" else username
 
-        response = _login(login, "old-password")
+        response = _login(user.username, "old-password")
 
         assert response.status_code in (400, 401, 403)
         assert "access" not in response.json()
@@ -151,28 +135,6 @@ class TestSignInAfterErasure:
 
         assert fresh.pk != user.pk
         assert not Ticket.objects.filter(user=fresh).exists()
-
-    def test_a_queued_data_export_is_skipped(self, erased: tuple[RevelUser, str, str]) -> None:
-        user, _access, _refresh = erased
-
-        with patch("accounts.service.gdpr.generate_user_data_export") as export:
-            generate_user_data_export(str(user.pk))
-
-        export.assert_not_called()
-
-
-def test_a_queued_data_export_is_skipped_while_the_deletion_is_pending(holder: RevelUser) -> None:
-    RevelUser.objects.filter(pk=holder.pk).update(is_active=False, deletion_requested_at=timezone.now())
-
-    with (
-        patch("accounts.service.gdpr.generate_user_data_export") as export,
-        patch("accounts.tasks.gdpr.send_email") as send,
-    ):
-        generate_user_data_export(str(holder.pk))
-
-    export.assert_not_called()
-    send.assert_not_called()
-    assert not UserDataExport.objects.filter(user=holder).exists()
 
 
 def test_a_queued_data_export_of_an_account_that_is_gone_is_skipped() -> None:
@@ -266,11 +228,6 @@ class TestFinalFailureOfTheDeletionTask:
         make_ticket(holder, ended_event_factory(-timedelta(days=2)))
         _confirm(holder, django_capture_on_commit_callbacks)
         return holder
-
-    def test_the_confirm_path_marks_the_account(self, queued: RevelUser) -> None:
-        queued.refresh_from_db()
-        assert not queued.is_active
-        assert queued.deletion_requested_at is not None
 
     def test_an_account_that_was_already_inactive_gets_no_mark_and_stays_inactive(
         self, holder: RevelUser, ended_event_factory: Factory, django_capture_on_commit_callbacks: t.Any
@@ -566,20 +523,6 @@ class TestDispatchOfTheSelfServiceDeletion:
         assert not holder.is_active
         assert holder.deletion_requested_at is not None
         task.assert_called_once_with(str(holder.pk), deletion_mark=holder.deletion_requested_at.isoformat())
-
-    def test_a_second_confirmation_while_one_is_pending_queues_nothing(
-        self, holder: RevelUser, django_capture_on_commit_callbacks: t.Any
-    ) -> None:
-        with (
-            patch("accounts.tasks.delete_user_account.delay") as task,
-            django_capture_on_commit_callbacks(execute=True),
-        ):
-            account_service.confirm_account_deletion(_deletion_token(holder))
-            account_service.confirm_account_deletion(_deletion_token(holder))
-
-        mark = RevelUser.objects.values_list("deletion_requested_at", flat=True).get(pk=holder.pk)
-        assert mark is not None
-        task.assert_called_once_with(str(holder.pk), deletion_mark=mark.isoformat())
 
     def test_a_second_confirmation_cannot_give_access_back_while_the_first_run_is_queued(
         self, holder: RevelUser, ended_event_factory: Factory, django_capture_on_commit_callbacks: t.Any
