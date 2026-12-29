@@ -11,6 +11,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django import forms
 from django.contrib.admin.sites import site
 from django.contrib.auth.models import Permission
 from django.db import connection
@@ -252,6 +253,8 @@ def _initial(form_class: t.Any, obj: dj_models.Model) -> dict[str, t.Any]:
         value = form.initial.get(name, field.initial)
         if value is None:
             continue
+        if isinstance(field, forms.JSONField):  # one textarea of JSON, also for a list (not a multi-select)
+            value = json.dumps(value)
         data[name] = (
             [str(v.pk if hasattr(v, "pk") else v) for v in value]
             if isinstance(value, (list, tuple))

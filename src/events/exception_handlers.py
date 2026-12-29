@@ -27,6 +27,7 @@ from events.exceptions import (
     SUBSCRIPTION_AUTHORITY_REQUIRED_CODE,
     AlreadyMemberError,
     BillingInfoRequiredError,
+    CheckboxError,
     CheckInWindowError,
     CloudflareAPIError,
     CountryComplianceError,
@@ -76,6 +77,7 @@ from events.exceptions import (
 )
 from events.schema import (
     AlreadyMemberErrorSchema,
+    CheckboxErrorSchema,
     CheckInWindowErrorSchema,
     GuestActionErrorSchema,
     InvitationRequiredErrorSchema,
@@ -181,6 +183,21 @@ def handle_guest_action_error(request: HttpRequest, exc: Exception | t.Type[Exce
         status=400,
         data=GuestActionErrorSchema(detail=str(error.message), code=error.code).model_dump(mode="json"),
     )
+
+
+def handle_checkbox_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render refused checkbox answers with a ``code`` and the ids of the boxes (#2071).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``CheckboxError`` subclass.
+
+    Returns:
+        Response: 400 or 409 (``status_code`` of the error), shaped like ``CheckboxErrorSchema``.
+    """
+    error = t.cast(CheckboxError, exc)
+    body = CheckboxErrorSchema(detail=str(error.message), code=error.code, checkbox_ids=error.checkbox_ids)
+    return Response(status=error.status_code, data=body.model_dump(mode="json"))
 
 
 def handle_check_in_window_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
@@ -411,6 +428,8 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # Guest refusals the FE renders as CTAs → 400 with a stable ``code`` (#905).
     # MRO covers GuestAccountExistsError and GuestCartTooLargeError.
     GuestActionError: handle_guest_action_error,
+    # Refused checkbox answers → 400, or 409 when the boxes changed, with a ``code`` and the ids (#2071).
+    CheckboxError: handle_checkbox_error,
     UserIsIneligibleError: handle_user_is_ineligible_error,
     CheckInWindowError: handle_check_in_window_error,
     MembershipApprovalRefusedError: handle_membership_approval_refused_error,

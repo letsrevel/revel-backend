@@ -10017,3 +10017,21 @@ msgstr "La vente n'a pas pu être arrêtée. Des billets sont toujours en vente 
 
 msgid "Ticket sales on the platform are stopped."
 msgstr "La vente de billets sur la plateforme est arrêtée."
+
+msgid "A checkbox was sent more than once."
+msgstr "Une case à cocher a été envoyée plusieurs fois."
+
+msgid "Checkbox Answers"
+msgstr "Réponses aux cases à cocher"
+
+msgid "Please accept all required checkboxes."
+msgstr "Veuillez accepter toutes les cases obligatoires."
+
+msgid "The checkboxes have changed. Please load the page again and check them."
+msgstr "Les cases à cocher ont changé. Veuillez recharger la page et les vérifier."
+
+msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
+msgstr "Non publié : ce billet a une case à cocher obligatoire, à laquelle on ne peut répondre que sur Revel."
+
+msgid "Events with a required checkbox cannot be listed externally."
+msgstr "Les événements avec une case à cocher obligatoire ne peuvent pas être publiés en externe."

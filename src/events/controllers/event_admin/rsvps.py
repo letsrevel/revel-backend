@@ -14,8 +14,8 @@ from common.authentication import ScopedJWTAuth
 from common.schema import ErrorDetail
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
-from events.controllers.permissions import EventPermission
-from events.service import rsvp_admin_service
+from events.controllers.permissions import EventPermission, controller_uses_app_token
+from events.service import checkbox_staff_view, rsvp_admin_service
 from events.service.banned_buyers import with_holder_banned
 from events.service.holder_visibility import annotate_holder_known, require_known_holder
 from oauth.permissions import RequireScope
@@ -37,7 +37,10 @@ class EventAdminRSVPsController(EventAdminBaseController):
     def _rsvps(event: models.Event) -> QuerySet[models.EventRSVP]:
         """The event's RSVPs with the user and the ``holder_known`` annotation the response masks on."""
         return annotate_holder_known(
-            models.EventRSVP.objects.select_related("user").filter(event=event), event.organization_id
+            models.EventRSVP.objects.select_related("user")
+            .filter(event=event)
+            .annotate(has_checkbox_answers=checkbox_staff_view.rsvp_has_answers()),
+            event.organization_id,
         )
 
     @route.get(
@@ -61,7 +64,10 @@ class EventAdminRSVPsController(EventAdminBaseController):
         """
         event = self.get_one(event_id)
         qs = annotate_holder_known(
-            models.EventRSVP.objects.with_user().with_org_membership(event.organization_id).filter(event=event),
+            models.EventRSVP.objects.with_user()
+            .with_org_membership(event.organization_id)
+            .filter(event=event)
+            .annotate(has_checkbox_answers=checkbox_staff_view.rsvp_has_answers()),
             event.organization_id,
         )
         # "-id" is a stable tiebreaker so pagination stays deterministic across equal sort keys.
@@ -71,13 +77,16 @@ class EventAdminRSVPsController(EventAdminBaseController):
     @route.get(
         "/rsvps/{rsvp_id}",
         url_name="get_rsvp",
-        response=schema.RSVPDetailSchema,
+        response=schema.RSVPAdminDetailSchema,
         throttle=UserDefaultThrottle(),
     )
     def get_rsvp(self, event_id: UUID, rsvp_id: UUID) -> models.EventRSVP:
-        """Get details of a specific RSVP."""
+        """Get details of a specific RSVP. The checkbox answers are ``null`` for OAuth app tokens."""
         event = self.get_one(event_id)
-        return get_object_or_404(self._rsvps(event), pk=rsvp_id)
+        rsvp = get_object_or_404(self._rsvps(event), pk=rsvp_id)
+        if not controller_uses_app_token(self):
+            checkbox_staff_view.attach_rsvp_answers(rsvp)
+        return rsvp
 
     @route.post(
         "/rsvps",

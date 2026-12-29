@@ -10,6 +10,7 @@ from events.admin.announcement import AnnouncementAdmin
 from events.admin.attendee_invoice import AttendeeInvoiceAdmin, AttendeeInvoiceCreditNoteAdmin
 from events.admin.blacklist import BlacklistAdmin, WhitelistRequestAdmin
 from events.admin.bookmark import EventBookmarkAdmin
+from events.admin.checkbox import CheckboxAcceptanceAdmin
 from events.admin.discount_code import DiscountCodeAdmin
 from events.admin.dispute import DisputeAdmin
 from events.admin.event import (
@@ -80,6 +81,8 @@ from events.admin.waitlist_offer import WaitlistOfferAdmin
 __all__ = [
     # Announcement
     "AnnouncementAdmin",
+    # Checkboxes
+    "CheckboxAcceptanceAdmin",
     # Organization
     "OrganizationAdmin",
     "OrganizationQuestionnaireAdmin",

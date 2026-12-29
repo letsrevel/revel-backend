@@ -23,6 +23,7 @@ from events.models import (
     TicketSaleSource,
 )
 
+from .checkbox import CheckboxAnswerSchema
 from .event import MinimalEventSchema
 from .organization import MemberVerificationSchema, MinimalOrganizationMemberSchema
 from .staff_view_user import StaffViewUserSchema, resolve_staff_view_user, viewer_sees_phone
@@ -164,6 +165,8 @@ class AdminTicketSchema(ModelSchema):
     # ``group_members`` are the other people of the group. Needs ``Ticket.objects.with_group_members()``.
     group_size: int | None = None
     group_members: list[GroupMemberSchema] = Field(default_factory=list)
+    # True when the purchase stored a checkbox answer for this ticket (#2071). The answers are on the detail only.
+    has_checkbox_answers: bool
 
     class Meta:
         model = Ticket
@@ -179,6 +182,13 @@ class AdminTicketSchema(ModelSchema):
             "offline_refund_amount",
             "sale_source",
         ]
+
+    @staticmethod
+    def resolve_has_checkbox_answers(obj: t.Any) -> bool:
+        """From the FK column, so a list needs no join. A wrapped schema keeps its value."""
+        if isinstance(obj, Schema):
+            return obj.has_checkbox_answers  # type: ignore[attr-defined, no-any-return]
+        return obj.checkbox_acceptance_id is not None
 
     @staticmethod
     def resolve_membership(obj: Ticket) -> models.OrganizationMember | None:
@@ -241,6 +251,9 @@ class AdminTicketDetailSchema(AdminTicketSchema):
     """
 
     private_note: str | None = None
+    # The buyer's checkbox answers (#2071): [] and no time when there are none; both null for OAuth app tokens.
+    checkbox_answers: list[CheckboxAnswerSchema] | None = None
+    checkbox_answered_at: AwareDatetime | None = None
 
 
 class TicketAttributionBucketSchema(Schema):

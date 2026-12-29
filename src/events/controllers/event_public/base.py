@@ -43,6 +43,7 @@ class EventPublicBaseController(UserAwareController):
         """Get the queryset for discovery listings (hides UNLISTED from non-owner/non-staff users)."""
         return (
             models.Event.objects.full()
+            .without_checkboxes()
             .discoverable_for_user(self.maybe_user(), include_past=include_past)
             .with_user_bookmark(self.maybe_user())
         )

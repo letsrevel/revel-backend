@@ -9,6 +9,26 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- Checkboxes on events and ticket tiers, for example to accept house rules (#2071).
+  - An organizer can add up to 3 to an event and up to 3 to each ticket tier, as markdown text.
+  - Each checkbox is required or optional.
+  - The buyer answers them at checkout or with a "yes" to the event, with an account or as a guest.
+  - A series pass asks for all its events at once.
+  - Revel stores each answer with the exact text and the time.
+  - A later edit by the organizer does not change a stored answer.
+  - A missing required checkbox gives `400` with the code `checkbox_required`.
+  - A checkbox that changed in the meantime gives `409` with the code `checkbox_changed`.
+  - Staff read the answers on the single ticket, RSVP and member register entry.
+  - The ticket and RSVP lists say only if there are answers.
+  - OAuth apps cannot read the answers.
+  - A "yes" in the Telegram bot gets a link to the event page when the event has a required checkbox.
+  - A ticket tier with a required checkbox is not listed on other platforms.
+    - For a tier that is already listed there, this counts from the next push to the platform.
+  - An event with a required checkbox cannot be on sale on other platforms, and a live sale there stops.
+  - The buyer's data export has the answers.
+
 ### Changed
 
 - A notification digest delays only the email (#2077).
@@ -30,6 +50,17 @@ Release authors: a release that the previous release's code cannot run against n
 - An email that was sent at once does not come again in the digest while its delivery is pending or failed (#2077).
 - Telegram notifications show no waitlist or sign-up buttons to a person who already has a place (#2078).
   - A "yes" on an event without tickets gets the buttons "Not Going" and "Maybe".
+
+### Deployment
+
+- **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event with a required checkbox that is listed outside (#2071).
+  - After an image-only rollback, older code also cannot delete an RSVP, an event or an account that has checkbox answers.
+  - In that case, check for failed account deletions.
+- Migration `events/0185_ticket_checkboxes` adds two tables and four columns, and needs no backfill (#2071).
+  - It locks `events_event`, `events_tickettier`, `events_membershiprecord` and `events_ticket` in one transaction, and builds an index on `events_ticket`.
+  - Deploy it at a quiet time, because checkouts wait for it.
+  - A checkout at the same moment can make the migration fail.
+  - A failed migration changes nothing and can run again.
 
 ## [3.38.1] - 2026-12-29
 

@@ -23,6 +23,7 @@ class OrganizationQuestionnaireQueryset(models.QuerySet["OrganizationQuestionnai
         event_qs = (
             Event.objects.exclude_templates()
             .select_related("city", "venue", "venue__city")
+            .without_checkboxes()
             .annotate(
                 is_future=models.Case(
                     models.When(start__gte=current_time, then=True),

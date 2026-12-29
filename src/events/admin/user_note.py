@@ -3,6 +3,7 @@
 import typing as t
 
 from django.contrib import admin
+from django.db.models import QuerySet
 from django.http import HttpRequest
 from unfold.admin import ModelAdmin
 
@@ -26,6 +27,10 @@ class OrganizationUserNoteAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ign
     ]
     autocomplete_fields = ["organization", "user", "record"]
     readonly_fields = ["created_at", "updated_at", "updated_by"]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.OrganizationUserNote]:
+        """Do not load the copied checkbox texts of the joined register entries."""
+        return super().get_queryset(request).defer("record__accepted_checkboxes")  # type: ignore[no-any-return]
 
     def save_model(self, request: HttpRequest, obj: models.OrganizationUserNote, form: t.Any, change: bool) -> None:
         """Record the acting admin as the author."""

@@ -28,6 +28,18 @@ def _has_visible_text(text: str) -> bool:
     return bool("".join(c for c in text if unicodedata.category(c) != "Cf").strip())
 
 
+def has_visible_markdown_text(markdown: str) -> bool:
+    """Return True when sanitized markdown has text that shows.
+
+    Empty markup such as ``<p> </p>``, ``<br>`` or ``&nbsp;``, and format characters such as a zero-width
+    space, count as no text (see ``_has_visible_text`` for the limits of that check).
+    """
+    # ponytail: a text check on the markdown source, not on rendered output. Empty markdown syntax
+    # (``[](url)``, ``#``) passes, and text that is only a code block showing an empty tag is refused.
+    # Upgrade path: run ``common.sanitizers.render_markdown`` first, if the cost on every detail read is fine.
+    return _has_visible_text(html.unescape(nh3.clean(markdown, tags=set())))
+
+
 class FaqEntry(BaseModel):
     """One question and its answer. Public, like the description. The list order is the display order."""
 
@@ -61,13 +73,9 @@ class FaqEntry(BaseModel):
         """Reject an answer with no visible text, but store the answer as typed.
 
         Leading and trailing whitespace is markdown (an indented code block, a hard line break), so it stays.
-        Empty markup such as ``<p> </p>``, ``<br>`` or ``&nbsp;``, and format characters such as a zero-width
-        space, count as no text (see ``_has_visible_text`` for the limits of that check).
+        See ``has_visible_markdown_text`` for what counts as no text.
         """
-        # ponytail: a text check on the markdown source, not on rendered output. Empty markdown syntax
-        # (``[](url)``, ``#``) passes, and an answer that is only a code block showing an empty tag is refused.
-        # Upgrade path: run ``common.sanitizers.render_markdown`` first, if the cost on every detail read is fine.
-        if not _has_visible_text(html.unescape(nh3.clean(v, tags=set()))):
+        if not has_visible_markdown_text(v):
             raise ValueError("The answer must not be empty.")
         return v
 

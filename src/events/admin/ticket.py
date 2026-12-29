@@ -180,6 +180,7 @@ class TicketAdmin(
         "sale_source",
         "unconfirmed_guest",
         "held_pass",
+        "checkbox_acceptance",  # the buyer's answers (#2071), written by checkout
         "refund_policy_snapshot",
         "attribution",  # written once by checkout (#922); the export relies on it being an object
         "cancelled_at",

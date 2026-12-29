@@ -16,6 +16,7 @@ from common.schema import StripeOnboardingLinkSchema as StripeOnboardingLinkSche
 from common.schema import StrippedString, validate_country_code
 
 from .attribution import AttributionPayloadMixin
+from .checkbox import CheckboxAnswers
 from .ticket_detail import UserTicketSchema
 
 
@@ -102,6 +103,7 @@ class CheckoutGroupSchema(Schema):
     accessible_required: bool = Field(
         default=False, description="Accessible pool for this group's BEST_AVAILABLE block"
     )
+    checkboxes: CheckboxAnswers = []  # the boxes of this tier
 
 
 class MultiTierCheckoutPayload(AttributionPayloadMixin):
@@ -110,6 +112,7 @@ class MultiTierCheckoutPayload(AttributionPayloadMixin):
     items: list[CheckoutGroupSchema] = Field(..., min_length=1, max_length=20)
     discount_code: str | None = Field(default=None, max_length=64)
     billing_info: BuyerBillingInfoSchema | None = Field(default=None)
+    checkboxes: CheckboxAnswers = []  # the boxes of the event
 
 
 class BatchCheckoutResponse(Schema):

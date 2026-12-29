@@ -23,6 +23,8 @@ from events.models import (
 from events.service import member_register_linking as linking
 from events.service.name_check import register_name_check_pending
 
+from .checkbox import RegisterCheckboxAnswerSchema
+
 _FULL_NAME_MAX = 255
 
 
@@ -184,6 +186,12 @@ class MembershipRecordSchema(ModelSchema):
     def resolve_invite_blocked_reason(obj: MembershipRecord) -> str | None:
         """Why the entry cannot be invited (translated), or null when it can."""
         return linking.invite_blocked_reason(obj)
+
+
+class MembershipRecordDetailSchema(MembershipRecordSchema):
+    """One register entry, with its copy of the checkbox answers behind a day membership (#2071)."""
+
+    accepted_checkboxes: list[RegisterCheckboxAnswerSchema]
 
 
 class MembershipRecordCreateSchema(Schema):

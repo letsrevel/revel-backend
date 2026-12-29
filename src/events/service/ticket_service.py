@@ -36,6 +36,7 @@ from events.models import (
 from events.models.ticket import COMP_SALE_SOURCES, CancellationSource
 from events.service import (
     capacity_waiver,
+    checkbox_cleanup,
     discount_code_service,
     small_business_scheme_service,
     ticket_group,
@@ -137,7 +138,11 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     # Get all user's tickets for this event using the optimized full() queryset. Every row counts toward the
     # limits (a group holds N places); only ``tickets``, without the companions, is returned (#1770).
     all_tickets = list(
-        Ticket.objects.full().with_group_members().filter(event=event, user_id=user.id).order_by("-created_at")
+        Ticket.objects.full()
+        .without_checkboxes()
+        .with_group_members()
+        .filter(event=event, user_id=user.id)
+        .order_by("-created_at")
     )
     tickets = [tk for tk in all_tickets if not tk.is_group_companion]  # the user sees a group as one ticket
 
@@ -655,6 +660,10 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     for tier_id, count in sorted(holding.items()):
         TicketTier.objects.filter(pk=tier_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
     Ticket.objects.filter(pk__in=[ticket.pk for ticket in locked]).delete()
+    # Only an unfinished checkout takes its answers with it (#2071).
+    checkbox_cleanup.delete_orphaned_acceptances(
+        [ticket.checkbox_acceptance_id for ticket in locked if ticket.status == Ticket.TicketStatus.PENDING]
+    )
     for event_id in sorted({ticket.event_id for ticket in locked if ticket.tier_id in holding}):
         enqueue_waitlist_processing(event_id)
 

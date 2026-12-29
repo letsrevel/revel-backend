@@ -10,6 +10,15 @@ All schemas are re-exported here for backward compatibility.
 # Access rules
 from .access_rules import AccessRulesSchema
 
+# Checkboxes
+from .checkbox import (
+    CheckboxAnswerInput,
+    CheckboxAnswerSchema,
+    CheckboxErrorSchema,
+    CheckboxSchema,
+    RegisterCheckboxAnswerSchema,
+)
+
 # Announcement schemas
 from .announcement import (
     AnnouncementCreateSchema,
@@ -80,6 +89,7 @@ from .event import (
     EventComplianceSchema,
     EventCreateSchema,
     EventDetailSchema,
+    GeneratedEventSchema,
     EventDuplicateSchema,
     EventEditSchema,
     EventEditSlugSchema,
@@ -180,6 +190,7 @@ from .member_register import (
     MemberRegisterInvitePreviewSchema,
     MemberRegisterMergeSchema,
     MembershipRecordCreateSchema,
+    MembershipRecordDetailSchema,
     MembershipRecordEndSchema,
     MembershipRecordSchema,
     MembershipRecordUpdateSchema,
@@ -321,6 +332,7 @@ from .rsvp import (
     EventRSVPSchema,
     EventUserStatusResponse,
     GuestRSVPRequestSchema,
+    RSVPAdminDetailSchema,
     RSVPCreateSchema,
     RSVPDetailSchema,
     StaffRSVPSchema,
@@ -468,6 +480,7 @@ from .ticket import (
     TicketRefundSchema,
     TicketSeriesPassSchema,
     TicketTierCreateSchema,
+    EventTicketTierSchema,
     TicketTierDetailSchema,
     TicketTierSchema,
     TicketTierUpdateSchema,
@@ -527,6 +540,10 @@ from .waitlist import (
 )
 
 __all__ = [
+    "CheckboxAnswerInput",
+    "CheckboxAnswerSchema",
+    "CheckboxErrorSchema",
+    "CheckboxSchema",
     "AccessRulesSchema",
     "AdditionalResourceCreateSchema",
     "AdditionalResourceSchema",
@@ -604,6 +621,7 @@ __all__ = [
     "EventComplianceSchema",
     "EventCreateSchema",
     "EventDetailSchema",
+    "GeneratedEventSchema",
     "EventDietarySummarySchema",
     "EventDuplicateSchema",
     "EventEditSchema",
@@ -700,6 +718,7 @@ __all__ = [
     "MembershipPaymentUpdateSchema",
     "MembershipPaymentVoidSchema",
     "MembershipRecordCreateSchema",
+    "MembershipRecordDetailSchema",
     "MembershipRecordEndSchema",
     "MembershipRecordSchema",
     "MembershipRecordUpdateSchema",
@@ -785,6 +804,7 @@ __all__ = [
     "PublicPlanSchema",
     "QuestionnaireDuplicateSchema",
     "QuestionnaireSummarySchema",
+    "RSVPAdminDetailSchema",
     "RSVPCreateSchema",
     "RSVPDetailSchema",
     "StaffRSVPSchema",
@@ -801,6 +821,7 @@ __all__ = [
     "RefundPreviewCurrencyLine",
     "RefundSchema",
     "RefundWindowSchema",
+    "RegisterCheckboxAnswerSchema",
     "RegisterMatchSchema",
     "RegisterSubscriptionSummarySchema",
     "ReleaseSeatsRequest",
@@ -869,6 +890,7 @@ __all__ = [
     "TicketRefundSchema",
     "TicketSeriesPassSchema",
     "TicketTierCreateSchema",
+    "EventTicketTierSchema",
     "TicketTierDetailSchema",
     "TicketTierSchema",
     "TicketTierUpdateSchema",

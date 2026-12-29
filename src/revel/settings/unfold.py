@@ -262,6 +262,11 @@ UNFOLD = {
                         "link": reverse_lazy("admin:events_ticket_changelist"),
                     },
                     {
+                        "title": _("Checkbox Answers"),
+                        "icon": "check_box",
+                        "link": reverse_lazy("admin:events_checkboxacceptance_changelist"),
+                    },
+                    {
                         "title": _("Ticket Tiers"),
                         "icon": "sell",
                         "link": reverse_lazy("admin:events_tickettier_changelist"),

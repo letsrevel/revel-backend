@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import UUID4, EmailStr, Field
+from pydantic import UUID4, AwareDatetime, EmailStr, Field
 
 from accounts.schema import BaseEmailJWTPayloadSchema
 from common.schema import StrippedString
@@ -13,6 +13,7 @@ from events.exceptions import GuestActionErrorCode
 from events.models import TicketAttribution
 
 from .attribution import AttributionPayloadMixin
+from .checkbox import CheckboxAnswers
 from .checkout import BuyerBillingInfoSchema, CheckoutGroupSchema
 from .ticket_detail import UserTicketSchema
 
@@ -38,6 +39,7 @@ class GuestMultiTierCheckoutPayload(GuestUserDataSchema, AttributionPayloadMixin
     items: list[CheckoutGroupSchema] = Field(..., min_length=1, max_length=20)
     discount_code: str | None = Field(default=None, max_length=64, description="Optional discount code")
     billing_info: BuyerBillingInfoSchema | None = Field(default=None, description="Optional billing info for invoicing")
+    checkboxes: CheckboxAnswers = []  # the boxes of the event
 
 
 class GuestActionResponseSchema(Schema):
@@ -88,6 +90,18 @@ class GuestActionConfirmSchema(Schema):
 # ---- Guest JWT Payload Schemas (for email confirmation tokens) ----
 
 
+class CheckboxTick(t.NamedTuple):
+    """One answered checkbox inside a confirmation token (#2071).
+
+    A tuple, so it serialises as a short list: the token has a length limit. No text: it is in ``CheckboxText``
+    under ``id``. A plain ``UUID`` because the id is a SHA-256 fingerprint, not a v4.
+    """
+
+    id: UUID
+    accepted: bool
+    required: bool  # as at the request
+
+
 class GuestRSVPJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     """JWT payload for guest RSVP confirmation."""
 
@@ -95,6 +109,9 @@ class GuestRSVPJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     event_id: UUID4
     answer: t.Literal["yes", "no", "maybe"]
     note: str = Field(default="", max_length=500)
+    checkboxes: list[CheckboxTick] = Field(default_factory=list)  # the boxes of the event
+    # None: a "no" or "maybe", or a token from before #2071.
+    checkbox_answered_at: AwareDatetime | None = None
 
 
 class GuestTicketItemPayload(Schema):
@@ -120,6 +137,7 @@ class GuestCheckoutGroupPayload(Schema):
     pwyc_amount: Decimal | None = None
     price_category_id: UUID4 | None = None
     accessible_required: bool = False
+    checkboxes: list[CheckboxTick] = Field(default_factory=list)  # the boxes of this tier
 
 
 class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
@@ -160,6 +178,9 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     groups: list[GuestCheckoutGroupPayload] = Field(default_factory=list)
     # #922: already sanitised when the token was minted; absent from earlier tokens.
     attribution: TicketAttribution | None = None
+    # #2071: the answers to the boxes of the event, and when the buyer gave them. None: a token from before #2071.
+    checkboxes: list[CheckboxTick] = Field(default_factory=list)
+    checkbox_answered_at: AwareDatetime | None = None
 
 
 # Discriminated union for guest action payloads

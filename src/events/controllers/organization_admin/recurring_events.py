@@ -155,7 +155,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
     @route.post(
         "/event-series/{series_id}/generate",
         url_name="generate_series_events",
-        response={200: list[schema.EventDetailSchema], 409: schema.OrgVisibilityTooLowSchema | ErrorDetail},
+        response={200: list[schema.GeneratedEventSchema], 409: schema.OrgVisibilityTooLowSchema | ErrorDetail},
     )
     def generate_events(
         self,
@@ -174,7 +174,7 @@ class OrganizationAdminRecurringEventsController(OrganizationAdminBaseController
             can_change_org=can_change_org(self._request(), series.organization),
         )
         # Re-fetch with full() so EventDetailSchema (incl. compliance) doesn't query per event.
-        fetched = models.Event.objects.full().in_bulk([event.pk for event in events])
+        fetched = models.Event.objects.full().without_checkboxes().in_bulk([event.pk for event in events])
         return [fetched[event.pk] for event in events]
 
     @route.get(

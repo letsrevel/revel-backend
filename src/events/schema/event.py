@@ -28,6 +28,7 @@ from events.utils.visibility_settings import EventVisibilitySettings
 from geo.schema import CitySchema
 from webhooks.service.attendee_names import organization_shares_attendee_names
 
+from .checkbox import CheckboxesEditSchema, CheckboxSchema
 from .event_series import MinimalEventSeriesSchema
 from .mixins import CityEditMixin, LogoCoverArtThumbnailMixin, TaggableSchemaMixin
 from .org_visibility import ORG_VISIBILITY_DESCRIPTION, TargetOrgVisibility
@@ -46,7 +47,7 @@ class SeriesPassLinkInputSchema(Schema):
     tier_id: UUID
 
 
-class EventEditSchema(CityEditMixin):
+class EventEditSchema(CityEditMixin, CheckboxesEditSchema):
     name: OneToOneFiftyString | None = None
     description: StrippedString | None = None
     event_type: Event.EventType | None = None
@@ -348,7 +349,9 @@ class EventComplianceSchema(Schema):
     notices: list[ComplianceNoticeSchema]
 
 
-class EventDetailSchema(EventBaseSchema):
+class GeneratedEventSchema(EventBaseSchema):
+    """An event in full, without the checkbox texts: for a response that lists many events."""
+
     city: CitySchema | None = None
     address: str | None = None
     location_maps_url: str | None = None
@@ -445,6 +448,12 @@ class EventDetailSchema(EventBaseSchema):
         if obj.can_user_see_address(user):
             return obj.location_maps_embed
         return None
+
+
+class EventDetailSchema(GeneratedEventSchema):
+    """The detail of one event."""
+
+    checkboxes: list[CheckboxSchema] = []
 
 
 class MinimalEventSchema(LogoCoverArtThumbnailMixin):
