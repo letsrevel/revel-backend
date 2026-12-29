@@ -9814,8 +9814,8 @@ msgstr "Enviamos a cada pessoa o seu bilhete por e-mail, em nome da tua organiza
 
 #: events/service/day_member_copy.py:25
 #, python-brace-format
-msgid "We delete the data of a person who does not check in within {hours} hours after the event ends, or after check-in closes if that is later. We delete it at once when they ask. If the ticket is cancelled, we tell them and then delete it."
-msgstr "Se uma pessoa não fizer o check-in, eliminamos os seus dados no prazo de {hours} horas após o fim do evento, ou após o fecho do check-in se este for mais tarde. Eliminamo-los de imediato quando a pessoa o pede. Se o bilhete for cancelado, avisamos a pessoa e depois eliminamo-los."
+msgid "We delete the data of a person who does not check in within {hours} hours after the event ends, or after check-in closes if that is later. We delete it at once when they ask. We also delete it when the ticket is cancelled, after one message to a person who already got the ticket email."
+msgstr "Se uma pessoa não fizer o check-in, eliminamos os seus dados no prazo de {hours} horas após o fim do evento, ou após o fecho do check-in se este for mais tarde. Eliminamo-los de imediato quando a pessoa o pede. Também os eliminamos quando o bilhete é cancelado, depois de uma mensagem à pessoa que já recebeu o e-mail com o bilhete."
 
 #: events/service/day_member_copy.py:30
 msgid ""
