@@ -149,7 +149,8 @@ def _check_moved_account(
 ) -> None:
     venue_plans = MembershipSubscriptionPlan.objects.filter(tier__organization=venue)
     alpha.refresh_from_db()
-    venue.refresh_from_db()
+    # A new instance: the other subtests get ``venue`` as the fixture loaded it, from before the move.
+    venue = Organization.objects.get(pk=venue.pk)
     assert alpha.stripe_account_id is None
     assert not alpha.stripe_charges_enabled
     assert not alpha.stripe_details_submitted
