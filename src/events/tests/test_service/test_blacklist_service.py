@@ -3,7 +3,7 @@
 """Tests for blacklist_service module.
 
 Tests cover:
-- User lookup by identifiers (email, phone, telegram)
+- User lookup by verified email
 - Adding users to blacklist (quick mode and manual mode)
 - Hard blacklist checking
 - Fuzzy name matching
@@ -534,7 +534,7 @@ class TestAutomaticLinking:
 
     Note: The signal in events/signals/user.py auto-links on user creation.
     These tests verify the link_blacklist_entries_for_user function works
-    when called manually (e.g., after a user adds a phone number later).
+    when called manually (e.g., for users created before the feature).
     """
 
     def test_link_blacklist_entries_for_user_by_email(
@@ -573,6 +573,9 @@ class TestAutomaticLinking:
         django_user_model: type[RevelUser],
     ) -> None:
         """Should not change entries already linked to another user."""
+        # Verified, so the entry would match by email if it were free.
+        RevelUser.objects.filter(pk=target_user.pk).update(email_verified=True)
+        target_user.refresh_from_db()
         other_user = django_user_model.objects.create_user(
             username="other",
             email="other@test.com",

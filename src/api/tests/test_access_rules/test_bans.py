@@ -80,8 +80,8 @@ def _event_page(user: RevelUser, event: Event) -> int:
 
 @pytest.mark.parametrize("how", _BY_ENTRY)
 def test_a12_banned_ticket_holder_buys_no_more(organizer: Organizer, how: str) -> None:
-    """A banned person who holds a ticket still sees the event but cannot buy another ticket."""
-    tier = _ticketed(organizer)
+    """A banned person who holds a ticket still sees the event, but cannot buy, wait or RSVP."""
+    tier = _ticketed(organizer, max_attendees=3, waitlist_open=True)
     banned, other = person("ana"), person("ben")
     for user in (banned, other):
         _ticket_of(user, tier)
@@ -92,6 +92,18 @@ def test_a12_banned_ticket_holder_buys_no_more(organizer: Organizer, how: str) -
     assert_active_tickets(banned, tier.event, 1)
     assert_accepted(buy(other, tier))
     assert_active_tickets(other, tier.event, 2)
+
+    # The event is full now.
+    assert_refused(join_waitlist(banned, tier.event), "blacklisted")
+    assert not EventWaitList.objects.filter(event=tier.event, user=banned).exists()
+    assert_accepted(join_waitlist(person("cleo"), tier.event))
+
+    # An RSVP needs an event without tickets. No route turns them off after creation, so write it directly.
+    Event.objects.filter(pk=tier.event_id).update(requires_ticket=False, max_attendees=0)
+    tier.event.refresh_from_db()
+    assert_refused(rsvp(banned, tier.event), "blacklisted")
+    assert places(banned, tier.event) == (1, 0)
+    assert_accepted(rsvp(other, tier.event))
 
 
 @pytest.mark.parametrize("how", _BY_ENTRY)
