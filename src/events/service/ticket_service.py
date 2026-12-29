@@ -37,6 +37,7 @@ from events.models.ticket import COMP_SALE_SOURCES, CancellationSource
 from events.service import (
     capacity_waiver,
     checkbox_cleanup,
+    day_member_notice,
     discount_code_service,
     small_business_scheme_service,
     ticket_group,
@@ -388,12 +389,15 @@ def _assert_zero_rate_has_exemption_reason(tier: TicketTier, org: Organization) 
 
 
 @transaction.atomic
-def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> TicketTier:
+def create_ticket_tier(
+    event: Event, payload: "TicketTierCreateSchema", *, confirming_user: RevelUser | None = None
+) -> TicketTier:
     """Create a ticket tier from a typed payload, validating online prerequisites and M2M restrictions.
 
     Args:
         event: The event for this ticket tier.
         payload: The validated ``TicketTierCreateSchema`` payload.
+        confirming_user: Who may confirm the day member notice; None for an app token.
 
     Returns:
         The newly-created tier, re-fetched via ``with_venue_and_sector()`` for serialization.
@@ -403,6 +407,7 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
         BillingInfoRequiredError: When the tier is online-payment with platform fees and the
             org has incomplete billing info.
         HttpError 404: If any provided membership tier ID is invalid or belongs to another org.
+        DayMemberContactRequiredError, DayMemberNoticeRequiredError: see ``enforce_tier_rules``.
 
     Note:
         ``category_prices`` semantics mirror ``update_ticket_tier``: null/omitted leaves the
@@ -416,6 +421,7 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
     check_online_tier_prerequisites(event.organization, payload.payment_method)
 
     payload_dict = payload.model_dump(exclude_unset=True, mode="json")
+    notice_version = payload_dict.pop("day_member_notice_version", None)
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
@@ -451,6 +457,7 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
     if changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()
+    day_member_notice.enforce_tier_rules(tier, before=None, version=notice_version, user=confirming_user)
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 
@@ -515,12 +522,15 @@ def _assert_online_minimum(tier: TicketTier) -> None:
 
 
 @transaction.atomic
-def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> TicketTier:
+def update_ticket_tier(
+    tier: TicketTier, payload: "TicketTierUpdateSchema", *, confirming_user: RevelUser | None = None
+) -> TicketTier:
     """Update a ticket tier from a typed payload, validating online prerequisites and M2M restrictions.
 
     Args:
         tier: The ``TicketTier`` instance to update.
         payload: The validated ``TicketTierUpdateSchema`` payload.
+        confirming_user: Who may confirm the day member notice; None for an app token.
 
     Returns:
         The updated tier, re-fetched via ``with_venue_and_sector()`` for serialization.
@@ -532,6 +542,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
             with platform fees but the org has incomplete billing info.
         django.core.exceptions.ValidationError: If the update leaves an ONLINE tier below the online minimum (400).
         HttpError 404: If any provided membership tier ID is invalid or belongs to another org.
+        DayMemberContactRequiredError, DayMemberNoticeRequiredError: see ``enforce_tier_rules``.
 
     Note:
         ``restricted_to_membership_tiers_ids`` and ``excluded_membership_tiers_ids`` semantics:
@@ -558,8 +569,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     if locked is None:
         raise Http404
     tier = locked
+    before = (tier.max_tickets_per_user, tier.grants_membership_tier_id)
 
     payload_dict = payload.model_dump(exclude_unset=True, mode="json")
+    notice_version = payload_dict.pop("day_member_notice_version", None)
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
@@ -626,6 +639,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     elif links_changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()
+    day_member_notice.enforce_tier_rules(tier, before=before, version=notice_version, user=confirming_user)
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 

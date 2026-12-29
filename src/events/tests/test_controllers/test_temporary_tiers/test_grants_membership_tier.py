@@ -105,8 +105,8 @@ class TestCreate:
         assert response.status_code == 400
         assert "purchasable_by" in response.content.decode()
 
-    @pytest.mark.parametrize("cap", [None, 2])
-    def test_max_tickets_per_user_must_be_one(
+    @pytest.mark.parametrize("cap", [None, 0, 11])
+    def test_max_tickets_per_user_is_limited(
         self, organization_owner_client: Client, event: Event, temp_tier: MembershipTier, cap: int | None
     ) -> None:
         response = _create(
@@ -170,11 +170,13 @@ class TestUpdate:
         granting_tier.refresh_from_db()
         assert granting_tier.grants_membership_tier_id is None
 
-    def test_cannot_lift_the_one_ticket_cap_while_granting(
+    def test_cannot_lift_the_cap_without_the_notice_while_granting(
         self, organization_owner_client: Client, granting_tier: TicketTier
     ) -> None:
         response = _json(organization_owner_client, "put", self._url(granting_tier), {"max_tickets_per_user": 3})
         assert response.status_code == 400
+        granting_tier.refresh_from_db()
+        assert granting_tier.max_tickets_per_user == 1
 
     def test_cannot_switch_to_members_only_while_granting(
         self, organization_owner_client: Client, granting_tier: TicketTier

@@ -20,6 +20,7 @@ from events import models
 from events.compliance.enforcement import attendee_invoicing_active
 from events.models import TicketTier
 from events.models.ticket import MAX_CHECK_IN_OFFSET
+from events.utils.day_member_notice import current_confirmation
 from events.utils.refund_policy import (
     MAX_CANCELLATION_DEADLINE_MINUTES,
     RefundPolicy,
@@ -637,6 +638,13 @@ class TicketTierDetailSchema(ModelSchema):
             "allow_user_cancellation",
             "cancellation_deadline_hours",
         ]
+
+    @staticmethod
+    def resolve_day_member_notice(obj: t.Any) -> t.Any:
+        """The newest confirmation of the organizer notice; a list prefetches the rows."""
+        if isinstance(obj, TicketTierDetailSchema):
+            return obj.day_member_notice
+        return current_confirmation(obj)
 
     @staticmethod
     def resolve_cancellation_deadline_minutes(obj: t.Any) -> int | None:

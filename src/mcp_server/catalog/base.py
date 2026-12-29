@@ -13,6 +13,7 @@ from mcp_server.tool import Tool
 #: the Stripe and billing identity fields name the legal person behind an organization. An assistant needs none.
 COMMON_DROP: frozenset[str] = frozenset(
     {
+        "day_member_notice",  # who confirmed a notice in Revel: no use for a tool (#2072)
         "contact_email",
         "contact_email_verified",
         "telegram_url",

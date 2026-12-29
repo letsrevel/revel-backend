@@ -5,9 +5,10 @@ import typing as t
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import AwareDatetime, EmailStr, Field
+from pydantic import AfterValidator, AwareDatetime, EmailStr, Field
 
 from common.schema import StrippedString
+from events.utils.day_member_names import clean_person_name
 
 
 class DayMemberErrorCode(str, enum.Enum):
@@ -42,7 +43,7 @@ class DayMemberErrorSchema(Schema):
 class DayMemberInput(Schema):
     """The other person who will use a ticket."""
 
-    full_name: StrippedString = Field(..., min_length=1, max_length=100)
+    full_name: t.Annotated[StrippedString, AfterValidator(clean_person_name)] = Field(..., min_length=1, max_length=100)
     email: EmailStr
 
 
@@ -182,3 +183,4 @@ class DayMemberCheckInErrorSchema(Schema):
     full_name: str | None = None
     organization_name: str | None = None
     texts: list[str] = Field(default_factory=list, description="Markdown texts that the check-in accepts")
+    banned: bool = Field(default=False, description="The person is banned: they can come in, but get no membership")

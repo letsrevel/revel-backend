@@ -17,6 +17,7 @@ from events.controllers.permissions import CanPurchaseTicket
 from events.schema.day_member import DayMemberErrorSchema
 from events.service import (
     capacity_waiver,
+    day_member_notice,
     discount_code_service,
     ticket_group,
     tier_eligibility,
@@ -95,7 +96,9 @@ class EventPublicTicketsController(EventPublicBaseController):
             event_is_full=remaining == 0,
             event_token=event_token,
         )
+        for_others = day_member_notice.day_member_tier_ids(event, visible_tiers)
         for tier in visible_tiers:
+            tier.day_members_allowed = tier.id in for_others  # type: ignore[attr-defined]
             tier._can_purchase = tier.id in eligible_ids  # type: ignore[attr-defined]
             tier._capacity_waived = tier.id in waived_ids  # type: ignore[attr-defined]
             # Share the one event instance, so the per-event invoicing flag (#1107) loads the org's
