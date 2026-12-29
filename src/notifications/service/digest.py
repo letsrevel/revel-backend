@@ -13,7 +13,7 @@ from django.utils.translation import ngettext
 
 from accounts.models import RevelUser
 from common.utils import render_plain_text
-from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
+from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
 from notifications.utils import drop_gfm_tilde_escape, map_outside_code_spans
@@ -264,7 +264,7 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
 
     Only returns notifications that:
     - Were created since `since` timestamp
-    - Have no successful email delivery yet
+    - Have no email delivery in any status (a pending or failed one belongs to the delivery retry)
     - User hasn't marked as read
 
     Args:
@@ -276,11 +276,7 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     """
     return (
         Notification.objects.filter(user=user, created_at__gte=since, read_at__isnull=True)
-        .exclude(
-            # Exclude if email was already sent
-            deliveries__channel=DeliveryChannel.EMAIL,
-            deliveries__status=DeliveryStatus.SENT,
-        )
+        .exclude(deliveries__channel=DeliveryChannel.EMAIL)
         .order_by("created_at")
     )
 

@@ -100,21 +100,21 @@ class TestDetermineDeliveryChannels:
     def test_digest_user_opted_out_gets_nothing(self, regular_user: RevelUser, scenario: str) -> None:
         prefs = regular_user.notification_preferences
         prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
-        _apply_scenario(prefs, scenario, NotificationType.EVENT_UPDATED)
-        assert determine_delivery_channels(regular_user, NotificationType.EVENT_UPDATED) == []
+        _apply_scenario(prefs, scenario, NotificationType.EVENT_OPEN)
+        assert determine_delivery_channels(regular_user, NotificationType.EVENT_OPEN) == []
 
     def test_digest_user_without_in_app_gets_nothing_now(self, regular_user: RevelUser) -> None:
         prefs = regular_user.notification_preferences
         prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
         prefs.enabled_channels = [EMAIL]
         prefs.save()
-        assert determine_delivery_channels(regular_user, NotificationType.EVENT_UPDATED) == []
+        assert determine_delivery_channels(regular_user, NotificationType.EVENT_OPEN) == []
 
     def test_digest_user_gets_in_app_only(self, regular_user: RevelUser) -> None:
         prefs = regular_user.notification_preferences
         prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
         prefs.save()
-        assert determine_delivery_channels(regular_user, NotificationType.EVENT_UPDATED) == [IN_APP]
+        assert determine_delivery_channels(regular_user, NotificationType.EVENT_OPEN) == [IN_APP]
 
 
 @patch("notifications.service.digest.should_send_digest_now", return_value=True)

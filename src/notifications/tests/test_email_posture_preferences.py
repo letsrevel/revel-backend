@@ -55,6 +55,11 @@ def test_mandatory_types_contents() -> None:
         NotificationType.WEBHOOK_DESTINATION_DISABLED,
         # A membership invitation expires, so it skips the digest, but the invitee can turn it off.
         NotificationType.MEMBERSHIP_INVITATION_RECEIVED,
+        # Time-bound event mail (#2077): does not wait for a digest, but users can opt out.
+        NotificationType.EVENT_REMINDER,
+        NotificationType.EVENT_CANCELLED,
+        NotificationType.EVENT_UPDATED,
+        NotificationType.WAITLIST_SPOT_AVAILABLE,
     }
     assert NotificationType.ACCOUNT_BANNED in MANDATORY_TYPES
     assert NotificationType.SYSTEM_ANNOUNCEMENT in MANDATORY_TYPES
