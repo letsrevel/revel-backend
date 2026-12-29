@@ -3,7 +3,7 @@
 import html
 import re
 import typing as t
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import structlog
 from django.db.models import QuerySet
@@ -288,8 +288,8 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
 def should_send_digest_now(user: RevelUser) -> bool:
     """Check if it's time to send digest to user based on their preferences.
 
-    For daily/weekly digests, checks if current time matches user's
-    preferred send time (within 30 minute window).
+    Hourly digests run on every sweep. Daily/weekly digests match the user's
+    preferred send time within a 30-minute window, wrapping across midnight.
 
     Args:
         user: User to check
@@ -302,20 +302,22 @@ def should_send_digest_now(user: RevelUser) -> bool:
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE:
         return False  # No digest for immediate mode
 
+    if prefs.digest_frequency == NotificationPreference.DigestFrequency.HOURLY:
+        return True  # Hourly digests ignore daily/weekly send time
+
     now = timezone.localtime(timezone.now())
-    current_time = now.time()
+    now_local = now.replace(tzinfo=None, second=0, microsecond=0)
+    preferred_time = time(prefs.digest_send_time.hour, prefs.digest_send_time.minute)
 
-    # Check if current time is close to user's preferred time (within 30 min window)
-    preferred_time = prefs.digest_send_time
-    time_diff = abs((current_time.hour * 60 + current_time.minute) - (preferred_time.hour * 60 + preferred_time.minute))
+    candidates = [datetime.combine(now_local.date() + timedelta(days=offset), preferred_time) for offset in (-1, 0, 1)]
+    nearest_target = min(candidates, key=lambda dt: abs(now_local - dt))
 
-    if time_diff > 30:
+    if abs(now_local - nearest_target) > timedelta(minutes=30):
         return False  # Not within send window
 
-    # For weekly, also check day of week
+    # For weekly, also check day of week of the matched target window
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.WEEKLY:
-        # Send on Mondays
-        if now.weekday() != 0:
+        if nearest_target.weekday() != 0:
             return False
 
     return True
