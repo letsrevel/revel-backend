@@ -91,7 +91,8 @@ class EventManager:
             bypass_eligibility_checks: Whether to bypass eligibility checks.
             note: Optional attendee note; requires event.accept_rsvp_notes. Every call
                 overrides the stored note wholesale.
-            checkbox_answers: Answers to the boxes of the event (#2071). Read only for a "yes".
+            checkbox_answers: Answers to the boxes of the event (#2071). Read only for a "yes". A repeated "yes"
+                needs none when the stored answers cover the boxes that are required now.
             confirmed_answers: Answers checked at an earlier request (guest confirmation). For a "yes" they
                 are stored as they are, in place of a check of ``checkbox_answers``.
 
@@ -150,7 +151,7 @@ class EventManager:
         if claims_seat:
             self._assert_capacity(use_tickets=False, tier=None)
 
-        entries = self._checkbox_entries(answer, locked, checkbox_answers, confirmed_answers)
+        entries = self._checkbox_entries(answer, locked, checkbox_answers, confirmed_answers, repeats_yes=has_yes_rsvp)
 
         previous_status = (
             EventRSVP.objects.filter(user=self.user, event=self.event).values_list("status", flat=True).first()
@@ -184,6 +185,8 @@ class EventManager:
         locked: models.Event,
         checkbox_answers: t.Sequence[CheckboxAnswerInput],
         confirmed_answers: checkbox_service.ConfirmedAnswers | None,
+        *,
+        repeats_yes: bool,
     ) -> list[CheckboxAnswer]:
         """The checkbox entries to store with an RSVP (#2071). Only a "yes" has boxes.
 
@@ -192,6 +195,8 @@ class EventManager:
             locked: The locked event row. An organizer edit of its boxes waits for this transaction.
             checkbox_answers: The answers of this request.
             confirmed_answers: Answers checked at an earlier request, used in place of a check.
+            repeats_yes: The person already says yes. Without answers (for example a note edit) this passes
+                when the stored answers cover the boxes that are required now.
 
         Returns:
             The entries; empty when there is nothing to store.
@@ -203,6 +208,8 @@ class EventManager:
             return []
         if confirmed_answers is not None:
             return confirmed_answers.entries
+        if repeats_yes and not checkbox_answers and checkbox_service.accepted_before(self.user, locked):
+            return []
         scope = checkbox_service.CheckboxScope.for_event(locked)
         return checkbox_service.check_answers([checkbox_service.AnsweredList(checkbox_answers, [scope])])
 

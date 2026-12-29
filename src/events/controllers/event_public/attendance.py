@@ -153,10 +153,15 @@ class EventPublicAttendanceController(EventPublicBaseController):
         chars) when the event has ``accept_rsvp_notes`` enabled; each submission overrides the
         stored note (omitted/empty = cleared). Returns 400 if a note is sent while the event does
         not accept notes.
+
+        A "yes" needs an entry in ``checkboxes`` for every required checkbox of the event: else 400 with the
+        code ``checkbox_required``, or 409 ``checkbox_changed`` when a text changed. A repeated "yes" needs no
+        entries when the required ones were accepted before. "No" and "maybe" ignore them.
         """
         event = self.get_one(event_id)
         manager = EventManager(self.user(), event)
-        return manager.rsvp(answer, note=payload.note if payload else "")
+        payload = payload or schema.RSVPNoteSchema()
+        return manager.rsvp(answer, note=payload.note, checkbox_answers=payload.checkboxes)
 
     @route.post(
         "/{uuid:event_id}/bookmark",

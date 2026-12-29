@@ -118,6 +118,25 @@ def check_answers(lists: t.Sequence[AnsweredList]) -> list[CheckboxAnswer]:
     return entries
 
 
+def accepted_before(user: RevelUser, event: Event) -> bool:
+    """Whether the stored answers of an RSVP "yes" cover every box that the event requires now.
+
+    Only the newest answers count. An edited text has a new id, so it is not covered.
+
+    Args:
+        user: The person who said yes.
+        event: The event, with its current boxes.
+
+    Returns:
+        True when every required box was accepted, or when no box is required (then without a query).
+    """
+    required = {checkbox_id(box["text"]) for box in event.checkboxes if box["required"]}
+    if not required:
+        return True
+    newest = CheckboxAcceptance.objects.filter(rsvp__user=user, rsvp__event=event).order_by("-answered_at").first()
+    return newest is not None and required <= {checkbox_id(a["text"]) for a in newest.answers if a["accepted"]}
+
+
 def record_acceptance(
     user: RevelUser,
     answers: list[CheckboxAnswer],
