@@ -23,8 +23,17 @@ from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from events.exceptions import CheckInWindowCode, CheckInWindowError
-from events.models import Event, HeldSeriesPass, OrganizationUserNote, Payment, Ticket, TicketTier
+from events.models import (
+    Event,
+    HeldSeriesPass,
+    OrganizationUserNote,
+    Payment,
+    Ticket,
+    TicketDayMember,
+    TicketTier,
+)
 from events.models.ticket import COMP_SALE_SOURCES
+from events.models.ticket_day_member import DAY_MEMBER_QR_PREFIX
 from events.service import day_membership_service, ticket_group
 from events.service.banned_buyers import with_holder_banned
 from events.service.holder_visibility import annotate_holder_known
@@ -131,7 +140,10 @@ def _log_window_override(overridden: bool, event: Event, ticket: Ticket, checked
 
 
 def resolve_check_in_ticket_id(event: Event, code: str) -> UUID:
-    """Resolve a scanned code (ticket UUID or ``series:<held-pass-uuid>``) to a ticket id.
+    """Resolve a scanned code to a ticket id: a ticket UUID, ``series:<held-pass-uuid>`` or ``guest:<uuid>``.
+
+    ``guest:`` is the own code of the person whom a ticket was bought for (#2072). It ends with a deletion or a
+    change of person, and then it is a 404.
 
     Malformed UUIDs 404 here so the ORM never raises on a bad lookup value.
     """
@@ -146,6 +158,12 @@ def resolve_check_in_ticket_id(event: Event, code: str) -> UUID:
             event=event,
         )
         return ticket.id
+    if code.startswith(DAY_MEMBER_QR_PREFIX):
+        try:
+            person_code = UUID(code[len(DAY_MEMBER_QR_PREFIX) :])
+        except ValueError:
+            raise Http404("Invalid ticket code.") from None
+        return get_object_or_404(TicketDayMember, code=person_code, ticket__event=event).ticket_id
     try:
         return UUID(code)
     except ValueError:

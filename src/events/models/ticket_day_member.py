@@ -6,6 +6,8 @@ from django.utils.translation import gettext_lazy as _
 
 from common.models import TimeStampedModel
 
+DAY_MEMBER_QR_PREFIX = "guest:"
+
 
 class TicketDayMemberState(models.TextChoices):
     WAITING = "waiting", _("Waiting")

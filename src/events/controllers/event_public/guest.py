@@ -12,6 +12,7 @@ from common.authentication import OptionalAuth
 from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
+from events.schema.day_member import DayMemberErrorSchema
 from events.service import guest as guest_service
 from events.service.batch_ticket_service import CartGroup
 from events.service.event_manager import EventUserEligibility
@@ -93,11 +94,16 @@ class EventPublicGuestController(EventPublicBaseController):
         url_name="guest_multi_tier_checkout",
         response={
             200: schema.GuestCheckoutResponseSchema,
-            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema | schema.CheckboxErrorSchema,
+            400: EventUserEligibility
+            | ErrorDetail
+            | schema.GuestActionErrorSchema
+            | schema.CheckboxErrorSchema
+            | DayMemberErrorSchema,
             404: ErrorDetail,
             # A cart sector deleted during the checkout (#1810), or a changed checkbox.
             409: schema.CheckboxErrorSchema | ErrorDetail,
             422: ErrorDetail,
+            429: DayMemberErrorSchema | ErrorDetail,
         },
         throttle=WriteThrottle(),
     )

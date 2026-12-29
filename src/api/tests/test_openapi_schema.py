@@ -276,16 +276,9 @@ def test_guest_endpoints_declare_the_coded_error_shape() -> None:
     schema covers both so the generated client narrows ``code`` to the enum.
     """
     declared = _declared_400_schemas()
-    for path in (
-        "/api/events/{event_id}/rsvp/{answer}/public",
-        "/api/events/{event_id}/checkout/public",
-    ):
-        assert declared[(path, "post")] == {
-            "EventUserEligibility",
-            "ErrorDetail",
-            "GuestActionErrorSchema",
-            "CheckboxErrorSchema",
-        }, path
+    common = {"EventUserEligibility", "ErrorDetail", "GuestActionErrorSchema", "CheckboxErrorSchema"}
+    assert declared[("/api/events/{event_id}/rsvp/{answer}/public", "post")] == common
+    assert declared[("/api/events/{event_id}/checkout/public", "post")] == common | {"DayMemberErrorSchema"}
 
 
 def test_wallet_endpoints_declare_both_503_shapes() -> None:

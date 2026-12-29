@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, EmailStr, Field, field_validator
 from common.schema import OffsetBoundedDatetime
 from events.models import (
     MembershipRecord,
+    MembershipRecordAcceptanceMethod,
     MembershipRecordEndedReason,
     MembershipRecordInviteStatus,
     MembershipRecordKind,
@@ -68,6 +69,8 @@ class MembershipRecordSchema(ModelSchema):
     valid_from: AwareDatetime
     valid_until: AwareDatetime | None = None
     accepted_at: AwareDatetime | None = None
+    # ``check_in_staff``: staff told the person; it does not say that the person read the texts (#2072).
+    acceptance_method: MembershipRecordAcceptanceMethod | None = None
     created_at: AwareDatetime
     has_account: bool
     invited_at: AwareDatetime | None = None

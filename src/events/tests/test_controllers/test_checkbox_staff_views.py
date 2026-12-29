@@ -301,7 +301,7 @@ def record(organization: Organization) -> MembershipRecord:
         valid_from=timezone.now(),
         valid_until=timezone.now() + timedelta(hours=1),
         accepted_checkboxes=[
-            {**base, "text": RULES, "answered_at": ANSWERED_AT.isoformat(), "accepted_via": "later"},
+            {**base, "text": RULES, "answered_at": ANSWERED_AT.isoformat(), "accepted_via": "check_in", "later_key": 1},
             {**base, "text": PHOTOS},
         ],
     )
@@ -314,8 +314,9 @@ def test_single_register_entry_shows_the_copy(
 
     first, second = data["accepted_checkboxes"]
     assert first["answered_at"].startswith(ANSWERED_AT.strftime("%Y-%m-%dT%H:%M:%S"))
-    assert {k: v for k, v in first.items() if k != "answered_at"} == _shown("event", "", RULES, True, True)
-    assert second == {**_shown("event", "", PHOTOS, True, True), "answered_at": None}
+    shown = {k: v for k, v in first.items() if k != "answered_at"}
+    assert shown == {**_shown("event", "", RULES, True, True), "accepted_via": "check_in"}
+    assert second == {**_shown("event", "", PHOTOS, True, True), "answered_at": None, "accepted_via": None}
 
 
 @pytest.mark.parametrize("name", ["list_member_register", "list_member_register_possible_duplicates", "export"])

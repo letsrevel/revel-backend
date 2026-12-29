@@ -16,6 +16,7 @@ from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import ExportThrottle, UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import EventPermission, controller_uses_app_token
+from events.schema.day_member import DayMemberCheckInErrorSchema, DayMemberErrorSchema
 from events.schema.financials import EventFinancialsSchema
 from events.service import (
     banned_buyers,
@@ -78,13 +79,18 @@ TicketOrdering = t.Literal[
 EFFECTIVE_PRICE_PAID = Coalesce("payment__amount", "price_paid", "tier__price")
 
 # Check-in codes are a bare canonical ticket UUID (36 chars), a series pass QR payload
-# ("series:" + UUID), or a membership card QR payload ("member:" + UUID) — both prefixes
-# are 7 chars, so max length stays 43. See check_in_service.resolve_check_in_ticket_id()
-# and member_scan_service.scan_member_code(). Bounding length/shape here rejects garbage
-# before it reaches the resolver (422 instead of an unbounded str hitting the ORM/service).
+# ("series:" + UUID), a membership card QR payload ("member:" + UUID), or the code of the person
+# whom a ticket was bought for ("guest:" + UUID, #2072): the longest prefix has 7 chars, so max length
+# is 43. See check_in_service.resolve_check_in_ticket_id() and member_scan_service.scan_member_code().
+# Bounding length/shape here rejects garbage before it reaches the resolver (422 instead of an unbounded
+# str hitting the ORM/service).
 CHECK_IN_CODE_PATTERN = (
-    r"^(series:|member:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    r"^(series:|member:|guest:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+
+
+# The detail route takes a ticket UUID or a person's own code, so that staff see the person before the check-in.
+TICKET_DETAIL_CODE_PATTERN = CHECK_IN_CODE_PATTERN.replace("series:|member:|", "")
 
 
 class GroupNameSearching(Searching):
@@ -167,7 +173,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         # event is held (e.g. online payment for events in Italy).
         response={
             200: schema.TicketTierDetailSchema,
-            400: ValidationErrorResponse | ErrorDetail,
+            400: ValidationErrorResponse | ErrorDetail | DayMemberErrorSchema,
             422: ErrorDetail,
         },
     )
@@ -184,7 +190,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         # sales; 422 ``CountryComplianceError`` when it moves onto (or resumes) a blocked channel.
         response={
             200: schema.TicketTierDetailSchema,
-            400: ValidationErrorResponse | ErrorDetail,
+            400: ValidationErrorResponse | ErrorDetail | DayMemberErrorSchema,
             422: ErrorDetail,
         },
     )
@@ -307,8 +313,12 @@ class EventAdminTicketsController(EventAdminBaseController):
         response={200: schema.AdminTicketDetailSchema},
         throttle=UserDefaultThrottle(),
     )
-    def get_ticket(self, event_id: UUID, ticket_id: UUID) -> models.Ticket:
-        """Get a ticket by its ID.
+    def get_ticket(
+        self,
+        event_id: UUID,
+        ticket_id: t.Annotated[str, Path(..., min_length=36, max_length=42, pattern=TICKET_DETAIL_CODE_PATTERN)],
+    ) -> models.Ticket:
+        """Get a ticket by its ID, or by the `guest:<uuid>` code of the person whom it was bought for.
 
         Carries the private note about the holder for staff who may check attendees in (the door
         scanner's confirm dialog); ``null`` for other staff and for OAuth app tokens. The buyer's
@@ -322,7 +332,9 @@ class EventAdminTicketsController(EventAdminBaseController):
             self.user().id, "check_in_attendees", event_id=event.id
         ):
             tickets = check_in_service.annotate_private_note(tickets, event.organization_id)
-        ticket = get_object_or_404(tickets, pk=ticket_id, event=event)
+        ticket = get_object_or_404(
+            tickets, pk=check_in_service.resolve_check_in_ticket_id(event, ticket_id), event=event
+        )
         # A group is one ticket (#1770): a companion id gets the lead, with the group's size and names.
         if ticket.is_group_companion:
             ticket = get_object_or_404(tickets, pk=ticket.group_id, event=event)
@@ -536,6 +548,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         response={
             200: schema.CheckInResponseSchema | schema.MemberScanResponseSchema,
             400: schema.CheckInWindowErrorSchema | ValidationErrorResponse | ErrorDetail,
+            409: DayMemberCheckInErrorSchema,
         },
         permissions=[RequireScope("org:read"), EventPermission("check_in_attendees")],
     )
