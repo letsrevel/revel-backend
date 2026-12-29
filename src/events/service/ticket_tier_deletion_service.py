@@ -5,6 +5,7 @@ from django.utils.translation import gettext_lazy as _
 
 from events.exceptions import TicketTierHasTicketsError
 from events.models import Ticket, TicketTier
+from events.service import checkbox_cleanup
 from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
 from events.service.pending_checkout import lock_for_cascade_delete
 
@@ -32,4 +33,6 @@ def delete_ticket_tier(tier: TicketTier) -> None:
     if statuses - {Ticket.TicketStatus.PENDING}:
         raise TicketTierHasTicketsError(str(TIER_HAS_TICKETS_MESSAGE))
     deactivate_codes_orphaned_by_delete(code_ids, tiers=tiers)
+    answer_ids = checkbox_cleanup.acceptance_ids(tickets)  # all PENDING here: unfinished checkouts (#2071)
     tier.delete()
+    checkbox_cleanup.delete_orphaned_acceptances(answer_ids)

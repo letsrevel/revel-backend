@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from common.utils import get_or_create_with_race_protection
 from events.models import (
+    CheckboxAcceptance,
     Event,
     EventQuestionnaireSubmission,
     MembershipRecord,
@@ -29,6 +30,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.service import checkbox_service
 from events.service.holder_visibility import STAFF_SALE_SOURCES
 from events.service.member_register_service import _FULL_NAME_MAX, _snapshot_full_name
 from events.utils import membership_access
@@ -128,8 +130,21 @@ def _recheck_ban_after_commit(organization_id: UUID, user_id: UUID) -> None:
     transaction.on_commit(lambda: _revoke_if_banned(organization_id, user_id))
 
 
+def _checkbox_copy(ticket: Ticket, acceptance: CheckboxAcceptance | None) -> list[dict[str, t.Any]]:
+    """The register's own copy of the answers that concern the ticket (#2071), each with its time."""
+    if acceptance is None:
+        return []
+    answered_at = acceptance.answered_at.isoformat()
+    entries = checkbox_service.answers_for_ticket(acceptance.answers, ticket.event_id, ticket.tier_id)
+    return [{**entry, "answered_at": answered_at} for entry in entries]
+
+
 def _record_kwargs(
-    ticket: Ticket, granted_tier: MembershipTier, event: Event, submission: QuestionnaireSubmission | None
+    ticket: Ticket,
+    granted_tier: MembershipTier,
+    event: Event,
+    submission: QuestionnaireSubmission | None,
+    acceptance: CheckboxAcceptance | None = None,
 ) -> dict[str, t.Any]:
     valid_from, valid_until = _event_window(event)
     user = ticket.user
@@ -158,6 +173,7 @@ def _record_kwargs(
         "questionnaire_submission": submission,
         "accepted_at": (submission.submitted_at or submission.created_at) if submission else None,
         "questionnaire_name": submission.questionnaire.name if submission else "",
+        "accepted_checkboxes": _checkbox_copy(ticket, acceptance),
     }
 
 
@@ -199,6 +215,7 @@ def _grant(ticket: Ticket, granted_tier: MembershipTier, event: Event) -> None:
             granted_tier,
             event,
             _admission_evidence(ticket.user_id, event, via_pass=ticket.held_pass_id is not None),
+            ticket.checkbox_acceptance,
         )
         get_or_create_with_race_protection(MembershipRecord, Q(ticket=ticket), kwargs)
         _recheck_ban_after_commit(event.organization_id, ticket.user_id)
@@ -303,6 +320,10 @@ def _write_records(
         reopened: list[MembershipRecord] = []
         created: list[MembershipRecord] = []
         written: set[tuple[UUID, UUID]] = set()
+        # One query for all the answers, none when no ticket has any.
+        acceptances = CheckboxAcceptance.objects.in_bulk(
+            {x.checkbox_acceptance_id for x in granting if x.checkbox_acceptance_id and x.pk not in existing}
+        )
         for ticket in granting:
             event = events[ticket.event_id]
             if (event.organization_id, ticket.user_id) in banned:
@@ -311,7 +332,8 @@ def _write_records(
             if record is None:
                 granted = t.cast(MembershipTier, tiers[ticket.tier_id].grants_membership_tier)
                 key = (ticket.user_id, ticket.event_id, ticket.held_pass_id is not None)
-                created.append(MembershipRecord(**_record_kwargs(ticket, granted, event, evidence[key])))
+                acceptance = acceptances.get(t.cast(UUID, ticket.checkbox_acceptance_id))
+                created.append(MembershipRecord(**_record_kwargs(ticket, granted, event, evidence[key], acceptance)))
                 written.add((event.organization_id, ticket.user_id))
             elif _reopen(record, event):
                 reopened.append(record)

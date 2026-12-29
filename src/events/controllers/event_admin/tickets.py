@@ -20,6 +20,7 @@ from events.schema.financials import EventFinancialsSchema
 from events.service import (
     banned_buyers,
     check_in_service,
+    checkbox_staff_view,
     member_scan_service,
     refund_service,
     revenue_aggregation,
@@ -310,7 +311,8 @@ class EventAdminTicketsController(EventAdminBaseController):
         """Get a ticket by its ID.
 
         Carries the private note about the holder for staff who may check attendees in (the door
-        scanner's confirm dialog); ``null`` for other staff and for OAuth app tokens.
+        scanner's confirm dialog); ``null`` for other staff and for OAuth app tokens. The buyer's
+        checkbox answers are ``null`` for OAuth app tokens only.
         """
         event = self.get_one(event_id)
         tickets: QuerySet[models.Ticket] = annotate_holder_known(
@@ -322,7 +324,11 @@ class EventAdminTicketsController(EventAdminBaseController):
             tickets = check_in_service.annotate_private_note(tickets, event.organization_id)
         ticket = get_object_or_404(tickets, pk=ticket_id, event=event)
         # A group is one ticket (#1770): a companion id gets the lead, with the group's size and names.
-        return get_object_or_404(tickets, pk=ticket.group_id, event=event) if ticket.is_group_companion else ticket
+        if ticket.is_group_companion:
+            ticket = get_object_or_404(tickets, pk=ticket.group_id, event=event)
+        if not controller_uses_app_token(self):
+            checkbox_staff_view.attach_ticket_answers(ticket)
+        return ticket
 
     @route.patch(
         "/tickets/{ticket_id}/guest-name",

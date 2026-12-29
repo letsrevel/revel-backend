@@ -25,7 +25,7 @@ from accounts.models import RevelUser
 from common.exception_logging import error_summary
 from common.service.stripe_config import configure_stripe
 from events.models import DiscountCode, Event, EventSeries, Organization, Payment, SeriesPass, Ticket, TicketTier
-from events.service import discount_code_service
+from events.service import checkbox_cleanup, discount_code_service
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.visibility import is_shut_out
 
@@ -466,7 +466,10 @@ def _cleanup_expired_batch(payment: Payment) -> None:
     # Clean up the pending tickets and payments in this batch. Non-PENDING
     # tickets (e.g. CANCELLED audit rows, past-event ACTIVE tickets) survive.
     Payment.objects.filter(pk__in=payment_ids).delete()
-    Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING).delete()
+    abandoned = Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING)
+    answer_ids = checkbox_cleanup.acceptance_ids(abandoned)
+    abandoned.delete()
+    checkbox_cleanup.delete_orphaned_acceptances(answer_ids)
 
 
 def resume_pending_checkout(
@@ -641,7 +644,10 @@ def cancel_pending_checkout(
     # Delete the pending tickets and payments in this batch. Non-PENDING tickets
     # (e.g. CANCELLED audit rows, past-event ACTIVE tickets) survive.
     Payment.objects.filter(pk__in=payment_ids).delete()
-    Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING).delete()
+    abandoned = Ticket.objects.filter(id__in=ticket_ids, status=Ticket.TicketStatus.PENDING)
+    answer_ids = checkbox_cleanup.acceptance_ids(abandoned)
+    abandoned.delete()
+    checkbox_cleanup.delete_orphaned_acceptances(answer_ids)
 
     for event_id in event_ids:
         enqueue_waitlist_processing(event_id)

@@ -10004,3 +10004,6 @@ msgstr "Bitte akzeptiere alle erforderlichen Kontrollkästchen."
 
 msgid "The checkboxes have changed. Please load the page again and check them."
 msgstr "Die Kontrollkästchen haben sich geändert. Bitte lade die Seite neu und prüfe sie."
+
+msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
+msgstr "Nicht gelistet: Dieses Ticket hat ein erforderliches Kontrollkästchen, das nur auf Revel beantwortet werden kann."

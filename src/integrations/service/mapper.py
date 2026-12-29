@@ -213,7 +213,8 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
     if tier.price_type != TicketTier.PriceType.FIXED:
         return IntegrationErrorCode.TIER_VARIABLE_PRICE, _("Pay-what-you-can tiers cannot be listed externally.")
     # Precedence when several reasons match (first wins): variable price, restricted to membership
-    # tiers (tier_members_only), grants a day membership (tier_grants_membership), non-public
+    # tiers (tier_members_only), grants a day membership (tier_grants_membership), a required checkbox
+    # (tier_required_checkbox), non-public
     # purchasable_by (tier_purchase_restricted), then seated / offline / capacity.
     # `restricted_to_membership_tiers` is prefetched by map_event()'s queryset, so `.exists()`
     # here reuses that prefetch cache (0 queries per tier) — chaining a `.filter()` on it
@@ -224,6 +225,11 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
     if tier.grants_membership_tier_id:
         return IntegrationErrorCode.TIER_GRANTS_MEMBERSHIP, _(
             "Not listed: this tier grants a day membership, which can only be issued through Revel."
+        )
+    # A sale on the external platform asks no checkbox, so nobody would give the required answer (#2071).
+    if any(box["required"] for box in [*event.checkboxes, *tier.checkboxes]):
+        return IntegrationErrorCode.TIER_REQUIRED_CHECKBOX, _(
+            "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
         )
     # The platform cannot check membership or invitations, so only tiers anyone may buy are listed (#1332).
     if tier.purchasable_by != TicketTier.PurchasableBy.PUBLIC:

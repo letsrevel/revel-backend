@@ -4,7 +4,7 @@ import typing as t
 from uuid import UUID
 
 from ninja import Schema
-from pydantic import BaseModel, Field, StrictBool, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, StrictBool, model_validator
 
 from events.exceptions import CheckboxErrorCode
 from events.utils.checkboxes import Checkboxes, checkbox_id
@@ -73,6 +73,22 @@ PassCheckboxAnswers = t.Annotated[
     list[CheckboxAnswerInput],
     Field(max_length=MAX_PASS_CHECKBOX_ANSWERS, description=_ANSWERS_DESCRIPTION),
 ]
+
+
+class CheckboxAnswerSchema(Schema):
+    """One stored answer, as staff read it. ``text`` is the text that the buyer saw."""
+
+    scope: t.Literal["event", "tier"]
+    tier_name: str = Field(description="Empty for a checkbox of the event.")
+    text: str = Field(description="Markdown.")
+    required: bool
+    accepted: bool
+
+
+class RegisterCheckboxAnswerSchema(CheckboxAnswerSchema):
+    """One answer as a member register entry keeps its own copy. Other stored keys are ignored."""
+
+    answered_at: AwareDatetime | None = None
 
 
 class CheckboxErrorSchema(Schema):

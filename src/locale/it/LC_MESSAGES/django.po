@@ -9987,3 +9987,6 @@ msgstr "Accetta tutte le caselle obbligatorie."
 
 msgid "The checkboxes have changed. Please load the page again and check them."
 msgstr "Le caselle sono cambiate. Ricarica la pagina e controllale."
+
+msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
+msgstr "Non pubblicato: questo biglietto ha una casella obbligatoria a cui si può rispondere solo su Revel."

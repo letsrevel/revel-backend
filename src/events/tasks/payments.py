@@ -13,7 +13,7 @@ from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from events.models import HeldSeriesPass, Payment, Refund, Ticket, TicketTier
-from events.service import discount_code_service
+from events.service import checkbox_cleanup, discount_code_service
 
 logger = structlog.get_logger(__name__)
 
@@ -157,7 +157,7 @@ def cleanup_expired_payments() -> int:
         # only fires for a changed Payment row).
         pending_tickets = list(
             Ticket.objects.filter(pk__in=ticket_ids_to_delete, status=Ticket.TicketStatus.PENDING).values_list(
-                "tier_id", "discount_code_id"
+                "tier_id", "discount_code_id", "checkbox_acceptance_id"
             )
         )
         # Only count payments whose ticket is still PENDING. A ticket cancelled via
@@ -166,7 +166,7 @@ def cleanup_expired_payments() -> int:
         # PENDING forever (no stripe_payment_intent_id -> no refund path ever touches
         # it) — counting it here too would release the tier slot a second time (#632).
         tickets_to_release_by_tier: Counter[UUID] = Counter(
-            tier_id for tier_id, _ in pending_tickets if tier_id is not None
+            tier_id for tier_id, _, _ in pending_tickets if tier_id is not None
         )
 
         logger.info(
@@ -194,13 +194,14 @@ def cleanup_expired_payments() -> int:
             )
 
         # Give back discount code uses of the same still-PENDING tickets (locked after the tiers).
-        discount_code_service.release_discount_uses(discount_code_id for _, discount_code_id in pending_tickets)
+        discount_code_service.release_discount_uses(discount_code_id for _, discount_code_id, _ in pending_tickets)
 
         # Delete payments first due to PROTECT constraint on Ticket
         Payment.objects.filter(pk__in=payment_ids_to_delete).delete()
 
         # Now delete the associated pending tickets
         Ticket.objects.filter(pk__in=ticket_ids_to_delete, status=Ticket.TicketStatus.PENDING).delete()
+        checkbox_cleanup.delete_orphaned_acceptances([answer_id for _, _, answer_id in pending_tickets])
 
     logger.info(f"Successfully cleaned up {len(payment_ids_to_delete)} expired payments.")
     return len(payment_ids_to_delete)

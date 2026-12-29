@@ -13,8 +13,10 @@ from .access_rules import AccessRulesSchema
 # Checkboxes
 from .checkbox import (
     CheckboxAnswerInput,
+    CheckboxAnswerSchema,
     CheckboxErrorSchema,
     CheckboxSchema,
+    RegisterCheckboxAnswerSchema,
 )
 
 # Announcement schemas
@@ -188,6 +190,7 @@ from .member_register import (
     MemberRegisterInvitePreviewSchema,
     MemberRegisterMergeSchema,
     MembershipRecordCreateSchema,
+    MembershipRecordDetailSchema,
     MembershipRecordEndSchema,
     MembershipRecordSchema,
     MembershipRecordUpdateSchema,
@@ -329,6 +332,7 @@ from .rsvp import (
     EventRSVPSchema,
     EventUserStatusResponse,
     GuestRSVPRequestSchema,
+    RSVPAdminDetailSchema,
     RSVPCreateSchema,
     RSVPDetailSchema,
     StaffRSVPSchema,
@@ -537,6 +541,7 @@ from .waitlist import (
 
 __all__ = [
     "CheckboxAnswerInput",
+    "CheckboxAnswerSchema",
     "CheckboxErrorSchema",
     "CheckboxSchema",
     "AccessRulesSchema",
@@ -713,6 +718,7 @@ __all__ = [
     "MembershipPaymentUpdateSchema",
     "MembershipPaymentVoidSchema",
     "MembershipRecordCreateSchema",
+    "MembershipRecordDetailSchema",
     "MembershipRecordEndSchema",
     "MembershipRecordSchema",
     "MembershipRecordUpdateSchema",
@@ -798,6 +804,7 @@ __all__ = [
     "PublicPlanSchema",
     "QuestionnaireDuplicateSchema",
     "QuestionnaireSummarySchema",
+    "RSVPAdminDetailSchema",
     "RSVPCreateSchema",
     "RSVPDetailSchema",
     "StaffRSVPSchema",
@@ -814,6 +821,7 @@ __all__ = [
     "RefundPreviewCurrencyLine",
     "RefundSchema",
     "RefundWindowSchema",
+    "RegisterCheckboxAnswerSchema",
     "RegisterMatchSchema",
     "RegisterSubscriptionSummarySchema",
     "ReleaseSeatsRequest",

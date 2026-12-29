@@ -217,8 +217,10 @@ class MembershipRecord(TimeStampedModel):
     accepted_at = models.DateTimeField(null=True, blank=True)
     questionnaire_name = models.CharField(max_length=255, blank=True)
     # Copy of the accepted or refused checkbox answers behind a day membership (#2071): a list of
-    # ``CheckboxAnswer``. It survives account and ticket deletion, like the evidence above. An entry may later
-    # carry an extra ``accepted_via`` key; a missing key means "ticked at checkout". Do not refuse unknown keys.
+    # ``CheckboxAnswer``, each with two more keys. It survives account, ticket and event deletion.
+    # - ``answered_at``: ISO string of the time of the answer.
+    # - ``accepted_via``: not written yet. A later change adds it; a missing key means "ticked at checkout".
+    # Do not refuse unknown keys.
     accepted_checkboxes = models.JSONField(
         default=list,
         blank=True,

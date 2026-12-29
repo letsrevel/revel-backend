@@ -10,7 +10,7 @@ from accounts.schema import MinimalRevelUserSchema
 from events import models
 from events.models import EventRSVP, WaitlistOffer
 
-from .checkbox import CheckboxAnswers
+from .checkbox import CheckboxAnswers, CheckboxAnswerSchema
 from .event import MinimalEventSchema
 from .organization import MinimalOrganizationMemberSchema
 from .staff_view_user import StaffViewUserSchema, resolve_staff_view_user
@@ -56,10 +56,18 @@ class RSVPDetailSchema(ModelSchema):
     created_at: AwareDatetime
     updated_at: AwareDatetime
     membership: MinimalOrganizationMemberSchema | None = None
+    # True when checkbox answers are stored for this RSVP (#2071), also after a change to "no".
+    has_checkbox_answers: bool
 
     class Meta:
         model = EventRSVP
         fields = ["id", "status", "note", "created_at", "updated_at"]
+
+    @staticmethod
+    def resolve_has_checkbox_answers(obj: t.Any) -> bool:
+        """From the ``has_checkbox_answers`` annotation; one query without it."""
+        annotated = getattr(obj, "has_checkbox_answers", None)
+        return obj.checkbox_acceptances.exists() if annotated is None else bool(annotated)
 
     @staticmethod
     def resolve_user(obj: EventRSVP) -> StaffViewUserSchema:
@@ -71,6 +79,14 @@ class RSVPDetailSchema(ModelSchema):
         """Resolve membership from prefetched org_membership_list."""
         memberships = getattr(obj.user, "org_membership_list", None)
         return memberships[0] if memberships else None
+
+
+class RSVPAdminDetailSchema(RSVPDetailSchema):
+    """Single-RSVP admin view. Adds the newest checkbox answers of the RSVP (#2071)."""
+
+    # [] and no time when there are none; both null for OAuth app tokens.
+    checkbox_answers: list[CheckboxAnswerSchema] | None = None
+    checkbox_answered_at: AwareDatetime | None = None
 
 
 class StaffRSVPSchema(RSVPDetailSchema):

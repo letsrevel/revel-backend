@@ -36,6 +36,7 @@ from events.models import (
 from events.models.ticket import COMP_SALE_SOURCES, CancellationSource
 from events.service import (
     capacity_waiver,
+    checkbox_cleanup,
     discount_code_service,
     small_business_scheme_service,
     ticket_group,
@@ -659,6 +660,10 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     for tier_id, count in sorted(holding.items()):
         TicketTier.objects.filter(pk=tier_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
     Ticket.objects.filter(pk__in=[ticket.pk for ticket in locked]).delete()
+    # Only an unfinished checkout takes its answers with it (#2071).
+    checkbox_cleanup.delete_orphaned_acceptances(
+        [ticket.checkbox_acceptance_id for ticket in locked if ticket.status == Ticket.TicketStatus.PENDING]
+    )
     for event_id in sorted({ticket.event_id for ticket in locked if ticket.tier_id in holding}):
         enqueue_waitlist_processing(event_id)
 

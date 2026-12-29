@@ -10029,3 +10029,6 @@ msgstr "Veuillez accepter toutes les cases obligatoires."
 
 msgid "The checkboxes have changed. Please load the page again and check them."
 msgstr "Les cases à cocher ont changé. Veuillez recharger la page et les vérifier."
+
+msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
+msgstr "Non publié : ce billet a une case à cocher obligatoire, à laquelle on ne peut répondre que sur Revel."
