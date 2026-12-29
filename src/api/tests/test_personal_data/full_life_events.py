@@ -22,6 +22,7 @@ from api.tests.test_personal_data.full_life import PASSWORD, Build
 from common.models import FileExport
 from events.models import (
     Blacklist,
+    DayMemberNoticeConfirmation,
     Event,
     EventInvitationRequest,
     EventRSVP,
@@ -392,6 +393,15 @@ def own_organization(build: Build) -> None:
     OrganizationMember.objects.create(organization=own, user=member)
     OrganizationStaff.objects.create(organization=own, user=worker)
     OrganizationStaff.objects.create(organization=build.organizations["club"], user=build.user)
+    # The organizer notice of a day membership tier (#2072).
+    DayMemberNoticeConfirmation.objects.create(
+        organization=own,
+        tier_name="mk-day-tier",
+        user=build.user,
+        user_email=build.user.email,
+        version="1",
+        confirmed_at=timezone.now(),
+    )
 
     recipient = build.other("transfer-recipient-email", "mk-transfer-recipient-qz@example.com")
     with override_settings(FEATURE_ORGANIZATION_TRANSFER=True):
