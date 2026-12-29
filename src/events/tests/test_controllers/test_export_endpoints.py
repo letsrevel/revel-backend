@@ -1,9 +1,11 @@
 """Tests for export API endpoints.
 
 Tests cover:
-- POST /questionnaires/{id}/submissions/export (202 response, permission checks)
-- POST /event-admin/{event_id}/export-attendees (202 response, permission checks)
-- GET /exports/{export_id} (polling, user scoping)
+- POST /questionnaires/{id}/submissions/export (202 response, event filter)
+- POST /event-admin/{event_id}/export-attendees (202 response)
+- GET /exports/{export_id} (polling)
+
+Who can start and read an export: ``src/api/tests/test_personal_data/test_visibility_*.py``.
 """
 
 import typing as t

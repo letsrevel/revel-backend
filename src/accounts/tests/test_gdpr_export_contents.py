@@ -140,7 +140,7 @@ def test_given_ownership_transfer_leaves_out_the_other_address(
     ],
     ids=["decomposed-accent", "blank"],
 )
-def test_ticket_keeps_own_address_accented_name_and_blank_value(
+def test_ticket_keeps_accented_name_and_blank_value(
     subject: RevelUser, event: Event, profile_name: str, guest_name: str
 ) -> None:
     subject.username = "ada-l"
@@ -156,7 +156,7 @@ def test_ticket_keeps_own_address_accented_name_and_blank_value(
 
 
 @pytest.mark.parametrize("full_name", ["ada lovelace", "subject@example.com"])
-def test_register_entry_from_a_ticket_keeps_only_an_own_name(
+def test_register_entry_from_a_ticket_keeps_an_own_name(
     subject: RevelUser,
     organization: Organization,
     full_name: str,

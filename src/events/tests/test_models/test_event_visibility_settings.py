@@ -1,8 +1,7 @@
 """Model-level behavior of ``Event.visibility_settings`` (#792).
 
 Covers the parsed-flags accessor, the staff bypass, the always-public
-``is_full`` boolean, the guest-list AND semantics, and the copy of the field
-onto recurring occurrences.
+``is_full`` boolean, and the copy of the field onto recurring occurrences.
 """
 
 import typing as t
@@ -136,7 +135,7 @@ class TestBuildUpdate:
 
 
 class TestOccurrenceDiffNormalisation:
-    """A default-equivalent visibility write must not detach an occurrence."""
+    """Fields other than ``visibility_settings`` compare with plain inequality."""
 
     def test_other_fields_still_use_plain_inequality(self) -> None:
         assert _field_changed("name", "Old", "New")
@@ -160,7 +159,7 @@ class TestBypass:
 
 
 class TestPredicates:
-    """Each toggle gates exactly its own predicate."""
+    """The predicates follow hidden toggles."""
 
     def test_hidden_from_anonymous(self, public_event: Event) -> None:
         public_event.visibility_settings = HIDE_ALL

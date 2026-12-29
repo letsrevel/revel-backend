@@ -1,6 +1,6 @@
 """Tests for follower notification visibility filtering.
 
-Verifies that non-public events (private, members-only, staff-only) do NOT
+Verifies that non-public events (unlisted, private) do NOT
 trigger follower notifications, since followers lack access to those events.
 """
 
@@ -34,9 +34,7 @@ class TestFollowerNotificationVisibility:
     ) -> None:
         """Test that followers are NOT notified when a non-public event opens.
 
-        Non-public events (private, members-only, staff-only) are only visible to
-        specific users. Followers without explicit access should not receive
-        notifications they cannot act on.
+        Unlisted stands for every visibility that is not public: one check refuses them all.
         """
         # Arrange
         organization.visibility = Organization.Visibility.PUBLIC
