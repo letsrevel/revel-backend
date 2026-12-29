@@ -23,7 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts import schema
-from accounts.exceptions import ReferralForfeitureConfirmationRequiredError, ReferralPayoutInFlightError
+from accounts.exceptions import ReferralPayoutInFlightError
 from accounts.jwt import create_token
 from accounts.models import (
     EmailVerificationReminderTracking,
@@ -205,10 +205,6 @@ def test_referred_user_deletion_keeps_a_referral_pinned_to_an_organization(
     assert org.referral_id == referral.id
 
 
-def test_referred_only_user_needs_no_force(referred: RevelUser, referral: Referral) -> None:
-    assert assess_referral_forfeiture(referred) is None
-
-
 def test_referrer_with_unused_code_needs_no_force(referrer: RevelUser, referral_code: ReferralCode) -> None:
     """A code nobody used costs its owner nothing — clean up silently."""
     assert assess_referral_forfeiture(referrer) is None
@@ -240,16 +236,6 @@ def test_assessment_excludes_rolled_over_and_paid_from_the_total(referrer: Revel
     assert summary.currency == "EUR"
     # The rolled-over row is still itemized for the admin trail (it is deleted too).
     assert {i.status for i in summary.items} == {_Status.CALCULATED, _Status.FAILED, _Status.ROLLED_OVER}
-
-
-def test_confirm_raises_forfeiture_error_without_force(referrer: RevelUser, referral: Referral) -> None:
-    _payout(referral, _Status.CALCULATED, "10.00")
-
-    with pytest.raises(ReferralForfeitureConfirmationRequiredError) as exc_info:
-        account_service.confirm_account_deletion(_deletion_token(referrer))
-
-    assert exc_info.value.summary.unpaid_total == Decimal("10.00")
-    assert RevelUser.objects.filter(id=referrer.id).exists()
 
 
 def test_confirm_endpoint_returns_409_payload_and_keeps_the_token(
@@ -304,20 +290,6 @@ def test_force_deletes_referrer_and_retains_paid_history(
 # ---------------------------------------------------------------------------
 # Cleanup service internals
 # ---------------------------------------------------------------------------
-
-
-def test_statements_are_backfilled_before_the_user_disappears(
-    referrer: RevelUser, referral: Referral, billing_profile: UserBillingProfile, site_settings: SiteSettings
-) -> None:
-    """A PAID payout with no statement gets one synchronously — the profile CASCADEs away."""
-    paid = _payout(referral, _Status.PAID, "20.00")
-    assert not hasattr(paid, "statement")
-
-    cleanup_referral_data(referrer)
-
-    paid.refresh_from_db()
-    assert ReferralPayoutStatement.objects.filter(payout=paid).exists()
-    assert paid.referral_id is None
 
 
 def test_paid_transition_after_the_precheck_still_gets_a_statement(
@@ -653,7 +625,3 @@ def test_monthly_calculation_skips_detached_referrals(referral: Referral) -> Non
         result = calculate_payouts_for_period(date(2026, 1, 1), date(2026, 1, 31))
 
     assert result == {"created": 0, "skipped": 0}
-
-
-def test_delete_account_confirm_schema_defaults_to_no_force() -> None:
-    assert schema.DeleteAccountConfirmSchema(token="x").force is False

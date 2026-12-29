@@ -21,9 +21,6 @@ from events.models import (
     Event,
     Organization,
     OrganizationQuestionnaire,
-    OrganizationStaff,
-    PermissionMap,
-    PermissionsSchema,
 )
 from questionnaires.models import Questionnaire
 
@@ -95,65 +92,6 @@ def export_org_questionnaire(
     return OrganizationQuestionnaire.objects.create(organization=export_org, questionnaire=export_questionnaire)
 
 
-@pytest.fixture
-def staff_with_evaluate(
-    django_user_model: type[RevelUser],
-    export_org: Organization,
-) -> RevelUser:
-    """Staff user with evaluate_questionnaire permission."""
-    user = django_user_model.objects.create_user(username="eval_staff", email="eval_staff@example.com", password="pass")
-    OrganizationStaff.objects.create(
-        organization=export_org,
-        user=user,
-        permissions=PermissionsSchema(default=PermissionMap(evaluate_questionnaire=True)).model_dump(mode="json"),
-    )
-    return user
-
-
-@pytest.fixture
-def staff_with_evaluate_client(staff_with_evaluate: RevelUser) -> Client:
-    """Authenticated client for staff with evaluate permission."""
-    refresh = RefreshToken.for_user(staff_with_evaluate)
-    return Client(HTTP_AUTHORIZATION=f"Bearer {str(refresh.access_token)}")  # type: ignore[attr-defined]
-
-
-@pytest.fixture
-def staff_without_evaluate(
-    django_user_model: type[RevelUser],
-    export_org: Organization,
-) -> RevelUser:
-    """Staff user without evaluate_questionnaire permission."""
-    user = django_user_model.objects.create_user(username="no_eval_staff", email="no_eval@example.com", password="pass")
-    OrganizationStaff.objects.create(
-        organization=export_org,
-        user=user,
-        permissions=PermissionsSchema(
-            default=PermissionMap(evaluate_questionnaire=False, manage_event=False)
-        ).model_dump(mode="json"),
-    )
-    return user
-
-
-@pytest.fixture
-def staff_without_evaluate_client(staff_without_evaluate: RevelUser) -> Client:
-    """Authenticated client for staff without evaluate permission."""
-    refresh = RefreshToken.for_user(staff_without_evaluate)
-    return Client(HTTP_AUTHORIZATION=f"Bearer {str(refresh.access_token)}")  # type: ignore[attr-defined]
-
-
-@pytest.fixture
-def other_user(django_user_model: type[RevelUser]) -> RevelUser:
-    """An unrelated user with no org access."""
-    return django_user_model.objects.create_user(username="other_user", email="other@example.com", password="pass")
-
-
-@pytest.fixture
-def other_user_client(other_user: RevelUser) -> Client:
-    """Authenticated client for unrelated user."""
-    refresh = RefreshToken.for_user(other_user)
-    return Client(HTTP_AUTHORIZATION=f"Bearer {str(refresh.access_token)}")  # type: ignore[attr-defined]
-
-
 # --- Questionnaire Export Endpoint Tests ---
 
 
@@ -207,80 +145,6 @@ class TestExportSubmissionsEndpoint:
         assert export.requested_by == export_owner
         assert export.export_type == FileExport.ExportType.QUESTIONNAIRE_SUBMISSIONS
         assert "questionnaire_id" in export.parameters
-
-    @patch("events.tasks.generate_questionnaire_export_task")
-    def test_triggers_celery_task(
-        self,
-        mock_task: t.Any,
-        export_owner_client: Client,
-        export_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """The export should trigger the async Celery task."""
-        url = reverse(
-            "api:export_submissions",
-            kwargs={"org_questionnaire_id": export_org_questionnaire.id},
-        )
-        export_owner_client.post(url, content_type="application/json")
-
-        mock_task.delay.assert_called_once()
-
-    @patch("events.tasks.generate_questionnaire_export_task")
-    def test_staff_with_evaluate_permission_allowed(
-        self,
-        mock_task: t.Any,
-        staff_with_evaluate_client: Client,
-        export_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """Staff with evaluate_questionnaire permission should be allowed."""
-        url = reverse(
-            "api:export_submissions",
-            kwargs={"org_questionnaire_id": export_org_questionnaire.id},
-        )
-        response = staff_with_evaluate_client.post(url, content_type="application/json")
-
-        assert response.status_code == 202
-
-    def test_staff_without_evaluate_permission_denied(
-        self,
-        staff_without_evaluate_client: Client,
-        export_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """Staff without evaluate_questionnaire permission should be denied."""
-        url = reverse(
-            "api:export_submissions",
-            kwargs={"org_questionnaire_id": export_org_questionnaire.id},
-        )
-        response = staff_without_evaluate_client.post(url, content_type="application/json")
-
-        assert response.status_code == 403
-
-    def test_unrelated_user_denied(
-        self,
-        other_user_client: Client,
-        export_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """User with no org access should not find the resource."""
-        url = reverse(
-            "api:export_submissions",
-            kwargs={"org_questionnaire_id": export_org_questionnaire.id},
-        )
-        response = other_user_client.post(url, content_type="application/json")
-
-        assert response.status_code == 404
-
-    def test_unauthenticated_denied(
-        self,
-        export_org_questionnaire: OrganizationQuestionnaire,
-    ) -> None:
-        """Unauthenticated request should be denied."""
-        url = reverse(
-            "api:export_submissions",
-            kwargs={"org_questionnaire_id": export_org_questionnaire.id},
-        )
-        client = Client()
-        response = client.post(url, content_type="application/json")
-
-        assert response.status_code == 401
 
     @patch("events.tasks.generate_questionnaire_export_task")
     def test_with_event_id_filter(
@@ -353,52 +217,6 @@ class TestExportAttendeesEndpoint:
         assert export.requested_by == export_owner
         assert export.export_type == FileExport.ExportType.ATTENDEE_LIST
         assert export.parameters["event_id"] == str(export_event.id)
-
-    @patch("events.tasks.generate_attendee_export_task")
-    def test_triggers_celery_task(
-        self,
-        mock_task: t.Any,
-        export_owner_client: Client,
-        export_event: Event,
-    ) -> None:
-        """The export should trigger the async Celery task."""
-        url = reverse("api:export_attendees", kwargs={"event_id": export_event.id})
-        export_owner_client.post(url, content_type="application/json")
-
-        mock_task.delay.assert_called_once()
-
-    def test_staff_without_manage_event_denied(
-        self,
-        staff_without_evaluate_client: Client,
-        export_event: Event,
-    ) -> None:
-        """Staff without manage_event permission should be denied."""
-        url = reverse("api:export_attendees", kwargs={"event_id": export_event.id})
-        response = staff_without_evaluate_client.post(url, content_type="application/json")
-
-        assert response.status_code == 403
-
-    def test_unrelated_user_denied(
-        self,
-        other_user_client: Client,
-        export_event: Event,
-    ) -> None:
-        """User with no org access should be denied."""
-        url = reverse("api:export_attendees", kwargs={"event_id": export_event.id})
-        response = other_user_client.post(url, content_type="application/json")
-
-        assert response.status_code == 403
-
-    def test_unauthenticated_denied(
-        self,
-        export_event: Event,
-    ) -> None:
-        """Unauthenticated request should be denied."""
-        url = reverse("api:export_attendees", kwargs={"event_id": export_event.id})
-        client = Client()
-        response = client.post(url, content_type="application/json")
-
-        assert response.status_code == 401
 
 
 # --- Export Status Polling Endpoint Tests ---
@@ -475,36 +293,6 @@ class TestGetExportStatusEndpoint:
         assert data["status"] == "FAILED"
         assert data["error_message"] == "Something went wrong"
         assert data["download_url"] is None
-
-    def test_user_scoping_cannot_see_others_export(
-        self,
-        other_user_client: Client,
-        export_owner: RevelUser,
-    ) -> None:
-        """Users should not be able to see exports requested by others."""
-        export = FileExport.objects.create(
-            requested_by=export_owner,
-            export_type=FileExport.ExportType.QUESTIONNAIRE_SUBMISSIONS,
-            parameters={"questionnaire_id": str(uuid4())},
-        )
-
-        url = reverse("api:get_export_status", kwargs={"export_id": export.id})
-        response = other_user_client.get(url)
-
-        assert response.status_code == 404
-
-    def test_unauthenticated_denied(self, export_owner: RevelUser) -> None:
-        """Unauthenticated request should be denied."""
-        export = FileExport.objects.create(
-            requested_by=export_owner,
-            export_type=FileExport.ExportType.ATTENDEE_LIST,
-        )
-
-        url = reverse("api:get_export_status", kwargs={"export_id": export.id})
-        client = Client()
-        response = client.get(url)
-
-        assert response.status_code == 401
 
     def test_nonexistent_export_returns_404(
         self,

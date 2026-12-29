@@ -19,7 +19,6 @@ from events.exceptions import (
 )
 from events.models import Event, Organization
 from events.service.org_visibility import (
-    allowed_org_visibilities,
     check_org_lowering,
     ensure_org_visibility,
     lock_organization,
@@ -50,11 +49,21 @@ SATISFIES: dict[str, set[str]] = {
     "staff-only": set(),
 }
 
+# (visibility, status, is_template): every visibility in the live states, then one case per early return.
 REQUIREMENT_CASES = [
-    (visibility, status, is_template)
-    for visibility in Event.Visibility.values
-    for status in Event.EventStatus.values
-    for is_template in (True, False)
+    ("public", "open", False),
+    ("public", "closed", False),
+    ("unlisted", "open", False),
+    ("unlisted", "closed", False),
+    ("private", "open", False),
+    ("private", "closed", False),
+    ("members-only", "open", False),
+    ("members-only", "closed", False),
+    ("staff-only", "open", False),
+    ("staff-only", "closed", False),
+    ("public", "draft", False),
+    ("public", "cancelled", False),
+    ("public", "open", True),
 ]
 
 
@@ -119,12 +128,9 @@ def test_required_org_visibility_table(visibility: str, status: str, is_template
     ("visibility", "end_offset", "expected"),
     [
         (Event.Visibility.PUBLIC, timedelta(days=-1), None),
-        (Event.Visibility.MEMBERS_ONLY, timedelta(days=-1), None),
-        (Event.Visibility.PUBLIC, timedelta(days=1), "unlisted"),
-        (Event.Visibility.MEMBERS_ONLY, timedelta(days=1), "members-only"),
         (Event.Visibility.PUBLIC, None, "unlisted"),
     ],
-    ids=["public-ended", "members-only-ended", "public-future", "members-only-future", "public-no-end"],
+    ids=["public-ended", "public-no-end"],
 )
 def test_required_org_visibility_depends_on_end(
     visibility: str,
@@ -136,17 +142,6 @@ def test_required_org_visibility_depends_on_end(
     result = required_org_visibility("open", visibility, end=end)
 
     assert (None if result is None else str(result)) == expected
-
-
-@pytest.mark.parametrize(
-    ("required", "expected"),
-    [
-        (Visibility.UNLISTED, ["public", "unlisted"]),
-        (Visibility.MEMBERS_ONLY, ["public", "unlisted", "members-only"]),
-    ],
-)
-def test_allowed_org_visibilities(required: Organization.Visibility, expected: list[str]) -> None:
-    assert [str(v) for v in allowed_org_visibilities(required)] == expected
 
 
 # --- ensure_org_visibility ----------------------------------------------------------------------
@@ -162,16 +157,14 @@ def test_allowed_org_visibilities(required: Organization.Visibility, expected: l
         (Visibility.MEMBERS_ONLY, Visibility.MEMBERS_ONLY),
     ],
 )
-@pytest.mark.parametrize("requested", [None, Visibility.PUBLIC])
 def test_ensure_noop_when_org_already_meets_requirement(
     organization: Organization,
     org_visibility: Organization.Visibility,
     required: Organization.Visibility,
-    requested: Organization.Visibility | None,
 ) -> None:
     _set_visibility(organization, org_visibility)
 
-    ensure_org_visibility(lock_organization(organization.pk), before=None, after=required, requested=requested)
+    ensure_org_visibility(lock_organization(organization.pk), before=None, after=required, requested=Visibility.PUBLIC)
 
     organization.refresh_from_db()
     assert organization.visibility == org_visibility

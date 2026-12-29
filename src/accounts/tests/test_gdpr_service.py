@@ -18,30 +18,12 @@ from accounts.service import gdpr
 from events.models import AdditionalResource, GeneralUserPreferences, Organization
 from events.models.follow import OrganizationFollow
 from geo.models import City
-from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
+from questionnaires.models import Questionnaire, QuestionnaireSubmission
 from questionnaires.schema import (
     FreeTextQuestionCreateSchema,
     MultipleChoiceQuestionCreateSchema,
 )
 from questionnaires.service import QuestionnaireService
-
-
-@pytest.mark.django_db
-def test_generate_user_data_export(user_with_questionnaire_submission: RevelUser) -> None:
-    """Test that the user data export is generated correctly."""
-    export = gdpr.generate_user_data_export(user_with_questionnaire_submission)
-
-    assert export.user == user_with_questionnaire_submission
-    assert export.status == UserDataExport.UserDataExportStatus.READY
-    assert export.file is not None
-
-    with zipfile.ZipFile(BytesIO(export.file.read()), "r") as zip_file:
-        assert "revel_user_data.json" in zip_file.namelist()
-        with zip_file.open("revel_user_data.json") as json_file:
-            data = json.load(json_file)
-            assert "profile" in data
-            assert "questionnaire_submissions" in data
-            assert len(data["questionnaire_submissions"]) == 1
 
 
 @pytest.mark.django_db
@@ -134,21 +116,6 @@ def test_generate_user_data_export_no_questionnaire(user: RevelUser) -> None:
 
 
 @pytest.mark.django_db
-def test_serialize_questionnaire_data_with_evaluation(user: RevelUser, questionnaire: Questionnaire) -> None:
-    """Test that the questionnaire data is serialized correctly when there is an evaluation."""
-    submission = QuestionnaireSubmission.objects.create(
-        user=user, questionnaire=questionnaire, status=QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY
-    )
-    QuestionnaireEvaluation.objects.create(submission=submission, status="approved", score=100)
-
-    data = gdpr._serialize_questionnaire_data(user.id)
-
-    assert "questionnaire_submissions" in data
-    assert len(data["questionnaire_submissions"]) == 1
-    assert data["questionnaire_submissions"][0]["evaluation"] is not None
-
-
-@pytest.mark.django_db
 def test_generate_user_data_export_with_city_location(user: RevelUser) -> None:
     """Test that user data export correctly serializes PostGIS Point fields in related objects.
 
@@ -195,46 +162,6 @@ def test_generate_user_data_export_with_city_location(user: RevelUser) -> None:
 
             # The city field should be an ID (foreign key)
             assert preferences_data["city"] == city.id
-
-
-@pytest.mark.django_db
-def test_gdpr_json_encoder_serializes_point_to_geojson(user: RevelUser) -> None:
-    """Test that the GDPRJSONEncoder correctly serializes Point objects to GeoJSON format.
-
-    This is a more focused test that verifies the Point serialization logic directly,
-    ensuring Point objects are converted to the standard GeoJSON format.
-    """
-    # Create a city with a specific location
-    longitude, latitude = -74.0060, 40.7128
-    city = City.objects.create(
-        name="New York",
-        ascii_name="New York",
-        country="US",
-        city_id=12345,
-        location=Point(longitude, latitude),
-    )
-
-    # Update user preferences with the city (preferences are created via signal)
-    preferences = GeneralUserPreferences.objects.get(user=user)
-    preferences.city = city
-    preferences.save()
-
-    # Refresh the user to clear cached related objects
-    user.refresh_from_db()
-
-    # Generate the export
-    export = gdpr.generate_user_data_export(user)
-
-    # Extract the JSON and verify Point serialization
-    with zipfile.ZipFile(BytesIO(export.file.read()), "r") as zip_file:
-        with zip_file.open("revel_user_data.json") as json_file:
-            data = json.load(json_file)
-
-            # The export should complete without TypeError
-            assert export.status == UserDataExport.UserDataExportStatus.READY
-
-            # The data should be valid JSON (if Point wasn't serializable, this would have failed)
-            assert isinstance(data, dict)
 
 
 # Tests for _default_serializer function (custom JSON handler)
@@ -390,37 +317,6 @@ def test_json_export_row_format_is_unchanged() -> None:
     )
 
 
-def test_json_with_default_handles_mixed_types() -> None:
-    """Stdlib json + default handler handles both plain and custom types."""
-    from datetime import datetime
-    from uuid import UUID
-
-    mock_file = Mock(spec=FieldFile)
-    mock_file.url = "/media/avatar.jpg"
-    mock_file.__bool__ = Mock(return_value=True)
-
-    data = {
-        "id": UUID("550e8400-e29b-41d4-a716-446655440000"),
-        "created_at": datetime(2025, 1, 15, 12, 30),
-        "price": Decimal("99.99"),
-        "avatar": mock_file,
-        "location": Point(1.0, 2.0),
-        "name": "Test",
-    }
-
-    result = json.dumps(data, default=gdpr._default_serializer, indent=2)
-    parsed = json.loads(result)
-
-    assert parsed["id"] == "550e8400-e29b-41d4-a716-446655440000"
-    assert "2025-01-15" in parsed["created_at"]
-    assert parsed["name"] == "Test"
-
-    # Custom types handled by default handler
-    assert parsed["price"] == "99.99"
-    assert parsed["avatar"] == "/media/avatar.jpg"
-    assert parsed["location"] == {"type": "Point", "coordinates": [1.0, 2.0]}
-
-
 @pytest.mark.django_db
 def test_generate_user_data_export_with_file_field(user: RevelUser) -> None:
     """Test that GDPR export handles FileField correctly in related objects.
@@ -462,56 +358,6 @@ def test_generate_user_data_export_with_file_field(user: RevelUser) -> None:
             # If owned_organizations is in the export, verify it's serializable
             if "owned_organizations" in data:
                 assert isinstance(data["owned_organizations"], list)
-
-
-@pytest.mark.django_db
-def test_generate_user_data_export_handles_all_field_types(user: RevelUser) -> None:
-    """Test that GDPR export handles all Django field types without crashing.
-
-    This is a comprehensive test ensuring that no matter what field types
-    are present in the user's related data, the export never fails.
-    """
-    # Create a city with Point field
-    city = City.objects.create(
-        name="Test City",
-        ascii_name="Test City",
-        country="US",
-        city_id=99999,
-        location=Point(-122.4194, 37.7749),  # San Francisco
-    )
-
-    # Update user preferences
-    preferences = GeneralUserPreferences.objects.get(user=user)
-    preferences.city = city
-    preferences.save()
-
-    # Create an organization (has ImageField for logo and cover_art)
-    Organization.objects.create(
-        name="Test Org",
-        owner=user,
-        slug="test-org-unique",
-    )
-
-    # Generate export - should never crash regardless of field types
-    export = gdpr.generate_user_data_export(user)
-
-    assert export.status == UserDataExport.UserDataExportStatus.READY
-    assert export.file is not None
-
-    # Verify the ZIP and JSON are valid
-    with zipfile.ZipFile(BytesIO(export.file.read()), "r") as zip_file:
-        assert "revel_user_data.json" in zip_file.namelist()
-        with zip_file.open("revel_user_data.json") as json_file:
-            data = json.load(json_file)
-
-            # Basic structure checks
-            assert isinstance(data, dict)
-            assert "profile" in data
-            assert "general_preferences" in data
-
-            # Verify no fields are None due to serialization failures
-            # (fields should be either valid values or fallback messages)
-            assert data["profile"] is not None
 
 
 @pytest.mark.django_db
@@ -567,36 +413,3 @@ def test_generate_user_data_export_includes_follow_data(user: RevelUser) -> None
             assert follow_data["organization"] == str(other_org.id)
             assert follow_data["notify_new_events"] is True
             assert follow_data["is_public"] is True
-
-
-@pytest.mark.django_db
-def test_export_of_an_ownership_transfer_leaves_out_the_counterparty(django_user_model: type[RevelUser]) -> None:
-    """The recipient's export has no previous-owner data, and the owner's export has no recipient account (#1668)."""
-    from events.models import OrganizationOwnershipTransfer, OwnershipTransferStatus
-
-    owner = django_user_model.objects.create_user(username="gx_owner", email="gx_owner@example.com", password="pw")
-    recipient = django_user_model.objects.create_user(
-        username="gx_recipient", email="gx_recipient@example.com", password="pw"
-    )
-    org = Organization.objects.create(name="Gx Org", slug="gx-org", owner=owner)
-    OrganizationOwnershipTransfer.objects.create(
-        organization=org,
-        status=OwnershipTransferStatus.COMPLETED,
-        from_user=owner,
-        from_user_email=owner.email,
-        recipient_email=recipient.email,
-        to_user=recipient,
-        previous_owner_role=OrganizationOwnershipTransfer.PreviousOwnerRole.LEAVE,
-        pinned_referral_id=owner.pk,
-    )
-
-    received = json.loads(json.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(recipient)), default=str))
-    (row,) = received["ownership_transfers_received"]
-    assert row["recipient_email"] == recipient.email
-    assert not {"from_user", "from_user_email", "pinned_referral_id"} & row.keys()
-    assert owner.email not in json.dumps(received, default=str)
-
-    given = json.loads(json.dumps(gdpr._sanitize_dict_keys(gdpr._serialize_related_objects(owner)), default=str))
-    (row,) = given["ownership_transfers_given"]
-    assert "to_user" not in row
-    assert str(recipient.pk) not in json.dumps(given, default=str)

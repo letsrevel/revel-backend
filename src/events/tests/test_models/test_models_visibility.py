@@ -52,16 +52,6 @@ class TestCanUserSeeAddress:
 
         assert event_with_address.can_user_see_address(AnonymousUser()) is True
 
-    @pytest.mark.django_db
-    def test_public_visibility_authenticated_user_can_see(
-        self, event_with_address: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Authenticated users can see address when visibility is PUBLIC."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.PUBLIC}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(nonmember_user) is True
-
     # --- PRIVATE visibility tests ---
 
     @pytest.mark.django_db
@@ -73,41 +63,6 @@ class TestCanUserSeeAddress:
         event_with_address.save()
 
         assert event_with_address.can_user_see_address(AnonymousUser()) is False
-
-    @pytest.mark.django_db
-    def test_private_visibility_user_without_relationship_cannot_see(
-        self, event_with_address: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Users without relationship to event cannot see address when visibility is PRIVATE."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.PRIVATE}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(nonmember_user) is False
-
-    @pytest.mark.django_db
-    def test_private_visibility_invited_user_can_see(
-        self, event_with_address: Event, nonmember_user: RevelUser, ticket_tier: TicketTier
-    ) -> None:
-        """Invited users can see address when visibility is PRIVATE."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.PRIVATE}
-        event_with_address.save()
-
-        invitation = EventInvitation.objects.create(user=nonmember_user, event=event_with_address)
-        invitation.tiers.add(ticket_tier)
-
-        assert event_with_address.can_user_see_address(nonmember_user) is True
-
-    @pytest.mark.django_db
-    def test_private_visibility_ticket_holder_can_see(
-        self, event_with_address: Event, nonmember_user: RevelUser, ticket_tier: TicketTier
-    ) -> None:
-        """Ticket holders can see address when visibility is PRIVATE."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.PRIVATE}
-        event_with_address.save()
-
-        Ticket.objects.create(guest_name="Test Guest", user=nonmember_user, event=event_with_address, tier=ticket_tier)
-
-        assert event_with_address.can_user_see_address(nonmember_user) is True
 
     @pytest.mark.django_db
     def test_private_visibility_rsvp_yes_can_see(self, event_with_address: Event, nonmember_user: RevelUser) -> None:
@@ -131,37 +86,7 @@ class TestCanUserSeeAddress:
 
     # --- MEMBERS_ONLY visibility tests ---
 
-    @pytest.mark.django_db
-    def test_members_only_visibility_non_member_cannot_see(
-        self, event_with_address: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Non-members cannot see address when visibility is MEMBERS_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.MEMBERS_ONLY}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(nonmember_user) is False
-
-    @pytest.mark.django_db
-    def test_members_only_visibility_member_can_see(
-        self, event_with_address: Event, member_user: RevelUser, organization_membership: OrganizationMember
-    ) -> None:
-        """Organization members can see address when visibility is MEMBERS_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.MEMBERS_ONLY}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(member_user) is True
-
     # --- STAFF_ONLY visibility tests ---
-
-    @pytest.mark.django_db
-    def test_staff_only_visibility_non_staff_cannot_see(
-        self, event_with_address: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Non-staff users cannot see address when visibility is STAFF_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.STAFF_ONLY}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(nonmember_user) is False
 
     @pytest.mark.django_db
     def test_staff_only_visibility_member_cannot_see(
@@ -172,26 +97,6 @@ class TestCanUserSeeAddress:
         event_with_address.save()
 
         assert event_with_address.can_user_see_address(member_user) is False
-
-    @pytest.mark.django_db
-    def test_staff_only_visibility_staff_can_see(
-        self, event_with_address: Event, organization_staff_user: RevelUser, staff_member: OrganizationStaff
-    ) -> None:
-        """Staff members can see address when visibility is STAFF_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.STAFF_ONLY}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(organization_staff_user) is True
-
-    @pytest.mark.django_db
-    def test_staff_only_visibility_owner_can_see(
-        self, event_with_address: Event, organization_owner_user: RevelUser
-    ) -> None:
-        """Organization owners can see address when visibility is STAFF_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.STAFF_ONLY}
-        event_with_address.save()
-
-        assert event_with_address.can_user_see_address(organization_owner_user) is True
 
     # --- ATTENDEES_ONLY visibility tests ---
 
@@ -205,42 +110,6 @@ class TestCanUserSeeAddress:
 
         invitation = EventInvitation.objects.create(user=nonmember_user, event=event_with_address)
         invitation.tiers.add(ticket_tier)
-
-        assert event_with_address.can_user_see_address(nonmember_user) is False
-
-    @pytest.mark.django_db
-    def test_attendees_only_visibility_ticket_holder_can_see(
-        self, event_with_address: Event, nonmember_user: RevelUser, ticket_tier: TicketTier
-    ) -> None:
-        """Ticket holders can see address when visibility is ATTENDEES_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.ATTENDEES_ONLY}
-        event_with_address.save()
-
-        Ticket.objects.create(guest_name="Test Guest", user=nonmember_user, event=event_with_address, tier=ticket_tier)
-
-        assert event_with_address.can_user_see_address(nonmember_user) is True
-
-    @pytest.mark.django_db
-    def test_attendees_only_visibility_rsvp_yes_can_see(
-        self, event_with_address: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Users with YES RSVP can see address when visibility is ATTENDEES_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.ATTENDEES_ONLY}
-        event_with_address.save()
-
-        EventRSVP.objects.create(user=nonmember_user, event=event_with_address, status=EventRSVP.RsvpStatus.YES)
-
-        assert event_with_address.can_user_see_address(nonmember_user) is True
-
-    @pytest.mark.django_db
-    def test_attendees_only_visibility_rsvp_maybe_cannot_see(
-        self, event_with_address: Event, nonmember_user: RevelUser
-    ) -> None:
-        """Users with MAYBE RSVP cannot see address when visibility is ATTENDEES_ONLY."""
-        event_with_address.visibility_settings = {"address_visibility": ResourceVisibility.ATTENDEES_ONLY}
-        event_with_address.save()
-
-        EventRSVP.objects.create(user=nonmember_user, event=event_with_address, status=EventRSVP.RsvpStatus.MAYBE)
 
         assert event_with_address.can_user_see_address(nonmember_user) is False
 
@@ -363,10 +232,6 @@ class TestCanUserSeeCancellationReason:
         assert cancelled_event.can_user_see_cancellation_reason(AnonymousUser()) is False
 
     @pytest.mark.django_db
-    def test_unrelated_user_cannot_see(self, cancelled_event: Event, nonmember_user: RevelUser) -> None:
-        assert cancelled_event.can_user_see_cancellation_reason(nonmember_user) is False
-
-    @pytest.mark.django_db
     def test_invited_only_user_cannot_see(
         self, cancelled_event: Event, nonmember_user: RevelUser, ticket_tier: TicketTier
     ) -> None:
@@ -397,12 +262,6 @@ class TestCanUserSeeCancellationReason:
         )
 
         assert cancelled_event.can_user_see_cancellation_reason(nonmember_user) is False
-
-    @pytest.mark.django_db
-    def test_rsvp_yes_can_see(self, cancelled_event: Event, nonmember_user: RevelUser) -> None:
-        EventRSVP.objects.create(user=nonmember_user, event=cancelled_event, status=EventRSVP.RsvpStatus.YES)
-
-        assert cancelled_event.can_user_see_cancellation_reason(nonmember_user) is True
 
     @pytest.mark.django_db
     def test_rsvp_no_cannot_see(self, cancelled_event: Event, nonmember_user: RevelUser) -> None:

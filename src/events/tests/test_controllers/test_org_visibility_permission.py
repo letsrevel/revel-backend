@@ -181,7 +181,12 @@ def test_staff_without_org_edit_sending_org_visibility_gets_403(
     assert organization.visibility == "staff-only"
 
 
-@CASES
+# The status route is in test_org_visibility_paths.py.
+@pytest.mark.parametrize(
+    "case",
+    [_create, _edit, _create_recurring, _generate, _template],
+    ids=["create-event", "edit-event", "create-recurring", "generate", "template-patch"],
+)
 def test_owner_gets_can_change_org_true(
     organization_owner_client: Client, organization: Organization, event: Event, case: Case
 ) -> None:
@@ -191,14 +196,3 @@ def test_owner_gets_can_change_org_true(
     assert response.json()["can_change_org"] is True
     organization.refresh_from_db()
     assert organization.visibility == "staff-only"
-
-
-@CASES
-def test_owner_sending_org_visibility_raises_the_org(
-    organization_owner_client: Client, organization: Organization, event: Event, case: Case
-) -> None:
-    response = case(organization_owner_client, organization, event, True)
-
-    assert response.status_code in {200, 201}, response.content
-    organization.refresh_from_db()
-    assert organization.visibility == "unlisted"

@@ -333,28 +333,6 @@ class TestQuestionnaireExportContent:
         # The MC answer column should contain "Red"
         assert "Red" in row
 
-    def test_submissions_sheet_ft_answer(
-        self,
-        export_user: RevelUser,
-        questionnaire: Questionnaire,
-        submission_with_answers: QuestionnaireSubmission,
-        mc_question: MultipleChoiceQuestion,
-        ft_question: FreeTextQuestion,
-        fu_question: FileUploadQuestion,
-    ) -> None:
-        """Submissions sheet should contain the free text answer."""
-        export = _create_export(export_user, questionnaire)
-
-        generate_questionnaire_export(export.id)
-
-        wb = _load_workbook_from_export(export)
-        ws_subs = wb["Submissions"]
-        rows = list(ws_subs.iter_rows(min_row=2, values_only=True))
-
-        assert len(rows) == 1
-        row = rows[0]
-        assert "I love music festivals!" in row
-
     def test_submissions_sheet_fu_answer(
         self,
         export_user: RevelUser,

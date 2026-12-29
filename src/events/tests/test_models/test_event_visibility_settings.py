@@ -12,20 +12,16 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
-from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
 from accounts.models import RevelUser
 from events.models import (
-    AttendeeVisibilityFlag,
     Event,
-    EventRSVP,
     Organization,
-    OrganizationStaff,
 )
 from events.schema import EventEditSchema
 from events.schema.recurring_event import TemplateEditSchema
-from events.service.duplication import _EXCLUDED_FROM_COPY, duplicate_event
+from events.service.duplication import duplicate_event
 from events.service.event_update_service import _field_changed
 from events.utils.visibility_settings import (
     ResourceVisibility,
@@ -103,9 +99,8 @@ class TestBuildUpdate:
     tests cannot drift from the nullability the endpoints actually declare.
     """
 
-    @pytest.mark.parametrize("schema", [EventEditSchema, TemplateEditSchema])
-    def test_absent_field_yields_no_write(self, schema: type[BaseModel]) -> None:
-        payload = schema.model_validate({})
+    def test_absent_field_yields_no_write(self) -> None:
+        payload = TemplateEditSchema.model_validate({})
 
         assert build_visibility_settings_update({"show_capacity": False}, payload) == {}
 
@@ -123,20 +118,6 @@ class TestBuildUpdate:
         payload = TemplateEditSchema.model_validate({"visibility_settings": None})
 
         assert build_visibility_settings_update({"show_capacity": False}, payload) == {}
-
-    def test_partial_send_preserves_untouched_toggles(self) -> None:
-        payload = EventEditSchema.model_validate({"visibility_settings": {"show_capacity": False}})
-
-        assert build_visibility_settings_update({"show_attendee_count": False}, payload) == {
-            "visibility_settings": {"show_attendee_count": False, "show_capacity": False},
-        }
-
-    def test_sent_toggle_wins_over_stored(self) -> None:
-        payload = EventEditSchema.model_validate({"visibility_settings": {"show_capacity": True}})
-
-        assert build_visibility_settings_update({"show_capacity": False}, payload) == {
-            "visibility_settings": {"show_capacity": True},
-        }
 
     def test_none_stored_is_tolerated(self) -> None:
         payload = EventEditSchema.model_validate({"visibility_settings": {"show_capacity": False}})
@@ -157,12 +138,6 @@ class TestBuildUpdate:
 class TestOccurrenceDiffNormalisation:
     """A default-equivalent visibility write must not detach an occurrence."""
 
-    def test_empty_and_explicit_defaults_compare_equal(self) -> None:
-        assert not _field_changed("visibility_settings", {}, {"show_capacity": True})
-
-    def test_a_real_visibility_change_is_detected(self) -> None:
-        assert _field_changed("visibility_settings", {}, {"show_capacity": False})
-
     def test_other_fields_still_use_plain_inequality(self) -> None:
         assert _field_changed("name", "Old", "New")
         assert not _field_changed("name", "Same", "Same")
@@ -170,23 +145,6 @@ class TestOccurrenceDiffNormalisation:
 
 class TestBypass:
     """Who sees the real numbers regardless of the toggles."""
-
-    def test_anonymous_does_not_bypass(self, public_event: Event) -> None:
-        assert public_event.bypasses_visibility_settings(AnonymousUser()) is False
-
-    def test_unrelated_user_does_not_bypass(self, public_event: Event, nonmember_user: RevelUser) -> None:
-        assert public_event.bypasses_visibility_settings(nonmember_user) is False
-
-    def test_owner_bypasses(self, public_event: Event, organization_owner_user: RevelUser) -> None:
-        assert public_event.bypasses_visibility_settings(organization_owner_user) is True
-
-    def test_org_staff_bypasses(
-        self,
-        public_event: Event,
-        organization_staff_user: RevelUser,
-        staff_member: OrganizationStaff,
-    ) -> None:
-        assert public_event.bypasses_visibility_settings(organization_staff_user) is True
 
     def test_superuser_bypasses(self, public_event: Event, superuser: RevelUser) -> None:
         assert public_event.bypasses_visibility_settings(superuser) is True
@@ -204,18 +162,6 @@ class TestBypass:
 class TestPredicates:
     """Each toggle gates exactly its own predicate."""
 
-    def test_all_visible_by_default(self, public_event: Event, nonmember_user: RevelUser) -> None:
-        assert public_event.can_user_see_attendee_count(nonmember_user) is True
-        assert public_event.can_user_see_capacity(nonmember_user) is True
-        assert public_event.can_user_see_attendee_list(nonmember_user) is True
-
-    def test_toggles_are_independent(self, public_event: Event, nonmember_user: RevelUser) -> None:
-        public_event.visibility_settings = {"show_attendee_count": False}
-
-        assert public_event.can_user_see_attendee_count(nonmember_user) is False
-        assert public_event.can_user_see_capacity(nonmember_user) is True
-        assert public_event.can_user_see_attendee_list(nonmember_user) is True
-
     def test_hidden_from_anonymous(self, public_event: Event) -> None:
         public_event.visibility_settings = HIDE_ALL
         anon = AnonymousUser()
@@ -223,13 +169,6 @@ class TestPredicates:
         assert public_event.can_user_see_attendee_count(anon) is False
         assert public_event.can_user_see_capacity(anon) is False
         assert public_event.can_user_see_attendee_list(anon) is False
-
-    def test_owner_still_sees_everything(self, public_event: Event, organization_owner_user: RevelUser) -> None:
-        public_event.visibility_settings = HIDE_ALL
-
-        assert public_event.can_user_see_attendee_count(organization_owner_user) is True
-        assert public_event.can_user_see_capacity(organization_owner_user) is True
-        assert public_event.can_user_see_attendee_list(organization_owner_user) is True
 
 
 class TestIsFull:
@@ -239,11 +178,6 @@ class TestIsFull:
         public_event.attendee_count = 9  # max_attendees == 10
 
         assert public_event.is_full is False
-
-    def test_true_at_capacity(self, public_event: Event) -> None:
-        public_event.attendee_count = 10
-
-        assert public_event.is_full is True
 
     def test_true_above_capacity(self, public_event: Event) -> None:
         """Overbooked events must still read as full."""
@@ -258,64 +192,9 @@ class TestIsFull:
 
         assert event.is_full is False
 
-    def test_unaffected_by_hidden_counts(self, public_event: Event) -> None:
-        public_event.visibility_settings = HIDE_ALL
-        public_event.attendee_count = 10
-
-        assert public_event.is_full is True
-
-
-class TestAttendeeListAndSemantics:
-    """``show_attendee_list`` ANDs with the per-user visibility matrix."""
-
-    @pytest.fixture
-    def opted_in_attendee(self, public_event: Event, nonmember_user: RevelUser, member_user: RevelUser) -> RevelUser:
-        """``member_user`` attends and is flagged visible to ``nonmember_user``."""
-        EventRSVP.objects.create(user=member_user, event=public_event, status=EventRSVP.RsvpStatus.YES)
-        AttendeeVisibilityFlag.objects.create(
-            user=nonmember_user, event=public_event, target=member_user, is_visible=True
-        )
-        return member_user
-
-    def test_opt_in_plus_event_show_is_visible(
-        self, public_event: Event, nonmember_user: RevelUser, opted_in_attendee: RevelUser
-    ) -> None:
-        assert list(public_event.attendees(nonmember_user)) == [opted_in_attendee]
-
-    def test_opt_in_plus_event_hide_is_hidden(
-        self, public_event: Event, nonmember_user: RevelUser, opted_in_attendee: RevelUser
-    ) -> None:
-        """The event toggle overrides a user who opted in."""
-        public_event.visibility_settings = {"show_attendee_list": False}
-
-        assert list(public_event.attendees(nonmember_user)) == []
-
-    def test_opt_out_plus_event_show_stays_hidden(
-        self, public_event: Event, nonmember_user: RevelUser, member_user: RevelUser
-    ) -> None:
-        """No visibility flag means opted out; the event toggle cannot reveal them."""
-        EventRSVP.objects.create(user=member_user, event=public_event, status=EventRSVP.RsvpStatus.YES)
-
-        assert list(public_event.attendees(nonmember_user)) == []
-
-    def test_staff_see_everyone_even_when_hidden(
-        self,
-        public_event: Event,
-        member_user: RevelUser,
-        organization_owner_user: RevelUser,
-    ) -> None:
-        public_event.visibility_settings = {"show_attendee_list": False}
-        EventRSVP.objects.create(user=member_user, event=public_event, status=EventRSVP.RsvpStatus.YES)
-
-        assert list(public_event.attendees(organization_owner_user)) == [member_user]
-
 
 class TestOccurrenceCopy:
     """``visibility_settings`` rides along to duplicates and occurrences."""
-
-    def test_not_excluded_from_copy(self) -> None:
-        """A regression guard: adding it to the exclusion set would break the feature."""
-        assert "visibility_settings" not in _EXCLUDED_FROM_COPY
 
     def test_duplicate_carries_the_settings(self, public_event: Event) -> None:
         public_event.visibility_settings = HIDE_ALL

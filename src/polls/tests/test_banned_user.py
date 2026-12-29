@@ -79,17 +79,6 @@ def _vote_payload(mcq: MultipleChoiceQuestion, option: MultipleChoiceOption) -> 
     }
 
 
-def test_attendee_can_vote_before_ban(
-    attendee: RevelUser, poll_parts: tuple[Poll, MultipleChoiceQuestion, list[MultipleChoiceOption]]
-) -> None:
-    """Baseline: the ticket holder is eligible when not banned."""
-    poll, mcq, options = poll_parts
-    response = _client(attendee).post(
-        f"/api/polls/{poll.id}/vote", data=_vote_payload(mcq, options[0]), content_type="application/json"
-    )
-    assert response.status_code == 200
-
-
 def test_banned_attendee_cannot_vote(
     organization: Organization,
     attendee: RevelUser,

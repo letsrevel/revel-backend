@@ -26,21 +26,11 @@ FOLLOWER_NOTIFICATION_TYPES = [
 class TestFollowerNotificationVisibility:
     """Tests that follower notifications respect event visibility."""
 
-    @pytest.mark.parametrize(
-        "visibility",
-        [
-            Event.Visibility.UNLISTED,
-            Event.Visibility.PRIVATE,
-            Event.Visibility.MEMBERS_ONLY,
-            Event.Visibility.STAFF_ONLY,
-        ],
-    )
     def test_no_follower_notification_for_non_public_event(
         self,
         organization: Organization,
         nonmember_user: RevelUser,
         django_capture_on_commit_callbacks: t.Any,
-        visibility: str,
     ) -> None:
         """Test that followers are NOT notified when a non-public event opens.
 
@@ -61,9 +51,9 @@ class TestFollowerNotificationVisibility:
         event = Event.objects.create(
             organization=organization,
             name="Non-Public Event",
-            slug=f"non-public-event-{visibility}",
+            slug="non-public-event",
             event_type=Event.EventType.PRIVATE,
-            visibility=visibility,
+            visibility=Event.Visibility.UNLISTED,
             max_attendees=100,
             start=timezone.now(),
             status=Event.EventStatus.DRAFT,

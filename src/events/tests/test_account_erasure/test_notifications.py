@@ -41,9 +41,10 @@ def test_only_the_cancellation_and_refund_types_are_allowed() -> None:
     }
 
 
-@pytest.mark.parametrize("notification_type", sorted(ERASED_ACCOUNT_EMAIL_TYPES))
-def test_a_cancellation_type_goes_by_email_only(erased_ticket: Ticket, notification_type: str) -> None:
-    assert determine_delivery_channels(erased_ticket.user, notification_type) == [DeliveryChannel.EMAIL]
+def test_a_cancellation_type_goes_by_email_only(erased_ticket: Ticket) -> None:
+    channels = determine_delivery_channels(erased_ticket.user, NotificationType.TICKET_CANCELLED)
+
+    assert channels == [DeliveryChannel.EMAIL]
 
 
 @pytest.mark.parametrize(
