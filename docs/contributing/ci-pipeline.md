@@ -59,6 +59,20 @@ Two steps keep the startup of a shard short:
 Each shard records the tests that it ran. The **Test collection** job lists the full suite without
 the split. The coverage gate compares the two, and fails when a test did not run or ran more than once.
 
+Measurements of these two steps on 2026-12-29 (same runners and shards, 26222 tests on both sides,
+paired runs, no job queued for more than 3 s). Times are in seconds, as "before / after":
+
+| Pair | Slowest shard, pytest step | Slowest shard, setup + pytest | Sum, setup + pytest | Workflow wall time |
+|---|---|---|---|---|
+| 1 | 490 / 317 | 522 / 445 | 3308 / 2557 | 656 / 537 |
+| 2 | 457 / 309 | 489 / 434 | 3018 / 2642 | 583 / 529 |
+| 3 | 479 / 323 | 510 / 444 | 3216 / 2869 | 622 / 532 |
+| Median | 479 / 317 | 510 / 444 | 3216 / 2642 | 622 / 532 |
+
+- Compare setup + pytest: the migration moved from the pytest step into the setup step.
+- By that measure the slowest shard is 11% to 15% faster (median 13%), and the wall time 9% to 18%.
+- The setup step now takes 80 to 128 s (before: 20 to 35 s). Most of it is the migration, which uses one CPU.
+
 Each shard runs 3 pytest-xdist workers (`-n 3`). The canary and duration-refresh workflows run
 the whole suite on one runner and use 2 workers (`-n 2`). Their workers live longer, and nobody
 measured 3 workers there. Do not use `-n auto`: its result depends on whether `psutil` is
