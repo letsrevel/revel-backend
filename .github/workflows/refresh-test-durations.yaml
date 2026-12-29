@@ -91,6 +91,8 @@ jobs:
         uses: ./.github/actions/setup-backend
         with:
           compile-translations: "true"
+          # Without it, the first test of each worker is charged for the migrations.
+          test-database-template: "true"
 
       # No coverage instrumentation: it slows the run and its overhead is
       # roughly uniform, so relative durations (all pytest-split cares about)

@@ -26,6 +26,11 @@ defaults:
   run:
     shell: bash
 
+# The shards and the full collection they are compared with must select the same tests.
+env:
+  UNIT_TEST_PATH: src
+  UNIT_TEST_MARKERS: not integration and not einvoice_conformance
+
 jobs:
   # Pre-built container with all system deps (gdal, gettext, WeasyPrint libs...)
   # so no job runs apt-get. Rebuilt only when ci.Dockerfile changes.
@@ -149,39 +154,77 @@ jobs:
         uses: ./.github/actions/setup-backend
         with:
           compile-translations: "true"
+          test-database-template: "true"
 
-      # pytest-split balances shards by runtime using the committed
-      # `.test_durations` file; refreshed weekly by refresh-test-durations.yaml
-      # (or manually via `make store-durations`; staleness degrades gracefully —
-      # tests missing from the file are distributed by count). Coverage data is dropped
+      # scripts/ci_shards.py gives each shard whole test files, balanced by the
+      # committed `.test_durations` (refreshed weekly by
+      # refresh-test-durations.yaml, or manually via `make store-durations`; a
+      # file without durations counts as an average one). It also records the
+      # tests that ran: the `coverage` job fails unless the shards together ran
+      # each test of the `collection` job exactly once. Coverage data is dropped
       # without a report — the `coverage` job combines all shards and enforces
       # the 90% gate. `strategy.job-total` is the GH-provided matrix size, so
-      # `--splits` always matches the number of runners.
+      # the number of shards always matches the number of runners.
       # 3 workers, set explicitly: `-n auto` depends on whether psutil is
-      # installed. 4 workers do not shorten the slowest shard compared with 2:
-      # each worker collects the tests and creates its own database on the same
-      # 4 vCPUs. Measure before you change the count
+      # installed. Measure before you change the count
       # (docs/contributing/ci-pipeline.md).
       - name: Run unit tests (shard ${{ matrix.shard }})
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
+          PYTHONPATH: scripts
         run: |
           uv run pytest \
+            -p ci_shards \
             -n 3 \
-            --splits ${{ strategy.job-total }} \
-            --group ${{ matrix.shard }} \
+            --ci-shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+            --ci-record ran.shard-${{ matrix.shard }}.json \
             --cov=src \
             --cov-report= \
             --cov-branch \
-            -m "not integration and not einvoice_conformance" \
-            src
+            -m "$UNIT_TEST_MARKERS" \
+            "$UNIT_TEST_PATH"
 
-      - name: Upload coverage data
+      - name: Upload coverage data and the list of tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-shard-${{ matrix.shard }}
-          path: .coverage.shard-${{ matrix.shard }}
+          path: |
+            .coverage.shard-${{ matrix.shard }}
+            ran.shard-${{ matrix.shard }}.json
           include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  # The list of all unit tests, made without the shard split: the `coverage` job
+  # compares it with the tests that the shards ran.
+  collection:
+    name: Test collection
+    runs-on: ubuntu-24.04
+    needs: ci-image
+    container:
+      image: ${{ needs.ci-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup backend environment
+        uses: ./.github/actions/setup-backend
+
+      - name: List all unit tests
+        env:
+          PYTHONPATH: scripts
+        run: |
+          uv run pytest -p ci_shards --collect-only -qq --ci-record collected.json \
+            -m "$UNIT_TEST_MARKERS" "$UNIT_TEST_PATH" > /dev/null
+
+      - name: Upload the list
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-collection
+          path: collected.json
           retention-days: 1
           if-no-files-found: error
 
@@ -313,17 +356,18 @@ jobs:
     name: Combined coverage gate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: test
+    needs: [test, collection]
     # Always run: GitHub counts a skipped required check as passed, so a failed,
     # cancelled or skipped shard must turn this job red, not skip it.
     if: always()
     steps:
-      - name: Require every shard to pass
-        if: needs.test.result != 'success'
+      - name: Require every shard and the test collection to pass
+        if: needs.test.result != 'success' || needs.collection.result != 'success'
         env:
           SHARDS_RESULT: ${{ needs.test.result }}
+          COLLECTION_RESULT: ${{ needs.collection.result }}
         run: |
-          echo "::error::The test shards did not all pass (result: $SHARDS_RESULT)."
+          echo "::error::The test shards (result: $SHARDS_RESULT) and the test collection (result: $COLLECTION_RESULT) must both pass."
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -342,6 +386,14 @@ jobs:
         with:
           pattern: coverage-shard-*
           merge-multiple: true
+
+      - name: Download the list of all tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: test-collection
+
+      - name: Check that each test ran exactly once
+        run: uv run python scripts/ci_shards.py check collected.json ran.shard-*.json
 
       - name: Combine coverage
         run: uv run coverage combine .coverage.shard-*
