@@ -65,6 +65,10 @@ seconds, summed over the 8 shards unless the column says otherwise:
 database. With 4 workers, the longer startup removes most of the gain: the slowest shard is not
 faster than with 2 workers. Postgres had 12 connections or fewer (limit: 100).
 
+The gain from 3 workers is small and not reliable. A later run with 3 workers and fewer tests
+(26539, not 26844) took 557 s for its slowest shard, which is in the range of the runs with 2
+workers. Runner speed changes from run to run.
+
 A separate **EN 16931 conformance (Factur-X)** job runs `pytest -m einvoice_conformance`,
 validating generated Factur-X documents against the CEN rules with the pinned `euinvoice`
 artifacts.
