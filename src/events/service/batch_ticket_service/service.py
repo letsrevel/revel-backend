@@ -14,7 +14,9 @@ from accounts.service.account_erasure import lock_account_for_checkout
 from events.compliance import enforcement as compliance
 from events.exceptions import GuestEmailConfirmationRequired
 from events.models import Event, Ticket, TicketSaleSource, TicketTier, VenueSeat
+from events.models.checkbox import CheckboxAnswer
 from events.schema import TicketPurchaseItem
+from events.service import checkbox_service
 from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
 from events.service.batch_ticket_service.context import (
@@ -313,6 +315,34 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             ),
         )
 
+    def _check_checkboxes(self, locked_groups: list[CartGroup]) -> list[CheckboxAnswer]:
+        """Check the answers against the boxes of the locked rows (#2071).
+
+        Call it after ``assert_per_user_limits``: that reads ``self.event`` again under its row lock, so an
+        organizer edit of the event or of a tier cannot commit between this check and the tickets.
+
+        Args:
+            locked_groups: The cart's groups, bound to the locked tiers.
+
+        Returns:
+            The entries to store; empty when the cart has no boxes.
+
+        Raises:
+            CheckboxError: A required box is not accepted, or an answer does not fit the current boxes.
+        """
+        event_scope = checkbox_service.CheckboxScope.for_event(self.event)
+        return checkbox_service.check_answers(
+            [
+                checkbox_service.AnsweredList(self.checkbox_answers, [event_scope]),
+                *(
+                    checkbox_service.AnsweredList(
+                        group.checkboxes, [checkbox_service.CheckboxScope.for_tier(group.tier)]
+                    )
+                    for group in locked_groups
+                ),
+            ]
+        )
+
     @transaction.atomic
     def create_batch(
         self,
@@ -355,6 +385,8 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             HttpError: 400 if the event is RSVP-only; or if validation fails or ticket creation fails.
             UserIsIneligibleError: If a tier is gated to membership tiers the buyer
                 does not hold.
+            CheckboxError: A required checkbox of the event or of a tier is not accepted, or an answer does
+                not fit the current boxes (nothing is written).
             CountryComplianceError: If the cart costs anything and the organizer's
                 country blocks paid ticketing.
             GuestEmailConfirmationRequired: ``unconfirmed_guest`` is set and the cart is not a
@@ -441,6 +473,10 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         self.assert_per_user_limits(locked_groups, count_held=not only_a_check)
         self._assert_event_not_cancelled()
 
+        # The checkboxes of the event and the tiers, on the locked rows (#2071): before any price, discount or
+        # waiver effect, before any ticket, and before an unconfirmed guest is sent to the email.
+        checkbox_answers = self._check_checkboxes(locked_groups)
+
         # Complimentary ticket (#1961): decided under the locks above, before pricing. The waiver wins over every
         # price input, so the discount code is dropped for this request: nothing is discounted, no minimum is
         # checked, and apply_discount below never consumes a use.
@@ -513,6 +549,9 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # Raised HERE: still inside this atomic block, so the seat/lock writes above roll back, and before
         # apply_discount / claim_waitlist_offer_if_any below so an unconfirmed attempt consumes neither.
         self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free)
+
+        # One row of answers per purchase, before the tickets that point at it (#2071).
+        self.checkbox_acceptance = checkbox_service.record_acceptance(self.user, checkbox_answers, event=self.event)
 
         # A comp takes the free path on every payment method: ACTIVE, every line 0.00, no Payment row, no Stripe.
         result = self._dispatch_checkout(

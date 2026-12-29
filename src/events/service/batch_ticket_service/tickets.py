@@ -11,7 +11,7 @@ from common.utils import on_commit_independent
 from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.models.discount_code import DiscountCode
 from events.schema import TicketPurchaseItem
-from events.service import day_membership_service, ticket_number_service
+from events.service import checkbox_service, day_membership_service, ticket_number_service
 from events.service.batch_ticket_service.context import BatchTicketContext
 from events.service.seating.pricing import TicketPrice
 from events.tasks import build_attendee_visibility_flags
@@ -69,6 +69,10 @@ class TicketWriterMixin(BatchTicketContext):
             List of created Ticket objects.
         """
         default_name = self._default_guest_name()
+        # The purchase's one row of checkbox answers (#2071), if it says anything about a ticket of this tier.
+        acceptance = self.checkbox_acceptance
+        if acceptance and not checkbox_service.answers_for_ticket(acceptance.answers, self.event.pk, tier.pk):
+            acceptance = None
 
         size = tier.people_per_ticket
         tickets: list[Ticket] = []
@@ -93,6 +97,7 @@ class TicketWriterMixin(BatchTicketContext):
                 attribution=self.attribution,
                 sale_source=sale_source,
                 unconfirmed_guest=self.unconfirmed_guest,
+                checkbox_acceptance=acceptance,
             )
             if size > 1:
                 if is_lead:
@@ -110,7 +115,17 @@ class TicketWriterMixin(BatchTicketContext):
             # Skip FK validation - we've already validated event, tier, user exist
             # full_clean() would query DB to check each FK exists (3+ queries per ticket)
             ticket.clean_fields(
-                exclude=["event", "tier", "user", "seat", "sector", "venue", "discount_code", "refund_policy_snapshot"]
+                exclude=[
+                    "event",
+                    "tier",
+                    "user",
+                    "seat",
+                    "sector",
+                    "venue",
+                    "discount_code",
+                    "refund_policy_snapshot",
+                    "checkbox_acceptance",
+                ]
             )
             ticket.clean()
             tickets.append(ticket)

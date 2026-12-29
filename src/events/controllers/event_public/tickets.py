@@ -198,6 +198,7 @@ class EventPublicTicketsController(EventPublicBaseController):
                 pwyc_amount=g.pwyc_amount,
                 price_category_id=g.price_category_id,
                 accessible_required=g.accessible_required,
+                checkboxes=g.checkboxes,
             )
             for g in payload.items
         ]
@@ -217,6 +218,7 @@ class EventPublicTicketsController(EventPublicBaseController):
             discount_code=dc,
             discount_valid_tier_ids=valid_tier_ids,
             attribution=payload.attribution,
+            checkbox_answers=payload.checkboxes,
         )
         result = service.create_batch(billing_info=payload.billing_info)
 
