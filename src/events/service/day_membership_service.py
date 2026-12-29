@@ -275,12 +275,14 @@ def on_tickets_issued(tickets: Sequence[Ticket], old_status: str | None = None) 
         tier.pk: tier
         for tier in TicketTier.objects.filter(
             pk__in={ticket.tier_id for ticket in attending}, grants_membership_tier__isnull=False
-        ).select_related("grants_membership_tier")
+        )
+        .select_related("grants_membership_tier")
+        .defer("checkboxes")
     }
     granting = [ticket for ticket in attending if ticket.tier_id in tiers]
     if not granting:
         return
-    events = Event.objects.in_bulk({ticket.event_id for ticket in granting})
+    events = Event.objects.defer("checkboxes").in_bulk({ticket.event_id for ticket in granting})
     evidence: dict[tuple[UUID, UUID, bool], QuestionnaireSubmission | None] = {}
     for ticket in granting:
         key = (ticket.user_id, ticket.event_id, ticket.held_pass_id is not None)

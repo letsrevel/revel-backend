@@ -19,7 +19,7 @@ from common.schema import ErrorDetail
 from common.signing import get_file_url
 from common.throttling import WriteThrottle
 from events import models, schema
-from events.service import series_pass_file_service, series_pass_service
+from events.service import series_pass_checkboxes, series_pass_file_service, series_pass_service
 from events.service.event_manager import EventUserEligibility
 from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.service.series_pass_questionnaires import missing_series_questionnaires
@@ -126,6 +126,10 @@ class SeriesPassController(UserAwareController):
             if user.is_authenticated and quote.purchasable
             else ([], None, [])
         )
+        # Only for a pass on sale: a draft covered event must not show its texts.
+        scopes = (
+            series_pass_checkboxes.read_scopes(series_pass.pk, quote.upcoming_event_ids) if quote.purchasable else []
+        )
         return schema.SeriesPassQuoteSchema(
             price=quote.price,
             passed_events=quote.passed_events,
@@ -138,6 +142,9 @@ class SeriesPassController(UserAwareController):
             questionnaire_event_id=questionnaire_event_id,
             questionnaire_events=[
                 schema.SeriesPassQuestionnaireEventSchema(questionnaire_id=q, event_id=e) for q, e in routes
+            ],
+            checkboxes=[
+                schema.CheckboxSchema.model_validate(box) for box in series_pass_checkboxes.union_boxes(scopes)
             ],
         )
 
@@ -178,6 +185,8 @@ class SeriesPassController(UserAwareController):
           and again during the purchase, for a pass hidden or deactivated in between.
         - 400: A series admission questionnaire is missing, pending review or failed (eligibility payload).
         - 409: Not currently purchasable (sold out, outside sales window, already held).
+        - 400 ``checkbox_required`` / ``checkbox_duplicate``, 409 ``checkbox_changed``: the answers do not match
+          the checkboxes of the covered events and tiers (see the quote).
         - 422: A paid pass whose payment channel is blocked where a covered event is held
           (``CountryComplianceError``, e.g. online payment for events in Italy).
         - 429: A covered future event's tier just sold out.
@@ -186,6 +195,7 @@ class SeriesPassController(UserAwareController):
         result = SeriesPassPurchaseService(series_pass, self.user(), check_visibility=True).purchase(
             billing_info=payload.billing_info if payload else None,
             attribution=payload.attribution if payload else None,
+            checkbox_answers=payload.checkboxes if payload else (),
         )
         if isinstance(result, tuple):
             held_pass, reservation_id = result
