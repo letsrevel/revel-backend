@@ -468,14 +468,57 @@ def is_user_eligible_for_notification(
     return False
 
 
+def _event_notification_candidates(event: Event, notification_type: NotificationType) -> QuerySet[RevelUser]:
+    """Users who can receive an event notification, before the per-user Python checks.
+
+    Each way into the audience is its own subquery of user ids, combined with UNION. Joins
+    under one OR would multiply the rows (staff x RSVPs x tickets x invitations) (#2052).
+    """
+    visibility = event.visibility
+
+    # Organization owner and staff: for all event notifications and all visibility levels
+    owner_ids = Organization.objects.filter(pk=event.organization_id).values_list("owner_id", flat=True)
+    sources: list[QuerySet[t.Any, t.Any]] = [
+        OrganizationStaff.objects.filter(organization_id=event.organization_id).values_list("user_id", flat=True)
+    ]
+
+    # Explicit participation: for all visibility levels except STAFF_ONLY
+    if visibility != Event.Visibility.STAFF_ONLY:
+        sources += [
+            EventRSVP.objects.filter(
+                event=event, status__in=[EventRSVP.RsvpStatus.YES, EventRSVP.RsvpStatus.MAYBE]
+            ).values_list("user_id", flat=True),
+            Ticket.objects.filter(event=event, status__in=_AUDIENCE_TICKET_STATUSES).values_list("user_id", flat=True),
+            EventInvitation.objects.filter(event=event).values_list("user_id", flat=True),
+        ]
+
+    # Org members with visibility access (ACTIVE/PAUSED only). PRIVATE and UNLISTED events are not
+    # broadcast to members: the org decides explicitly who to share them with.
+    if visibility == Event.Visibility.MEMBERS_ONLY or (
+        visibility == Event.Visibility.PUBLIC and notification_type == NotificationType.EVENT_OPEN
+    ):
+        sources.append(visible_member_user_ids(event.organization_id))
+
+    # A UNION takes no ordering inside its parts, so drop the default ordering of each model.
+    user_ids = owner_ids.order_by().union(*(source.order_by() for source in sources))
+
+    # Filter out users who have silenced all notifications early to reduce Python iteration.
+    # A user without a preferences row stays in.
+    return (
+        RevelUser.objects.filter(id__in=user_ids)
+        .exclude(notification_preferences__silence_all_notifications=True)
+        .select_related("notification_preferences")
+    )
+
+
 def get_eligible_users_for_event_notification(event: Event, notification_type: NotificationType) -> QuerySet[RevelUser]:
     """Get users eligible to receive notifications for an event.
 
     Eligibility is based on actual participation AND event visibility:
     - STAFF_ONLY: Only org staff and owners
-    - MEMBERS_ONLY: Org staff, owners, members, and users with explicit participation
+    - MEMBERS_ONLY: Org staff, owners and users with explicit participation; also members, for EVENT_OPEN only
     - PRIVATE / UNLISTED: Org staff, owners, and users with explicit participation (invitations, tickets, RSVPs)
-    - PUBLIC: Anyone with any form of participation
+    - PUBLIC: Org staff, owners and users with explicit participation; also members, for EVENT_OPEN only
 
     Args:
         event: The event for which to send notifications
@@ -484,63 +527,7 @@ def get_eligible_users_for_event_notification(event: Event, notification_type: N
     Returns:
         QuerySet of eligible users
     """
-    # Build query for participating users
-    participants_q = Q()
-
-    # Organization staff and owners (for all event notifications and all visibility levels)
-    staff_and_owners_q = Q(owned_organizations=event.organization_id) | Q(
-        organization_staff_memberships__organization_id=event.organization_id
-    )
-    participants_q |= staff_and_owners_q
-
-    # Reusable Q for org members with visibility access (ACTIVE/PAUSED only)
-    active_members_q = Q(id__in=visible_member_user_ids(event.organization_id))
-
-    # Apply visibility-specific rules
-    if event.visibility == Event.Visibility.STAFF_ONLY:
-        # Only staff and owners (already added above)
-        pass
-
-    elif event.visibility == Event.Visibility.MEMBERS_ONLY:
-        # Include org members with visibility access
-        participants_q |= active_members_q
-
-        # Include users with explicit participation
-        participants_q |= Q(
-            rsvps__event=event, rsvps__status__in=[EventRSVP.RsvpStatus.YES, EventRSVP.RsvpStatus.MAYBE]
-        )
-        participants_q |= Q(tickets__event=event, tickets__status__in=_AUDIENCE_TICKET_STATUSES)
-        participants_q |= Q(invitations__event=event)
-
-    elif event.visibility in (Event.Visibility.PRIVATE, Event.Visibility.UNLISTED):
-        # Only explicitly invited/participating users (not all org members).
-        # UNLISTED events are not broadcast to followers or org members —
-        # the org decides explicitly who to share them with.
-        participants_q |= Q(
-            rsvps__event=event, rsvps__status__in=[EventRSVP.RsvpStatus.YES, EventRSVP.RsvpStatus.MAYBE]
-        )
-        participants_q |= Q(tickets__event=event, tickets__status__in=_AUDIENCE_TICKET_STATUSES)
-        participants_q |= Q(invitations__event=event)
-
-    elif event.visibility == Event.Visibility.PUBLIC:
-        # For EVENT_OPEN notifications, include org members with visibility access
-        if notification_type == NotificationType.EVENT_OPEN:
-            participants_q |= active_members_q
-
-        # Include users with explicit participation
-        participants_q |= Q(
-            rsvps__event=event, rsvps__status__in=[EventRSVP.RsvpStatus.YES, EventRSVP.RsvpStatus.MAYBE]
-        )
-        participants_q |= Q(tickets__event=event, tickets__status__in=_AUDIENCE_TICKET_STATUSES)
-        participants_q |= Q(invitations__event=event)
-
-    # Filter out users who have silenced all notifications early to reduce Python iteration
-    participants_with_prefs_q = participants_q & ~Q(notification_preferences__silence_all_notifications=True)
-
-    # Get unique users with preferences prefetched to avoid N+1 queries
-    potential_users = (
-        RevelUser.objects.filter(participants_with_prefs_q).select_related("notification_preferences").distinct()
-    )
+    potential_users = _event_notification_candidates(event, notification_type)
 
     # Create batch checker to avoid N+1 queries when checking participation
     # This prefetches all RSVPs, tickets, invitations, and staff/member data in ~5 queries
