@@ -235,8 +235,8 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
         return IntegrationErrorCode.TIER_GRANTS_MEMBERSHIP, _(
             "Not listed: this tier grants a day membership, which can only be issued through Revel."
         )
-    # Nobody would give the required answer. The event counts too: a draft has no ``_access_block``.
-    if has_required_checkbox(event) or has_required_checkbox(tier):
+    # Nobody would give the required answer. A required checkbox of the event is in ``_access_block``.
+    if has_required_checkbox(tier):
         return IntegrationErrorCode.TIER_REQUIRED_CHECKBOX, _(
             "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
         )

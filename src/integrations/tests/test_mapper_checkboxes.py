@@ -25,11 +25,9 @@ def tier(event: Event) -> TicketTier:
     )
 
 
-@pytest.mark.parametrize("scope", ["tier", "event"])
-def test_required_box_skips_the_tier(event: Event, tier: TicketTier, scope: str) -> None:
-    obj = tier if scope == "tier" else event
-    obj.checkboxes = REQUIRED
-    obj.save()
+def test_required_box_skips_the_tier(event: Event, tier: TicketTier) -> None:
+    tier.checkboxes = REQUIRED
+    tier.save()
 
     mapped = mapper.map_event(event, remote_paused={}, remote_tier_ids={})
 
@@ -50,9 +48,9 @@ def test_optional_boxes_do_not_matter(event: Event, tier: TicketTier) -> None:
     assert [m.remote.name for m in mapped.tiers] == ["GA"]
 
 
-def _set_required(obj: Event | TicketTier) -> None:
-    obj.checkboxes = REQUIRED
-    obj.save()
+def _set_required(tier: TicketTier) -> None:
+    tier.checkboxes = REQUIRED
+    tier.save()
 
 
 @pytest.fixture
@@ -84,28 +82,11 @@ def test_box_added_to_a_listed_tier_removes_the_class_on_the_next_push(
     assert IntegrationErrorCode.TIER_REQUIRED_CHECKBOX in [e["code"] for e in link.sync_report]
 
 
-def test_required_box_of_a_draft_event_removes_the_class_on_the_next_push(
-    pushed: EventLink, event: Event, fake_provider: FakeProvider
-) -> None:
-    """The event-level block does not apply to a draft, so the rule of the tiers does."""
-    Event.objects.filter(pk=event.pk).update(status=Event.EventStatus.DRAFT, checkboxes=REQUIRED)
-    pushed.refresh_from_db()
-
-    link = sync_service.push_link(pushed)
-
-    assert _classes(fake_provider, link) == []
-
-
-@pytest.mark.parametrize("scope", ["tier", "draft-event"])
-def test_resume_keeps_a_ticket_with_a_required_box_hidden(
-    pushed: EventLink, event: Event, tier: TicketTier, fake_provider: FakeProvider, scope: str
+def test_resume_keeps_a_tier_with_a_required_box_hidden(
+    pushed: EventLink, event: Event, tier: TicketTier, fake_provider: FakeProvider
 ) -> None:
     sync_service.set_remote_paused(event, "fake", tier_id=None, paused=True)
-    if scope == "tier":
-        _set_required(tier)
-    else:
-        event.status = Event.EventStatus.DRAFT
-        _set_required(event)
+    _set_required(tier)
 
     sync_service.set_remote_paused(event, "fake", tier_id=None, paused=False)
 

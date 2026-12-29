@@ -545,10 +545,8 @@ def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, 
         # Resuming clears the organizer's remote pause, but the class must stay hidden when the
         # tier is unlisted or locally `sales_paused` — otherwise resume puts a tier on sale
         # externally that nobody can buy on Revel. The same for a required checkbox (#2071).
-        hidden = (
-            mapper.tier_hidden(tier, paused, paused_by_import=tl.paused_by_import)
-            or mapper.has_required_checkbox(event)
-            or mapper.has_required_checkbox(tier)
+        hidden = mapper.tier_hidden(tier, paused, paused_by_import=tl.paused_by_import) or mapper.has_required_checkbox(
+            tier
         )
         try:
             provider.set_ticket_class_paused(token, link.remote_id, tl.remote_id, hidden)

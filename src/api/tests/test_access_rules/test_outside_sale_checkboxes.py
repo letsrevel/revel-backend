@@ -2,11 +2,13 @@
 
 import pytest
 
+from api.tests.helpers.access import run_job
 from api.tests.helpers.organizer import Organizer
 from api.tests.test_access_rules.test_outside_sale import (
     _assert_stopped,
     _change_unnoticed,
     _edit,
+    _link,
     _listing,
     _live_listing,
     _on_sale,
@@ -60,10 +62,16 @@ def test_the_sweep_stops_the_sale_of_an_event_with_a_required_checkbox(
 
 
 def test_a_draft_with_a_required_checkbox_keeps_its_outside_sale(organizer: Organizer, platform: FakeProvider) -> None:
-    """A draft never stops a sale that runs outside (an imported event starts as a draft)."""
-    event = _live_listing(organizer, platform, auto_sync=False)
+    """As for a questionnaire: no sweep, push or resume of a draft stops a sale that runs outside."""
+    event = _live_listing(organizer, platform)
     _change_unnoticed(event, status="draft", checkboxes=[_BOX])
 
     _reconcile()
-
     assert _on_sale(_listing(platform))
+    run_job("integrations.push_event_link", str(_link(event).pk))
+    assert _on_sale(_listing(platform))
+    assert _step(organizer, event, "resume", {}).status_code == 200
+    assert _on_sale(_listing(platform))
+
+    organizer.set_status(event, "open")
+    _assert_stopped(platform, event, Code.EVENT_REQUIRED_CHECKBOX)

@@ -75,7 +75,7 @@ A paid online cart of a guest has no email step. Its answers are stored at once.
 
 A sale on another platform asks no checkbox (ADR-0017). Only required boxes matter.
 
-- **A required box on the event** blocks the whole event, like an admission questionnaire. Push, publish and resume answer 400 `event_required_checkbox`, and a live sale stops, also with auto-sync off. A draft event is the exception: it never stops a sale that runs outside.
+- **A required box on the event** blocks the whole event, like an admission questionnaire. Push, publish and resume answer 400 `event_required_checkbox`, and a live sale stops, also with auto-sync off. A draft event is the exception, also as for a questionnaire: its checkbox does not change a listing. The sale stops when the organizer opens the event.
 - **A required box on a tier** keeps that tier off the listing (`tier_required_checkbox`). A resume does not show its class again.
 - **Limit:** a required box that is added to a tier that is already listed counts from the next push, as for the other tier rules. With auto-sync off, the organizer must push.
 
@@ -84,7 +84,7 @@ A sale on another platform asks no checkbox (ADR-0017). Only required boxes matt
 | Event | Answers |
 |---|---|
 | Cancel, refund, a change from "yes" to "no" | Stay |
-| Abandoned checkout | Deleted with the PENDING tickets (`checkbox_cleanup`), when no other ticket points at the row |
+| Abandoned checkout | Deleted with the PENDING tickets (`checkbox_cleanup`), when no other ticket points at the row. When Stripe cancels the payment (`payment_intent.canceled`), the tickets become CANCELLED and are not deleted, so the answers stay |
 | A box edited or removed, a tier deleted | No change |
 | The event or the RSVP deleted | Deleted. The answers of a series pass stay with the pass, also the entries of a deleted event |
 | The account deleted | Deleted, except the rows behind tickets and passes that stay (see the engineering notes, "Account erasure") |
