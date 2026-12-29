@@ -21,6 +21,7 @@ Release authors: a release that the previous release's code cannot run against n
   - An unpaid ticket counts while it is held.
   - The access rules (`GET /events/access-rules`) say this too.
   - `POST /events/{event_id}/waitlist/join` answers `400` with a `detail`.
+  - A person who is already on the waitlist still gets the `200` answer.
 
 ### Fixed
 

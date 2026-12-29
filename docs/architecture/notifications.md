@@ -127,7 +127,8 @@ A subset of these, `MANDATORY_TYPES`, can't be opted out of:
 
 See [Email Sending & Opt-Out Policy](email-sending.md#mail-users-cant-opt-out-of). Every other type
 honours the user's digest setting: the digest delays only the email. In-app and Telegram go out at once, and
-the email waits for the next digest sweep.
+the email waits for the next digest sweep. When the email channel is off, there is no digest, and an email that a
+per-type setting asks for goes out at once.
 
 The staff ticket and payment alert types, `refund_failed`, the two `org_custom_domain_*` owner types, the two `webhook_destination_*` owner types,
 `membership_invitation_received`, the three `event_*` types above and `waitlist_spot_available` are transactional (they

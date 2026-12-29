@@ -173,7 +173,7 @@ which the dispatcher, the email channel and the digest all use.
 
 - **Silence all** (`silence_all_notifications`) stops every non-mandatory notification on every
   channel, in-app included. Mandatory types still arrive.
-- **Email channel off** stops email for every non-mandatory type.
+- **Email channel off** stops email for every non-mandatory type, except a type whose per-type channels include email.
 - **Per-type toggles** disable one type, or pin its channels.
 - **Unsubscribe page** (the footer link, `{frontend}/unsubscribe?token=…`): the user edits the
   global fields (silence, channels, digest) and only the fields they submit change. It no longer
@@ -183,9 +183,10 @@ which the dispatcher, the email channel and the digest all use.
   transactional go out by in-app and Telegram now and their email waits for the digest. When the email channel is off,
   there is no digest, so an email that a per-type override asks for goes out at once. The digest leaves out every
   notification that already has an email delivery, whatever its status: a failed one belongs to
-  `retry_failed_deliveries`. For a type that never waits for the digest, the period that the digest covers is one hour
+  `retry_failed_deliveries`, which takes failures of the last 24 hours with fewer than 5 attempts and no suppressed
+  address. After that, the email is not sent again. For a type that never waits for the digest, the period that the digest covers is one hour
   earlier: the dispatcher may not have recorded the email of a fresh notification yet. One that still has no email
-  delivery after that hour is in the next digest, so it is not lost. The digest only contains types the user
+  delivery after that hour is in the next digest, if it is still unread. The digest only contains types the user
   may still be emailed, and skips users who silenced everything, turned email off, or whose
   address is suppressed. Mandatory and transactional types (`MANDATORY_TYPES | TRANSACTIONAL_TYPES`) never wait for the digest.
 
