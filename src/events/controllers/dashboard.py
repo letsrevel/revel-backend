@@ -19,7 +19,13 @@ from common.signing import get_file_url
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.schema.day_member import DayMemberErrorSchema, DayMemberInput
-from events.service import dashboard_service, event_service, ticket_group, ticket_guest_name_service
+from events.service import (
+    dashboard_service,
+    day_member_page,
+    event_service,
+    ticket_group,
+    ticket_guest_name_service,
+)
 from events.service.attendee_invoice_service import ensure_credit_note_pdf_exists, ensure_pdf_exists
 from oauth.permissions import RequireScope
 
@@ -271,7 +277,8 @@ class DashboardController(UserAwareController):
 
         A new name or email sends one new email. The same name and email changes nothing.
         """
-        raise HttpError(501, "Not implemented yet.")
+        ticket = day_member_page.change_person(self.user(), ticket_id, payload.full_name, payload.email)
+        return ticket_group.lead_with_members(ticket)
 
     @route.get(
         "/invitation-requests",
