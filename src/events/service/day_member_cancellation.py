@@ -31,7 +31,7 @@ def queue_for_event(event_id: UUID) -> None:
 
         cancel_day_members_of_event.delay(str(event_id))
 
-    # A lost dispatch loses the emails only: the door refuses a cancelled event, and the clean-up erases.
+    # A lost dispatch is a delay only: the door refuses a cancelled event, and the hourly task runs the walk again.
     transaction.on_commit(dispatch, robust=True)
 
 
@@ -66,6 +66,24 @@ def cancel_for_event(event_id: str) -> int:
             rows = TicketDayMember.objects.select_for_update().filter(ticket_id__in=ticket_ids).order_by("pk")
             due += sum(day_member_service.cancel(row) for row in rows)
     return due
+
+
+def finish_cancelled_events() -> int:
+    """Run the walk again for each cancelled event that still has waiting persons: its task was lost or failed.
+
+    Returns:
+        The number of emails that are due.
+    """
+    event_ids = (
+        TicketDayMember.objects.filter(
+            state=TicketDayMember.State.WAITING, ticket__event__status=Event.EventStatus.CANCELLED
+        )
+        .exclude(ticket__status=Ticket.TicketStatus.CHECKED_IN)
+        .values_list("ticket__event_id", flat=True)
+        .order_by("ticket__event_id")
+        .distinct()
+    )
+    return sum(cancel_for_event(str(event_id)) for event_id in list(event_ids))
 
 
 # --- The email ---

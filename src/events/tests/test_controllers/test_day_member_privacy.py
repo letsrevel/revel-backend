@@ -96,6 +96,24 @@ def test_app_token_of_the_organizer_gets_a_list_row_without_the_person(
     assert NAME not in body
 
 
+@pytest.mark.parametrize(
+    "route,status", [("confirm_ticket_payment", "pending"), ("unconfirm_ticket_payment", "active")]
+)
+def test_app_token_gets_no_person_in_the_payment_answers(
+    app_client_of: AppClient, person_ticket: Make, organization_owner_user: RevelUser, route: str, status: str
+) -> None:
+    ticket = person_ticket(status)
+    TicketTier.objects.filter(pk=ticket.tier_id).update(payment_method=TicketTier.PaymentMethod.OFFLINE)
+    client = app_client_of(organization_owner_user, "org:read org:tickets")
+    url = reverse(f"api:{route}", kwargs={"event_id": ticket.event_id, "ticket_id": ticket.pk})
+
+    response = client.post(url, data={}, content_type="application/json")
+
+    assert response.status_code == 200, response.content
+    assert response.json()["day_member"] is None
+    assert NAME not in response.content.decode()
+
+
 def test_staff_session_gets_the_person_in_the_list_row(
     organization_owner_client: Client, door_event: Event, person_ticket: Make
 ) -> None:

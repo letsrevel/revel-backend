@@ -255,7 +255,7 @@ One global order, everywhere a transaction locks more than one of these:
 
 `TicketDayMember` (#2072) comes after its `Ticket`: lock the ticket, then the row. The check-in takes `Payment`, tier,
 `Ticket`, `TicketDayMember`, `Event`, `MembershipRecord`. Its `Event` lock after the ticket is the same as in the
-day-membership grant on a ticket save. The delete link and the clean-up take `Ticket`, then the
+day-membership grant on a ticket save. The delete link, the cancellation of an event and the clean-up take `Ticket`, then the
 row. The clean-up skips a locked ticket (`SKIP LOCKED`). `day_member_email.queue_for_tickets` locks only rows, in pk
 order. See [member-register](architecture/member-register.md#day-memberships-for-other-people).
 

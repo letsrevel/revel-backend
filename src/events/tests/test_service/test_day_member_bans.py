@@ -169,6 +169,32 @@ def test_an_exit_does_not_save_a_hard_match(
     assert stopped(buyer, party)
 
 
+@pytest.fixture
+def other_club() -> Organization:
+    return Organization.objects.create(name="Other Club", slug="other-club", owner=account("other-owner@example.org"))
+
+
+def test_rows_of_another_organization_stop_nobody(other_club: Organization, buyer: RevelUser, party: Event) -> None:
+    entry(other_club, email=EVIL)
+    entry(other_club, first_name="Jonathan", last_name="Smithers")
+    member(other_club, account("banned@example.org"), OrganizationMember.MembershipStatus.BANNED)
+
+    assert not stopped(buyer, party, name="Jonathan Smithers")
+    assert not stopped(buyer, party, "banned@example.org")
+
+
+@pytest.mark.parametrize("way", ["member", "whitelisted", "staff"])
+def test_an_exit_in_another_organization_does_not_count(
+    organization: Organization, other_club: Organization, buyer: RevelUser, party: Event, way: str
+) -> None:
+    entry(organization, first_name="Jonathan", last_name="Smithers")
+    _exit(other_club, account(EVIL), way)
+    assert stopped(buyer, party, name="Jonathan Smithers")
+
+    entry(organization, email=EVIL)
+    assert stopped(buyer, party)
+
+
 def test_pending_whitelist_request_is_no_exit(organization: Organization, buyer: RevelUser, party: Event) -> None:
     entry(organization, first_name="Jonathan", last_name="Smithers")
     WhitelistRequest.objects.create(organization=organization, user=account(EVIL))
@@ -338,6 +364,30 @@ def test_limit_per_client_address(organization: Organization, party: Event, sett
         assert refused_index(second, party, ("A B", BEN), unconfirmed_guest=True) is None
 
 
+def test_anonymous_refusals_do_not_use_up_the_tries_of_the_owner_of_the_address(
+    organization: Organization, buyer: RevelUser, party: Event, settings: t.Any
+) -> None:
+    settings.DAY_MEMBER_MAX_REFUSALS_DAILY = 1
+    entry(organization, email=EVIL)
+    typed = account(buyer.email.replace("@", "+a@"), guest=True)
+    assert refused_index(typed, party, ("A B", EVIL), unconfirmed_guest=True) == 0
+
+    assert refused_index(buyer, party, ("A B", BEN)) is None
+
+
+def test_one_ipv6_network_is_one_client(organization: Organization, party: Event, settings: t.Any) -> None:
+    settings.DAY_MEMBER_MAX_REFUSALS_DAILY = 1
+    entry(organization, email=EVIL)
+    first, second = (account(f"g{n}@example.net", guest=True) for n in range(2))
+
+    with day_member_bans.from_client("2001:db8:1:2::1"):
+        assert refused_index(first, party, ("A B", EVIL), unconfirmed_guest=True) == 0
+    with day_member_bans.from_client("2001:db8:1:2:ffff::9"), pytest.raises(DayMemberLimitError):
+        refused_index(second, party, ("A B", BEN), unconfirmed_guest=True)
+    with day_member_bans.from_client("2001:db8:1:3::1"):
+        assert refused_index(second, party, ("A B", BEN), unconfirmed_guest=True) is None
+
+
 # --- The guest routes ---
 
 
@@ -389,6 +439,25 @@ def test_guest_request_and_confirmation(
     assert (limited.status_code, limited.json()["code"]) == (429, "day_member_limit")
     assert not Ticket.objects.exists()
     assert not RevelUser.objects.filter(email="g2@example.net").exists()
+
+
+def test_guest_refusals_for_a_similar_name_look_the_same_and_count(
+    organization: Organization, party: Event, make_tier: MakeTier, settings: t.Any
+) -> None:
+    settings.DAY_MEMBER_MAX_REFUSALS_DAILY = 2
+    party.can_attend_without_login = True
+    party.save()
+    tier = make_tier()
+    entry(organization, email=EVIL)
+    hard = _guest_checkout(party, tier, "g1@example.net", EVIL)
+    entry(organization, first_name="Ann", last_name="Other")
+
+    similar = _guest_checkout(party, tier, "g2@example.net", BEN)  # a new buyer address for each try
+    limited = _guest_checkout(party, tier, "g3@example.net", BEN)
+
+    assert (hard.status_code, hard.json()["code"]) == (400, "day_member_refused")
+    assert (similar.status_code, similar.json()) == (hard.status_code, hard.json())
+    assert (limited.status_code, limited.json()["code"]) == (429, "day_member_limit")
 
 
 def test_account_checkout_route(

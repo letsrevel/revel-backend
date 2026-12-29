@@ -320,8 +320,8 @@ def _has_person(ticket: Ticket) -> bool:
         return False  # group tickets and series passes take no other people
     if Ticket.day_member.is_cached(ticket):
         return day_member_view.person_of(ticket) is not None
-    # ponytail: a tier that stopped granting after the sale is not looked at here, so its person gets no ticket
-    # email. A cancellation always looks for the row (``_cancel_person``).
+    # ponytail: a tier that stopped granting after the sale is not looked at here, so the ticket email waits
+    # for the hourly ``requeue_lost``. A cancellation always looks for the row (``_cancel_person``).
     if ticket.tier.grants_membership_tier_id is None:
         return False
     return TicketDayMember.objects.filter(ticket_id=ticket.pk).exists()

@@ -143,7 +143,7 @@ def resolve_check_in_ticket_id(event: Event, code: str) -> UUID:
     """Resolve a scanned code to a ticket id: a ticket UUID, ``series:<held-pass-uuid>`` or ``guest:<uuid>``.
 
     ``guest:`` is the own code of the person whom a ticket was bought for (#2072). It ends with a deletion or a
-    change of person, and then it is a 404.
+    cancellation, and then it is a 404.
 
     Malformed UUIDs 404 here so the ORM never raises on a bad lookup value.
     """

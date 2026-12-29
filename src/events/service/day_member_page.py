@@ -18,7 +18,7 @@ from events.service import (
     day_member_texts,
 )
 from events.utils import get_event_timezone
-from events.utils.pass_identity import PLACE_SHOWN_TO
+from events.utils.pass_identity import person_sees_address
 
 
 def _pass_state(ticket: Ticket, row: TicketDayMember) -> DayMemberPassState:
@@ -68,7 +68,7 @@ def person_page(token: str) -> DayMemberPassSchema:
     )
     if page.state != DayMemberPassState.WAITING:
         return page
-    if event.visibility_flags.address_visibility in PLACE_SHOWN_TO:
+    if person_sees_address(event):
         page.event_location = event.full_address() or None
         page.event_location_url = event.location_maps_url or None
     page.full_name = row.full_name
@@ -77,8 +77,9 @@ def person_page(token: str) -> DayMemberPassSchema:
     page.texts = day_member_texts.shown(row)
     page.data_notice = day_member_email.data_notice(row)
     page.organization_contact_email = day_member_email.contact_email_for(organization)
-    closes_at = ticket.tier.effective_check_in_window()[1]
-    page.delete_after = max(event.end, closes_at) + timedelta(hours=settings.DAY_MEMBER_RETENTION_HOURS)
+    page.delete_after = day_member_service.retention_start(ticket) + timedelta(
+        hours=settings.DAY_MEMBER_RETENTION_HOURS
+    )
     page.pdf_url = day_member_files.pdf_url(row)
     page.apple_wallet_url = day_member_files.apple_url(row)
     page.google_wallet_url = day_member_files.google_url(row)

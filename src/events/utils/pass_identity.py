@@ -5,17 +5,22 @@ import typing as t
 
 from django.conf import settings
 
-from events.models import ResourceVisibility, Ticket, TicketDayMember
+from events.models import Event, ResourceVisibility, Ticket, TicketDayMember
 from events.models.ticket_day_member import DAY_MEMBER_QR_PREFIX
 from events.utils.erased_holder import ticket_holder_name
 
 # Who of the person of a ticket sees the address. Never MEMBERS_ONLY or STAFF_ONLY: the person is neither.
-PLACE_SHOWN_TO = (
+_PLACE_SHOWN_TO = (
     ResourceVisibility.PUBLIC,
     ResourceVisibility.UNLISTED,
     ResourceVisibility.PRIVATE,
     ResourceVisibility.ATTENDEES_ONLY,
 )
+
+
+def person_sees_address(event: Event) -> bool:
+    """Whether the person of a ticket for another person may see the address of the event."""
+    return event.visibility_flags.address_visibility in _PLACE_SHOWN_TO
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -60,5 +65,5 @@ def pass_identity(ticket: Ticket, person: TicketDayMember | None = None) -> Pass
         holder_name=person.full_name,
         guest_name=person.full_name,
         language=language,
-        show_address=lambda: event.visibility_flags.address_visibility in PLACE_SHOWN_TO,
+        show_address=lambda: person_sees_address(event),
     )

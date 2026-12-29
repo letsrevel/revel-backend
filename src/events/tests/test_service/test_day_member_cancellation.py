@@ -16,7 +16,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.http import Http404
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
+from django.utils import timezone, translation
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
@@ -336,12 +336,41 @@ def test_two_workers_that_read_the_row_send_once(
     _cancel_without_tasks(ticket, django_capture_on_commit_callbacks)
     row_id = row_of(ticket).pk
     stale = [day_member_cancellation.row_to_email(str(row_id)) for _ in range(2)]
+    render = day_member_cancellation.render_cancellation_email
+    second_worker = iter([row_id])
 
-    with mock.patch.object(day_member_cancellation, "row_to_email", side_effect=stale):
-        _send(row_id)
+    def render_while_another_worker_runs(row: TicketDayMember) -> t.Any:
+        for pk in second_worker:  # once, between the claim and the send of the first worker
+            _send(pk)
+        return render(row)
+
+    with (
+        mock.patch.object(day_member_cancellation, "row_to_email", side_effect=stale),
+        mock.patch.object(day_member_cancellation, "render_cancellation_email", render_while_another_worker_runs),
+    ):
         _send(row_id)
 
     assert len(_to_person()) == 1
+
+
+def test_email_is_in_the_language_of_the_buyer(
+    person_ticket: Make, buyer: RevelUser, django_capture_on_commit_callbacks: Capture
+) -> None:
+    buyer.language = "de"
+    buyer.save()
+    ticket = person_ticket()
+    _cancel_without_tasks(ticket, django_capture_on_commit_callbacks)
+    used: list[str | None] = []
+    render = day_member_cancellation.render_cancellation_email
+
+    def record(row: TicketDayMember) -> t.Any:
+        used.append(translation.get_language())
+        return render(row)
+
+    with translation.override("en"), mock.patch.object(day_member_cancellation, "render_cancellation_email", record):
+        _send(row_of(ticket).pk)
+
+    assert used == ["de"]
 
 
 @pytest.mark.parametrize("crash", ["send", "erase"])
@@ -429,6 +458,26 @@ def test_an_event_opened_again_before_the_task_keeps_the_person(
     assert (row_of(ticket).state, row_of(ticket).full_name) == (State.WAITING, NAME)
 
 
+def test_the_hourly_task_finishes_a_cancelled_event_whose_task_was_lost(
+    person_ticket: Make, door_event: Event, django_capture_on_commit_callbacks: Capture
+) -> None:
+    _later_event(door_event)  # the clean-up after the event is far away
+    ticket = person_ticket()
+    with (
+        mock.patch.object(cancel_day_members_of_event, "delay", side_effect=ConnectionError("broker")),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        _cancel_event(ticket, ticket.user)
+    assert row_of(ticket).state == State.WAITING
+
+    for _ in range(2):
+        with django_capture_on_commit_callbacks(execute=True):
+            erase_unconfirmed_day_members()
+
+    assert len(_to_person()) == 1
+    _assert_gone(ticket)
+
+
 def test_the_event_task_walks_every_chunk(person_ticket: Make, door_event: Event) -> None:
     tickets = [person_ticket(email=f"p{i}@example.org") for i in range(3)]
     Event.objects.filter(pk=door_event.pk).update(status=Event.EventStatus.CANCELLED)
@@ -501,7 +550,7 @@ def test_buyer_and_staff_see_no_name_while_the_email_is_due(
     Event.objects.filter(pk=door_event.pk).update(status=Event.EventStatus.CANCELLED)
     day_member_cancellation.cancel_for_event(str(door_event.pk))
 
-    for held, state in ((ticket, "cancelled"), (other, "deleted")):
+    for held, state in ((ticket, "cancelled"), (other, "cancelled")):
         fresh = Ticket.objects.select_related("day_member").get(pk=held.pk)
         seen = day_member_view.for_buyer(fresh)
         assert seen is not None

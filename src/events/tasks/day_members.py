@@ -12,7 +12,7 @@ from accounts.utils.language import recipient_language
 from common.exception_logging import error_summary, traceback_without_text
 from common.tasks import send_email
 from events.models import Event, Ticket, TicketDayMember
-from events.service import day_member_email, day_member_files, day_member_service
+from events.service import day_member_cancellation, day_member_email, day_member_files, day_member_service
 from events.tasks.attendees import _tenant_sender
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.service.email_policy import suppression_for
@@ -99,11 +99,13 @@ def send_day_member_email(self: Task, row_id: str) -> None:  # type: ignore[type
 
 @shared_task(name="events.erase_unconfirmed_day_members")
 def erase_unconfirmed_day_members() -> int:
-    """Delete the data that is due, and queue again the emails whose dispatch was lost. Logs ids only."""
+    """Delete the data that is due, and repair what was lost: cancelled events and ticket emails. Logs ids only."""
     now = timezone.now()
     erased = day_member_service.erase_due(now)
     if erased:
         logger.info("day_members_erased", count=len(erased), row_ids=[str(pk) for pk in erased])
+    if due := day_member_cancellation.finish_cancelled_events():
+        logger.warning("day_members_of_cancelled_events_finished", emails_due=due)
     if requeued := day_member_email.requeue_lost(now):
         logger.warning("day_member_emails_requeued", count=requeued)
     return len(erased)

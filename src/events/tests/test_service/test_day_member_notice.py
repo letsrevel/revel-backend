@@ -43,7 +43,7 @@ def _assert_carried(source: DayMemberNoticeConfirmation, copy: TicketTier) -> No
     fields = ("organization_id", "user_id", "user_email", "version", "confirmed_at")
     assert [getattr(row, f) for f in fields] == [getattr(source, f) for f in fields]
     assert row.tier_name == copy.name
-    assert day_member_notice.day_members_allowed(copy)
+    assert copy.pk in day_member_notice.day_member_tier_ids([copy])
 
 
 @pytest.mark.parametrize("count", [1, 10])

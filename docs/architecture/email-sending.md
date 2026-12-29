@@ -35,13 +35,14 @@ tickets and passes (`email_policy.recipient_address`). The dispatcher drops ever
 
 `send_email(log=False)` writes no `EmailLog` row and puts no subject in the log lines. A failed send is still logged.
 
-Use it when the address or the text must not be stored. The only user is the email to the person of a [ticket for another person](member-register.md#day-memberships-for-other-people) (#2072). That person can delete their data. An `EmailLog` row would keep the address and the body.
+Use it when the address or the text must not be stored. The only users are the ticket email and the cancellation email to the person of a [ticket for another person](member-register.md#day-memberships-for-other-people) (#2072). That person can delete their data. An `EmailLog` row would keep the address and the body.
 
-That task also differs from other direct emails:
+These tasks also differ from other direct emails:
 
 - It checks the [suppression list](#suppression-list), invitation opt-outs included, before it sends.
 - A suppressed address and a send that failed 3 retries set only `email_failed_at`. The buyer sees `not_sent` for both.
-- Its `List-Unsubscribe` header points at the person's own page.
+- `List-Unsubscribe` of the ticket email points at the person's own page. In the cancellation email it is the contact address of the organizer.
+- The ticket email attaches files made in memory (`send_email(attachments=…)`). Use this only in a direct call: bytes cannot go through the broker.
 
 ## Sender identity
 

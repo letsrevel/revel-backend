@@ -228,13 +228,13 @@ The tier list of an event shows this as `day_members_allowed`.
 |---|---|
 | `full_name`, `email` | The person. These are the only stored copy before the check-in. |
 | `code` | Random UUID. The person's QR code is `guest:<code>`. A deletion clears it. |
-| `state` | `waiting`, `confirmed` or `erased`. |
+| `state` | `waiting`, `cancelled`, `confirmed` or `erased`. `cancelled` has no code and keeps the name and email only until the cancellation email is sent. |
 | `erased_reason` | `person`, `event_over`, `cancelled` or `admitted_without`. |
 | `shown_texts` | The ids of the required checkboxes in the email. The texts are in `CheckboxText`. |
 | `emailed_at`, `email_failed_at` | The result of the email. |
 | `declined_email_hashes` | Keyed hashes of the addresses that deleted their data. |
 
-`Ticket.guest_name` stays empty on these tickets. Invoices, exports, PDFs and wallet passes copy `guest_name`. An empty value means that there is nothing to delete in them.
+`Ticket.guest_name` stays empty on these tickets, also when the account of the buyer is erased. Invoices, exports and the buyer's PDF and wallet passes copy `guest_name`. An empty value means that there is nothing to delete in them.
 
 The row stays after a deletion, without name and email. It marks the ticket as "for another person". So the ticket never becomes a second ticket of the buyer. A hash stays until the clean-up. It stops the same buyer from entering the address again for the event.
 
@@ -250,11 +250,36 @@ The row stays after a deletion, without name and email. It marks the ticket as "
 
 The record has `acceptance_method`, `accepted_at` (the check-in time) and a copy of the frozen texts. The register shows **no questionnaire answers** for the other people. Only the buyer answers a questionnaire. Use a required checkbox if the persons must accept something.
 
-One person with two tickets for one event and tier gets one register entry.
+One person with two checked-in tickets for one event and tier gets one register entry. The entry of the person's own ticket that is not checked in does not count: a later cancellation can still revoke it.
 
 **No change of person.** The person of a ticket cannot be changed or corrected. After a deletion the ticket has no person. With a wrong address, the buyer's copy and the name check at the door still work.
 
 **What others see.** The buyer sees what they typed, the state (`waiting`, `deleted`, `checked_in`, `cancelled`) and the email status (`queued`, `sent`, `not_sent`). The buyer sees nothing about an account or a ban. Staff see the person on the ticket list and the ticket detail. OAuth app tokens see no person. The buyer's data export has only the state of each such ticket. A staff or owner rename of these tickets answers 409.
+
+### Files of the person
+
+The person gets their own PDF, Apple Wallet pass and Google Wallet link (`events/service/day_member_files.py`).
+
+- `PassIdentity` (`events/utils/pass_identity.py`) says what a file shows about its holder. The PDF, Apple and Google builders read it.
+- A person's file has the code `guest:<code>`, the person's name and ids from the row. It has no ticket id and nothing of the buyer. All other fields are the same as in the buyer's file, the fiscal ticket number and the price included.
+- The files are made when they are needed and never stored. The cached files on the ticket are the buyer's.
+- The email attaches `ticket.pdf` and, with Apple certificates, `ticket.pkpass`. If a file cannot be made, the email goes out without it.
+- `GET /day-member-pass/pdf` and `GET /day-member-pass/wallet/apple` take the token of the link. They answer 404 when the person has no usable ticket, and 410 from one week after the event.
+- `GET /day-member-pass` has the three links (`pdf_url`, `apple_wallet_url`, `google_wallet_url`).
+
+**A saved file stays.** We cannot delete a downloaded PDF, or a pass on a device or in a Google account. It keeps the name. Its code stops working. The email and the page say this. The Google link carries the name, and Google gets it when the person adds the pass.
+
+### Cancellation
+
+A cancelled ticket ends the person's code in the same transaction (`day_member_service.cancel`).
+
+- If the ticket email was sent, the row goes to `cancelled`. The task `events.send_day_member_cancelled_email` sends one email and then deletes the data.
+- If the ticket email was not sent, the data is deleted at once and there is no email.
+- The task claims the send before it starts. A crash can lose the email, but it never sends two. After 3 failed retries, and for an address on the suppression list, the data is deleted without an email.
+- The hourly clean-up deletes `cancelled` rows older than one hour. It never sends.
+- No page, list or search shows the name of a `cancelled` row. The buyer sees the state `cancelled`, also when only the event is cancelled.
+
+**A cancelled event** does the same for all its waiting people, also without `refund_tickets`, when the tickets stay ACTIVE (`events.cancel_day_members_of_event`). If that task is lost or fails, the next hourly run does its work, emails included. If the organizer opens the event again after that, these tickets stay without a person, and staff can only let the people in without a membership.
 
 ### Door rules
 
@@ -277,14 +302,14 @@ The check-in of the ticket (`day_member_check_in.admit`) applies these rules. A 
 - A member card scan never checks in a ticket for another person.
 - `GET /event-admin/{event_id}/tickets/{code}` also takes the person's code. Staff see the person before the check-in.
 
-The ban check (`is_person_banned`) runs at the check-in only. It looks at the blacklisted email, the global ban, and accounts with this verified email that are banned or blacklisted.
+The door runs its own ban check (`is_person_banned`), because a ban can come after the purchase. Such a ban does not touch the ticket. It looks at the blacklisted email, the global ban, and accounts with this verified email that are banned or blacklisted.
 
 ### Deletion
 
 The name and email go away on each of these:
 
 - The person deletes them with the link (`DELETE /day-member-pass`). After the check-in this answers 409 `day_member_confirmed`.
-- The ticket is cancelled or refunded, also by an event cancellation. This happens in the same transaction.
+- The ticket or the event is cancelled. See [Cancellation](#cancellation).
 - Staff let the person in with `without_membership`, or the person is banned.
 - The check-in confirms the person. The register then has the only copy.
 - The ticket or the event is deleted. The row cascades.
@@ -303,10 +328,13 @@ All settings are in `src/revel/settings/day_members.py`.
 | Tickets per buyer on one tier, own included | 10 at most | `DAY_MEMBER_MAX_PERSONS_PER_TIER` |
 | Persons per buyer in 24 h | 20 | `DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY` |
 | Emails to one address in 24 h, all organizers | 3 | `DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY` |
+| Checkouts refused with `day_member_refused` in 24 h | 5 | `DAY_MEMBER_MAX_REFUSALS_DAILY` |
 
 - A reached limit answers 429 `day_member_limit`. The message does not say which limit.
 - The checkout checks the limits. The count rises when an email is queued. After a payment, nothing is refused.
-- Parallel checkouts can pass a 24 h limit by one cart.
+- Parallel checkouts can pass the limits of persons and emails by one cart.
+- Refused checkouts count for the buyer's address. For an unconfirmed guest they count apart from the proved owner of that address, and for the client address too (an IPv6 /64 is one client). The place is taken before the lookup, so parallel tries cannot pass this limit.
+- The cancellation email does not count for these limits.
 - A name has letters, marks, spaces, periods, apostrophes and hyphens, at most 100 characters. A period before two or more letters is refused.
 
 Other checkout refusals:
@@ -317,9 +345,19 @@ Other checkout refusals:
 | `day_member_not_allowed` | The tier takes no persons, or the buyer's account email is not verified |
 | `day_member_duplicate` | An address is used twice by this buyer for the event |
 | `day_member_is_buyer` | The buyer's own address |
-| `day_member_declined` | This address deleted its data for this buyer and event |
+| `day_member_declined` | This address deleted its data for this buyer and event. A deletion after a cancellation counts too: the link carries the hash |
+| `day_member_refused` | This person could not buy their own ticket |
 
-No rule looks up an account or a ban of the person's address.
+**Bans** (`events/service/day_member_bans.py`). The checkout refuses a person whom `BlacklistGate` would stop. A guest cart is checked again at the confirmation.
+
+- An address on the organization's blacklist, a banned member or a platform ban always stops the person.
+- A name similar to a blacklist entry stops the person too, unless the address belongs to a verified account that is an active member or is whitelisted.
+- Verified owner and staff accounts pass the organization's list. A platform ban still stops them.
+- The answer is the same for each reason. The number of queries is the same for 1 and 10 people.
+
+No other rule looks up the account of the person's address.
+
+**Waitlist offers.** The buyer can use their own offer for another person. The offer is then used up.
 
 **Invitation waivers** never cover a ticket for another person. A buyer who already holds tickets for others does not get a waiver for their own ticket.
 
@@ -341,18 +379,18 @@ A guest who pays online gets PENDING tickets and rows at once. A declined addres
 ### What is never logged
 
 - The task argument is the row id. The task keeps no result.
-- The email to the person has `send_email(log=False)`: no `EmailLog` row and no subject in the logs. See [Email sending](email-sending.md#emails-that-are-not-logged).
+- The two emails to the person have `send_email(log=False)`: no `EmailLog` row and no subject in the logs. See [Email sending](email-sending.md#emails-that-are-not-logged).
 - No log line of this feature carries the name or the address of a person.
 - The Django admin shows the state only. It never shows the name, email, code or hashes.
 
 ### Known limits
 
-- The person gets no PDF and no wallet ticket.
-- The person gets no email when the event is cancelled or its date changes.
+- The person gets no email when the date of the event changes.
+- If the ticket is cancelled while the ticket email is being sent, the person gets no cancellation email.
 - Staff cannot replace a person at the door.
 - Names with zero-width joiners are refused. A space works.
 - The buyer's PDF or wallet ticket is a second way in. Staff must confirm the person for it.
-- A ticket tier that stops granting after the sale: the clean-up removes the data of its cancelled tickets, not the cancellation itself.
+- A ticket tier that stops granting before a ticket is paid: the ticket email goes out with the next hourly run, not at once.
 - An image-only rollback is not safe while these tickets exist. See the CHANGELOG.
 
 ---

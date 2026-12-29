@@ -261,6 +261,11 @@ def charge(buyer_id: UUID, email: str) -> None:
 # --- Clean-up ---
 
 
+def retention_start(ticket: Ticket) -> datetime:
+    """When the promised time of the deletion starts: the event end, or the end of the check-in if that is later."""
+    return max(ticket.event.end, ticket.tier.effective_check_in_window()[1])
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Cutoff:
     at: datetime  # what ended before this is due
@@ -271,8 +276,7 @@ class _Cutoff:
         """Whether both the event and the check-in of the tier ended long enough ago."""
         if self.ignore_retention:
             return True
-        closes_at = ticket.tier.effective_check_in_window()[1]
-        return max(ticket.event.end, closes_at) < self.at
+        return retention_start(ticket) < self.at
 
     def is_unsent(self, row: TicketDayMember) -> bool:
         """Whether the cancellation email of a row had its time."""

@@ -6,6 +6,7 @@ Whoever would be stopped when they buy their own ticket cannot be bought for (``
 
 import contextlib
 import functools
+import ipaddress
 import operator
 import typing as t
 from collections.abc import Sequence
@@ -124,12 +125,24 @@ def _first_refused(organization: Organization, persons: Sequence[tuple[str, str]
 # --- The limit of refused checkouts ---
 
 
+def _network(address: str) -> str:
+    """One caller can use each address of an IPv6 /64, so the whole /64 counts as one."""
+    try:
+        if ipaddress.ip_address(address).version == 6:
+            return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    except ValueError:  # not an address: count the text as it is
+        pass
+    return address
+
+
 def _refusal_keys(buyer: RevelUser, anonymous: bool) -> list[str]:
     """The counters of one checkout. Keyed hashes: no address in the cache."""
-    idents = [f"email:{normalize_email_for_matching(buyer.email)}"]
+    # Two counters: whoever only types an address must not use up the tries of its owner.
+    proof = "typed" if anonymous else "proved"
+    idents = [f"{proof}:{normalize_email_for_matching(buyer.email)}"]
     # An anonymous caller can invent a new buyer address for each try.
     if anonymous and (address := _client_address.get()):
-        idents.append(f"ip:{address}")
+        idents.append(f"ip:{_network(address)}")
     return [
         "day-member-refusal:" + salted_hmac(_REFUSAL_SALT, ident, algorithm="sha256").hexdigest() for ident in idents
     ]

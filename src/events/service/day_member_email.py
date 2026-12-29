@@ -32,7 +32,7 @@ from events.service import day_member_files, day_member_service, day_member_text
 from events.utils import format_event_datetime
 from events.utils.day_member_names import safe_person_name
 from events.utils.frontend_urls import frontend_base_url_for
-from events.utils.pass_identity import PLACE_SHOWN_TO
+from events.utils.pass_identity import person_sees_address
 
 logger = structlog.get_logger(__name__)
 
@@ -197,7 +197,7 @@ def data_notice(row: TicketDayMember) -> str:
 
 
 def _place(event: Event) -> str:
-    return event.full_address() if event.visibility_flags.address_visibility in PLACE_SHOWN_TO else ""
+    return event.full_address() if person_sees_address(event) else ""
 
 
 def _title(text: str) -> str:

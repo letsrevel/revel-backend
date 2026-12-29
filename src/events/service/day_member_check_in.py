@@ -133,7 +133,7 @@ def admit(
 def _is_own_code(row: TicketDayMember, code: str | None) -> bool:
     """Whether the person showed their own code. Decided on the locked row.
 
-    A change of person or a deletion between the resolve and the lock ends the old code: 404.
+    A deletion or a cancellation between the resolve and the lock ends the old code: 404.
     """
     if code is None or not code.startswith(DAY_MEMBER_QR_PREFIX):
         return False

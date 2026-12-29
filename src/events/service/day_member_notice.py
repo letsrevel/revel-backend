@@ -47,11 +47,6 @@ def day_member_tier_ids(tiers: t.Iterable[TicketTier]) -> set[UUID]:
     return t.cast(set[UUID], set(confirmed))  # ``tier_id__in`` leaves no NULL
 
 
-def day_members_allowed(tier: TicketTier) -> bool:
-    """Whether the buyer of this tier may enter other people."""
-    return tier.pk in day_member_tier_ids([tier])
-
-
 def enforce_tier_rules(tier: TicketTier, *, old_limit: int | None, version: str | None, user: RevelUser | None) -> None:
     """Check a saved tier that takes several people, and record the confirmation that it needs.
 

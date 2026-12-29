@@ -27,6 +27,8 @@ def _buyer_state(ticket: Ticket, row: TicketDayMember) -> BuyerDayMemberState:
         return BuyerDayMemberState.CANCELLED
     if ticket.status == Ticket.TicketStatus.CHECKED_IN or row.state == _State.CONFIRMED:
         return BuyerDayMemberState.CHECKED_IN
+    if row.state == _State.CANCELLED or row.erased_reason == TicketDayMember.ErasedReason.CANCELLED:
+        return BuyerDayMemberState.CANCELLED  # the event is cancelled, the ticket keeps its status
     return BuyerDayMemberState.WAITING if row.state == _State.WAITING else BuyerDayMemberState.DELETED
 
 

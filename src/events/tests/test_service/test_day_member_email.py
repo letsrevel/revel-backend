@@ -259,17 +259,17 @@ def test_tenant_domain_and_buyer_language(
     buyer.language = "de"
     buyer.save()
 
-    with (
-        mock.patch.object(
-            day_member_email, "render_person_email", wraps=day_member_email.render_person_email
-        ) as render,
-        mock.patch("events.tasks.day_members.translation.override", wraps=translation.override) as override,
-    ):
+    used: list[str | None] = []
+    render = day_member_email.render_person_email
+
+    def record(row: TicketDayMember) -> day_member_email.Message:
+        used.append(translation.get_language())
+        return render(row)
+
+    with translation.override("en"), mock.patch.object(day_member_email, "render_person_email", record):
         message = _send(django_capture_on_commit_callbacks, _person(party, tier, buyer))
 
-    assert render.called
-    # The patch is on the Django module, so the calls for the attached files count too.
-    assert override.call_args_list and all(used == mock.call("de") for used in override.call_args_list)
+    assert used == ["de"]
     assert "https://tickets.club.example.org/day-member-pass?token=" in message.body
     assert "revel.example.test/day-member-pass" not in message.body + _html(message)
 
