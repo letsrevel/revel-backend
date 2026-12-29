@@ -37,7 +37,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The data of a person who does not check in is deleted within 48 hours after the event, or after check-in closes if that is later.
   - The buyer cannot change a person after the purchase.
   - New routes: `GET|DELETE /day-member-pass`, `GET /event-admin/{event_id}/day-member-notice`.
-  - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers. `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries.
+  - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers; `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries.
   - The check-in takes `confirm_person` and `without_membership`, and accepts the code `guest:<uuid>`.
   - Error codes: `day_member_required`, `day_member_not_allowed`, `day_member_duplicate`, `day_member_is_buyer`, `day_member_declined`, `day_member_limit` (429), `day_member_confirmed`, `day_member_notice_required`, `day_member_contact_required`.
   - Check-in codes (409): `day_member_confirm_person`, `day_member_missing`, `day_member_not_informed`.
@@ -46,7 +46,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Changed
 
-- A tier that grants a day membership accepts a limit of 1 to 10 tickets per person. Before, the limit was exactly 1 (#2072).
+- A tier that grants a day membership accepts a limit of 1 to 10 tickets per person, not only 1 (#2072).
 - A ticket for another person cannot be renamed, by its owner or by staff (`409`) (#2072).
 - A ticket for another person never uses an invitation waiver, and a member card scan never checks it in (#2072).
 - A notification digest delays only the email (#2077).
@@ -80,16 +80,19 @@ Release authors: a release that the previous release's code cannot run against n
   - A checkout at the same moment can make the migration fail.
   - A failed migration changes nothing and can run again.
 - Migration `events/0186_ticket_day_members` adds two tables and the nullable column `membershiprecord.acceptance_method`, and needs no backfill (#2072).
-  - The column locks `events_membershiprecord`. The new foreign keys lock `events_ticket`, `events_tickettier`, `events_organization` and `accounts_reveluser` against writes until the transaction ends.
+  - The column locks `events_membershiprecord`.
+  - The new foreign keys lock `events_ticket`, `events_tickettier`, `events_organization` and `accounts_reveluser` against writes until the transaction ends.
   - Deploy it at a quiet time.
 - Migration `events/0187_erase_day_members_periodic_task` adds the hourly task `events.erase_unconfirmed_day_members` (#2072).
 - New optional settings: `DAY_MEMBER_RETENTION_HOURS`, `DAY_MEMBER_RETENTION_MARGIN_HOURS`, `DAY_MEMBER_MAX_PERSONS_PER_TIER`, `DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY`, `DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY` (#2072).
 - Deploy together with the frontend that supports day memberships for other people: the emails link to its pages (#2072).
 - After an image-only rollback, older code does not know the tickets for other people (#2072).
-  - A ticket that becomes active under older code gives the buyer a membership. A check-in shows the buyer, not the person.
+  - A ticket that becomes active under older code gives the buyer a membership.
+  - A check-in shows the buyer, not the person.
   - The person's QR code and links do not work, and the clean-up does not run.
   - Older code can fail to delete a ticket, tier, event or account that has these rows.
-  - Before a rollback, set the limit of these tiers back to 1. This stops new sales only.
+  - Before a rollback, set the limit of these tiers back to 1.
+  - This stops new sales only.
   - Then check the unpaid tickets for other people: do not confirm them under older code.
 
 ## [3.38.1] - 2026-12-29
