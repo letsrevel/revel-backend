@@ -1,5 +1,6 @@
 """Who attends an event, and the shape of the queries that find them (#2053)."""
 
+import re
 import typing as t
 
 import pytest
@@ -29,8 +30,11 @@ STAFF_ORIGINATED = {"box_office", "staff_rsvp"}
 KNOWN = {"active", "checked_in", "rsvp_yes", "everything", "several"}
 ATTENDEES = KNOWN | STAFF_ORIGINATED
 VIEWERS = ATTENDEES | {"invited"}
-# A join from the user table to one of these multiplies rows.
-MULTIPLYING_TABLES = ["events_ticket", "events_eventrsvp", "events_eventinvitation"]
+# A join from a user id to one of these multiplies rows. Inside a subquery Django aliases both tables.
+MULTIPLYING_JOIN = re.compile(
+    r'JOIN "(?:events_ticket|events_eventrsvp|events_eventinvitation)"(?: [A-Z]\d+)? '
+    r'ON \((?:"accounts_reveluser"|[A-Z]\d+)\."id" = (?:"\w+"|[A-Z]\d+)\."user_id"'
+)
 
 
 @pytest.fixture
@@ -85,9 +89,7 @@ def _assert_no_row_multiplication(queries: CaptureQueriesContext, expected_union
     """The attendee selects are unions of user ids, with no join from the user table."""
     user_queries = [q["sql"] for q in queries.captured_queries if 'FROM "accounts_reveluser"' in q["sql"]]
     assert len([sql for sql in user_queries if " UNION " in sql]) == expected_unions
-    for sql in user_queries:
-        for table in MULTIPLYING_TABLES:
-            assert f'JOIN "{table}" ON ("accounts_reveluser"."id"' not in sql
+    assert not [sql for sql in user_queries if MULTIPLYING_JOIN.search(sql)]
 
 
 def test_visibility_rebuild(event: Event, people: dict[str, RevelUser]) -> None:
@@ -118,7 +120,7 @@ def test_attendee_list(event: Event, people: dict[str, RevelUser], organization:
         usernames = [user.username for user in attendees]
 
     assert usernames == sorted(f"{name}@example.com" for name in KNOWN)
-    assert attendees.count() == len(KNOWN)
+    assert attendees.all().count() == len(KNOWN)  # .all(): a real COUNT, not the result cache
     _assert_no_row_multiplication(queries, expected_unions=1)
     assert "SELECT DISTINCT" not in queries.captured_queries[0]["sql"]
 
