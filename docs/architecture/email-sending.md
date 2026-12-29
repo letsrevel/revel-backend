@@ -183,8 +183,9 @@ which the dispatcher, the email channel and the digest all use.
   transactional go out by in-app and Telegram now and their email waits for the digest. When the email channel is off,
   there is no digest, so an email that a per-type override asks for goes out at once. The digest leaves out every
   notification that already has an email delivery, whatever its status: a failed one belongs to
-  `retry_failed_deliveries`. It also leaves out a type that never waits for the digest during its first hour, because
-  the dispatcher may not have recorded its email yet. The digest only contains types the user
+  `retry_failed_deliveries`. For a type that never waits for the digest, the period that the digest covers is one hour
+  earlier: the dispatcher may not have recorded the email of a fresh notification yet. One that still has no email
+  delivery after that hour is in the next digest, so it is not lost. The digest only contains types the user
   may still be emailed, and skips users who silenced everything, turned email off, or whose
   address is suppressed. Mandatory and transactional types (`MANDATORY_TYPES | TRANSACTIONAL_TYPES`) never wait for the digest.
 

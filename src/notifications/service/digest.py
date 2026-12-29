@@ -6,7 +6,7 @@ import typing as t
 from datetime import datetime, timedelta
 
 import structlog
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import ngettext
@@ -266,9 +266,9 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     """Get notifications pending digest delivery.
 
     Only returns notifications that:
-    - Were created since `since` timestamp
+    - Were created since `since` timestamp. For a type that never waits, the window is one hour earlier: the
+      email of a fresh one may not be recorded yet, and the next digest takes one that never got an email
     - Have no email delivery in any status (that email is on its way, or ``retry_failed_deliveries`` owns it)
-    - Are not a fresh notification of a type that never waits: its own email may not be recorded yet
     - User hasn't marked as read
 
     Args:
@@ -278,13 +278,14 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     Returns:
         QuerySet of pending notifications
     """
+    immediate = Q(notification_type__in=MANDATORY_TYPES | TRANSACTIONAL_TYPES)
+    immediate_window = Q(
+        created_at__gte=since - _IMMEDIATE_EMAIL_GRACE, created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE
+    )
     return (
-        Notification.objects.filter(user=user, created_at__gte=since, read_at__isnull=True)
+        Notification.objects.filter(user=user, read_at__isnull=True)
+        .filter((~immediate & Q(created_at__gte=since)) | (immediate & immediate_window))
         .exclude(deliveries__channel=DeliveryChannel.EMAIL)
-        .exclude(
-            notification_type__in=MANDATORY_TYPES | TRANSACTIONAL_TYPES,
-            created_at__gt=timezone.now() - _IMMEDIATE_EMAIL_GRACE,
-        )
         .order_by("created_at")
     )
 

@@ -1,7 +1,7 @@
 """A digest delays only the email, and time-bound event types never wait (#2077)."""
 
 import typing as t
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -53,6 +53,12 @@ def _notify(user: RevelUser, notification_type: str, title: str = "t") -> Notifi
     return Notification.objects.create(
         user=user, notification_type=notification_type, context={"k": "v"}, title=title, body="b"
     )
+
+
+def _notify_earlier(user: RevelUser, notification_type: str, age: timedelta, title: str = "t") -> Notification:
+    notification = _notify(user, notification_type, title)
+    Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - age)
+    return notification
 
 
 def _deliver(notification: Notification, channel: str, status: str = DeliveryStatus.SENT) -> None:
@@ -151,14 +157,15 @@ class TestDigestQuery:
         since = timezone.now() - timedelta(hours=1)
         assert not get_pending_notifications_for_digest(regular_user, since).exists()
 
-    @pytest.mark.parametrize("notification_type", [*TIME_BOUND_TYPES, NotificationType.TICKET_CREATED])
+    @pytest.mark.parametrize(
+        "notification_type", [*TIME_BOUND_TYPES, NotificationType.TICKET_CREATED, NotificationType.ACCOUNT_BANNED]
+    )
     @pytest.mark.parametrize(("age", "included"), [(timedelta(minutes=5), False), (timedelta(hours=2), True)])
     def test_immediate_type_without_email_delivery(
         self, regular_user: RevelUser, notification_type: NotificationType, age: timedelta, included: bool
     ) -> None:
         """A fresh one waits for its own email; an old one that never got an email is not lost."""
-        notification = _notify(regular_user, notification_type)
-        Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - age)
+        _notify_earlier(regular_user, notification_type, age)
         since = timezone.now() - timedelta(days=1)
         assert get_pending_notifications_for_digest(regular_user, since).exists() is included
 
@@ -181,14 +188,15 @@ class TestDigestSweepAfterImmediateDelivery:
         self, send: MagicMock, regular_user: RevelUser, status: str
     ) -> None:
         self._daily_digest_now(regular_user)
-        _deliver(_notify(regular_user, NotificationType.EVENT_REMINDER), EMAIL, status)
+        _deliver(_notify_earlier(regular_user, NotificationType.EVENT_REMINDER, timedelta(hours=2)), EMAIL, status)
 
         assert send_notification_digests()["digests_sent"] == 0
         send.assert_not_called()
 
     def test_delayed_type_is_in_the_digest(self, send: MagicMock, regular_user: RevelUser) -> None:
         self._daily_digest_now(regular_user)
-        _deliver(_notify(regular_user, NotificationType.EVENT_REMINDER, "Already emailed"), EMAIL)
+        emailed = _notify_earlier(regular_user, NotificationType.EVENT_REMINDER, timedelta(hours=2), "Already emailed")
+        _deliver(emailed, EMAIL)
         delayed = _notify(regular_user, NotificationType.EVENT_OPEN, "Waits for digest")
         _deliver(delayed, IN_APP)
         _deliver(delayed, TELEGRAM)
@@ -197,3 +205,30 @@ class TestDigestSweepAfterImmediateDelivery:
         body = send.call_args.kwargs["body"]
         assert "Waits for digest" in body
         assert "Already emailed" not in body
+
+
+@pytest.mark.parametrize(
+    ("frequency", "period"),
+    [
+        (NotificationPreference.DigestFrequency.HOURLY, timedelta(hours=1)),
+        (DAILY, timedelta(days=1)),
+        (NotificationPreference.DigestFrequency.WEEKLY, timedelta(weeks=1)),
+    ],
+)
+@patch("notifications.service.digest.should_send_digest_now", return_value=True)
+@patch("common.tasks.send_email.delay")
+def test_immediate_type_that_never_got_an_email_is_in_exactly_one_digest(
+    send: MagicMock, _now: MagicMock, regular_user: RevelUser, frequency: str, period: timedelta
+) -> None:
+    """Created 30 minutes before a sweep: too fresh for that one, in the next one, and not again after it."""
+    _set_prefs(regular_user, digest_frequency=frequency)
+    sweep = datetime(2026, 12, 7, 9, tzinfo=UTC)
+    with freeze_time(sweep - timedelta(minutes=30)):
+        _notify(regular_user, NotificationType.EVENT_CANCELLED)
+
+    sent = []
+    for n in range(3):
+        with freeze_time(sweep + n * period):
+            sent.append(send_notification_digests()["digests_sent"])
+
+    assert sent == [0, 1, 0]
