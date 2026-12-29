@@ -516,9 +516,9 @@ def get_eligible_users_for_event_notification(event: Event, notification_type: N
 
     Eligibility is based on actual participation AND event visibility:
     - STAFF_ONLY: Only org staff and owners
-    - MEMBERS_ONLY: Org staff, owners, members, and users with explicit participation
+    - MEMBERS_ONLY: Org staff, owners and users with explicit participation; also members, for EVENT_OPEN only
     - PRIVATE / UNLISTED: Org staff, owners, and users with explicit participation (invitations, tickets, RSVPs)
-    - PUBLIC: Anyone with any form of participation
+    - PUBLIC: Org staff, owners and users with explicit participation; also members, for EVENT_OPEN only
 
     Args:
         event: The event for which to send notifications

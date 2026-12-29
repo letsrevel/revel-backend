@@ -1,6 +1,8 @@
 """The audience of an event notification, and the shape of the query that finds it (#2052)."""
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import RevelUser
 from events.models import (
@@ -109,6 +111,13 @@ def people(
     other_tier = TicketTier.objects.create(event=other, name="Other tier")
     ticket("other_event", Ticket.TicketStatus.ACTIVE, other_tier)
 
+    # Staff, owner and members of another organization are in no audience of this event.
+    for name in ["foreign_owner", "foreign_staff", "foreign_member"]:
+        users[name] = django_user_model.objects.create_user(username=f"{name}@example.com", email=f"{name}@example.com")
+    foreign = Organization.objects.create(name="Foreign", slug="foreign", owner=users["foreign_owner"])
+    OrganizationStaff.objects.create(organization=foreign, user=users["foreign_staff"])
+    OrganizationMember.objects.create(organization=foreign, user=users["foreign_member"])
+
     NotificationPreference.objects.filter(user=users["silenced"]).update(silence_all_notifications=True)
     NotificationPreference.objects.filter(user=users["no_prefs"]).delete()
     return users
@@ -152,10 +161,19 @@ def test_candidate_query_does_not_multiply_rows(
     """Many RSVPs, tickets and invitations must not be joined into one row set."""
     event.visibility = visibility
 
-    sql = str(_event_notification_candidates(event, NotificationType.EVENT_OPEN).query)
+    with CaptureQueriesContext(connection) as queries:
+        get_eligible_users_for_event_notification(event, NotificationType.EVENT_OPEN)
+
+    # The one select of candidates: it is the only user query that loads the preferences.
+    [sql] = [
+        q["sql"]
+        for q in queries.captured_queries
+        if 'FROM "accounts_reveluser"' in q["sql"] and '"notifications_notificationpreference"' in q["sql"]
+    ]
 
     for table in [
         "events_organizationstaff",
+        "events_organizationmember",
         "events_eventrsvp",
         "events_ticket",
         "events_eventinvitation",
