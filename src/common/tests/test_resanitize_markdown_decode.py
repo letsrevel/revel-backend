@@ -250,14 +250,14 @@ def test_skipped_models_are_listed_in_the_summary() -> None:
     assert "Skipped (no updated_at, run each with --model): accounts.RevelUser" in out
 
 
-def test_plain_resanitize_of_every_model_skips_abstract_and_migration_models() -> None:
-    """MarkdownField also registers abstract models (BaseQuestion) and the migration-state copies built in-process."""
+def test_plain_resanitize_of_every_model_skips_abstract_models() -> None:
+    """MarkdownField also registers abstract models (BaseQuestion)."""
     out = _run_all("--dry-run")
     assert "BaseQuestion" not in out
 
 
 def test_only_live_models_are_processed() -> None:
-    """Abstract models and the migration-state copies built in-process also carry MarkdownFields."""
+    """Abstract models and migration-state copies carry MarkdownFields, but have no rows of their own."""
     from types import SimpleNamespace
 
     state_copy = SimpleNamespace(_meta=SimpleNamespace(abstract=False, apps=object()))

@@ -103,7 +103,9 @@ class _PlainTally:
 
 
 def _is_live_model(model_class: type[models.Model]) -> bool:
-    """Models whose rows to process: not abstract and not a migration-state copy (MarkdownField registers both).
+    """Models whose rows to process: not abstract (MarkdownField registers those) and not a migration-state copy.
+
+    MarkdownField leaves the copies out of its registry; the check here also guards the writer.
 
     simple_history mirrors pass: the decode pass fixes them too; the plain mode drops them with ``_is_history``.
     """
